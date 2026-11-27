@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
     cockpitView,
+    defaultRun,
     isCockpitSession,
     lastTurnEntries,
     observeSessions,
@@ -13,6 +14,7 @@ import {
     WAIT_TIMER_MS,
     waitVerdict,
     type ConductorRead,
+    type RunWait,
     type SessionState,
     type WaitTrack,
 } from "./cockpitsessionmodel";
@@ -69,7 +71,6 @@ describe("cockpitView", () => {
         expect(v.sessions).toHaveLength(1);
         expect(v.sessions[0].conductor).toBe(true);
         expect(v.sessions[0].runs.map((x) => x.id)).toEqual(["r1"]);
-        expect(v.orphans).toEqual([]);
     });
 
     it("lists live runs and runs ended since local midnight, newest first, and drops older ended ones", () => {
@@ -97,26 +98,19 @@ describe("cockpitView", () => {
                 completedts: MIDNIGHT - MIN,
                 ...origin,
             }),
-            run({
-                id: "orphan-yesterday",
-                status: "cancelled",
-                createdts: MIDNIGHT - 90 * MIN,
-                completedts: MIDNIGHT - MIN,
-            }),
         ];
         const v = view(runs);
         expect(v.sessions[0].runs.map((r) => r.id)).toEqual(["failed-today", "landed-today", "live-old"]);
-        expect(v.orphans).toEqual([]);
     });
 
-    it("puts a run whose conductor is absent in orphans", () => {
+    it("lists a run whose conductor is absent under no session", () => {
         const runs = [
             run({ id: "gone", origintranscript: "C:\\t\\exited.jsonl" }),
             run({ id: "launcher", createdts: NOW - 10 * MIN }),
         ];
         const v = view(runs);
         expect(v.sessions[0].conductor).toBe(false);
-        expect(v.orphans.map((r) => r.id)).toEqual(["launcher", "gone"]);
+        expect(v.sessions[0].runs).toEqual([]);
     });
 
     it("folds a session idle at first sight into idle, and counts only the grid's sessions on you", () => {
@@ -136,6 +130,25 @@ describe("cockpitView", () => {
         expect(v.idle.map((s) => s.agent.id)).toEqual(["q"]);
         expect(v.sessions.map((s) => s.agent.id)).toEqual(["t", "k", "c"]);
         expect(v.turnCount).toBe(2);
+    });
+});
+
+describe("defaultRun", () => {
+    // newest first, as a session lists them
+    const landed = run({ id: "landed", status: "done", createdts: NOW - MIN });
+    const live = run({ id: "live", status: "executing", createdts: NOW - 2 * MIN });
+    const older = run({ id: "older", status: "executing", createdts: NOW - 3 * MIN });
+    const failed = run({ id: "failed", status: "failed", createdts: NOW - 4 * MIN });
+    const waiting = { runId: "older" } as RunWait;
+
+    it.each<[string, Run[], Record<string, RunWait | null>, string | undefined]>([
+        ["the run that waits, over a newer live one", [landed, live, older], { older: waiting }, "older"],
+        ["a pending wait is not a wait", [landed, live, older], { older: null }, "live"],
+        ["else the newest live run, over a newer ended one", [landed, live, older], {}, "live"],
+        ["else the newest run", [landed, failed], {}, "landed"],
+        ["nothing with no runs", [], {}, undefined],
+    ])("%s", (_, runs, waits, want) => {
+        expect(defaultRun(runs, waits)?.id).toBe(want);
     });
 });
 

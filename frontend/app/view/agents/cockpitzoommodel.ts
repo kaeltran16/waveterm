@@ -4,18 +4,13 @@
 // Pure decisions behind the Cockpit's zoomed view: the tabs a zoom adds to the session's workspace pane and the one it
 // shows, the pane's [ / ] step, and how a Run tab draws a run's wait (its dot, where its waiting row sits, its note).
 
-import { isLiveRun, waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
+import { defaultRun, waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
 import { tabKey, tabWaiting, type WaitInput, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 
 export interface ZoomTabs {
     tabs: WorkspaceTab[];
     // the tab to activate, null to leave the pane's choice
     activate: string | null;
-}
-
-// the run a zoom shows first: the one that waits, else the newest live, else the newest (runs are newest first)
-function defaultRun(runs: Run[], waits: Record<string, RunWait | null>): Run | undefined {
-    return runs.find((r) => waits[r.id] != null) ?? runs.find(isLiveRun) ?? runs[0];
 }
 
 // 1-based, as the Initiative tab's open counts chunks; undefined when the initiative is not loaded or lost the chunk

@@ -6,8 +6,14 @@
 // Seeding order matters (cockpitsessionstore.ts): the roster first, so no wait on a loaded run ever reads its
 // conductor as gone and latches as yours.
 //
-// Steps: grid (the Grid board), escalated (the Escalated board and the popup it raises), keys (the Prototype board's
-// grid keys), zoom-final, zoom-asks and zoom-watching (the zoomed boards), zoom-keys (the Prototype board's zoom keys).
+// Steps: grid (the Span board's tile face, footers and Hub link, and its tiles at WIDE 6's seed), escalated (the
+// Escalated board and the popup it raises), click (click selects, double-click zooms), all-dismissed (a blank board
+// with the Idle line full), count (a session leaving moves the board to five's grid, its return to six's layout),
+// reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
+// (Alt+arrows resize the selected tile, and shake it when it cannot), keys (the board keys), hub-link (the header's
+// link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed tile's body), zoom-keys (the zoom's morph
+// from the tile and back, and the zoom keys). The
+// runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
 
@@ -30,6 +36,10 @@ const FT_TASKS = 5;
 const DET_HISTORY_TURNS = 30;
 // how long the zoom and the return are sampled for, past their own duration
 const MORPH_SAMPLE_MS = 700;
+// the zoom's morph (morphTransition: MOTION.durMacro)
+const MORPH_MS = 360;
+// past the length of a tile's nudge
+const NUDGE_SAMPLE_MS = 500;
 
 // the prototype's sessions; the last three are quiet at first sight, so they start in the Idle line
 const S = {
@@ -57,7 +67,10 @@ const R = {
     mh: { id: "5e136144-1a2b-4c3d-8e4f-5a6b7c8d9e08", title: "Memory hygiene", by: null },
     bfx: { id: "c0aab0ed-1a2b-4c3d-8e4f-5a6b7c8d9e09", title: "Fix the board forwarder roster loop", by: null },
 };
-const STRIP = ["kf", "mh", "bfx"];
+// what the fixture adds to the Hub link: live runs (ft, rf, av, the held kf, mh), and runs whose wait is yours (ft,
+// its conductor on Your turn; kf, with no conductor)
+const HUB_LIVE = 5;
+const HUB_WAITS = 2;
 
 const KEY = { ft: `${NAME}:ft-final`, rf: `${NAME}:rf-ask`, av: `${NAME}:av-plan`, kf: `${NAME}:kf-land` };
 
@@ -234,10 +247,22 @@ const READ = `(() => {
         const transcript = t.querySelector("[data-thumb-transcript]");
         const animated = [...(transcript?.querySelectorAll("*") ?? [])].filter((el) => getComputedStyle(el).animationName !== "none").length;
         const infinite = t.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity).length;
+        const name = t.querySelector("[data-thumb-name]");
+        const footer = t.querySelector("[data-thumb-footer]");
         return {
             id: t.dataset.cockpitThumb,
             state: t.dataset.thumbState,
             chip: flat(t.querySelector("[data-state-chip]")),
+            // the tile's header row: dot, name, chip, age
+            head: flat(name?.parentElement),
+            name: flat(name),
+            nameTitle: name?.getAttribute("title") ?? null,
+            footer: flat(footer),
+            footerItems: footer?.children.length ?? 0,
+            slot: t.dataset.tileSlot == null ? null : Number(t.dataset.tileSlot),
+            rect: t.dataset.tileRect ?? null,
+            // its layout box inside the board: offsets skip the entrance's scale
+            box: { l: t.offsetLeft, t: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight },
             selected: t.querySelector("[data-cockpit-ring]") != null,
             runs: [...t.querySelectorAll("[data-run-line]")].map(line),
             noRuns: t.querySelector("[data-thumb-no-runs]") != null,
@@ -247,19 +272,28 @@ const READ = `(() => {
         };
     });
     const idle = document.querySelector("[data-cockpit-idle]");
+    const hub = document.querySelector("[data-cockpit-hub-link]");
+    const surface = document.querySelector("[data-cockpit-surface]");
+    const board = document.querySelector("[data-cockpit-board]");
     return {
         thumbs,
+        board: board ? { grid: board.dataset.grid, w: board.clientWidth, h: board.clientHeight } : null,
+        resetShown: document.querySelector("[data-cockpit-reset-layout]") != null,
+        count: flat(document.querySelector("[data-cockpit-session-count]")),
         turn: flat(document.querySelector("[data-cockpit-turn-count]")),
         idleNames: [...(idle?.querySelectorAll("[data-idle-name]") ?? [])].map((b) => b.dataset.idleName),
         idleCount: flat(idle?.querySelector("[data-idle-count]")),
-        strip: [...document.querySelectorAll("[data-strip-run]")].map((s) => ({ id: s.dataset.stripRun, ...line(s.querySelector("[data-run-line]")) })),
+        strip: document.querySelector("[data-cockpit-strip], [data-strip-run]") != null,
+        hub: hub ? { live: Number(hub.dataset.hubLive), waits: Number(hub.dataset.hubWaits), text: flat(hub) } : null,
+        header: flat(surface?.querySelector("header")),
+        emptyState: (surface?.textContent ?? "").includes("No agents running"),
         ring: document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null,
     };
 })()`;
 
 const read = (h) => h.ev(READ);
 
-// the zoomed view as the DOM draws it, or null while the grid shows
+// the zoomed tile as the DOM draws it, or null while the board shows
 const READ_ZOOM = `(() => {
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
     const z = document.querySelector("[data-cockpit-zoom]");
@@ -268,11 +302,16 @@ const READ_ZOOM = `(() => {
     const ask = rect(z.querySelector("[data-rendered-ask]"));
     const composer = rect(z.querySelector("[data-rendered-composer]"));
     const wait = z.querySelector("[data-workspace-run-wait]");
+    const tile = rect(z);
+    const board = rect(z.closest("[data-cockpit-board]"));
+    const body = z.querySelector("[data-cockpit-zoom-body]");
+    const near = (a, b) => Math.abs(a - b) <= 1;
     return {
         id: z.dataset.cockpitZoom,
-        // the zoom's entrance (an opacity and scale on its layer) has finished
-        settled: getComputedStyle(z.parentElement).opacity === "1",
-        state: z.querySelector("[data-cockpit-zoom-state]")?.dataset.cockpitZoomState ?? null,
+        // the morph has filled the board and the body's cross-fade has finished
+        settled: near(tile.left, board.left) && near(tile.top, board.top) && near(tile.width, board.width) &&
+            near(tile.height, board.height) && body != null && getComputedStyle(body).opacity === "1",
+        state: z.dataset.cockpitZoomState ?? null,
         rendered: z.querySelector("[data-rendered-view]") != null,
         ask: ask != null,
         askAboveComposer: ask != null && composer != null && ask.bottom <= composer.top + 1,
@@ -286,7 +325,6 @@ const READ_ZOOM = `(() => {
         })),
         wait: wait ? { who: wait.dataset.workspaceRunWait, note: flat(wait.querySelector("[data-wait-note]")) } : null,
         final: flat(z.querySelector('[data-workspace-run-stage="final"]')),
-        filmCurrent: z.querySelector("[data-cockpit-film][data-current]")?.dataset.cockpitFilm ?? null,
     };
 })()`;
 
@@ -295,20 +333,35 @@ const readZoom = (h) => h.ev(READ_ZOOM);
 const waitZoom = (h, test) =>
     agentPage(h, `return until(() => { const z = ${READ_ZOOM}; return z?.settled === true && (${test})(z); }, ${WAIT_MS});`);
 
-// one key on the surface, with the frame times sampled from just before it for MORPH_SAMPLE_MS: the zoom's entrance or
-// its return, with the Rendered transcript mounting or unmounting under it. Recorded, not asserted: they are what chose
-// the zoom's motion (cockpitsurface.tsx)
-const pressTimed = (h, key) =>
+// one key on the surface, with the frame times sampled from just before it for MORPH_SAMPLE_MS: the zoom's morph or
+// its return, with the Rendered transcript mounting or unmounting under it. Recorded, not asserted: the rethink saw
+// this morph drop frames, and the plan pins it anyway. Given a tile, also its box in the board and the other tiles'
+// opacities on the first frame past half the morph
+const pressTimed = (h, key, id = null) =>
     agentPage(
         h,
         `const el = document.querySelector("[data-cockpit-surface]");
         el.focus();
         const frames = [];
         let sampling = true;
+        let mid = null;
+        const sampleMid = (at) => {
+            const tile = document.querySelector('[data-cockpit-thumb="' + ${JSON.stringify(id)} + '"]');
+            const others = [...document.querySelectorAll("[data-cockpit-thumb]")].filter((t) => t !== tile);
+            mid = { at: Math.round(at), box: { l: tile.offsetLeft, t: tile.offsetTop, w: tile.offsetWidth, h: tile.offsetHeight },
+                others: others.map((t) => Number(getComputedStyle(t).opacity)) };
+        };
         await new Promise((r) => requestAnimationFrame(() => r()));
         let last = performance.now();
-        const tick = (t) => { frames.push(t - last); last = t; if (sampling) requestAnimationFrame(tick); };
+        let start = Infinity;
+        const tick = (t) => {
+            frames.push(t - last);
+            last = t;
+            if (${JSON.stringify(id)} != null && mid == null && performance.now() - start >= ${MORPH_MS / 2}) sampleMid(performance.now() - start);
+            if (sampling) requestAnimationFrame(tick);
+        };
         requestAnimationFrame(tick);
+        start = performance.now();
         el.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }));
         await nap(${MORPH_SAMPLE_MS});
         sampling = false;
@@ -318,8 +371,17 @@ const pressTimed = (h, key) =>
         return { frames: frames.length, median: r(median), p95: r(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
             max: r(sorted[sorted.length - 1] ?? 0),
             // a frame over 1.5 refresh intervals missed at least one vsync
-            dropped: frames.filter((f) => f > median * 1.5).length };`
+            dropped: frames.filter((f) => f > median * 1.5).length, mid };`
     );
+
+// each edge of a box strictly between the cell's and the board's, or on both where they meet: mid-morph
+function between(box, cell, board) {
+    const edges = (b) => [b.l, b.t, b.l + b.w, b.t + b.h];
+    const [m, c, o] = [edges(box), edges(cell), edges({ l: 0, t: 0, w: board.w, h: board.h })];
+    const strictly = (v, a, b) => v > Math.min(a, b) + 1 && v < Math.max(a, b) - 1;
+    return m.every((v, i) => (Math.abs(c[i] - o[i]) <= 1 ? Math.abs(v - c[i]) <= 1 : strictly(v, c[i], o[i]))) &&
+        box.w > cell.w + 1 && box.h > cell.h + 1;
+}
 
 const clearZoom = (h) =>
     agentPage(
@@ -333,8 +395,27 @@ const clearZoom = (h) =>
 const waitBoard = (h, test) =>
     agentPage(h, `return until(() => { const b = ${READ}; return (${test})(b); }, ${WAIT_MS});`);
 
+// one chord on the surface, sampling the tile's face every frame for NUDGE_SAMPLE_MS: how far it moved sideways
+const pressWatchingNudge = (h, key, mods, id) =>
+    agentPage(
+        h,
+        `const el = document.querySelector("[data-cockpit-surface]");
+        const face = document.querySelector('[data-cockpit-thumb="${id}"]').firstElementChild;
+        const shift = () => Math.abs(new DOMMatrix(getComputedStyle(face).transform).m41);
+        const before = shift();
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, ...${JSON.stringify(mods)}, bubbles: true, cancelable: true }));
+        let moved = 0;
+        const start = performance.now();
+        while (performance.now() - start < ${NUDGE_SAMPLE_MS}) {
+            await new Promise((r) => requestAnimationFrame(r));
+            moved = Math.max(moved, shift());
+        }
+        return { before, moved, after: shift() };`
+    );
+
 // key presses land on the surface itself, which is not editable, so the grid keys are live
-const press = (h, keys) =>
+const press = (h, keys, mods = {}) =>
     agentPage(
         h,
         `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
@@ -343,7 +424,7 @@ const press = (h, keys) =>
         for (const key of ${JSON.stringify(keys)}) {
             const el = document.querySelector("[data-cockpit-surface]");
             el.focus();
-            el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+            el.dispatchEvent(new KeyboardEvent("keydown", { key, ...${JSON.stringify(mods)}, bubbles: true, cancelable: true }));
             await nap(150);
             seen.push({ cursor: globalStore.get(model.cursorIdAtom), zoom: globalStore.get(cockpitZoomAtom),
                 ring: document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null });
@@ -353,6 +434,42 @@ const press = (h, keys) =>
 
 const setCursor = (h, id) =>
     agentPage(h, `globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(id)}); await nap(300); return true;`);
+
+// the board's gap (TILE_GAP_PX in cockpitlayoutmodel.ts) and the prototype's seeds, each slot's [x, y, w, h]
+const GAP_PX = 10;
+const WIDE6 = { grid: "3x4", rects: [[0, 0, 1, 2], [1, 0, 1, 2], [2, 0, 1, 2], [0, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1, 2]] };
+const WIDE5 = { grid: "2x3", rects: [[0, 0, 1, 2], [1, 0, 1, 1], [1, 1, 1, 1], [1, 2, 1, 1], [0, 2, 1, 1]] };
+const NARROW6 = { grid: "4x3", rects: [[0, 0, 2, 1], [2, 0, 2, 1], [0, 1, 2, 1], [2, 1, 2, 1], [0, 2, 2, 1], [2, 2, 2, 1]] };
+// a layout for six that no table seeds: slot 0 takes the top-left four cells
+const CUSTOM6 = { grid: "3x4", rects: [[0, 0, 2, 2], [2, 0, 1, 2], [0, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1, 1], [2, 3, 1, 1]] };
+const asLayout = (want) => Object.fromEntries(want.rects.map(([x, y, w, h], slot) => [slot, { x, y, w, h }]));
+// verify's viewport (VERIFY_VIEWPORT in verify.mjs), and one under the board's 1100 px narrow threshold
+const VIEW_WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+const VIEW_NARROW = { ...VIEW_WIDE, width: 1000 };
+
+// every tile settled at its rectangle on that grid, in slot order: each cell's share of the board with the gap
+// between tiles. Also runs in the page (waitGrid), so it reads nothing outside itself
+function onGrid(b, want, gap) {
+    if (b.board?.grid !== want.grid || b.thumbs.length !== want.rects.length) return false;
+    const [c, r] = want.grid.split("x").map(Number);
+    const cw = (b.board.w + gap) / c;
+    const ch = (b.board.h + gap) / r;
+    const near = (a, e) => Math.abs(a - e) <= 1;
+    return b.thumbs.every((t, i) => {
+        const R = want.rects[t.slot];
+        if (t.slot !== i || R == null) return false;
+        const [x, y, w, h] = R;
+        return t.rect === R.join(",") && near(t.box.l, x * cw) && near(t.box.t, y * ch) &&
+            near(t.box.w, w * cw - gap) && near(t.box.h, h * ch - gap);
+    });
+}
+
+const waitGrid = (h, want) => waitBoard(h, `(b) => (${onGrid.toString()})(b, ${JSON.stringify(want)}, ${GAP_PX})`);
+
+const layoutStore = (h, js) =>
+    agentPage(h, `const L = await mod("app/view/agents/cockpitlayoutstore.ts"); ${js} return true;`);
+
+const tiles = (b) => b.thumbs.map((t) => [t.id, t.slot, t.rect, t.box]);
 
 const ids = (keys) => keys.map((k) => S[k].id);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -378,6 +495,8 @@ export const cockpitThumbs = {
                 return true;`
             );
             await setRoster(h, f.roster);
+            // the Hub link counts every loaded run, so the fixture's share is read against what was there before it
+            ctx.hubBase = (await read(h)).hub;
             await agentPage(
                 h,
                 `const model = agentsModel();
@@ -411,7 +530,7 @@ export const cockpitThumbs = {
             );
             const shown = await waitBoard(
                 h,
-                `(b) => ${JSON.stringify(ids(GRID))}.every((id) => b.thumbs.some((t) => t.id === id)) && b.strip.length >= ${STRIP.length}`
+                `(b) => ${JSON.stringify(ids(GRID))}.every((id) => b.thumbs.some((t) => t.id === id))`
             );
             if (!shown) {
                 throw new Error(`the fixture did not reach the grid: ${JSON.stringify(await read(h))}`);
@@ -429,16 +548,30 @@ export const cockpitThumbs = {
             return steps;
         }
 
-        // grid: the Grid board
+        // grid: the Span board's tile face, footers and Hub link, still on today's grid
+        const base = ctx.hubBase ?? { live: 0, waits: 0 };
+        const hubWant = { live: base.live + HUB_LIVE, waits: base.waits + HUB_WAITS };
+        // the link's parts sit apart by a flex gap, not by spaces, so its text is compared without whitespace
+        const hubText = `Runs in Hub:${hubWant.live} live·${hubWant.waits} wait on you`.replace(/\s+/g, "");
+        // a rolling count holds the leaving number beside the arriving one, so the text settles after the data
+        await waitBoard(
+            h,
+            `(b) => b.hub?.live === ${hubWant.live} && b.hub?.waits === ${hubWant.waits} && b.hub.text.replace(/\\s+/g, "") === ${JSON.stringify(hubText)}`
+        );
         const b = await read(h);
         await h.shot(SHOT(1, "grid"));
         const chips = Object.fromEntries(GRID.map((k) => [k, thumb(b, k)?.chip]));
         const det = thumb(b, "det");
         const kafka = thumb(b, "kafka");
         const ws = thumb(b, "ws");
+        const plan = thumb(b, "plan");
         const fixtureThumbs = b.thumbs.filter((t) => t.id.startsWith("cthumbs-"));
+        // the run line is the footer's one item, else "No runs today" is
+        const oneLine = (t, runId, tone, text) =>
+            t?.footerItems === 1 && t.runs.length === 1 && t.runs[0].id === runId && t.runs[0].tone === tone && t.runs[0].text === text;
+        const noRuns = (t) => t?.footerItems === 1 && t.noRuns && t.runs.length === 0 && t.footer === "No runs today";
         rec(
-            "grid: thumbnails in all four states with their chips; a Working conductor's wait reads muted '· conductor has it', a Your turn conductor's one amber '· waits on you'; 'No runs today'; the Idle line with its count; the strip; no spinner or infinite animation in a thumbnail",
+            "grid: six tiles in all four states with the prototype's face (no project label, the project in the name's tooltip); each footer one line, 'No runs today' or the run a zoom shows first: the Your turn conductor's failed Final amber 'waits on you', the Working conductor's wait muted 'conductor has it'; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no spinner or infinite animation in a tile",
             same(chips, {
                 det: "Your turn",
                 plan: "Asks you",
@@ -447,19 +580,35 @@ export const cockpitThumbs = {
                 nas: "Working",
                 next: "Your turn",
             }) &&
-                kafka?.runs.some((r) => r.id === R.av.id && r.tone === "conductor" && r.text === "Plan to approve · conductor has it") &&
-                det?.runs.filter((r) => r.tone === "yours").length === 1 &&
-                det.runs.some((r) => r.id === R.ft.id && r.text === "Final failed · waits on you") &&
-                ws?.runs.some((r) => r.id === R.rf.id && r.tone === "conductor") &&
-                thumb(b, "nas")?.noRuns === true &&
-                thumb(b, "next")?.noRuns === true &&
+                GRID.every((k) => {
+                    const t = thumb(b, k);
+                    return t?.name === S[k].name && t.nameTitle === S[k].project && !t.head.includes(S[k].project);
+                }) &&
+                oneLine(det, R.ft.id, "yours", "Final failed · waits on you") &&
+                det.footer === `2 runs: ${R.ft.title} (Final failed · waits on you)` &&
+                oneLine(kafka, R.av.id, "conductor", "Plan to approve · conductor has it") &&
+                kafka.footer === `1 run: ${R.av.title} (Plan to approve · conductor has it)` &&
+                oneLine(ws, R.rf.id, "conductor", "Asks · conductor has it") &&
+                plan?.runs[0]?.id === R.rb.id &&
+                plan.footer.startsWith(`1 run: ${R.rb.title} (Landed`) &&
+                noRuns(thumb(b, "nas")) &&
+                noRuns(thumb(b, "next")) &&
                 ids(IDLE).every((id) => b.idleNames.includes(id)) &&
                 b.idleCount === String(b.idleNames.length) &&
-                STRIP.every((k) => b.strip.some((s) => s.id === R[k].id)) &&
-                b.strip.some((s) => s.id === R.kf.id && s.text === "Landing held · waits on you") &&
+                b.strip === false &&
+                !/zooms|returns/.test(b.header) &&
+                same(b.hub && { live: b.hub.live, waits: b.hub.waits }, hubWant) &&
+                b.hub.text.replace(/\s+/g, "") === hubText &&
                 kafka?.ring === true &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
+        );
+        const seeded = await waitGrid(h, WIDE6);
+        const g = await read(h);
+        rec(
+            "grid: the six tiles sit in the anchored order at WIDE 6's seed rectangles on a 3x4 board, covering it with 10 px gaps; no Reset layout",
+            seeded && same(g.thumbs.map((t) => t.id), ids(GRID)) && !g.resetShown,
+            JSON.stringify({ board: g.board, tiles: tiles(g), resetShown: g.resetShown })
         );
 
         // escalated: the Watching conductor's timer runs out
@@ -499,26 +648,204 @@ export const cockpitThumbs = {
             JSON.stringify({ rf, turnBefore: b.turn, turnAfter: e.turn, esc })
         );
 
-        // keys: the Prototype board's grid keys. The grid takes three columns, or two under 1100 px
-        const columns = await h.ev(
-            `getComputedStyle(document.querySelector("[data-cockpit-grid]")).gridTemplateColumns.split(" ").length`
+        // click: a click selects, a second click does not zoom, a double-click zooms
+        await setCursor(h, S.det.id);
+        const clicks = await agentPage(
+            h,
+            `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+            const model = agentsModel();
+            const tile = () => document.querySelector('[data-cockpit-thumb="${S.kafka.id}"]');
+            const ring = () => document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null;
+            const seen = () => ({ cursor: globalStore.get(model.cursorIdAtom), zoom: globalStore.get(cockpitZoomAtom), ring: ring() });
+            const before = seen();
+            tile().click();
+            await nap(300);
+            const first = seen();
+            tile().click();
+            await nap(300);
+            const second = seen();
+            tile().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+            await nap(300);
+            return { before, first, second, double: seen() };`
         );
-        // the dev roster is the fixture alone: det plan ws / kafka nas next in three columns, det plan / ws kafka /
-        // nas next in two
+        await h.shot(SHOT("2b", "click-zoomed"));
+        await clearZoom(h);
+        const unzoomed = await agentPage(
+            h,
+            `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts"); return globalStore.get(cockpitZoomAtom);`
+        );
+        rec(
+            "click: a click on an unselected tile selects it (the ring moves), a second click does not zoom, a double-click zooms it",
+            clicks.before.ring === S.det.id &&
+                clicks.first.cursor === S.kafka.id &&
+                clicks.first.ring === S.kafka.id &&
+                clicks.first.zoom === null &&
+                clicks.second.cursor === S.kafka.id &&
+                clicks.second.zoom === null &&
+                clicks.double.zoom === S.kafka.id &&
+                unzoomed === null,
+            JSON.stringify({ clicks, unzoomed })
+        );
+
+        // all-dismissed: every fixture session dismissed leaves a blank board, not the empty state, and the Idle line
+        // lists them all; then they come back in the same order
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            for (const id of ${JSON.stringify(ids(GRID))}) C.dismissSession(id);
+            return true;`
+        );
+        const blank = await waitBoard(
+            h,
+            `(b) => b.thumbs.length === 0 && ${JSON.stringify(Object.values(S).map((s) => s.id))}.every((id) => b.idleNames.includes(id))`
+        );
+        const allIdle = await read(h);
+        await h.shot(SHOT("2c", "all-dismissed"));
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            for (const id of ${JSON.stringify(ids(GRID))}) C.undismissSession(id);
+            return true;`
+        );
+        // the returning names leave the Idle line with an exit, so the board is back once only the quiet ones remain
+        const restored = await waitBoard(
+            h,
+            `(b) => JSON.stringify(b.thumbs.map((t) => t.id)) === ${JSON.stringify(JSON.stringify(ids(GRID)))} &&
+                JSON.stringify(b.idleNames) === ${JSON.stringify(JSON.stringify(ids(IDLE)))}`
+        );
+        rec(
+            "all-dismissed: with every fixture session dismissed the board holds no tile, 'No agents running' does not show, and the Idle line lists them all; undismissed, they come back",
+            blank &&
+                allIdle.thumbs.length === 0 &&
+                allIdle.emptyState === false &&
+                allIdle.idleNames.length === Object.keys(S).length &&
+                allIdle.idleCount === String(Object.keys(S).length) &&
+                restored,
+            JSON.stringify({ thumbs: allIdle.thumbs.map((t) => t.id), emptyState: allIdle.emptyState, idle: allIdle.idleNames, idleCount: allIdle.idleCount, restored })
+        );
+
+        // count: with a layout stored for six, a session leaving moves the board to five's grid at its seed, and its
+        // return brings back the layout stored for six
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const custom = await waitGrid(h, CUSTOM6);
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.dismissSession(${JSON.stringify(S.next.id)}); return true;`
+        );
+        const five = (await waitGrid(h, WIDE5)) && (await waitBoard(h, `(b) => b.count === "5 sessions · all projects"`));
+        const c5 = await read(h);
+        await h.shot(SHOT("2d", "count-five"));
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
+        );
+        const six = (await waitGrid(h, CUSTOM6)) && (await waitBoard(h, `(b) => b.count === "6 sessions · all projects"`));
+        const c6 = await read(h);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const reseeded = await waitGrid(h, WIDE6);
+        rec(
+            "count: dismissing a tile moves the board to five's 2x3 grid at its seed, the header reading 5 sessions and no Reset layout; un-dismissing brings back six's 3x4 with the layout stored for six, the returning session in the last slot",
+            custom &&
+                five &&
+                same(c5.thumbs.map((t) => t.id), ids(GRID.slice(0, 5))) &&
+                !c5.resetShown &&
+                six &&
+                c6.thumbs[5]?.id === S.next.id &&
+                c6.resetShown &&
+                reseeded,
+            JSON.stringify({ custom, five, board5: c5.board, tiles5: tiles(c5), count5: c5.count, six, board6: c6.board, tiles6: tiles(c6), reseeded })
+        );
+
+        // reset: a stored layout shows Reset layout; a click on it returns every tile to the seed
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const changed = (await waitGrid(h, CUSTOM6)) && (await waitBoard(h, `(b) => b.resetShown`));
+        await h.shot(SHOT("2e", "reset-shown"));
+        await agentPage(h, `document.querySelector("[data-cockpit-reset-layout]")?.click(); return true;`);
+        const resetBack = await waitGrid(h, WIDE6);
+        const rs = await read(h);
+        rec(
+            "reset: a non-seed layout for six written through setLayout shows Reset layout; clicking it returns every tile to WIDE 6's seed and the button goes",
+            changed && resetBack && !rs.resetShown,
+            JSON.stringify({ changed, resetBack, tiles: tiles(rs), resetShown: rs.resetShown })
+        );
+
+        // narrow: under 1100 px the board takes NARROW 6's seed; back at verify's viewport the stored wide layout returns
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const stored = await waitGrid(h, CUSTOM6);
+        let narrowed = false;
+        let nr = null;
+        try {
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_NARROW);
+            narrowed = await waitGrid(h, NARROW6);
+            nr = await read(h);
+            await h.shot(SHOT("2f", "narrow"));
+        } finally {
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
+        }
+        const widened = await waitGrid(h, CUSTOM6);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const wideSeed = await waitGrid(h, WIDE6);
+        rec(
+            "narrow: with a custom wide layout stored, a viewport under 1100 px puts the board on NARROW 6's 4x3 at its seed rectangles; restoring the viewport brings back the stored wide layout",
+            stored && narrowed && widened && wideSeed,
+            JSON.stringify({ stored, narrowed, board: nr?.board, tiles: nr && tiles(nr), widened, wideSeed })
+        );
+
+        // alt-keys: slot 0 sits on the board's left edge with room to its right, so a shrink undoes the grow
+        await setCursor(h, S.det.id);
+        const rects = (board) => board.thumbs.map((t) => t.rect);
+        // every cell of the 3x4 board under exactly one tile
+        const covers = (board) => {
+            const cells = board.thumbs.flatMap((t) => {
+                const [x, y, w, ht] = t.rect.split(",").map(Number);
+                return Array.from({ length: w * ht }, (_, i) => `${x + (i % w)},${y + Math.floor(i / w)}`);
+            });
+            return cells.length === 12 && new Set(cells).size === 12;
+        };
+        const detRect = (rect) => `(b) => b.thumbs.find((t) => t.id === ${JSON.stringify(S.det.id)})?.rect === "${rect}"`;
+        const widenedKeys = await press(h, ["ArrowRight"], { altKey: true });
+        const grew = await waitBoard(h, detRect("0,0,2,2"));
+        const grown = await read(h);
+        const grownSettled = grew && (await waitGrid(h, { grid: WIDE6.grid, rects: rects(grown).map((r) => r.split(",").map(Number)) }));
+        await h.shot(SHOT("2g", "alt-grown"));
+        await press(h, ["ArrowLeft"], { altKey: true });
+        const shrank = await waitBoard(h, detRect(WIDE6.rects[0].join(",")));
+        const shrunk = await read(h);
+        const nudge = await pressWatchingNudge(h, "ArrowLeft", { altKey: true }, S.det.id);
+        const refused = await read(h);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const altReset = await waitGrid(h, WIDE6);
+        rec(
+            "alt-keys: Alt+Right widens the selected tile by one cell, the board still covered; Alt+Left takes it back; Alt+Left at one cell wide leaves the layout unchanged and shakes the tile; the selection never moves",
+            grownSettled &&
+                covers(grown) &&
+                widenedKeys[0]?.cursor === S.det.id &&
+                shrank &&
+                covers(shrunk) &&
+                nudge.before === 0 &&
+                nudge.moved > 0 &&
+                same(rects(refused), rects(shrunk)) &&
+                refused.ring === S.det.id &&
+                altReset,
+            JSON.stringify({ widenedKeys, grown: rects(grown), grownSettled, shrank, shrunk: rects(shrunk), nudge, refused: rects(refused), ring: refused.ring, altReset })
+        );
+
+        // keys: the board keys, walking the seed. The dev roster is the fixture alone: WIDE 6 has det plan ws over
+        // kafka nas next, NARROW 6 det plan / ws kafka / nas next
         const lead = await read(h);
+        const wide = lead.board?.grid === WIDE6.grid;
         const gridIds = lead.thumbs.map((t) => t.id);
         await setCursor(h, S.det.id);
         const walkKeys = ["ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowUp"];
         const firstIdle = lead.idleNames[0];
-        const want =
-            columns === 3
-                ? [S.plan.id, S.nas.id, firstIdle, lead.idleNames[1], S.nas.id, S.plan.id]
-                : [S.plan.id, S.kafka.id, S.next.id, S.next.id, S.kafka.id, S.plan.id];
+        const want = wide
+            ? [S.plan.id, S.nas.id, firstIdle, lead.idleNames[1], S.nas.id, S.plan.id]
+            : [S.plan.id, S.kafka.id, S.next.id, S.next.id, S.kafka.id, S.plan.id];
         const walk = await press(h, walkKeys);
         rec(
-            `keys: the arrows move the ring along the path (${columns} columns): thumbnails, down to the Idle line, and Up retraces`,
+            `keys: the arrows walk the ${lead.board?.grid} board's seed spatially: to the tile across each edge, Down off the bottom edge to the Idle line, and Up retraces`,
             same(gridIds, ids(GRID)) && same(walk.map((w) => w.ring), want) && same(walk.map((w) => w.cursor), want),
-            JSON.stringify({ columns, gridIds, want, walk })
+            JSON.stringify({ grid: lead.board?.grid, gridIds, want, walk })
         );
 
         // d: the selected thumbnail leaves for the Idle line and its count rises
@@ -546,20 +873,18 @@ export const cockpitThumbs = {
         );
         rec("keys: Space on a thumbnail sets the zoom atom to it", zoomed[0]?.zoom === S.plan.id, JSON.stringify(zoomed));
 
-        // Space on a strip line opens its run on its own surface
-        await setCursor(h, `strip:${R.kf.id}`);
-        await press(h, [" "]);
+        // hub-link: the header's link lands on Hub
         const opened = await agentPage(
             h,
-            `await until(() => [...document.querySelectorAll("nav button")].some((b) => (b.className || "").includes("text-accent-soft") && (b.getAttribute("aria-label") || b.textContent.trim()) === ${JSON.stringify(SURFACE_LABEL.jarvis)}), ${WAIT_MS});
-            return true;`
+            `document.querySelector("[data-cockpit-hub-link]")?.click();
+            return await until(() => [...document.querySelectorAll("nav button")].some((b) => (b.className || "").includes("text-accent-soft") && (b.getAttribute("aria-label") || b.textContent.trim()) === ${JSON.stringify(SURFACE_LABEL.jarvis)}), ${WAIT_MS});`
         );
         const onHub = await h.activeSurfaceLabel();
-        await h.shot(SHOT(4, "strip-open"));
+        await h.shot(SHOT(4, "hub-link"));
         rec(
-            "keys: Space on a strip line opens that run on its own surface (Hub)",
+            "hub-link: a click on the header's 'Runs in Hub' link lands on Hub",
             opened === true && onHub === SURFACE_LABEL.jarvis,
-            JSON.stringify({ onHub })
+            JSON.stringify({ opened, onHub })
         );
 
         // Enter lands on the Agent surface with that session focused
@@ -684,42 +1009,90 @@ export const cockpitThumbs = {
         // the pane open again, for whoever zooms it next
         await press(h, ["d", "Escape"]);
 
-        // zoom-keys: Space zooms, a filmstrip click hops, Esc lands on the hopped-to thumbnail, Enter opens it
-        await setCursor(h, S.kafka.id);
-        const spaced = await press(h, [" "]);
-        await waitZoom(h, `(z) => z?.id === ${JSON.stringify(S.kafka.id)}`);
-        const hop = await agentPage(
+        // zoom-keys: Space morphs the tile to the board while the others fade, Esc plays it back to its rectangle;
+        // Space toggles; a double-click in the body keeps the zoom, one on its header ends it; Enter opens it
+        const kafkaId = JSON.stringify(S.kafka.id);
+        // the keys step dismissed one: all six on the board, settled
+        await agentPage(
             h,
-            `document.querySelector('[data-cockpit-film="${S.plan.id}"]')?.click();
-            await until(() => document.querySelector("[data-cockpit-zoom]")?.dataset.cockpitZoom === ${JSON.stringify(S.plan.id)}, ${WAIT_MS});
-            await nap(400);
-            return { zoom: document.querySelector("[data-cockpit-zoom]")?.dataset.cockpitZoom ?? null,
-                current: document.querySelector("[data-cockpit-film][data-current]")?.dataset.cockpitFilm ?? null };`
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
         );
-        await h.shot(SHOT(11, "zoom-hop"));
-        const escaped = await press(h, ["Escape"]);
-        const landed = await waitBoard(
+        await waitBoard(h, `(b) => b.board?.grid === "3x4" && b.thumbs.length === ${GRID.length}`);
+        await h.ev("new Promise((r) => setTimeout(r, 800))");
+        await setCursor(h, S.kafka.id);
+        const cellBoard = await read(h);
+        const cell = thumb(cellBoard, "kafka");
+        const keysIn = await pressTimed(h, " ", S.kafka.id);
+        const filled = await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        const zoomedBoard = await waitBoard(
             h,
-            `(b) => b.ring === ${JSON.stringify(S.plan.id)} && document.querySelector("[data-cockpit-zoom]") == null`
+            `(b) => b.header.includes("Esc returns to all ${GRID.length}") && [...document.querySelectorAll("[data-cockpit-thumb]")]
+                .filter((t) => t.dataset.cockpitThumb !== ${kafkaId}).every((t) => getComputedStyle(t).opacity === "0")`
+        );
+        const zoomedHeader = (await read(h)).header;
+        // the canvas draws Esc as a key chip and hides the ring on the zoomed tile
+        const zoomedFace = await h.ev(
+            `({ kbd: document.querySelector("[data-cockpit-zoom-hint] kbd")?.textContent.trim() ?? null,
+                ring: document.querySelector("[data-cockpit-ring]") != null })`
+        );
+        await h.shot(SHOT(11, "zoom-morphed"));
+        const keysOut = await pressTimed(h, "Escape", S.kafka.id);
+        const returned = await waitBoard(
+            h,
+            `(b) => { const t = b.thumbs.find((x) => x.id === ${kafkaId});
+                return document.querySelector("[data-cockpit-zoom]") == null && b.ring === ${kafkaId} &&
+                    t?.rect === ${JSON.stringify(cell?.rect)} && ["l", "t", "w", "h"].every((k) => Math.abs(t.box[k] - ${JSON.stringify(cell?.box)}[k]) <= 1); }`
+        );
+        const escCursor = await agentPage(h, `return globalStore.get(agentsModel().cursorIdAtom);`);
+        // Space toggles, the composer unfocused
+        await press(h, [" "]);
+        const spaceIn = await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        await press(h, [" "]);
+        const spaceOut = await waitBoard(h, `(b) => document.querySelector("[data-cockpit-zoom]") == null && b.ring === ${kafkaId}`);
+        // a double-click in the transcript is text selection; on the tile's header it returns to the board
+        await press(h, [" "]);
+        await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        const dbl = await agentPage(
+            h,
+            `const z = () => document.querySelector("[data-cockpit-zoom]");
+            const dblclick = (el) => el?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+            dblclick(z()?.querySelector("[data-rendered-scroll]"));
+            await nap(500);
+            const inBody = z()?.dataset.cockpitZoom ?? null;
+            dblclick(z()?.querySelector("[data-tile-header]"));
+            const onHeader = await until(() => z() == null, ${WAIT_MS});
+            return { inBody, onHeader };`
         );
         await press(h, [" "]);
-        await waitZoom(h, `(z) => z?.id === ${JSON.stringify(S.plan.id)}`);
+        await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
         await press(h, ["Enter"]);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const enterSurface = await h.activeSurfaceLabel();
         const enterFocus = await agentPage(h, `return globalStore.get(agentsModel().focusIdAtom);`);
         await h.shot(SHOT(12, "zoom-enter"));
+        const board = { w: cellBoard.board?.w ?? 0, h: cellBoard.board?.h ?? 0 };
         rec(
-            "zoom-keys: Space zooms the selected thumbnail, a filmstrip click hops sessions, Esc returns with the hopped-to thumbnail selected, and Enter (composer unfocused) lands on the Agent surface",
-            spaced[0]?.zoom === S.kafka.id &&
-                hop.zoom === S.plan.id &&
-                hop.current === S.plan.id &&
-                escaped[0]?.zoom === null &&
-                escaped[0]?.cursor === S.plan.id &&
-                landed &&
+            "zoom-keys: Space morphs the selected tile toward the board (half way: between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
+            cell != null &&
+                keysIn.mid != null &&
+                between(keysIn.mid.box, cell.box, board) &&
+                keysIn.mid.others.length === GRID.length - 1 &&
+                keysIn.mid.others.every((o) => o > 0 && o < 1) &&
+                filled &&
+                zoomedBoard &&
+                zoomedHeader.includes(`Esc returns to all ${GRID.length}`) &&
+                zoomedFace?.kbd === "Esc" &&
+                zoomedFace.ring === false &&
+                returned &&
+                escCursor === S.kafka.id &&
+                spaceIn &&
+                spaceOut &&
+                dbl.inBody === S.kafka.id &&
+                dbl.onHeader &&
                 enterSurface === SURFACE_LABEL.agent &&
-                enterFocus === S.plan.id,
-            JSON.stringify({ spaced, hop, escaped, landed, enterSurface, enterFocus })
+                enterFocus === S.kafka.id,
+            // the frame samples are recorded, not asserted
+            JSON.stringify({ cell, board, keysIn, keysOut, zoomedHeader, zoomedFace, returned, escCursor, spaceIn, spaceOut, dbl, enterSurface, enterFocus })
         );
         await clearZoom(h);
         await h.goto("cockpit");
@@ -732,6 +1105,8 @@ export const cockpitThumbs = {
                 `const C = await mod("app/view/agents/cockpitsessionstore.ts");
                 const A = await mod("app/view/agents/attentionstore.ts");
                 const T = await mod("app/view/agents/shelltasksstore.ts");
+                const L = await mod("app/view/agents/cockpitlayoutstore.ts");
+                L.resetLayout(6, false);
                 localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                 globalStore.set(C.cockpitZoomAtom, null);
                 globalStore.set(C.cockpitRunsAtom, (prev) => {

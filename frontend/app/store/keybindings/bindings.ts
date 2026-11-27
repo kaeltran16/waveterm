@@ -1016,20 +1016,26 @@ export function buildJarvisBindings(): Binding[] {
 }
 
 // Cockpit-grid triage keys. The rich cockpit surface handles these itself (usecockpitkeyboard.ts) —
-// they need live cursor + DOM state (the grid's columns, the Idle line, the strip) that the registry has no clean
+// they need live cursor + layout state (the board's tiles, the Idle line) that the registry has no clean
 // hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns false
 // so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
 // the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
-// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold d and Enter instead.
+// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold d and Enter instead, and Space
+// returns to the board.
 export function buildCockpitBindings(): Binding[] {
-    const on = (ctx: KeyContext) =>
-        ctx.surface === "cockpit" && !ctx.editable && !ctx.modalOpen && globalStore.get(cockpitZoomAtom) == null;
-    const doc = (id: string, keys: string, label: string): Binding => ({
+    const on =
+        (zoomed: boolean) =>
+        (ctx: KeyContext): boolean =>
+            ctx.surface === "cockpit" &&
+            !ctx.editable &&
+            !ctx.modalOpen &&
+            (globalStore.get(cockpitZoomAtom) != null) === zoomed;
+    const doc = (id: string, keys: string, label: string, zoomed = false): Binding => ({
         id,
         keys,
         group: "Cockpit",
         label,
-        when: on,
+        when: on(zoomed),
         // documentation-only, so a palette row would be a dead button: run() deliberately performs
         // nothing, and the surface's own onKeyDown never sees a click. The cheat sheet still lists them.
         paletteHidden: true,
@@ -1039,15 +1045,17 @@ export function buildCockpitBindings(): Binding[] {
         doc(
             "cockpit:move",
             "ArrowDown",
-            "Move between sessions (← → ↑ ↓); down from the last row to the Idle line, then the runs with no conductor"
+            "Move to the session across that edge (← → ↑ ↓); down from the board's bottom edge to the Idle line"
         ),
         doc(
-            "cockpit:zoom",
-            "Space",
-            "Zoom the session; on an Idle name, zoom it back in; on a strip line, open its run"
+            "cockpit:resize",
+            "Alt:ArrowRight",
+            "Resize the selected session's tile by one cell: → ↓ grow it, ← ↑ shrink it"
         ),
+        doc("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in"),
         doc("cockpit:dismiss", "d", "Dismiss the session to the Idle line"),
         doc("cockpit:open", "Enter", "Open the session on the Agent surface"),
+        doc("cockpit:zoom-space", "Space", "Back to all sessions, outside a text field", true),
     ];
 }
 

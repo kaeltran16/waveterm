@@ -23,6 +23,7 @@ import {
     conductorRead,
     escalationReason,
     isCockpitSession,
+    isLiveRun,
     observeSessions,
     runWaitOf,
     sessionState,
@@ -168,6 +169,20 @@ export const cockpitViewAtomFor = perModel<CockpitView>((model) =>
             now: get(model.structuralNowAtom),
         })
     )
+);
+
+// the header's Hub link: live loaded runs, and loaded runs with a wait that is yours (never one its conductor has)
+export const hubRunCountsAtomFor = perModel<{ live: number; waits: number }>((model) =>
+    atom((get) => {
+        const { runs, byId } = get(runIndexAtom);
+        const waiting = new Set<string>();
+        for (const { wait } of get(waitsAtomFor(model))) {
+            if (wait?.owner === "you" && byId.has(wait.runId)) {
+                waiting.add(wait.runId);
+            }
+        }
+        return { live: runs.filter(isLiveRun).length, waits: waiting.size };
+    })
 );
 
 const runWaitAtoms = new Map<string, Atom<RunWait | null>>();

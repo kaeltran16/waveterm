@@ -37,7 +37,6 @@ export interface CockpitSession {
 export interface CockpitView {
     sessions: CockpitSession[];
     idle: CockpitSession[];
-    orphans: Run[];
     turnCount: number;
     loaded: boolean;
 }
@@ -85,6 +84,12 @@ function inWindow(run: Run, midnight: number): boolean {
 }
 
 const newestFirst = (a: Run, b: Run) => b.createdts - a.createdts;
+
+// the run a zoom shows first and a tile's footer names: the one that waits, else the newest live, else the newest
+// (runs are newest first)
+export function defaultRun(runs: Run[], waits: Record<string, RunWait | null>): Run | undefined {
+    return runs.find((r) => waits[r.id] != null) ?? runs.find(isLiveRun) ?? runs[0];
+}
 
 // in memory only: when a session was dismissed (or found quiet), whether it has been prompted since it was first
 // seen booting, and the state it was last seen in
@@ -155,12 +160,10 @@ export interface CockpitViewInput {
 
 export function cockpitView(input: CockpitViewInput): CockpitView {
     const midnight = startOfDay(input.now);
-    const claimed = new Set<string>();
     const sessions: CockpitSession[] = [];
     const idle: CockpitSession[] = [];
     for (const { agent, state } of input.sessions) {
         const own = input.runs.filter((r) => samePath(agent.transcriptPath, r.origintranscript));
-        own.forEach((r) => claimed.add(r.id));
         const session: CockpitSession = {
             agent,
             state,
@@ -169,11 +172,9 @@ export function cockpitView(input: CockpitViewInput): CockpitView {
         };
         (inIdleLine(agent, input.sights[agent.id]) ? idle : sessions).push(session);
     }
-    const orphans = input.runs.filter((r) => !claimed.has(r.id) && inWindow(r, midnight)).sort(newestFirst);
     return {
         sessions,
         idle,
-        orphans,
         turnCount: sessions.filter((s) => onYou(s.state)).length,
         loaded: input.loaded,
     };
@@ -455,18 +456,4 @@ export function lastTurnEntries(entries: AgentEntry[], max: number): AgentEntry[
     }
     const turn = entries.slice(start);
     return turn.slice(Math.max(0, turn.length - max));
-}
-
-// the filmstrip's one line: the newest message, action or prompt in the thumbnail's cut
-export function lastLine(entries: AgentEntry[]): string {
-    for (let i = entries.length - 1; i >= 0; i--) {
-        const e = entries[i];
-        if (e.kind === "message" || e.kind === "user") {
-            return e.text;
-        }
-        if (e.kind === "action") {
-            return `${e.verb} · ${e.target}`;
-        }
-    }
-    return "";
 }

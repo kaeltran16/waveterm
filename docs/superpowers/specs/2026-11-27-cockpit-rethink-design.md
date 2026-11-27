@@ -1,5 +1,7 @@
 # Cockpit rethink: thumbnails that zoom
 
+Parts of this spec are replaced by the Span layout: see "Superseded by the Span layout" at the end.
+
 ## Intent and why
 
 The Cockpit stays its own surface and keeps the job it was designed for: a calm control room for many parallel
@@ -208,3 +210,54 @@ a thumbnail (a static ring). Why: the render cost constraint; the amber chip alr
   8-12.
 - The arrow-key path through the thumbnails and the strip.
 - Which verify:ui scenarios change.
+
+## Superseded by the Span layout
+
+The Span layout (prototype `Span.dc.html` in the `cockpit-layout` design project) replaces the grid, the run lines, the no-conductor strip, the filmstrip and the
+zoom motion above. It keeps the session store, the escalation rule, the popup, the Idle line, dismiss, Enter and the
+zoomed view's body. Where this section and the text above disagree, this section holds.
+
+- **Sessions only.** The run lines and the strip of runs with no conductor go; runs stay in Hub. A thumbnail (now a
+  tile) ends in one footer line: "No runs today", or `<N> run(s): <title> (<stage or wait>)` for the run a zoom
+  would show first (the one that waits, else the newest live, else the newest). The parenthesis takes that run's
+  tone, amber once a wait is yours, and keeps moment 14 when it turns yours. Space no longer opens a run.
+- **The header** drops the "Space zooms · Esc returns" line. It reads title, "N sessions · all projects", the "on
+  your turn" chip, "Esc returns to all N" while zoomed, Reset layout once the layout changed, and a "Runs in Hub: N
+  live" link, plus "· M wait on you" in the waiting color when M > 0. M counts the loaded runs with a wait that is
+  yours under the escalation rule, so a conductor's wait never counts. A click lands on Hub.
+- **The tile face** is dot, name, state chip and age; the project moves to the name's tooltip. Click selects,
+  double-click zooms, and the click that ends a drag is not a pick. The empty state ("No agents running") keeps its
+  rule, an empty roster: with every session dismissed the board is blank and the Idle line lists them.
+- **Tiles span cells.** Each session count has its own grid and seed layout (the prototype's WIDE and NARROW
+  tables); past 8, WIDE has 4 columns and `ceil(n / 4)` rows filled column by column, NARROW 2 columns and
+  `ceil(n / 2)` rows filled row by row, the last tile of a short column or odd row taking the remaining cells. Tiles
+  sit 10 px apart and every rectangle change settles in 140 ms on the fluid ease.
+- **A session that starts or ends** changes the count and so the grid: the board takes that count's remembered
+  layout, else its seed. New tiles take the next slot in the anchored order and enter with moment 1, a leaving tile
+  exits with moment 2, and the rest settle. A count or orientation change during a drag cancels the drag.
+- **Layouts persist for the app run**, per count and orientation, by slot, in a shell-level atom: they survive a
+  surface switch, not a restart. Reset layout drops the current one.
+- **Narrow** is the surface under 1100 px wide; crossing it swaps to the other orientation's remembered layout or
+  seed.
+- **Resizing and moving.** Dragging an edge or the grip resizes a tile freely (never under half a cell, never off
+  the board) and snaps to whole cells on release, the others refitting around it; dragging the header and dropping
+  on another tile swaps their rectangles, and a drop over no tile settles back. Grabbing selects the tile. During a
+  drag every cell draws as a faint dashed outline, the target shows `<w> × <h>`, and a request the board cannot fit
+  turns the target warning-amber with `errorNudge`. The grabbed tile follows the pointer 1:1; only the refit
+  preview, the release settle, Esc's settle-back and the lift's fade animate. While a drag is on the surface's
+  other keys stand down and Esc cancels it.
+- **Alt+arrows** grow (Right, Down) or shrink (Left, Up) the selected tile by one cell (never below 1x1) through
+  the same fit. A grow moves the right / bottom edge out, or the left / top edge once the right / bottom one is on
+  the board's far edge. A shrink pulls the right / bottom edge in, unless that edge is on the board's far edge and
+  the left / top one is off the board's near edge: then the left / top edge comes in. So a tile that grew onto the
+  far edge shrinks from its start (on WIDE 6, x=1,w=1 grows to x=1,w=2, then shrinks to x=2,w=1). A request that
+  falls back or cannot change anything nudges the
+  tile (moment 13). Ignored while zoomed, during a drag, or with one
+  session.
+- **Arrow keys walk space:** an arrow moves to the tile sharing that edge with the most overlap (ties: the lower
+  slot); Down from the board's bottom edge goes to the Idle line, Up from it retraces or takes the last slot.
+- **Zoom fills the board.** Space or double-click morphs the selected tile to the whole board (moment 17) while
+  the others fade out; Esc, Space or a double-click on its header reverses it onto the same tile. The header and
+  the Idle line stay. Inside the tile its header stays and its body cross-fades to the zoomed body (Rendered
+  transcript, composer, the session's workspace pane with its Run and Initiative tabs). The zoom's own header and
+  the filmstrip go. Enter, `[` `]` and d keep their zoom bindings.
