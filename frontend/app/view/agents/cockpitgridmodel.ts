@@ -55,7 +55,7 @@ function above(path: GridPath, zone: GridZone, trail: GridTrail): string | null 
     return null;
 }
 
-const DIRECTION: Record<ArrowKey, Direction> = {
+export const ARROW_DIRECTION: Record<ArrowKey, Direction> = {
     ArrowLeft: "left",
     ArrowRight: "right",
     ArrowUp: "up",
@@ -64,7 +64,7 @@ const DIRECTION: Record<ArrowKey, Direction> = {
 
 // the tile across that edge; Down off the board's bottom edge goes on to the Idle line
 function stepGrid(path: GridPath, i: number, key: ArrowKey): string | null {
-    const next = path.layout[i] == null ? null : neighborTile(path.layout, i, DIRECTION[key]);
+    const next = path.layout[i] == null ? null : neighborTile(path.layout, i, ARROW_DIRECTION[key]);
     if (next != null) {
         return path.grid[next];
     }

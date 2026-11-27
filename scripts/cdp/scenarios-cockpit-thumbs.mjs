@@ -9,9 +9,10 @@
 // Steps: grid (the Span board's tile face, footers and Hub link, and its tiles at WIDE 6's seed), escalated (the
 // Escalated board and the popup it raises), click (click selects, double-click zooms), all-dismissed (a blank board
 // with the Idle line full), count (a session leaving moves the board to five's grid, its return to six's layout),
-// reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), keys (the
-// board keys), hub-link (the header's link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards),
-// zoom-keys (the zoom keys). The runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
+// reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
+// (Alt+arrows resize the selected tile, and shake it when it cannot), keys (the board keys), hub-link (the header's
+// link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards), zoom-keys (the zoom keys). The
+// runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
 
@@ -34,6 +35,8 @@ const FT_TASKS = 5;
 const DET_HISTORY_TURNS = 30;
 // how long the zoom and the return are sampled for, past their own duration
 const MORPH_SAMPLE_MS = 700;
+// past the length of a tile's nudge
+const NUDGE_SAMPLE_MS = 500;
 
 // the prototype's sessions; the last three are quiet at first sight, so they start in the Idle line
 const S = {
@@ -361,8 +364,27 @@ const clearZoom = (h) =>
 const waitBoard = (h, test) =>
     agentPage(h, `return until(() => { const b = ${READ}; return (${test})(b); }, ${WAIT_MS});`);
 
+// one chord on the surface, sampling the tile's face every frame for NUDGE_SAMPLE_MS: how far it moved sideways
+const pressWatchingNudge = (h, key, mods, id) =>
+    agentPage(
+        h,
+        `const el = document.querySelector("[data-cockpit-surface]");
+        const face = document.querySelector('[data-cockpit-thumb="${id}"]').firstElementChild;
+        const shift = () => Math.abs(new DOMMatrix(getComputedStyle(face).transform).m41);
+        const before = shift();
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, ...${JSON.stringify(mods)}, bubbles: true, cancelable: true }));
+        let moved = 0;
+        const start = performance.now();
+        while (performance.now() - start < ${NUDGE_SAMPLE_MS}) {
+            await new Promise((r) => requestAnimationFrame(r));
+            moved = Math.max(moved, shift());
+        }
+        return { before, moved, after: shift() };`
+    );
+
 // key presses land on the surface itself, which is not editable, so the grid keys are live
-const press = (h, keys) =>
+const press = (h, keys, mods = {}) =>
     agentPage(
         h,
         `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
@@ -371,7 +393,7 @@ const press = (h, keys) =>
         for (const key of ${JSON.stringify(keys)}) {
             const el = document.querySelector("[data-cockpit-surface]");
             el.focus();
-            el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+            el.dispatchEvent(new KeyboardEvent("keydown", { key, ...${JSON.stringify(mods)}, bubbles: true, cancelable: true }));
             await nap(150);
             seen.push({ cursor: globalStore.get(model.cursorIdAtom), zoom: globalStore.get(cockpitZoomAtom),
                 ring: document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null });
@@ -736,6 +758,45 @@ export const cockpitThumbs = {
             "narrow: with a custom wide layout stored, a viewport under 1100 px puts the board on NARROW 6's 4x3 at its seed rectangles; restoring the viewport brings back the stored wide layout",
             stored && narrowed && widened && wideSeed,
             JSON.stringify({ stored, narrowed, board: nr?.board, tiles: nr && tiles(nr), widened, wideSeed })
+        );
+
+        // alt-keys: slot 0 sits on the board's left edge with room to its right, so a shrink undoes the grow
+        await setCursor(h, S.det.id);
+        const rects = (board) => board.thumbs.map((t) => t.rect);
+        // every cell of the 3x4 board under exactly one tile
+        const covers = (board) => {
+            const cells = board.thumbs.flatMap((t) => {
+                const [x, y, w, ht] = t.rect.split(",").map(Number);
+                return Array.from({ length: w * ht }, (_, i) => `${x + (i % w)},${y + Math.floor(i / w)}`);
+            });
+            return cells.length === 12 && new Set(cells).size === 12;
+        };
+        const detRect = (rect) => `(b) => b.thumbs.find((t) => t.id === ${JSON.stringify(S.det.id)})?.rect === "${rect}"`;
+        const widenedKeys = await press(h, ["ArrowRight"], { altKey: true });
+        const grew = await waitBoard(h, detRect("0,0,2,2"));
+        const grown = await read(h);
+        const grownSettled = grew && (await waitGrid(h, { grid: WIDE6.grid, rects: rects(grown).map((r) => r.split(",").map(Number)) }));
+        await h.shot(SHOT("2g", "alt-grown"));
+        await press(h, ["ArrowLeft"], { altKey: true });
+        const shrank = await waitBoard(h, detRect(WIDE6.rects[0].join(",")));
+        const shrunk = await read(h);
+        const nudge = await pressWatchingNudge(h, "ArrowLeft", { altKey: true }, S.det.id);
+        const refused = await read(h);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const altReset = await waitGrid(h, WIDE6);
+        rec(
+            "alt-keys: Alt+Right widens the selected tile by one cell, the board still covered; Alt+Left takes it back; Alt+Left at one cell wide leaves the layout unchanged and shakes the tile; the selection never moves",
+            grownSettled &&
+                covers(grown) &&
+                widenedKeys[0]?.cursor === S.det.id &&
+                shrank &&
+                covers(shrunk) &&
+                nudge.before === 0 &&
+                nudge.moved > 0 &&
+                same(rects(refused), rects(shrunk)) &&
+                refused.ring === S.det.id &&
+                altReset,
+            JSON.stringify({ widenedKeys, grown: rects(grown), grownSettled, shrank, shrunk: rects(shrunk), nudge, refused: rects(refused), ring: refused.ring, altReset })
         );
 
         // keys: the board keys, walking the seed. The dev roster is the fixture alone: WIDE 6 has det plan ws over

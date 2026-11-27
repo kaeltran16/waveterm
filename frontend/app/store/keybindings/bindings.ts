@@ -1041,6 +1041,11 @@ export function buildCockpitBindings(): Binding[] {
             "ArrowDown",
             "Move to the session across that edge (← → ↑ ↓); down from the board's bottom edge to the Idle line"
         ),
+        doc(
+            "cockpit:resize",
+            "Alt:ArrowRight",
+            "Resize the selected session's tile by one cell: → ↓ grow it, ← ↑ shrink it"
+        ),
         doc("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in"),
         doc("cockpit:dismiss", "d", "Dismiss the session to the Idle line"),
         doc("cockpit:open", "Enter", "Open the session on the Agent surface"),

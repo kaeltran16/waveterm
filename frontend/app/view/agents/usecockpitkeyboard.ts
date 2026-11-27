@@ -1,14 +1,25 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit board's own keys: the arrows walk the cursor across the board's tiles and down to the Idle line, Space
-// zooms a thumbnail or an Idle name, d dismisses a thumbnail, Enter opens a session on the Agent surface.
-// Cockpit-local, handled here rather than by the global keybinding registry. While a session is zoomed every key here
-// stands down: the zoom's own bindings (bindings.ts' cockpit:zoom-*) hold them.
+// The Cockpit board's own keys: the arrows walk the cursor across the board's tiles and down to the Idle line,
+// Alt+arrows resize the selected tile by a cell, Space zooms a thumbnail or an Idle name, d dismisses a thumbnail,
+// Enter opens a session on the Agent surface. Cockpit-local, handled here rather than by the global keybinding
+// registry. While a session is zoomed every key here stands down: the zoom's own bindings (bindings.ts'
+// cockpit:zoom-*) hold them. While a tile is dragged they stand down too.
 
+import { globalStore } from "@/app/store/jotaiStore";
 import { tabbedControlOwns } from "@/app/store/keybindings/dispatcher";
 import { type KeyboardEvent, type MutableRefObject } from "react";
-import { dismissedCursor, stepCursor, type ArrowKey, type GridPath, type GridTrail } from "./cockpitgridmodel";
+import {
+    ARROW_DIRECTION,
+    dismissedCursor,
+    stepCursor,
+    type ArrowKey,
+    type GridPath,
+    type GridTrail,
+} from "./cockpitgridmodel";
+import type { Direction } from "./cockpitlayoutmodel";
+import { cockpitDragAtom } from "./cockpitlayoutstore";
 
 export type CockpitKeyDeps = {
     path: GridPath;
@@ -21,22 +32,34 @@ export type CockpitKeyDeps = {
     zoomIdle: (agentId: string) => void;
     dismiss: (agentId: string, nextCursor: string | undefined) => void;
     openAgent: (agentId: string) => void;
+    resize: (agentId: string, direction: Direction) => void;
 };
 
 const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 
 export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => void {
-    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, zoomIdle, dismiss, openAgent } = deps;
+    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, zoomIdle, dismiss, openAgent, resize } = deps;
     return (e: KeyboardEvent) => {
-        if (zoomed) {
+        // read at press time: a drag starts and ends without the surface re-rendering
+        if (zoomed || globalStore.get(cockpitDragAtom) != null) {
             return;
         }
         const t = e.target as HTMLElement;
         if (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable) {
             return;
         }
-        // every key here is a bare key: a chord the global dispatcher did not take is not this surface's
-        if (e.ctrlKey || e.altKey || e.metaKey) {
+        // apart from Alt+arrows every key here is a bare key: a chord the global dispatcher did not take is not
+        // this surface's
+        if (e.ctrlKey || e.metaKey) {
+            return;
+        }
+        if (e.altKey) {
+            const direction = ARROW_DIRECTION[e.key as ArrowKey];
+            // one session fills the board, so it has no other size to take
+            if (direction != null && !e.shiftKey && path.grid.length > 1 && path.grid.includes(cursorId!)) {
+                e.preventDefault();
+                resize(cursorId!, direction);
+            }
             return;
         }
         // a button reached with Tab owns Enter and Space, as the dispatcher already lets it

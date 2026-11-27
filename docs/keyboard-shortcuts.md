@@ -125,6 +125,8 @@ A link inside an item view does a full open, even with `Ctrl` held.
 |---|---|
 | `←` / `→` | The session to the left / right on the board (the one sharing most of that edge); along the Idle line, the previous / next name |
 | `↑` / `↓` | The session above / below on the board; down from the board's bottom edge to the Idle line's names (`↑` retraces) |
+| `Alt`+`→` / `↓` | Widen / heighten the selected session's tile by one cell; the others refit around it. The tile shakes when it cannot |
+| `Alt`+`←` / `↑` | Narrow / shorten it by one cell, down to one |
 | `Space` | Zoom the selected session; on an Idle name, zoom it and bring it back to the board |
 | `d` | Dismiss the selected session to the Idle line |
 | `Enter` | Open the selected session on the Agent surface |

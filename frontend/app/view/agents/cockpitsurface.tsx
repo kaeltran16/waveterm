@@ -24,8 +24,8 @@ import type { AgentsViewModel } from "./agents";
 import { CockpitBoard } from "./cockpitboard";
 import { CockpitEmptyState } from "./cockpitemptystate";
 import { anchoredSessions, resolveCursor, type GridPath, type GridTrail } from "./cockpitgridmodel";
-import { sameLayout, seedLayout } from "./cockpitlayoutmodel";
-import { cockpitLayoutsAtom, currentLayout, resetLayout } from "./cockpitlayoutstore";
+import { gridOf, sameLayout, seedLayout, stepSize } from "./cockpitlayoutmodel";
+import { cockpitLayoutsAtom, currentLayout, nudgeTile, resetLayout, setLayout } from "./cockpitlayoutstore";
 import {
     cockpitViewAtomFor,
     cockpitZoomAtom,
@@ -195,6 +195,16 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
             setCursorId(next);
         },
         openAgent,
+        resize: (id, direction) => {
+            const slot = path.grid.indexOf(id);
+            const fit = stepSize(layout, slot, direction, gridOf(sessions.length, narrow));
+            // no such step, or only a fallback short of it: the tile shakes and the layout stays
+            if (fit == null || fit.refused) {
+                nudgeTile(slot);
+            } else {
+                setLayout(sessions.length, narrow, fit.layout);
+            }
+        },
     });
 
     // documentation-only bindings: the cheat sheet lists the Cockpit's keys, which onKeyDown above performs
