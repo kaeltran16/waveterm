@@ -114,6 +114,13 @@ export const easeFluidCss = `cubic-bezier(${MOTION.easeFluid.join(", ")})`;
 // timing lives here, so reduced motion (transition-property: none) still wins over the inline style.
 export const turnTransition = { transitionDuration: `${MOTION.durMicro}s`, transitionTimingFunction: easeFluidCss };
 
+// Tile settle: a Cockpit tile easing to a new rectangle (a refit, a drop, a session count's new grid). Micro, as the
+// prototype pins it: the tile is already where the pointer or the key put it, so this only lands it. CSS, since a
+// tile's box is a calc() of the board's; the property list is a class, so reduced motion (transition-property: none)
+// still wins over the inline timing.
+export const tileSettle = { transitionDuration: `${MOTION.durMicro}s`, transitionTimingFunction: easeFluidCss };
+export const tileSettleClass = "transition-[left,top,width,height] motion-reduce:transition-none";
+
 // Completion settle (moment 4): the one-shot `@keyframes settle` in tailwindsetup.css, gated by useSettle. A
 // literal so Tailwind's scanner sees the class; 0.5s matches useSettle's hold.
 export const settleClass = "animate-[settle_0.5s_ease-out] motion-reduce:animate-none";

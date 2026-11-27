@@ -1,7 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit grid's own keys: the arrows walk the cursor along the path (thumbnails, then the Idle line), Space
+// The Cockpit board's own keys: the arrows walk the cursor across the board's tiles and down to the Idle line, Space
 // zooms a thumbnail or an Idle name, d dismisses a thumbnail, Enter opens a session on the Agent surface.
 // Cockpit-local, handled here rather than by the global keybinding registry. While a session is zoomed every key here
 // stands down: the zoom's own bindings (bindings.ts' cockpit:zoom-*) hold them.

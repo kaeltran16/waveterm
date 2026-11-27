@@ -3,16 +3,27 @@
 //
 // A Cockpit thumbnail: a session's header (name, state chip, age), the last turn of its transcript and a one-line
 // footer naming the run a zoom would show first. Read-only: every reply and answer goes through the zoomed view.
+// The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged.
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
-import { cardVariants, changeFlashClass, indicatorSlide, settleClass } from "@/app/element/motiontokens";
+import {
+    cardVariants,
+    changeFlashClass,
+    errorNudge,
+    indicatorSlide,
+    settleClass,
+    tileSettle,
+    tileSettleClass,
+} from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { motion } from "motion/react";
-import { useMemo } from "react";
+import { motion, useAnimationControls } from "motion/react";
+import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
+import type { Cell } from "./cockpitlayoutmodel";
+import { tileNudgesAtom } from "./cockpitlayoutstore";
 import {
     defaultRun,
     lastTurnEntries,
@@ -157,14 +168,36 @@ function ThumbFooter({ runs, now }: { runs: Run[]; now: number }) {
     );
 }
 
+// plays errorNudge (moment 13) each time the slot's nudge count rises; a tile that only changed slot stays still
+function useTileNudge(slot: number) {
+    const count = useAtomValue(tileNudgesAtom)[slot] ?? 0;
+    const controls = useAnimationControls();
+    const seen = useRef({ slot, count });
+    useEffect(() => {
+        const was = seen.current;
+        seen.current = { slot, count };
+        if (was.slot === slot && count > was.count) {
+            void controls.start("animate");
+        }
+    }, [slot, count]);
+    return controls;
+}
+
 export function CockpitThumbnail({
     session,
+    slot,
+    rect,
+    box,
     selected,
     now,
     onClick,
     onDoubleClick,
 }: {
     session: CockpitSession;
+    slot: number;
+    // the settled rectangle, in cells, and where the board draws it
+    rect: Cell;
+    box: CSSProperties;
     selected: boolean;
     now: number;
     onClick: () => void;
@@ -174,9 +207,9 @@ export function CockpitThumbnail({
     const live = useAtomValue(entriesAtomFor(agent.id));
     const entries = lastTurnEntries(entriesToShow(live, agent.previousInfo), THUMB_ROWS);
     const face = STATE_FACE[state];
+    const nudge = useTileNudge(slot);
     return (
         <motion.div
-            layout
             variants={cardVariants}
             initial="initial"
             animate="animate"
@@ -185,37 +218,54 @@ export function CockpitThumbnail({
             data-cockpit-stop={agent.id}
             data-thumb-state={state}
             data-thumb-selected={selected ? "" : undefined}
+            data-tile-slot={slot}
+            data-tile-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
             onClick={onClick}
             onDoubleClick={onDoubleClick}
-            className={cn(
-                "relative flex min-h-0 cursor-pointer flex-col overflow-hidden rounded-[10px] border bg-surface-raised",
-                face.edge
-            )}
+            style={{ ...box, ...tileSettle }}
+            className={cn("absolute cursor-pointer", tileSettleClass)}
         >
-            {selected ? <SelectionRing /> : null}
-            <div className="flex flex-none items-center gap-2 border-b border-border px-[11px] py-2">
-                <span
-                    className={cn("h-[7px] w-[7px] shrink-0 rounded-full bg-current", runtimeMeta(agent.agent).text)}
-                />
-                <span
-                    data-thumb-name
-                    title={agent.project}
-                    className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-primary"
-                >
-                    {agent.name}
-                </span>
-                <StateChip state={state} />
-                <span className="shrink-0 font-mono text-[11px] text-muted">{formatAge(displayAgeMs(agent, now))}</span>
-            </div>
-            <div
-                data-thumb-transcript
-                className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
+            {/* the face is its own layer, so the nudge's x never meets the entrance's scale; its own controls keep
+                the shell's variant labels from playing the nudge on mount */}
+            <motion.div
+                variants={errorNudge}
+                initial={false}
+                animate={nudge}
+                className={cn(
+                    "relative flex h-full min-h-0 flex-col overflow-hidden rounded-[10px] border bg-surface-raised",
+                    face.edge
+                )}
             >
-                {entries.length > 0 ? (
-                    <NarrationTimeline entries={entries} active={state === "working"} compact still />
-                ) : null}
-            </div>
-            <ThumbFooter runs={runs} now={now} />
+                {selected ? <SelectionRing /> : null}
+                <div className="flex flex-none items-center gap-2 border-b border-border px-[11px] py-2">
+                    <span
+                        className={cn(
+                            "h-[7px] w-[7px] shrink-0 rounded-full bg-current",
+                            runtimeMeta(agent.agent).text
+                        )}
+                    />
+                    <span
+                        data-thumb-name
+                        title={agent.project}
+                        className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-primary"
+                    >
+                        {agent.name}
+                    </span>
+                    <StateChip state={state} />
+                    <span className="shrink-0 font-mono text-[11px] text-muted">
+                        {formatAge(displayAgeMs(agent, now))}
+                    </span>
+                </div>
+                <div
+                    data-thumb-transcript
+                    className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
+                >
+                    {entries.length > 0 ? (
+                        <NarrationTimeline entries={entries} active={state === "working"} compact still />
+                    ) : null}
+                </div>
+                <ThumbFooter runs={runs} now={now} />
+            </motion.div>
         </motion.div>
     );
 }

@@ -1,31 +1,21 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit grid's pure layout: how many columns a width holds, the cursor's arrow path through the thumbnails
-// and the Idle line's names, and the anchored order that keeps each thumbnail in its slot.
+// The Cockpit board's cursor: the arrow path through the tiles, walked across the board's layout, then the Idle
+// line's names, and the anchored order that keeps each tile in its slot.
 
 import { mergeOrder } from "./agentsviewmodel";
+import { neighborTile, type Direction, type Layout } from "./cockpitlayoutmodel";
 import type { CockpitSession } from "./cockpitsessionmodel";
-
-// under this grid width the thumbnails drop to two columns
-export const NARROW_GRID_PX = 1100;
-const WIDE_COLUMNS = 3;
-const NARROW_COLUMNS = 2;
-// rows that fill the viewport; a row past them scrolls at the same height
-export const GRID_ROWS_IN_VIEW = 2;
-
-export function gridColumns(widthPx: number): number {
-    return widthPx < NARROW_GRID_PX ? NARROW_COLUMNS : WIDE_COLUMNS;
-}
 
 export type GridZone = "grid" | "idle";
 export type ArrowKey = "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
 
-// every cursor stop in path order: thumbnails, then the Idle line's names
+// every cursor stop: the tiles by slot with the layout they sit in, then the Idle line's names
 export interface GridPath {
     grid: string[];
     idle: string[];
-    columns: number;
+    layout: Layout;
 }
 
 // the stop the cursor last held in each zone it left, so Up retraces the way Down came
@@ -49,8 +39,7 @@ function below(path: GridPath, zone: GridZone): string | null {
     return null;
 }
 
-// where Up from a zone's top lands: the stop it left in the nearest non-empty zone above, else the grid's last
-// thumbnail
+// where Up from a zone's top lands: the stop it left in the nearest non-empty zone above, else the last slot
 function above(path: GridPath, zone: GridZone, trail: GridTrail): string | null {
     for (const z of ZONES.slice(0, ZONES.indexOf(zone)).reverse()) {
         const ids = path[z];
@@ -66,25 +55,20 @@ function above(path: GridPath, zone: GridZone, trail: GridTrail): string | null 
     return null;
 }
 
+const DIRECTION: Record<ArrowKey, Direction> = {
+    ArrowLeft: "left",
+    ArrowRight: "right",
+    ArrowUp: "up",
+    ArrowDown: "down",
+};
+
+// the tile across that edge; Down off the board's bottom edge goes on to the Idle line
 function stepGrid(path: GridPath, i: number, key: ArrowKey): string | null {
-    const ids = path.grid;
-    const cols = path.columns;
-    switch (key) {
-        case "ArrowLeft":
-            return ids[clamp(i - 1, ids.length)];
-        case "ArrowRight":
-            return ids[clamp(i + 1, ids.length)];
-        case "ArrowUp":
-            return i - cols >= 0 ? ids[i - cols] : ids[i];
-        case "ArrowDown": {
-            if (i + cols < ids.length) {
-                return ids[i + cols];
-            }
-            const lastRow = Math.floor((ids.length - 1) / cols);
-            // a cell with no thumbnail below it, above a shorter bottom row
-            return Math.floor(i / cols) < lastRow ? ids[ids.length - 1] : below(path, "grid");
-        }
+    const next = path.layout[i] == null ? null : neighborTile(path.layout, i, DIRECTION[key]);
+    if (next != null) {
+        return path.grid[next];
     }
+    return key === "ArrowDown" ? below(path, "grid") : null;
 }
 
 function stepZone(path: GridPath, zone: GridZone, i: number, key: ArrowKey, trail: GridTrail): string | null {

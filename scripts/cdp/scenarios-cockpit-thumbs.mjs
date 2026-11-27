@@ -6,9 +6,11 @@
 // Seeding order matters (cockpitsessionstore.ts): the roster first, so no wait on a loaded run ever reads its
 // conductor as gone and latches as yours.
 //
-// Steps: grid (the Span board's tile face, footers and Hub link), escalated (the Escalated board and the popup it
-// raises), click (click selects, double-click zooms), all-dismissed (a blank board with the Idle line full), keys (the
-// grid keys), hub-link (the header's link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards),
+// Steps: grid (the Span board's tile face, footers and Hub link, and its tiles at WIDE 6's seed), escalated (the
+// Escalated board and the popup it raises), click (click selects, double-click zooms), all-dismissed (a blank board
+// with the Idle line full), count (a session leaving moves the board to five's grid, its return to six's layout),
+// reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), keys (the
+// board keys), hub-link (the header's link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards),
 // zoom-keys (the zoom keys). The runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
@@ -251,6 +253,10 @@ const READ = `(() => {
             nameTitle: name?.getAttribute("title") ?? null,
             footer: flat(footer),
             footerItems: footer?.children.length ?? 0,
+            slot: t.dataset.tileSlot == null ? null : Number(t.dataset.tileSlot),
+            rect: t.dataset.tileRect ?? null,
+            // its layout box inside the board: offsets skip the entrance's scale
+            box: { l: t.offsetLeft, t: t.offsetTop, w: t.offsetWidth, h: t.offsetHeight },
             selected: t.querySelector("[data-cockpit-ring]") != null,
             runs: [...t.querySelectorAll("[data-run-line]")].map(line),
             noRuns: t.querySelector("[data-thumb-no-runs]") != null,
@@ -262,8 +268,12 @@ const READ = `(() => {
     const idle = document.querySelector("[data-cockpit-idle]");
     const hub = document.querySelector("[data-cockpit-hub-link]");
     const surface = document.querySelector("[data-cockpit-surface]");
+    const board = document.querySelector("[data-cockpit-board]");
     return {
         thumbs,
+        board: board ? { grid: board.dataset.grid, w: board.clientWidth, h: board.clientHeight } : null,
+        resetShown: document.querySelector("[data-cockpit-reset-layout]") != null,
+        count: flat(document.querySelector("[data-cockpit-session-count]")),
         turn: flat(document.querySelector("[data-cockpit-turn-count]")),
         idleNames: [...(idle?.querySelectorAll("[data-idle-name]") ?? [])].map((b) => b.dataset.idleName),
         idleCount: flat(idle?.querySelector("[data-idle-count]")),
@@ -371,6 +381,42 @@ const press = (h, keys) =>
 
 const setCursor = (h, id) =>
     agentPage(h, `globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(id)}); await nap(300); return true;`);
+
+// the board's gap (TILE_GAP_PX in cockpitlayoutmodel.ts) and the prototype's seeds, each slot's [x, y, w, h]
+const GAP_PX = 10;
+const WIDE6 = { grid: "3x4", rects: [[0, 0, 1, 2], [1, 0, 1, 2], [2, 0, 1, 2], [0, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1, 2]] };
+const WIDE5 = { grid: "2x3", rects: [[0, 0, 1, 2], [1, 0, 1, 1], [1, 1, 1, 1], [1, 2, 1, 1], [0, 2, 1, 1]] };
+const NARROW6 = { grid: "4x3", rects: [[0, 0, 2, 1], [2, 0, 2, 1], [0, 1, 2, 1], [2, 1, 2, 1], [0, 2, 2, 1], [2, 2, 2, 1]] };
+// a layout for six that no table seeds: slot 0 takes the top-left four cells
+const CUSTOM6 = { grid: "3x4", rects: [[0, 0, 2, 2], [2, 0, 1, 2], [0, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1, 1], [2, 3, 1, 1]] };
+const asLayout = (want) => Object.fromEntries(want.rects.map(([x, y, w, h], slot) => [slot, { x, y, w, h }]));
+// verify's viewport (VERIFY_VIEWPORT in verify.mjs), and one under the board's 1100 px narrow threshold
+const VIEW_WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+const VIEW_NARROW = { ...VIEW_WIDE, width: 1000 };
+
+// every tile settled at its rectangle on that grid, in slot order: each cell's share of the board with the gap
+// between tiles. Also runs in the page (waitGrid), so it reads nothing outside itself
+function onGrid(b, want, gap) {
+    if (b.board?.grid !== want.grid || b.thumbs.length !== want.rects.length) return false;
+    const [c, r] = want.grid.split("x").map(Number);
+    const cw = (b.board.w + gap) / c;
+    const ch = (b.board.h + gap) / r;
+    const near = (a, e) => Math.abs(a - e) <= 1;
+    return b.thumbs.every((t, i) => {
+        const R = want.rects[t.slot];
+        if (t.slot !== i || R == null) return false;
+        const [x, y, w, h] = R;
+        return t.rect === R.join(",") && near(t.box.l, x * cw) && near(t.box.t, y * ch) &&
+            near(t.box.w, w * cw - gap) && near(t.box.h, h * ch - gap);
+    });
+}
+
+const waitGrid = (h, want) => waitBoard(h, `(b) => (${onGrid.toString()})(b, ${JSON.stringify(want)}, ${GAP_PX})`);
+
+const layoutStore = (h, js) =>
+    agentPage(h, `const L = await mod("app/view/agents/cockpitlayoutstore.ts"); ${js} return true;`);
+
+const tiles = (b) => b.thumbs.map((t) => [t.id, t.slot, t.rect, t.box]);
 
 const ids = (keys) => keys.map((k) => S[k].id);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -504,6 +550,13 @@ export const cockpitThumbs = {
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
             JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
         );
+        const seeded = await waitGrid(h, WIDE6);
+        const g = await read(h);
+        rec(
+            "grid: the six tiles sit in the anchored order at WIDE 6's seed rectangles on a 3x4 board, covering it with 10 px gaps; no Reset layout",
+            seeded && same(g.thumbs.map((t) => t.id), ids(GRID)) && !g.resetShown,
+            JSON.stringify({ board: g.board, tiles: tiles(g), resetShown: g.resetShown })
+        );
 
         // escalated: the Watching conductor's timer runs out
         const esc = await agentPage(
@@ -618,26 +671,89 @@ export const cockpitThumbs = {
             JSON.stringify({ thumbs: allIdle.thumbs.map((t) => t.id), emptyState: allIdle.emptyState, idle: allIdle.idleNames, idleCount: allIdle.idleCount, restored })
         );
 
-        // keys: the grid keys. The grid takes three columns, or two under 1100 px
-        const columns = await h.ev(
-            `getComputedStyle(document.querySelector("[data-cockpit-grid]")).gridTemplateColumns.split(" ").length`
+        // count: with a layout stored for six, a session leaving moves the board to five's grid at its seed, and its
+        // return brings back the layout stored for six
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const custom = await waitGrid(h, CUSTOM6);
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.dismissSession(${JSON.stringify(S.next.id)}); return true;`
         );
-        // the dev roster is the fixture alone: det plan ws / kafka nas next in three columns, det plan / ws kafka /
-        // nas next in two
+        const five = (await waitGrid(h, WIDE5)) && (await waitBoard(h, `(b) => b.count === "5 sessions · all projects"`));
+        const c5 = await read(h);
+        await h.shot(SHOT("2d", "count-five"));
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
+        );
+        const six = (await waitGrid(h, CUSTOM6)) && (await waitBoard(h, `(b) => b.count === "6 sessions · all projects"`));
+        const c6 = await read(h);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const reseeded = await waitGrid(h, WIDE6);
+        rec(
+            "count: dismissing a tile moves the board to five's 2x3 grid at its seed, the header reading 5 sessions and no Reset layout; un-dismissing brings back six's 3x4 with the layout stored for six, the returning session in the last slot",
+            custom &&
+                five &&
+                same(c5.thumbs.map((t) => t.id), ids(GRID.slice(0, 5))) &&
+                !c5.resetShown &&
+                six &&
+                c6.thumbs[5]?.id === S.next.id &&
+                c6.resetShown &&
+                reseeded,
+            JSON.stringify({ custom, five, board5: c5.board, tiles5: tiles(c5), count5: c5.count, six, board6: c6.board, tiles6: tiles(c6), reseeded })
+        );
+
+        // reset: a stored layout shows Reset layout; a click on it returns every tile to the seed
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const changed = (await waitGrid(h, CUSTOM6)) && (await waitBoard(h, `(b) => b.resetShown`));
+        await h.shot(SHOT("2e", "reset-shown"));
+        await agentPage(h, `document.querySelector("[data-cockpit-reset-layout]")?.click(); return true;`);
+        const resetBack = await waitGrid(h, WIDE6);
+        const rs = await read(h);
+        rec(
+            "reset: a non-seed layout for six written through setLayout shows Reset layout; clicking it returns every tile to WIDE 6's seed and the button goes",
+            changed && resetBack && !rs.resetShown,
+            JSON.stringify({ changed, resetBack, tiles: tiles(rs), resetShown: rs.resetShown })
+        );
+
+        // narrow: under 1100 px the board takes NARROW 6's seed; back at verify's viewport the stored wide layout returns
+        await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(CUSTOM6))});`);
+        const stored = await waitGrid(h, CUSTOM6);
+        let narrowed = false;
+        let nr = null;
+        try {
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_NARROW);
+            narrowed = await waitGrid(h, NARROW6);
+            nr = await read(h);
+            await h.shot(SHOT("2f", "narrow"));
+        } finally {
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
+        }
+        const widened = await waitGrid(h, CUSTOM6);
+        await layoutStore(h, `L.resetLayout(6, false);`);
+        const wideSeed = await waitGrid(h, WIDE6);
+        rec(
+            "narrow: with a custom wide layout stored, a viewport under 1100 px puts the board on NARROW 6's 4x3 at its seed rectangles; restoring the viewport brings back the stored wide layout",
+            stored && narrowed && widened && wideSeed,
+            JSON.stringify({ stored, narrowed, board: nr?.board, tiles: nr && tiles(nr), widened, wideSeed })
+        );
+
+        // keys: the board keys, walking the seed. The dev roster is the fixture alone: WIDE 6 has det plan ws over
+        // kafka nas next, NARROW 6 det plan / ws kafka / nas next
         const lead = await read(h);
+        const wide = lead.board?.grid === WIDE6.grid;
         const gridIds = lead.thumbs.map((t) => t.id);
         await setCursor(h, S.det.id);
         const walkKeys = ["ArrowRight", "ArrowDown", "ArrowDown", "ArrowRight", "ArrowUp", "ArrowUp"];
         const firstIdle = lead.idleNames[0];
-        const want =
-            columns === 3
-                ? [S.plan.id, S.nas.id, firstIdle, lead.idleNames[1], S.nas.id, S.plan.id]
-                : [S.plan.id, S.kafka.id, S.next.id, S.next.id, S.kafka.id, S.plan.id];
+        const want = wide
+            ? [S.plan.id, S.nas.id, firstIdle, lead.idleNames[1], S.nas.id, S.plan.id]
+            : [S.plan.id, S.kafka.id, S.next.id, S.next.id, S.kafka.id, S.plan.id];
         const walk = await press(h, walkKeys);
         rec(
-            `keys: the arrows move the ring along the path (${columns} columns): thumbnails, down to the Idle line, and Up retraces`,
+            `keys: the arrows walk the ${lead.board?.grid} board's seed spatially: to the tile across each edge, Down off the bottom edge to the Idle line, and Up retraces`,
             same(gridIds, ids(GRID)) && same(walk.map((w) => w.ring), want) && same(walk.map((w) => w.cursor), want),
-            JSON.stringify({ columns, gridIds, want, walk })
+            JSON.stringify({ grid: lead.board?.grid, gridIds, want, walk })
         );
 
         // d: the selected thumbnail leaves for the Idle line and its count rises
@@ -849,6 +965,8 @@ export const cockpitThumbs = {
                 `const C = await mod("app/view/agents/cockpitsessionstore.ts");
                 const A = await mod("app/view/agents/attentionstore.ts");
                 const T = await mod("app/view/agents/shelltasksstore.ts");
+                const L = await mod("app/view/agents/cockpitlayoutstore.ts");
+                L.resetLayout(6, false);
                 localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                 globalStore.set(C.cockpitZoomAtom, null);
                 globalStore.set(C.cockpitRunsAtom, (prev) => {

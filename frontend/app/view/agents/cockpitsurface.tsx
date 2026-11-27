@@ -1,11 +1,12 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit's Grid board: every session you talk to as a read-only thumbnail in its anchored slot, and the Idle
-// line of dismissed and quiet sessions. Runs stay in Hub: the header links there with its counts. What each session
-// is, its runs and whose each run's wait is come from the shell (cockpitsessionstore.ts); the layout and the arrow
-// path from cockpitgridmodel.ts. Every project shows, whatever the app bar's scope. Space zooms a session: the zoomed
-// view (cockpitzoom.tsx) lies over the grid, which stays mounted under it so Esc lands back on the same thumbnail.
+// The Cockpit: every session you talk to as a read-only tile on the Span board (cockpitboard.tsx) in its anchored
+// slot, and the Idle line of dismissed and quiet sessions. Runs stay in Hub: the header links there with its counts.
+// What each session is, its runs and whose each run's wait is come from the shell (cockpitsessionstore.ts); the
+// board's layout from cockpitlayoutstore.ts, the arrow path across it from cockpitgridmodel.ts. Every project shows,
+// whatever the app bar's scope. Space zooms a session: the zoomed view (cockpitzoom.tsx) lies over the board, which
+// stays mounted under it so Esc lands back on the same thumbnail.
 
 import { cardVariants } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
@@ -18,17 +19,13 @@ import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentsViewModel } from "./agents";
+import { CockpitBoard } from "./cockpitboard";
 import { CockpitEmptyState } from "./cockpitemptystate";
-import {
-    GRID_ROWS_IN_VIEW,
-    anchoredSessions,
-    gridColumns,
-    resolveCursor,
-    type GridPath,
-    type GridTrail,
-} from "./cockpitgridmodel";
+import { anchoredSessions, resolveCursor, type GridPath, type GridTrail } from "./cockpitgridmodel";
+import { sameLayout, seedLayout } from "./cockpitlayoutmodel";
+import { cockpitLayoutsAtom, currentLayout, resetLayout } from "./cockpitlayoutstore";
 import {
     cockpitViewAtomFor,
     cockpitZoomAtom,
@@ -36,15 +33,15 @@ import {
     hubRunCountsAtomFor,
     undismissSession,
 } from "./cockpitsessionstore";
-import { CockpitThumbnail, SelectionRing } from "./cockpitthumbnail";
+import { SelectionRing } from "./cockpitthumbnail";
 import { CockpitZoom } from "./cockpitzoom";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
 import { useCockpitKeyboard } from "./usecockpitkeyboard";
 
-// the gap between thumbnails, in px: gap-3.5
-const GRID_GAP_PX = 14;
+// under this surface width the board takes each count's NARROW table
+const NARROW_PX = 1100;
 
 // what useRunDigests needs of a listed run: its channel and, for a dag run, its dag
 function digestReadsAtom(runs: Run[]) {
@@ -60,28 +57,21 @@ function digestReadsAtom(runs: Run[]) {
     );
 }
 
-// the grid's content box, for its columns and the two rows that fill it
-function useGridBox() {
-    const ref = useRef<HTMLDivElement>(null);
-    const [box, setBox] = useState({ width: 0, height: 0 });
-    useEffect(() => {
+// whether the surface is narrower than NARROW_PX, measured before paint so a narrow window never flashes the wide grid
+function useNarrow(ref: RefObject<HTMLElement>): boolean {
+    const [narrow, setNarrow] = useState(false);
+    useLayoutEffect(() => {
         const el = ref.current;
         if (!el) {
             return;
         }
-        const measure = () => {
-            const cs = getComputedStyle(el);
-            setBox({
-                width: el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
-                height: el.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
-            });
-        };
+        const measure = () => setNarrow(el.clientWidth < NARROW_PX);
         const ro = new ResizeObserver(measure);
         ro.observe(el);
         measure();
         return () => ro.disconnect();
     }, []);
-    return { ref, ...box };
+    return narrow;
 }
 
 export function CockpitSurface({ model }: { model: AgentsViewModel }) {
@@ -121,13 +111,14 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const digestReads = useAtomValue(useMemo(() => digestReadsAtom(listed), [listedKey]));
     useRunDigests(digestReads);
 
-    const grid = useGridBox();
-    const columns = gridColumns(grid.width);
-    const rowPx = Math.max(0, (grid.height - GRID_GAP_PX * (GRID_ROWS_IN_VIEW - 1)) / GRID_ROWS_IN_VIEW);
+    const containerRef = useRef<HTMLDivElement>(null);
+    const narrow = useNarrow(containerRef);
+    const layout = currentLayout(sessions.length, narrow, useAtomValue(cockpitLayoutsAtom));
+    const changed = !sameLayout(layout, seedLayout(sessions.length, narrow));
     const path: GridPath = {
         grid: sessions.map((s) => s.agent.id),
         idle: view.idle.map((s) => s.agent.id),
-        columns,
+        layout,
     };
     const pathKey = [path.grid, path.idle].map((z) => z.join(",")).join("|");
 
@@ -161,7 +152,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [zoomId, seeded, zoomed]);
 
-    const containerRef = useRef<HTMLDivElement>(null);
     const zoomLayerRef = useRef<HTMLDivElement>(null);
     // the zoomed view leaving takes focus with it when focus was inside, which would leave the grid's keys dead
     useEffect(() => {
@@ -241,6 +231,16 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             </span>
                         ) : null}
                         <span className="flex-1" />
+                        {changed ? (
+                            <button
+                                type="button"
+                                data-cockpit-reset-layout
+                                onClick={() => resetLayout(sessions.length, narrow)}
+                                className="h-6 cursor-pointer whitespace-nowrap rounded-[6px] border border-edge-mid px-[9px] text-[12px] text-ink-mid hover:text-secondary"
+                            >
+                                Reset layout
+                            </button>
+                        ) : null}
                         <HubLink model={model} />
                     </header>
 
@@ -251,28 +251,15 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             ) : !seeded ? (
                                 <CockpitGridSkeleton />
                             ) : null}
-                            <div ref={grid.ref} className="min-h-0 flex-1 overflow-y-auto px-[22px]">
-                                <div
-                                    data-cockpit-grid
-                                    className="grid gap-3.5"
-                                    style={{
-                                        gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                                        gridAutoRows: rowPx > 0 ? `${rowPx}px` : undefined,
-                                    }}
-                                >
-                                    <AnimatePresence initial={false} mode="popLayout">
-                                        {sessions.map((s) => (
-                                            <CockpitThumbnail
-                                                key={s.agent.id}
-                                                session={s}
-                                                selected={cursorId === s.agent.id}
-                                                now={now}
-                                                onClick={() => setCursorId(s.agent.id)}
-                                                onDoubleClick={() => zoom(s.agent.id)}
-                                            />
-                                        ))}
-                                    </AnimatePresence>
-                                </div>
+                            <div className="flex min-h-0 flex-1 px-[22px]">
+                                <CockpitBoard
+                                    sessions={sessions}
+                                    narrow={narrow}
+                                    now={now}
+                                    cursorId={cursorId}
+                                    onSelect={setCursorId}
+                                    onZoom={zoom}
+                                />
                             </div>
                         </div>
 

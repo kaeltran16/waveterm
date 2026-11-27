@@ -10,7 +10,12 @@ import type { KeyboardEvent } from "react";
 import type { GridPath } from "./cockpitgridmodel";
 import { useCockpitKeyboard, type CockpitKeyDeps } from "./usecockpitkeyboard";
 
-const PATH: GridPath = { grid: ["a", "b", "c"], idle: ["i1"], columns: 3 };
+// three tiles side by side
+const PATH: GridPath = {
+    grid: ["a", "b", "c"],
+    idle: ["i1"],
+    layout: { 0: { x: 0, y: 0, w: 1, h: 1 }, 1: { x: 1, y: 0, w: 1, h: 1 }, 2: { x: 2, y: 0, w: 1, h: 1 } },
+};
 
 function handler(cursorId: string, zoomed = false) {
     const deps = {
@@ -39,7 +44,7 @@ describe("the Cockpit grid's keys", () => {
         ["d on a thumbnail dismisses it, the cursor taking the next", "b", "d", (d) => d.dismiss, ["b", "c"]],
         ["Enter on a thumbnail opens it on the Agent surface", "b", "Enter", (d) => d.openAgent, ["b"]],
         ["Enter on an Idle name opens it on the Agent surface", "i1", "Enter", (d) => d.openAgent, ["i1"]],
-        ["an arrow moves the cursor along the path", "b", "ArrowRight", (d) => d.setCursorId, ["c"]],
+        ["an arrow moves the cursor to the tile beside", "b", "ArrowRight", (d) => d.setCursorId, ["c"]],
     ])("%s", (_, cursor, key, pick, args) => {
         const { deps, onKey } = handler(cursor);
         const e = press(key);

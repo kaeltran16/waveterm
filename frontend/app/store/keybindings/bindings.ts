@@ -1016,7 +1016,7 @@ export function buildJarvisBindings(): Binding[] {
 }
 
 // Cockpit-grid triage keys. The rich cockpit surface handles these itself (usecockpitkeyboard.ts) —
-// they need live cursor + DOM state (the grid's columns, the Idle line) that the registry has no clean
+// they need live cursor + layout state (the board's tiles, the Idle line) that the registry has no clean
 // hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns false
 // so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
 // the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
@@ -1036,7 +1036,11 @@ export function buildCockpitBindings(): Binding[] {
         run: () => false, // never consume — usecockpitkeyboard.ts performs the action
     });
     return [
-        doc("cockpit:move", "ArrowDown", "Move between sessions (← → ↑ ↓); down from the last row to the Idle line"),
+        doc(
+            "cockpit:move",
+            "ArrowDown",
+            "Move to the session across that edge (← → ↑ ↓); down from the board's bottom edge to the Idle line"
+        ),
         doc("cockpit:zoom", "Space", "Zoom the session; on an Idle name, zoom it back in"),
         doc("cockpit:dismiss", "d", "Dismiss the session to the Idle line"),
         doc("cockpit:open", "Enter", "Open the session on the Agent surface"),
