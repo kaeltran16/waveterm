@@ -339,7 +339,7 @@ export function CockpitThumbnail({
                     face.edge
                 )}
             >
-                {selected ? <SelectionRing /> : null}
+                {selected && !zoomed ? <SelectionRing /> : null}
                 <div
                     data-tile-header
                     onPointerDown={onGrab ? (e) => onGrab("move", e) : undefined}

@@ -245,9 +245,13 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                     initial="initial"
                                     animate="animate"
                                     exit="exit"
-                                    className="whitespace-nowrap text-[12.5px] text-muted"
+                                    className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
                                 >
-                                    Esc returns to all {sessions.length}
+                                    {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
+                                    <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                                        Esc
+                                    </kbd>{" "}
+                                    returns to all {sessions.length}
                                 </motion.span>
                             ) : null}
                         </AnimatePresence>

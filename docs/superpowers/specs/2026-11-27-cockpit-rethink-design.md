@@ -247,7 +247,11 @@ zoomed view's body. Where this section and the text above disagree, this section
   preview, the release settle, Esc's settle-back and the lift's fade animate. While a drag is on the surface's
   other keys stand down and Esc cancels it.
 - **Alt+arrows** grow (Right, Down) or shrink (Left, Up) the selected tile by one cell (never below 1x1) through
-  the same fit, a shrink undoing the grow before it; a request that falls back or cannot change anything nudges the
+  the same fit. A grow moves the right / bottom edge out, or the left / top edge once the right / bottom one is on
+  the board's far edge. A shrink pulls the right / bottom edge in, unless that edge is on the board's far edge and
+  the left / top one is off the board's near edge: then the left / top edge comes in. So a tile that grew onto the
+  far edge shrinks from its start (on WIDE 6, x=1,w=1 grows to x=1,w=2, then shrinks to x=2,w=1). A request that
+  falls back or cannot change anything nudges the
   tile (moment 13). Ignored while zoomed, during a drag, or with one
   session.
 - **Arrow keys walk space:** an arrow moves to the tile sharing that edge with the most overlap (ties: the lower

@@ -1030,6 +1030,11 @@ export const cockpitThumbs = {
                 .filter((t) => t.dataset.cockpitThumb !== ${kafkaId}).every((t) => getComputedStyle(t).opacity === "0")`
         );
         const zoomedHeader = (await read(h)).header;
+        // the canvas draws Esc as a key chip and hides the ring on the zoomed tile
+        const zoomedFace = await h.ev(
+            `({ kbd: document.querySelector("[data-cockpit-zoom-hint] kbd")?.textContent.trim() ?? null,
+                ring: document.querySelector("[data-cockpit-ring]") != null })`
+        );
         await h.shot(SHOT(11, "zoom-morphed"));
         const keysOut = await pressTimed(h, "Escape", S.kafka.id);
         const returned = await waitBoard(
@@ -1067,7 +1072,7 @@ export const cockpitThumbs = {
         await h.shot(SHOT(12, "zoom-enter"));
         const board = { w: cellBoard.board?.w ?? 0, h: cellBoard.board?.h ?? 0 };
         rec(
-            "zoom-keys: Space morphs the selected tile toward the board (half way: between its cell and the board, the others part faded), filling it with the others at 0 and the header reading 'Esc returns to all N'; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
+            "zoom-keys: Space morphs the selected tile toward the board (half way: between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
             cell != null &&
                 keysIn.mid != null &&
                 between(keysIn.mid.box, cell.box, board) &&
@@ -1075,6 +1080,9 @@ export const cockpitThumbs = {
                 keysIn.mid.others.every((o) => o > 0 && o < 1) &&
                 filled &&
                 zoomedBoard &&
+                zoomedHeader.includes(`Esc returns to all ${GRID.length}`) &&
+                zoomedFace?.kbd === "Esc" &&
+                zoomedFace.ring === false &&
                 returned &&
                 escCursor === S.kafka.id &&
                 spaceIn &&
@@ -1084,7 +1092,7 @@ export const cockpitThumbs = {
                 enterSurface === SURFACE_LABEL.agent &&
                 enterFocus === S.kafka.id,
             // the frame samples are recorded, not asserted
-            JSON.stringify({ cell, board, keysIn, keysOut, zoomedHeader, returned, escCursor, spaceIn, spaceOut, dbl, enterSurface, enterFocus })
+            JSON.stringify({ cell, board, keysIn, keysOut, zoomedHeader, zoomedFace, returned, escCursor, spaceIn, spaceOut, dbl, enterSurface, enterFocus })
         );
         await clearZoom(h);
         await h.goto("cockpit");
