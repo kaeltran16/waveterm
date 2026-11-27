@@ -4,15 +4,20 @@
 // The Cockpit's Span board: every session's tile at its rectangle on the session count's grid, as shares of the
 // board with the gap between them. The layout is the count's remembered one or its seed (cockpitlayoutstore.ts); a
 // session starting or ending moves the board to the new count's grid, its tile entering (moment 1) or leaving
-// (moment 2) while the rest settle. The selection belongs to the surface, which passes it in.
+// (moment 2) while the rest settle. The selection belongs to the surface, which passes it in. With two or more
+// sessions each tile can be dragged (usetiledrag.ts): while a drag is on the grid's cells show, and a dashed target
+// marks where the dragged tile lands.
 
+import { errorNudge, tileSettle, tileSettleClass } from "@/app/element/motiontokens";
+import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AnimatePresence } from "motion/react";
-import type { CSSProperties } from "react";
-import { gridOf, TILE_GAP_PX, type Cell, type Grid } from "./cockpitlayoutmodel";
+import { AnimatePresence, motion, useAnimationControls } from "motion/react";
+import { useEffect, useRef, type CSSProperties } from "react";
+import { gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
 import { CockpitThumbnail } from "./cockpitthumbnail";
+import { useTileDrag, type TileDrag } from "./usetiledrag";
 
 // n cells of total along the board, each cell's share carrying one gap; a size drops the gap after its last cell
 const along = (n: number, total: number) => `calc((100% + ${TILE_GAP_PX}px) * ${n} / ${total})`;
@@ -21,6 +26,8 @@ const sized = (n: number, total: number) => `calc((100% + ${TILE_GAP_PX}px) * ${
 export function tileBox(t: Cell, g: Grid): CSSProperties {
     return { left: along(t.x, g.c), top: along(t.y, g.r), width: sized(t.w, g.c), height: sized(t.h, g.r) };
 }
+
+const pxBox = (b: Box): CSSProperties => ({ left: b.l, top: b.t, width: b.r - b.l, height: b.b - b.t });
 
 export function CockpitBoard({
     sessions,
@@ -41,23 +48,111 @@ export function CockpitBoard({
     const layouts = useAtomValue(cockpitLayoutsAtom);
     const grid = gridOf(sessions.length, narrow);
     const layout = currentLayout(sessions.length, narrow, layouts);
+    const boardRef = useRef<HTMLDivElement>(null);
+    const { drag, raised, grab, clickGuarded } = useTileDrag({ boardRef, n: sessions.length, narrow, layout });
+    const shown = drag?.layout ?? layout;
+    const draggable = sessions.length > 1;
     return (
-        <div data-cockpit-board data-grid={`${grid.c}x${grid.r}`} className="relative min-h-0 min-w-0 flex-1">
+        <div
+            ref={boardRef}
+            data-cockpit-board
+            data-grid={`${grid.c}x${grid.r}`}
+            className="relative min-h-0 min-w-0 flex-1"
+        >
+            {drag ? <SnapCells grid={grid} /> : null}
             <AnimatePresence initial={false}>
-                {sessions.map((s, slot) => (
-                    <CockpitThumbnail
-                        key={s.agent.id}
-                        session={s}
-                        slot={slot}
-                        rect={layout[slot]}
-                        box={tileBox(layout[slot], grid)}
-                        selected={cursorId === s.agent.id}
-                        now={now}
-                        onClick={() => onSelect(s.agent.id)}
-                        onDoubleClick={() => onZoom(s.agent.id)}
-                    />
-                ))}
+                {sessions.map((s, slot) => {
+                    const dragging = drag?.slot === slot;
+                    return (
+                        <CockpitThumbnail
+                            key={s.agent.id}
+                            session={s}
+                            slot={slot}
+                            rect={shown[slot]}
+                            box={dragging ? pxBox(drag.live) : tileBox(shown[slot], grid)}
+                            dragging={dragging}
+                            raised={raised === slot}
+                            selected={cursorId === s.agent.id}
+                            now={now}
+                            onClick={() => {
+                                if (!clickGuarded()) {
+                                    onSelect(s.agent.id);
+                                }
+                            }}
+                            onDoubleClick={() => {
+                                if (!clickGuarded()) {
+                                    onZoom(s.agent.id);
+                                }
+                            }}
+                            onGrab={
+                                draggable
+                                    ? (how, e) => {
+                                          onSelect(s.agent.id);
+                                          grab(slot, how, e);
+                                      }
+                                    : undefined
+                            }
+                        />
+                    );
+                })}
             </AnimatePresence>
+            {drag ? <SnapTarget drag={drag} grid={grid} /> : null}
+        </div>
+    );
+}
+
+// every cell of the grid as a faint outline under the tiles, so the cells no tile covers show
+function SnapCells({ grid }: { grid: Grid }) {
+    return (
+        <div aria-hidden className="pointer-events-none absolute inset-0">
+            {Array.from({ length: grid.c * grid.r }, (_, i) => (
+                <div
+                    key={i}
+                    data-snap-cell
+                    style={tileBox({ x: i % grid.c, y: Math.floor(i / grid.c), w: 1, h: 1 }, grid)}
+                    className="absolute rounded-[10px] border border-dashed border-edge-strong"
+                />
+            ))}
+        </div>
+    );
+}
+
+// where the dragged tile lands, with its size in cells; warning-amber while the request is refused, nudging once
+// for each newly refused one (moment 13)
+function SnapTarget({ drag, grid }: { drag: TileDrag; grid: Grid }) {
+    const nudge = useAnimationControls();
+    useEffect(() => {
+        if (drag.refusals > 0) {
+            void nudge.start("animate");
+        }
+    }, [drag.refusals]);
+    return (
+        <div
+            aria-hidden
+            data-snap-target
+            data-snap-refused={drag.refused ? "" : undefined}
+            style={{ ...tileBox(drag.target, grid), ...tileSettle }}
+            className={cn("pointer-events-none absolute z-[3]", tileSettleClass)}
+        >
+            <motion.div
+                variants={errorNudge}
+                initial={false}
+                animate={nudge}
+                className={cn(
+                    "flex h-full w-full items-center justify-center rounded-[10px] border-[1.5px] border-dashed",
+                    drag.refused ? "border-warning bg-warning/[0.06]" : "border-accent bg-accent/[0.06]"
+                )}
+            >
+                <span
+                    data-snap-chip
+                    className={cn(
+                        "rounded-[5px] border bg-surface-raised px-[7px] py-0.5 font-mono text-[11.5px] font-semibold",
+                        drag.refused ? "border-warning text-warning" : "border-accent text-accent"
+                    )}
+                >
+                    {drag.target.w} × {drag.target.h}
+                </span>
+            </motion.div>
         </div>
     );
 }

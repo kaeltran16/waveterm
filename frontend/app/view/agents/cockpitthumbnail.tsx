@@ -3,7 +3,8 @@
 //
 // A Cockpit thumbnail: a session's header (name, state chip, age), the last turn of its transcript and a one-line
 // footer naming the run a zoom would show first. Read-only: every reply and answer goes through the zoomed view.
-// The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged.
+// The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
+// onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts).
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
@@ -12,6 +13,7 @@ import {
     changeFlashClass,
     errorNudge,
     indicatorSlide,
+    reorderLift,
     settleClass,
     tileSettle,
     tileSettleClass,
@@ -19,10 +21,10 @@ import {
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { motion, useAnimationControls } from "motion/react";
-import { useEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent } from "react";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
-import type { Cell } from "./cockpitlayoutmodel";
+import type { Cell, Side } from "./cockpitlayoutmodel";
 import { tileNudgesAtom } from "./cockpitlayoutstore";
 import {
     defaultRun,
@@ -39,6 +41,7 @@ import { NarrationTimeline } from "./narrationtimeline";
 import { runTitle } from "./runlineage";
 import { runDigestsAtom } from "./runlineagestore";
 import { runtimeMeta } from "./runtimemeta";
+import type { Grab } from "./usetiledrag";
 
 // the newest rows of the last turn a thumbnail draws
 export const THUMB_ROWS = 8;
@@ -155,7 +158,7 @@ function ThumbFooter({ runs, now }: { runs: Run[]; now: number }) {
     return (
         <div
             data-thumb-footer
-            className="flex-none border-t border-border px-[11px] pb-2 pt-[7px] text-[12px] text-muted"
+            className="flex-none border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
         >
             {run != null ? (
                 <FooterRunLine run={run} count={runs.length} now={now} />
@@ -165,6 +168,49 @@ function ThumbFooter({ runs, now }: { runs: Run[]; now: number }) {
                 </span>
             )}
         </div>
+    );
+}
+
+// the prototype's edge handles: each inset from the corners, the right and bottom ones clear of the grip
+const EDGES: { side: Side; className: string }[] = [
+    { side: "l", className: "left-0 top-3 bottom-3 w-2 cursor-ew-resize" },
+    { side: "r", className: "right-0 top-3 bottom-[26px] w-2 cursor-ew-resize" },
+    { side: "t", className: "top-0 left-3 right-3 h-1.5 cursor-ns-resize" },
+    { side: "b", className: "bottom-0 left-3 right-[26px] h-2 cursor-ns-resize" },
+];
+const CORNER: Side[] = ["r", "b"];
+
+function DragHandles({ onGrab }: { onGrab: (how: Grab, e: PointerEvent<HTMLElement>) => void }) {
+    return (
+        <>
+            {EDGES.map(({ side, className }) => (
+                <span
+                    key={side}
+                    aria-hidden
+                    data-tile-edge={side}
+                    onPointerDown={(e) => onGrab([side], e)}
+                    className={cn("absolute z-[1] touch-none rounded-[3px] hover:bg-accent/35", className)}
+                />
+            ))}
+            <span
+                role="button"
+                aria-label="Resize this tile"
+                title="Drag to resize width and height"
+                data-tile-grip
+                onPointerDown={(e) => onGrab(CORNER, e)}
+                className="absolute bottom-[3px] right-[3px] z-[1] flex h-5 w-5 cursor-nwse-resize touch-none items-center justify-center text-ink-faint hover:text-accent"
+            >
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                    <path
+                        d="M9 1L1 9M9 5L5 9"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                    />
+                </svg>
+            </span>
+        </>
     );
 }
 
@@ -188,20 +234,30 @@ export function CockpitThumbnail({
     slot,
     rect,
     box,
+    dragging,
+    raised,
     selected,
     now,
     onClick,
     onDoubleClick,
+    onGrab,
 }: {
     session: CockpitSession;
     slot: number;
     // the settled rectangle, in cells, and where the board draws it
     rect: Cell;
     box: CSSProperties;
+    // following the pointer: un-eased, lifted
+    dragging: boolean;
+    // on the layer over the other tiles (the dragged one and, after, the last dragged), so its lift's shadow fades
+    // above them
+    raised: boolean;
     selected: boolean;
     now: number;
     onClick: () => void;
     onDoubleClick: () => void;
+    // drags the tile; absent with one session
+    onGrab?: (how: Grab, e: PointerEvent<HTMLElement>) => void;
 }) {
     const { agent, state, runs } = session;
     const live = useAtomValue(entriesAtomFor(agent.id));
@@ -220,10 +276,11 @@ export function CockpitThumbnail({
             data-thumb-selected={selected ? "" : undefined}
             data-tile-slot={slot}
             data-tile-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
+            data-tile-lifted={dragging ? "" : undefined}
             onClick={onClick}
             onDoubleClick={onDoubleClick}
-            style={{ ...box, ...tileSettle }}
-            className={cn("absolute cursor-pointer", tileSettleClass)}
+            style={dragging ? box : { ...box, ...tileSettle }}
+            className={cn("absolute cursor-pointer", !dragging && tileSettleClass, raised && "z-[2]")}
         >
             {/* the face is its own layer, so the nudge's x never meets the entrance's scale; its own controls keep
                 the shell's variant labels from playing the nudge on mount */}
@@ -231,13 +288,19 @@ export function CockpitThumbnail({
                 variants={errorNudge}
                 initial={false}
                 animate={nudge}
+                // the lift's shadow comes on with the grab and fades over the release's settle
+                style={{ ...tileSettle, boxShadow: dragging ? reorderLift.boxShadow : "none" }}
                 className={cn(
-                    "relative flex h-full min-h-0 flex-col overflow-hidden rounded-[10px] border bg-surface-raised",
+                    "relative flex h-full min-h-0 flex-col overflow-hidden rounded-[10px] border bg-surface-raised transition-shadow motion-reduce:transition-none",
                     face.edge
                 )}
             >
                 {selected ? <SelectionRing /> : null}
-                <div className="flex flex-none items-center gap-2 border-b border-border px-[11px] py-2">
+                <div
+                    data-tile-header
+                    onPointerDown={onGrab ? (e) => onGrab("move", e) : undefined}
+                    className="flex flex-none select-none items-center gap-2 border-b border-border px-[11px] py-2"
+                >
                     <span
                         className={cn(
                             "h-[7px] w-[7px] shrink-0 rounded-full bg-current",
@@ -266,6 +329,7 @@ export function CockpitThumbnail({
                 </div>
                 <ThumbFooter runs={runs} now={now} />
             </motion.div>
+            {onGrab ? <DragHandles onGrab={onGrab} /> : null}
         </motion.div>
     );
 }
