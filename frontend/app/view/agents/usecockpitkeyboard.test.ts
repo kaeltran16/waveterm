@@ -27,6 +27,7 @@ function handler(cursorId: string, zoomed = false, path = PATH) {
         setCursorId: vi.fn(),
         trailRef: { current: {} },
         zoom: vi.fn(),
+        unzoom: vi.fn(),
         zoomIdle: vi.fn(),
         dismiss: vi.fn(),
         openAgent: vi.fn(),
@@ -108,14 +109,25 @@ describe("the Cockpit grid's keys", () => {
         ["d on an Idle name", "i1", "d", false],
         // the zoomed view's own keys hold these, and a d its pane did not take must not dismiss the session
         ["d while a session is zoomed", "b", "d", true],
-        ["Space while a session is zoomed", "b", " ", true],
         ["an arrow while a session is zoomed", "b", "ArrowRight", true],
     ])("%s does nothing", (_, cursor, key, zoomed) => {
         const { deps, onKey } = handler(cursor, zoomed);
         onKey(press(key));
-        for (const fn of [deps.zoom, deps.zoomIdle, deps.dismiss, deps.openAgent, deps.setCursorId]) {
+        for (const fn of [deps.zoom, deps.unzoom, deps.zoomIdle, deps.dismiss, deps.openAgent, deps.setCursorId]) {
             expect(fn).not.toHaveBeenCalled();
         }
+    });
+
+    it.each<[string, Record<string, unknown>, boolean]>([
+        ["outside a text field returns to the board", {}, true],
+        ["typed into the composer stays zoomed", { target: { tagName: "TEXTAREA" } }, false],
+    ])("Space while a session is zoomed, %s", (_, over, unzooms) => {
+        const { deps, onKey } = handler("b", true);
+        const e = press(" ", over);
+        onKey(e);
+        expect(deps.unzoom).toHaveBeenCalledTimes(unzooms ? 1 : 0);
+        expect(e.preventDefault).toHaveBeenCalledTimes(unzooms ? 1 : 0);
+        expect(deps.zoom).not.toHaveBeenCalled();
     });
 
     it.each<[string, Record<string, unknown>]>([

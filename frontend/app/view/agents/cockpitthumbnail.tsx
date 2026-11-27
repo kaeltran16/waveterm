@@ -4,15 +4,18 @@
 // A Cockpit thumbnail: a session's header (name, state chip, age), the last turn of its transcript and a one-line
 // footer naming the run a zoom would show first. Read-only: every reply and answer goes through the zoomed view.
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
-// onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts).
+// onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts). Zoomed, it morphs to the whole
+// board (moment 17) and its body cross-fades to the zoomed view's; under another tile's zoom it fades out.
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
 import {
     cardVariants,
     changeFlashClass,
+    easeFluidCss,
     errorNudge,
     indicatorSlide,
+    morphTransition,
     reorderLift,
     settleClass,
     tileSettle,
@@ -20,8 +23,8 @@ import {
 } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { motion, useAnimationControls } from "motion/react";
-import { useEffect, useMemo, useRef, type CSSProperties, type PointerEvent } from "react";
+import { AnimatePresence, motion, useAnimationControls, type Variants } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import type { Cell, Side } from "./cockpitlayoutmodel";
@@ -84,6 +87,17 @@ const TONE_TEXT: Record<RunLineTone, string> = {
     done: "text-muted",
 };
 
+// the zoom's morph (moment 17) as CSS, since a tile's box is a calc() of the board's
+const tileMorph = { transitionDuration: `${morphTransition.duration}s`, transitionTimingFunction: easeFluidCss };
+// moment 1 in and 2 out, and faded on the morph's timing while another tile is zoomed
+const tileVariants: Variants = { ...cardVariants, hidden: { opacity: 0, scale: 1, transition: morphTransition } };
+// the body's cross-fade runs with the morph, so the zoomed view arrives as the tile reaches the board's edges
+const bodyFade: Variants = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1, transition: morphTransition },
+    exit: { opacity: 0, transition: morphTransition },
+};
+
 // the selection ring: one element that slides from stop to stop (moment 9)
 export function SelectionRing({ className }: { className?: string }) {
     return (
@@ -97,20 +111,19 @@ export function SelectionRing({ className }: { className?: string }) {
     );
 }
 
-// a session's state; small drops the dot (the zoom's filmstrip)
-export function StateChip({ state, small }: { state: SessionState; small?: boolean }) {
+// a session's state
+function StateChip({ state }: { state: SessionState }) {
     const face = STATE_FACE[state];
     return (
         <CrossFade swapKey={state} className="shrink-0">
             <span
                 data-state-chip={state}
                 className={cn(
-                    "inline-flex items-center gap-[5px] rounded-[5px] border font-semibold",
-                    small ? "h-[17px] px-[5px] text-[10.5px]" : "h-5 px-[7px] text-[11.5px]",
+                    "inline-flex h-5 items-center gap-[5px] rounded-[5px] border px-[7px] text-[11.5px] font-semibold",
                     face.chip
                 )}
             >
-                {small ? null : <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />}
+                <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
                 {face.label}
             </span>
         </CrossFade>
@@ -237,6 +250,9 @@ export function CockpitThumbnail({
     dragging,
     raised,
     selected,
+    zoomed,
+    hidden,
+    zoomBody,
     now,
     onClick,
     onDoubleClick,
@@ -253,8 +269,13 @@ export function CockpitThumbnail({
     // above them
     raised: boolean;
     selected: boolean;
+    // this tile fills the board, showing zoomBody; hidden: another tile does
+    zoomed: boolean;
+    hidden: boolean;
+    zoomBody: ReactNode;
     now: number;
     onClick: () => void;
+    // zoomed, only from the header: a double-click in the body selects text
     onDoubleClick: () => void;
     // drags the tile; absent with one session
     onGrab?: (how: Grab, e: PointerEvent<HTMLElement>) => void;
@@ -264,13 +285,21 @@ export function CockpitThumbnail({
     const entries = lastTurnEntries(entriesToShow(live, agent.previousInfo), THUMB_ROWS);
     const face = STATE_FACE[state];
     const nudge = useTileNudge(slot);
+    // the morph's timing holds from the zoom until the way back has landed
+    const [morphing, setMorphing] = useState(false);
+    if (zoomed && !morphing) {
+        setMorphing(true);
+    }
     return (
         <motion.div
-            variants={cardVariants}
+            variants={tileVariants}
             initial="initial"
-            animate="animate"
+            animate={hidden ? "hidden" : "animate"}
             exit="exit"
+            inert={hidden}
             data-cockpit-thumb={agent.id}
+            data-cockpit-zoom={zoomed ? agent.id : undefined}
+            data-cockpit-zoom-state={zoomed ? state : undefined}
             data-cockpit-stop={agent.id}
             data-thumb-state={state}
             data-thumb-selected={selected ? "" : undefined}
@@ -278,9 +307,24 @@ export function CockpitThumbnail({
             data-tile-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
             data-tile-lifted={dragging ? "" : undefined}
             onClick={onClick}
-            onDoubleClick={onDoubleClick}
-            style={dragging ? box : { ...box, ...tileSettle }}
-            className={cn("absolute cursor-pointer", !dragging && tileSettleClass, raised && "z-[2]")}
+            onDoubleClick={(e) => {
+                if (!zoomed || (e.target as Element).closest("[data-tile-header]") != null) {
+                    onDoubleClick();
+                }
+            }}
+            onTransitionEnd={(e) => {
+                if (e.target === e.currentTarget && !zoomed) {
+                    setMorphing(false);
+                }
+            }}
+            style={dragging ? box : { ...box, ...(morphing ? tileMorph : tileSettle) }}
+            className={cn(
+                "absolute",
+                !zoomed && "cursor-pointer",
+                !dragging && tileSettleClass,
+                (raised || morphing) && "z-[2]",
+                hidden && "pointer-events-none"
+            )}
         >
             {/* the face is its own layer, so the nudge's x never meets the entrance's scale; its own controls keep
                 the shell's variant labels from playing the nudge on mount */}
@@ -319,15 +363,47 @@ export function CockpitThumbnail({
                         {formatAge(displayAgeMs(agent, now))}
                     </span>
                 </div>
-                <div
-                    data-thumb-transcript
-                    className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
-                >
-                    {entries.length > 0 ? (
-                        <NarrationTimeline entries={entries} active={state === "working"} compact still />
-                    ) : null}
+                <div className="relative min-h-0 flex-1">
+                    <AnimatePresence initial={false}>
+                        {zoomed ? (
+                            <motion.div
+                                key="zoom"
+                                data-cockpit-zoom-body
+                                variants={bodyFade}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                className="absolute inset-0 flex bg-background"
+                            >
+                                {zoomBody}
+                            </motion.div>
+                        ) : (
+                            <motion.div
+                                key="thumb"
+                                variants={bodyFade}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                className="absolute inset-0 flex flex-col"
+                            >
+                                <div
+                                    data-thumb-transcript
+                                    className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
+                                >
+                                    {entries.length > 0 ? (
+                                        <NarrationTimeline
+                                            entries={entries}
+                                            active={state === "working"}
+                                            compact
+                                            still
+                                        />
+                                    ) : null}
+                                </div>
+                                <ThumbFooter runs={runs} now={now} />
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
                 </div>
-                <ThumbFooter runs={runs} now={now} />
             </motion.div>
             {onGrab ? <DragHandles onGrab={onGrab} /> : null}
         </motion.div>

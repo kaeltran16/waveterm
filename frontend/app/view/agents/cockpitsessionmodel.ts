@@ -457,17 +457,3 @@ export function lastTurnEntries(entries: AgentEntry[], max: number): AgentEntry[
     const turn = entries.slice(start);
     return turn.slice(Math.max(0, turn.length - max));
 }
-
-// the filmstrip's one line: the newest message, action or prompt in the thumbnail's cut
-export function lastLine(entries: AgentEntry[]): string {
-    for (let i = entries.length - 1; i >= 0; i--) {
-        const e = entries[i];
-        if (e.kind === "message" || e.kind === "user") {
-            return e.text;
-        }
-        if (e.kind === "action") {
-            return `${e.verb} · ${e.target}`;
-        }
-    }
-    return "";
-}

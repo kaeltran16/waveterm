@@ -6,13 +6,14 @@
 // session starting or ending moves the board to the new count's grid, its tile entering (moment 1) or leaving
 // (moment 2) while the rest settle. The selection belongs to the surface, which passes it in. With two or more
 // sessions each tile can be dragged (usetiledrag.ts): while a drag is on the grid's cells show, and a dashed target
-// marks where the dragged tile lands.
+// marks where the dragged tile lands. A zoom happens in the board: the zoomed tile takes the whole board, showing the
+// zoomed view's body, while the others fade out; nothing drags until it returns.
 
 import { errorNudge, tileSettle, tileSettleClass } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
-import { useEffect, useRef, type CSSProperties } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
@@ -28,22 +29,30 @@ export function tileBox(t: Cell, g: Grid): CSSProperties {
 }
 
 const pxBox = (b: Box): CSSProperties => ({ left: b.l, top: b.t, width: b.r - b.l, height: b.b - b.t });
+const BOARD_BOX: CSSProperties = { left: 0, top: 0, width: "100%", height: "100%" };
 
 export function CockpitBoard({
     sessions,
     narrow,
     now,
     cursorId,
+    zoomedId,
+    zoomBody,
     onSelect,
     onZoom,
+    onUnzoom,
 }: {
     // in the anchored order: a session's index is its slot
     sessions: CockpitSession[];
     narrow: boolean;
     now: number;
     cursorId: string | undefined;
+    // the zoomed session, on the board, and the zoomed view's body it shows
+    zoomedId: string | null;
+    zoomBody: ReactNode;
     onSelect: (agentId: string) => void;
     onZoom: (agentId: string) => void;
+    onUnzoom: () => void;
 }) {
     const layouts = useAtomValue(cockpitLayoutsAtom);
     const grid = gridOf(sessions.length, narrow);
@@ -51,7 +60,7 @@ export function CockpitBoard({
     const boardRef = useRef<HTMLDivElement>(null);
     const { drag, raised, grab, clickGuarded } = useTileDrag({ boardRef, n: sessions.length, narrow, layout });
     const shown = drag?.layout ?? layout;
-    const draggable = sessions.length > 1;
+    const draggable = sessions.length > 1 && zoomedId == null;
     return (
         <div
             ref={boardRef}
@@ -63,16 +72,20 @@ export function CockpitBoard({
             <AnimatePresence initial={false}>
                 {sessions.map((s, slot) => {
                     const dragging = drag?.slot === slot;
+                    const zoomed = zoomedId === s.agent.id;
                     return (
                         <CockpitThumbnail
                             key={s.agent.id}
                             session={s}
                             slot={slot}
                             rect={shown[slot]}
-                            box={dragging ? pxBox(drag.live) : tileBox(shown[slot], grid)}
+                            box={dragging ? pxBox(drag.live) : zoomed ? BOARD_BOX : tileBox(shown[slot], grid)}
                             dragging={dragging}
                             raised={raised === slot}
                             selected={cursorId === s.agent.id}
+                            zoomed={zoomed}
+                            hidden={zoomedId != null && !zoomed}
+                            zoomBody={zoomed ? zoomBody : null}
                             now={now}
                             onClick={() => {
                                 if (!clickGuarded()) {
@@ -80,7 +93,12 @@ export function CockpitBoard({
                                 }
                             }}
                             onDoubleClick={() => {
-                                if (!clickGuarded()) {
+                                if (clickGuarded()) {
+                                    return;
+                                }
+                                if (zoomed) {
+                                    onUnzoom();
+                                } else {
                                     onZoom(s.agent.id);
                                 }
                             }}

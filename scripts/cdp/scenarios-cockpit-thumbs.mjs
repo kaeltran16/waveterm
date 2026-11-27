@@ -11,7 +11,8 @@
 // with the Idle line full), count (a session leaving moves the board to five's grid, its return to six's layout),
 // reset (Reset layout returns a stored layout to the seed), narrow (a narrow viewport takes NARROW 6), alt-keys
 // (Alt+arrows resize the selected tile, and shake it when it cannot), keys (the board keys), hub-link (the header's
-// link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards), zoom-keys (the zoom keys). The
+// link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed tile's body), zoom-keys (the zoom's morph
+// from the tile and back, and the zoom keys). The
 // runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
@@ -35,6 +36,8 @@ const FT_TASKS = 5;
 const DET_HISTORY_TURNS = 30;
 // how long the zoom and the return are sampled for, past their own duration
 const MORPH_SAMPLE_MS = 700;
+// the zoom's morph (morphTransition: MOTION.durMacro)
+const MORPH_MS = 360;
 // past the length of a tile's nudge
 const NUDGE_SAMPLE_MS = 500;
 
@@ -290,7 +293,7 @@ const READ = `(() => {
 
 const read = (h) => h.ev(READ);
 
-// the zoomed view as the DOM draws it, or null while the grid shows
+// the zoomed tile as the DOM draws it, or null while the board shows
 const READ_ZOOM = `(() => {
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
     const z = document.querySelector("[data-cockpit-zoom]");
@@ -299,11 +302,16 @@ const READ_ZOOM = `(() => {
     const ask = rect(z.querySelector("[data-rendered-ask]"));
     const composer = rect(z.querySelector("[data-rendered-composer]"));
     const wait = z.querySelector("[data-workspace-run-wait]");
+    const tile = rect(z);
+    const board = rect(z.closest("[data-cockpit-board]"));
+    const body = z.querySelector("[data-cockpit-zoom-body]");
+    const near = (a, b) => Math.abs(a - b) <= 1;
     return {
         id: z.dataset.cockpitZoom,
-        // the zoom's entrance (an opacity and scale on its layer) has finished
-        settled: getComputedStyle(z.parentElement).opacity === "1",
-        state: z.querySelector("[data-cockpit-zoom-state]")?.dataset.cockpitZoomState ?? null,
+        // the morph has filled the board and the body's cross-fade has finished
+        settled: near(tile.left, board.left) && near(tile.top, board.top) && near(tile.width, board.width) &&
+            near(tile.height, board.height) && body != null && getComputedStyle(body).opacity === "1",
+        state: z.dataset.cockpitZoomState ?? null,
         rendered: z.querySelector("[data-rendered-view]") != null,
         ask: ask != null,
         askAboveComposer: ask != null && composer != null && ask.bottom <= composer.top + 1,
@@ -317,7 +325,6 @@ const READ_ZOOM = `(() => {
         })),
         wait: wait ? { who: wait.dataset.workspaceRunWait, note: flat(wait.querySelector("[data-wait-note]")) } : null,
         final: flat(z.querySelector('[data-workspace-run-stage="final"]')),
-        filmCurrent: z.querySelector("[data-cockpit-film][data-current]")?.dataset.cockpitFilm ?? null,
     };
 })()`;
 
@@ -326,20 +333,35 @@ const readZoom = (h) => h.ev(READ_ZOOM);
 const waitZoom = (h, test) =>
     agentPage(h, `return until(() => { const z = ${READ_ZOOM}; return z?.settled === true && (${test})(z); }, ${WAIT_MS});`);
 
-// one key on the surface, with the frame times sampled from just before it for MORPH_SAMPLE_MS: the zoom's entrance or
-// its return, with the Rendered transcript mounting or unmounting under it. Recorded, not asserted: they are what chose
-// the zoom's motion (cockpitsurface.tsx)
-const pressTimed = (h, key) =>
+// one key on the surface, with the frame times sampled from just before it for MORPH_SAMPLE_MS: the zoom's morph or
+// its return, with the Rendered transcript mounting or unmounting under it. Recorded, not asserted: the rethink saw
+// this morph drop frames, and the plan pins it anyway. Given a tile, also its box in the board and the other tiles'
+// opacities on the first frame past half the morph
+const pressTimed = (h, key, id = null) =>
     agentPage(
         h,
         `const el = document.querySelector("[data-cockpit-surface]");
         el.focus();
         const frames = [];
         let sampling = true;
+        let mid = null;
+        const sampleMid = (at) => {
+            const tile = document.querySelector('[data-cockpit-thumb="' + ${JSON.stringify(id)} + '"]');
+            const others = [...document.querySelectorAll("[data-cockpit-thumb]")].filter((t) => t !== tile);
+            mid = { at: Math.round(at), box: { l: tile.offsetLeft, t: tile.offsetTop, w: tile.offsetWidth, h: tile.offsetHeight },
+                others: others.map((t) => Number(getComputedStyle(t).opacity)) };
+        };
         await new Promise((r) => requestAnimationFrame(() => r()));
         let last = performance.now();
-        const tick = (t) => { frames.push(t - last); last = t; if (sampling) requestAnimationFrame(tick); };
+        let start = Infinity;
+        const tick = (t) => {
+            frames.push(t - last);
+            last = t;
+            if (${JSON.stringify(id)} != null && mid == null && performance.now() - start >= ${MORPH_MS / 2}) sampleMid(performance.now() - start);
+            if (sampling) requestAnimationFrame(tick);
+        };
         requestAnimationFrame(tick);
+        start = performance.now();
         el.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }));
         await nap(${MORPH_SAMPLE_MS});
         sampling = false;
@@ -349,8 +371,17 @@ const pressTimed = (h, key) =>
         return { frames: frames.length, median: r(median), p95: r(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
             max: r(sorted[sorted.length - 1] ?? 0),
             // a frame over 1.5 refresh intervals missed at least one vsync
-            dropped: frames.filter((f) => f > median * 1.5).length };`
+            dropped: frames.filter((f) => f > median * 1.5).length, mid };`
     );
+
+// each edge of a box strictly between the cell's and the board's, or on both where they meet: mid-morph
+function between(box, cell, board) {
+    const edges = (b) => [b.l, b.t, b.l + b.w, b.t + b.h];
+    const [m, c, o] = [edges(box), edges(cell), edges({ l: 0, t: 0, w: board.w, h: board.h })];
+    const strictly = (v, a, b) => v > Math.min(a, b) + 1 && v < Math.max(a, b) - 1;
+    return m.every((v, i) => (Math.abs(c[i] - o[i]) <= 1 ? Math.abs(v - c[i]) <= 1 : strictly(v, c[i], o[i]))) &&
+        box.w > cell.w + 1 && box.h > cell.h + 1;
+}
 
 const clearZoom = (h) =>
     agentPage(
@@ -978,42 +1009,82 @@ export const cockpitThumbs = {
         // the pane open again, for whoever zooms it next
         await press(h, ["d", "Escape"]);
 
-        // zoom-keys: Space zooms, a filmstrip click hops, Esc lands on the hopped-to thumbnail, Enter opens it
-        await setCursor(h, S.kafka.id);
-        const spaced = await press(h, [" "]);
-        await waitZoom(h, `(z) => z?.id === ${JSON.stringify(S.kafka.id)}`);
-        const hop = await agentPage(
+        // zoom-keys: Space morphs the tile to the board while the others fade, Esc plays it back to its rectangle;
+        // Space toggles; a double-click in the body keeps the zoom, one on its header ends it; Enter opens it
+        const kafkaId = JSON.stringify(S.kafka.id);
+        // the keys step dismissed one: all six on the board, settled
+        await agentPage(
             h,
-            `document.querySelector('[data-cockpit-film="${S.plan.id}"]')?.click();
-            await until(() => document.querySelector("[data-cockpit-zoom]")?.dataset.cockpitZoom === ${JSON.stringify(S.plan.id)}, ${WAIT_MS});
-            await nap(400);
-            return { zoom: document.querySelector("[data-cockpit-zoom]")?.dataset.cockpitZoom ?? null,
-                current: document.querySelector("[data-cockpit-film][data-current]")?.dataset.cockpitFilm ?? null };`
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
         );
-        await h.shot(SHOT(11, "zoom-hop"));
-        const escaped = await press(h, ["Escape"]);
-        const landed = await waitBoard(
+        await waitBoard(h, `(b) => b.board?.grid === "3x4" && b.thumbs.length === ${GRID.length}`);
+        await h.ev("new Promise((r) => setTimeout(r, 800))");
+        await setCursor(h, S.kafka.id);
+        const cellBoard = await read(h);
+        const cell = thumb(cellBoard, "kafka");
+        const keysIn = await pressTimed(h, " ", S.kafka.id);
+        const filled = await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        const zoomedBoard = await waitBoard(
             h,
-            `(b) => b.ring === ${JSON.stringify(S.plan.id)} && document.querySelector("[data-cockpit-zoom]") == null`
+            `(b) => b.header.includes("Esc returns to all ${GRID.length}") && [...document.querySelectorAll("[data-cockpit-thumb]")]
+                .filter((t) => t.dataset.cockpitThumb !== ${kafkaId}).every((t) => getComputedStyle(t).opacity === "0")`
+        );
+        const zoomedHeader = (await read(h)).header;
+        await h.shot(SHOT(11, "zoom-morphed"));
+        const keysOut = await pressTimed(h, "Escape", S.kafka.id);
+        const returned = await waitBoard(
+            h,
+            `(b) => { const t = b.thumbs.find((x) => x.id === ${kafkaId});
+                return document.querySelector("[data-cockpit-zoom]") == null && b.ring === ${kafkaId} &&
+                    t?.rect === ${JSON.stringify(cell?.rect)} && ["l", "t", "w", "h"].every((k) => Math.abs(t.box[k] - ${JSON.stringify(cell?.box)}[k]) <= 1); }`
+        );
+        const escCursor = await agentPage(h, `return globalStore.get(agentsModel().cursorIdAtom);`);
+        // Space toggles, the composer unfocused
+        await press(h, [" "]);
+        const spaceIn = await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        await press(h, [" "]);
+        const spaceOut = await waitBoard(h, `(b) => document.querySelector("[data-cockpit-zoom]") == null && b.ring === ${kafkaId}`);
+        // a double-click in the transcript is text selection; on the tile's header it returns to the board
+        await press(h, [" "]);
+        await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
+        const dbl = await agentPage(
+            h,
+            `const z = () => document.querySelector("[data-cockpit-zoom]");
+            const dblclick = (el) => el?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+            dblclick(z()?.querySelector("[data-rendered-scroll]"));
+            await nap(500);
+            const inBody = z()?.dataset.cockpitZoom ?? null;
+            dblclick(z()?.querySelector("[data-tile-header]"));
+            const onHeader = await until(() => z() == null, ${WAIT_MS});
+            return { inBody, onHeader };`
         );
         await press(h, [" "]);
-        await waitZoom(h, `(z) => z?.id === ${JSON.stringify(S.plan.id)}`);
+        await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
         await press(h, ["Enter"]);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const enterSurface = await h.activeSurfaceLabel();
         const enterFocus = await agentPage(h, `return globalStore.get(agentsModel().focusIdAtom);`);
         await h.shot(SHOT(12, "zoom-enter"));
+        const board = { w: cellBoard.board?.w ?? 0, h: cellBoard.board?.h ?? 0 };
         rec(
-            "zoom-keys: Space zooms the selected thumbnail, a filmstrip click hops sessions, Esc returns with the hopped-to thumbnail selected, and Enter (composer unfocused) lands on the Agent surface",
-            spaced[0]?.zoom === S.kafka.id &&
-                hop.zoom === S.plan.id &&
-                hop.current === S.plan.id &&
-                escaped[0]?.zoom === null &&
-                escaped[0]?.cursor === S.plan.id &&
-                landed &&
+            "zoom-keys: Space morphs the selected tile toward the board (half way: between its cell and the board, the others part faded), filling it with the others at 0 and the header reading 'Esc returns to all N'; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
+            cell != null &&
+                keysIn.mid != null &&
+                between(keysIn.mid.box, cell.box, board) &&
+                keysIn.mid.others.length === GRID.length - 1 &&
+                keysIn.mid.others.every((o) => o > 0 && o < 1) &&
+                filled &&
+                zoomedBoard &&
+                returned &&
+                escCursor === S.kafka.id &&
+                spaceIn &&
+                spaceOut &&
+                dbl.inBody === S.kafka.id &&
+                dbl.onHeader &&
                 enterSurface === SURFACE_LABEL.agent &&
-                enterFocus === S.plan.id,
-            JSON.stringify({ spaced, hop, escaped, landed, enterSurface, enterFocus })
+                enterFocus === S.kafka.id,
+            // the frame samples are recorded, not asserted
+            JSON.stringify({ cell, board, keysIn, keysOut, zoomedHeader, returned, escCursor, spaceIn, spaceOut, dbl, enterSurface, enterFocus })
         );
         await clearZoom(h);
         await h.goto("cockpit");

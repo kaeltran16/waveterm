@@ -4,8 +4,8 @@
 // The Cockpit board's own keys: the arrows walk the cursor across the board's tiles and down to the Idle line,
 // Alt+arrows resize the selected tile by a cell, Space zooms a thumbnail or an Idle name, d dismisses a thumbnail,
 // Enter opens a session on the Agent surface. Cockpit-local, handled here rather than by the global keybinding
-// registry. While a session is zoomed every key here stands down: the zoom's own bindings (bindings.ts'
-// cockpit:zoom-*) hold them. While a tile is dragged they stand down too.
+// registry. While a session is zoomed only Space stays, returning to the board: the zoom's own bindings (bindings.ts'
+// cockpit:zoom-*) hold the rest. While a tile is dragged every key here stands down.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { tabbedControlOwns } from "@/app/store/keybindings/dispatcher";
@@ -28,6 +28,7 @@ export type CockpitKeyDeps = {
     setCursorId: (id: string | undefined) => void;
     trailRef: MutableRefObject<GridTrail>;
     zoom: (agentId: string) => void;
+    unzoom: () => void;
     // an Idle name zooms back out of the Idle line
     zoomIdle: (agentId: string) => void;
     dismiss: (agentId: string, nextCursor: string | undefined) => void;
@@ -38,10 +39,10 @@ export type CockpitKeyDeps = {
 const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 
 export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => void {
-    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, zoomIdle, dismiss, openAgent, resize } = deps;
+    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, unzoom, zoomIdle, dismiss, openAgent, resize } = deps;
     return (e: KeyboardEvent) => {
         // read at press time: a drag starts and ends without the surface re-rendering
-        if (zoomed || globalStore.get(cockpitDragAtom) != null) {
+        if (globalStore.get(cockpitDragAtom) != null) {
             return;
         }
         const t = e.target as HTMLElement;
@@ -51,6 +52,14 @@ export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => 
         // apart from Alt+arrows every key here is a bare key: a chord the global dispatcher did not take is not
         // this surface's
         if (e.ctrlKey || e.metaKey) {
+            return;
+        }
+        if (zoomed) {
+            // Space toggles the zoom, as the prototype's does
+            if (e.key === " " && !e.altKey && !tabbedControlOwns(e)) {
+                e.preventDefault();
+                unzoom();
+            }
             return;
         }
         if (e.altKey) {

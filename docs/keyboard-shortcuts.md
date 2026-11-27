@@ -136,6 +136,7 @@ With a session zoomed:
 | Keys | Action |
 |---|---|
 | `Esc` | Back to all sessions, on the same session (in the composer, `Esc` stops the agent, as on the Agent surface) |
+| `Space` | Back to all sessions, as `Esc` does (not from the composer or another text field) |
 | `[` / `]` | Previous / next tab in the session's pane (reopens a collapsed pane) |
 | `d` | Collapse the session's pane to its strip, or restore it |
 | `Enter` | Open the session on the Agent surface (not from the composer or a focused button) |

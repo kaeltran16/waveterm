@@ -5,10 +5,10 @@
 // slot, and the Idle line of dismissed and quiet sessions. Runs stay in Hub: the header links there with its counts.
 // What each session is, its runs and whose each run's wait is come from the shell (cockpitsessionstore.ts); the
 // board's layout from cockpitlayoutstore.ts, the arrow path across it from cockpitgridmodel.ts. Every project shows,
-// whatever the app bar's scope. Space zooms a session: the zoomed view (cockpitzoom.tsx) lies over the board, which
-// stays mounted under it so Esc lands back on the same thumbnail.
+// whatever the app bar's scope. Space zooms a session in the board: its tile takes the board and shows the zoomed
+// view's body (cockpitzoom.tsx), and Esc or Space plays it back to its rectangle.
 
-import { cardVariants } from "@/app/element/motiontokens";
+import { cardVariants, microFade } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
 import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -80,11 +80,13 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const seeded = useAtomValue(rosterSeededAtom);
     const roster = useAtomValue(model.agentsAtom);
     const zoomId = useAtomValue(cockpitZoomAtom);
-    const zoomed = zoomId != null && [...view.sessions, ...view.idle].some((s) => s.agent.id === zoomId);
 
     const order = useAtomValue(model.orderAtom);
     const anchored = anchoredSessions(order, view.sessions);
     const sessions = anchored.sessions;
+    // a zoom shows only on the board
+    const zoomedSession = zoomId != null ? sessions.find((s) => s.agent.id === zoomId) : undefined;
+    const zoomed = zoomedSession != null;
     const orderKey = anchored.order.join(",");
     useEffect(() => {
         if (globalStore.get(model.orderAtom).join(",") !== orderKey) {
@@ -139,24 +141,17 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [cursorId]);
 
-    // a filmstrip hop moves the grid's cursor with it, so Esc lands on the last zoomed session
-    useEffect(() => {
-        if (zoomId != null) {
-            setCursorId(zoomId);
-        }
-    }, [zoomId]);
-    // a zoomed session that leaves the roster returns to the grid
+    // a zoomed session that leaves the board returns to it
     useEffect(() => {
         if (zoomId != null && seeded && !zoomed) {
             globalStore.set(cockpitZoomAtom, null);
         }
     }, [zoomId, seeded, zoomed]);
 
-    const zoomLayerRef = useRef<HTMLDivElement>(null);
-    // the zoomed view leaving takes focus with it when focus was inside, which would leave the grid's keys dead
+    // the zoomed body leaving takes focus with it when focus was inside, which would leave the board's keys dead
     useEffect(() => {
         const active = document.activeElement;
-        if (zoomId == null && (active === document.body || zoomLayerRef.current?.contains(active))) {
+        if (zoomId == null && (active === document.body || active?.closest("[data-cockpit-zoom-body]") != null)) {
             containerRef.current?.focus({ preventScroll: true });
         }
     }, [zoomId]);
@@ -173,6 +168,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         setCursorId(id);
         globalStore.set(cockpitZoomAtom, id);
     };
+    const unzoom = () => globalStore.set(cockpitZoomAtom, null);
     const zoomIdle = (id: string) => {
         undismissSession(id);
         zoom(id);
@@ -185,10 +181,11 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const onKeyDown = useCockpitKeyboard({
         path,
         cursorId,
-        zoomed: zoomId != null,
+        zoomed,
         setCursorId,
         trailRef,
         zoom,
+        unzoom,
         zoomIdle,
         dismiss: (id, next) => {
             dismissSession(id);
@@ -223,8 +220,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                 onKeyDown={onKeyDown}
                 className="relative flex h-full w-full flex-col bg-background text-secondary outline-none"
             >
-                {/* under the zoomed view the grid stays laid out, so Esc finds its thumbnail where it was */}
-                <div inert={zoomId != null} className="flex min-h-0 flex-1 flex-col">
+                <div className="flex min-h-0 flex-1 flex-col">
                     <header className="flex h-[50px] flex-none items-center gap-3 px-[22px]">
                         <h1 className="text-[15px] font-semibold text-primary">Cockpit</h1>
                         <span data-cockpit-session-count className="text-[12.5px] text-muted">
@@ -240,6 +236,21 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                 <TickNumber value={view.turnCount} /> on your turn
                             </span>
                         ) : null}
+                        <AnimatePresence initial={false}>
+                            {zoomed ? (
+                                <motion.span
+                                    key="zoom-hint"
+                                    data-cockpit-zoom-hint
+                                    variants={microFade}
+                                    initial="initial"
+                                    animate="animate"
+                                    exit="exit"
+                                    className="whitespace-nowrap text-[12.5px] text-muted"
+                                >
+                                    Esc returns to all {sessions.length}
+                                </motion.span>
+                            ) : null}
+                        </AnimatePresence>
                         <span className="flex-1" />
                         {changed ? (
                             <button
@@ -267,8 +278,11 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                     narrow={narrow}
                                     now={now}
                                     cursorId={cursorId}
+                                    zoomedId={zoomed ? zoomId : null}
+                                    zoomBody={zoomed ? <CockpitZoom model={model} agent={zoomedSession.agent} /> : null}
                                     onSelect={setCursorId}
                                     onZoom={zoom}
+                                    onUnzoom={unzoom}
                                 />
                             </div>
                         </div>
@@ -310,29 +324,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                         </div>
                     </LayoutGroup>
                 </div>
-
-                <AnimatePresence>
-                    {zoomed ? (
-                        // Moment 1, scaled from the zoomed thumbnail, and back toward it on Esc. Not the frame morph
-                        // (17): measured over CDP, the return dropped 3-5 frames against this one's 1-2.
-                        <motion.div
-                            key="zoom"
-                            ref={zoomLayerRef}
-                            variants={cardVariants}
-                            initial="initial"
-                            animate="animate"
-                            exit="exit"
-                            style={{ transformOrigin: thumbnailCenter(containerRef.current, zoomId) }}
-                            className="absolute inset-0 z-10 flex"
-                        >
-                            <CockpitZoom
-                                model={model}
-                                agentId={zoomId}
-                                onBack={() => globalStore.set(cockpitZoomAtom, null)}
-                            />
-                        </motion.div>
-                    ) : null}
-                </AnimatePresence>
             </div>
         </MotionConfig>
     );
@@ -364,17 +355,6 @@ function HubLink({ model }: { model: AgentsViewModel }) {
             ) : null}
         </button>
     );
-}
-
-// where a thumbnail's center sits in the surface, so the zoom grows out of it; a hop re-reads it, so Esc shrinks
-// toward the thumbnail it lands on
-function thumbnailCenter(container: HTMLElement | null, agentId: string): string {
-    const thumb = document.querySelector(`[data-cockpit-thumb="${CSS.escape(agentId)}"]`)?.getBoundingClientRect();
-    const box = container?.getBoundingClientRect();
-    if (thumb == null || box == null) {
-        return "50% 50%";
-    }
-    return `${thumb.left + thumb.width / 2 - box.left}px ${thumb.top + thumb.height / 2 - box.top}px`;
 }
 
 // thumbnail-shaped placeholders in the grid's own gutters, so the first thumbnails land where the skeleton was
