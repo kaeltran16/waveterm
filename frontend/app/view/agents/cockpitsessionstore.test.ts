@@ -24,6 +24,7 @@ import {
     cockpitViewAtomFor,
     dismissSession,
     escalationStateAtom,
+    hubRunCountsAtomFor,
     outwardAttentionAtomFor,
     refreshCockpitRuns,
     runWaitAtom,
@@ -165,9 +166,8 @@ describe("refreshCockpitRuns", () => {
 
         await refreshCockpitRuns();
 
-        const view = globalStore.get(cockpitViewAtomFor(model));
-        expect(view.loaded).toBe(true);
-        expect(view.orphans.map((r) => r.id).sort()).toEqual(["fixture", "fresh", "kept"]);
+        expect(globalStore.get(cockpitViewAtomFor(model)).loaded).toBe(true);
+        expect(globalStore.get(hubRunCountsAtomFor(model)).live).toBe(3);
     });
 
     it("drops the runs the engine started for a task or a stage", async () => {
@@ -178,7 +178,45 @@ describe("refreshCockpitRuns", () => {
 
         await refreshCockpitRuns();
 
-        expect(globalStore.get(cockpitViewAtomFor(model)).orphans.map((r) => r.id)).toEqual(["lead"]);
+        expect(globalStore.get(hubRunCountsAtomFor(model)).live).toBe(1);
+    });
+});
+
+describe("the Hub link's counts", () => {
+    it("counts live runs, and runs with a wait that is yours but not one its conductor has", () => {
+        const { model, setAgents } = fakeModel([det("working")]);
+        const conducted = run("conducted", { origintranscript: TRANSCRIPT });
+        loaded({
+            c1: [
+                conducted,
+                run("bare"),
+                run("held", { status: "done", land: { state: "held" } } as Partial<Run>),
+                run("landed", { status: "done" }),
+                run("worker", { taskid: "t-1" }),
+            ],
+        });
+        globalStore.set(attentionAtom, [
+            item({ key: "w-conducted", runid: "conducted", channelid: "c1" }),
+            item({ key: "w-bare", runid: "bare", channelid: "c1" }),
+        ]);
+        stepCockpit(model);
+        const counts = hubRunCountsAtomFor(model);
+        expect(globalStore.get(counts)).toEqual({ live: 3, waits: 1 });
+
+        setAgents([det("idle")]);
+        stepCockpit(model);
+        expect(globalStore.get(counts)).toEqual({ live: 3, waits: 2 });
+    });
+
+    it("counts a run once however many of its waits are yours", () => {
+        const { model } = fakeModel([]);
+        loaded({ c1: [run("bare")] });
+        globalStore.set(attentionAtom, [
+            item({ key: "w1", runid: "bare", channelid: "c1" }),
+            item({ key: "w2", runid: "bare", channelid: "c1", kind: "ask" }),
+        ]);
+        stepCockpit(model);
+        expect(globalStore.get(hubRunCountsAtomFor(model)).waits).toBe(1);
     });
 });
 

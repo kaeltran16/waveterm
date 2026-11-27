@@ -6,8 +6,10 @@
 // Seeding order matters (cockpitsessionstore.ts): the roster first, so no wait on a loaded run ever reads its
 // conductor as gone and latches as yours.
 //
-// Steps: grid (the Grid board), escalated (the Escalated board and the popup it raises), keys (the Prototype board's
-// grid keys), zoom-final, zoom-asks and zoom-watching (the zoomed boards), zoom-keys (the Prototype board's zoom keys).
+// Steps: grid (the Span board's tile face, footers and Hub link), escalated (the Escalated board and the popup it
+// raises), click (click selects, double-click zooms), all-dismissed (a blank board with the Idle line full), keys (the
+// grid keys), hub-link (the header's link lands on Hub), zoom-final, zoom-asks and zoom-watching (the zoomed boards),
+// zoom-keys (the zoom keys). The runs with no conductor (kf, mh, bfx) have no tile: they count in the Hub link only.
 // Keys are dispatched as keydown events on the surface from page JS: CDP Input.dispatchKeyEvent often never reaches
 // the WebView. Each session has a block id no server knows, so its Rendered view mounts in the zoom.
 
@@ -57,7 +59,10 @@ const R = {
     mh: { id: "5e136144-1a2b-4c3d-8e4f-5a6b7c8d9e08", title: "Memory hygiene", by: null },
     bfx: { id: "c0aab0ed-1a2b-4c3d-8e4f-5a6b7c8d9e09", title: "Fix the board forwarder roster loop", by: null },
 };
-const STRIP = ["kf", "mh", "bfx"];
+// what the fixture adds to the Hub link: live runs (ft, rf, av, the held kf, mh), and runs whose wait is yours (ft,
+// its conductor on Your turn; kf, with no conductor)
+const HUB_LIVE = 5;
+const HUB_WAITS = 2;
 
 const KEY = { ft: `${NAME}:ft-final`, rf: `${NAME}:rf-ask`, av: `${NAME}:av-plan`, kf: `${NAME}:kf-land` };
 
@@ -234,10 +239,18 @@ const READ = `(() => {
         const transcript = t.querySelector("[data-thumb-transcript]");
         const animated = [...(transcript?.querySelectorAll("*") ?? [])].filter((el) => getComputedStyle(el).animationName !== "none").length;
         const infinite = t.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity).length;
+        const name = t.querySelector("[data-thumb-name]");
+        const footer = t.querySelector("[data-thumb-footer]");
         return {
             id: t.dataset.cockpitThumb,
             state: t.dataset.thumbState,
             chip: flat(t.querySelector("[data-state-chip]")),
+            // the tile's header row: dot, name, chip, age
+            head: flat(name?.parentElement),
+            name: flat(name),
+            nameTitle: name?.getAttribute("title") ?? null,
+            footer: flat(footer),
+            footerItems: footer?.children.length ?? 0,
             selected: t.querySelector("[data-cockpit-ring]") != null,
             runs: [...t.querySelectorAll("[data-run-line]")].map(line),
             noRuns: t.querySelector("[data-thumb-no-runs]") != null,
@@ -247,12 +260,17 @@ const READ = `(() => {
         };
     });
     const idle = document.querySelector("[data-cockpit-idle]");
+    const hub = document.querySelector("[data-cockpit-hub-link]");
+    const surface = document.querySelector("[data-cockpit-surface]");
     return {
         thumbs,
         turn: flat(document.querySelector("[data-cockpit-turn-count]")),
         idleNames: [...(idle?.querySelectorAll("[data-idle-name]") ?? [])].map((b) => b.dataset.idleName),
         idleCount: flat(idle?.querySelector("[data-idle-count]")),
-        strip: [...document.querySelectorAll("[data-strip-run]")].map((s) => ({ id: s.dataset.stripRun, ...line(s.querySelector("[data-run-line]")) })),
+        strip: document.querySelector("[data-cockpit-strip], [data-strip-run]") != null,
+        hub: hub ? { live: Number(hub.dataset.hubLive), waits: Number(hub.dataset.hubWaits), text: flat(hub) } : null,
+        header: flat(surface?.querySelector("header")),
+        emptyState: (surface?.textContent ?? "").includes("No agents running"),
         ring: document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null,
     };
 })()`;
@@ -378,6 +396,8 @@ export const cockpitThumbs = {
                 return true;`
             );
             await setRoster(h, f.roster);
+            // the Hub link counts every loaded run, so the fixture's share is read against what was there before it
+            ctx.hubBase = (await read(h)).hub;
             await agentPage(
                 h,
                 `const model = agentsModel();
@@ -411,7 +431,7 @@ export const cockpitThumbs = {
             );
             const shown = await waitBoard(
                 h,
-                `(b) => ${JSON.stringify(ids(GRID))}.every((id) => b.thumbs.some((t) => t.id === id)) && b.strip.length >= ${STRIP.length}`
+                `(b) => ${JSON.stringify(ids(GRID))}.every((id) => b.thumbs.some((t) => t.id === id))`
             );
             if (!shown) {
                 throw new Error(`the fixture did not reach the grid: ${JSON.stringify(await read(h))}`);
@@ -429,16 +449,30 @@ export const cockpitThumbs = {
             return steps;
         }
 
-        // grid: the Grid board
+        // grid: the Span board's tile face, footers and Hub link, still on today's grid
+        const base = ctx.hubBase ?? { live: 0, waits: 0 };
+        const hubWant = { live: base.live + HUB_LIVE, waits: base.waits + HUB_WAITS };
+        // the link's parts sit apart by a flex gap, not by spaces, so its text is compared without whitespace
+        const hubText = `Runs in Hub:${hubWant.live} live·${hubWant.waits} wait on you`.replace(/\s+/g, "");
+        // a rolling count holds the leaving number beside the arriving one, so the text settles after the data
+        await waitBoard(
+            h,
+            `(b) => b.hub?.live === ${hubWant.live} && b.hub?.waits === ${hubWant.waits} && b.hub.text.replace(/\\s+/g, "") === ${JSON.stringify(hubText)}`
+        );
         const b = await read(h);
         await h.shot(SHOT(1, "grid"));
         const chips = Object.fromEntries(GRID.map((k) => [k, thumb(b, k)?.chip]));
         const det = thumb(b, "det");
         const kafka = thumb(b, "kafka");
         const ws = thumb(b, "ws");
+        const plan = thumb(b, "plan");
         const fixtureThumbs = b.thumbs.filter((t) => t.id.startsWith("cthumbs-"));
+        // the run line is the footer's one item, else "No runs today" is
+        const oneLine = (t, runId, tone, text) =>
+            t?.footerItems === 1 && t.runs.length === 1 && t.runs[0].id === runId && t.runs[0].tone === tone && t.runs[0].text === text;
+        const noRuns = (t) => t?.footerItems === 1 && t.noRuns && t.runs.length === 0 && t.footer === "No runs today";
         rec(
-            "grid: thumbnails in all four states with their chips; a Working conductor's wait reads muted '· conductor has it', a Your turn conductor's one amber '· waits on you'; 'No runs today'; the Idle line with its count; the strip; no spinner or infinite animation in a thumbnail",
+            "grid: six tiles in all four states with the prototype's face (no project label, the project in the name's tooltip); each footer one line, 'No runs today' or the run a zoom shows first: the Your turn conductor's failed Final amber 'waits on you', the Working conductor's wait muted 'conductor has it'; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no spinner or infinite animation in a tile",
             same(chips, {
                 det: "Your turn",
                 plan: "Asks you",
@@ -447,19 +481,28 @@ export const cockpitThumbs = {
                 nas: "Working",
                 next: "Your turn",
             }) &&
-                kafka?.runs.some((r) => r.id === R.av.id && r.tone === "conductor" && r.text === "Plan to approve · conductor has it") &&
-                det?.runs.filter((r) => r.tone === "yours").length === 1 &&
-                det.runs.some((r) => r.id === R.ft.id && r.text === "Final failed · waits on you") &&
-                ws?.runs.some((r) => r.id === R.rf.id && r.tone === "conductor") &&
-                thumb(b, "nas")?.noRuns === true &&
-                thumb(b, "next")?.noRuns === true &&
+                GRID.every((k) => {
+                    const t = thumb(b, k);
+                    return t?.name === S[k].name && t.nameTitle === S[k].project && !t.head.includes(S[k].project);
+                }) &&
+                oneLine(det, R.ft.id, "yours", "Final failed · waits on you") &&
+                det.footer === `2 runs: ${R.ft.title} (Final failed · waits on you)` &&
+                oneLine(kafka, R.av.id, "conductor", "Plan to approve · conductor has it") &&
+                kafka.footer === `1 run: ${R.av.title} (Plan to approve · conductor has it)` &&
+                oneLine(ws, R.rf.id, "conductor", "Asks · conductor has it") &&
+                plan?.runs[0]?.id === R.rb.id &&
+                plan.footer.startsWith(`1 run: ${R.rb.title} (Landed`) &&
+                noRuns(thumb(b, "nas")) &&
+                noRuns(thumb(b, "next")) &&
                 ids(IDLE).every((id) => b.idleNames.includes(id)) &&
                 b.idleCount === String(b.idleNames.length) &&
-                STRIP.every((k) => b.strip.some((s) => s.id === R[k].id)) &&
-                b.strip.some((s) => s.id === R.kf.id && s.text === "Landing held · waits on you") &&
+                b.strip === false &&
+                !/zooms|returns/.test(b.header) &&
+                same(b.hub && { live: b.hub.live, waits: b.hub.waits }, hubWant) &&
+                b.hub.text.replace(/\s+/g, "") === hubText &&
                 kafka?.ring === true &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
         );
 
         // escalated: the Watching conductor's timer runs out
@@ -499,7 +542,83 @@ export const cockpitThumbs = {
             JSON.stringify({ rf, turnBefore: b.turn, turnAfter: e.turn, esc })
         );
 
-        // keys: the Prototype board's grid keys. The grid takes three columns, or two under 1100 px
+        // click: a click selects, a second click does not zoom, a double-click zooms
+        await setCursor(h, S.det.id);
+        const clicks = await agentPage(
+            h,
+            `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+            const model = agentsModel();
+            const tile = () => document.querySelector('[data-cockpit-thumb="${S.kafka.id}"]');
+            const ring = () => document.querySelector("[data-cockpit-ring]")?.closest("[data-cockpit-stop]")?.dataset.cockpitStop ?? null;
+            const seen = () => ({ cursor: globalStore.get(model.cursorIdAtom), zoom: globalStore.get(cockpitZoomAtom), ring: ring() });
+            const before = seen();
+            tile().click();
+            await nap(300);
+            const first = seen();
+            tile().click();
+            await nap(300);
+            const second = seen();
+            tile().dispatchEvent(new MouseEvent("dblclick", { bubbles: true, cancelable: true, detail: 2 }));
+            await nap(300);
+            return { before, first, second, double: seen() };`
+        );
+        await h.shot(SHOT("2b", "click-zoomed"));
+        await clearZoom(h);
+        const unzoomed = await agentPage(
+            h,
+            `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts"); return globalStore.get(cockpitZoomAtom);`
+        );
+        rec(
+            "click: a click on an unselected tile selects it (the ring moves), a second click does not zoom, a double-click zooms it",
+            clicks.before.ring === S.det.id &&
+                clicks.first.cursor === S.kafka.id &&
+                clicks.first.ring === S.kafka.id &&
+                clicks.first.zoom === null &&
+                clicks.second.cursor === S.kafka.id &&
+                clicks.second.zoom === null &&
+                clicks.double.zoom === S.kafka.id &&
+                unzoomed === null,
+            JSON.stringify({ clicks, unzoomed })
+        );
+
+        // all-dismissed: every fixture session dismissed leaves a blank board, not the empty state, and the Idle line
+        // lists them all; then they come back in the same order
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            for (const id of ${JSON.stringify(ids(GRID))}) C.dismissSession(id);
+            return true;`
+        );
+        const blank = await waitBoard(
+            h,
+            `(b) => b.thumbs.length === 0 && ${JSON.stringify(Object.values(S).map((s) => s.id))}.every((id) => b.idleNames.includes(id))`
+        );
+        const allIdle = await read(h);
+        await h.shot(SHOT("2c", "all-dismissed"));
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+            for (const id of ${JSON.stringify(ids(GRID))}) C.undismissSession(id);
+            return true;`
+        );
+        // the returning names leave the Idle line with an exit, so the board is back once only the quiet ones remain
+        const restored = await waitBoard(
+            h,
+            `(b) => JSON.stringify(b.thumbs.map((t) => t.id)) === ${JSON.stringify(JSON.stringify(ids(GRID)))} &&
+                JSON.stringify(b.idleNames) === ${JSON.stringify(JSON.stringify(ids(IDLE)))}`
+        );
+        rec(
+            "all-dismissed: with every fixture session dismissed the board holds no tile, 'No agents running' does not show, and the Idle line lists them all; undismissed, they come back",
+            blank &&
+                allIdle.thumbs.length === 0 &&
+                allIdle.emptyState === false &&
+                allIdle.idleNames.length === Object.keys(S).length &&
+                allIdle.idleCount === String(Object.keys(S).length) &&
+                restored,
+            JSON.stringify({ thumbs: allIdle.thumbs.map((t) => t.id), emptyState: allIdle.emptyState, idle: allIdle.idleNames, idleCount: allIdle.idleCount, restored })
+        );
+
+        // keys: the grid keys. The grid takes three columns, or two under 1100 px
         const columns = await h.ev(
             `getComputedStyle(document.querySelector("[data-cockpit-grid]")).gridTemplateColumns.split(" ").length`
         );
@@ -546,20 +665,18 @@ export const cockpitThumbs = {
         );
         rec("keys: Space on a thumbnail sets the zoom atom to it", zoomed[0]?.zoom === S.plan.id, JSON.stringify(zoomed));
 
-        // Space on a strip line opens its run on its own surface
-        await setCursor(h, `strip:${R.kf.id}`);
-        await press(h, [" "]);
+        // hub-link: the header's link lands on Hub
         const opened = await agentPage(
             h,
-            `await until(() => [...document.querySelectorAll("nav button")].some((b) => (b.className || "").includes("text-accent-soft") && (b.getAttribute("aria-label") || b.textContent.trim()) === ${JSON.stringify(SURFACE_LABEL.jarvis)}), ${WAIT_MS});
-            return true;`
+            `document.querySelector("[data-cockpit-hub-link]")?.click();
+            return await until(() => [...document.querySelectorAll("nav button")].some((b) => (b.className || "").includes("text-accent-soft") && (b.getAttribute("aria-label") || b.textContent.trim()) === ${JSON.stringify(SURFACE_LABEL.jarvis)}), ${WAIT_MS});`
         );
         const onHub = await h.activeSurfaceLabel();
-        await h.shot(SHOT(4, "strip-open"));
+        await h.shot(SHOT(4, "hub-link"));
         rec(
-            "keys: Space on a strip line opens that run on its own surface (Hub)",
+            "hub-link: a click on the header's 'Runs in Hub' link lands on Hub",
             opened === true && onHub === SURFACE_LABEL.jarvis,
-            JSON.stringify({ onHub })
+            JSON.stringify({ opened, onHub })
         );
 
         // Enter lands on the Agent surface with that session focused

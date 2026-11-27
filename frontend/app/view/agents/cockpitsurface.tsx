@@ -1,11 +1,11 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit's Grid board: every session you talk to as a read-only thumbnail in its anchored slot, the Idle line
-// of dismissed and quiet sessions, and the strip of runs with no live conductor. What each session is, its runs and
-// whose each run's wait is come from the shell (cockpitsessionstore.ts); the layout and the arrow path from
-// cockpitgridmodel.ts. Every project shows, whatever the app bar's scope. Space zooms a session: the zoomed view
-// (cockpitzoom.tsx) lies over the grid, which stays mounted under it so Esc lands back on the same thumbnail.
+// The Cockpit's Grid board: every session you talk to as a read-only thumbnail in its anchored slot, and the Idle
+// line of dismissed and quiet sessions. Runs stay in Hub: the header links there with its counts. What each session
+// is, its runs and whose each run's wait is come from the shell (cockpitsessionstore.ts); the layout and the arrow
+// path from cockpitgridmodel.ts. Every project shows, whatever the app bar's scope. Space zooms a session: the zoomed
+// view (cockpitzoom.tsx) lies over the grid, which stays mounted under it so Esc lands back on the same thumbnail.
 
 import { cardVariants } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
@@ -15,9 +15,7 @@ import { buildCockpitBindings } from "@/app/store/keybindings/bindings";
 import { focusClaimed } from "@/app/store/keybindings/dispatcher";
 import { useKeybindings } from "@/app/store/keybindings/store";
 import * as WOS from "@/app/store/wos";
-import { openTarget } from "@/app/view/jarvis/openref";
 import { landOn } from "@/app/view/jarvis/returnsurface";
-import { fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -31,18 +29,22 @@ import {
     type GridPath,
     type GridTrail,
 } from "./cockpitgridmodel";
-import { cockpitViewAtomFor, cockpitZoomAtom, dismissSession, undismissSession } from "./cockpitsessionstore";
-import { CockpitThumbnail, RunLine, SelectionRing } from "./cockpitthumbnail";
+import {
+    cockpitViewAtomFor,
+    cockpitZoomAtom,
+    dismissSession,
+    hubRunCountsAtomFor,
+    undismissSession,
+} from "./cockpitsessionstore";
+import { CockpitThumbnail, SelectionRing } from "./cockpitthumbnail";
 import { CockpitZoom } from "./cockpitzoom";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
-import { runInfoOf, type RunInfo } from "./runlineage";
+import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
 import { useCockpitKeyboard } from "./usecockpitkeyboard";
 
 // the gap between thumbnails, in px: gap-3.5
 const GRID_GAP_PX = 14;
-const STRIP_PREFIX = "strip:";
-const stripStop = (runId: string) => STRIP_PREFIX + runId;
 
 // what useRunDigests needs of a listed run: its channel and, for a dag run, its dag
 function digestReadsAtom(runs: Run[]) {
@@ -114,7 +116,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     }, [askingKey]);
 
     // digests load only for runs in view, so every listed run keeps its own current
-    const listed = [...sessions.flatMap((s) => s.runs), ...view.orphans];
+    const listed = sessions.flatMap((s) => s.runs);
     const listedKey = listed.map((r) => `${r.id}:${r.dagoref ?? ""}`).join(",");
     const digestReads = useAtomValue(useMemo(() => digestReadsAtom(listed), [listedKey]));
     useRunDigests(digestReads);
@@ -125,10 +127,9 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const path: GridPath = {
         grid: sessions.map((s) => s.agent.id),
         idle: view.idle.map((s) => s.agent.id),
-        strip: view.orphans.map((r) => stripStop(r.id)),
         columns,
     };
-    const pathKey = [path.grid, path.idle, path.strip].map((z) => z.join(",")).join("|");
+    const pathKey = [path.grid, path.idle].map((z) => z.join(",")).join("|");
 
     const cursorId = useAtomValue(model.cursorIdAtom);
     const setCursorId = (id: string | undefined) => globalStore.set(model.cursorIdAtom, id);
@@ -186,8 +187,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         undismissSession(id);
         zoom(id);
     };
-    const openStrip = (stopId: string) =>
-        fireAndForget(() => openTarget(model, { kind: "run", runId: stopId.slice(STRIP_PREFIX.length) }));
     const openAgent = (id: string) => {
         globalStore.set(model.focusIdAtom, id);
         globalStore.set(model.focusReplyAtom, false);
@@ -205,7 +204,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
             dismissSession(id);
             setCursorId(next);
         },
-        openStrip,
         openAgent,
     });
 
@@ -213,7 +211,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const cockpitBindings = useMemo(() => buildCockpitBindings(), []);
     useKeybindings(cockpitBindings);
 
-    const empty = seeded && roster.length === 0 && view.orphans.length === 0;
+    const empty = seeded && roster.length === 0;
 
     return (
         <MotionConfig reducedMotion="user">
@@ -243,17 +241,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             </span>
                         ) : null}
                         <span className="flex-1" />
-                        <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
-                            <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                                Space
-                            </kbd>
-                            zooms
-                            <span className="text-ink-faint">·</span>
-                            <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                                Esc
-                            </kbd>
-                            returns
-                        </span>
+                        <HubLink model={model} />
                     </header>
 
                     <LayoutGroup>
@@ -279,9 +267,8 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                                 session={s}
                                                 selected={cursorId === s.agent.id}
                                                 now={now}
-                                                onClick={() =>
-                                                    cursorId === s.agent.id ? zoom(s.agent.id) : setCursorId(s.agent.id)
-                                                }
+                                                onClick={() => setCursorId(s.agent.id)}
+                                                onDoubleClick={() => zoom(s.agent.id)}
                                             />
                                         ))}
                                     </AnimatePresence>
@@ -291,7 +278,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
 
                         <div
                             data-cockpit-idle
-                            className="flex min-w-0 flex-none items-center gap-2.5 px-[22px] pt-3 text-[12.5px]"
+                            className="flex min-w-0 flex-none items-center gap-2.5 px-[22px] pb-4 pt-3 text-[12.5px]"
                         >
                             <span className="font-semibold text-ink-mid">Idle</span>
                             <span data-idle-count className="font-mono text-[11px] text-muted">
@@ -324,51 +311,6 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             </div>
                             {view.idle.length === 0 ? <span className="text-muted">Nothing idle</span> : null}
                         </div>
-
-                        <div
-                            data-cockpit-strip
-                            className="mx-[22px] mb-4 mt-2.5 flex max-h-[30%] flex-none flex-col gap-[5px] overflow-y-auto rounded-[10px] border border-edge-mid bg-surface px-3 pb-[9px] pt-2"
-                        >
-                            <div className="flex items-center gap-2 text-[12px]">
-                                <span className="font-semibold text-ink-mid">Runs with no conductor</span>
-                                <TickNumber value={view.orphans.length} className="font-mono text-[11px] text-muted" />
-                                <span className="flex-1" />
-                                <span className="text-muted">
-                                    their waits come straight to you · click opens the run
-                                </span>
-                            </div>
-                            <AnimatePresence initial={false}>
-                                {view.orphans.map((r) => {
-                                    const stop = stripStop(r.id);
-                                    return (
-                                        <motion.div
-                                            key={r.id}
-                                            variants={cardVariants}
-                                            initial="initial"
-                                            animate="animate"
-                                            exit="exit"
-                                            data-strip-run={r.id}
-                                            data-cockpit-stop={stop}
-                                            onClick={() => {
-                                                setCursorId(stop);
-                                                openStrip(stop);
-                                            }}
-                                            className="relative -mx-1.5 cursor-pointer rounded-[6px] px-1.5 py-[3px] hover:bg-surface-hover"
-                                        >
-                                            {cursorId === stop ? <SelectionRing className="rounded-[6px]" /> : null}
-                                            <RunLine
-                                                run={r}
-                                                now={now}
-                                                project={runInfoOf(r.id, r, undefined, undefined).project}
-                                            />
-                                        </motion.div>
-                                    );
-                                })}
-                            </AnimatePresence>
-                            {view.orphans.length === 0 ? (
-                                <span className="text-[12px] text-muted">None today</span>
-                            ) : null}
-                        </div>
                     </LayoutGroup>
                 </div>
 
@@ -396,6 +338,34 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                 </AnimatePresence>
             </div>
         </MotionConfig>
+    );
+}
+
+// the header's way to the runs: how many are live and how many wait on you; a click lands on Hub
+function HubLink({ model }: { model: AgentsViewModel }) {
+    const { live, waits } = useAtomValue(hubRunCountsAtomFor(model));
+    return (
+        <button
+            type="button"
+            data-cockpit-hub-link
+            data-hub-live={live}
+            data-hub-waits={waits}
+            onClick={() => landOn(model.surfaceAtom, "jarvis")}
+            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-mid hover:text-secondary"
+        >
+            <span>Runs in Hub:</span>
+            <span>
+                <TickNumber value={live} /> live
+            </span>
+            {waits > 0 ? (
+                <>
+                    <span className="text-ink-faint">·</span>
+                    <span className="font-semibold text-warning">
+                        <TickNumber value={waits} /> wait on you
+                    </span>
+                </>
+            ) : null}
+        </button>
     );
 }
 

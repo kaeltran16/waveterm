@@ -124,8 +124,8 @@ A link inside an item view does a full open, even with `Ctrl` held.
 | Keys | Action |
 |---|---|
 | `←` / `→` | Previous / next session |
-| `↑` / `↓` | The session above / below; down from the last row to the Idle line's names, then the runs with no conductor (`↑` retraces) |
-| `Space` | Zoom the selected session; on an Idle name, zoom it and bring it back to the grid; on a strip line, open that run on its own surface |
+| `↑` / `↓` | The session above / below; down from the last row to the Idle line's names (`↑` retraces) |
+| `Space` | Zoom the selected session; on an Idle name, zoom it and bring it back to the grid |
 | `d` | Dismiss the selected session to the Idle line |
 | `Enter` | Open the selected session on the Agent surface |
 

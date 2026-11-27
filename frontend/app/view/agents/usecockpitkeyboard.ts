@@ -1,10 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Cockpit grid's own keys: the arrows walk the cursor along the path (thumbnails, the Idle line, the strip),
-// Space zooms a thumbnail or an Idle name and opens a strip line's run, d dismisses a thumbnail, Enter opens a
-// session on the Agent surface. Cockpit-local, handled here rather than by the global keybinding registry. While a
-// session is zoomed every key here stands down: the zoom's own bindings (bindings.ts' cockpit:zoom-*) hold them.
+// The Cockpit grid's own keys: the arrows walk the cursor along the path (thumbnails, then the Idle line), Space
+// zooms a thumbnail or an Idle name, d dismisses a thumbnail, Enter opens a session on the Agent surface.
+// Cockpit-local, handled here rather than by the global keybinding registry. While a session is zoomed every key here
+// stands down: the zoom's own bindings (bindings.ts' cockpit:zoom-*) hold them.
 
 import { tabbedControlOwns } from "@/app/store/keybindings/dispatcher";
 import { type KeyboardEvent, type MutableRefObject } from "react";
@@ -20,14 +20,13 @@ export type CockpitKeyDeps = {
     // an Idle name zooms back out of the Idle line
     zoomIdle: (agentId: string) => void;
     dismiss: (agentId: string, nextCursor: string | undefined) => void;
-    openStrip: (stopId: string) => void;
     openAgent: (agentId: string) => void;
 };
 
 const ARROWS = new Set(["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
 
 export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => void {
-    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, zoomIdle, dismiss, openStrip, openAgent } = deps;
+    const { path, cursorId, zoomed, setCursorId, trailRef, zoom, zoomIdle, dismiss, openAgent } = deps;
     return (e: KeyboardEvent) => {
         if (zoomed) {
             return;
@@ -56,7 +55,6 @@ export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => 
         }
         const onGrid = path.grid.includes(cursorId);
         const onIdle = path.idle.includes(cursorId);
-        const onStrip = path.strip.includes(cursorId);
         if (e.key === " ") {
             if (onGrid) {
                 e.preventDefault();
@@ -64,9 +62,6 @@ export function useCockpitKeyboard(deps: CockpitKeyDeps): (e: KeyboardEvent) => 
             } else if (onIdle) {
                 e.preventDefault();
                 zoomIdle(cursorId);
-            } else if (onStrip) {
-                e.preventDefault();
-                openStrip(cursorId);
             }
         } else if (e.key === "d" && onGrid) {
             e.preventDefault();

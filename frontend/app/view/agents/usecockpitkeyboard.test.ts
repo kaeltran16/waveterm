@@ -10,7 +10,7 @@ import type { KeyboardEvent } from "react";
 import type { GridPath } from "./cockpitgridmodel";
 import { useCockpitKeyboard, type CockpitKeyDeps } from "./usecockpitkeyboard";
 
-const PATH: GridPath = { grid: ["a", "b", "c"], idle: ["i1"], strip: ["strip:r1"], columns: 3 };
+const PATH: GridPath = { grid: ["a", "b", "c"], idle: ["i1"], columns: 3 };
 
 function handler(cursorId: string, zoomed = false) {
     const deps = {
@@ -22,7 +22,6 @@ function handler(cursorId: string, zoomed = false) {
         zoom: vi.fn(),
         zoomIdle: vi.fn(),
         dismiss: vi.fn(),
-        openStrip: vi.fn(),
         openAgent: vi.fn(),
     } satisfies CockpitKeyDeps;
     return { deps, onKey: useCockpitKeyboard(deps) };
@@ -37,7 +36,6 @@ describe("the Cockpit grid's keys", () => {
     it.each<[string, string, string, (d: CockpitKeyDeps) => unknown, unknown[]]>([
         ["Space on a thumbnail zooms it", "b", " ", (d) => d.zoom, ["b"]],
         ["Space on an Idle name zooms it back out of Idle", "i1", " ", (d) => d.zoomIdle, ["i1"]],
-        ["Space on a strip line opens its run", "strip:r1", " ", (d) => d.openStrip, ["strip:r1"]],
         ["d on a thumbnail dismisses it, the cursor taking the next", "b", "d", (d) => d.dismiss, ["b", "c"]],
         ["Enter on a thumbnail opens it on the Agent surface", "b", "Enter", (d) => d.openAgent, ["b"]],
         ["Enter on an Idle name opens it on the Agent surface", "i1", "Enter", (d) => d.openAgent, ["i1"]],
@@ -52,8 +50,6 @@ describe("the Cockpit grid's keys", () => {
 
     it.each<[string, string, string, boolean]>([
         ["d on an Idle name", "i1", "d", false],
-        ["d on a strip line", "strip:r1", "d", false],
-        ["Enter on a strip line", "strip:r1", "Enter", false],
         // the zoomed view's own keys hold these, and a d its pane did not take must not dismiss the session
         ["d while a session is zoomed", "b", "d", true],
         ["Space while a session is zoomed", "b", " ", true],
@@ -61,7 +57,7 @@ describe("the Cockpit grid's keys", () => {
     ])("%s does nothing", (_, cursor, key, zoomed) => {
         const { deps, onKey } = handler(cursor, zoomed);
         onKey(press(key));
-        for (const fn of [deps.zoom, deps.zoomIdle, deps.dismiss, deps.openStrip, deps.openAgent, deps.setCursorId]) {
+        for (const fn of [deps.zoom, deps.zoomIdle, deps.dismiss, deps.openAgent, deps.setCursorId]) {
             expect(fn).not.toHaveBeenCalled();
         }
     });

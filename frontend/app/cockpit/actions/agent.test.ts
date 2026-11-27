@@ -125,7 +125,7 @@ describe("agent actions", () => {
     it("builds entries keyed and titled as the palette's agent rows", () => {
         const agents = [vm(), vm({ id: "tab2", name: "fern", task: "Fix race", usage: { contextpct: 90 } as any })];
         const model = { agentsAtom: {} } as any;
-        const view = { sessions: [{ agent: agents[1] }], idle: [], orphans: [], turnCount: 0, loaded: true };
+        const view = { sessions: [{ agent: agents[1] }], idle: [], turnCount: 0, loaded: true };
         const get = ((a: unknown) =>
             a === model.agentsAtom ? agents : a === cockpitViewAtomFor(model) ? view : {}) as any;
         const entries = AGENT_KIND.entries(get, model);

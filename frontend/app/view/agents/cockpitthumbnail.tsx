@@ -1,19 +1,20 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A Cockpit thumbnail: a session's header (name, project, state chip, age), the last turn of its transcript and one
-// line per run it lists. Read-only: every reply and answer goes through the zoomed view. Also the run line itself,
-// which the no-conductor strip draws too.
+// A Cockpit thumbnail: a session's header (name, state chip, age), the last turn of its transcript and a one-line
+// footer naming the run a zoom would show first. Read-only: every reply and answer goes through the zoomed view.
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
 import { cardVariants, changeFlashClass, indicatorSlide, settleClass } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
-import { useAtomValue } from "jotai";
-import { AnimatePresence, motion } from "motion/react";
+import { atom, useAtomValue } from "jotai";
+import { motion } from "motion/react";
+import { useMemo } from "react";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import {
+    defaultRun,
     lastTurnEntries,
     runLineFace,
     runStage,
@@ -31,7 +32,7 @@ import { runtimeMeta } from "./runtimemeta";
 // the newest rows of the last turn a thumbnail draws
 export const THUMB_ROWS = 8;
 
-// shared by the thumbnails and the strip, so the ring slides between any two stops
+// shared by the thumbnails and the Idle line, so the ring slides between any two stops
 export const RING_LAYOUT_ID = "cockpit-ring";
 
 const STATE_FACE: Record<SessionState, { label: string; chip: string; dot: string; edge: string }> = {
@@ -61,12 +62,12 @@ const STATE_FACE: Record<SessionState, { label: string; chip: string; dot: strin
     },
 };
 
-const TONE_FACE: Record<RunLineTone, { text: string; dot: string }> = {
-    yours: { text: "font-semibold text-warning", dot: "bg-warning" },
-    conductor: { text: "text-muted", dot: "border-[1.5px] border-muted" },
-    live: { text: "text-ink-mid", dot: "bg-success" },
-    failed: { text: "text-error", dot: "bg-error" },
-    done: { text: "text-muted", dot: "bg-ink-faint" },
+const TONE_TEXT: Record<RunLineTone, string> = {
+    yours: "font-semibold text-warning",
+    conductor: "text-muted",
+    live: "text-ink-mid",
+    failed: "text-error",
+    done: "text-muted",
 };
 
 // the selection ring: one element that slides from stop to stop (moment 9)
@@ -102,12 +103,11 @@ export function StateChip({ state, small }: { state: SessionState; small?: boole
     );
 }
 
-// one run: its name and its stage, or what its open wait needs and whose it is
-export function RunLine({ run, now, project }: { run: Run; now: number; project?: string }) {
+// the footer's run: how many runs the session lists, the run's title, and its stage or what its wait needs and whose
+function FooterRunLine({ run, count, now }: { run: Run; count: number; now: number }) {
     const wait = useAtomValue(runWaitAtom(run.id));
     const digest = useAtomValue(runDigestsAtom)[run.id];
     const face = runLineFace(run, runStage(run, digest, now), wait);
-    const tone = TONE_FACE[face.tone];
     const yours = face.tone === "yours";
     // a wait turning yours is the one change that must catch the eye (moment 14); landing settles once (moment 4)
     const flashing = useChangeFlash(yours) && yours;
@@ -117,18 +117,42 @@ export function RunLine({ run, now, project }: { run: Run; now: number; project?
             data-run-line={run.id}
             data-run-tone={face.tone}
             className={cn(
-                "flex min-w-0 items-center gap-2 rounded-[6px] text-[12px]",
+                "flex min-w-0 items-center rounded-[6px] whitespace-nowrap",
                 flashing && changeFlashClass,
                 settling && settleClass
             )}
         >
-            <span className={cn("h-[7px] w-[7px] shrink-0 rounded-full", tone.dot)} />
-            <span className="min-w-0 truncate text-secondary">{runTitle(run, undefined)}</span>
-            {project ? <span className="shrink-0 text-[11.5px] text-muted">{project}</span> : null}
-            <span className="min-w-2 flex-1" />
-            <CrossFade swapKey={face.text} className={cn("shrink-0 whitespace-nowrap", tone.text)}>
+            <span className="min-w-0 truncate">
+                {count} {count === 1 ? "run" : "runs"}: {runTitle(run, undefined)}
+            </span>
+            <span className="shrink-0">&nbsp;(</span>
+            <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
                 <span data-run-line-text>{face.text}</span>
             </CrossFade>
+            <span className="shrink-0">)</span>
+        </div>
+    );
+}
+
+function ThumbFooter({ runs, now }: { runs: Run[]; now: number }) {
+    const runsKey = runs.map((r) => r.id).join(",");
+    const waitsAtom = useMemo(
+        () => atom((get) => Object.fromEntries(runs.map((r) => [r.id, get(runWaitAtom(r.id))]))),
+        [runsKey]
+    );
+    const run = defaultRun(runs, useAtomValue(waitsAtom));
+    return (
+        <div
+            data-thumb-footer
+            className="flex-none border-t border-border px-[11px] pb-2 pt-[7px] text-[12px] text-muted"
+        >
+            {run != null ? (
+                <FooterRunLine run={run} count={runs.length} now={now} />
+            ) : (
+                <span data-thumb-no-runs className="block truncate">
+                    No runs today
+                </span>
+            )}
         </div>
     );
 }
@@ -138,11 +162,13 @@ export function CockpitThumbnail({
     selected,
     now,
     onClick,
+    onDoubleClick,
 }: {
     session: CockpitSession;
     selected: boolean;
     now: number;
     onClick: () => void;
+    onDoubleClick: () => void;
 }) {
     const { agent, state, runs } = session;
     const live = useAtomValue(entriesAtomFor(agent.id));
@@ -160,43 +186,36 @@ export function CockpitThumbnail({
             data-thumb-state={state}
             data-thumb-selected={selected ? "" : undefined}
             onClick={onClick}
+            onDoubleClick={onDoubleClick}
             className={cn(
                 "relative flex min-h-0 cursor-pointer flex-col overflow-hidden rounded-[10px] border bg-surface-raised",
                 face.edge
             )}
         >
             {selected ? <SelectionRing /> : null}
-            <div className="flex flex-none items-center gap-2 border-b border-border px-3 py-[9px]">
+            <div className="flex flex-none items-center gap-2 border-b border-border px-[11px] py-2">
                 <span
                     className={cn("h-[7px] w-[7px] shrink-0 rounded-full bg-current", runtimeMeta(agent.agent).text)}
                 />
-                <span className="min-w-0 truncate text-[13px] font-semibold text-primary">{agent.name}</span>
-                <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted">{agent.project}</span>
+                <span
+                    data-thumb-name
+                    title={agent.project}
+                    className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-primary"
+                >
+                    {agent.name}
+                </span>
                 <StateChip state={state} />
                 <span className="shrink-0 font-mono text-[11px] text-muted">{formatAge(displayAgeMs(agent, now))}</span>
             </div>
             <div
                 data-thumb-transcript
-                className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1.5 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
+                className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
             >
                 {entries.length > 0 ? (
                     <NarrationTimeline entries={entries} active={state === "working"} compact still />
                 ) : null}
             </div>
-            <div className="flex flex-none flex-col gap-1.5 border-t border-border px-3 pb-2.5 pt-2">
-                <AnimatePresence initial={false}>
-                    {runs.map((r) => (
-                        <motion.div key={r.id} variants={cardVariants} initial="initial" animate="animate" exit="exit">
-                            <RunLine run={r} now={now} />
-                        </motion.div>
-                    ))}
-                </AnimatePresence>
-                {runs.length === 0 ? (
-                    <span data-thumb-no-runs className="text-[12px] text-muted">
-                        No runs today
-                    </span>
-                ) : null}
-            </div>
+            <ThumbFooter runs={runs} now={now} />
         </motion.div>
     );
 }

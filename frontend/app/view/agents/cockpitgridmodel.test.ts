@@ -30,7 +30,6 @@ describe("gridColumns", () => {
 const PATH: GridPath = {
     grid: ["a", "b", "c", "d", "e"],
     idle: ["i1", "i2"],
-    strip: ["strip:r1", "strip:r2"],
     columns: 3,
 };
 
@@ -48,16 +47,9 @@ describe("stepCursor", () => {
         ["Right walks the Idle names", "i1", "ArrowRight", "i2"],
         ["Right stops at the last Idle name", "i2", "ArrowRight", "i2"],
         ["Left stops at the first Idle name", "i1", "ArrowLeft", "i1"],
-        ["Down from the Idle line goes to the strip", "i2", "ArrowDown", "strip:r1"],
-        ["Down walks the strip", "strip:r1", "ArrowDown", "strip:r2"],
-        ["Down stops at the strip's last line", "strip:r2", "ArrowDown", "strip:r2"],
-        ["Up walks the strip back", "strip:r2", "ArrowUp", "strip:r1"],
-        ["Left and Right do nothing on the strip", "strip:r1", "ArrowRight", "strip:r1"],
+        ["Down from the Idle line stays", "i2", "ArrowDown", "i2"],
         ["Up from the Idle line with no trail goes to the last thumbnail", "i1", "ArrowUp", "e"],
-        ["Up from the strip with no trail goes to the first Idle name", "strip:r1", "ArrowUp", "i1"],
-        ["Down from the bottom row skips an empty Idle line", "e", "ArrowDown", "strip:r1", { ...PATH, idle: [] }],
-        ["Up from the strip skips an empty Idle line", "strip:r1", "ArrowUp", "e", { ...PATH, idle: [] }],
-        ["Down from the bottom row stays with nothing below", "e", "ArrowDown", "e", { ...PATH, idle: [], strip: [] }],
+        ["Down from the bottom row stays with nothing below", "e", "ArrowDown", "e", { ...PATH, idle: [] }],
     ])("%s", (_, from, key, want, path = PATH) => {
         expect(stepCursor(path, from, key, {}).id).toBe(want);
     });
@@ -65,11 +57,9 @@ describe("stepCursor", () => {
     it("Up retraces the way Down came", () => {
         let trail: GridTrail = {};
         let id = "d";
-        for (const key of ["ArrowDown", "ArrowRight", "ArrowDown"] as ArrowKey[]) {
+        for (const key of ["ArrowDown", "ArrowRight"] as ArrowKey[]) {
             ({ id, trail } = stepCursor(PATH, id, key, trail));
         }
-        expect(id).toBe("strip:r1");
-        ({ id, trail } = stepCursor(PATH, id, "ArrowUp", trail));
         expect(id).toBe("i2");
         ({ id, trail } = stepCursor(PATH, id, "ArrowUp", trail));
         expect(id).toBe("d");
@@ -85,7 +75,7 @@ describe("resolveCursor", () => {
         ["a stop still shown stays", "i2", PATH, "i2"],
         ["a stop gone falls to the first thumbnail", "gone", PATH, "a"],
         ["no thumbnails falls to the first Idle name", "gone", { ...PATH, grid: [] }, "i1"],
-        ["nothing at all is no cursor", "gone", { grid: [], idle: [], strip: [], columns: 3 }, undefined],
+        ["nothing at all is no cursor", "gone", { grid: [], idle: [], columns: 3 }, undefined],
     ])("%s", (_, cur, path, want) => {
         expect(resolveCursor(path, cur)).toBe(want);
     });
