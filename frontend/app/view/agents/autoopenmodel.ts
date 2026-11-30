@@ -122,7 +122,8 @@ function autoOpenKind(tab: WorkspaceTab): AutoOpenKind | null {
         tab.kind === "docs" ||
         tab.kind === "initiative" ||
         tab.kind === "task" ||
-        tab.kind === "final"
+        tab.kind === "final" ||
+        tab.kind === "session"
         ? null
         : tab.kind;
 }

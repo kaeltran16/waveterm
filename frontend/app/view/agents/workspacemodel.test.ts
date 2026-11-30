@@ -106,6 +106,13 @@ describe("openTab", () => {
         expect(openTab(s0, docs(null)).active).toBe("docs");
     });
 
+    it("switches an open Session tab to the incoming section, keeping one tab", () => {
+        const s0 = withTabs({ kind: "session", section: "context" }, changes);
+        const s = openTab(s0, { kind: "session", section: "skills" });
+        expect(s.tabs).toEqual([{ kind: "session", section: "skills" }, changes]);
+        expect(s.active).toBe("session");
+    });
+
     it("keeps a reopened Initiative tab's open chunk", () => {
         const s0 = updateTab(withTabs(initiative("e1")), "initiative:e1", { open: 2 });
         expect(openTab(s0, initiative("e1")).tabs[0]).toEqual(initiative("e1", 2));

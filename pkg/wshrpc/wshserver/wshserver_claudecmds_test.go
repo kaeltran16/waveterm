@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/agentctl"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -36,5 +37,47 @@ func TestClaudeLiveCommandsRoundTripPerBlock(t *testing.T) {
 	// the frontend reads an empty list as "no live list", so the wire must carry [] and not null
 	if raw, _ := json.Marshal(other); string(raw) != "[]" {
 		t.Fatalf("a block with no list marshals as %s, want []", raw)
+	}
+}
+
+func TestClaudeSessionRequestAsksTheBlocksStream(t *testing.T) {
+	ws := &WshServer{}
+	ctx := context.Background()
+	msgs, done := agentctl.Register("claudesession-req-a")
+	defer done()
+	took, err := ws.RequestClaudeSessionCommand(ctx, wshrpc.CommandRequestClaudeSessionData{BlockId: "claudesession-req-a"})
+	if err != nil || !took {
+		t.Fatalf("request on a block with a stream = %v, %v; want true", took, err)
+	}
+	select {
+	case msg := <-msgs:
+		if msg != (agentctl.Msg{Measure: true}) {
+			t.Fatalf("the stream got %+v, want a measure", msg)
+		}
+	default:
+		t.Fatal("the stream got nothing")
+	}
+	took, err = ws.RequestClaudeSessionCommand(ctx, wshrpc.CommandRequestClaudeSessionData{BlockId: "claudesession-req-none"})
+	if err != nil || took {
+		t.Fatalf("request on a block with no stream = %v, %v; want false, no error", took, err)
+	}
+}
+
+func TestClaudeSessionSetThenGetOverTheWire(t *testing.T) {
+	ws := &WshServer{}
+	ctx := context.Background()
+	if err := ws.SetClaudeSessionCommand(ctx, wshrpc.CommandSetClaudeSessionData{BlockId: "claudesession-rt-a", Snapshot: `{"a":1}`}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ws.GetClaudeSessionCommand(ctx, wshrpc.CommandGetClaudeSessionData{BlockId: "claudesession-rt-a"})
+	if err != nil || got.Snapshot != `{"a":1}` || got.Ts <= 0 {
+		t.Fatalf("get = %+v, %v; want the text with a stamp > 0", got, err)
+	}
+	if err := ws.SetClaudeSessionCommand(ctx, wshrpc.CommandSetClaudeSessionData{BlockId: "claudesession-rt-a", Snapshot: `[]`}); err == nil {
+		t.Fatal("set of an array: want an error")
+	}
+	none, err := ws.GetClaudeSessionCommand(ctx, wshrpc.CommandGetClaudeSessionData{BlockId: "claudesession-rt-none"})
+	if err != nil || none != (wshrpc.ClaudeSessionSnapshot{}) {
+		t.Fatalf("get on a block with none = %+v, %v; want ts 0 and an empty snapshot", none, err)
 	}
 }

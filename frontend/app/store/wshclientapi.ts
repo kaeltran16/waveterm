@@ -684,6 +684,12 @@ export class RpcApiType {
         return client.wshRpcCall("getclaudelivecommands", data, opts);
     }
 
+    // command "getclaudesession" [call]
+    GetClaudeSessionCommand(client: WshClient, data: CommandGetClaudeSessionData, opts?: RpcOpts): Promise<ClaudeSessionSnapshot> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getclaudesession", data, opts);
+        return client.wshRpcCall("getclaudesession", data, opts);
+    }
+
     // command "getdossier" [call]
     GetDossierCommand(client: WshClient, data: CommandGetDossierData, opts?: RpcOpts): Promise<DossierDetail> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getdossier", data, opts);
@@ -1164,6 +1170,12 @@ export class RpcApiType {
         return client.wshRpcCall("reportrunphase", data, opts);
     }
 
+    // command "requestclaudesession" [call]
+    RequestClaudeSessionCommand(client: WshClient, data: CommandRequestClaudeSessionData, opts?: RpcOpts): Promise<boolean> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "requestclaudesession", data, opts);
+        return client.wshRpcCall("requestclaudesession", data, opts);
+    }
+
     // command "resmonkill" [call]
     ResMonKillCommand(client: WshClient, data: CommandResMonKillData, opts?: RpcOpts): Promise<ResMonKillRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "resmonkill", data, opts);
@@ -1294,6 +1306,12 @@ export class RpcApiType {
     SetClaudeLiveCommandsCommand(client: WshClient, data: CommandSetClaudeLiveCommandsData, opts?: RpcOpts): Promise<void> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "setclaudelivecommands", data, opts);
         return client.wshRpcCall("setclaudelivecommands", data, opts);
+    }
+
+    // command "setclaudesession" [call]
+    SetClaudeSessionCommand(client: WshClient, data: CommandSetClaudeSessionData, opts?: RpcOpts): Promise<void> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "setclaudesession", data, opts);
+        return client.wshRpcCall("setclaudesession", data, opts);
     }
 
     // command "setconfig" [call]

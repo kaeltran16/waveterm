@@ -34,7 +34,7 @@ import { FilesSummary } from "./agentdetailsrail";
 import { openAgentDiff } from "./agentdiffnav";
 import type { ContextFacts } from "./agentrailmodel";
 import type { AgentsViewModel } from "./agents";
-import { sendAgentBash } from "./agentsend";
+import { sendAgentBash, sendTypedText } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
 import { AttachButton, AttachmentTray } from "./attachmenttray";
 import { bashOffKey, bashOnInput } from "./bashmodemodel";
@@ -56,9 +56,10 @@ import {
     type BrainstormRoute,
 } from "./renderedmode";
 import { ContextLine, SessionLine, useSessionLoaders, useSessionView } from "./sessionfacts";
+import { sessionSection } from "./sessiontabmodel";
 import { useSlashPanel } from "./slashpanel";
 import { TokenUsageSection } from "./tokenusagesection";
-import { openBeside } from "./workspacestore";
+import { openBeside, openWorkspaceTab } from "./workspacestore";
 
 const BoxMinH = 22; // one line of 14px text
 const BoxMaxShare = 0.4; // of the window: grows to here, then the textarea scrolls
@@ -289,6 +290,16 @@ export const RenderedComposer = forwardRef<
     const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent));
     const route = box.route;
     const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments();
+    const deliver = route != null ? (_: string, t: string) => sendRoutedLine(agent, route, t) : sendTypedText;
+    // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
+    const sendOrOpen = (b: string, t: string): Promise<void> => {
+        const section = sessionSection(t, agent.agent);
+        if (section == null) {
+            return deliver(b, t);
+        }
+        openWorkspaceTab(agent.id, { kind: "session", section });
+        return Promise.resolve();
+    };
     // bash mode sends the bare command (no attachment paths, no picker flip) and keeps the tray for the next message.
     // A line the brainstorm routes goes as the pane's own answer, its attachments' paths appended as a prompt's are
     const { text, setText, taRef, send, onKeyDown } = useAgentComposer({
@@ -299,7 +310,7 @@ export const RenderedComposer = forwardRef<
         ...(bash
             ? { send: sendAgentBash, onSent: () => setBash(false) }
             : {
-                  ...(route != null ? { send: (_: string, t: string) => sendRoutedLine(agent, route, t) } : {}),
+                  send: sendOrOpen,
                   onSubmitText,
                   compose: (t: string) => appendAttachments(mention.compose(t), attachments),
                   onSent: () => {

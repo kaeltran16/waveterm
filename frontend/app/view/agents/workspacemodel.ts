@@ -8,6 +8,7 @@
 import { ASK_OWNER_USER } from "./childaskmodel";
 import { finalStageRunId } from "./finalstage";
 import { endedVerifierOf, isEndedWorkerId, type Lineage } from "./runlineage";
+import type { SessionSection } from "./sessiontabmodel";
 
 export type RunView = "tasks" | "activity" | "graph";
 
@@ -29,7 +30,9 @@ export type WorkspaceTab =
     | { kind: "task"; runId: string; taskId: string }
     // the run's Final verification. round: the one shown, null for the dag's current round; session: the ended
     // verifier's run id whose row opened it, which marks its round as that session's
-    | { kind: "final"; runId: string; round: number | null; session?: string };
+    | { kind: "final"; runId: string; round: number | null; session?: string }
+    // Claude's session dialogs, one tab per agent, on the section shown
+    | { kind: "session"; section: SessionSection };
 
 // unseen: the keys of tabs that joined behind the active one and have not been shown since
 export type WorkspaceState = {
@@ -93,11 +96,11 @@ export function boardPaneWidth(stored: number | null, availablePx: number): numb
 }
 
 // reopening a key keeps the tab's sub-state (a Run tab's view, the Changes selection), except a File tab's line,
-// which is what the new link cites, and a Docs tab's selection when the new open names a doc
+// which is what the new link cites, a Docs tab's selection when the new open names a doc, and a Session tab's section
 export function openTab(state: WorkspaceState, tab: WorkspaceTab): WorkspaceState {
     const key = tabKey(tab);
     const at = state.tabs.findIndex((t) => tabKey(t) === key);
-    const replaces = tab.kind === "file" || (tab.kind === "docs" && tab.selected != null);
+    const replaces = tab.kind === "file" || tab.kind === "session" || (tab.kind === "docs" && tab.selected != null);
     const tabs = at < 0 ? [...state.tabs, tab] : replaces ? state.tabs.map((t, i) => (i === at ? tab : t)) : state.tabs;
     return { ...state, tabs, active: key, collapsed: false, unseen: seen(state, key) };
 }
@@ -204,6 +207,8 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return `Task · ${tab.taskId}`;
         case "final":
             return "Final";
+        case "session":
+            return "Session";
     }
 }
 

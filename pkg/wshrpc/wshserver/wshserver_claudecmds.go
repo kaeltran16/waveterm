@@ -6,6 +6,7 @@ package wshserver
 import (
 	"context"
 
+	"github.com/wavetermdev/waveterm/pkg/agentctl"
 	"github.com/wavetermdev/waveterm/pkg/claudecmds"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -27,4 +28,19 @@ func (ws *WshServer) GetClaudeLiveCommandsCommand(ctx context.Context, data wshr
 		out[i] = wshrpc.ClaudeCommandInfo{Name: c.Name, Description: c.Description, Source: c.Source, Plugin: c.Plugin}
 	}
 	return out, nil
+}
+
+// RequestClaudeSessionCommand asks the block's mod for a snapshot. A block with no stream, or a full one, answers
+// false: the Session tab then says the session cannot answer, which is no failure of the call.
+func (ws *WshServer) RequestClaudeSessionCommand(ctx context.Context, data wshrpc.CommandRequestClaudeSessionData) (bool, error) {
+	return agentctl.Send(data.BlockId, agentctl.Msg{Measure: true}), nil
+}
+
+func (ws *WshServer) SetClaudeSessionCommand(ctx context.Context, data wshrpc.CommandSetClaudeSessionData) error {
+	return claudecmds.SetSession(data.BlockId, data.Snapshot)
+}
+
+func (ws *WshServer) GetClaudeSessionCommand(ctx context.Context, data wshrpc.CommandGetClaudeSessionData) (wshrpc.ClaudeSessionSnapshot, error) {
+	s, _ := claudecmds.GetSession(data.BlockId)
+	return wshrpc.ClaudeSessionSnapshot{Ts: s.Ts, Snapshot: s.Snapshot}, nil
 }

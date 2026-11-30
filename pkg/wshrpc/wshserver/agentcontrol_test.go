@@ -15,31 +15,43 @@ import (
 
 func TestAgentControlStreamsWhatIsSentUntilTheCallerLeaves(t *testing.T) {
 	const blockId = "5f2b1c0e-8a41-4a6b-9d3e-0c7f6a1b2d34"
-	ctx, cancel := context.WithCancel(context.Background())
-	oref := waveobj.MakeORef(waveobj.OType_Block, blockId).String()
-	ch := (&WshServer{}).AgentControlCommand(ctx, wshrpc.CommandAgentControlData{ORef: oref})
-	if !agentctl.Send(blockId, agentctl.Msg{Text: "wake: task 1 done", MidTurn: true}) {
-		t.Fatalf("the open stream did not take the text")
+	cases := []struct {
+		name string
+		sent agentctl.Msg
+		want wshrpc.AgentControlMsg
+	}{
+		{"mid-turn text", agentctl.Msg{Text: "wake: task 1 done", MidTurn: true}, wshrpc.AgentControlMsg{Text: "wake: task 1 done", MidTurn: true}},
+		{"measure", agentctl.Msg{Measure: true}, wshrpc.AgentControlMsg{Measure: true}},
 	}
-	select {
-	case msg := <-ch:
-		if msg.Error != nil || msg.Response.Text != "wake: task 1 done" || !msg.Response.MidTurn {
-			t.Fatalf("got %+v", msg)
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("nothing streamed")
-	}
-	cancel()
-	select {
-	case _, open := <-ch:
-		if open {
-			t.Fatalf("a message after the caller left")
-		}
-	case <-time.After(2 * time.Second):
-		t.Fatalf("the stream stayed open after the caller left")
-	}
-	if agentctl.Has(blockId) {
-		t.Fatalf("the block still has a stream after the caller left")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			oref := waveobj.MakeORef(waveobj.OType_Block, blockId).String()
+			ch := (&WshServer{}).AgentControlCommand(ctx, wshrpc.CommandAgentControlData{ORef: oref})
+			if !agentctl.Send(blockId, c.sent) {
+				t.Fatalf("the open stream did not take the message")
+			}
+			select {
+			case msg := <-ch:
+				if msg.Error != nil || msg.Response != c.want {
+					t.Fatalf("got %+v, want %+v", msg, c.want)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("nothing streamed")
+			}
+			cancel()
+			select {
+			case _, open := <-ch:
+				if open {
+					t.Fatalf("a message after the caller left")
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatalf("the stream stayed open after the caller left")
+			}
+			if agentctl.Has(blockId) {
+				t.Fatalf("the block still has a stream after the caller left")
+			}
+		})
 	}
 }
 

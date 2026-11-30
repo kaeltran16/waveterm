@@ -24,6 +24,7 @@ import {
     File,
     FileText,
     Flag,
+    Gauge,
     LayoutDashboard,
     Lightbulb,
     ListChecks,
@@ -76,6 +77,7 @@ import {
     type WorkspaceTab,
 } from "./workspacemodel";
 import { RunTab } from "./workspaceruntab";
+import { SessionTab } from "./workspacesessiontab";
 import {
     activateWorkspaceTab,
     setWorkspaceCollapsed,
@@ -96,6 +98,7 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
     board: Shapes,
     task: ListChecks,
     final: ShieldCheck,
+    session: Gauge,
 };
 
 const MIDDLE_BUTTON = 1;
@@ -592,6 +595,8 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
                 <TaskTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "final" ? (
                 <FinalTab model={model} agent={agent} tab={tab} />
+            ) : tab.kind === "session" ? (
+                <SessionTab model={model} agent={agent} tab={tab} />
             ) : (
                 <WorkspaceCanvasTab model={model} agent={agent} />
             )}
