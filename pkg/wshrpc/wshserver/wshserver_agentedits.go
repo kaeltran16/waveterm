@@ -5,6 +5,7 @@ package wshserver
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -39,6 +40,28 @@ var agentEditsCache = struct {
 	sync.Mutex
 	m map[string]agentEditsEntry
 }{m: map[string]agentEditsEntry{}}
+
+// maxSpellings bounds the spelling maps kept: each holds every path of a tree
+const maxSpellings = 32
+
+// a commit's tree never changes, so its spelling map is kept per checkout root and commit
+var spellingCache = struct {
+	sync.Mutex
+	m map[string]func(string) string
+}{m: map[string]func(string) string{}}
+
+type builtCommits struct {
+	sum       string
+	base, end string
+}
+
+// the last commits built per checkout, anchor and session start: a transcript that grew without changing a
+// file's images would rebuild the same shas, so the build is skipped. Git prunes unreferenced commits only
+// after about two weeks.
+var commitsCache = struct {
+	sync.Mutex
+	m map[string]builtCommits
+}{m: map[string]builtCommits{}}
 
 func (ws *WshServer) GitAgentEditsCommand(ctx context.Context, data wshrpc.CommandGitAgentEditsData) (*wshrpc.CommandGitAgentEditsRtnData, error) {
 	start := time.Now()
@@ -147,13 +170,22 @@ func agentEditsKey(cwd, transcript string) (string, error) {
 	return b.String(), nil
 }
 
+func noEdits(l *agentedits.Log) *wshrpc.CommandGitAgentEditsRtnData {
+	rtn := nothingToShow(reasonNoEdits)
+	rtn.BashCalls = l.BashCalls
+	return rtn
+}
+
 func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l *agentedits.Log) (*wshrpc.CommandGitAgentEditsRtnData, error) {
+	if l.EditCalls == 0 {
+		return noEdits(l), nil
+	}
 	// CommitBefore answers "" for no anchor; HEAD then stands in for the session start
 	anchor, _ := gitinfo.CommitBefore(ctx, cwd, l.SessionStart)
 	if anchor == "" {
 		anchor = co.Head
 	}
-	spell, err := agentedits.TreeSpelling(ctx, co.Root, anchor)
+	spell, err := treeSpelling(ctx, co.Root, anchor)
 	if err != nil {
 		return nil, err
 	}
@@ -173,11 +205,9 @@ func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l 
 		}
 	}
 	if len(changed) == 0 {
-		rtn := nothingToShow(reasonNoEdits)
-		rtn.BashCalls = l.BashCalls
-		return rtn, nil
+		return noEdits(l), nil
 	}
-	b, h, err := agentedits.BuildCommits(ctx, co.Root, anchor, l.SessionStart, changed)
+	b, h, err := buildCommits(ctx, co.Root, anchor, l.SessionStart, changed)
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +219,57 @@ func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l 
 		}
 	}
 	return rtn, nil
+}
+
+func treeSpelling(ctx context.Context, root, anchor string) (func(string) string, error) {
+	key := root + "\x00" + anchor
+	spellingCache.Lock()
+	spell, ok := spellingCache.m[key]
+	spellingCache.Unlock()
+	if ok {
+		return spell, nil
+	}
+	spell, err := agentedits.TreeSpelling(ctx, root, anchor)
+	if err != nil {
+		return nil, err
+	}
+	spellingCache.Lock()
+	if len(spellingCache.m) >= maxSpellings {
+		clear(spellingCache.m)
+	}
+	spellingCache.m[key] = spell
+	spellingCache.Unlock()
+	return spell, nil
+}
+
+func buildCommits(ctx context.Context, root, anchor string, sessionStart int64, files []agentedits.File) (string, string, error) {
+	key := fmt.Sprintf("%s\x00%s\x00%d", root, anchor, sessionStart)
+	sum := imagesSum(files)
+	commitsCache.Lock()
+	c, ok := commitsCache.m[key]
+	commitsCache.Unlock()
+	if ok && c.sum == sum {
+		return c.base, c.end, nil
+	}
+	b, h, err := agentedits.BuildCommits(ctx, root, anchor, sessionStart, files)
+	if err != nil {
+		return "", "", err
+	}
+	commitsCache.Lock()
+	commitsCache.m[key] = builtCommits{sum: sum, base: b, end: h}
+	commitsCache.Unlock()
+	return b, h, nil
+}
+
+// imagesSum hashes what BuildCommits commits: each file's path and its pre- and post-image.
+func imagesSum(files []agentedits.File) string {
+	h := sha256.New()
+	for _, f := range files {
+		fmt.Fprintf(h, "%s\x00%t %d\x00%t %d\x00", f.Path, f.PreExists, len(f.Pre), f.PostExists, len(f.Post))
+		h.Write(f.Pre)
+		h.Write(f.Post)
+	}
+	return string(h.Sum(nil))
 }
 
 // cutPathPrefix strips a repo-relative directory prefix, case-insensitively where the filesystem is.

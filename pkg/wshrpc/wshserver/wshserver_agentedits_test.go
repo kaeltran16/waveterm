@@ -147,9 +147,12 @@ func agentEdits(t *testing.T, cwd, transcript string) *wshrpc.CommandGitAgentEdi
 
 func TestGitAgentEditsNothingToShowHasAReason(t *testing.T) {
 	repo := editsRepo(t, map[string]string{"a.txt": "a\n"})
+	bashOnly := editsTranscript(t)
+	appendTranscript(t, bashOnly, transcriptLines(t, repo, []transcriptCall{{"Bash", map[string]any{"command": "ls"}}}))
 	cases := map[string]struct{ cwd, transcript string }{
 		"empty transcript path": {repo, ""},
 		"not a repository":      {t.TempDir(), editsTranscript(t)},
+		"no edits":              {repo, bashOnly},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -261,6 +264,32 @@ func TestGitAgentEditsCachesUntilATranscriptGrows(t *testing.T) {
 	}
 	if want := []string{"miss", "hit", "miss", "hit", "miss"}; !reflect.DeepEqual(caches, want) {
 		t.Errorf("cache per call = %v, want %v", caches, want)
+	}
+}
+
+// an edit that cannot replay takes the file from the working tree, so a later read must not reuse the commits
+// built from its earlier content
+func TestGitAgentEditsRebuildsWhenAnOutsideFileChanges(t *testing.T) {
+	repo := editsRepo(t, map[string]string{"a.txt": "a\n"})
+	transcript := editsTranscript(t)
+	appendTranscript(t, transcript, transcriptLines(t, repo, []transcriptCall{
+		{"Edit", map[string]any{"file_path": filepath.Join(repo, "a.txt"), "old_string": "absent", "new_string": "x"}},
+	}))
+	write := func(content string) {
+		if err := os.WriteFile(filepath.Join(repo, "a.txt"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("one\n")
+	first := agentEdits(t, repo, transcript)
+	write("two\n")
+	appendTranscript(t, transcript, []byte(`{"type":"system"}`+"\n"))
+	second := agentEdits(t, repo, transcript)
+	if second.End == first.End {
+		t.Fatalf("end = %s on both reads, want a rebuild after the file changed", second.End)
+	}
+	if got := editsGit(t, repo, "show", second.End+":a.txt"); got != "two" {
+		t.Errorf("H:a.txt = %q, want the working tree's two", got)
 	}
 }
 
