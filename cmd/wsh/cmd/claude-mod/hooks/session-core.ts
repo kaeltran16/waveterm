@@ -201,3 +201,25 @@ export function claudeJsonPath(env: { configDir?: string; userProfile?: string; 
     const dir = env.configDir || env.userProfile || env.home;
     return dir ? `${dir.replace(/[\\/]+$/, "")}/.claude.json` : null;
 }
+
+// matches the tab's SESSION_ANSWER_MS: a refusal outlives the measure snapshots the tab asks for while it waits
+export const REFUSAL_HOLD_MS = 15000;
+
+// each MCP server's last refusal and when it was noted, keyed by the name its toggle was asked under
+export type HeldRefusals = Map<string, { reason: string; at: number }>;
+
+export const newRefusals = (): HeldRefusals => new Map();
+
+export function noteRefusal(held: HeldRefusals, server: string, reason: string, at: number): void {
+    held.set(server, { reason, at });
+}
+
+export function clearRefusal(held: HeldRefusals, server: string): void {
+    held.delete(server);
+}
+
+// the refusals still within their hold at now, undefined when none so the snapshot omits the field
+export function liveRefusals(held: HeldRefusals, now: number): Record<string, string> | undefined {
+    const live = [...held].filter(([, { at }]) => now - at < REFUSAL_HOLD_MS);
+    return live.length > 0 ? Object.fromEntries(live.map(([server, { reason }]) => [server, reason])) : undefined;
+}

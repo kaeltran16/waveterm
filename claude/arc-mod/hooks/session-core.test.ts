@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectAnswer } from "./session-core";
-import { claudeJsonPath, connectorName, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
+import {
+    claudeJsonPath,
+    clearRefusal,
+    connectorName,
+    liveRefusals,
+    mcpServerNames,
+    mcpServers,
+    newRefusals,
+    noteRefusal,
+    sessionSkills,
+} from "./session-core";
 
 const command = (name: string, plugin?: string) => ({
     name,
@@ -207,5 +217,32 @@ describe("claudeJsonPath", () => {
         [{}, null],
     ])("%j -> %s", (env, path) => {
         expect(claudeJsonPath(env)).toBe(path);
+    });
+});
+
+describe("held refusals", () => {
+    const HOLD = 15000;
+
+    it("keeps a refusal live until the hold ends", () => {
+        const held = newRefusals();
+        noteRefusal(held, "siem-portal", "a turn is running", 1000);
+        expect(liveRefusals(held, 1000 + HOLD - 1)).toEqual({ "siem-portal": "a turn is running" });
+        expect(liveRefusals(held, 1000 + HOLD)).toBeUndefined();
+    });
+
+    it("clears only the toggled server", () => {
+        const held = newRefusals();
+        noteRefusal(held, "siem-portal", "a turn is running", 1000);
+        noteRefusal(held, "github", "not found", 1000);
+        clearRefusal(held, "siem-portal");
+        expect(liveRefusals(held, 2000)).toEqual({ github: "not found" });
+    });
+
+    it("replaces a server's refusal with its newer one", () => {
+        const held = newRefusals();
+        noteRefusal(held, "siem-portal", "a turn is running", 1000);
+        noteRefusal(held, "siem-portal", "not found", 10000);
+        expect(liveRefusals(held, 1000 + HOLD)).toEqual({ "siem-portal": "not found" });
+        expect(liveRefusals(held, 10000 + HOLD)).toBeUndefined();
     });
 });

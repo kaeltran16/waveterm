@@ -33,7 +33,18 @@ import {
     suggestions,
 } from "./mention-core";
 import type { AgentRow, Suggestion } from "./mention-core";
-import { claudeJsonPath, connectorName, mcpServerNames, mcpServers, SCOPES, sessionSkills } from "./session-core";
+import {
+    claudeJsonPath,
+    clearRefusal,
+    connectorName,
+    liveRefusals,
+    mcpServerNames,
+    mcpServers,
+    newRefusals,
+    noteRefusal,
+    SCOPES,
+    sessionSkills,
+} from "./session-core";
 import type { ConnectAnswer, SourceOverrides } from "./session-core";
 import { idleArgs } from "./status-core";
 import { usageArgs } from "./usage-core";
@@ -196,10 +207,13 @@ const MCP_ERRORS = "mcp";
 // the key a settings read's failure goes under, which the tab shows in its Skills section
 const SETTINGS_ERRORS = "settings.read";
 
+// why each MCP toggle the cockpit asked for did not run, repeated in every snapshot until that server is toggled
+// again or the hold passes: the tab's own measure snapshots would otherwise land without it
+const refusals = newRefusals();
+
 // answers the cockpit's Session tab: gathers the session's state, each part on its own so one that throws leaves
 // its message in errors and the rest still goes, and hands it to wavesrv. nothing goes into the session.
-// mcpRefused carries why an MCP toggle just asked for did not run, keyed by the name it was asked under
-async function publishSession($: EngineInterface, mcpRefused?: Record<string, string>): Promise<void> {
+async function publishSession($: EngineInterface): Promise<void> {
     const errors: Record<string, string> = {};
     const fail = (part: string, err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
@@ -243,6 +257,7 @@ async function publishSession($: EngineInterface, mcpRefused?: Record<string, st
             }
         })
     );
+    const mcpRefused = liveRefusals(refusals, Date.now());
     const snapshot = {
         usage: { startedAt: usage.startedAt, context: usage.context },
         model,
@@ -286,13 +301,16 @@ async function skillSources($: EngineInterface, fail: (err: unknown) => void): P
 // runs the cockpit's MCP toggle and answers it with a fresh snapshot, carrying the reason when it did not run.
 // the stream is one-way, so the snapshot is the only answer
 async function onMcpToggle($: EngineInterface, session: Session, msg: McpToggle) {
+    // before any await, so no snapshot published after the toggle arrives carries the old reason
+    clearRefusal(refusals, msg.mcpServer);
     const refused = await toggleMcp(session, msg, isTurnOpen);
     if (refused !== null) {
         $.ui.log(`arc: /mcp ${msg.mcpEnable ? "enable" : "disable"} ${msg.mcpServer} refused: ${refused}`, {
             to: "debug",
         });
+        noteRefusal(refusals, msg.mcpServer, refused, Date.now());
     }
-    await publishSession($, refused === null ? undefined : { [msg.mcpServer]: refused });
+    await publishSession($);
 }
 
 // one line of the cockpit's stream: a text the running turn holds waits for its next request, and the rest runs
