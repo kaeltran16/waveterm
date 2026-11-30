@@ -6,8 +6,8 @@ import type { EngineInterface, Register } from "claude-code";
 import { drawCacheMiss } from "./cache-band";
 import { cacheMissNotice, transcriptEntries } from "./cache-core";
 import { claudecmdsArgs, commandsPayload } from "./commands-core";
-import { controlMsg, deliver, isDropped, steerNotice, takeLines } from "./control-core";
-import type { Session } from "./control-core";
+import { controlMsg, deliver, isDropped, steerNotice, takeLines, toggleMcp } from "./control-core";
+import type { McpToggle, Session } from "./control-core";
 import { ALL_CATEGORIES, applyEdit, goalpostNote, goalpostRole, inspectChange, inspectCommand } from "./goalpost-core";
 import type { GoalpostFinding } from "./goalpost-core";
 import { denial } from "./guard-core";
@@ -33,8 +33,19 @@ import {
     suggestions,
 } from "./mention-core";
 import type { AgentRow, Suggestion } from "./mention-core";
-import { claudeJsonPath, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
-import type { ConnectAnswer } from "./session-core";
+import {
+    claudeJsonPath,
+    clearRefusal,
+    connectorName,
+    liveRefusals,
+    mcpServerNames,
+    mcpServers,
+    newRefusals,
+    noteRefusal,
+    SCOPES,
+    sessionSkills,
+} from "./session-core";
+import type { ConnectAnswer, SourceOverrides } from "./session-core";
 import { idleArgs } from "./status-core";
 import { usageArgs } from "./usage-core";
 
@@ -193,8 +204,15 @@ async function globalConfig($: EngineInterface): Promise<unknown> {
 // the key a failed connect's message goes under: the MCP section's, one line per server
 const MCP_ERRORS = "mcp";
 
+// the key a settings read's failure goes under, which the tab shows in its Skills section
+const SETTINGS_ERRORS = "settings.read";
+
+// why each MCP toggle the cockpit asked for did not run, repeated in every snapshot until that server is toggled
+// again or the hold passes: the tab's own measure snapshots would otherwise land without it
+const refusals = newRefusals();
+
 // answers the cockpit's Session tab: gathers the session's state, each part on its own so one that throws leaves
-// its message in errors and the rest still goes, and hands it to wavesrv. nothing goes into the session
+// its message in errors and the rest still goes, and hands it to wavesrv. nothing goes into the session.
 async function publishSession($: EngineInterface): Promise<void> {
     const errors: Record<string, string> = {};
     const fail = (part: string, err: unknown) => {
@@ -209,7 +227,7 @@ async function publishSession($: EngineInterface): Promise<void> {
             return fallback;
         }
     };
-    const [usage, model, version, cwd, commands, overrides] = await Promise.all([
+    const [usage, model, version, cwd, commands, overrides, sources] = await Promise.all([
         part("usage", { startedAt: 0, context: { window: 0 }, rateLimits: [] }, () =>
             $.session.usage({ breakdown: "full" })
         ),
@@ -217,7 +235,8 @@ async function publishSession($: EngineInterface): Promise<void> {
         part("version", "", async () => (await $.session.version()).version),
         part("cwd", "", () => $.session.cwd()),
         part("command.list", [], () => $.command.list()),
-        part("settings.read", {}, async () => (await $.settings.read({ key: "skillOverrides" })) ?? {}),
+        part(SETTINGS_ERRORS, {}, async () => (await $.settings.read({ key: "skillOverrides" })) ?? {}),
+        skillSources($, (err) => fail(SETTINGS_ERRORS, err)),
     ]);
     const breakdown = usage.context.breakdown;
     const tools = breakdown?.mcpTools ?? [];
@@ -226,9 +245,11 @@ async function publishSession($: EngineInterface): Promise<void> {
         readConfig($, cwd === "" ? null : `${cwd}/.mcp.json`),
     ]);
     const names = mcpServerNames(tools, claudeJson, mcpJson, cwd);
+    // a connector's tool spelling is unlisted to connect; its config name is what /mcp takes
+    const connectors = names.map(connectorName).filter((name): name is string => name !== null);
     const answers = new Map<string, ConnectAnswer>();
     await Promise.all(
-        names.map(async (name) => {
+        [...new Set([...names, ...connectors])].map(async (name) => {
             try {
                 answers.set(name, await $.mcp.connect(name));
             } catch (err) {
@@ -236,13 +257,15 @@ async function publishSession($: EngineInterface): Promise<void> {
             }
         })
     );
+    const mcpRefused = liveRefusals(refusals, Date.now());
     const snapshot = {
         usage: { startedAt: usage.startedAt, context: usage.context },
         model,
         version,
         cwd,
-        skills: sessionSkills(breakdown?.skills?.skillFrontmatter ?? [], overrides, commands),
+        skills: sessionSkills(breakdown?.skills?.skillFrontmatter ?? [], overrides, commands, sources),
         mcp: mcpServers(names, answers, tools),
+        ...(mcpRefused && { mcpRefused }),
         ...(Object.keys(errors).length > 0 && { errors }),
     };
     try {
@@ -258,6 +281,38 @@ async function publishSession($: EngineInterface): Promise<void> {
     }
 }
 
+// each settings source's own skillOverrides, so a skill row can say which source set it. a source whose read
+// throws is left out, its message handed to fail
+async function skillSources($: EngineInterface, fail: (err: unknown) => void): Promise<SourceOverrides> {
+    const sources: SourceOverrides = {};
+    await Promise.all(
+        SCOPES.map(async (source) => {
+            try {
+                const value = await $.settings.read({ key: "skillOverrides", source });
+                sources[source] = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+            } catch (err) {
+                fail(`${source}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        })
+    );
+    return sources;
+}
+
+// runs the cockpit's MCP toggle and answers it with a fresh snapshot, carrying the reason when it did not run.
+// the stream is one-way, so the snapshot is the only answer
+async function onMcpToggle($: EngineInterface, session: Session, msg: McpToggle) {
+    // before any await, so no snapshot published after the toggle arrives carries the old reason
+    clearRefusal(refusals, msg.mcpServer);
+    const refused = await toggleMcp(session, msg, isTurnOpen);
+    if (refused !== null) {
+        $.ui.log(`arc: /mcp ${msg.mcpEnable ? "enable" : "disable"} ${msg.mcpServer} refused: ${refused}`, {
+            to: "debug",
+        });
+        noteRefusal(refusals, msg.mcpServer, refused, Date.now());
+    }
+    await publishSession($);
+}
+
 // one line of the cockpit's stream: a text the running turn holds waits for its next request, and the rest runs
 // at once
 async function onControl($: EngineInterface, session: Session, line: string) {
@@ -268,6 +323,11 @@ async function onControl($: EngineInterface, session: Session, line: string) {
     // never held behind a turn: it reads the session and sends nothing into it
     if ("measure" in msg) {
         void publishSession($);
+        return;
+    }
+    // never held behind a turn either: refused at once mid-turn, so nothing is queued
+    if ("mcpServer" in msg) {
+        void onMcpToggle($, session, msg);
         return;
     }
     // a text that arrives while the turn's end is still sending waits behind what it sends

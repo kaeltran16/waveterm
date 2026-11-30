@@ -559,7 +559,7 @@ function Mono({ children, warn }: { children: ReactNode; warn?: boolean }) {
     return <span className={cn("font-mono text-[12.5px]", warn ? "text-warning" : "text-secondary")}>{children}</span>;
 }
 
-function Toggle({
+export function Toggle({
     on,
     onToggle,
     label,

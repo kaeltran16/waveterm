@@ -187,6 +187,35 @@ const SESSION_SNAPSHOT = {
     ],
     errors: { mcp: SESSION_MCP_ERROR },
 };
+// the toggle step's snapshot: the off skill to turn on, and two connected servers, the first named by its tool
+// spelling apart from the name /mcp takes; the step refuses the first's toggle and leaves the second's unanswered
+const TOGGLE_MCP_REFUSED = { name: "claude_ai_Claude_Docs", toggleName: "claude.ai Claude Docs" };
+const TOGGLE_MCP_SILENT = { name: "siem-portal", toggleName: "siem-portal" };
+const TOGGLE_REFUSAL = "/mcp disable claude.ai Claude Docs failed: the server is busy";
+// the step's control stream outlives every check in it, the timeout wait included
+const TOGGLE_STREAM_MS = 120_000;
+// the key the project's settings.local.json holds before the write, which the write must keep
+const TOGGLE_KEPT = { permissions: { allow: ["Bash(ls)"] } };
+const toggleSnapshot = (cwd, skillState = "off", extra = {}) => ({
+    ...SESSION_SNAPSHOT,
+    cwd,
+    errors: undefined,
+    skills: [
+        SESSION_SNAPSHOT.skills[0],
+        {
+            name: SESSION_SKILL_OFF,
+            description: "Find skills",
+            source: "user",
+            state: skillState,
+            ...(skillState === "on" ? { scope: "local" } : {}),
+        },
+    ],
+    mcp: [
+        { ...TOGGLE_MCP_REFUSED, connected: true, tools: [{ name: "search", tokens: 900, loaded: false }] },
+        { ...TOGGLE_MCP_SILENT, connected: true, tools: [] },
+    ],
+    ...extra,
+});
 
 // L's transcript: prose-only turns, two lines and two feed items each, so the 300-line tail leaves its first turns out
 // and the whole file holds more items than the feed's cap (TIMELINE_RENDER_CAP)
@@ -2349,6 +2378,203 @@ export default function (_kit) {
                             `const R = await mod("app/view/agents/renderedmode.ts");
                             const W = await mod("app/view/agents/workspacestore.ts");
                             globalStore.set(R.pickerFlipAtom(${JSON.stringify(ctx.pId)}), null);
+                            W.closeWorkspaceTab(${JSON.stringify(ctx.pId)}, "session");
+                            return true;`
+                        );
+                        await wait(`${RV} != null`);
+                    }
+                });
+
+                await step("rendered: session tab toggles — with no stream open the Skills and MCP switches are disabled with the no-stream reason; with one open, the off skill's switch reads pending, writes skillOverrides on beside the kept key, and settles on with its scope on the next snapshot; a server's switch sends its toggleName off and shows the snapshot's refusal with the switch still on; a missing cwd shows the write's error on the row; an unanswered server toggle shows the not-shown note after SESSION_ANSWER_MS; every skill row has the every-project action (not clicked: it writes the real user settings)", async () => {
+                    const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
+                    const TAB = `${PANE}?.querySelector("[data-workspace-session]")`;
+                    const SKILL = `${TAB}?.querySelector('[data-session-skill="${SESSION_SKILL_OFF}"]')`;
+                    const mcpRow = (s) => `${TAB}?.querySelector('[data-session-mcp="${s.name}"]')`;
+                    const switchOf = (row) => `${row}?.querySelector('[data-session-switch] [role="switch"]')`;
+                    const proj = join(ctx.dir, "toggle-proj");
+                    const missing = join(ctx.dir, "toggle-missing");
+                    const localPath = join(proj, ".claude", "settings.local.json");
+                    mkdirSync(dirname(localPath), { recursive: true });
+                    writeFileSync(localPath, JSON.stringify(TOGGLE_KEPT, null, 2) + "\n");
+                    const publish = (snap) => h.rpc("setclaudesession", { blockid: ctx.pBlock, snapshot: JSON.stringify(snap) });
+                    const openSection = async (section) => {
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            W.openWorkspaceTab(${JSON.stringify(ctx.pId)}, { kind: "session", section: ${JSON.stringify(section)} });
+                            return true;`
+                        );
+                        return wait(`${TAB}?.dataset.sessionSection === ${JSON.stringify(section)}`);
+                    };
+                    // every switch (and every-project action) in the section is disabled, its title the reason
+                    const allBlocked = (rowSel, reason) =>
+                        wait(`(() => {
+                            const rows = [...(${TAB}?.querySelectorAll(${JSON.stringify(rowSel)}) ?? [])];
+                            return rows.length > 0 && rows.every((r) => {
+                                const w = r.querySelector("[data-session-switch]");
+                                const every = r.querySelector("[data-session-every-project]");
+                                return w?.title === ${JSON.stringify(reason)} && w.querySelector('[role="switch"]')?.disabled === true &&
+                                    (every == null || every.disabled === true);
+                            });
+                        })()`);
+                    // what a row shows, for the step's detail when a check on it fails
+                    const rowDiag = (row) =>
+                        h.ev(`(() => {
+                            const r = ${row};
+                            const w = r?.querySelector("[data-session-switch]");
+                            return { tab: ${TAB} != null, view: ${TAB}?.dataset.sessionView, row: r != null, phase: r?.dataset.togglePhase ?? null,
+                                title: w?.title ?? null, disabled: w?.querySelector('[role="switch"]')?.disabled ?? null,
+                                note: r?.querySelector("[data-toggle-failed]")?.textContent ?? null };
+                        })()`);
+                    const fileHolds = async () => {
+                        for (const end = Date.now() + WAIT_MS; Date.now() < end; await sleep(200)) {
+                            try {
+                                const f = JSON.parse(readFileSync(localPath, "utf8"));
+                                if (f.skillOverrides?.[SESSION_SKILL_OFF] === "on") {
+                                    return J(f.permissions) === J(TOGGLE_KEPT.permissions);
+                                }
+                            } catch {
+                                // a read mid-write retries
+                            }
+                        }
+                        return false;
+                    };
+                    const closeStream = () =>
+                        agentPage(h, `const s = window.__sessionStream; delete window.__sessionStream; if (s) void s.return(); return true;`);
+                    // the ms until wavesrv stops taking a snapshot request for P's block, null when WAIT_MS runs out
+                    const streamGone = async () => {
+                        const t0 = Date.now();
+                        for (const end = t0 + WAIT_MS; Date.now() < end; await sleep(100)) {
+                            if ((await h.rpc("requestclaudesession", { blockid: ctx.pBlock })) === false) {
+                                return Date.now() - t0;
+                            }
+                        }
+                        return null;
+                    };
+                    const { noStream, answerMs } = await agentPage(
+                        h,
+                        `const M = await mod("app/view/agents/sessiontabmodel.ts"); return { noStream: M.NO_STREAM_REASON, answerMs: M.SESSION_ANSWER_MS };`
+                    );
+                    await publish(toggleSnapshot(proj));
+                    try {
+                        await focus(ctx.pId);
+                        const ready = await ensureRendered();
+
+                        // the previous step closed P's only tab, so the pane is still leaving: a tab opened inside that exit
+                        // revives the old SessionTab, which keeps that step's taken request instead of asking again
+                        const tabLeft = await wait(`${TAB} == null`);
+                        // and wavesrv no longer takes a request for P's block
+                        const goneMs = await streamGone();
+                        // no stream: the tab's request is not taken
+                        await openSection("skills");
+                        const unanswered = await wait(`${TAB}?.dataset.sessionView === "unanswered" && ${SKILL} != null`);
+                        const skillsBlocked = await allBlocked("[data-session-skill]", noStream);
+                        const noStreamSeen = await rowDiag(SKILL);
+                        await openSection("mcp");
+                        const mcpBlocked = await allBlocked("[data-session-mcp]", noStream);
+
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            const { TabRpcClient } = await mod("app/store/wshrpcutil.ts");
+                            // a stream's server side ends at its RPC timeout, 5s by default; the mod sets a long one too
+                            const s = RpcApi.AgentControlCommand(TabRpcClient, { oref: ${JSON.stringify(`block:${ctx.pBlock}`)} }, { timeout: ${TOGGLE_STREAM_MS} });
+                            window.__sessionStream = s;
+                            window.__toggleMsgs = [];
+                            void (async () => { try { for await (const m of s) window.__toggleMsgs.push(m); } catch {} })();
+                            await nap(300);
+                            return true;`
+                        );
+                        await openSection("skills");
+                        await h.ev(`${TAB}?.querySelector("[data-session-refresh]")?.click()`);
+                        await wait(`${TAB}?.dataset.sessionView === "waiting"`);
+                        await publish(toggleSnapshot(proj));
+                        const answered = await wait(`${TAB}?.dataset.sessionView === "ready" && ${switchOf(SKILL)}?.disabled === false`);
+                        const everyProject = await h.ev(`(() => {
+                            const rows = [...(${TAB}?.querySelectorAll("[data-session-skill]") ?? [])];
+                            return rows.length === ${toggleSnapshot(proj).skills.length} && rows.every((r) => r.querySelector("[data-session-every-project]") != null);
+                        })()`);
+
+                        await h.ev(`${switchOf(SKILL)}?.click()`);
+                        const skillPending = await wait(`${SKILL}?.dataset.togglePhase === "pending" && ${SKILL}.querySelector("[data-toggle-pending]") != null`);
+                        const written = await fileHolds();
+                        await publish(toggleSnapshot(proj, "on"));
+                        const settled = await wait(`(() => {
+                            const r = ${SKILL};
+                            return r != null && r.dataset.togglePhase == null && r.dataset.skillState === "on" && r.dataset.skillScope === "local" &&
+                                r.querySelector("[data-skill-scope-text]")?.textContent === "local" && ${switchOf(SKILL)}?.getAttribute("aria-checked") === "true";
+                        })()`);
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-skill-toggle"));
+
+                        await openSection("mcp");
+                        const REFUSED = mcpRow(TOGGLE_MCP_REFUSED);
+                        await wait(`${switchOf(REFUSED)}?.disabled === false`);
+                        await h.ev(`${switchOf(REFUSED)}?.click()`);
+                        const mcpPending = await wait(`${REFUSED}?.dataset.togglePhase === "pending"`);
+                        const sent = await wait(
+                            `(window.__toggleMsgs ?? []).some((m) => m.mcpserver === ${JSON.stringify(TOGGLE_MCP_REFUSED.toggleName)} && !m.mcpenable)`
+                        );
+                        await publish(toggleSnapshot(proj, "on", { mcpRefused: { [TOGGLE_MCP_REFUSED.toggleName]: TOGGLE_REFUSAL } }));
+                        const refused = await wait(
+                            `${REFUSED}?.dataset.togglePhase === "failed" && ${REFUSED}.querySelector("[data-toggle-failed]")?.textContent === ${JSON.stringify(TOGGLE_REFUSAL)} && ${switchOf(REFUSED)}?.getAttribute("aria-checked") === "true"`
+                        );
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-mcp-refused"));
+
+                        await openSection("skills");
+                        await h.ev(`${TAB}?.querySelector("[data-session-refresh]")?.click()`);
+                        await wait(`${TAB}?.dataset.sessionView === "waiting"`);
+                        await publish(toggleSnapshot(missing));
+                        await wait(`${TAB}?.dataset.sessionView === "ready" && ${SKILL}?.dataset.skillState === "off" && ${switchOf(SKILL)}?.disabled === false`);
+                        await h.ev(`${switchOf(SKILL)}?.click()`);
+                        const writeFailed = await wait(
+                            `${SKILL}?.dataset.togglePhase === "failed" && (${SKILL}.querySelector("[data-toggle-failed]")?.textContent ?? "").includes("toggle-missing") &&
+                                ${SKILL}.dataset.skillState === "off" && ${switchOf(SKILL)}?.getAttribute("aria-checked") === "false"`
+                        );
+                        const noFile = !existsSync(join(missing, ".claude"));
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-skill-error"));
+
+                        await openSection("mcp");
+                        const SILENT = mcpRow(TOGGLE_MCP_SILENT);
+                        await wait(`${switchOf(SILENT)}?.disabled === false`);
+                        await h.ev(`${switchOf(SILENT)}?.click()`);
+                        const silentPending = await wait(`${SILENT}?.dataset.togglePhase === "pending"`);
+                        const silentSeen = await rowDiag(SILENT);
+                        const timedOut = await wait(
+                            `${SILENT}?.dataset.togglePhase === "timedout" && ${SILENT}.querySelector("[data-toggle-timedout]") != null && ${switchOf(SILENT)}?.getAttribute("aria-checked") === "true"`,
+                            answerMs + WAIT_MS
+                        );
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-toggle-timeout"));
+
+                        const ok =
+                            ready &&
+                            tabLeft &&
+                            goneMs != null &&
+                            unanswered &&
+                            skillsBlocked &&
+                            mcpBlocked &&
+                            answered &&
+                            everyProject &&
+                            skillPending &&
+                            written &&
+                            settled &&
+                            mcpPending &&
+                            sent &&
+                            refused &&
+                            writeFailed &&
+                            noFile &&
+                            silentPending &&
+                            timedOut;
+                        return [ok, { noStreamSeen, silentSeen, ready, tabLeft, goneMs, unanswered, skillsBlocked, mcpBlocked, answered, everyProject, skillPending, written, settled, mcpPending, sent, refused, writeFailed, noFile, silentPending, timedOut }];
+                    } finally {
+                        await closeStream();
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            delete window.__toggleMsgs;
                             W.closeWorkspaceTab(${JSON.stringify(ctx.pId)}, "session");
                             return true;`
                         );

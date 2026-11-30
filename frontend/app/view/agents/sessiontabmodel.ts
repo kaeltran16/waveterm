@@ -64,27 +64,42 @@ export type Breakdown = {
     modelLabel?: string;
 };
 
+// the settings sources in Claude's merge order, highest first
+export type SkillScope = "policy" | "flag" | "local" | "project" | "user";
+
+export type SessionSkill = {
+    name: string;
+    description: string;
+    source: string;
+    plugin?: string;
+    state: SkillState;
+    tokens?: number;
+    // the highest-precedence source whose skillOverrides names the skill
+    scope?: SkillScope;
+};
+
+export type SessionMcpServer = {
+    name: string;
+    connected: boolean;
+    reason?: string;
+    message?: string;
+    // the name /mcp enable|disable takes, and the row's name when set. a claude.ai connector's row is named by its
+    // toggle name when the mod can rebuild it from the tool spelling, else it keeps the tool spelling and has none
+    toggleName?: string;
+    tools: { name: string; tokens: number; loaded: boolean }[];
+};
+
 export type SessionSnapshot = {
     usage: { startedAt: number; context: { tokens?: number; window: number; percent?: number; breakdown?: Breakdown } };
     model: string;
     version: string;
     cwd: string;
-    skills: {
-        name: string;
-        description: string;
-        source: string;
-        plugin?: string;
-        state: SkillState;
-        tokens?: number;
-    }[];
-    mcp: {
-        name: string;
-        connected: boolean;
-        reason?: string;
-        message?: string;
-        tools: { name: string; tokens: number; loaded: boolean }[];
-    }[];
+    skills: SessionSkill[];
+    mcp: SessionMcpServer[];
     errors?: Record<string, string>;
+    // keyed by toggleName. the mod repeats a refusal in each snapshot until that server is toggled again or
+    // SESSION_ANSWER_MS passes
+    mcpRefused?: Record<string, string>;
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -129,6 +144,109 @@ export function sessionView(requestedAt: number, taken: boolean, snapshotTs: num
         return "ready";
     }
     return now < requestedAt + SESSION_ANSWER_MS ? "waiting" : "unanswered";
+}
+
+export const NO_STREAM_REASON = "The session's Arc mod is not listening, so no change could be confirmed.";
+export const NO_TOGGLE_NAME_REASON = "The session did not report the name /mcp takes for this server.";
+export const SCOPE_LOCKED_REASON: Record<"policy" | "flag", string> = {
+    policy: "Set by managed policy settings, which override any change here.",
+    flag: "Set by the session's --settings flag, which overrides any change here.",
+};
+export const NOT_SHOWN_NOTE = "The session has not shown this change.";
+
+export function skillOn(s: SessionSkill): boolean {
+    return s.state === "on";
+}
+
+// "disabled" is what the session reports for a server /mcp disable turned off; any other reason is a failed connect
+export function mcpOn(s: SessionMcpServer): boolean {
+    return s.reason !== "disabled";
+}
+
+export function skillSwitchBlock(taken: boolean | null, s: SessionSkill): string | null {
+    if (taken === false) {
+        return NO_STREAM_REASON;
+    }
+    return s.scope === "policy" || s.scope === "flag" ? SCOPE_LOCKED_REASON[s.scope] : null;
+}
+
+export function mcpSwitchBlock(taken: boolean | null, s: SessionMcpServer): string | null {
+    if (taken === false) {
+        return NO_STREAM_REASON;
+    }
+    return s.toggleName ? null : NO_TOGGLE_NAME_REASON;
+}
+
+// a skill the user settings turned off is turned back on there; anything else is turned off there
+export function everyProjectAsk(s: SessionSkill): { on: boolean; title: string } {
+    const on = s.scope === "user" && s.state === "off";
+    return { on, title: on ? "Turn back on in every project" : "Turn off in every project" };
+}
+
+// a skill row is keyed by its name, an MCP row by its toggleName
+export type ToggleAsk = { section: "skills" | "mcp"; name: string; on: boolean; at: number };
+export type ToggleAnswer =
+    | { kind: "pending" }
+    | { kind: "settled" }
+    | { kind: "refused"; reason: string }
+    | { kind: "timedout" };
+
+function shownOn(ask: ToggleAsk, snapshot: SessionSnapshot): boolean | null {
+    if (ask.section === "mcp") {
+        const server = snapshot.mcp.find((s) => s.toggleName === ask.name);
+        return server ? mcpOn(server) : null;
+    }
+    const skill = snapshot.skills.find((s) => s.name === ask.name);
+    return skill ? skillOn(skill) : null;
+}
+
+// only a snapshot stamped at or after the toggle answers it: an earlier one can predate the session seeing the write
+export function toggleAnswer(
+    ask: ToggleAsk,
+    snapshotTs: number,
+    snapshot: SessionSnapshot | null,
+    now: number
+): ToggleAnswer {
+    if (snapshot != null && snapshotTs >= ask.at) {
+        const refused = ask.section === "mcp" ? snapshot.mcpRefused?.[ask.name] : undefined;
+        if (refused != null) {
+            return { kind: "refused", reason: refused };
+        }
+        if (shownOn(ask, snapshot) === ask.on) {
+            return { kind: "settled" };
+        }
+    }
+    return now < ask.at + SESSION_ANSWER_MS ? { kind: "pending" } : { kind: "timedout" };
+}
+
+// what a toggled row shows beside the session's state: waiting on it, why it did not land, or that it never showed
+export type RowChange =
+    | { phase: "pending"; ask: ToggleAsk }
+    | { phase: "failed"; text: string }
+    | { phase: "timedout" };
+
+// a refusal is held only until its server is toggled again or SESSION_ANSWER_MS passes, so an answered change is
+// stored as the row's note rather than re-derived
+export function settleChanges(
+    changes: Record<string, RowChange>,
+    snapshotTs: number,
+    snapshot: SessionSnapshot | null,
+    now: number
+): Record<string, RowChange> {
+    let next = changes;
+    for (const [key, change] of Object.entries(changes)) {
+        const answer = change.phase === "pending" ? toggleAnswer(change.ask, snapshotTs, snapshot, now) : null;
+        if (answer == null || answer.kind === "pending") {
+            continue;
+        }
+        next = next === changes ? { ...changes } : next;
+        if (answer.kind === "settled") {
+            delete next[key];
+        } else {
+            next[key] = answer.kind === "refused" ? { phase: "failed", text: answer.reason } : { phase: "timedout" };
+        }
+    }
+    return next;
 }
 
 // the snapshot parts each section draws from, as the mod names them in errors
