@@ -218,8 +218,13 @@ export function clearRefusal(held: HeldRefusals, server: string): void {
     held.delete(server);
 }
 
-// the refusals still within their hold at now, undefined when none so the snapshot omits the field
-export function liveRefusals(held: HeldRefusals, now: number): Record<string, string> | undefined {
+// the refusals still within their hold at now, undefined when none so the snapshot omits the field. each keeps when
+// it was noted: a snapshot that read the held refusals before a re-toggle arrived can still be stamped after its
+// click, so the tab takes only a refusal noted after that click
+export function liveRefusals(
+    held: HeldRefusals,
+    now: number
+): Record<string, { reason: string; at: number }> | undefined {
     const live = [...held].filter(([, { at }]) => now - at < REFUSAL_HOLD_MS);
-    return live.length > 0 ? Object.fromEntries(live.map(([server, { reason }]) => [server, reason])) : undefined;
+    return live.length > 0 ? Object.fromEntries(live) : undefined;
 }

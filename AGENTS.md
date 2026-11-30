@@ -22,6 +22,7 @@ and this file for build flow, and `docs/README.md` for what remains of `docs/`. 
 | `task build:backend:quickdev:windows` | Rebuilds only `wavesrv`: the fast loop for Go server changes. |
 | `task generate` | Regenerates TS + Go bindings. **Run after changing any wshrpc / waveobj / wconfig type.** |
 | `task check:ts` | Typecheck the frontend (~2 min: give it a timeout over 2 min). Baseline is clean, so any error is yours. `npx tsc` stack-overflows here. |
+| `task check:claudemod` | Typecheck the arc mod (`claude/arc-mod`) under the engine's own types and strict tsconfig, copied from the installed mod; `check:ts` does not cover it. |
 | `npx vitest run <file>` / `-t "<name>"` | Frontend unit tests. |
 | `go test ./pkg/x -run '^TestName$'` | One Go test. |
 | `ARC_VERIFY_CHANGED=<file> node scripts/verify.mjs ./pkg/x` | A Go package's tests, given a file of changed paths (`git diff --name-only main > <file>`): tests only what they can break and deals a big package across 4 processes (`pkg/orchestrate`: under 2 min vs 4-7 as plain `go test`). Keep go's 10-minute timeout: reaching it means a hung test, and the dump names it. |

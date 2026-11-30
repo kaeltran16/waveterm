@@ -25,7 +25,7 @@ import { useKeybindings } from "@/app/store/keybindings/store";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CodePeekContext } from "../code/codepeekhost";
 import type { AgentsViewModel } from "./agents";
 import { AgentDetailsRail } from "./agentdetailsrail";
@@ -103,6 +103,13 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const paneMode = centerPane != null;
     const ws = useAtomValue(workspaceAtom(agent?.id ?? ""));
     const shape = paneSide ? paneShape(ws) : "none";
+    // each opening of the pane keys a fresh mount: reopened within its exit, the leaving pane would come back with its
+    // tabs' mounted state, and a tab that asks for its data on mount (the Session tab) would not ask again
+    const paneOpen = shape !== "none";
+    const [paneOpens, setPaneOpens] = useState({ open: paneOpen, n: 0 });
+    if (paneOpens.open !== paneOpen) {
+        setPaneOpens({ open: paneOpen, n: paneOpen ? paneOpens.n + 1 : paneOpens.n });
+    }
     const [rowRef, , rowRect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const centerRef = useRef<HTMLDivElement>(null);
     useColumnGlide(centerRef, shape !== "none");
@@ -326,7 +333,7 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                     <AnimatePresence>
                         {shape !== "none" ? (
                             <WorkspacePane
-                                key="workspace"
+                                key={`workspace-${paneOpens.n}`}
                                 model={model}
                                 agent={agent}
                                 ws={ws}

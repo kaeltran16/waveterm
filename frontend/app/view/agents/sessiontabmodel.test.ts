@@ -134,7 +134,7 @@ describe("toggleAnswer", () => {
             JSON.stringify({ usage: { startedAt: 1, context: { window: 1 } }, skills: [], mcp: [], ...extra })
         )!;
     const skills = (state: string) => snap({ skills: [{ name: "skim", description: "", source: "user", state }] });
-    const servers = (reason: string | undefined, refused?: Record<string, string>) =>
+    const servers = (reason: string | undefined, refused?: Record<string, { reason: string; at: number }>) =>
         snap({
             mcp: [
                 { name: "claude_ai_Docs", toggleName: "claude.ai Docs", connected: reason == null, reason, tools: [] },
@@ -172,7 +172,7 @@ describe("toggleAnswer", () => {
         [
             "a newer snapshot refusing it",
             mcpOff,
-            servers(undefined, { "claude.ai Docs": "busy" }),
+            servers(undefined, { "claude.ai Docs": { reason: "busy", at: at + 2 } }),
             at + 5,
             at + 10,
             { kind: "refused", reason: "busy" },
@@ -180,15 +180,23 @@ describe("toggleAnswer", () => {
         [
             "a refusal from before the toggle",
             mcpOff,
-            servers(undefined, { "claude.ai Docs": "busy" }),
+            servers(undefined, { "claude.ai Docs": { reason: "busy", at: at - 2 } }),
             at - 1,
+            at + 10,
+            { kind: "pending" },
+        ],
+        [
+            "a newer snapshot still carrying the refusal of the previous toggle",
+            mcpOff,
+            servers(undefined, { "claude.ai Docs": { reason: "busy", at: at - 2 } }),
+            at + 5,
             at + 10,
             { kind: "pending" },
         ],
         [
             "a refusal of another server",
             mcpOff,
-            servers(undefined, { other: "busy" }),
+            servers(undefined, { other: { reason: "busy", at: at + 2 } }),
             at + 5,
             at + 10,
             { kind: "pending" },
@@ -249,7 +257,7 @@ describe("settleChanges", () => {
             usage: { startedAt: 1, context: { window: 1 } },
             skills: [{ name: "on-now", description: "", source: "user", state: "on" }],
             mcp: [{ name: "x", toggleName: "x", connected: true, tools: [] }],
-            mcpRefused: { x: "busy" },
+            mcpRefused: { x: { reason: "busy", at } },
         })
     )!;
     const pending = (section: "skills" | "mcp", name: string, on: boolean, t = at): RowChange => ({

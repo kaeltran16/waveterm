@@ -2385,7 +2385,45 @@ export default function (_kit) {
                     }
                 });
 
-                await step("rendered: session tab toggles — with no stream open the Skills and MCP switches are disabled with the no-stream reason; with one open, the off skill's switch reads pending, writes skillOverrides on beside the kept key, and settles on with its scope on the next snapshot; a server's switch sends its toggleName off and shows the snapshot's refusal with the switch still on; a missing cwd shows the write's error on the row; an unanswered server toggle shows the not-shown note after SESSION_ANSWER_MS; every skill row has the every-project action (not clicked: it writes the real user settings)", async () => {
+                await step("rendered: session tab reopened within the pane's exit — closing the pane's only tab, the Session tab, and opening it again before the pane has left mounts a new Session tab, not the leaving one", async () => {
+                    const TABS = `[...document.querySelectorAll("[data-workspace-session]")]`;
+                    const P = JSON.stringify(ctx.pId);
+                    // P's other tabs close for the step, so the Session tab is the pane's only one, and reopen after
+                    const others = await agentPage(
+                        h,
+                        `const W = await mod("app/view/agents/workspacestore.ts");
+                        const M = await mod("app/view/agents/workspacemodel.ts");
+                        const others = globalStore.get(W.workspaceAtom(${P})).tabs.filter((t) => t.kind !== "session");
+                        for (const t of others) W.closeWorkspaceTab(${P}, M.tabKey(t));
+                        W.openWorkspaceTab(${P}, { kind: "session", section: "context" });
+                        return others;`
+                    );
+                    try {
+                        const opened = await wait(`${TABS}.length === 1`);
+                        await h.ev(`${TABS}[0].__leaving = true`);
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            W.closeWorkspaceTab(${P}, "session");
+                            await nap(80);
+                            W.openWorkspaceTab(${P}, { kind: "session", section: "context" });
+                            return true;`
+                        );
+                        const fresh = await wait(`(() => { const t = ${TABS}; return t.length === 1 && !t[0].__leaving; })()`);
+                        const detail = await h.ev(`${TABS}.map((t) => ({ leaving: t.__leaving === true, view: t.dataset.sessionView }))`);
+                        return [opened && fresh, { opened, fresh, detail, others: others.length }];
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const W = await mod("app/view/agents/workspacestore.ts");
+                            W.closeWorkspaceTab(${P}, "session");
+                            for (const t of ${JSON.stringify(others ?? [])}) W.openWorkspaceTab(${P}, t);
+                            return true;`
+                        );
+                    }
+                });
+
+                await step("rendered: session tab toggles —with no stream open the Skills and MCP switches are disabled with the no-stream reason; with one open, the off skill's switch reads pending, writes skillOverrides on beside the kept key, and settles on with its scope on the next snapshot; a server's switch sends its toggleName off and shows the snapshot's refusal with the switch still on; a missing cwd shows the write's error on the row; an unanswered server toggle shows the not-shown note after SESSION_ANSWER_MS; every skill row has the every-project action (not clicked: it writes the real user settings)", async () => {
                     const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
                     const TAB = `${PANE}?.querySelector("[data-workspace-session]")`;
                     const SKILL = `${TAB}?.querySelector('[data-session-skill="${SESSION_SKILL_OFF}"]')`;
@@ -2515,7 +2553,7 @@ export default function (_kit) {
                         const sent = await wait(
                             `(window.__toggleMsgs ?? []).some((m) => m.mcpserver === ${JSON.stringify(TOGGLE_MCP_REFUSED.toggleName)} && !m.mcpenable)`
                         );
-                        await publish(toggleSnapshot(proj, "on", { mcpRefused: { [TOGGLE_MCP_REFUSED.toggleName]: TOGGLE_REFUSAL } }));
+                        await publish(toggleSnapshot(proj, "on", { mcpRefused: { [TOGGLE_MCP_REFUSED.toggleName]: { reason: TOGGLE_REFUSAL, at: Date.now() } } }));
                         const refused = await wait(
                             `${REFUSED}?.dataset.togglePhase === "failed" && ${REFUSED}.querySelector("[data-toggle-failed]")?.textContent === ${JSON.stringify(TOGGLE_REFUSAL)} && ${switchOf(REFUSED)}?.getAttribute("aria-checked") === "true"`
                         );

@@ -97,9 +97,9 @@ export type SessionSnapshot = {
     skills: SessionSkill[];
     mcp: SessionMcpServer[];
     errors?: Record<string, string>;
-    // keyed by toggleName. the mod repeats a refusal in each snapshot until that server is toggled again or
-    // SESSION_ANSWER_MS passes
-    mcpRefused?: Record<string, string>;
+    // keyed by toggleName, with when the mod noted it. the mod repeats a refusal in each snapshot until that server
+    // is toggled again or SESSION_ANSWER_MS passes
+    mcpRefused?: Record<string, { reason: string; at: number }>;
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -200,7 +200,9 @@ function shownOn(ask: ToggleAsk, snapshot: SessionSnapshot): boolean | null {
     return skill ? skillOn(skill) : null;
 }
 
-// only a snapshot stamped at or after the toggle answers it: an earlier one can predate the session seeing the write
+// only a snapshot stamped at or after the toggle answers it: an earlier one can predate the session seeing the write.
+// a refusal noted before the toggle is a previous one, which a snapshot gathered before the re-toggle reached the mod
+// can still carry
 export function toggleAnswer(
     ask: ToggleAsk,
     snapshotTs: number,
@@ -209,8 +211,8 @@ export function toggleAnswer(
 ): ToggleAnswer {
     if (snapshot != null && snapshotTs >= ask.at) {
         const refused = ask.section === "mcp" ? snapshot.mcpRefused?.[ask.name] : undefined;
-        if (refused != null) {
-            return { kind: "refused", reason: refused };
+        if (refused != null && refused.at >= ask.at) {
+            return { kind: "refused", reason: refused.reason };
         }
         if (shownOn(ask, snapshot) === ask.on) {
             return { kind: "settled" };

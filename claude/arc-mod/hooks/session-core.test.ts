@@ -226,7 +226,9 @@ describe("held refusals", () => {
     it("keeps a refusal live until the hold ends", () => {
         const held = newRefusals();
         noteRefusal(held, "siem-portal", "a turn is running", 1000);
-        expect(liveRefusals(held, 1000 + HOLD - 1)).toEqual({ "siem-portal": "a turn is running" });
+        expect(liveRefusals(held, 1000 + HOLD - 1)).toEqual({
+            "siem-portal": { reason: "a turn is running", at: 1000 },
+        });
         expect(liveRefusals(held, 1000 + HOLD)).toBeUndefined();
     });
 
@@ -235,14 +237,14 @@ describe("held refusals", () => {
         noteRefusal(held, "siem-portal", "a turn is running", 1000);
         noteRefusal(held, "github", "not found", 1000);
         clearRefusal(held, "siem-portal");
-        expect(liveRefusals(held, 2000)).toEqual({ github: "not found" });
+        expect(liveRefusals(held, 2000)).toEqual({ github: { reason: "not found", at: 1000 } });
     });
 
     it("replaces a server's refusal with its newer one", () => {
         const held = newRefusals();
         noteRefusal(held, "siem-portal", "a turn is running", 1000);
         noteRefusal(held, "siem-portal", "not found", 10000);
-        expect(liveRefusals(held, 1000 + HOLD)).toEqual({ "siem-portal": "not found" });
+        expect(liveRefusals(held, 1000 + HOLD)).toEqual({ "siem-portal": { reason: "not found", at: 10000 } });
         expect(liveRefusals(held, 10000 + HOLD)).toBeUndefined();
     });
 });

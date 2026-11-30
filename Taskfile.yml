@@ -422,6 +422,18 @@ tasks:
         deps:
             - npm:install
 
+    check:claudemod:
+        desc: Typecheck the arc mod (claude/arc-mod) under the claude-code types and tsconfig the engine writes into the installed copy, so a claude session must have loaded the mod once.
+        vars:
+            TYPES: claude/arc-mod/.claude-plugin/types
+            ENGINE_TYPES: '{{.USERPROFILE | default .HOME}}/.arc/claude-mod/.claude-plugin/types'
+        cmds:
+            - cmd: test -f "{{.ENGINE_TYPES}}/tsconfig.json" || { echo "no engine types at {{.ENGINE_TYPES}}; start a claude session so the engine writes them" >&2; exit 1; }
+            - cmd: rm -rf {{.TYPES}} && cp -r "{{.ENGINE_TYPES}}" {{.TYPES}}
+            - cmd: node node_modules/typescript/lib/tsc.js -p {{.TYPES}}/tsconfig.json
+        deps:
+            - npm:install
+
     check:pi-theme:
         desc: Validate pi/themes/arc.json against the pi theme schema and the cockpit @theme tokens.
         cmds:
