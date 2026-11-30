@@ -115,9 +115,11 @@ export async function launchAgent(model: AgentsViewModel, opts: LaunchAgentOpts)
     const agentPanel = runtimeCreatesAgentPanel(opts.runtime);
     if (agentPanel) {
         // named as the roster will name its row, so the name does not jump when that row replaces it
-        const taken = flattenVisualOrder(globalStore.get(sessionSidebarViewModelAtom))
-            .filter((r) => r.projectNamed && r.tabId !== tabId)
-            .map((r) => r.label);
+        const taken = new Set(
+            flattenVisualOrder(globalStore.get(sessionSidebarViewModelAtom))
+                .filter((r) => r.projectNamed && r.tabId !== tabId)
+                .map((r) => r.label)
+        );
         const pending: PendingLaunch = {
             tabId,
             blockId,
