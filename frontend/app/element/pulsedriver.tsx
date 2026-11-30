@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Always-mounted (cockpit root) driver for the status-dot pulse. Renders nothing. A dot opts in with one of
-// the PULSES classes (pulse.ts); every tick this sets each such dot's opacity (or its spec's prop) from its curve, so the pulse
+// the PULSES classes (pulse.ts), or matches a spec's selector; every tick this sets each such dot's opacity (or its
+// spec's prop) from its curve, so the pulse
 // costs 12 frames a second instead of the display rate a CSS animation holds the page at. A 6px dot fading
 // over 0.8s has no visible steps at 12fps.
 //
@@ -10,17 +11,16 @@
 // stops pulsing gets its own opacity back and restarts from the top if it pulses again.
 
 import { useEffect } from "react";
-import { PULSES, pulseOpacity, type PulseSpec } from "./pulse";
+import { PULSES, pulseValue, type PulseSpec, type TurnSpec } from "./pulse";
 
 const PULSE_FRAME_MS = 1_000 / 12;
 const DEFAULT_PROP = "opacity";
-const SELECTOR = Object.keys(PULSES)
-    .map((cls) => "." + cls)
-    .join(",");
+const selectorOf = (cls: string) => PULSES[cls].selector ?? "." + cls;
+const SELECTOR = Object.keys(PULSES).map(selectorOf).join(",");
 
-function specFor(el: Element): PulseSpec | undefined {
+function specFor(el: Element): PulseSpec | TurnSpec | undefined {
     for (const cls of Object.keys(PULSES)) {
-        if (el.classList.contains(cls)) {
+        if (el.matches(selectorOf(cls))) {
             return PULSES[cls];
         }
     }
@@ -57,7 +57,7 @@ export function PulseDriver() {
                         start = now;
                         startedAt.set(el, start);
                     }
-                    const value = pulseOpacity(spec, now - start).toFixed(3);
+                    const value = pulseValue(spec, now - start).toFixed(3);
                     // an unchanged write would still invalidate the dot's style
                     if (shown.get(el) !== value) {
                         const prop = spec.prop ?? DEFAULT_PROP;

@@ -24,7 +24,16 @@ import {
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls, type Variants } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import {
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    type CSSProperties,
+    type PointerEvent,
+    type ReactNode,
+} from "react";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import type { Cell, Side } from "./cockpitlayoutmodel";
@@ -242,6 +251,35 @@ function useTileNudge(slot: number) {
     return controls;
 }
 
+// The box a morphing tile draws: a new one lands two frames after the commit that asked for it, in a commit of this
+// tile alone. A CSS transition starts at its frame's time, so the work of a zoom's own commit (the body mounting or
+// leaving, the board re-rendering) would otherwise eat the morph's first, steepest frames. Off a morph it is the box.
+function useMorphBox(box: CSSProperties, morphing: boolean): CSSProperties {
+    const shown = useRef(box);
+    if (!morphing) {
+        shown.current = box;
+    }
+    const [, redraw] = useState(0);
+    const key = JSON.stringify(box);
+    useEffect(() => {
+        if (!morphing || JSON.stringify(shown.current) === key) {
+            return;
+        }
+        let second = 0;
+        const first = requestAnimationFrame(() => {
+            second = requestAnimationFrame(() => {
+                shown.current = box;
+                redraw((n) => n + 1);
+            });
+        });
+        return () => {
+            cancelAnimationFrame(first);
+            cancelAnimationFrame(second);
+        };
+    }, [key, morphing]);
+    return shown.current;
+}
+
 export function CockpitThumbnail({
     session,
     slot,
@@ -290,6 +328,20 @@ export function CockpitThumbnail({
     if (zoomed && !morphing) {
         setMorphing(true);
     }
+    // the zoom body is laid out at the board's size from the morph's first frame to its last, so the tile growing or
+    // shrinking only clips it: sized to the tile, a long transcript rewrapped on every frame. The face's border and
+    // header around it are the same at any tile size, so they are measured once, before paint
+    const faceRef = useRef<HTMLDivElement>(null);
+    const areaRef = useRef<HTMLDivElement>(null);
+    const [chrome, setChrome] = useState<{ w: number; h: number } | null>(null);
+    useLayoutEffect(() => {
+        const face = faceRef.current;
+        const area = areaRef.current;
+        if (zoomed && face && area) {
+            setChrome({ w: face.offsetWidth - area.clientWidth, h: face.offsetHeight - area.clientHeight });
+        }
+    }, [zoomed]);
+    const shownBox = useMorphBox(box, morphing && !dragging);
     return (
         <motion.div
             variants={tileVariants}
@@ -317,7 +369,7 @@ export function CockpitThumbnail({
                     setMorphing(false);
                 }
             }}
-            style={dragging ? box : { ...box, ...(morphing ? tileMorph : tileSettle) }}
+            style={dragging ? box : { ...shownBox, ...(morphing ? tileMorph : tileSettle) }}
             className={cn(
                 "absolute",
                 !zoomed && "cursor-pointer",
@@ -329,6 +381,7 @@ export function CockpitThumbnail({
             {/* the face is its own layer, so the nudge's x never meets the entrance's scale; its own controls keep
                 the shell's variant labels from playing the nudge on mount */}
             <motion.div
+                ref={faceRef}
                 variants={errorNudge}
                 initial={false}
                 animate={nudge}
@@ -363,7 +416,7 @@ export function CockpitThumbnail({
                         {formatAge(displayAgeMs(agent, now))}
                     </span>
                 </div>
-                <div className="relative min-h-0 flex-1">
+                <div ref={areaRef} className="relative min-h-0 flex-1">
                     <AnimatePresence initial={false}>
                         {zoomed ? (
                             <motion.div
@@ -373,7 +426,16 @@ export function CockpitThumbnail({
                                 initial="initial"
                                 animate="animate"
                                 exit="exit"
-                                className="absolute inset-0 flex bg-background"
+                                // cqw/cqh: the board's size (cockpitboard.tsx makes it the size container)
+                                style={
+                                    chrome
+                                        ? {
+                                              width: `calc(100cqw - ${chrome.w}px)`,
+                                              height: `calc(100cqh - ${chrome.h}px)`,
+                                          }
+                                        : undefined
+                                }
+                                className={cn("absolute flex bg-background", chrome ? "left-0 top-0" : "inset-0")}
                             >
                                 {zoomBody}
                             </motion.div>

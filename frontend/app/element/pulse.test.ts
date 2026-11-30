@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cubicBezier, pulseOpacity, PULSES, type PulseSpec } from "./pulse";
+import { cubicBezier, pulseOpacity, PULSES, pulseValue, type PulseSpec } from "./pulse";
 
 describe("cubicBezier", () => {
     it("pins the endpoints", () => {
@@ -56,8 +56,16 @@ describe("PULSES", () => {
         // .pulse-glow reads --pulse as 1 at rest and 0 at the peak: the curve must reach both ends
         const glow = PULSES["pulse-glow"];
         expect(glow).toMatchObject({ periodMs: 2400, low: 0, prop: "--pulse" });
-        expect(pulseOpacity(glow, 0)).toBeCloseTo(1, 5);
-        expect(pulseOpacity(glow, 1200)).toBeCloseTo(0, 5);
+        expect(pulseValue(glow, 0)).toBeCloseTo(1, 5);
+        expect(pulseValue(glow, 1200)).toBeCloseTo(0, 5);
         expect(PULSES["pulse-dot"].prop).toBeUndefined();
+    });
+
+    it("turns a still host's spinners once a second, linear, as animate-spin does", () => {
+        const spin = PULSES["pulse-spin"];
+        expect(spin).toMatchObject({ periodMs: 1000, prop: "--spin" });
+        expect(pulseValue(spin, 250)).toBeCloseTo(0.25);
+        expect(pulseValue(spin, 250 + 1000 * 3600)).toBeCloseTo(0.25);
+        expect(pulseValue(spin, -5)).toBe(0);
     });
 });

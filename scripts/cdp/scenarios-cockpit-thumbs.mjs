@@ -36,8 +36,6 @@ const FT_TASKS = 5;
 const DET_HISTORY_TURNS = 30;
 // how long the zoom and the return are sampled for, past their own duration
 const MORPH_SAMPLE_MS = 700;
-// the zoom's morph (morphTransition: MOTION.durMacro)
-const MORPH_MS = 360;
 // past the length of a tile's nudge
 const NUDGE_SAMPLE_MS = 500;
 
@@ -267,6 +265,8 @@ const READ = `(() => {
             runs: [...t.querySelectorAll("[data-run-line]")].map(line),
             noRuns: t.querySelector("[data-thumb-no-runs]") != null,
             ring: t.querySelector('[aria-label="Running"]') != null,
+            // the running ring's rotation, which the pulse driver turns
+            turn: (() => { const ring = t.querySelector('[aria-label="Running"]'); return ring ? getComputedStyle(ring).rotate : null; })(),
             animated,
             infinite,
         };
@@ -333,43 +333,51 @@ const readZoom = (h) => h.ev(READ_ZOOM);
 const waitZoom = (h, test) =>
     agentPage(h, `return until(() => { const z = ${READ_ZOOM}; return z?.settled === true && (${test})(z); }, ${WAIT_MS});`);
 
-// one key on the surface, with the frame times sampled from just before it for MORPH_SAMPLE_MS: the zoom's morph or
-// its return, with the Rendered transcript mounting or unmounting under it. Recorded, not asserted: the rethink saw
-// this morph drop frames, and the plan pins it anyway. Given a tile, also its box in the board and the other tiles'
-// opacities on the first frame past half the morph
+// one key on the surface, with the frame times sampled for MORPH_SAMPLE_MS: the zoom's morph or its return. Given a
+// tile, the sampling starts on the first frame its box has moved (a zoom's morph waits for the body to mount, the pause
+// recorded as waited), and that frame's box in the board and the other tiles' opacities are kept: a morph that plays
+// has it between the two ends. Recorded, not asserted: the rethink saw this morph drop frames, and the plan pins it
+// anyway
 const pressTimed = (h, key, id = null) =>
     agentPage(
         h,
         `const el = document.querySelector("[data-cockpit-surface]");
         el.focus();
+        const tile = document.querySelector('[data-cockpit-thumb="' + ${JSON.stringify(id)} + '"]');
+        const boxOf = () => ({ l: tile.offsetLeft, t: tile.offsetTop, w: tile.offsetWidth, h: tile.offsetHeight });
+        const box0 = tile == null ? null : boxOf();
         const frames = [];
         let sampling = true;
         let mid = null;
-        const sampleMid = (at) => {
-            const tile = document.querySelector('[data-cockpit-thumb="' + ${JSON.stringify(id)} + '"]');
-            const others = [...document.querySelectorAll("[data-cockpit-thumb]")].filter((t) => t !== tile);
-            mid = { at: Math.round(at), box: { l: tile.offsetLeft, t: tile.offsetTop, w: tile.offsetWidth, h: tile.offsetHeight },
-                others: others.map((t) => Number(getComputedStyle(t).opacity)) };
-        };
+        let start = Infinity;
         await new Promise((r) => requestAnimationFrame(() => r()));
         let last = performance.now();
-        let start = Infinity;
+        let pressed = Infinity;
         const tick = (t) => {
-            frames.push(t - last);
+            if (tile != null && mid == null && t >= pressed) {
+                const box = boxOf();
+                if (["l", "t", "w", "h"].some((k) => box[k] !== box0[k])) {
+                    start = t;
+                    const others = [...document.querySelectorAll("[data-cockpit-thumb]")].filter((x) => x !== tile);
+                    mid = { at: Math.round(t - pressed), box, others: others.map((x) => Number(getComputedStyle(x).opacity)) };
+                }
+            }
+            if (t >= start) frames.push(t - last);
             last = t;
-            if (${JSON.stringify(id)} != null && mid == null && performance.now() - start >= ${MORPH_MS / 2}) sampleMid(performance.now() - start);
             if (sampling) requestAnimationFrame(tick);
         };
         requestAnimationFrame(tick);
-        start = performance.now();
+        pressed = performance.now();
+        if (tile == null) start = pressed;
         el.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true }));
+        await until(() => start !== Infinity, ${WAIT_MS});
         await nap(${MORPH_SAMPLE_MS});
         sampling = false;
         const sorted = [...frames].sort((a, b) => a - b);
         const median = sorted[Math.floor(sorted.length / 2)] ?? 0;
         const r = (n) => Math.round(n * 10) / 10;
-        return { frames: frames.length, median: r(median), p95: r(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
-            max: r(sorted[sorted.length - 1] ?? 0),
+        return { waited: start === Infinity ? null : Math.round(start - pressed), frames: frames.length, median: r(median),
+            p95: r(sorted[Math.floor(sorted.length * 0.95)] ?? 0), max: r(sorted[sorted.length - 1] ?? 0),
             // a frame over 1.5 refresh intervals missed at least one vsync
             dropped: frames.filter((f) => f > median * 1.5).length, mid };`
     );
@@ -566,12 +574,16 @@ export const cockpitThumbs = {
         const ws = thumb(b, "ws");
         const plan = thumb(b, "plan");
         const fixtureThumbs = b.thumbs.filter((t) => t.id.startsWith("cthumbs-"));
+        // a running ring turns on the pulse driver: read again a few driver ticks later
+        await h.ev("new Promise((r) => setTimeout(r, 300))");
+        const later = await read(h);
+        const turns = fixtureThumbs.filter((t) => t.ring).map((t) => [t.id, t.turn, later.thumbs.find((x) => x.id === t.id)?.turn]);
         // the run line is the footer's one item, else "No runs today" is
         const oneLine = (t, runId, tone, text) =>
             t?.footerItems === 1 && t.runs.length === 1 && t.runs[0].id === runId && t.runs[0].tone === tone && t.runs[0].text === text;
         const noRuns = (t) => t?.footerItems === 1 && t.noRuns && t.runs.length === 0 && t.footer === "No runs today";
         rec(
-            "grid: six tiles in all four states with the prototype's face (no project label, the project in the name's tooltip); each footer one line, 'No runs today' or the run a zoom shows first: the Your turn conductor's failed Final amber 'waits on you', the Working conductor's wait muted 'conductor has it'; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no spinner or infinite animation in a tile",
+            "grid: six tiles in all four states with the prototype's face (no project label, the project in the name's tooltip); each footer one line, 'No runs today' or the run a zoom shows first: the Your turn conductor's failed Final amber 'waits on you', the Working conductor's wait muted 'conductor has it'; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile, a running step's ring turning on the pulse driver",
             same(chips, {
                 det: "Your turn",
                 plan: "Asks you",
@@ -600,8 +612,10 @@ export const cockpitThumbs = {
                 same(b.hub && { live: b.hub.live, waits: b.hub.waits }, hubWant) &&
                 b.hub.text.replace(/\s+/g, "") === hubText &&
                 kafka?.ring === true &&
+                turns.length > 0 &&
+                turns.every(([, first, next]) => first != null && next != null && first !== next) &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]) })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), turns })
         );
         const seeded = await waitGrid(h, WIDE6);
         const g = await read(h);
@@ -1072,7 +1086,7 @@ export const cockpitThumbs = {
         await h.shot(SHOT(12, "zoom-enter"));
         const board = { w: cellBoard.board?.w ?? 0, h: cellBoard.board?.h ?? 0 };
         rec(
-            "zoom-keys: Space morphs the selected tile toward the board (half way: between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
+            "zoom-keys: Space morphs the selected tile toward the board (its first moved frame between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
             cell != null &&
                 keysIn.mid != null &&
                 between(keysIn.mid.box, cell.box, board) &&

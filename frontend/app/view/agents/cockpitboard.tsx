@@ -9,11 +9,11 @@
 // marks where the dragged tile lands. A zoom happens in the board: the zoomed tile takes the whole board, showing the
 // zoomed view's body, while the others fade out; nothing drags until it returns.
 
-import { errorNudge, tileSettle, tileSettleClass } from "@/app/element/motiontokens";
+import { errorNudge, morphTransition, tileSettle, tileSettleClass } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
-import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
@@ -30,6 +30,25 @@ export function tileBox(t: Cell, g: Grid): CSSProperties {
 
 const pxBox = (b: Box): CSSProperties => ({ left: b.l, top: b.t, width: b.r - b.l, height: b.b - b.t });
 const BOARD_BOX: CSSProperties = { left: 0, top: 0, width: "100%", height: "100%" };
+
+// the longest a zoom waits for its body to settle before the morph plays anyway
+const ZOOM_SETTLE_CAP_MS = morphTransition.duration * 1000;
+
+// the zoom the morph plays for (the tile growing, the others fading): set once the zoomed body's mount and its
+// follow-ups (the pane's tabs, the transcript's measuring) have run, so a long transcript costs a pause before the
+// morph rather than frames inside it; the way back starts at once
+function useSettledZoom(zoomedId: string | null): string | null {
+    const [settled, setSettled] = useState<string | null>(null);
+    useEffect(() => {
+        if (zoomedId == null) {
+            setSettled(null);
+            return;
+        }
+        const id = requestIdleCallback(() => setSettled(zoomedId), { timeout: ZOOM_SETTLE_CAP_MS });
+        return () => cancelIdleCallback(id);
+    }, [zoomedId]);
+    return zoomedId != null && settled === zoomedId ? zoomedId : null;
+}
 
 export function CockpitBoard({
     sessions,
@@ -61,12 +80,13 @@ export function CockpitBoard({
     const { drag, raised, grab, clickGuarded } = useTileDrag({ boardRef, n: sessions.length, narrow, layout });
     const shown = drag?.layout ?? layout;
     const draggable = sessions.length > 1 && zoomedId == null;
+    const morphId = useSettledZoom(zoomedId);
     return (
         <div
             ref={boardRef}
             data-cockpit-board
             data-grid={`${grid.c}x${grid.r}`}
-            className="relative min-h-0 min-w-0 flex-1"
+            className="relative min-h-0 min-w-0 flex-1 [container-type:size]"
         >
             {drag ? <SnapCells grid={grid} /> : null}
             <AnimatePresence initial={false}>
@@ -79,12 +99,18 @@ export function CockpitBoard({
                             session={s}
                             slot={slot}
                             rect={shown[slot]}
-                            box={dragging ? pxBox(drag.live) : zoomed ? BOARD_BOX : tileBox(shown[slot], grid)}
+                            box={
+                                dragging
+                                    ? pxBox(drag.live)
+                                    : morphId === s.agent.id
+                                      ? BOARD_BOX
+                                      : tileBox(shown[slot], grid)
+                            }
                             dragging={dragging}
                             raised={raised === slot}
                             selected={cursorId === s.agent.id}
                             zoomed={zoomed}
-                            hidden={zoomedId != null && !zoomed}
+                            hidden={morphId != null && !zoomed}
                             zoomBody={zoomed ? zoomBody : null}
                             now={now}
                             onClick={() => {

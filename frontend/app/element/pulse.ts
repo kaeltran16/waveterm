@@ -14,6 +14,16 @@ export interface PulseSpec {
     ease: (t: number) => number;
     /** the style property the driver writes the curve to; opacity unless set */
     prop?: string;
+    /** the elements the driver draws, when not the ones carrying the spec's class */
+    selector?: string;
+}
+
+/** A spin rather than a pulse: 0 to 1 once per period, linear, so CSS reads it as turns. */
+export interface TurnSpec {
+    periodMs: number;
+    turn: true;
+    prop: string;
+    selector?: string;
 }
 
 /** CSS cubic-bezier(x1, y1, x2, y2) as a function of progress, solved by bisection on x. */
@@ -34,15 +44,33 @@ export function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t:
     };
 }
 
+// the class of a host whose CSS animations are off (a Cockpit tile's transcript): its spinners turn on the driver
+export const STILL_HOST_CLASS = "still-host";
+
 // Keyed by the class a call site puts on its dot. Each keeps the CSS animation it replaces exactly:
-// pulseDot 1.6s (default `ease`), pulseDot 1.8s ease-in-out, tailwind's animate-pulse, and breatheGlow.
-export const PULSES: Record<string, PulseSpec> = {
+// pulseDot 1.6s (default `ease`), pulseDot 1.8s ease-in-out, tailwind's animate-pulse, breatheGlow, and animate-spin.
+export const PULSES: Record<string, PulseSpec | TurnSpec> = {
     "pulse-dot": { periodMs: 1_600, low: 0.32, ease: cubicBezier(0.25, 0.1, 0.25, 1) },
     "pulse-dot-slow": { periodMs: 1_800, low: 0.32, ease: cubicBezier(0.42, 0, 0.58, 1) },
     "pulse-soft": { periodMs: 2_000, low: 0.5, ease: cubicBezier(0.4, 0, 0.6, 1) },
     // breatheGlow 2.4s ease-in-out: tailwindsetup.css's .pulse-glow reads the curve as the glow's strength
     "pulse-glow": { periodMs: 2_400, low: 0, ease: cubicBezier(0.42, 0, 0.58, 1), prop: "--pulse" },
+    // animate-spin's 1s turn, which a still host reads as its spinners' rotation
+    "pulse-spin": { periodMs: 1_000, turn: true, prop: "--spin", selector: `.${STILL_HOST_CLASS} .animate-spin` },
 };
+
+/** How far `elapsedMs` is into a turn, 0 to 1. */
+export function turnAt(spec: TurnSpec, elapsedMs: number): number {
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
+        return 0;
+    }
+    return (elapsedMs % spec.periodMs) / spec.periodMs;
+}
+
+/** The value the driver writes for a spec `elapsedMs` into it. */
+export function pulseValue(spec: PulseSpec | TurnSpec, elapsedMs: number): number {
+    return "turn" in spec ? turnAt(spec, elapsedMs) : pulseOpacity(spec, elapsedMs);
+}
 
 /** Opacity `elapsedMs` into a dot's pulse: 1 down to `low` over the first half, back up over the second. */
 export function pulseOpacity(spec: PulseSpec, elapsedMs: number): number {

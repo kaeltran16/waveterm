@@ -179,6 +179,8 @@ Grid:
 - Space zooms: the thumbnail's frame morphs into the zoomed view (moment 17) while its content cross-fades. Esc
   plays it back and lands on the same thumbnail, still selected. If mounting the Rendered transcript under the
   morph drops frames, fall back to moment 1 scaled from the thumbnail's position; measure before choosing.
+  (Measured 2026-11-30: it did, so the zoomed body is laid out at the board's size for the whole morph, and the
+  morph waits for the body to mount and starts in a commit of its own; see cockpitboard.tsx and cockpitthumbnail.tsx.)
 - Arrow keys: the selection ring slides to the next thumbnail (moment 9).
 - A new transcript line fades in (moment 5, with its burst guard); older lines move up without animating.
 - A session's state changes: the chip cross-fades and the "on your turn" count rolls (moment 12).
@@ -198,8 +200,9 @@ Zoomed view:
   (moment 14). The timer's minutes left roll (moment 12).
 - Tabs, `[` and `]`, and d reuse the workspace pane's own motion.
 
-Never in the grid: the attention glow (moment 3) or any other infinite animation, and no spinner on a live step in
-a thumbnail (a static ring). Why: the render cost constraint; the amber chip already marks who waits.
+Never in the grid: the attention glow (moment 3) or any other infinite CSS animation. Why: the render cost
+constraint; the amber chip already marks who waits. A live step's spinner in a thumbnail turns on the pulse
+driver's 12 fps instead of CSS (changed 2026-11-30: a static ring read as nothing running).
 
 ## Left to the builder
 

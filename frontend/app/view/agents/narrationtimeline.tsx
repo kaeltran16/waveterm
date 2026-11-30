@@ -23,6 +23,7 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { cardVariants, foldLineReveal, shouldFadeEntry, viewFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
+import { STILL_HOST_CLASS } from "@/app/element/pulse";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { conversationText, formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { ArcMessageRow, BoardChip, HumanActionRow } from "./arcmessagerow";
@@ -738,8 +739,8 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     // the agent's subagents (ctx.agentId's): each Agent step and finish notice of one draws its progress and Open, and a
     // running one's step stays out of the fold. Only the Rendered view passes them
     subagents?: SubagentVM[];
-    // a thumbnail's read-only copy: no CSS animation plays under it, so a running step's spinner is a static ring and
-    // several live transcripts on screen cost no frames between new lines
+    // a thumbnail's read-only copy: no CSS animation plays under it, so several live transcripts on screen cost no
+    // display-rate frames; a running step's spinner turns on the pulse driver's 12 fps instead (pulse.ts pulse-spin)
     still?: boolean;
 }) {
     // ctx feeds the layout only through its role (a run brief), so a host's fresh ctx object does not relayout; a host's
@@ -1050,7 +1051,14 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     return (
         <SubagentStepsContext.Provider value={subagentSteps}>
             <div
-                className={cn("leading-relaxed", still && "[&_*]:animate-none", className)}
+                className={cn(
+                    "leading-relaxed",
+                    still && [
+                        STILL_HOST_CLASS,
+                        "[&_*]:animate-none [&_.animate-spin]:[rotate:calc(var(--spin,0)*1turn)]",
+                    ],
+                    className
+                )}
                 onMouseDown={armSelectionCopy}
             >
                 <AnimatePresence initial={false}>
