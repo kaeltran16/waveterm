@@ -225,7 +225,8 @@ export type RowChange =
     | { phase: "failed"; text: string }
     | { phase: "timedout" };
 
-// a refusal rides in one snapshot only, so an answered change is stored as the row's note rather than re-derived
+// a refusal is held only until its server is toggled again or SESSION_ANSWER_MS passes, so an answered change is
+// stored as the row's note rather than re-derived
 export function settleChanges(
     changes: Record<string, RowChange>,
     snapshotTs: number,
