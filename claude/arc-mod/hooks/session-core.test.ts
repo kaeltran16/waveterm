@@ -100,6 +100,19 @@ describe("mcpServers", () => {
         ]);
     });
 
+    it("reads a server with tools in the context as connected when connect refuses its tool-name spelling", () => {
+        const answers = new Map([
+            ["claude_ai_Claude_Docs", { isConnected: false as const, reason: "unlisted", message: "not listed" }],
+        ]);
+        expect(mcpServers(["claude_ai_Claude_Docs"], answers, tools)).toEqual([
+            {
+                name: "claude_ai_Claude_Docs",
+                connected: true,
+                tools: [{ name: "mcp__claude_ai_Claude_Docs__search", tokens: 120, loaded: true }],
+            },
+        ]);
+    });
+
     it("keeps a refused server with its reason and no tools", () => {
         const answers = new Map([
             ["siem-portal", { isConnected: false as const, reason: "disabled", message: "siem-portal is disabled" }],

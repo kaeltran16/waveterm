@@ -119,6 +119,9 @@ export function mcpServers(
         const answer = answers.get(name);
         return answer?.isConnected ? answer.server : name;
     };
+    // only a connected server's tools ride in the context, and connect refuses the claude.ai tool-name spelling
+    // (claude_ai_X) as unlisted although the breakdown names the server so (seen on 2.1.332)
+    const withTools = new Set(tools.map((t) => t.serverName));
     const servers = new Map<string, SessionMcpServer>();
     for (const name of names) {
         const answer = answers.get(name);
@@ -126,8 +129,12 @@ export function mcpServers(
         if (servers.get(key)?.connected) {
             continue;
         }
-        const state = answer && !answer.isConnected ? { reason: answer.reason, message: safeText(answer.message) } : {};
-        servers.set(key, { name: key, connected: answer?.isConnected === true, ...state, tools: [] });
+        const connected = answer?.isConnected === true || withTools.has(name);
+        const state =
+            !connected && answer && !answer.isConnected
+                ? { reason: answer.reason, message: safeText(answer.message) }
+                : {};
+        servers.set(key, { name: key, connected, ...state, tools: [] });
     }
     for (const t of tools) {
         servers.get(resolved(t.serverName))?.tools.push({ name: t.name, tokens: t.tokens, loaded: t.isLoaded });
