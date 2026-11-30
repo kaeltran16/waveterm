@@ -8,7 +8,7 @@ export type CommandEntry = { name: string; description: string; source: string; 
 // Claude Code's sec-default refuses a $.process.run whose stdin names a Claude settings file ("a Claude Code settings
 // file is not for plugins outside policy to write"), so a description naming one would keep the whole list from
 // publishing; such a description goes out blank, its command still listed
-const SETTINGS_PATH = /\.claude[\\/]+settings/iu;
+export const SETTINGS_PATH = /\.claude[\\/]+settings/iu;
 
 // the list as one JSON string, in the order given (the typeahead's), an entry's fields in a fixed order, so the same
 // list is always the same string and register.ts can send only when it changed. `plugin` only when it names one

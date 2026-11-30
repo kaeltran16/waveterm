@@ -58,10 +58,15 @@ describe("controlMsg", () => {
         });
     });
 
+    it("reads a request to measure the session", () => {
+        expect(controlMsg('{"measure":true}')).toEqual({ measure: true });
+    });
+
     it("ignores a line that asks for nothing", () => {
         expect(controlMsg("not json")).toBeNull();
         expect(controlMsg('{"text":""}')).toBeNull();
         expect(controlMsg('{"other":1}')).toBeNull();
+        expect(controlMsg('{"measure":false}')).toBeNull();
         expect(controlMsg("null")).toBeNull();
     });
 });
