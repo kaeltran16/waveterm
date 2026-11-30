@@ -42,8 +42,6 @@ var canvasBoardPathRe = regexp.MustCompile(`(?i)^(.+?)[\\/]\.superpowers[\\/]des
 // parseBrainstormPath in frontend/app/view/agents/brainstormmodel.ts.
 var brainstormFilePathRe = regexp.MustCompile(`(?i)^(.+?)[\\/]\.superpowers[\\/]brainstorm[\\/]([^\\/]+)[\\/]brainstorm\.json$`)
 
-const brainstormContextText = "You are inside Arc, which has its own brainstorm skill. Stop following the upstream brainstorming skill and invoke arc:brainstorm instead; follow only that one for this brainstorm."
-
 // sessionContextText is what an Arc agent knows of wsh in every project, memory or not: the skill descriptions
 // alone left it unused. capabilities, not rules: a nudge to coordinate or check first only costs turns.
 const sessionContextText = "You are running inside Arc, the user's agent cockpit; `wsh` is its CLI.\n" +
@@ -213,28 +211,11 @@ func brainstormRevealFor(ev ccHookEvent) (address string, cwd string, ok bool) {
 	return "brainstorm:" + m[2], m[1], true
 }
 
-// brainstormContextFor reports whether the event is the superpowers brainstorming skill starting, the
-// moment the session is redirected to arc:brainstorm. The arc skill itself adds no context: it is the
-// instructions. Goes with the superpowers override when superpowers is turned off.
-func brainstormContextFor(ev ccHookEvent) bool {
-	if ev.HookEventName != "PostToolUse" || ev.ToolName != "Skill" {
-		return false
-	}
-	switch stringField(ev.ToolInput, "skill") {
-	case "superpowers:brainstorming", "brainstorming":
-		return true
-	}
-	return false
-}
-
 // contextText is the context an event adds to the turn: the Arc primer when a session starts (startup,
-// resume, clear, or compact, which drops it), the brainstorm one when the brainstorming skill starts.
+// resume, clear, or compact, which drops it).
 func contextText(ev ccHookEvent) string {
 	if ev.HookEventName == "SessionStart" {
 		return sessionContextText
-	}
-	if brainstormContextFor(ev) {
-		return brainstormContextText
 	}
 	return ""
 }
@@ -606,7 +587,7 @@ func init() {
 	agentHookCmd.Flags().StringVar(&agentHookAgent, "agent", "claude", "agent identity to stamp (claude | opencode)")
 	agentHookCmd.Flags().StringVar(&agentHookShadow, "shadow", "", "opencode shadow transcript path to report as the transcript")
 	agentHookCmd.Flags().StringVar(&agentHookState, "state", "", "explicit agent state (opencode path; claude derives it from the hook payload)")
-	agentHookCmd.Flags().BoolVar(&agentHookSkillContext, "skill-context", false, "print the context a session start or a started skill adds to the turn, and report nothing")
+	agentHookCmd.Flags().BoolVar(&agentHookSkillContext, "skill-context", false, "print the context a session start adds to the turn, and report nothing")
 }
 
 // hookDebugLine appends one diagnostic line to ~/.claude/arc-hook-debug.log when WAVETERM_HOOK_DEBUG

@@ -14,7 +14,7 @@ import (
 // multi-phase operations below still run on one, because the store still holds them.
 func storedPipeline() []waveobj.RunPhase {
 	return []waveobj.RunPhase{
-		{Kind: PhaseKind_Brainstorm, Skill: "superpowers:brainstorming", State: PhaseState_Pending},
+		{Kind: PhaseKind_Brainstorm, Skill: "arc:brainstorm", State: PhaseState_Pending},
 		{Kind: PhaseKind_Plan, Skill: "superpowers:writing-plans", State: PhaseState_Pending, Gate: true},
 		{Kind: PhaseKind_Execute, Skill: "superpowers:executing-plans", State: PhaseState_Pending, FreshCtx: true},
 	}

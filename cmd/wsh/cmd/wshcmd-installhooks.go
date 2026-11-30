@@ -48,8 +48,6 @@ var managedHooks = []managedHook{
 	// a call that ran and failed fires this instead of PostToolUse; it retires a request answered in the terminal
 	{Event: "PostToolUseFailure", Args: "agent-hook", Timeout: 10, Async: true},
 	{Event: "PostToolUse", Matcher: "AskUserQuestion", Args: "ask --clear", Timeout: 10},
-	// synchronous: its output is the turn's added context, which a background hook's never reaches
-	{Event: "PostToolUse", Matcher: "Skill", Args: "agent-hook --skill-context", Timeout: 10},
 	{Event: "Notification", Args: "agent-hook", Timeout: 10},
 	// synchronous, prints nothing and never exits 2, so claude always shows its own dialog; the cockpit only
 	// projects the request

@@ -24,12 +24,8 @@ the agent exiting.
 
 ## How a brainstorm attaches
 
-1. The agent invokes the `Skill` tool for `arc:brainstorm`; the skill is the instructions, so the hook adds
-   nothing for it. While superpowers is still enabled, an agent may invoke the upstream
-   `superpowers:brainstorming` (or `brainstorming`) instead: a synchronous PostToolUse hook (matcher `Skill`,
-   `wsh agent-hook --skill-context`, registered by `install-agent-hooks`) adds context redirecting it to
-   `arc:brainstorm`, which the agent then loads itself. The redirect goes when superpowers is turned off
-   (`docs/open-issues.md`, "Turn superpowers off").
+1. The agent invokes the `Skill` tool for `arc:brainstorm`; the skill is the instructions, so no hook adds
+   context for it.
 2. The agent creates `brainstorm.json` with its file-writing tool. The async PostToolUse hook
    (`brainstormRevealFor` in `cmd/wsh/cmd/wshcmd-agenthook.go`) sees the path and sends
    `wsh ui reveal brainstorm:<topic>` for it: the switch appears, the tree line reads
@@ -41,8 +37,8 @@ the agent exiting.
    shows "Arc could not read the latest brainstorm.json" over the last good contents.
 
 **Agents a run starts are left out.** `pkg/jarvis` sets `ARC_RUN_AGENT=1` in the environment of every
-agent an Arc run launches (`jarvis.RunAgentEnv`). The skill-context hook adds nothing for them, and
-the skill tells them not to use it: a lead routes every question through AskUserQuestion or
+agent an Arc run launches (`jarvis.RunAgentEnv`). The session-start context hook adds nothing for them,
+and the skill tells them not to use it: a lead routes every question through AskUserQuestion or
 `wsh ask`, which the cockpit shows instead.
 
 ## What each action sends

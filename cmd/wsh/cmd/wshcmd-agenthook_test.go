@@ -204,59 +204,6 @@ func TestBrainstormRevealFor(t *testing.T) {
 	}
 }
 
-func TestBrainstormContextFor(t *testing.T) {
-	skill := func(name string) ccHookEvent {
-		input, _ := json.Marshal(map[string]string{"skill": name})
-		return ccHookEvent{HookEventName: "PostToolUse", ToolName: "Skill", ToolInput: input}
-	}
-	for _, name := range []string{"superpowers:brainstorming", "brainstorming"} {
-		if !brainstormContextFor(skill(name)) {
-			t.Errorf("%s: not ok", name)
-		}
-	}
-	pre := skill("superpowers:brainstorming")
-	pre.HookEventName = "PreToolUse"
-	notSkill := skill("superpowers:brainstorming")
-	notSkill.ToolName = "Read"
-	for name, ev := range map[string]ccHookEvent{
-		"another skill": skill("superpowers:writing-plans"),
-		"another tool":  notSkill,
-		"pre tool use":  pre,
-	} {
-		if brainstormContextFor(ev) {
-			t.Errorf("%s: ok", name)
-		}
-	}
-
-	out := contextOutput(skill("superpowers:brainstorming"), false)
-	var parsed struct {
-		HookSpecificOutput struct {
-			HookEventName     string `json:"hookEventName"`
-			AdditionalContext string `json:"additionalContext"`
-		} `json:"hookSpecificOutput"`
-	}
-	if err := json.Unmarshal([]byte(out), &parsed); err != nil {
-		t.Fatalf("output is not json: %v", err)
-	}
-	if parsed.HookSpecificOutput.HookEventName != "PostToolUse" || !strings.Contains(parsed.HookSpecificOutput.AdditionalContext, "arc:brainstorm") {
-		t.Errorf("output = %q", out)
-	}
-	if strings.Contains(parsed.HookSpecificOutput.AdditionalContext, ".superpowers/brainstorm") {
-		t.Errorf("the redirect repeats the skill's own instructions: %q", parsed.HookSpecificOutput.AdditionalContext)
-	}
-	if contextOutput(skill("brainstorming"), false) == "" {
-		t.Error("the bare upstream name got no redirect")
-	}
-	for _, name := range []string{"arc:brainstorm", "arc:plan", "superpowers:writing-plans"} {
-		if contextOutput(skill(name), false) != "" {
-			t.Errorf("%s produced output", name)
-		}
-	}
-	if contextOutput(skill("superpowers:brainstorming"), true) != "" {
-		t.Error("a run's agent was redirected to arc:brainstorm")
-	}
-}
-
 func TestSessionStartContext(t *testing.T) {
 	for _, source := range []string{"startup", "resume", "clear", "compact"} {
 		out := contextOutput(ccHookEvent{HookEventName: "SessionStart", Source: source}, false)

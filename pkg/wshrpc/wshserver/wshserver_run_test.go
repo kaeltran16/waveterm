@@ -442,7 +442,7 @@ func TestCreateRunCommand_UnknownRuntimeRejected(t *testing.T) {
 // store still holds them, and advancing one is still what spawns the next phase's worker.
 func storedPipelinePhases() []waveobj.RunPhase {
 	return []waveobj.RunPhase{
-		{Kind: jarvis.PhaseKind_Brainstorm, Skill: "superpowers:brainstorming", State: jarvis.PhaseState_Pending},
+		{Kind: jarvis.PhaseKind_Brainstorm, Skill: "arc:brainstorm", State: jarvis.PhaseState_Pending},
 		{Kind: jarvis.PhaseKind_Execute, Skill: "superpowers:executing-plans", State: jarvis.PhaseState_Pending, FreshCtx: true},
 	}
 }

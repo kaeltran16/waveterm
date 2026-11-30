@@ -29,16 +29,6 @@ Status legend:
   now finish on their own context, so nothing is lost, but they still wait. Evidence: `dag 45b2e6ea... lock:` lines
   in the packaged app's `waveapp.log` (`dev.arc.app`), 11:22-12:10. Measure where the tick spends the time before moving git out of the lock.
 
-- **Turn superpowers off** (2026-11-16). The slim-superpowers run
-  (`docs/superpowers/specs/2026-11-16-slim-superpowers-design.md`) made every skill Arc's runs and design
-  sessions use Arc's own (`arc:plan`, `arc:writing-plans`, `arc:brainstorm`, `arc:design`) and stopped short of
-  the flip. The flip is the user's: disable `superpowers@claude-plugins-official` in `~/.claude/settings.json`
-  and remove the superpowers package from pi. The same change deletes what only exists to keep superpowers out
-  of engine sessions: `jarvis.RunWorkerOptions.NoSuperpowers` with its call sites (workers, task reviewers,
-  `LaunchJudgingSession`) and tests, and the brainstorm skill-context hook's redirect for the upstream names
-  (`cmd/wsh/cmd/wshcmd-agenthook.go`). Deleting either before the flip puts superpowers back into every engine
-  session.
-
 - **Old Cockpit leftovers** (2026-11-27, run `3b49300f`). The Cockpit rethink removed the cards and the Events
   rail and left these behind:
   - `railSeenAtom` lost its only writer, so the project Overview's Finished region treats every finish as unread.
