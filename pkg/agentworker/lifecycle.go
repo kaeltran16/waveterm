@@ -353,16 +353,26 @@ func hasRunningChild(ctx context.Context, tabId string) bool {
 	return false
 }
 
-// childTabs are the worker tabs whose parent is tabId, each with a block.
+// childTabs are the worker tabs whose parent is tabId, each with a block. Found by query, not by loading every tab:
+// each tab close runs this, and the boot sweep closes hundreds.
 func childTabs(ctx context.Context, tabId string) []*waveobj.Tab {
-	tabs, err := wstore.DBGetAllObjsByType[*waveobj.Tab](ctx, waveobj.OType_Tab)
+	ids, err := wstore.WithReadTxRtn(ctx, func(tx *wstore.TxWrap) ([]string, error) {
+		var ids []string
+		tx.Select(&ids, `SELECT oid FROM db_tab WHERE json_extract(data, ?) = ?`, `$.meta."`+MetaParentTab+`"`, tabId)
+		return ids, tx.Err
+	})
 	if err != nil {
-		logErr("loading tabs: %v", err)
+		logErr("finding the workers of tab %s: %v", tabId, err)
 		return nil
 	}
 	var out []*waveobj.Tab
-	for _, tab := range tabs {
-		if ParentOf(tab) == tabId && len(tab.BlockIds) > 0 {
+	for _, id := range ids {
+		tab, err := wstore.DBGet[*waveobj.Tab](ctx, id)
+		if err != nil {
+			logErr("loading worker tab %s: %v", id, err)
+			continue
+		}
+		if tab != nil && len(tab.BlockIds) > 0 {
 			out = append(out, tab)
 		}
 	}
