@@ -17,8 +17,8 @@ export function takeLines(buffered: string): { lines: string[]; rest: string } {
 }
 
 // one thing the cockpit asked for: a prompt, which midTurn asks to join the running turn instead of
-// waiting for it to end, or a compaction with these instructions
-export type ControlMsg = { text: string; midTurn?: boolean } | { compact: string };
+// waiting for it to end, a compaction with these instructions, or a snapshot of the session for its Session tab
+export type ControlMsg = { text: string; midTurn?: boolean } | { compact: string } | { measure: true };
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 
@@ -26,6 +26,9 @@ const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 export function controlMsg(line: string): ControlMsg | null {
     try {
         const msg = JSON.parse(line);
+        if (msg?.measure === true) {
+            return { measure: true };
+        }
         if (filled(msg?.compact)) {
             return { compact: msg.compact };
         }

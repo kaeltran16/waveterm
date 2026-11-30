@@ -86,6 +86,12 @@ describe("isPickerCommand", () => {
             expect(isPickerCommand("/model", harness)).toBe(true);
             expect(isPickerCommand("  /config", harness)).toBe(true);
             expect(isPickerCommand("  /model  ", harness)).toBe(true);
+            expect(isPickerCommand("/mcp enable x", harness)).toBe(true);
+        }
+    });
+    it("is false for claude's bare commands the Session tab answers", () => {
+        for (const cmd of ["/context", "/usage", "/cost", "/status", "/mcp", " /mcp "]) {
+            expect(isPickerCommand(cmd, "claude")).toBe(false);
         }
     });
     it("is false for claude's /model with an alias, other commands and plain text", () => {

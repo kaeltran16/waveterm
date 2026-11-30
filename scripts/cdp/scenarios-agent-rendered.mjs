@@ -136,6 +136,58 @@ const SLASH_LIVE = [
 const SLASH_GROUPS = ["Built-in", "Skills", "Plugins", "MCP"];
 const SLASH_CO = ["compact", "config", "context", "recompile", "superpowers:code-review"];
 
+// the snapshot the session-tab step publishes for P's block, as the arc mod would answer a measure request
+const SESSION_CATEGORIES = [
+    { name: "System prompt", tokens: 6_000, color: "promptBorder", kind: "used" },
+    { name: "Messages", tokens: 24_000, color: "claude", kind: "used" },
+    { name: "MCP tools (deferred)", tokens: 3_000, color: "inactive", isDeferred: true, kind: "deferred" },
+    { name: "Autocompact buffer", tokens: 33_000, color: "inactive", kind: "buffer" },
+    { name: "Free space", tokens: 134_000, color: "promptBorder", kind: "free" },
+];
+const SESSION_GRID_COLS = 10;
+const SESSION_GRID_ROWS = 2;
+const SESSION_SKILL_OFF = "find-skills";
+const SESSION_MCP_ERROR = "siem-portal: connect timed out";
+const SESSION_SNAPSHOT = {
+    usage: {
+        startedAt: Date.UTC(2026, 10, 30, 8),
+        context: {
+            tokens: 30_000,
+            window: 200_000,
+            percent: 15,
+            breakdown: {
+                categories: SESSION_CATEGORIES,
+                gridRows: Array.from({ length: SESSION_GRID_ROWS }, (_, r) =>
+                    Array.from({ length: SESSION_GRID_COLS }, (_, c) => ({
+                        color: r === 0 && c < 2 ? "claude" : "promptBorder",
+                        isFilled: r === 0 && c < 2,
+                        categoryName: r === 0 && c < 2 ? "Messages" : "Free space",
+                        tokens: 10_000,
+                        percentage: 5,
+                        squareFullness: 1,
+                    }))
+                ),
+                memoryFiles: [{ path: "C:/fx/CLAUDE.md", type: "Project", tokens: 1_200 }],
+                totalTokens: 30_000,
+                rawMaxTokens: 200_000,
+                percentage: 15,
+            },
+        },
+    },
+    model: MODEL_ID,
+    version: "2.1.332",
+    cwd: "C:/fx",
+    skills: [
+        { name: "code-review", description: "Review the branch", source: "plugin", plugin: "superpowers", state: "on", tokens: 400 },
+        { name: SESSION_SKILL_OFF, description: "Find skills", source: "user", state: "off" },
+    ],
+    mcp: [
+        { name: "claude.ai Claude Docs", connected: true, tools: [{ name: "search", tokens: 900, loaded: false }] },
+        { name: "siem-portal", connected: false, reason: "disabled", message: "disabled in this project", tools: [] },
+    ],
+    errors: { mcp: SESSION_MCP_ERROR },
+};
+
 // L's transcript: prose-only turns, two lines and two feed items each, so the 300-line tail leaves its first turns out
 // and the whole file holds more items than the feed's cap (TIMELINE_RENDER_CAP)
 const LONG_TURNS = 200;
@@ -2179,6 +2231,128 @@ export default function (_kit) {
                         return [ok, { ready, grouped, opened, filtered, co, moved, completed, reopened, closed, escTyped, stayedClosed, openedAgain }];
                     } finally {
                         await h.rpc("setclaudelivecommands", { blockid: ctx.pBlock, commands: [] });
+                    }
+                });
+
+                await step("rendered: session tab — /context in P's composer opens the Session tab on Context with the snapshot's categories and grid, stays Rendered with no flip and an empty box, and says the Arc mod did not answer over the snapshot; /skills and /mcp switch the same tab (the off skill reads off, MCP shows errors.mcp); with a stream open Refresh waits and a second snapshot is ready; Skills' Open in terminal flips to Terminal", async () => {
+                    const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
+                    const TAB = `${PANE}?.querySelector("[data-workspace-session]")`;
+                    const TA = `${RV}?.querySelector("[data-rendered-composer] textarea")`;
+                    const submit = async (text) => {
+                        await typeComposer(h, text);
+                        await sleep(80);
+                        return h.ev(`(() => {
+                            const ta = ${TA};
+                            if (!ta) return false;
+                            ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+                            return true;
+                        })()`);
+                    };
+                    const onSection = (s) => wait(`${TAB}?.dataset.sessionSection === ${JSON.stringify(s)}`);
+                    const publish = () => h.rpc("setclaudesession", { blockid: ctx.pBlock, snapshot: JSON.stringify(SESSION_SNAPSHOT) });
+                    const flipOf = () =>
+                        agentPage(h, `const R = await mod("app/view/agents/renderedmode.ts"); return globalStore.get(R.pickerFlipAtom(${JSON.stringify(ctx.pId)}));`);
+                    const closeStream = () =>
+                        agentPage(h, `const s = window.__sessionStream; delete window.__sessionStream; if (s) void s.return(); return true;`);
+                    await publish();
+                    try {
+                        await focus(ctx.pId);
+                        const ready = await ensureRendered();
+
+                        const sentContext = await submit("/context");
+                        const opened = await onSection("context");
+                        const names = SESSION_CATEGORIES.map((c) => c.name);
+                        const drawn = await wait(`(() => {
+                            const t = ${TAB};
+                            if (!t) return false;
+                            const rows = [...t.querySelectorAll("[data-session-category]")].map((r) => r.dataset.sessionCategory);
+                            return ${JSON.stringify(names)}.every((n) => rows.includes(n)) &&
+                                t.querySelectorAll("[data-session-grid] > div > span").length === ${SESSION_GRID_ROWS * SESSION_GRID_COLS};
+                        })()`);
+                        const stayed = await h.ev(viewOf(ctx.pId));
+                        const flipAfterContext = await flipOf();
+                        const boxEmpty = await wait(`${TA}?.value === ""`);
+                        const unanswered = await wait(
+                            `${TAB}?.dataset.sessionView === "unanswered" && ${TAB}?.querySelector("[data-session-unanswered]") != null && ${TAB}?.querySelector("[data-session-grid]") != null`
+                        );
+                        // the section marker's slide settles first
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-context"));
+
+                        await submit("/skills");
+                        const skills = await onSection("skills");
+                        const offSkill = await wait(`(() => {
+                            const r = ${TAB}?.querySelector('[data-session-skill="${SESSION_SKILL_OFF}"]');
+                            return r?.dataset.skillState === "off" && r.textContent.includes("off");
+                        })()`);
+                        const oneTab = await h.ev(`[...(${PANE}?.querySelectorAll("[data-workspace-tab]") ?? [])].filter((t) => t.dataset.workspaceTab === "session").length === 1`);
+                        // the section marker's slide settles first
+                        await sleep(FOLD_MOTION_MS);
+                        await h.shot(SHOT(31, "session-skills"));
+
+                        await submit("/mcp");
+                        const mcp = await onSection("mcp");
+                        const mcpError = await wait(
+                            `[...(${TAB}?.querySelectorAll("[data-session-error]") ?? [])].some((e) => e.textContent.includes(${JSON.stringify(SESSION_MCP_ERROR)}))`
+                        );
+
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            const { TabRpcClient } = await mod("app/store/wshrpcutil.ts");
+                            window.__sessionStream = RpcApi.AgentControlCommand(TabRpcClient, { oref: ${JSON.stringify(`block:${ctx.pBlock}`)} });
+                            await nap(300);
+                            return true;`
+                        );
+                        await h.ev(`${TAB}?.querySelector("[data-session-refresh]")?.click()`);
+                        const waiting = await wait(`${TAB}?.dataset.sessionView === "waiting"`);
+                        // the waiting view must still hold once the request was taken, before the snapshot lands
+                        await sleep(HOLD_MS);
+                        const stillWaiting = await h.ev(`${TAB}?.dataset.sessionView === "waiting"`);
+                        await publish();
+                        const answered = await wait(
+                            `${TAB}?.dataset.sessionView === "ready" && ${TAB}?.querySelector("[data-session-unanswered]") == null`
+                        );
+                        await closeStream();
+
+                        await h.ev(`${TAB}?.querySelector('[data-session-section-tab="skills"]')?.click()`);
+                        const backToSkills = await onSection("skills");
+                        const from = probeLines(ctx).length;
+                        await h.ev(`${TAB}?.querySelector("[data-session-open-terminal]")?.click()`);
+                        const flipped = await wait(`(() => { const v = ${viewOf(ctx.pId)}; return !v.rendered && v.termShown; })()`);
+                        const typed = await waitDecoded(ctx, from, ["/skills"]);
+                        const ok =
+                            ready &&
+                            sentContext &&
+                            opened &&
+                            drawn &&
+                            stayed.rendered &&
+                            flipAfterContext == null &&
+                            boxEmpty &&
+                            unanswered &&
+                            skills &&
+                            offSkill &&
+                            oneTab &&
+                            mcp &&
+                            mcpError &&
+                            waiting &&
+                            stillWaiting &&
+                            answered &&
+                            backToSkills &&
+                            flipped &&
+                            typed.ok;
+                        return [ok, { ready, sentContext, opened, drawn, stayed, flipAfterContext, boxEmpty, unanswered, skills, offSkill, oneTab, mcp, mcpError, waiting, stillWaiting, answered, backToSkills, flipped, typed: typed.text.slice(-200) }];
+                    } finally {
+                        await closeStream();
+                        await agentPage(
+                            h,
+                            `const R = await mod("app/view/agents/renderedmode.ts");
+                            const W = await mod("app/view/agents/workspacestore.ts");
+                            globalStore.set(R.pickerFlipAtom(${JSON.stringify(ctx.pId)}), null);
+                            W.closeWorkspaceTab(${JSON.stringify(ctx.pId)}, "session");
+                            return true;`
+                        );
+                        await wait(`${RV} != null`);
                     }
                 });
 

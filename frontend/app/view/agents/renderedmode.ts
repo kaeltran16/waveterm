@@ -25,6 +25,7 @@ import { isFinalStageId } from "./finalstage";
 import { isPiPickerCommand, PI_HARNESS } from "./picommands";
 import { isEndedWorkerId } from "./runlineage";
 import { runtimeMeta } from "./runtimemeta";
+import { sessionSection } from "./sessiontabmodel";
 
 export type ViewMode = "terminal" | "rendered";
 
@@ -273,8 +274,12 @@ const PICKER_COMMANDS = new Set([
     "/context",
 ]);
 
-// pi's set for a pi agent (picommands.ts), Claude's for any other
+// pi's set for a pi agent (picommands.ts), Claude's for any other. A bare command the Session tab answers opens there,
+// not in the TUI
 export function isPickerCommand(text: string, harness: string | undefined): boolean {
+    if (sessionSection(text, harness) != null) {
+        return false;
+    }
     const [cmd, ...rest] = text.trim().split(/\s+/);
     if (harness === PI_HARNESS) {
         return cmd.startsWith("/") && isPiPickerCommand(cmd.slice(1), rest.length > 0);

@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { claudeJsonPath, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
+
+const command = (name: string, plugin?: string) => ({
+    name,
+    description: `${name} does a thing`,
+    source: plugin ? "plugin" : "userSettings",
+    ...(plugin && { plugin }),
+});
+
+const tool = (name: string, serverName: string) => ({ name, serverName, tokens: 120, isLoaded: true });
+
+describe("sessionSkills", () => {
+    const commands = [command("find-skills"), command("code-simplifier", "code-simplifier"), command("brainstorm")];
+
+    it("joins the listed skills and the overridden ones with the command list", () => {
+        const listed = [{ name: "brainstorm", source: "userSettings", tokens: 42 }];
+        const overrides = { "find-skills": "off", "code-simplifier": "user-invocable-only", "gone-skill": "off" };
+        expect(sessionSkills(listed, overrides, commands)).toEqual([
+            {
+                name: "brainstorm",
+                description: "brainstorm does a thing",
+                source: "userSettings",
+                state: "on",
+                tokens: 42,
+            },
+            { name: "find-skills", description: "find-skills does a thing", source: "userSettings", state: "off" },
+            {
+                name: "code-simplifier",
+                description: "code-simplifier does a thing",
+                source: "plugin",
+                plugin: "code-simplifier",
+                state: "user-invocable-only",
+            },
+        ]);
+    });
+
+    it("lists a skill once when it is both listed and overridden on", () => {
+        const listed = [{ name: "brainstorm", source: "userSettings", tokens: 42 }];
+        expect(sessionSkills(listed, { brainstorm: "on" }, commands).map((s) => s.name)).toEqual(["brainstorm"]);
+    });
+
+    // the engine refuses a publish whose stdin names a settings file, which a built-in skill's description does
+    it("blanks a description that names a settings file", () => {
+        const fewer = { ...command("fewer-permission-prompts"), description: "adds rules to .claude/settings.json" };
+        const listed = [{ name: "fewer-permission-prompts", source: "bundled", tokens: 9 }];
+        expect(sessionSkills(listed, {}, [fewer])[0]?.description).toBe("");
+    });
+});
+
+describe("mcpServerNames", () => {
+    const claudeJson = {
+        mcpServers: { "siem-portal": { command: "x" } },
+        projects: {
+            "C:/Users/kael02/IdeaProjects/waveterm": {
+                mcpServers: {},
+                disabledMcpServers: ["plugin:cloudflare:cloudflare", "siem-portal"],
+            },
+            "C:/Users/kael02/IdeaProjects/other": { mcpServers: { "other-only": {} }, disabledMcpServers: ["nope"] },
+        },
+    };
+    const tools = [
+        tool("mcp__claude_ai_Claude_Docs__search", "claude_ai_Claude_Docs"),
+        tool("mcp__claude_ai_Claude_Docs__fetch", "claude_ai_Claude_Docs"),
+    ];
+
+    it("takes each name once from the tools and this project's config", () => {
+        expect(mcpServerNames(tools, claudeJson, null, "C:\\Users\\kael02\\IdeaProjects\\waveterm")).toEqual([
+            "claude_ai_Claude_Docs",
+            "siem-portal",
+            "plugin:cloudflare:cloudflare",
+        ]);
+    });
+
+    it("matches the project key whatever the cwd's case", () => {
+        expect(mcpServerNames([], claudeJson, null, "c:\\users\\kael02\\ideaprojects\\waveterm")).toContain(
+            "plugin:cloudflare:cloudflare"
+        );
+    });
+
+    it("adds the project's .mcp.json servers", () => {
+        expect(mcpServerNames([], null, { mcpServers: { local: {} } }, "C:\\repo")).toEqual(["local"]);
+    });
+});
+
+describe("mcpServers", () => {
+    const tools = [tool("mcp__claude_ai_Claude_Docs__search", "claude_ai_Claude_Docs")];
+
+    it("folds a server's spellings into the name connect answered", () => {
+        const answers = new Map([
+            ["claude_ai_Claude_Docs", { isConnected: true as const, server: "claude.ai Claude Docs" }],
+            ["claude.ai Claude Docs", { isConnected: true as const, server: "claude.ai Claude Docs" }],
+        ]);
+        expect(mcpServers(["claude_ai_Claude_Docs", "claude.ai Claude Docs"], answers, tools)).toEqual([
+            {
+                name: "claude.ai Claude Docs",
+                connected: true,
+                tools: [{ name: "mcp__claude_ai_Claude_Docs__search", tokens: 120, loaded: true }],
+            },
+        ]);
+    });
+
+    it("keeps a refused server with its reason and no tools", () => {
+        const answers = new Map([
+            ["siem-portal", { isConnected: false as const, reason: "disabled", message: "siem-portal is disabled" }],
+        ]);
+        expect(mcpServers(["siem-portal"], answers, [])).toEqual([
+            {
+                name: "siem-portal",
+                connected: false,
+                reason: "disabled",
+                message: "siem-portal is disabled",
+                tools: [],
+            },
+        ]);
+    });
+});
+
+describe("claudeJsonPath", () => {
+    it.each([
+        [{ configDir: "D:\\claude\\", userProfile: "C:\\Users\\k" }, "D:\\claude/.claude.json"],
+        [{ userProfile: "C:\\Users\\k", home: "/home/k" }, "C:\\Users\\k/.claude.json"],
+        [{ home: "/home/k" }, "/home/k/.claude.json"],
+        [{}, null],
+    ])("%j -> %s", (env, path) => {
+        expect(claudeJsonPath(env)).toBe(path);
+    });
+});

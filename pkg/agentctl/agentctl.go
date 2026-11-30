@@ -12,11 +12,13 @@ const queueSize = 16
 
 // Msg is one thing for a session to do: run Text as a prompt, or compact with Compact as the instructions,
 // which wins when both are set. MidTurn asks for Text to join the turn the session is running, as typed
-// text would, instead of waiting for it to end.
+// text would, instead of waiting for it to end. Measure asks the mod to publish a session snapshot
+// (`wsh claudesession set`) at once, sending nothing into the session.
 type Msg struct {
 	Text    string
 	Compact string
 	MidTurn bool
+	Measure bool
 }
 
 var (

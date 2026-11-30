@@ -54,6 +54,7 @@ declare global {
         text?: string;
         compact?: string;
         midturn?: boolean;
+        measure?: boolean;
     };
 
     // wshrpc.AgentDoc
@@ -554,6 +555,12 @@ declare global {
         description?: string;
         source: string;
         plugin?: string;
+    };
+
+    // wshrpc.ClaudeSessionSnapshot
+    type ClaudeSessionSnapshot = {
+        ts: number;
+        snapshot: string;
     };
 
     // waveobj.Client
@@ -1335,6 +1342,11 @@ declare global {
         blockid: string;
     };
 
+    // wshrpc.CommandGetClaudeSessionData
+    type CommandGetClaudeSessionData = {
+        blockid: string;
+    };
+
     // wshrpc.CommandGetDossierData
     type CommandGetDossierData = {
         dossierid: string;
@@ -2020,6 +2032,11 @@ declare global {
         error?: string;
     };
 
+    // wshrpc.CommandRequestClaudeSessionData
+    type CommandRequestClaudeSessionData = {
+        blockid: string;
+    };
+
     // wshrpc.CommandResMonKillChildrenData
     type CommandResMonKillChildrenData = {
         ownerid: string;
@@ -2169,6 +2186,12 @@ declare global {
     type CommandSetClaudeLiveCommandsData = {
         blockid: string;
         commands: ClaudeCommandInfo[];
+    };
+
+    // wshrpc.CommandSetClaudeSessionData
+    type CommandSetClaudeSessionData = {
+        blockid: string;
+        snapshot: string;
     };
 
     // wshrpc.CommandSetDossierStatusData

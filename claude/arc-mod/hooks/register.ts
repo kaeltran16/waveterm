@@ -33,6 +33,8 @@ import {
     suggestions,
 } from "./mention-core";
 import type { AgentRow, Suggestion } from "./mention-core";
+import { claudeJsonPath, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
+import type { ConnectAnswer } from "./session-core";
 import { idleArgs } from "./status-core";
 import { usageArgs } from "./usage-core";
 
@@ -165,11 +167,107 @@ function sendHeld($: EngineInterface) {
     );
 }
 
+// a config file's JSON; null when it is missing or unreadable, which only means it names no servers
+async function readConfig($: EngineInterface, path: string | null): Promise<unknown> {
+    if (path === null) {
+        return null;
+    }
+    try {
+        return JSON.parse(await $.fs.read(path));
+    } catch (err) {
+        $.ui.log(`arc: reading ${path} for the MCP servers failed: ${String(err)}`, { to: "debug" });
+        return null;
+    }
+}
+
+// the global config, ~/.claude.json, not $.session.info().configRoot: that is the project's settings folder
+async function globalConfig($: EngineInterface): Promise<unknown> {
+    const path = claudeJsonPath({
+        configDir: await $.env.get("CLAUDE_CONFIG_DIR"),
+        userProfile: await $.env.get("USERPROFILE"),
+        home: await $.env.get("HOME"),
+    });
+    return readConfig($, path);
+}
+
+// the key a failed connect's message goes under: the MCP section's, one line per server
+const MCP_ERRORS = "mcp";
+
+// answers the cockpit's Session tab: gathers the session's state, each part on its own so one that throws leaves
+// its message in errors and the rest still goes, and hands it to wavesrv. nothing goes into the session
+async function publishSession($: EngineInterface): Promise<void> {
+    const errors: Record<string, string> = {};
+    const fail = (part: string, err: unknown) => {
+        const message = err instanceof Error ? err.message : String(err);
+        errors[part] = errors[part] ? `${errors[part]}\n${message}` : message;
+    };
+    const part = async <T>(name: string, fallback: T, get: () => Promise<T>): Promise<T> => {
+        try {
+            return await get();
+        } catch (err) {
+            fail(name, err);
+            return fallback;
+        }
+    };
+    const [usage, model, version, cwd, commands, overrides] = await Promise.all([
+        part("usage", { startedAt: 0, context: { window: 0 }, rateLimits: [] }, () =>
+            $.session.usage({ breakdown: "full" })
+        ),
+        part("model", "", () => $.session.model()),
+        part("version", "", async () => (await $.session.version()).version),
+        part("cwd", "", () => $.session.cwd()),
+        part("command.list", [], () => $.command.list()),
+        part("settings.read", {}, async () => (await $.settings.read({ key: "skillOverrides" })) ?? {}),
+    ]);
+    const breakdown = usage.context.breakdown;
+    const tools = breakdown?.mcpTools ?? [];
+    const [claudeJson, mcpJson] = await Promise.all([
+        globalConfig($),
+        readConfig($, cwd === "" ? null : `${cwd}/.mcp.json`),
+    ]);
+    const names = mcpServerNames(tools, claudeJson, mcpJson, cwd);
+    const answers = new Map<string, ConnectAnswer>();
+    await Promise.all(
+        names.map(async (name) => {
+            try {
+                answers.set(name, await $.mcp.connect(name));
+            } catch (err) {
+                fail(MCP_ERRORS, `${name}: ${err instanceof Error ? err.message : String(err)}`);
+            }
+        })
+    );
+    const snapshot = {
+        usage: { startedAt: usage.startedAt, context: usage.context },
+        model,
+        version,
+        cwd,
+        skills: sessionSkills(breakdown?.skills?.skillFrontmatter ?? [], overrides, commands),
+        mcp: mcpServers(names, answers, tools),
+        ...(Object.keys(errors).length > 0 && { errors }),
+    };
+    try {
+        const ran = await $.process.run([WSH, "claudesession", "set"], {
+            stdin: JSON.stringify(snapshot),
+            timeoutMs: 10_000,
+        });
+        if (ran.exitCode !== 0) {
+            $.ui.log(`arc: wsh claudesession set exited ${ran.exitCode}: ${ran.stderr.trim()}`, { to: "debug" });
+        }
+    } catch (err) {
+        $.ui.log(`arc: publishing the session snapshot failed: ${String(err)}`, { to: "debug" });
+    }
+}
+
 // one line of the cockpit's stream: a text the running turn holds waits for its next request, and the rest runs
 // at once
 async function onControl($: EngineInterface, session: Session, line: string) {
     const msg = controlMsg(line);
     if (msg === null) {
+        return;
+    }
+    // never held behind a turn: it reads the session and sends nothing into it
+    if ("measure" in msg) {
+        void publishSession($);
         return;
     }
     // a text that arrives while the turn's end is still sending waits behind what it sends

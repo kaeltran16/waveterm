@@ -36,6 +36,9 @@ type AgentCommands interface {
 	AgentBashCommand(ctx context.Context, data CommandAgentBashData) error                                                                // type a `!` shell command into a block's Claude session, as a person would
 	SetClaudeLiveCommandsCommand(ctx context.Context, data CommandSetClaudeLiveCommandsData) error                                        // keep the slash command list a block's Claude session offers (the arc mod publishes it)
 	GetClaudeLiveCommandsCommand(ctx context.Context, data CommandGetClaudeLiveCommandsData) ([]ClaudeCommandInfo, error)                 // a block's newest published list, empty when it has none
+	RequestClaudeSessionCommand(ctx context.Context, data CommandRequestClaudeSessionData) (bool, error)                                  // ask a block's Claude session to publish a snapshot; false when its mod has no open stream
+	SetClaudeSessionCommand(ctx context.Context, data CommandSetClaudeSessionData) error                                                  // keep the session snapshot a block's Claude session publishes (the arc mod)
+	GetClaudeSessionCommand(ctx context.Context, data CommandGetClaudeSessionData) (ClaudeSessionSnapshot, error)                         // a block's newest snapshot and its stamp; ts 0 when it has none
 	BrainstormCheckCommand(ctx context.Context, data CommandBrainstormCheckData) error                                                    // run the builder check on a brainstorm.json as a one-shot judging session
 	BrainstormJudgeCommand(ctx context.Context, data CommandBrainstormJudgeData) error                                                    // weigh a brainstorm.json's approach question with a one-shot blind judge
 	BrainstormJudgeStopCommand(ctx context.Context, data CommandBrainstormJudgeStopData) error                                            // stop a reading judge: its run, and its record turns stopped
@@ -183,6 +186,26 @@ type CommandSetClaudeLiveCommandsData struct {
 
 type CommandGetClaudeLiveCommandsData struct {
 	BlockId string `json:"blockid"`
+}
+
+type CommandRequestClaudeSessionData struct {
+	BlockId string `json:"blockid"`
+}
+
+// CommandSetClaudeSessionData carries the snapshot as JSON object text: its shape is the frontend's, not wavesrv's.
+type CommandSetClaudeSessionData struct {
+	BlockId  string `json:"blockid"`
+	Snapshot string `json:"snapshot"`
+}
+
+type CommandGetClaudeSessionData struct {
+	BlockId string `json:"blockid"`
+}
+
+// ClaudeSessionSnapshot is a block's newest session snapshot, stamped with wavesrv's clock in unix ms when it arrived.
+type ClaudeSessionSnapshot struct {
+	Ts       int64  `json:"ts"`
+	Snapshot string `json:"snapshot"`
 }
 
 type CommandAgentsSendRtnData struct {
@@ -386,10 +409,12 @@ type CommandAgentControlData struct {
 // AgentControlMsg is one thing for the session to do. Text is a prompt as it would be typed: a leading
 // slash is a command. Compact asks for a compaction instead, with these instructions, and wins over Text.
 // MidTurn asks for Text to join the turn the session is running instead of waiting for it to end.
+// Measure asks the mod to publish a session snapshot at once, sending nothing into the session.
 type AgentControlMsg struct {
 	Text    string `json:"text,omitempty"`
 	Compact string `json:"compact,omitempty"`
 	MidTurn bool   `json:"midturn,omitempty"`
+	Measure bool   `json:"measure,omitempty"`
 }
 
 type CommandGetBackgroundAgentsData struct{}
