@@ -83,7 +83,8 @@ export type SessionMcpServer = {
     connected: boolean;
     reason?: string;
     message?: string;
-    // the name /mcp enable|disable takes; a claude.ai connector's row is named by its tool spelling instead
+    // the name /mcp enable|disable takes, and the row's name when set. a claude.ai connector's row is named by its
+    // toggle name when the mod can rebuild it from the tool spelling, else it keeps the tool spelling and has none
     toggleName?: string;
     tools: { name: string; tokens: number; loaded: boolean }[];
 };
@@ -96,7 +97,8 @@ export type SessionSnapshot = {
     skills: SessionSkill[];
     mcp: SessionMcpServer[];
     errors?: Record<string, string>;
-    // keyed by toggleName, only in the snapshot the mod publishes right after running a refused /mcp
+    // keyed by toggleName. the mod repeats a refusal in each snapshot until that server is toggled again or
+    // SESSION_ANSWER_MS passes
     mcpRefused?: Record<string, string>;
 };
 

@@ -2441,6 +2441,16 @@ export default function (_kit) {
                     };
                     const closeStream = () =>
                         agentPage(h, `const s = window.__sessionStream; delete window.__sessionStream; if (s) void s.return(); return true;`);
+                    // the ms until wavesrv stops taking a snapshot request for P's block, null when WAIT_MS runs out
+                    const streamGone = async () => {
+                        const t0 = Date.now();
+                        for (const end = t0 + WAIT_MS; Date.now() < end; await sleep(100)) {
+                            if ((await h.rpc("requestclaudesession", { blockid: ctx.pBlock })) === false) {
+                                return Date.now() - t0;
+                            }
+                        }
+                        return null;
+                    };
                     const { noStream, answerMs } = await agentPage(
                         h,
                         `const M = await mod("app/view/agents/sessiontabmodel.ts"); return { noStream: M.NO_STREAM_REASON, answerMs: M.SESSION_ANSWER_MS };`
@@ -2450,6 +2460,11 @@ export default function (_kit) {
                         await focus(ctx.pId);
                         const ready = await ensureRendered();
 
+                        // the previous step closed P's only tab, so the pane is still leaving: a tab opened inside that exit
+                        // revives the old SessionTab, which keeps that step's taken request instead of asking again
+                        const tabLeft = await wait(`${TAB} == null`);
+                        // and wavesrv no longer takes a request for P's block
+                        const goneMs = await streamGone();
                         // no stream: the tab's request is not taken
                         await openSection("skills");
                         const unanswered = await wait(`${TAB}?.dataset.sessionView === "unanswered" && ${SKILL} != null`);
@@ -2536,6 +2551,8 @@ export default function (_kit) {
 
                         const ok =
                             ready &&
+                            tabLeft &&
+                            goneMs != null &&
                             unanswered &&
                             skillsBlocked &&
                             mcpBlocked &&
@@ -2551,7 +2568,7 @@ export default function (_kit) {
                             noFile &&
                             silentPending &&
                             timedOut;
-                        return [ok, { noStreamSeen, silentSeen, ready, unanswered, skillsBlocked, mcpBlocked, answered, everyProject, skillPending, written, settled, mcpPending, sent, refused, writeFailed, noFile, silentPending, timedOut }];
+                        return [ok, { noStreamSeen, silentSeen, ready, tabLeft, goneMs, unanswered, skillsBlocked, mcpBlocked, answered, everyProject, skillPending, written, settled, mcpPending, sent, refused, writeFailed, noFile, silentPending, timedOut }];
                     } finally {
                         await closeStream();
                         await agentPage(
