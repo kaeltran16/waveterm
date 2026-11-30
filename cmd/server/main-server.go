@@ -240,7 +240,7 @@ var claudeSessionEnvVars = []string{
 }
 
 func clearTempFiles() error {
-	ctx, cancelFn := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancelFn := context.WithTimeout(context.Background(), wcore.StartupDBTimeout)
 	defer cancelFn()
 	client, err := wstore.DBGetSingleton[*waveobj.Client](ctx)
 	if err != nil {

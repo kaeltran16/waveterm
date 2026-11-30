@@ -25,10 +25,16 @@ import (
 // the wcore package coordinates actions across the storage layer
 // orchestrating the wave object store, the wave pubsub system, and the wave rpc system
 
+// wavesrv exits when a startup db step fails, and a transaction whose deadline passes is rolled back and
+// fails its commit with "transaction has already been committed or rolled back". a fresh db on a loaded
+// machine can take seconds, so the budget outlasts sqlite's 5s busy timeout yet stays under the shell's
+// 15s wait for wavesrv's endpoints.
+const StartupDBTimeout = 10 * time.Second
+
 // Ensures that the initial data is present in the store, creates an initial window if needed
 func EnsureInitialData() (bool, error) {
 	// does not need to run in a transaction since it is called on startup
-	ctx, cancelFn := context.WithTimeout(context.Background(), 2*time.Second)
+	ctx, cancelFn := context.WithTimeout(context.Background(), StartupDBTimeout)
 	defer cancelFn()
 	client, err := wstore.DBGetSingleton[*waveobj.Client](ctx)
 	firstLaunch := false
