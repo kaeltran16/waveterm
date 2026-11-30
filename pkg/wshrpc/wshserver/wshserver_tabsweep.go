@@ -81,7 +81,7 @@ func sweepDeadTabs(ctx context.Context, workspaceIds []string) (removed, left in
 		if keep[id] {
 			continue
 		}
-		if time.Now().After(deadline) {
+		if !time.Now().Before(deadline) {
 			left++
 			continue
 		}
