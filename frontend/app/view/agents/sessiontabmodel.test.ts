@@ -6,10 +6,24 @@ import { PI_HARNESS } from "./picommands";
 import {
     categoryRows,
     contextTotals,
+    everyProjectAsk,
+    mcpSwitchBlock,
+    NO_STREAM_REASON,
+    NO_TOGGLE_NAME_REASON,
     parseSessionSnapshot,
+    SCOPE_LOCKED_REASON,
     SESSION_ANSWER_MS,
     sessionSection,
     sessionView,
+    settleChanges,
+    skillSwitchBlock,
+    toggleAnswer,
+    type RowChange,
+    type SessionMcpServer,
+    type SessionSkill,
+    type SessionSnapshot,
+    type ToggleAnswer,
+    type ToggleAsk,
 } from "./sessiontabmodel";
 
 describe("sessionSection", () => {
@@ -110,5 +124,158 @@ describe("categoryRows", () => {
             ["Free space", true, 50],
             ["MCP tools (deferred)", true, 10],
         ]);
+    });
+});
+
+describe("toggleAnswer", () => {
+    const at = 1_000_000;
+    const snap = (extra: object) =>
+        parseSessionSnapshot(
+            JSON.stringify({ usage: { startedAt: 1, context: { window: 1 } }, skills: [], mcp: [], ...extra })
+        )!;
+    const skills = (state: string) => snap({ skills: [{ name: "skim", description: "", source: "user", state }] });
+    const servers = (reason: string | undefined, refused?: Record<string, string>) =>
+        snap({
+            mcp: [
+                { name: "claude_ai_Docs", toggleName: "claude.ai Docs", connected: reason == null, reason, tools: [] },
+            ],
+            mcpRefused: refused,
+        });
+    const skillOn: ToggleAsk = { section: "skills", name: "skim", on: true, at };
+    const mcpOff: ToggleAsk = { section: "mcp", name: "claude.ai Docs", on: false, at };
+
+    it.each<[string, ToggleAsk, SessionSnapshot | null, number, number, ToggleAnswer]>([
+        ["no snapshot yet", skillOn, null, 0, at + 10, { kind: "pending" }],
+        [
+            "a snapshot from before the toggle, though it shows the asked state",
+            skillOn,
+            skills("on"),
+            at - 1,
+            at + 10,
+            { kind: "pending" },
+        ],
+        ["a newer snapshot still at the old state", skillOn, skills("off"), at + 5, at + 10, { kind: "pending" }],
+        ["a newer snapshot at the asked state", skillOn, skills("on"), at, at + 10, { kind: "settled" }],
+        ["user-invocable-only is not on", skillOn, skills("user-invocable-only"), at + 5, at + 10, { kind: "pending" }],
+        ["a newer snapshot without the row", skillOn, snap({}), at + 5, at + 10, { kind: "pending" }],
+        ["the answer time run out", skillOn, skills("off"), at + 5, at + SESSION_ANSWER_MS, { kind: "timedout" }],
+        [
+            "a server matched by its toggle name, now disabled",
+            mcpOff,
+            servers("disabled"),
+            at + 5,
+            at + 10,
+            { kind: "settled" },
+        ],
+        ["a server still on", mcpOff, servers(undefined), at + 5, at + 10, { kind: "pending" }],
+        ["a server off for another reason reads on", mcpOff, servers("failed"), at + 5, at + 10, { kind: "pending" }],
+        [
+            "a newer snapshot refusing it",
+            mcpOff,
+            servers(undefined, { "claude.ai Docs": "busy" }),
+            at + 5,
+            at + 10,
+            { kind: "refused", reason: "busy" },
+        ],
+        [
+            "a refusal from before the toggle",
+            mcpOff,
+            servers(undefined, { "claude.ai Docs": "busy" }),
+            at - 1,
+            at + 10,
+            { kind: "pending" },
+        ],
+        [
+            "a refusal of another server",
+            mcpOff,
+            servers(undefined, { other: "busy" }),
+            at + 5,
+            at + 10,
+            { kind: "pending" },
+        ],
+    ])("is the right answer given %s", (_, ask, snapshot, ts, now, answer) => {
+        expect(toggleAnswer(ask, ts, snapshot, now)).toEqual(answer);
+    });
+});
+
+describe("switch blocks", () => {
+    const skill = (scope?: string) =>
+        ({ name: "s", description: "", source: "user", state: "on", scope }) as SessionSkill;
+    const server = (toggleName?: string) => ({ name: "x", connected: true, toggleName, tools: [] }) as SessionMcpServer;
+
+    it.each([
+        [false, undefined, NO_STREAM_REASON],
+        [false, "policy", NO_STREAM_REASON],
+        [true, "policy", SCOPE_LOCKED_REASON.policy],
+        [true, "flag", SCOPE_LOCKED_REASON.flag],
+        [null, "flag", SCOPE_LOCKED_REASON.flag],
+        [true, "local", null],
+        [true, "user", null],
+        [true, undefined, null],
+        [null, undefined, null],
+    ])("a skill with the request taken %j and scope %j is blocked by %j", (taken, scope, reason) => {
+        expect(skillSwitchBlock(taken as boolean | null, skill(scope))).toBe(reason);
+    });
+
+    it.each([
+        [false, "x", NO_STREAM_REASON],
+        [true, "x", null],
+        [null, "x", null],
+        [true, undefined, NO_TOGGLE_NAME_REASON],
+        [false, undefined, NO_STREAM_REASON],
+    ])("a server with the request taken %j and toggle name %j is blocked by %j", (taken, toggleName, reason) => {
+        expect(mcpSwitchBlock(taken as boolean | null, server(toggleName))).toBe(reason);
+    });
+});
+
+describe("everyProjectAsk", () => {
+    it.each([
+        ["on", undefined, false],
+        ["on", "user", false],
+        ["off", "local", false],
+        ["user-invocable-only", "user", false],
+        ["off", "user", true],
+    ])("a %s skill set by %j asks on=%j", (state, scope, on) => {
+        expect(everyProjectAsk({ name: "s", description: "", source: "user", state, scope } as SessionSkill).on).toBe(
+            on
+        );
+    });
+});
+
+describe("settleChanges", () => {
+    const at = 1_000_000;
+    const snapshot = parseSessionSnapshot(
+        JSON.stringify({
+            usage: { startedAt: 1, context: { window: 1 } },
+            skills: [{ name: "on-now", description: "", source: "user", state: "on" }],
+            mcp: [{ name: "x", toggleName: "x", connected: true, tools: [] }],
+            mcpRefused: { x: "busy" },
+        })
+    )!;
+    const pending = (section: "skills" | "mcp", name: string, on: boolean, t = at): RowChange => ({
+        phase: "pending",
+        ask: { section, name, on, at: t },
+    });
+
+    it("drops a settled change, keeps a refusal's reason and a timeout, and leaves the rest", () => {
+        const failed: RowChange = { phase: "failed", text: "no such dir" };
+        const changes = {
+            settled: pending("skills", "on-now", true),
+            refused: pending("mcp", "x", false),
+            late: pending("skills", "never", true, at - SESSION_ANSWER_MS),
+            waiting: pending("skills", "never", true),
+            failed,
+        };
+        expect(settleChanges(changes, at + 5, snapshot, at + 10)).toEqual({
+            refused: { phase: "failed", text: "busy" },
+            late: { phase: "timedout" },
+            waiting: changes.waiting,
+            failed,
+        });
+    });
+
+    it("returns the same object when no change is answered", () => {
+        const changes = { waiting: pending("skills", "never", true) };
+        expect(settleChanges(changes, at + 5, snapshot, at + 10)).toBe(changes);
     });
 });

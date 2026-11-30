@@ -1,18 +1,21 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The workspace pane's Session tab: Claude's /context, /usage, /cost, /status, /mcp and /skills, read-only. Opening it
-// and Refresh ask the session's arc mod for a snapshot, then read wavesrv's copy until a newer one lands or
-// SESSION_ANSWER_MS passes. What each section shows is sessiontabmodel's; this file draws it.
+// The workspace pane's Session tab: Claude's /context, /usage, /cost, /status, /mcp and /skills. Opening it and
+// Refresh ask the session's arc mod for a snapshot, then read wavesrv's copy until a newer one lands or
+// SESSION_ANSWER_MS passes. Skills and MCP rows have switches: a skill writes its settings override through wavesrv,
+// an MCP server asks the mod to run /mcp, and the row reads pending until a snapshot shows the change. What each
+// section shows is sessiontabmodel's; this file draws it.
 
 import { barFillClass, indicatorSlide } from "@/app/element/motiontokens";
 import { ViewSwap } from "@/app/element/viewswap";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { errorMessage } from "@/app/view/jarvis/profilemodel";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { RefreshCw, SquareTerminal } from "lucide-react";
+import { Globe, RefreshCw, SquareTerminal } from "lucide-react";
 import { LayoutGroup, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
@@ -23,15 +26,28 @@ import {
     categoryRows,
     contextTotals,
     engineColorClass,
+    everyProjectAsk,
+    mcpOn,
+    mcpSwitchBlock,
+    NO_STREAM_REASON,
+    NOT_SHOWN_NOTE,
     parseSessionSnapshot,
     sectionErrors,
     SESSION_ANSWER_MS,
     SESSION_SECTIONS,
     sessionView,
+    settleChanges,
+    skillOn,
+    skillSwitchBlock,
+    type RowChange,
+    type SessionMcpServer,
     type SessionSection,
+    type SessionSkill,
     type SessionSnapshot,
     type SessionView,
+    type ToggleAsk,
 } from "./sessiontabmodel";
+import { Toggle } from "./settingssurface";
 import { tabKey, type WorkspaceTab } from "./workspacemodel";
 import { openWorkspaceTab, updateWorkspaceTab } from "./workspacestore";
 
@@ -43,6 +59,9 @@ type SessionTabProps = {
 
 // how often a taken request re-reads wavesrv's copy while it waits on the mod
 const POLL_MS = 400;
+// how often a pending toggle asks for a fresh snapshot: a settings write reaches the session in about 3 s, so the
+// first snapshot after a toggle can predate it
+const TOGGLE_ASK_MS = 1000;
 
 const H3 = "m-0 text-[12px] font-semibold text-ink-mid";
 const META = "font-mono text-[11px] text-muted";
@@ -55,8 +74,14 @@ type Held = { ts: number; snapshot: SessionSnapshot | null };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-// one request per mount and per Refresh; the last snapshot wavesrv holds is drawn whatever the answer
-function useSessionSnapshot(blockId: string | undefined) {
+async function readSnapshot(blockId: string): Promise<Held> {
+    const got = await RpcApi.GetClaudeSessionCommand(TabRpcClient, { blockid: blockId });
+    return { ts: got.ts, snapshot: got.ts > 0 ? parseSessionSnapshot(got.snapshot) : null };
+}
+
+// one request per mount and per Refresh, and one a second while polling; the last snapshot wavesrv holds is drawn
+// whatever the answer
+function useSessionSnapshot(blockId: string | undefined, polling: boolean) {
     const [req, setReq] = useState<Request | null>(null);
     const [held, setHeld] = useState<Held>({ ts: 0, snapshot: null });
     const [now, setNow] = useState(() => Date.now());
@@ -71,9 +96,9 @@ function useSessionSnapshot(blockId: string | undefined) {
         // a poll that fails still ends the wait on time
         const deadline = setTimeout(() => live && setNow(Date.now()), SESSION_ANSWER_MS);
         const read = async (): Promise<number> => {
-            const got = await RpcApi.GetClaudeSessionCommand(TabRpcClient, { blockid: blockId });
+            const got = await readSnapshot(blockId);
             if (live && got.ts > 0) {
-                setHeld({ ts: got.ts, snapshot: parseSessionSnapshot(got.snapshot) });
+                setHeld(got);
             }
             return got.ts;
         };
@@ -102,13 +127,71 @@ function useSessionSnapshot(blockId: string | undefined) {
             clearTimeout(deadline);
         };
     }, [blockId, asks]);
+    // quietly, so the view does not swap to waiting each second; the tick also moves the clock a toggle times out on
+    useEffect(() => {
+        if (!blockId || !polling) {
+            return;
+        }
+        let live = true;
+        fireAndForget(async () => {
+            while (live) {
+                try {
+                    await RpcApi.RequestClaudeSessionCommand(TabRpcClient, { blockid: blockId });
+                    await sleep(TOGGLE_ASK_MS);
+                    const got = await readSnapshot(blockId);
+                    if (live && got.ts > 0) {
+                        setHeld((prev) => (prev.ts === got.ts ? prev : got));
+                    }
+                } catch (e) {
+                    console.error(`ask block ${blockId}'s session for a snapshot after a toggle`, e);
+                    await sleep(TOGGLE_ASK_MS);
+                }
+                if (live) {
+                    setNow(Date.now());
+                }
+            }
+        });
+        return () => {
+            live = false;
+        };
+    }, [blockId, polling]);
     const view: SessionView =
         req == null || req.taken == null ? "waiting" : sessionView(req.at, req.taken, held.ts, now);
-    return { view, snapshot: held.snapshot, refresh: () => setAsks((n) => n + 1) };
+    return { view, held, taken: req?.taken ?? null, now, refresh: () => setAsks((n) => n + 1) };
 }
 
+type Toggles = {
+    changes: Record<string, RowChange>;
+    taken: boolean | null;
+    // send resolves to the reason the toggle did not go out, or null when it did
+    toggle: (ask: ToggleAsk, send: () => Promise<string | null>) => void;
+};
+
+const changeKey = (section: ToggleAsk["section"], name: string) => `${section}:${name}`;
+
 export function SessionTab({ model, agent, tab }: SessionTabProps) {
-    const { view, snapshot, refresh } = useSessionSnapshot(agent.blockId);
+    const [changes, setChanges] = useState<Record<string, RowChange>>({});
+    const polling = Object.values(changes).some((c) => c.phase === "pending");
+    const { view, held, taken, now, refresh } = useSessionSnapshot(agent.blockId, polling);
+    const snapshot = held.snapshot;
+    useEffect(() => setChanges((prev) => settleChanges(prev, held.ts, held.snapshot, now)), [held, now]);
+    const toggle = (ask: ToggleAsk, send: () => Promise<string | null>) => {
+        const key = changeKey(ask.section, ask.name);
+        setChanges((prev) => ({ ...prev, [key]: { phase: "pending", ask } }));
+        fireAndForget(async () => {
+            let failure: string | null;
+            try {
+                failure = await send();
+            } catch (e) {
+                console.error(`toggle ${key}`, e);
+                failure = errorMessage(e);
+            }
+            if (failure != null) {
+                setChanges((prev) => ({ ...prev, [key]: { phase: "failed", text: failure } }));
+            }
+        });
+    };
+    const toggles: Toggles = { changes, taken, toggle };
     const pick = (section: SessionSection) => updateWorkspaceTab(agent.id, tabKey(tab), { section });
     return (
         <div
@@ -142,7 +225,7 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
                             : "The session's Arc mod did not answer."}
                     </div>
                 ) : null}
-                <SectionBody model={model} agent={agent} section={tab.section} snapshot={snapshot} />
+                <SectionBody model={model} agent={agent} section={tab.section} snapshot={snapshot} toggles={toggles} />
             </ViewSwap>
         </div>
     );
@@ -195,11 +278,13 @@ function SectionBody({
     agent,
     section,
     snapshot,
+    toggles,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
     section: SessionSection;
     snapshot: SessionSnapshot | null;
+    toggles: Toggles;
 }) {
     if (section === "usage") {
         return <UsageSection model={model} usage={agent.usage} />;
@@ -223,9 +308,9 @@ function SectionBody({
             ) : section === "status" ? (
                 <StatusSection snapshot={snapshot} />
             ) : section === "mcp" ? (
-                <McpSection agent={agent} snapshot={snapshot} />
+                <McpSection agent={agent} snapshot={snapshot} toggles={toggles} />
             ) : (
-                <SkillsSection agent={agent} snapshot={snapshot} />
+                <SkillsSection agent={agent} snapshot={snapshot} toggles={toggles} />
             )}
         </>
     );
@@ -408,58 +493,174 @@ function OpenInTerminal({ agent, command }: { agent: AgentVM; command: string })
     );
 }
 
-function McpSection({ agent, snapshot }: { agent: AgentVM; snapshot: SessionSnapshot }) {
+// the switch always shows the session's state; a blocked one carries its reason as the tooltip
+function RowSwitch({
+    on,
+    label,
+    block,
+    pending,
+    onToggle,
+}: {
+    on: boolean;
+    label: string;
+    block: string | null;
+    pending: boolean;
+    onToggle: () => void;
+}) {
+    return (
+        <span data-session-switch title={block ?? undefined} className="inline-flex flex-none">
+            <Toggle on={on} onToggle={onToggle} label={label} disabled={block != null || pending} />
+        </span>
+    );
+}
+
+function PendingMark({ change }: { change: RowChange | undefined }) {
+    return change?.phase === "pending" ? (
+        <span data-toggle-pending className={META}>
+            pending
+        </span>
+    ) : null;
+}
+
+function ChangeNote({ change }: { change: RowChange | undefined }) {
+    if (change?.phase === "failed") {
+        return (
+            <div data-toggle-failed className="whitespace-pre-wrap text-[12px] text-error">
+                {change.text}
+            </div>
+        );
+    }
+    if (change?.phase === "timedout") {
+        return (
+            <div data-toggle-timedout className="text-[12px] text-muted">
+                {NOT_SHOWN_NOTE}
+            </div>
+        );
+    }
+    return null;
+}
+
+function McpSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot: SessionSnapshot; toggles: Toggles }) {
+    const blockId = agent.blockId;
+    const toggle = (server: string, on: boolean) =>
+        toggles.toggle({ section: "mcp", name: server, on, at: Date.now() }, async () =>
+            blockId != null &&
+            (await RpcApi.SetClaudeMcpServerCommand(TabRpcClient, { blockid: blockId, server, enable: on }))
+                ? null
+                : NO_STREAM_REASON
+        );
     return (
         <Block title="MCP servers" action={<OpenInTerminal agent={agent} command="/mcp" />}>
             {snapshot.mcp.length === 0 ? <span className="text-[12.5px] text-muted">No MCP servers.</span> : null}
-            {snapshot.mcp.map((s) => (
-                <div key={s.name} data-session-mcp={s.name} className="flex flex-col gap-[4px]">
-                    <div className={ROW}>
-                        <span
-                            aria-hidden
-                            className={cn(
-                                "h-[6px] w-[6px] flex-none rounded-full",
-                                s.connected ? "bg-success" : "bg-ink-faint"
-                            )}
-                        />
-                        <span className="min-w-0 flex-1 truncate text-primary">{s.name}</span>
-                        <span className={META} title={s.message}>
-                            {s.connected ? "connected" : (s.reason ?? "not connected")}
-                        </span>
-                    </div>
-                    {s.tools.map((t) => (
-                        <div key={t.name} className={cn(ROW, "pl-[16px] text-muted")}>
-                            <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{t.name}</span>
-                            <span className={META}>{formatTokens(t.tokens)}</span>
-                            <span className={cn(META, "w-[56px] text-right")}>{t.loaded ? "loaded" : "deferred"}</span>
+            {snapshot.mcp.map((s: SessionMcpServer) => {
+                const toggleName = s.toggleName;
+                const change = toggleName ? toggles.changes[changeKey("mcp", toggleName)] : undefined;
+                const on = mcpOn(s);
+                return (
+                    <div
+                        key={s.name}
+                        data-session-mcp={s.name}
+                        data-toggle-name={toggleName}
+                        data-toggle-phase={change?.phase}
+                        className="flex flex-col gap-[4px]"
+                    >
+                        <div className={ROW}>
+                            <span
+                                aria-hidden
+                                className={cn(
+                                    "h-[6px] w-[6px] flex-none rounded-full",
+                                    s.connected ? "bg-success" : "bg-ink-faint"
+                                )}
+                            />
+                            <span className="min-w-0 flex-1 truncate text-primary">{s.name}</span>
+                            <span className={META} title={s.message}>
+                                {s.connected ? "connected" : (s.reason ?? "not connected")}
+                            </span>
+                            <PendingMark change={change} />
+                            <RowSwitch
+                                on={on}
+                                label={`${s.name} in this project`}
+                                block={mcpSwitchBlock(toggles.taken, s)}
+                                pending={change?.phase === "pending"}
+                                onToggle={() => toggleName && toggle(toggleName, !on)}
+                            />
                         </div>
-                    ))}
-                </div>
-            ))}
+                        <ChangeNote change={change} />
+                        {s.tools.map((t) => (
+                            <div key={t.name} className={cn(ROW, "pl-[16px] text-muted")}>
+                                <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{t.name}</span>
+                                <span className={META}>{formatTokens(t.tokens)}</span>
+                                <span className={cn(META, "w-[56px] text-right")}>
+                                    {t.loaded ? "loaded" : "deferred"}
+                                </span>
+                            </div>
+                        ))}
+                    </div>
+                );
+            })}
         </Block>
     );
 }
 
-function SkillsSection({ agent, snapshot }: { agent: AgentVM; snapshot: SessionSnapshot }) {
+// the switch writes this project's local settings; the globe writes the user settings, for every project
+function SkillsSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot: SessionSnapshot; toggles: Toggles }) {
+    const toggle = (skill: string, scope: "project" | "user", on: boolean) =>
+        toggles.toggle({ section: "skills", name: skill, on, at: Date.now() }, async () => {
+            await RpcApi.SetClaudeSkillOverrideCommand(TabRpcClient, { cwd: snapshot.cwd, skill, scope, on });
+            return null;
+        });
     return (
         <Block title="Skills" action={<OpenInTerminal agent={agent} command="/skills" />}>
             {snapshot.skills.length === 0 ? <span className="text-[12.5px] text-muted">No skills.</span> : null}
-            {snapshot.skills.map((s) => (
-                <div
-                    key={s.name}
-                    data-session-skill={s.name}
-                    data-skill-state={s.state}
-                    title={s.description}
-                    className={cn(ROW, s.state !== "on" && "text-muted")}
-                >
-                    <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{s.name}</span>
-                    <span className={META}>{s.plugin ?? s.source}</span>
-                    <span className={META}>{s.tokens != null ? formatTokens(s.tokens) : "–"}</span>
-                    <span className={cn(META, "w-[120px] text-right", s.state === "on" && "text-secondary")}>
-                        {s.state}
-                    </span>
-                </div>
-            ))}
+            {snapshot.skills.map((s: SessionSkill) => {
+                const change = toggles.changes[changeKey("skills", s.name)];
+                const block = skillSwitchBlock(toggles.taken, s);
+                const pending = change?.phase === "pending";
+                const every = everyProjectAsk(s);
+                const on = skillOn(s);
+                return (
+                    <div
+                        key={s.name}
+                        data-session-skill={s.name}
+                        data-skill-state={s.state}
+                        data-skill-scope={s.scope}
+                        data-toggle-phase={change?.phase}
+                        className="flex flex-col gap-[4px]"
+                    >
+                        <div title={s.description} className={cn(ROW, !on && "text-muted")}>
+                            <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{s.name}</span>
+                            <span className={META}>{s.plugin ?? s.source}</span>
+                            <span className={META}>{s.tokens != null ? formatTokens(s.tokens) : "–"}</span>
+                            {s.scope != null ? (
+                                <span data-skill-scope-text className={META} title={`Set in the ${s.scope} settings`}>
+                                    {s.scope}
+                                </span>
+                            ) : null}
+                            <span className={cn(META, "w-[120px] text-right", on && "text-secondary")}>{s.state}</span>
+                            <PendingMark change={change} />
+                            <button
+                                type="button"
+                                data-session-every-project={every.on ? "on" : "off"}
+                                aria-label={every.title}
+                                title={block ?? every.title}
+                                disabled={block != null || pending}
+                                onClick={() => toggle(s.name, "user", every.on)}
+                                className="inline-flex h-[23px] w-[23px] flex-none cursor-pointer items-center justify-center rounded-[6px] text-muted hover:bg-surface-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                                <Globe size={13} aria-hidden />
+                            </button>
+                            <RowSwitch
+                                on={on}
+                                label={`${s.name} in this project`}
+                                block={block}
+                                pending={pending}
+                                onToggle={() => toggle(s.name, "project", !on)}
+                            />
+                        </div>
+                        <ChangeNote change={change} />
+                    </div>
+                );
+            })}
         </Block>
     );
 }

@@ -55,6 +55,8 @@ declare global {
         compact?: string;
         midturn?: boolean;
         measure?: boolean;
+        mcpserver?: string;
+        mcpenable?: boolean;
     };
 
     // wshrpc.AgentDoc
@@ -2188,10 +2190,25 @@ declare global {
         commands: ClaudeCommandInfo[];
     };
 
+    // wshrpc.CommandSetClaudeMcpServerData
+    type CommandSetClaudeMcpServerData = {
+        blockid: string;
+        server: string;
+        enable: boolean;
+    };
+
     // wshrpc.CommandSetClaudeSessionData
     type CommandSetClaudeSessionData = {
         blockid: string;
         snapshot: string;
+    };
+
+    // wshrpc.CommandSetClaudeSkillOverrideData
+    type CommandSetClaudeSkillOverrideData = {
+        cwd: string;
+        skill: string;
+        scope: string;
+        on: boolean;
     };
 
     // wshrpc.CommandSetDossierStatusData

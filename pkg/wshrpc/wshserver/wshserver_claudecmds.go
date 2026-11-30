@@ -36,6 +36,19 @@ func (ws *WshServer) RequestClaudeSessionCommand(ctx context.Context, data wshrp
 	return agentctl.Send(data.BlockId, agentctl.Msg{Measure: true}), nil
 }
 
+// SetClaudeMcpServerCommand asks the block's mod to run /mcp enable|disable. Like a snapshot request it answers false
+// when the block has no stream or a full one; the mod answers the toggle itself with the snapshot it publishes next.
+func (ws *WshServer) SetClaudeMcpServerCommand(ctx context.Context, data wshrpc.CommandSetClaudeMcpServerData) (bool, error) {
+	if err := claudecmds.CheckName("MCP server", data.Server); err != nil {
+		return false, err
+	}
+	return agentctl.Send(data.BlockId, agentctl.Msg{McpServer: data.Server, McpEnable: data.Enable}), nil
+}
+
+func (ws *WshServer) SetClaudeSkillOverrideCommand(ctx context.Context, data wshrpc.CommandSetClaudeSkillOverrideData) error {
+	return claudecmds.SetSkillOverride(data.Cwd, data.Skill, data.Scope, data.On)
+}
+
 func (ws *WshServer) SetClaudeSessionCommand(ctx context.Context, data wshrpc.CommandSetClaudeSessionData) error {
 	return claudecmds.SetSession(data.BlockId, data.Snapshot)
 }

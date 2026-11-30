@@ -39,6 +39,8 @@ type AgentCommands interface {
 	RequestClaudeSessionCommand(ctx context.Context, data CommandRequestClaudeSessionData) (bool, error)                                  // ask a block's Claude session to publish a snapshot; false when its mod has no open stream
 	SetClaudeSessionCommand(ctx context.Context, data CommandSetClaudeSessionData) error                                                  // keep the session snapshot a block's Claude session publishes (the arc mod)
 	GetClaudeSessionCommand(ctx context.Context, data CommandGetClaudeSessionData) (ClaudeSessionSnapshot, error)                         // a block's newest snapshot and its stamp; ts 0 when it has none
+	SetClaudeMcpServerCommand(ctx context.Context, data CommandSetClaudeMcpServerData) (bool, error)                                      // ask a block's Claude session to run /mcp enable|disable <server>; false when its mod has no open stream
+	SetClaudeSkillOverrideCommand(ctx context.Context, data CommandSetClaudeSkillOverrideData) error                                      // turn a skill on or off in a session's project (local settings) or every project (user settings)
 	BrainstormCheckCommand(ctx context.Context, data CommandBrainstormCheckData) error                                                    // run the builder check on a brainstorm.json as a one-shot judging session
 	BrainstormJudgeCommand(ctx context.Context, data CommandBrainstormJudgeData) error                                                    // weigh a brainstorm.json's approach question with a one-shot blind judge
 	BrainstormJudgeStopCommand(ctx context.Context, data CommandBrainstormJudgeStopData) error                                            // stop a reading judge: its run, and its record turns stopped
@@ -200,6 +202,21 @@ type CommandSetClaudeSessionData struct {
 
 type CommandGetClaudeSessionData struct {
 	BlockId string `json:"blockid"`
+}
+
+type CommandSetClaudeMcpServerData struct {
+	BlockId string `json:"blockid"`
+	Server  string `json:"server"` // the name /mcp enable|disable takes
+	Enable  bool   `json:"enable"`
+}
+
+// CommandSetClaudeSkillOverrideData names the session's working directory as Cwd: its project's local settings are
+// the project scope's file. Scope is "project" or "user".
+type CommandSetClaudeSkillOverrideData struct {
+	Cwd   string `json:"cwd"`
+	Skill string `json:"skill"`
+	Scope string `json:"scope"`
+	On    bool   `json:"on"`
 }
 
 // ClaudeSessionSnapshot is a block's newest session snapshot, stamped with wavesrv's clock in unix ms when it arrived.
@@ -410,11 +427,14 @@ type CommandAgentControlData struct {
 // slash is a command. Compact asks for a compaction instead, with these instructions, and wins over Text.
 // MidTurn asks for Text to join the turn the session is running instead of waiting for it to end.
 // Measure asks the mod to publish a session snapshot at once, sending nothing into the session.
+// McpServer asks the mod to run /mcp enable (McpEnable) or disable on that server at once, never as a prompt.
 type AgentControlMsg struct {
-	Text    string `json:"text,omitempty"`
-	Compact string `json:"compact,omitempty"`
-	MidTurn bool   `json:"midturn,omitempty"`
-	Measure bool   `json:"measure,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Compact   string `json:"compact,omitempty"`
+	MidTurn   bool   `json:"midturn,omitempty"`
+	Measure   bool   `json:"measure,omitempty"`
+	McpServer string `json:"mcpserver,omitempty"`
+	McpEnable bool   `json:"mcpenable,omitempty"`
 }
 
 type CommandGetBackgroundAgentsData struct{}

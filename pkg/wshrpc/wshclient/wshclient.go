@@ -1301,9 +1301,21 @@ func SetClaudeLiveCommandsCommand(w *wshutil.WshRpc, data wshrpc.CommandSetClaud
 	return err
 }
 
+// command "setclaudemcpserver", wshserver.SetClaudeMcpServerCommand
+func SetClaudeMcpServerCommand(w *wshutil.WshRpc, data wshrpc.CommandSetClaudeMcpServerData, opts *wshrpc.RpcOpts) (bool, error) {
+	resp, err := sendRpcRequestCallHelper[bool](w, "setclaudemcpserver", data, opts)
+	return resp, err
+}
+
 // command "setclaudesession", wshserver.SetClaudeSessionCommand
 func SetClaudeSessionCommand(w *wshutil.WshRpc, data wshrpc.CommandSetClaudeSessionData, opts *wshrpc.RpcOpts) error {
 	_, err := sendRpcRequestCallHelper[any](w, "setclaudesession", data, opts)
+	return err
+}
+
+// command "setclaudeskilloverride", wshserver.SetClaudeSkillOverrideCommand
+func SetClaudeSkillOverrideCommand(w *wshutil.WshRpc, data wshrpc.CommandSetClaudeSkillOverrideData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "setclaudeskilloverride", data, opts)
 	return err
 }
 
