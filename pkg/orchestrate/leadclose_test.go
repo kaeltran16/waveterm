@@ -6,6 +6,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -207,5 +208,127 @@ func TestCloseOrchestratorLeadOnExitKeepsALeadWhoseDagStillRuns(t *testing.T) {
 	}
 	if ok || len(*sent) != 0 {
 		t.Fatalf("children still need the tab: closed=%v broadcasts=%d", ok, len(*sent))
+	}
+}
+
+// childTabsFixture is deadLeadFixture plus one child run per status, each in its own tab, all in a fresh
+// workspace that holds the lead's tab and every child's except a "gone" one. blockShellStatus answers by
+// block: the lead's with leadStatus, each child's with its own. It returns the child tab ids by status.
+func childTabsFixture(t *testing.T, leadStatus string, childStatuses ...string) (*waveobj.Run, *waveobj.TaskGroup, []string) {
+	t.Helper()
+	ctx := context.Background()
+	owner, g := deadLeadFixture(t)
+	owner.Status = jarvis.RunStatus_Done
+	owner.WorkspaceId = uuid.NewString()
+	leadTab, err := wstore.DBGet[*waveobj.Tab](ctx, RunTabID(owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusByBlock := map[string]string{leadTab.BlockIds[0]: leadStatus}
+	wsTabs := []string{leadTab.OID}
+	var childTabs []string
+	for _, status := range childStatuses {
+		tabID, blockID := uuid.NewString(), uuid.NewString()
+		if err := wstore.DBInsert(ctx, &waveobj.Tab{OID: tabID, BlockIds: []string{blockID}, Meta: waveobj.MetaMapType{}}); err != nil {
+			t.Fatal(err)
+		}
+		statusByBlock[blockID] = status
+		if status != "gone" {
+			wsTabs = append(wsTabs, tabID)
+		}
+		childTabs = append(childTabs, tabID)
+		child := jarvis.NewRun("task", owner.WorkspaceId, owner.ProjectPath, nil, jarvis.RunMode_Quick, jarvis.QuickPlaybook(), 1)
+		child.DagORef = g.OID
+		child.Phases[0].WorkerOrefs = []string{"tab:" + tabID}
+		if err := wstore.AppendRun(ctx, g.ChannelId, child); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := wstore.DBInsert(ctx, &waveobj.Workspace{OID: owner.WorkspaceId, TabIds: wsTabs, Meta: waveobj.MetaMapType{}}); err != nil {
+		t.Fatal(err)
+	}
+	old := blockShellStatus
+	t.Cleanup(func() { blockShellStatus = old })
+	blockShellStatus = func(blockId string) string { return statusByBlock[blockId] }
+	return owner, g, childTabs
+}
+
+// stubTabDeletes records each tab the deletion seam is asked to delete, failing the delete of failTab.
+func stubTabDeletes(t *testing.T, failTab string) *[]string {
+	t.Helper()
+	oldDelete, oldSend := deleteTab, sendLeadTabUpdates
+	t.Cleanup(func() { deleteTab, sendLeadTabUpdates = oldDelete, oldSend })
+	var deleted []string
+	deleteTab = func(_ context.Context, _, tabId string, _ bool) (string, error) {
+		deleted = append(deleted, tabId)
+		if tabId == failTab {
+			return "", errors.New("boom")
+		}
+		return "", nil
+	}
+	sendLeadTabUpdates = func(waveobj.UpdatesRtnType) {}
+	return &deleted
+}
+
+// a finished run's workers are done, so their tabs go at once, even while the lead is still mid-turn; a
+// child whose process is still running keeps its tab for the startup sweep
+func TestMaybeCloseOrchestratorLeadClosesFinishedChildTabsWhileTheLeadRuns(t *testing.T) {
+	owner, g, children := childTabsFixture(t, blockcontroller.Status_Running,
+		blockcontroller.Status_Done, blockcontroller.Status_Running, "")
+	deleted := stubTabDeletes(t, "")
+
+	ok, err := MaybeCloseOrchestratorLead(context.Background(), owner, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok {
+		t.Fatal("the live lead's tab must stay")
+	}
+	want := []string{children[0], children[2]}
+	if !slices.Equal(*deleted, want) {
+		t.Fatalf("deleted %v, want the finished children %v", *deleted, want)
+	}
+}
+
+func TestOrchestratorLeadCloseLeavesChildTabsOfAnUnfinishedRun(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(run *waveobj.Run, dag *waveobj.TaskGroup)
+	}{
+		{"run still executing", func(r *waveobj.Run, _ *waveobj.TaskGroup) { r.Status = jarvis.RunStatus_Executing }},
+		{"dag blocked", func(_ *waveobj.Run, g *waveobj.TaskGroup) { g.Status = DagStatus_Blocked }},
+		{"quick run", func(r *waveobj.Run, _ *waveobj.TaskGroup) { r.Mode = jarvis.RunMode_Quick }},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			owner, g, _ := childTabsFixture(t, blockcontroller.Status_Done, blockcontroller.Status_Done)
+			tc.setup(owner, g)
+			deleted := stubTabDeletes(t, "")
+			if _, err := MaybeCloseOrchestratorLead(context.Background(), owner, g); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := CloseOrchestratorLeadOnExit(context.Background(), owner, g); err != nil {
+				t.Fatal(err)
+			}
+			if len(*deleted) != 0 {
+				t.Fatalf("deleted %v, want nothing", *deleted)
+			}
+		})
+	}
+}
+
+// agent blocks close on exit and the exit hook re-runs after the tick, so a child tab is often gone already;
+// neither that nor a child delete that fails may keep the lead's tab open
+func TestCloseOrchestratorLeadOnExitClosesTheLeadPastGoneAndFailingChildTabs(t *testing.T) {
+	owner, g, children := childTabsFixture(t, blockcontroller.Status_Running, "gone", blockcontroller.Status_Done)
+	deleted := stubTabDeletes(t, children[1])
+
+	ok, err := CloseOrchestratorLeadOnExit(context.Background(), owner, g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{children[1], RunTabID(owner)}
+	if !ok || !slices.Equal(*deleted, want) {
+		t.Fatalf("closed=%v deleted %v, want the failing child then the lead %v", ok, *deleted, want)
 	}
 }

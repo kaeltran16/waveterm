@@ -118,6 +118,22 @@ export default function (_kit) {
                     return steps;
                 }
 
+                // 0. boot loads only the seed's tabs: a tab created after boot is not in its list, and still shows
+                const lateTab = await agentPage(
+                    h,
+                    `const { cockpitSeedAtom } = await mod("app/view/agents/session-models/loadedtabsstore.ts");
+                    const row = () => document.querySelector('[data-agent-tree] [data-tree-terminal="${ctx.termId}"]');
+                    const shown = await until(() => row() != null, ${WAIT_MS});
+                    const seed = globalStore.get(cockpitSeedAtom);
+                    return { shown, seeded: seed != null, inBootList: seed?.bootTabIds.has(${JSON.stringify(ctx.termId)}) ?? null };`
+                );
+                await h.shot(SHOT(0, "late-tab"));
+                rec(
+                    "0. a terminal tab created after boot shows as a row in the Agent tree",
+                    lateTab.shown && lateTab.seeded && lateTab.inBootList === false,
+                    JSON.stringify(lateTab)
+                );
+
                 // 1. no agents: the AGENTS group offers New agent and the recent sessions
                 await focusAgent(h, ctx.termId);
                 const empty = await agentPage(

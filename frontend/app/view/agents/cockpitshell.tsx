@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { getSettingsKeyAtom } from "@/app/store/global";
-import { atoms } from "@/app/store/global-atoms";
 import { globalStore } from "@/app/store/jotaiStore";
 import { startBoardApplier } from "@/app/view/boards/boardapplier";
 import { BoardsSurface } from "@/app/view/boards/boardssurface";
@@ -23,6 +22,7 @@ import { FilesSurface } from "./filessurface";
 import { initHarnessPreference, loadHarnesses } from "./harnessstore";
 import { setupRosterSeededLatch } from "./liveagents";
 import { NavRail } from "./navrail";
+import { loadedTabIdsAtom, watchFocusJoins } from "./session-models/loadedtabsstore";
 import { SessionsSurface } from "./sessionssurface";
 import { SettingsSurface } from "./settingssurface";
 import { SetupSurface } from "./setupsurface";
@@ -44,15 +44,15 @@ function useHarnessPreference() {
 }
 
 // Clears a pending launch once it's no longer "booting": its real roster row arrived (tabId in the
-// base roster) OR its tab was closed (was present in the workspace, now gone). The seen-present ref
+// base roster) OR its tab was closed (was present in the loaded tabs, now gone). The seen-present ref
 // avoids a creation race — a tab is only pruned-on-close after we've observed it present at least once.
 function usePrunePendingLaunches(model: AgentsViewModel) {
-    const ws = useAtomValue(atoms.workspace);
+    const loadedTabIds = useAtomValue(loadedTabIdsAtom);
     const base = useAtomValue(model.baseRosterAtom);
     const pending = useAtomValue(model.pendingLaunchesAtom);
     const seenRef = useRef<Set<string>>(new Set());
     useEffect(() => {
-        const tabIds = new Set(ws?.tabids ?? []);
+        const tabIds = new Set(loadedTabIds);
         const baseIds = new Set(base.map((a) => a.id));
         for (const p of pending) {
             if (tabIds.has(p.tabId)) {
@@ -65,7 +65,7 @@ function usePrunePendingLaunches(model: AgentsViewModel) {
         if (next.length !== pending.length) {
             globalStore.set(model.pendingLaunchesAtom, next);
         }
-    }, [ws?.tabids, base, pending, model]);
+    }, [loadedTabIds, base, pending, model]);
 }
 
 // Delete one agent's entry from a per-agent record atom (no-op if absent).
@@ -144,6 +144,8 @@ export function CockpitShell({ model, tabId }: { model: AgentsViewModel; tabId: 
     }, []);
     // the roster's first-load gate; here rather than at boot, because boot subscribes before the workspace loads
     useEffect(() => setupRosterSeededLatch(), []);
+    // a tab the app opens loads, whichever view set the focus
+    useEffect(() => watchFocusJoins(model.focusIdAtom), [model]);
     // here, not on the Boards surface: a draw lands (and toasts) whichever surface is showing
     useEffect(() => {
         const unsubscribe = subscribeBoardUpdates();

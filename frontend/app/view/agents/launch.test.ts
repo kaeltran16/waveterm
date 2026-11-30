@@ -373,14 +373,14 @@ describe("isRuntimeOffered", () => {
 
 describe("numberedName", () => {
     it("keeps the base when nothing clashes", () => {
-        expect(numberedName("demo", ["other", "demo-x"])).toBe("demo");
+        expect(numberedName("demo", new Set(["other", "demo-x"]))).toBe("demo");
     });
     it("numbers from 2 on one clash", () => {
-        expect(numberedName("demo", ["demo"])).toBe("demo 2");
+        expect(numberedName("demo", new Set(["demo"]))).toBe("demo 2");
     });
     it("fills the lowest free number in a gap", () => {
-        expect(numberedName("demo", ["demo", "demo 3"])).toBe("demo 2");
-        expect(numberedName("demo", ["demo", "demo 2", "demo 4"])).toBe("demo 3");
+        expect(numberedName("demo", new Set(["demo", "demo 3"]))).toBe("demo 2");
+        expect(numberedName("demo", new Set(["demo", "demo 2", "demo 4"]))).toBe("demo 3");
     });
 });
 

@@ -213,12 +213,12 @@ export function labelChanged(draft: string, current: string | undefined): boolea
 }
 
 /** Pure: base, else the lowest free "base N" (N from 2) not in taken: "demo", "demo 2", "demo 3". */
-export function numberedName(base: string, taken: string[]): string {
-    if (!taken.includes(base)) {
+export function numberedName(base: string, taken: ReadonlySet<string>): string {
+    if (!taken.has(base)) {
         return base;
     }
     let n = 2;
-    while (taken.includes(`${base} ${n}`)) {
+    while (taken.has(`${base} ${n}`)) {
         n++;
     }
     return `${base} ${n}`;
@@ -286,7 +286,7 @@ export function buildSessionViewModel(sessions: SessionInput[]): SidebarViewMode
 
     // agents named after their project share that name; number the repeats in tab order, as terminals are
     const labels = new Map<string, string>();
-    const numbered: string[] = [];
+    const numbered = new Set<string>();
     for (const s of sessions) {
         const { label, fromProject } = rowLabel(s);
         if (!fromProject || !isAgentSession(s)) {
@@ -294,7 +294,7 @@ export function buildSessionViewModel(sessions: SessionInput[]): SidebarViewMode
             continue;
         }
         const name = numberedName(label, numbered);
-        numbered.push(name);
+        numbered.add(name);
         labels.set(s.tabId, name);
     }
 

@@ -15,6 +15,7 @@ import type { AgentsViewModel } from "../agents";
 import { launchAgentTab, settleLaunchStart } from "../agentcontrollerstore";
 import type { PendingLaunch } from "../agentsviewmodel";
 import { getAgentStatusAtom, getSubagentExpandAtom } from "./agentstatusstore";
+import { loadedTabIdsAtom } from "./loadedtabsstore";
 import { sessionGroupLabelAtom } from "./sessiongroupstore";
 import {
     badgeToStatus,
@@ -48,7 +49,7 @@ function resolveTabBlocks(
 /** Derived: collect per-tab data reactively and build the grouped view model. */
 export const sessionSidebarViewModelAtom = atom<SidebarViewModel>((get) => {
     const ws = get(atoms.workspace);
-    const tabIds = ws?.tabids ?? [];
+    const tabIds = get(loadedTabIdsAtom);
     const activeId = ws?.activetabid;
     const labelMap = get(sessionGroupLabelAtom);
 
@@ -121,8 +122,7 @@ export const sessionSidebarViewModelAtom = atom<SidebarViewModel>((get) => {
 });
 
 export const sessionCwdsAtom = atom<string[]>((get) => {
-    const ws = get(atoms.workspace);
-    const tabIds = ws?.tabids ?? [];
+    const tabIds = get(loadedTabIdsAtom);
     const cwds: string[] = [];
     for (const tabId of tabIds) {
         const tab = get(WOS.getWaveObjectAtom<Tab>(WOS.makeORef("tab", tabId)));

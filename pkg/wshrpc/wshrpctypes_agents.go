@@ -12,6 +12,7 @@ import (
 
 type AgentCommands interface {
 	GetSessionGroupCommand(ctx context.Context, data CommandGetSessionGroupData) (*CommandGetSessionGroupRtnData, error)
+	GetCockpitSeedCommand(ctx context.Context, data CommandGetCockpitSeedData) (*CommandGetCockpitSeedRtnData, error) // the tabs the cockpit loads at boot and their retained agent statuses
 	GetAgentTranscriptCommand(ctx context.Context, data CommandGetAgentTranscriptData) (*CommandGetAgentTranscriptRtnData, error)
 	GetSubagentsCommand(ctx context.Context, data CommandGetSubagentsData) (*CommandGetSubagentsRtnData, error) // list a parent agent's on-disk subagent transcripts
 	GetUsageStatsCommand(ctx context.Context, data CommandGetUsageStatsData) (*CommandGetUsageStatsRtnData, error)
@@ -258,6 +259,19 @@ type CommandAgentsExplainRtnData struct {
 	Live         bool                   `json:"live"`              // wsh agents list shows it
 	NotLive      string                 `json:"notlive,omitempty"` // why it is not live
 	State        string                 `json:"state,omitempty"`   // AgentsState_*, when live
+}
+
+// CommandGetCockpitSeedData names the workspace the cockpit boots into.
+type CommandGetCockpitSeedData struct {
+	WorkspaceId string `json:"workspaceid"`
+}
+
+// CommandGetCockpitSeedRtnData is what the cockpit loads at boot: the non-agent tabs, the active tab and the agent
+// tabs with a retained status. The agent tabs left out have no status, so the roster would hide them anyway.
+type CommandGetCockpitSeedRtnData struct {
+	TabIds     []string                 `json:"tabids"`     // workspace order
+	BlockORefs []string                 `json:"blockorefs"` // every block of those tabs, settled by the seed
+	Statuses   []baseds.AgentStatusData `json:"statuses"`   // retained agent:status, each naming its block in oref
 }
 
 type CommandGetSessionGroupData struct {

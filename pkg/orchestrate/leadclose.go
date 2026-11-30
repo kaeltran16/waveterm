@@ -52,6 +52,7 @@ func MaybeCloseOrchestratorLead(ctx context.Context, run *waveobj.Run, dag *wave
 	if !ShouldCloseOrchestratorLead(run, dag) {
 		return false, nil
 	}
+	closeChildTabs(ctx, run, dag)
 	// deleting the tab under a lead that is still running takes its terminal with it: the lead's own
 	// `wsh jarvis complete` returns into a dead block, so it never sees the result and the human never
 	// gets the report (run 5d361309). A terminal run says the work is done, not that the turn is over —
@@ -74,7 +75,43 @@ func CloseOrchestratorLeadOnExit(ctx context.Context, run *waveobj.Run, dag *wav
 	if !ShouldCloseOrchestratorLead(run, dag) {
 		return false, nil
 	}
+	closeChildTabs(ctx, run, dag)
 	return closeLeadTab(ctx, run)
+}
+
+// closeChildTabs deletes the tab of every child run of a finished run's dag (tasks, reviewers, stage roles),
+// whatever the lead's liveness: the Run tab still shows a finished worker's transcript, and a kept tab only
+// costs every later boot a load. A tab already gone is skipped, since agent blocks close on exit and the exit
+// entry point re-runs after the tick's; one whose process still runs is left for the startup sweep. Failures
+// are logged, never returned, so the lead's own close always proceeds.
+func closeChildTabs(ctx context.Context, run *waveobj.Run, dag *waveobj.TaskGroup) {
+	if dag == nil || run.WorkspaceId == "" {
+		return
+	}
+	children := jarvis.DagChildRuns(ctx, dag.ChannelId, dag.OID, run.ID)
+	if len(children) == 0 {
+		return
+	}
+	// every child is spawned in its owner's workspace
+	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, run.WorkspaceId)
+	if err != nil || ws == nil {
+		log.Printf("closing child tabs of run %s: workspace %s: %v", run.ID, run.WorkspaceId, err)
+		return
+	}
+	open := make(map[string]bool, len(ws.TabIds))
+	for _, id := range ws.TabIds {
+		open[id] = true
+	}
+	for _, child := range children {
+		tabId := RunTabID(child)
+		if !open[tabId] || leadProcessAlive(tabId) {
+			continue
+		}
+		delete(open, tabId)
+		if err := deleteLeadTab(ctx, ws.OID, tabId); err != nil {
+			log.Printf("closing tab %s of run %s's child %s: %v", tabId, run.ID, child.ID, err)
+		}
+	}
 }
 
 // closeLeadTab deletes the tab running run's lead. Shared by the two entry points above, which differ

@@ -684,6 +684,12 @@ func GetClaudeSessionCommand(w *wshutil.WshRpc, data wshrpc.CommandGetClaudeSess
 	return resp, err
 }
 
+// command "getcockpitseed", wshserver.GetCockpitSeedCommand
+func GetCockpitSeedCommand(w *wshutil.WshRpc, data wshrpc.CommandGetCockpitSeedData, opts *wshrpc.RpcOpts) (*wshrpc.CommandGetCockpitSeedRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandGetCockpitSeedRtnData](w, "getcockpitseed", data, opts)
+	return resp, err
+}
+
 // command "getdossier", wshserver.GetDossierCommand
 func GetDossierCommand(w *wshutil.WshRpc, data wshrpc.CommandGetDossierData, opts *wshrpc.RpcOpts) (*wshrpc.DossierDetail, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.DossierDetail](w, "getdossier", data, opts)
