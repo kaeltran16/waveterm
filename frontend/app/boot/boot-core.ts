@@ -14,9 +14,11 @@ import { setupControllerStatusSubscription } from "@/app/view/agents/agentcontro
 import { setupChildAskSubscription } from "@/app/view/agents/childaskstore";
 import { setupAgentPermissionSubscription } from "@/app/view/agents/permissionstore";
 import { setupAgentStatusSubscription } from "@/app/view/agents/session-models/agentstatusstore";
+import { loadCockpitSeed, setupLoadedTabsSubscription } from "@/app/view/agents/session-models/loadedtabsstore";
 import { atoms, getApi, globalStore, initGlobal, initGlobalWaveEventSubs } from "@/store/global";
 import { activeTabIdAtom } from "@/store/tab-model";
 import * as WOS from "@/store/wos";
+import { fireAndForget } from "@/util/util";
 
 export async function bootWaveCore(initOpts: WaveInitOpts): Promise<void> {
     const platform = getApi().getPlatform();
@@ -45,6 +47,7 @@ export async function bootWaveCore(initOpts: WaveInitOpts): Promise<void> {
         // teardown — without these the cockpit never receives agent status, so the roster shows only
         // pending-launch placeholders and the narration card body stays empty.
         setupAgentStatusSubscription();
+        setupLoadedTabsSubscription();
         setupAgentAskSubscription();
         setupAgentPermissionSubscription();
         setupControllerStatusSubscription();
@@ -55,7 +58,10 @@ export async function bootWaveCore(initOpts: WaveInitOpts): Promise<void> {
             WOS.loadAndPinWaveObject<Tab>(WOS.makeORef("tab", initOpts.tabId)),
         ]);
         const ws = await WOS.loadAndPinWaveObject<Workspace>(WOS.makeORef("workspace", waveWindow.workspaceid));
-        ws?.tabids?.forEach((tabid) => WOS.getObjectValue<Tab>(WOS.makeORef("tab", tabid)));
+        // only the tabs the cockpit shows load: a workspace keeps hundreds of exited agents' tabs
+        if (ws != null) {
+            fireAndForget(() => loadCockpitSeed(ws.oid, ws.tabids ?? []));
+        }
         WOS.wpsSubscribeToObject(WOS.makeORef("workspace", waveWindow.workspaceid));
         document.title = `Arc - ${initialTab.name}`;
     } catch (e) {

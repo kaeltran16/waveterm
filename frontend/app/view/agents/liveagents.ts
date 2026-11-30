@@ -14,6 +14,7 @@ import {
     getAgentUsageAtom,
     seededOrefsAtom,
 } from "@/app/view/agents/session-models/agentstatusstore";
+import { cockpitSeedAtom, loadedTabIdsAtom } from "@/app/view/agents/session-models/loadedtabsstore";
 import { sessionSidebarViewModelAtom } from "@/app/view/agents/session-models/sessionsidebarmodel";
 import { flattenVisualOrder } from "@/app/view/agents/session-models/sessionviewmodel";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
@@ -97,14 +98,14 @@ export const liveTerminalsAtom: Atom<AgentVM[]> = atom((get) => {
     );
 });
 
-// The workspace, its tabs, and their blocks have loaded, and every terminal in the sidebar has either a status
-// or a settled retained read.
+// The workspace, the cockpit seed, the loaded tabs and their blocks have loaded, and every terminal in the sidebar
+// has either a status or a settled retained read.
 const rosterSeedCheckAtom: Atom<boolean> = atom((get) => {
     const ws = get(atoms.workspace);
     const tabs =
-        ws == null
+        ws == null || get(cockpitSeedAtom) == null
             ? null
-            : (ws.tabids ?? []).map((tabId) => {
+            : get(loadedTabIdsAtom).map((tabId) => {
                   const oref = WOS.makeORef("tab", tabId);
                   return {
                       loading: get(WOS.getWaveObjectLoadingAtom(oref)),

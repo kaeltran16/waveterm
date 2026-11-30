@@ -690,6 +690,12 @@ export class RpcApiType {
         return client.wshRpcCall("getclaudesession", data, opts);
     }
 
+    // command "getcockpitseed" [call]
+    GetCockpitSeedCommand(client: WshClient, data: CommandGetCockpitSeedData, opts?: RpcOpts): Promise<CommandGetCockpitSeedRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getcockpitseed", data, opts);
+        return client.wshRpcCall("getcockpitseed", data, opts);
+    }
+
     // command "getdossier" [call]
     GetDossierCommand(client: WshClient, data: CommandGetDossierData, opts?: RpcOpts): Promise<DossierDetail> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getdossier", data, opts);

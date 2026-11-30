@@ -1349,6 +1349,18 @@ declare global {
         blockid: string;
     };
 
+    // wshrpc.CommandGetCockpitSeedData
+    type CommandGetCockpitSeedData = {
+        workspaceid: string;
+    };
+
+    // wshrpc.CommandGetCockpitSeedRtnData
+    type CommandGetCockpitSeedRtnData = {
+        tabids: string[];
+        blockorefs: string[];
+        statuses: AgentStatusData[];
+    };
+
     // wshrpc.CommandGetDossierData
     type CommandGetDossierData = {
         dossierid: string;

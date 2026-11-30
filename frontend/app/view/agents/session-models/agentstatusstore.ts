@@ -101,9 +101,30 @@ export function getAgentStatusAtom(oref: string): PrimitiveAtom<AgentStatusData>
     if (!statusAtom) {
         statusAtom = atom(null) as PrimitiveAtom<AgentStatusData>;
         agentStatusAtoms.set(oref, statusAtom);
-        seedStatus?.(oref, statusAtom);
+        // a block the cockpit seed settled already has its retained status, or has none
+        if (!globalStore.get(seededOrefsAtom).has(oref)) {
+            seedStatus?.(oref, statusAtom);
+        }
     }
     return statusAtom;
+}
+
+/** The cockpit seed's retained statuses fill their blocks' atoms, and every block it names is settled, so none of
+ *  them makes its own retained read. A live event that beat the seed wins, as it does over a per-block read. */
+export function applyStatusSeed(statuses: AgentStatusData[], blockOrefs: string[]) {
+    globalStore.set(seededOrefsAtom, (prev) => {
+        const next = new Set(prev);
+        for (const oref of blockOrefs) {
+            next.add(oref);
+        }
+        for (const status of statuses) {
+            next.add(status.oref);
+        }
+        return next;
+    });
+    for (const status of statuses) {
+        globalStore.set(getAgentStatusAtom(status.oref), (prev) => seedAgentStatus(prev, status));
+    }
 }
 
 // per-block latest usage snapshot (context %, cost, plan rate limits); set by usage-only events
@@ -219,8 +240,11 @@ export function setupAgentStatusSubscription() {
     subscribed = true;
     seedStatus = readRetainedStatus;
     // atoms made before the subscription existed are seeded now
+    const settled = globalStore.get(seededOrefsAtom);
     for (const [oref, statusAtom] of agentStatusAtoms) {
-        seedStatus(oref, statusAtom);
+        if (!settled.has(oref)) {
+            seedStatus(oref, statusAtom);
+        }
     }
     waveEventSubscribeSingle({
         eventType: "agent:status",
