@@ -16,9 +16,13 @@ export function takeLines(buffered: string): { lines: string[]; rest: string } {
     return { lines: parts.map((l) => l.trim()).filter(Boolean), rest };
 }
 
+// an MCP server to turn on or off, by the name /mcp takes
+export type McpToggle = { mcpServer: string; mcpEnable: boolean };
+
 // one thing the cockpit asked for: a prompt, which midTurn asks to join the running turn instead of
-// waiting for it to end, a compaction with these instructions, or a snapshot of the session for its Session tab
-export type ControlMsg = { text: string; midTurn?: boolean } | { compact: string } | { measure: true };
+// waiting for it to end, a compaction with these instructions, a snapshot of the session for its Session tab,
+// or an MCP server turned on or off
+export type ControlMsg = { text: string; midTurn?: boolean } | { compact: string } | { measure: true } | McpToggle;
 
 const filled = (v: unknown): v is string => typeof v === "string" && v !== "";
 
@@ -31,6 +35,9 @@ export function controlMsg(line: string): ControlMsg | null {
         }
         if (filled(msg?.compact)) {
             return { compact: msg.compact };
+        }
+        if (filled(msg?.mcpserver)) {
+            return { mcpServer: msg.mcpserver, mcpEnable: msg.mcpenable === true };
         }
         if (!filled(msg?.text)) {
             return null;
@@ -79,4 +86,22 @@ export function isDropped(result: unknown): boolean {
 // engine leads it with the plugin's name
 export function steerNotice(text: string): string {
     return `read mid-turn: ${text.replace(/\s+/g, " ").trim()}`;
+}
+
+// the engine holds a command run mid-turn until the turn ends (probed on 2.1.332), so a toggle then is refused
+const MID_TURN_REFUSAL = "Claude runs /mcp only between turns: try again when the turn ends.";
+
+// runs /mcp enable|disable for the server at once; the reason it did not run, or null when it ran. a refusal is
+// only answered, never submitted as the prompt it would read as. /mcp answers an unknown name without failing,
+// so only the next snapshot shows whether it took
+export async function toggleMcp(session: Session, msg: McpToggle, isTurnOpen: boolean): Promise<string | null> {
+    if (isTurnOpen) {
+        return MID_TURN_REFUSAL;
+    }
+    try {
+        const result = await session.command("mcp", `${msg.mcpEnable ? "enable" : "disable"} ${msg.mcpServer}`);
+        return isDropped(result) ? (result as { drop: string }).drop : null;
+    } catch (err) {
+        return err instanceof Error ? err.message : String(err);
+    }
 }

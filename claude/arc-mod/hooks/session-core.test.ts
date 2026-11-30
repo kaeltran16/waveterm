@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { claudeJsonPath, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
+import type { ConnectAnswer } from "./session-core";
+import { claudeJsonPath, connectorName, mcpServerNames, mcpServers, sessionSkills } from "./session-core";
 
 const command = (name: string, plugin?: string) => ({
     name,
@@ -38,6 +39,24 @@ describe("sessionSkills", () => {
     it("lists a skill once when it is both listed and overridden on", () => {
         const listed = [{ name: "brainstorm", source: "userSettings", tokens: 42 }];
         expect(sessionSkills(listed, { brainstorm: "on" }, commands).map((s) => s.name)).toEqual(["brainstorm"]);
+    });
+
+    it("names the highest-precedence source that sets each skill, and none when no source does", () => {
+        const listed = [{ name: "brainstorm", source: "userSettings", tokens: 42 }];
+        const overrides = { "find-skills": "off", "code-simplifier": "off" };
+        const sources = {
+            user: { brainstorm: "off", "find-skills": "off", "code-simplifier": "off" },
+            project: { "find-skills": "on" },
+            local: { brainstorm: "on", "find-skills": "off" },
+            policy: { "code-simplifier": "off" },
+        };
+        const scopes = sessionSkills(listed, overrides, commands, sources).map((s) => [s.name, s.scope]);
+        expect(scopes).toEqual([
+            ["brainstorm", "local"],
+            ["find-skills", "local"],
+            ["code-simplifier", "policy"],
+        ]);
+        expect(sessionSkills(listed, {}, commands, {})[0]).not.toHaveProperty("scope");
     });
 
     // the engine refuses a publish whose stdin names a settings file, which a built-in skill's description does
@@ -95,8 +114,48 @@ describe("mcpServers", () => {
             {
                 name: "claude.ai Claude Docs",
                 connected: true,
+                toggleName: "claude.ai Claude Docs",
                 tools: [{ name: "mcp__claude_ai_Claude_Docs__search", tokens: 120, loaded: true }],
             },
+        ]);
+    });
+
+    // connect refuses the tool spelling and /mcp ignores it, so the row toggles under the name /mcp lists
+    it("toggles a connector under the /mcp name its tool spelling maps to", () => {
+        const answers = new Map<string, ConnectAnswer>([
+            ["claude_ai_Claude_Docs", { isConnected: false, reason: "unlisted", message: "not listed" }],
+            ["claude.ai Claude Docs", { isConnected: true, server: "claude.ai Claude Docs" }],
+        ]);
+        expect(mcpServers(["claude_ai_Claude_Docs"], answers, tools)).toEqual([
+            {
+                name: "claude.ai Claude Docs",
+                connected: true,
+                toggleName: "claude.ai Claude Docs",
+                tools: [{ name: "mcp__claude_ai_Claude_Docs__search", tokens: 120, loaded: true }],
+            },
+        ]);
+    });
+
+    it("folds a disabled connector's config name and its tool spelling into one row", () => {
+        const answers = new Map<string, ConnectAnswer>([
+            ["claude_ai_Claude_Docs", { isConnected: false, reason: "unlisted", message: "not listed" }],
+            ["claude.ai Claude Docs", { isConnected: false, reason: "disabled", message: "turned off" }],
+        ]);
+        expect(mcpServers(["claude_ai_Claude_Docs", "claude.ai Claude Docs"], answers, tools)).toEqual([
+            {
+                name: "claude.ai Claude Docs",
+                connected: false,
+                reason: "disabled",
+                message: "turned off",
+                toggleName: "claude.ai Claude Docs",
+                tools: [{ name: "mcp__claude_ai_Claude_Docs__search", tokens: 120, loaded: true }],
+            },
+        ]);
+    });
+
+    it("has no toggle name for a server connect threw on", () => {
+        expect(mcpServers(["siem-portal"], new Map(), [])).toEqual([
+            { name: "siem-portal", connected: false, tools: [] },
         ]);
     });
 
@@ -123,9 +182,20 @@ describe("mcpServers", () => {
                 connected: false,
                 reason: "disabled",
                 message: "siem-portal is disabled",
+                toggleName: "siem-portal",
                 tools: [],
             },
         ]);
+    });
+});
+
+describe("connectorName", () => {
+    it.each([
+        ["claude_ai_Claude_Docs", "claude.ai Claude Docs"],
+        ["claude_ai_Meetings", "claude.ai Meetings"],
+        ["siem-portal", null],
+    ])("%s -> %s", (name, config) => {
+        expect(connectorName(name)).toBe(config);
     });
 });
 

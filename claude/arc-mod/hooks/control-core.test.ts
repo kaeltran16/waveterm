@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { controlMsg, deliver, isCommand, isDropped, steerNotice, takeLines } from "./control-core";
+import { controlMsg, deliver, isCommand, isDropped, steerNotice, takeLines, toggleMcp } from "./control-core";
 
 function recorder(compactError?: Error, commandError?: Error) {
     const calls: string[][] = [];
@@ -62,7 +62,15 @@ describe("controlMsg", () => {
         expect(controlMsg('{"measure":true}')).toEqual({ measure: true });
     });
 
+    it.each([
+        ['{"mcpserver":"x","mcpenable":true}', { mcpServer: "x", mcpEnable: true }],
+        ['{"mcpserver":"claude.ai Claude Docs"}', { mcpServer: "claude.ai Claude Docs", mcpEnable: false }],
+    ])("reads an MCP toggle from %s", (line, msg) => {
+        expect(controlMsg(line)).toEqual(msg);
+    });
+
     it("ignores a line that asks for nothing", () => {
+        expect(controlMsg('{"mcpserver":"","mcpenable":true}')).toBeNull();
         expect(controlMsg("not json")).toBeNull();
         expect(controlMsg('{"text":""}')).toBeNull();
         expect(controlMsg('{"other":1}')).toBeNull();
@@ -128,6 +136,42 @@ describe("deliver", () => {
             ["compact", "Keep: the reasons."],
             ["command", "compact", "Keep: the reasons."],
         ]);
+    });
+});
+
+describe("toggleMcp", () => {
+    it.each([
+        [true, "enable claude.ai Claude Docs"],
+        [false, "disable claude.ai Claude Docs"],
+    ])("runs /mcp with the server as the args' tail (enable %s)", async (mcpEnable, args) => {
+        const { calls, session } = recorder();
+        const refused = await toggleMcp(session, { mcpServer: "claude.ai Claude Docs", mcpEnable }, false);
+        expect(refused).toBeNull();
+        expect(calls).toEqual([["command", "mcp", args]]);
+    });
+
+    it("refuses at once while a turn runs, sending nothing", async () => {
+        const { calls, session } = recorder();
+        const refused = await toggleMcp(session, { mcpServer: "siem-portal", mcpEnable: false }, true);
+        expect(refused).toMatch(/turn ends/);
+        expect(calls).toEqual([]);
+    });
+
+    it("answers the command's error as the refusal, never submitting it", async () => {
+        const { calls, session } = recorder(undefined, new Error("Unknown command: mcp"));
+        const refused = await toggleMcp(session, { mcpServer: "siem-portal", mcpEnable: true }, false);
+        expect(refused).toBe("Unknown command: mcp");
+        expect(calls).toEqual([["command", "mcp", "enable siem-portal"]]);
+    });
+
+    it("answers a dropped command's reason as the refusal", async () => {
+        const session = {
+            submit: async () => undefined,
+            command: async () => ({ drop: "the session was stopped and nobody has sent input since" }),
+            compact: async () => undefined,
+        };
+        const refused = await toggleMcp(session, { mcpServer: "siem-portal", mcpEnable: true }, false);
+        expect(refused).toBe("the session was stopped and nobody has sent input since");
     });
 });
 
