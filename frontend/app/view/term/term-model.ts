@@ -9,6 +9,7 @@ import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { makeFeBlockRouteId } from "@/app/store/wshrouter";
 import { DefaultRouter, TabRpcClient } from "@/app/store/wshrpcutil";
+import { restartController } from "@/app/view/agents/agentcontrollerstore";
 import { TerminalView } from "@/app/view/term/term";
 import { TermWshClient } from "@/app/view/term/term-wsh";
 import {
@@ -487,17 +488,11 @@ export class TermViewModel implements ViewModel {
             return;
         }
         this.triggerRestartAtom();
-        await RpcApi.ControllerDestroyCommand(TabRpcClient, this.blockId);
         const termsize = {
             rows: this.termRef.current?.terminal?.rows,
             cols: this.termRef.current?.terminal?.cols,
         };
-        await RpcApi.ControllerResyncCommand(TabRpcClient, {
-            tabid: globalStore.get(atoms.staticTabId),
-            blockid: this.blockId,
-            forcerestart: true,
-            rtopts: { termsize: termsize },
-        });
+        await restartController(globalStore.get(atoms.staticTabId), this.blockId, { termsize: termsize });
     }
 
     getContextMenuItems(): ContextMenuItem[] {
