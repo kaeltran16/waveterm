@@ -68,15 +68,30 @@ async function failedReason(data: BoardUpdateData): Promise<string> {
     }
 }
 
-// the talk's answers that drew before this one, by the list row's rule (boardstore.go applyTalkFacts). wavesrv marks
-// a turn answered before its answer lands, so the answer's own turn and later ones are left out
+// whether a turn drew, by the list row's rule (boardstore.go applyTalkFacts)
+function drew(t: BoardTurn): boolean {
+    return t.state === "answered" && (t.added ?? 0) + (t.changed ?? 0) + (t.removed ?? 0) > 0;
+}
+
+// the talk's answers that drew before this one. wavesrv marks a turn answered before its answer lands, so the
+// answer's own turn and later ones are left out
 async function drawnBefore(answer: BoardAnswer): Promise<number> {
     const talk = await RpcApi.BoardTalkCommand(TabRpcClient, { channelid: answer.channelid, boardid: answer.boardid });
     const turns = talk?.turns ?? [];
     const own = turns.findIndex((t) => t.id === answer.turnid);
-    return turns
-        .slice(0, own < 0 ? turns.length : own)
-        .filter((t) => t.state === "answered" && (t.added ?? 0) + (t.changed ?? 0) + (t.removed ?? 0) > 0).length;
+    return turns.slice(0, own < 0 ? turns.length : own).filter(drew).length;
+}
+
+// the talk's drawn answers already on the board, for a load's wrapEarlier. An answer sits in the board's inbox from
+// before its turn reads answered until its ack, so one still there has not landed. Not a turn's shapeids: an ack that
+// failed, or an answer that only removed shapes, leaves none on a landed turn. The talk is read first, so an answer
+// acked between the reads counts as landed, as it is
+export async function landedDrawings(channelId: string, boardId: string): Promise<number> {
+    const ref = { channelid: channelId, boardid: boardId };
+    const talk = await RpcApi.BoardTalkCommand(TabRpcClient, ref);
+    const inbox = await RpcApi.BoardAnswerInboxCommand(TabRpcClient, ref);
+    const waiting = new Set((inbox ?? []).map((a) => a.turnid));
+    return (talk?.turns ?? []).filter((t) => drew(t) && !waiting.has(t.id)).length;
 }
 
 // read, apply, save under the rev read; a save that lost to another writer re-reads and reapplies

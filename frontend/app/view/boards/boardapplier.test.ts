@@ -51,7 +51,7 @@ import type { AgentVM } from "../agents/agentsviewmodel";
 import { viewModeAtom } from "../agents/renderedmode";
 import type { WorkspaceTab } from "../agents/workspacemodel";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "../agents/workspacestore";
-import { startBoardApplier } from "./boardapplier";
+import { landedDrawings, startBoardApplier } from "./boardapplier";
 import { parseBoardFile } from "./boardmodel";
 import { boardsShownAtom } from "./boardplacement";
 import { openBoardByChannelAtom, registerLiveBoard } from "./boardstore";
@@ -228,6 +228,30 @@ describe("landing answers", () => {
             }
         }
     );
+
+    // a board's load wraps its frameless shapes only for drawn answers already on it
+    it.each([
+        ["an answered turn whose answer is still in the inbox", [{ id: "t-1", ts: 1, state: "answered", added: 2 }], 0],
+        [
+            "a landed drawn answer before one still in the inbox",
+            [
+                { id: "t-0", ts: 1, state: "answered", added: 3 },
+                { id: "t-1", ts: 2, state: "answered", added: 2 },
+            ],
+            1,
+        ],
+        ["a landed turn with no recorded shape ids", [{ id: "t-old", ts: 1, state: "answered", added: 3 }], 1],
+    ] satisfies [string, BoardTurn[], number][])("landedDrawings counts %s as %i", async (_, turns, want) => {
+        rpc.BoardTalkCommand.mockResolvedValue({
+            channelid: "c1",
+            boardid: BOARD,
+            about: { kind: "project", ref: "", title: "" },
+            turns,
+        } satisfies BoardTalk);
+        rpc.BoardAnswerInboxCommand.mockResolvedValue([answer]);
+        expect(await landedDrawings("c1", BOARD)).toBe(want);
+        expect(rpc.BoardAnswerInboxCommand).toHaveBeenCalledWith({}, { channelid: "c1", boardid: BOARD });
+    });
 
     it("reads a board's inbox when it opens after start, and lands its waiting answer", async () => {
         stop = startBoardApplier(model);

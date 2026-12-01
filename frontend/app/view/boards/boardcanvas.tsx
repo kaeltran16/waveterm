@@ -16,6 +16,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { landedDrawings } from "./boardapplier";
 import "./boardcanvas.css";
 import { landAnswer } from "./boardconvert";
 import { drawingInView, drawingsOf, isFrame } from "./boarddrawings";
@@ -23,7 +24,6 @@ import { parseBoardFile, serializeBoard, wrapEarlier, type BoardScene } from "./
 import {
     boardDrawingsAtom,
     boardEditingAtom,
-    boardListAtom,
     boardViewportAtom,
     registerBoardEscape,
     registerLiveBoard,
@@ -375,12 +375,12 @@ export default function BoardCanvas({
             try {
                 const read = await RpcApi.BoardReadCommand(TabRpcClient, ref);
                 const parsed = parseBoardFile(read.data);
+                // not the list row's count: it includes answers still on their way to the board
+                const drawerDrawings = await landedDrawings(channelId, boardId);
                 if (cancelled) {
                     return;
                 }
-                // the list row counts the talk's drawn answers; the file's own info does not read the talk
-                const row = globalStore.get(boardListAtom(channelId))?.boards?.find((b) => b.id === boardId);
-                const scene = wrapEarlier(parsed, row?.drawings ?? 0, Date.now());
+                const scene = wrapEarlier(parsed, drawerDrawings, Date.now());
                 wrappedRef.current = scene !== parsed;
                 openingRef.current = opening(scene, globalStore.get(boardViewportAtom(boardId)));
                 revRef.current = read.rev;
