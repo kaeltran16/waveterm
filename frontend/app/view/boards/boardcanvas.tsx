@@ -23,6 +23,7 @@ import { parseBoardFile, serializeBoard, wrapEarlier, type BoardScene } from "./
 import {
     boardDrawingsAtom,
     boardEditingAtom,
+    boardListAtom,
     boardViewportAtom,
     registerBoardEscape,
     registerLiveBoard,
@@ -335,7 +336,7 @@ export default function BoardCanvas({
         readyRef.current = ready;
         // registered before the read, so no answer can reach the file between this read and the first save.
         // the whole answer is one updateScene, so one undo takes it back (decision 6)
-        const unregister = registerLiveBoard(channelId, boardId, async (answer) => {
+        const unregister = registerLiveBoard(channelId, boardId, async (answer, drawerDrawings) => {
             await ready.promise;
             const api = apiRef.current;
             if (api == null) {
@@ -346,7 +347,7 @@ export default function BoardCanvas({
             // as the person left the view: landing a drawing changes which one is newest
             const following = followingRef.current;
             const inView = inViewRef.current;
-            const { scene, shapeIds, drawingId } = landAnswer(before, answer, Date.now());
+            const { scene, shapeIds, drawingId } = landAnswer(before, answer, Date.now(), drawerDrawings);
             api.updateScene({ elements: scene.elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
             if (!had.has(drawingId)) {
                 if (following) {
@@ -377,7 +378,9 @@ export default function BoardCanvas({
                 if (cancelled) {
                     return;
                 }
-                const scene = wrapEarlier(parsed, Date.now());
+                // the list row counts the talk's drawn answers; the file's own info does not read the talk
+                const row = globalStore.get(boardListAtom(channelId))?.boards?.find((b) => b.id === boardId);
+                const scene = wrapEarlier(parsed, row?.drawings ?? 0, Date.now());
                 wrappedRef.current = scene !== parsed;
                 openingRef.current = opening(scene, globalStore.get(boardViewportAtom(boardId)));
                 revRef.current = read.rev;

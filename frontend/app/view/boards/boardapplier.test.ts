@@ -13,6 +13,7 @@ const rpc = vi.hoisted(() => ({
 }));
 const pushToast = vi.hoisted(() => vi.fn());
 const openTarget = vi.hoisted(() => vi.fn());
+const landedCounts = vi.hoisted(() => [] as number[]);
 const handlers = vi.hoisted(() => [] as ((event: { data: unknown }) => void)[]);
 
 vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: rpc }));
@@ -27,17 +28,20 @@ vi.mock("@/app/cockpit/notificationstore", () => ({ pushToast: (...a: unknown[])
 vi.mock("../jarvis/openref", () => ({ openTarget: (...a: unknown[]) => openTarget(...a) }));
 // the real landAnswer converts through Excalidraw; this one adds one rectangle per answer
 vi.mock("./boardconvert", () => ({
-    landAnswer: (scene: { elements: unknown[] }, answer: BoardAnswer) => ({
-        scene: {
-            ...scene,
-            elements: [
-                ...scene.elements,
-                { id: `${answer.id}-r`, type: "rectangle", x: 0, y: 0, width: 100, height: 50, isDeleted: false },
-            ],
-        },
-        shapeIds: [`${answer.id}-r`],
-        textIds: [],
-    }),
+    landAnswer: (scene: { elements: unknown[] }, answer: BoardAnswer, _now: number, drawerDrawings: number) => {
+        landedCounts.push(drawerDrawings);
+        return {
+            scene: {
+                ...scene,
+                elements: [
+                    ...scene.elements,
+                    { id: `${answer.id}-r`, type: "rectangle", x: 0, y: 0, width: 100, height: 50, isDeleted: false },
+                ],
+            },
+            shapeIds: [`${answer.id}-r`],
+            textIds: [],
+        };
+    },
 }));
 
 import { globalStore } from "@/app/store/jotaiStore";
@@ -110,6 +114,7 @@ let stop: () => void = () => {};
 
 beforeEach(() => {
     vi.resetAllMocks();
+    landedCounts.length = 0;
     rpc.BoardAnswerInboxCommand.mockResolvedValue([]);
     rpc.BoardAnswerAckCommand.mockResolvedValue(undefined);
     rpc.BoardListCommand.mockResolvedValue({
@@ -173,7 +178,7 @@ describe("landing answers", () => {
             emit({ channelid: "c1", boardid: BOARD, what: "answer" });
             await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
             expect(rpc.BoardAnswerInboxCommand).toHaveBeenLastCalledWith({}, { channelid: "c1", boardid: BOARD });
-            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }));
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }), 0);
             expect(rpc.BoardReadCommand).not.toHaveBeenCalled();
             expect(rpc.BoardSaveCommand).not.toHaveBeenCalled();
             expect(rpc.BoardAnswerAckCommand.mock.calls[0][1].shapeids).toEqual(["s1", "s2"]);
@@ -181,6 +186,48 @@ describe("landing answers", () => {
             unregister();
         }
     });
+
+    // wavesrv marks a turn answered before its answer lands, so only the turns before it count
+    it.each(["closed", "open"])(
+        "lands an answer on a %s board with the talk's drawn answers before it",
+        async (how) => {
+            const answered = (id: string, extra: Partial<BoardTurn> = {}): BoardTurn => ({
+                id,
+                ts: 1,
+                state: "answered",
+                ...extra,
+            });
+            rpc.BoardTalkCommand.mockResolvedValue({
+                channelid: "c1",
+                boardid: BOARD,
+                about: { kind: "project", ref: "", title: "" },
+                turns: [
+                    answered("t-0", { added: 3 }),
+                    answered("t-words"),
+                    { id: "t-failed", ts: 1, state: "failed", added: 2 },
+                    answered("t-edit", { changed: 1 }),
+                    answered("t-1", { added: 1 }),
+                    answered("t-2", { added: 2 }),
+                ],
+            } satisfies BoardTalk);
+            const liveCounts: number[] = [];
+            const unregister =
+                how === "open"
+                    ? registerLiveBoard("c1", BOARD, async (_answer, drawerDrawings) => {
+                          liveCounts.push(drawerDrawings);
+                          return ["s1"];
+                      })
+                    : () => {};
+            try {
+                rpc.BoardAnswerInboxCommand.mockResolvedValue([answer]);
+                stop = startBoardApplier(model);
+                await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
+                expect(how === "open" ? liveCounts : landedCounts).toEqual([2]);
+            } finally {
+                unregister();
+            }
+        }
+    );
 
     it("reads a board's inbox when it opens after start, and lands its waiting answer", async () => {
         stop = startBoardApplier(model);
@@ -191,7 +238,7 @@ describe("landing answers", () => {
         try {
             await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
             expect(rpc.BoardAnswerInboxCommand).toHaveBeenLastCalledWith({}, { channelid: "c1", boardid: BOARD });
-            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }));
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }), 0);
         } finally {
             unregister();
         }

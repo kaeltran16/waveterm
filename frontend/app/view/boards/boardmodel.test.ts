@@ -418,7 +418,7 @@ describe("applyAnswer drawings", () => {
         // stands in for Excalidraw's measuring: the changed text comes out 400 wide and 60 tall
         const measureText = (els: readonly ExcalidrawElement[], ids: readonly string[]) =>
             els.map((el) => (ids.includes(el.id) ? ({ ...el, width: 400, height: 60 } as ExcalidrawElement) : el));
-        const { scene: next } = applyAnswer(scene, edit({ update }), [], NOW, measureText);
+        const { scene: next } = applyAnswer(scene, edit({ update }), [], NOW, 0, measureText);
         expect(byId(next, "note")).toMatchObject({ x: 0, y: 0, width: 400, height: 60 });
         expect(byId(next, "d1")).toMatchObject({ x: -40, y: -40, width: 480, height: 140 });
     });
@@ -506,17 +506,23 @@ describe("applyAnswer drawings", () => {
         expect(byId(next, "n")).toMatchObject({ x: 240, y: 140, frameId: "d1" });
     });
 
-    it("wraps a frameless board's shapes before landing a new drawing", () => {
+    it.each([
+        // shapes on a board the drawer never drew on are yours, so they stay loose
+        ["the drawer never drew on", 0, null, 1],
+        // a board drawn before drawings were frames, briefed again while no canvas loaded it
+        ["the drawer drew on before drawings were frames", 2, "Earlier drawings", 2],
+    ])("lands a new drawing on a frameless board %s", (_, drawerDrawings, earlierName, freshNumber) => {
         const { scene: next, drawingId } = applyAnswer(
             drawnOnce(),
             answer({ add: "[]", title: "Next" }),
             [rect("n", 0, 0, 100, 40)],
-            NOW
+            NOW,
+            drawerDrawings
         );
-        const [earlier, fresh] = framesOf(next);
-        expect(earlier).toMatchObject({ name: "Earlier drawings", customData: { arcDrawing: 1 } });
-        expect(byId(next, "user-rect").frameId).toBe(earlier.id);
-        expect(fresh).toMatchObject({ id: drawingId, customData: { arcDrawing: 2 } });
+        const earlier = framesOf(next).find((f) => f.id !== drawingId);
+        expect(earlier?.name ?? null).toBe(earlierName);
+        expect(byId(next, "user-rect").frameId).toBe(earlier?.id ?? null);
+        expect(byId(next, drawingId)).toMatchObject({ name: "Next", customData: { arcDrawing: freshNumber } });
     });
 });
 
@@ -524,7 +530,7 @@ describe("wrapEarlier", () => {
     it("wrapEarlier puts a frameless board's live shapes in one Earlier drawings frame", () => {
         const gone = rect("gone", 0, 900, 10, 10, { isDeleted: true });
         const scene = emptyScene([...drawnOnce().elements, gone]);
-        const next = wrapEarlier(scene, NOW);
+        const next = wrapEarlier(scene, 2, NOW);
         const frames = framesOf(next);
         expect(frames).toHaveLength(1);
         const [f] = frames;
@@ -539,11 +545,13 @@ describe("wrapEarlier", () => {
     });
 
     it.each([
-        ["an empty board", emptyScene()],
-        ["a board of deleted shapes", emptyScene([rect("gone", 0, 0, 10, 10, { isDeleted: true })])],
-        ["a board with a frame", emptyScene([userRect, frameEl("hand", 0, 0, 10, 10, null, "Mine")])],
-    ])("wrapEarlier leaves %s as it is", (_, scene) => {
-        expect(wrapEarlier(scene, NOW)).toBe(scene);
+        ["an empty board", emptyScene(), 1],
+        ["a board of deleted shapes", emptyScene([rect("gone", 0, 0, 10, 10, { isDeleted: true })]), 1],
+        ["a board with a frame", emptyScene([userRect, frameEl("hand", 0, 0, 10, 10, null, "Mine")]), 1],
+        // shapes drawn by hand on a board the drawer never drew on are no drawing
+        ["a frameless board the drawer never drew on", drawnOnce(), 0],
+    ])("wrapEarlier leaves %s as it is", (_, scene, drawerDrawings) => {
+        expect(wrapEarlier(scene, drawerDrawings, NOW)).toBe(scene);
     });
 });
 

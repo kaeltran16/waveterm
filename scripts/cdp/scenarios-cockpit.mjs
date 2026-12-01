@@ -1047,6 +1047,64 @@ const LOOK_TOASTS = [
     { title: "release scribe: opened the Diff surface", message: "", level: "info" },
 ];
 
+const DRAWER_TOASTS = [
+    { title: "The drawer drew on Run landing", message: "From release scribe's briefing", level: "info" },
+    { title: "The drawer asks you on Merge queue", message: "Does release scribe's briefing belong on a new board?", level: "info" },
+    { title: "The drawer couldn't draw on Worker lifecycle", message: "the drawer stopped", level: "error" },
+];
+// past the exit, the entrance and any slide that follows them
+const SWAP_SAMPLE_MS = 1200;
+
+// each swap starts from an empty stack, lets its first toasts settle, then makes its change in one task, so it lands
+// in one frame; every frame after it, two toasts still drawn (opacity above nothing) must not share a pixel
+async function toastSwapOverlaps(h) {
+    const swaps = [
+        { name: "one replaces the other", first: [0], gone: [0], pushed: [1] },
+        { name: "two together, the first dismissed", first: [0, 1], gone: [0], pushed: [] },
+        { name: "two together replace one", first: [0], gone: [0], pushed: [1, 2] },
+    ];
+    const out = [];
+    for (const swap of swaps) {
+        out.push(
+            await lookEval(h, `
+                const { globalStore } = await mod("app/store/jotaiStore.ts");
+                const store = await mod("app/cockpit/notificationstore.ts");
+                const all = ${JSON.stringify(DRAWER_TOASTS)}.map((t) => ({ ...t, action: { label: "Open", run: () => {} } }));
+                const toasts = () => [...document.querySelectorAll("[data-notification-toast]")];
+                globalStore.set(store.toastsAtom, []);
+                await until(() => toasts().length === 0, 2000);
+                for (const i of ${JSON.stringify(swap.first)}) store.pushToast(all[i]);
+                await until(() => toasts().length === ${swap.first.length}, 2000);
+                await nap(700); // the entrance
+                const ids = globalStore.get(store.toastsAtom).map((t) => t.id);
+                for (const i of ${JSON.stringify(swap.gone)}) store.dismissToast(ids[i]);
+                for (const i of ${JSON.stringify(swap.pushed)}) store.pushToast(all[i]);
+                let frames = 0;
+                const hits = [];
+                const t0 = performance.now();
+                while (performance.now() - t0 < ${SWAP_SAMPLE_MS}) {
+                    await new Promise((r) => requestAnimationFrame(r));
+                    frames++;
+                    const drawn = toasts()
+                        .filter((t) => parseFloat(getComputedStyle(t).opacity) > 0)
+                        .map((t) => ({ title: t.querySelector(".font-medium")?.textContent ?? "", r: t.getBoundingClientRect() }));
+                    for (let i = 0; i < drawn.length; i++) {
+                        for (let j = i + 1; j < drawn.length; j++) {
+                            const [a, b] = [drawn[i].r, drawn[j].r];
+                            const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+                            const ht = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+                            if (w >= 1 && ht >= 1) hits.push({ frame: frames, a: drawn[i].title, b: drawn[j].title, h: Math.round(ht) });
+                        }
+                    }
+                }
+                globalStore.set(store.toastsAtom, []);
+                return { swap: ${JSON.stringify(swap.name)}, frames, overlaps: hits.length, first: hits[0] ?? null };
+            `)
+        );
+    }
+    return out;
+}
+
 export const notificationToasts = {
     name: "notification-toasts",
     surface: "cockpit",
@@ -1075,6 +1133,7 @@ export const notificationToasts = {
             for (const t of [...document.querySelectorAll("[data-notification-toast]")]) t.click();
             return until(() => document.querySelector("[data-notification-toast]") == null, 2000);
         `);
+        const swaps = await toastSwapOverlaps(h);
         return [
             {
                 step: "error, warn and info toasts stack in the corner, each with its title",
@@ -1088,6 +1147,11 @@ export const notificationToasts = {
             },
             { step: "no toast sits under the Jarvis avatar", ok: shown.underAvatar === 0, detail: `underAvatar=${shown.underAvatar}` },
             { step: "a click dismisses a toast", ok: dismissed === true, detail: `dismissed=${dismissed}` },
+            {
+                step: "two drawer toasts together do not overlap",
+                ok: swaps.every((s) => s.frames > 0 && s.overlaps === 0),
+                detail: JSON.stringify(swaps),
+            },
             ...(await toastBubbleAndBriefSteps(h)),
         ];
     },

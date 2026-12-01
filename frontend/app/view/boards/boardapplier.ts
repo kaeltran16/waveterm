@@ -68,8 +68,19 @@ async function failedReason(data: BoardUpdateData): Promise<string> {
     }
 }
 
+// the talk's answers that drew before this one, by the list row's rule (boardstore.go applyTalkFacts). wavesrv marks
+// a turn answered before its answer lands, so the answer's own turn and later ones are left out
+async function drawnBefore(answer: BoardAnswer): Promise<number> {
+    const talk = await RpcApi.BoardTalkCommand(TabRpcClient, { channelid: answer.channelid, boardid: answer.boardid });
+    const turns = talk?.turns ?? [];
+    const own = turns.findIndex((t) => t.id === answer.turnid);
+    return turns
+        .slice(0, own < 0 ? turns.length : own)
+        .filter((t) => t.state === "answered" && (t.added ?? 0) + (t.changed ?? 0) + (t.removed ?? 0) > 0).length;
+}
+
 // read, apply, save under the rev read; a save that lost to another writer re-reads and reapplies
-async function saveToFile(answer: BoardAnswer): Promise<string[]> {
+async function saveToFile(answer: BoardAnswer, drawerDrawings: number): Promise<string[]> {
     const ref = { channelid: answer.channelid, boardid: answer.boardid };
     // loaded on the first answer: the shell mounts this at boot, and Excalidraw's runtime is ~2 MB
     const { landAnswer } = await import("./boardconvert");
@@ -78,7 +89,7 @@ async function saveToFile(answer: BoardAnswer): Promise<string[]> {
         if (read?.info?.loaderror) {
             throw new BoardFileError(read.info.loaderror);
         }
-        const { scene, shapeIds } = landAnswer(parseBoardFile(read.data), answer, Date.now());
+        const { scene, shapeIds } = landAnswer(parseBoardFile(read.data), answer, Date.now(), drawerDrawings);
         const saved = await RpcApi.BoardSaveCommand(TabRpcClient, {
             ...ref,
             data: serializeBoard(scene),
@@ -115,8 +126,9 @@ export function startBoardApplier(model: AgentsViewModel): () => void {
         }
         let shapeIds: string[];
         try {
+            const drawerDrawings = await drawnBefore(answer);
             const live = liveBoardApply(answer.boardid);
-            shapeIds = live != null ? await live(answer) : await saveToFile(answer);
+            shapeIds = live != null ? await live(answer, drawerDrawings) : await saveToFile(answer, drawerDrawings);
         } catch (e) {
             // a board that won't open keeps its answers, silently: the surface shows why it won't open
             console.warn("boards: an answer could not land; it stays in the inbox", answer.boardid, answer.id, e);

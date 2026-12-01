@@ -148,7 +148,8 @@ export function subscribeBoardUpdates(): () => void {
 // --- the open canvas
 
 // lands an answer on the open canvas and returns the shape ids it added or changed
-export type LiveBoardApply = (answer: BoardAnswer) => Promise<string[]>;
+// drawerDrawings: the answers that drew before this one (applyAnswer)
+export type LiveBoardApply = (answer: BoardAnswer, drawerDrawings: number) => Promise<string[]>;
 
 // a stack per board: one board can be mounted twice (its tab in the agent's workspace, which stays mounted, and the
 // Boards surface), the newest applies answers, and when it goes the one before takes them again

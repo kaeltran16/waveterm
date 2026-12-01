@@ -83,9 +83,9 @@ function measure(elements: readonly ExcalidrawElement[], textIds: readonly strin
     });
 }
 
-export function landAnswer(scene: BoardScene, answer: BoardAnswer, now: number): AnswerResult {
+export function landAnswer(scene: BoardScene, answer: BoardAnswer, now: number, drawerDrawings: number): AnswerResult {
     const add = answer.add ? parseSkeleton(answer.add) : [];
     const skeletons = layoutAnswer(parseGraph(answer.graph), add, measureLabel);
     const added = skeletons.length > 0 ? convert(skeletons) : [];
-    return applyAnswer(scene, answer, added, now, measure);
+    return applyAnswer(scene, answer, added, now, drawerDrawings, measure);
 }
