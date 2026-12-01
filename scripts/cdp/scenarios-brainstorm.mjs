@@ -2307,10 +2307,12 @@ export const brainstormAnswerBoards = {
 
         // 3. ] flips to the next tab and the band swaps with it; a digit jumps to that answer
         const nextVia = await bsabPress(h, BSAB_NEXT_KEY);
-        await bsabWaitWin(h, `w.band?.swap === ${JSON.stringify(BSAB_RAIL_FAILED)}`);
+        // the band swaps at once, the board only once the old one has slid out
+        const swapped = (board) => `w.band?.swap === ${JSON.stringify(board)} && JSON.stringify(w.frames) === ${JSON.stringify(JSON.stringify([board]))}`;
+        await bsabWaitWin(h, swapped(BSAB_RAIL_FAILED));
         const stepped = await h.ev(BSAB_WIN);
         await bsabPress(h, BSAB_TWO_KEY);
-        await bsabWaitWin(h, `w.band?.swap === ${JSON.stringify(BSAB_STRIP)}`);
+        await bsabWaitWin(h, swapped(BSAB_STRIP));
         const digit = await h.ev(BSAB_WIN);
         const band2 = digit.band?.answers ?? [];
         rec(
