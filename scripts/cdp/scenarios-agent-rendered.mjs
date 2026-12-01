@@ -88,7 +88,7 @@ if (!fs.existsSync(marker)) {
 `;
 // the cmd controller's exit lines, which the peek must not end on
 const EXIT_BANNER = /^(process finished with exit code|\[command exited|\[shell terminated)/;
-// X's terminal resyncs its controller when it first lays out; the step lets that land before it starts the run it reads
+// a remounted terminal resyncs its controller when it first lays out; the exited step lets that land before it reads
 const RESYNC_SETTLE_MS = 1_000;
 
 // keys as the probe logs them: one hex chunk per line
@@ -912,24 +912,26 @@ export default function (_kit) {
                     return [ok, { wrote, beforeTop: before?.titleTop, ...seen, opens }];
                 });
 
-                await step("rendered: exited — X, which exited 1 before a session, shows the dimmed mark with its badge, the exit and its duration, Restart Claude and its own last lines; Restart runs it again and the view returns to starting", async () => {
+                await step("rendered: exited — X, which exited 1 before a session, shows the dimmed mark with its badge, the exit and its duration, Restart Claude and its own last lines; a remount of its terminal keeps it exited; Restart runs it again and the view returns to starting", async () => {
                     await focus(ctx.xId);
                     await clickToggle(h, "Rendered");
-                    // the terminal's first layout resyncs the controller; once that has run, the step starts the run it
-                    // reads from a clean marker, so whichever run came first, this one exits 1
-                    await wait(`${EMPTY} != null`);
-                    for (const end = Date.now() + WAIT_MS; Date.now() < end; await sleep(200)) {
-                        const st = await blockStatus(ctx.xBlock);
-                        if (st?.shellprocstatus === "running" || st?.shellprocstatus === "done") break;
-                    }
-                    await sleep(RESYNC_SETTLE_MS);
-                    rmSync(ctx.exitMarker, { force: true });
-                    await h.rpc("controllerresync", { tabid: ctx.xId, blockid: ctx.xBlock, forcerestart: true });
                     await wait(`(() => { const s = ${emptySeen}; return s?.phase === "exited" && s.after !== "" && (s.peekRows ?? []).length > 0; })()`);
                     await sleep(FOLD_MOTION_MS);
                     const seen = await h.ev(emptySeen);
                     const exitedStatus = await blockStatus(ctx.xBlock);
                     await h.shot(SHOT(3, "empty-exited"));
+                    // off the roster unmounts X's terminal; back on mounts a new one, whose first layout resyncs without
+                    // force, as an app reload does
+                    await focus(ctx.nId);
+                    await setRoster(h, ctx.roster.filter((a) => a.id !== ctx.xId));
+                    const unmounted = await wait(`!${viewOf(ctx.xId)}.termInDom`);
+                    await setRoster(h, ctx.roster);
+                    await focus(ctx.xId);
+                    await clickToggle(h, "Rendered");
+                    const relaidOut = await wait(`${viewOf(ctx.xId)}.termLaidOut`);
+                    await sleep(RESYNC_SETTLE_MS);
+                    const remounted = await h.ev(emptySeen);
+                    const remountedStatus = await blockStatus(ctx.xBlock);
                     const restart = seen?.buttons.find((b) => b.text === "Restart Claude");
                     const rows = (seen?.peekRows ?? []).map((r) => r.trim()).filter(Boolean);
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector("[data-no-transcript-restart]"); b?.click(); return b != null; })()`);
@@ -948,12 +950,17 @@ export default function (_kit) {
                         restart?.title === "Run the same launch again in this tab" &&
                         rows.at(-1) === EXIT_ROWS.at(-1) &&
                         !rows.some((r) => EXIT_BANNER.test(r)) &&
+                        unmounted &&
+                        relaidOut &&
+                        remounted?.phase === "exited" &&
+                        remountedStatus?.shellprocstatus === "done" &&
+                        remountedStatus.shellprocstartts === exitedStatus?.shellprocstartts &&
                         clicked &&
                         back &&
                         restartedStatus?.shellprocstatus === "running" &&
                         restartedStatus.shellprocstartts > (exitedStatus?.shellprocstartts ?? Infinity) &&
                         after?.title === "Starting Claude";
-                    return [ok, { ...seen, rows, exitedStatus, restartedStatus, afterPhase: after?.phase, afterTitle: after?.title }];
+                    return [ok, { ...seen, rows, exitedStatus, unmounted, relaidOut, remountedPhase: remounted?.phase, remountedStatus, restartedStatus, afterPhase: after?.phase, afterTitle: after?.title }];
                 });
 
                 await focus(ctx.aId);

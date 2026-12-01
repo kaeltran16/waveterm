@@ -274,6 +274,10 @@ func ResyncController(ctx context.Context, tabId string, blockId string, rtOpts 
 	if existing != nil {
 		status := existing.GetRuntimeStatus()
 		if status.ShellProcStatus == Status_Done {
+			// a terminal's first layout resyncs without force: a pre-session exit stays exited until Restart forces it
+			if keptBeforeSession(blockData.Meta, blockTabMeta(ctx, blockId)) {
+				return nil
+			}
 			log.Printf("destroying blockcontroller %s with done status before restart\n", blockId)
 			DestroyBlockController(blockId)
 			time.Sleep(100 * time.Millisecond)

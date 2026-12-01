@@ -4,6 +4,7 @@
 package blockcontroller
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -12,12 +13,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/filestore"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
+
+// TestMain gives the tests a real wstore in a throwaway data dir.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "blockcontroller-test-*")
+	if err != nil {
+		panic(err)
+	}
+	wavebase.DataHome_VarCache = dir
+	if err := wavebase.EnsureWaveDBDir(); err != nil {
+		panic(err)
+	}
+	if err := wstore.InitWStore(); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func TestAgentStatusEvent(t *testing.T) {
 	ev := AgentStatusEvent("abc", baseds.AgentState_Idle, "codex", 1717000000000)
@@ -129,6 +150,67 @@ func TestAgentShouldCloseOnExit(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: agentShouldCloseOnExit(%v, %v, %d) = %v, want %v", tc.name, tc.block, tc.tab, tc.exitCode, got, tc.want)
 		}
+	}
+}
+
+// an agent tab that exited before it reported a session stays exited when its terminal mounts again (a terminal's
+// first layout resyncs without force): only Restart, a forced resync, runs it again
+func TestResyncOfADoneController(t *testing.T) {
+	agentTab := waveobj.MetaMapType{"session:agent": "claude"}
+	afterSession := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{"/t/s.jsonl"}}
+	// a remote connection refuses the replacement's start, so a restart swaps the controller without running a process
+	const conn = "remote-host"
+	tests := []struct {
+		name      string
+		blockMeta waveobj.MetaMapType
+		tabMeta   waveobj.MetaMapType
+		force     bool
+		wantKept  bool
+	}{
+		{"agent tab exited before a session stays exited", nil, agentTab, false, true},
+		{"restart runs a pre-session exit again", nil, agentTab, true, false},
+		{"agent tab exited after a session restarts", afterSession, agentTab, false, false},
+		{"plain terminal restarts", nil, waveobj.MetaMapType{}, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tab := &waveobj.Tab{OID: uuid.NewString(), Meta: tc.tabMeta}
+			blockMeta := waveobj.MetaMapType{waveobj.MetaKey_Controller: BlockController_Cmd, waveobj.MetaKey_Connection: conn}
+			for k, v := range tc.blockMeta {
+				blockMeta[k] = v
+			}
+			block := &waveobj.Block{OID: uuid.NewString(), ParentORef: waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String(), Meta: blockMeta}
+			tab.BlockIds = []string{block.OID}
+			if err := wstore.DBInsert(ctx, tab); err != nil {
+				t.Fatal(err)
+			}
+			if err := wstore.DBInsert(ctx, block); err != nil {
+				t.Fatal(err)
+			}
+			sc := MakeShellController(tab.OID, block.OID, BlockController_Cmd, conn).(*ShellController)
+			sc.markRunning(nil)
+			sc.markExited(1)
+			registerController(block.OID, sc)
+			t.Cleanup(func() { DestroyBlockController(block.OID) })
+			before := *sc.GetRuntimeStatus()
+
+			// the replacement's refused start is the error a restart returns here; the controller says what happened
+			_ = ResyncController(ctx, tab.OID, block.OID, nil, tc.force)
+
+			kept := getController(block.OID) == Controller(sc)
+			if kept != tc.wantKept {
+				t.Fatalf("kept the done controller = %v, want %v", kept, tc.wantKept)
+			}
+			if !tc.wantKept {
+				return
+			}
+			after := *sc.GetRuntimeStatus()
+			if after.ShellProcStatus != Status_Done || after.ShellProcExitCode != before.ShellProcExitCode ||
+				after.ShellProcStartTs != before.ShellProcStartTs || after.ShellProcExitTs != before.ShellProcExitTs {
+				t.Fatalf("status = %+v, want it as it was: %+v", after, before)
+			}
+		})
 	}
 }
 
@@ -324,22 +406,7 @@ func (c *captureClient) SendEvent(_ string, event wps.WaveEvent) {
 // A store append can fail under load (the filestore's reload from sqlite outlasts DefaultTimeout). The chunk must
 // still reach the live terminal, and the store error must still reach the caller.
 func TestFailedAppendStillPublishesChunk(t *testing.T) {
-	dir, err := os.MkdirTemp("", "blockcontroller-test-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	savedDataHome := wavebase.DataHome_VarCache
-	wavebase.DataHome_VarCache = dir
-	t.Cleanup(func() {
-		wavebase.DataHome_VarCache = savedDataHome
-		// the filestore keeps its db open for the process, so windows refuses to delete it here
-		if err := os.RemoveAll(dir); err != nil {
-			t.Logf("leaving temp dir %s: %v", dir, err)
-		}
-	})
-	if err := wavebase.EnsureWaveDBDir(); err != nil {
-		t.Fatal(err)
-	}
+	// the db dir is TestMain's: wavebase caches the first one it ensures
 	if err := filestore.InitFilestore(); err != nil {
 		t.Fatal(err)
 	}
@@ -355,7 +422,7 @@ func TestFailedAppendStillPublishesChunk(t *testing.T) {
 	// no term file was ever made for this block, so the store append fails
 	const blockId = "failed-append-block"
 	chunk := []byte("output the store could not keep\r\n")
-	err = HandleAppendBlockFile(blockId, wavebase.BlockFile_Term, chunk)
+	err := HandleAppendBlockFile(blockId, wavebase.BlockFile_Term, chunk)
 	if err == nil {
 		t.Fatal("an append to a missing file must return the store error")
 	}

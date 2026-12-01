@@ -648,23 +648,45 @@ func emitAgentIdleOnExit(blockId string) {
 	}
 }
 
+// keptBeforeSession reports whether an exited agent-session block (tab meta session:agent) is kept because the
+// agent exited before it ever reported a session (no agent:transcripts entry): the tab stays so the cockpit can
+// show why it died and offer a restart, and only that restart runs it again. cmd:closeonexitforce overrides it.
+// Pure: no I/O.
+func keptBeforeSession(blockMeta waveobj.MetaMapType, tabMeta waveobj.MetaMapType) bool {
+	return !blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExitForce, false) &&
+		tabMeta.GetString(waveobj.MetaKey_SessionAgent, "") != "" &&
+		len(blockMeta.GetStringList(waveobj.MetaKey_AgentTranscripts)) == 0
+}
+
 // agentShouldCloseOnExit reports whether an exited block should be deleted. Agent-session
 // blocks (tab meta session:agent) close on any exit code unless the block opts out with
-// cmd:keeponexit, or the agent exited before it ever reported a session (no agent:transcripts
-// entry): that tab stays so the cockpit can show why it died and offer a restart. Non-agent
-// blocks keep the historical opt-in semantics. Pure: no I/O.
+// cmd:keeponexit, or keptBeforeSession keeps them. Non-agent blocks keep the historical
+// opt-in semantics. Pure: no I/O.
 func agentShouldCloseOnExit(blockMeta waveobj.MetaMapType, tabMeta waveobj.MetaMapType, exitCode int) bool {
+	if keptBeforeSession(blockMeta, tabMeta) {
+		return false
+	}
 	if blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExitForce, false) {
 		return true
 	}
 	if tabMeta.GetString(waveobj.MetaKey_SessionAgent, "") != "" {
-		if len(blockMeta.GetStringList(waveobj.MetaKey_AgentTranscripts)) == 0 {
-			return false
-		}
 		return !blockMeta.GetBool(waveobj.MetaKey_CmdKeepOnExit, false)
 	}
 	closeOnExit := blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExit, false)
 	return closeOnExit && exitCode == 0
+}
+
+// blockTabMeta is the meta of the tab holding a block, or empty meta when the tab cannot be read.
+func blockTabMeta(ctx context.Context, blockId string) waveobj.MetaMapType {
+	tabId, err := wstore.DBFindTabForBlockId(ctx, blockId)
+	if err != nil {
+		return waveobj.MetaMapType{}
+	}
+	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		return waveobj.MetaMapType{}
+	}
+	return tab.Meta
 }
 
 func checkCloseOnExit(blockId string, exitCode int) {
@@ -675,14 +697,7 @@ func checkCloseOnExit(blockId string, exitCode int) {
 		log.Printf("error getting block data: %v\n", err)
 		return
 	}
-	tabMeta := waveobj.MetaMapType{}
-	tabId, tabErr := wstore.DBFindTabForBlockId(ctx, blockId)
-	if tabErr == nil {
-		if tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId); err == nil {
-			tabMeta = tab.Meta
-		}
-	}
-	if !agentShouldCloseOnExit(blockData.Meta, tabMeta, exitCode) {
+	if !agentShouldCloseOnExit(blockData.Meta, blockTabMeta(ctx, blockId), exitCode) {
 		return
 	}
 	delayMs := blockData.Meta.GetFloat(waveobj.MetaKey_CmdCloseOnExitDelay, 2000)
