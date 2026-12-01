@@ -79,6 +79,8 @@ type BlockControllerRuntimeStatus struct {
 	ShellProcStatus   string `json:"shellprocstatus,omitempty"`
 	ShellProcConnName string `json:"shellprocconnname,omitempty"`
 	ShellProcExitCode int    `json:"shellprocexitcode"`
+	ShellProcStartTs  int64  `json:"shellprocstartts,omitempty"` // UnixMilli the current process started running
+	ShellProcExitTs   int64  `json:"shellprocexitts,omitempty"`  // UnixMilli it ended; a failed start has no start stamp
 	LastOutputTs      int64  `json:"lastoutputts,omitempty"`
 }
 
@@ -272,6 +274,10 @@ func ResyncController(ctx context.Context, tabId string, blockId string, rtOpts 
 	if existing != nil {
 		status := existing.GetRuntimeStatus()
 		if status.ShellProcStatus == Status_Done {
+			// a terminal's first layout resyncs without force: a pre-session exit stays exited until Restart forces it
+			if keptBeforeSession(blockData.Meta, blockTabMeta(ctx, blockId)) {
+				return nil
+			}
 			log.Printf("destroying blockcontroller %s with done status before restart\n", blockId)
 			DestroyBlockController(blockId)
 			time.Sleep(100 * time.Millisecond)

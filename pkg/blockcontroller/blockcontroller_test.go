@@ -4,6 +4,7 @@
 package blockcontroller
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -12,12 +13,32 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/filestore"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
+
+// TestMain gives the tests a real wstore in a throwaway data dir.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "blockcontroller-test-*")
+	if err != nil {
+		panic(err)
+	}
+	wavebase.DataHome_VarCache = dir
+	if err := wavebase.EnsureWaveDBDir(); err != nil {
+		panic(err)
+	}
+	if err := wstore.InitWStore(); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 func TestAgentStatusEvent(t *testing.T) {
 	ev := AgentStatusEvent("abc", baseds.AgentState_Idle, "codex", 1717000000000)
@@ -94,6 +115,14 @@ func TestOutputPublishDue(t *testing.T) {
 func TestAgentShouldCloseOnExit(t *testing.T) {
 	agentTab := waveobj.MetaMapType{"session:agent": "claude"}
 	plainTab := waveobj.MetaMapType{}
+	// a session that started records its transcript; meta read back from the store holds lists as []any
+	session := func(extra waveobj.MetaMapType) waveobj.MetaMapType {
+		m := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{"/t/s.jsonl"}}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
 	tests := []struct {
 		name     string
 		block    waveobj.MetaMapType
@@ -101,11 +130,16 @@ func TestAgentShouldCloseOnExit(t *testing.T) {
 		exitCode int
 		want     bool
 	}{
-		{"agent clean exit closes", waveobj.MetaMapType{}, agentTab, 0, true},
-		{"agent nonzero exit closes", waveobj.MetaMapType{}, agentTab, 1, true},
-		{"agent keeponexit keeps", waveobj.MetaMapType{"cmd:keeponexit": true}, agentTab, 0, false},
-		{"agent keeponexit keeps on nonzero too", waveobj.MetaMapType{"cmd:keeponexit": true}, agentTab, 1, false},
-		{"agent force closes over keeponexit", waveobj.MetaMapType{"cmd:keeponexit": true, "cmd:closeonexitforce": true}, agentTab, 1, true},
+		{"agent clean exit closes", session(nil), agentTab, 0, true},
+		{"agent nonzero exit closes", session(nil), agentTab, 1, true},
+		{"agent keeponexit keeps", session(waveobj.MetaMapType{"cmd:keeponexit": true}), agentTab, 0, false},
+		{"agent keeponexit keeps on nonzero too", session(waveobj.MetaMapType{"cmd:keeponexit": true}), agentTab, 1, false},
+		{"agent force closes over keeponexit", session(waveobj.MetaMapType{"cmd:keeponexit": true, "cmd:closeonexitforce": true}), agentTab, 1, true},
+		{"agent exit before a session keeps", waveobj.MetaMapType{}, agentTab, 0, false},
+		{"agent nonzero exit before a session keeps", waveobj.MetaMapType{}, agentTab, 1, false},
+		{"agent failed start keeps", waveobj.MetaMapType{}, agentTab, startFailedExitCode, false},
+		{"agent empty transcript list keeps", waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{}}, agentTab, 1, false},
+		{"agent force closes before a session", waveobj.MetaMapType{"cmd:closeonexitforce": true}, agentTab, 1, true},
 		{"plain terminal no flags keeps", waveobj.MetaMapType{}, plainTab, 0, false},
 		{"plain closeonexit clean exit closes", waveobj.MetaMapType{"cmd:closeonexit": true}, plainTab, 0, true},
 		{"plain closeonexit nonzero keeps", waveobj.MetaMapType{"cmd:closeonexit": true}, plainTab, 1, false},
@@ -116,6 +150,67 @@ func TestAgentShouldCloseOnExit(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: agentShouldCloseOnExit(%v, %v, %d) = %v, want %v", tc.name, tc.block, tc.tab, tc.exitCode, got, tc.want)
 		}
+	}
+}
+
+// an agent tab that exited before it reported a session stays exited when its terminal mounts again (a terminal's
+// first layout resyncs without force): only Restart, a forced resync, runs it again
+func TestResyncOfADoneController(t *testing.T) {
+	agentTab := waveobj.MetaMapType{"session:agent": "claude"}
+	afterSession := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{"/t/s.jsonl"}}
+	// a remote connection refuses the replacement's start, so a restart swaps the controller without running a process
+	const conn = "remote-host"
+	tests := []struct {
+		name      string
+		blockMeta waveobj.MetaMapType
+		tabMeta   waveobj.MetaMapType
+		force     bool
+		wantKept  bool
+	}{
+		{"agent tab exited before a session stays exited", nil, agentTab, false, true},
+		{"restart runs a pre-session exit again", nil, agentTab, true, false},
+		{"agent tab exited after a session restarts", afterSession, agentTab, false, false},
+		{"plain terminal restarts", nil, waveobj.MetaMapType{}, false, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tab := &waveobj.Tab{OID: uuid.NewString(), Meta: tc.tabMeta}
+			blockMeta := waveobj.MetaMapType{waveobj.MetaKey_Controller: BlockController_Cmd, waveobj.MetaKey_Connection: conn}
+			for k, v := range tc.blockMeta {
+				blockMeta[k] = v
+			}
+			block := &waveobj.Block{OID: uuid.NewString(), ParentORef: waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String(), Meta: blockMeta}
+			tab.BlockIds = []string{block.OID}
+			if err := wstore.DBInsert(ctx, tab); err != nil {
+				t.Fatal(err)
+			}
+			if err := wstore.DBInsert(ctx, block); err != nil {
+				t.Fatal(err)
+			}
+			sc := MakeShellController(tab.OID, block.OID, BlockController_Cmd, conn).(*ShellController)
+			sc.markRunning(nil)
+			sc.markExited(1)
+			registerController(block.OID, sc)
+			t.Cleanup(func() { DestroyBlockController(block.OID) })
+			before := *sc.GetRuntimeStatus()
+
+			// the replacement's refused start is the error a restart returns here; the controller says what happened
+			_ = ResyncController(ctx, tab.OID, block.OID, nil, tc.force)
+
+			kept := getController(block.OID) == Controller(sc)
+			if kept != tc.wantKept {
+				t.Fatalf("kept the done controller = %v, want %v", kept, tc.wantKept)
+			}
+			if !tc.wantKept {
+				return
+			}
+			after := *sc.GetRuntimeStatus()
+			if after.ShellProcStatus != Status_Done || after.ShellProcExitCode != before.ShellProcExitCode ||
+				after.ShellProcStartTs != before.ShellProcStartTs || after.ShellProcExitTs != before.ShellProcExitTs {
+				t.Fatalf("status = %+v, want it as it was: %+v", after, before)
+			}
+		})
 	}
 }
 
@@ -130,8 +225,13 @@ func TestFailedStartEndsLikeAnExit(t *testing.T) {
 	sc := MakeShellController("tab-1", "block-1", BlockController_Cmd, "").(*ShellController)
 	sc.failStart(errors.New("The filename or extension is too long."))
 
-	if st := sc.GetRuntimeStatus(); st.ShellProcStatus != Status_Done || st.ShellProcExitCode == 0 {
+	st := sc.GetRuntimeStatus()
+	if st.ShellProcStatus != Status_Done || st.ShellProcExitCode == 0 {
 		t.Fatalf("status = %q exit %d, want done with a nonzero exit", st.ShellProcStatus, st.ShellProcExitCode)
+	}
+	// no process ran, so there is an end but no start
+	if st.ShellProcStartTs != 0 || st.ShellProcExitTs == 0 {
+		t.Fatalf("stamps start %d exit %d, want an exit stamp only", st.ShellProcStartTs, st.ShellProcExitTs)
 	}
 	select {
 	case code := <-exited:
@@ -140,6 +240,51 @@ func TestFailedStartEndsLikeAnExit(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the outcome hook never heard the failed start")
+	}
+}
+
+// the cockpit shows how long a start has run and when it ended, across a reload, from these stamps
+func TestProcessStampsFollowStartAndExit(t *testing.T) {
+	cc := &captureClient{}
+	prevClient := wps.Broker.GetClient()
+	wps.Broker.SetClient(cc)
+	t.Cleanup(func() { wps.Broker.SetClient(prevClient) })
+	const subscriber = "process-stamps"
+	wps.Broker.Subscribe(subscriber, wps.SubscriptionRequest{Event: wps.Event_ControllerStatus, AllScopes: true})
+	t.Cleanup(func() { wps.Broker.Unsubscribe(subscriber, wps.Event_ControllerStatus) })
+	lastEvent := func() *BlockControllerRuntimeStatus {
+		cc.mu.Lock()
+		defer cc.mu.Unlock()
+		if len(cc.events) == 0 {
+			t.Fatal("no controllerstatus event was published")
+		}
+		return cc.events[len(cc.events)-1].Data.(*BlockControllerRuntimeStatus)
+	}
+
+	sc := MakeShellController("tab-1", "stamps-block", BlockController_Cmd, "").(*ShellController)
+	before := time.Now().UnixMilli()
+	sc.markRunning(nil)
+	running := sc.GetRuntimeStatus()
+	if running.ShellProcStartTs < before || running.ShellProcStartTs > time.Now().UnixMilli() || running.ShellProcExitTs != 0 {
+		t.Fatalf("running stamps start %d exit %d, want a start stamp from now and no exit", running.ShellProcStartTs, running.ShellProcExitTs)
+	}
+	if ev := lastEvent(); ev.ShellProcStartTs != running.ShellProcStartTs || ev.ShellProcExitTs != 0 {
+		t.Fatalf("running event stamps %d/%d, want %d/0", ev.ShellProcStartTs, ev.ShellProcExitTs, running.ShellProcStartTs)
+	}
+
+	sc.markExited(3)
+	done := sc.GetRuntimeStatus()
+	if done.ShellProcStatus != Status_Done || done.ShellProcStartTs != running.ShellProcStartTs || done.ShellProcExitTs < done.ShellProcStartTs {
+		t.Fatalf("done status %q stamps start %d exit %d, want done keeping the start and an exit after it", done.ShellProcStatus, done.ShellProcStartTs, done.ShellProcExitTs)
+	}
+	if ev := lastEvent(); ev.ShellProcStartTs != done.ShellProcStartTs || ev.ShellProcExitTs != done.ShellProcExitTs {
+		t.Fatalf("done event stamps %d/%d, want %d/%d", ev.ShellProcStartTs, ev.ShellProcExitTs, done.ShellProcStartTs, done.ShellProcExitTs)
+	}
+
+	// a restart runs a new process: its own start, and no exit yet
+	sc.markRunning(nil)
+	if again := sc.GetRuntimeStatus(); again.ShellProcStartTs < done.ShellProcExitTs || again.ShellProcExitTs != 0 {
+		t.Fatalf("restarted stamps start %d exit %d, want a fresh start and no exit", again.ShellProcStartTs, again.ShellProcExitTs)
 	}
 }
 
@@ -261,22 +406,7 @@ func (c *captureClient) SendEvent(_ string, event wps.WaveEvent) {
 // A store append can fail under load (the filestore's reload from sqlite outlasts DefaultTimeout). The chunk must
 // still reach the live terminal, and the store error must still reach the caller.
 func TestFailedAppendStillPublishesChunk(t *testing.T) {
-	dir, err := os.MkdirTemp("", "blockcontroller-test-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	savedDataHome := wavebase.DataHome_VarCache
-	wavebase.DataHome_VarCache = dir
-	t.Cleanup(func() {
-		wavebase.DataHome_VarCache = savedDataHome
-		// the filestore keeps its db open for the process, so windows refuses to delete it here
-		if err := os.RemoveAll(dir); err != nil {
-			t.Logf("leaving temp dir %s: %v", dir, err)
-		}
-	})
-	if err := wavebase.EnsureWaveDBDir(); err != nil {
-		t.Fatal(err)
-	}
+	// the db dir is TestMain's: wavebase caches the first one it ensures
 	if err := filestore.InitFilestore(); err != nil {
 		t.Fatal(err)
 	}
@@ -292,7 +422,7 @@ func TestFailedAppendStillPublishesChunk(t *testing.T) {
 	// no term file was ever made for this block, so the store append fails
 	const blockId = "failed-append-block"
 	chunk := []byte("output the store could not keep\r\n")
-	err = HandleAppendBlockFile(blockId, wavebase.BlockFile_Term, chunk)
+	err := HandleAppendBlockFile(blockId, wavebase.BlockFile_Term, chunk)
 	if err == nil {
 		t.Fatal("an append to a missing file must return the store error")
 	}

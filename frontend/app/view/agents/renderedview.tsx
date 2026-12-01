@@ -14,7 +14,7 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { ArrowUp, SquareTerminal } from "lucide-react";
+import { ArrowUp } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentComposerHandle } from "./agentcomposer";
@@ -27,6 +27,7 @@ import { showEarlierTranscript } from "./livetranscript";
 import { earlierAtomFor, entriesAtomFor, waitingAtomFor } from "./livetranscriptatoms";
 import { FileLinkContext } from "./markdownmessage";
 import { CommandChip, NarrationTimeline, PersonBubble } from "./narrationtimeline";
+import { NoTranscript } from "./notranscript";
 import { useTurnLive, useWorkingTail } from "./nowlineview";
 import { PermissionBand } from "./permissionband";
 import { anchorMarks } from "./permissionmodel";
@@ -37,14 +38,7 @@ import { footList, piFootList, type FootItem } from "./queuedprompts";
 import { NeedsInputPill, RenderedBrainstorm } from "./renderedbrainstorm";
 import { PinnedRow, useEntryRowView, useRenderedEntryRow } from "./renderedbsrows";
 import { RenderedComposer } from "./renderedcomposer";
-import {
-    askDocked,
-    isPickerCommand,
-    pickerFlipAtom,
-    shouldUnflip,
-    shouldUnflipAtBoundary,
-    toggleViewMode,
-} from "./renderedmode";
+import { askDocked, isPickerCommand, pickerFlipAtom, shouldUnflip, shouldUnflipAtBoundary } from "./renderedmode";
 import type { ReplyFileLink } from "./replyfilelinks";
 import { getLastHookAtom, getPromptBoundaryAtom } from "./session-models/agentstatusstore";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
@@ -52,7 +46,6 @@ import { ShowEarlier } from "./showearlier";
 import { JumpToLatestPill, useStickToBottom } from "./sticktobottom";
 import { stopAgent } from "./stopsend";
 import { subagentsByIdAtom } from "./subagentsstore";
-import { BODY_BUTTON } from "./tooldetailbody";
 import { useTranscriptContext, type TranscriptContext } from "./transcriptcontext";
 import { lastCanvasReveal } from "./transcriptlayout";
 import { TranscriptSkeleton } from "./transcriptskeleton";
@@ -378,24 +371,7 @@ export function RenderedView({ model, agent }: { model: AgentsViewModel; agent: 
                                 <TranscriptSkeleton />
                             </div>
                         ) : (
-                            // claude reports nothing before its folder-trust prompt is answered, so nothing says
-                            // whether the terminal waits on one: the hint names the chance and opens the terminal
-                            <div
-                                data-rendered-empty="no-transcript"
-                                className="flex flex-1 flex-col items-center justify-center gap-1.5 text-[13px] text-muted"
-                            >
-                                <span>No transcript for this session yet.</span>
-                                <span>Its terminal may be waiting for input.</span>
-                                <button
-                                    type="button"
-                                    data-rendered-show-terminal
-                                    onClick={() => toggleViewMode(agent.id)}
-                                    className={BODY_BUTTON}
-                                >
-                                    <SquareTerminal size={13} aria-hidden />
-                                    Show terminal
-                                </button>
-                            </div>
+                            <NoTranscript model={model} agent={agent} />
                         )}
                         {/* after the timeline, whose working line hides while the agent asks */}
                         {askShown ? <AskCard model={model} agent={agent} /> : null}

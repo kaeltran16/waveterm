@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { BlockService } from "@/app/store/services";
 import * as WOS from "@/app/store/wos";
 import { waveEventSubscribeSingle } from "@/app/store/wps";
 import { RpcApi } from "@/app/store/wshclientapi";
@@ -44,6 +45,38 @@ export function getStartErrorAtom(blockId: string): PrimitiveAtom<string | undef
     return errAtom;
 }
 
+// keyed like lastOutputAtoms; the block's latest controller status. Events are lost on reload, so a view that needs
+// one seeds it with seedControllerStatus
+const controllerStatusAtoms = new Map<string, PrimitiveAtom<BlockControllerRuntimeStatus | undefined>>();
+
+export function getControllerStatusAtom(blockId: string): PrimitiveAtom<BlockControllerRuntimeStatus | undefined> {
+    let statusAtom = controllerStatusAtoms.get(blockId);
+    if (!statusAtom) {
+        statusAtom = atom(undefined) as PrimitiveAtom<BlockControllerRuntimeStatus | undefined>;
+        controllerStatusAtoms.set(blockId, statusAtom);
+    }
+    return statusAtom;
+}
+
+// a seed answered after a newer event must not replace it, so the newest version wins
+function setControllerStatus(status: BlockControllerRuntimeStatus): void {
+    const statusAtom = getControllerStatusAtom(status.blockid);
+    const cur = globalStore.get(statusAtom);
+    if (cur == null || cur.version < status.version) {
+        globalStore.set(statusAtom, status);
+    }
+}
+
+export async function seedControllerStatus(blockId: string): Promise<void> {
+    if (globalStore.get(getControllerStatusAtom(blockId)) != null) {
+        return;
+    }
+    const status = await BlockService.GetControllerStatus(blockId);
+    if (status?.blockid) {
+        setControllerStatus(status);
+    }
+}
+
 // every controller start goes through here, so a refusal reaches the roster instead of only the console
 export async function resyncController(data: CommandControllerResyncData): Promise<void> {
     const errAtom = getStartErrorAtom(data.blockid);
@@ -54,6 +87,12 @@ export async function resyncController(data: CommandControllerResyncData): Promi
         throw e;
     }
     globalStore.set(errAtom, undefined);
+}
+
+// the one restart path: the block's own launch (its cmd:args) run again in tabId
+export async function restartController(tabId: string, blockId: string, rtopts?: RuntimeOpts): Promise<void> {
+    await RpcApi.ControllerDestroyCommand(TabRpcClient, blockId);
+    await resyncController({ tabid: tabId, blockid: blockId, forcerestart: true, rtopts });
 }
 
 // the UI's agent tabs open through the backend. The broadcast carrying the new tab can trail the reply, so the tab
@@ -88,6 +127,7 @@ export function setupControllerStatusSubscription() {
             if (!data?.blockid) {
                 return;
             }
+            setControllerStatus(data);
             if (data.shellprocstatus === "done") {
                 globalStore.set(getProcExitAtom(data.blockid), { code: data.shellprocexitcode, at: Date.now() });
             } else if (data.shellprocstatus === "running") {

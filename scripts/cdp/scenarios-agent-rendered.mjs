@@ -2,7 +2,9 @@
 // claude agents backed by real tabs: A (no controller, so keys sent to it fail) with a transcript of a prompt, prose,
 // a go test run, a git diff, an image Read and five chart blocks; P, whose block runs the key probe
 // (fixtures/keyprobe.mjs), so the keys typed into its pty are read back from a file; E with an empty transcript; N
-// with none; L with a transcript longer than the live stream's tail. Statuses, permission requests and an ask are raised over rpc as the hooks would. Transcripts and the
+// with none, whose block runs a process that prints nothing and stays up; X with none, whose block runs a script that
+// exits 1 on its first run and stays up on the next (a marker file in the temp dir); L with a transcript longer than
+// the live stream's tail. Statuses, permission requests and an ask are raised over rpc as the hooks would. Transcripts and the
 // probe's file live in a temp dir; teardown publishes a Stop for every fixture block, clears the ask, restores the
 // roster, closes the tabs and removes the dir. The last turn appended to A has a thinking-only message and a reply naming
 // a real file under the temp dir, by a path long enough to ellipsize.
@@ -57,6 +59,37 @@ const COMPOSER_IDLE_MAX_PX = 110;
 // what the fixture agents report: the box's context ring reads it
 const USAGE = { contextpct: 6, contextmax: 1_000_000 };
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
+
+// N's process: up and silent, so its terminal shows nothing until a step writes to it
+const SILENT_CMD = "node -e 'setInterval(Object,1e9)'";
+// claude's folder-trust prompt as the peek step writes it onto N's screen: eight rows, so the card shows the last six
+const TRUST_ROWS = [
+    " Do you trust the files in this folder?",
+    "",
+    " C:\\Users\\dev\\fx-rendered",
+    "",
+    " ❯ 1. Yes, proceed",
+    "   2. No, exit",
+    "",
+    " Enter to confirm · Esc to exit",
+];
+const PEEK_MAX = 6;
+// X's script: the first run (no marker) writes the marker, prints its lines and exits 1; a later run stays up
+const EXIT_ROWS = ["x-fixture: launching claude", "x-fixture: claude gave up before a session"];
+const EXIT_ONCE_JS = (rows) => `const fs = require("fs");
+const marker = process.argv[2];
+if (!fs.existsSync(marker)) {
+    fs.writeFileSync(marker, "");
+    for (const row of ${JSON.stringify(rows)}) console.log(row);
+    process.exitCode = 1;
+} else {
+    setInterval(Object, 1e9);
+}
+`;
+// the cmd controller's exit lines, which the peek must not end on
+const EXIT_BANNER = /^(process finished with exit code|\[command exited|\[shell terminated)/;
+// a remounted terminal resyncs its controller when it first lays out; the exited step lets that land before it reads
+const RESYNC_SETTLE_MS = 1_000;
 
 // keys as the probe logs them: one hex chunk per line
 const SHIFT_TAB = "1b5b5a";
@@ -562,7 +595,23 @@ export default function (_kit) {
                         },
                     });
                     const e = await makeTab(h, ctx, { label: `rendered-e-${tag}` });
-                    const n = await makeTab(h, ctx, { label: `rendered-n-${tag}` });
+                    const n = await makeTab(h, ctx, {
+                        label: `rendered-n-${tag}`,
+                        blockMeta: { view: "term", controller: "cmd", cmd: SILENT_CMD, "cmd:cwd": "~" },
+                    });
+                    // no cmd:keeponexit: the backend keeps an agent tab that exits before it reports a session
+                    ctx.exitScript = join(ctx.dir, "exit-once.cjs");
+                    ctx.exitMarker = join(ctx.dir, "exit-once.marker");
+                    writeFileSync(ctx.exitScript, EXIT_ONCE_JS(EXIT_ROWS));
+                    const x = await makeTab(h, ctx, {
+                        label: `rendered-x-${tag}`,
+                        blockMeta: {
+                            view: "term",
+                            controller: "cmd",
+                            cmd: `node '${ctx.exitScript}' '${ctx.exitMarker}'`,
+                            "cmd:cwd": "~",
+                        },
+                    });
                     const l = await makeTab(h, ctx, { label: `rendered-l-${tag}`, blockMeta: { view: "term", controller: null } });
                     Object.assign(ctx, {
                         aPath,
@@ -572,8 +621,11 @@ export default function (_kit) {
                         pBlock: p.blockId,
                         eId: e.tabId,
                         nId: n.tabId,
+                        nBlock: n.blockId,
+                        xId: x.tabId,
+                        xBlock: x.blockId,
                         lId: l.tabId,
-                        blocks: [a.blockId, p.blockId, e.blockId, n.blockId, l.blockId],
+                        blocks: [a.blockId, p.blockId, e.blockId, n.blockId, x.blockId, l.blockId],
                     });
                     // the meta change can start a probe that ends at once; the file the restarted one writes is the proof
                     // a live probe is reading
@@ -590,6 +642,7 @@ export default function (_kit) {
                         rosterAgent(p.tabId, p.blockId, `rendered-p-${tag}`, pPath),
                         rosterAgent(e.tabId, e.blockId, `rendered-e-${tag}`, ePath),
                         rosterAgent(n.tabId, n.blockId, `rendered-n-${tag}`, null),
+                        rosterAgent(x.tabId, x.blockId, `rendered-x-${tag}`, null),
                         rosterAgent(l.tabId, l.blockId, `rendered-l-${tag}`, lPath),
                     ];
                     await setRoster(h, ctx.roster);
@@ -758,29 +811,156 @@ export default function (_kit) {
                     return [ok, seen];
                 });
 
-                await step("rendered: empty states — E shows the skeleton; N shows the no-transcript line, says its terminal may be waiting for input, and Show terminal opens the terminal", async () => {
+                await step("rendered: skeleton — E, whose transcript is empty, shows the skeleton", async () => {
                     await focus(ctx.eId);
                     await clickToggle(h, "Rendered");
                     const skeleton = await wait(`${RV}?.querySelector('[data-rendered-empty="skeleton"]') != null`);
                     await h.shot(SHOT(3, "empty-skeleton"));
-                    await focus(ctx.nId);
-                    await clickToggle(h, "Rendered");
-                    await wait(`${RV}?.querySelector('[data-rendered-empty="no-transcript"]') != null`);
-                    const none = await h.ev(`(${RV}?.querySelector('[data-rendered-empty="no-transcript"]')?.textContent ?? "").replace(/\\s+/g, " ").trim()`);
-                    await h.shot(SHOT(3, "empty-no-transcript"));
-                    const clicked = await h.ev(`(() => { const b = ${RV}?.querySelector("[data-rendered-show-terminal]"); b?.click(); return b != null; })()`);
+                    return [skeleton, { skeleton }];
+                });
+
+                const EMPTY = `${RV}?.querySelector('[data-rendered-empty="no-transcript"]')`;
+                // what the empty state shows, as text, with the title's top for the header-moves check
+                const emptySeen = `(() => {
+                    ${flatJs}
+                    const el = ${EMPTY};
+                    if (!el) return null;
+                    const q = (sel) => el.querySelector(sel);
+                    const peek = q("[data-no-transcript-peek]");
+                    return {
+                        phase: el.getAttribute("data-no-transcript-phase"),
+                        title: flat(q("[data-no-transcript-title]")),
+                        titleTop: q("[data-no-transcript-title]")?.getBoundingClientRect().top ?? null,
+                        meta: flat(q("[data-no-transcript-meta]")),
+                        elapsed: flat(q("[data-no-transcript-elapsed]")),
+                        exit: flat(q("[data-no-transcript-exit]")),
+                        after: flat(q("[data-no-transcript-after]")),
+                        text: flat(el),
+                        dot: q("[data-no-transcript-dot]") != null,
+                        badge: q("[data-no-transcript-badge]") != null,
+                        markOpacity: Number(getComputedStyle(q("[data-no-transcript-mark] img") ?? el).opacity),
+                        buttons: [...el.querySelectorAll("button")].map((b) => ({ text: flat(b), title: b.title })),
+                        peekLabel: peek ? flat(peek.querySelector("[data-no-transcript-peek-label]")) : null,
+                        peekRows: peek ? [...peek.querySelectorAll("[data-no-transcript-peek-body] > div")].map((d) => d.textContent) : null,
+                    };
+                })()`;
+                const blockStatus = (blockId) =>
+                    agentPage(
+                        h,
+                        `const { getControllerStatusAtom } = await mod("app/view/agents/agentcontrollerstore.ts");
+                        return globalStore.get(getControllerStatusAtom(${JSON.stringify(blockId)})) ?? null;`
+                    );
+                // the empty state's Show terminal opens the terminal; Rendered brings the view back
+                const showTerminalOpens = async (id, sel) => {
+                    const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector(${JSON.stringify(sel)}); b?.click(); return b != null; })()`);
                     await wait(`${RV} == null`);
-                    const term = await h.ev(viewOf(ctx.nId));
+                    const term = await h.ev(viewOf(id));
                     await clickToggle(h, "Rendered");
                     await wait(`${RV} != null`);
+                    return clicked && !term.rendered && term.termShown;
+                };
+
+                await step("rendered: starting — N, whose terminal printed nothing, shows its live mark, Starting Claude, its project and elapsed time, the hint, and a Show terminal that opens the terminal", async () => {
+                    await focus(ctx.nId);
+                    await clickToggle(h, "Rendered");
+                    await wait(`(${emptySeen})?.elapsed ? true : false`);
+                    const seen = await h.ev(emptySeen);
+                    await h.shot(SHOT(3, "empty-starting"));
+                    const ghost = seen?.buttons.find((b) => b.text === "Show terminal");
+                    const opens = await showTerminalOpens(ctx.nId, "button[data-rendered-show-terminal]");
                     const ok =
-                        skeleton &&
-                        none.startsWith("No transcript for this session yet.") &&
-                        none.includes("waiting for input") &&
+                        seen?.phase === "starting" &&
+                        seen.dot &&
+                        seen.title === "Starting Claude" &&
+                        seen.meta.startsWith("fx-rendered") &&
+                        /^(<1s|\d+s|\d+m \d+s)$/.test(seen.elapsed) &&
+                        seen.text.includes("Its transcript appears here once it reports a session.") &&
+                        !seen.text.includes("No transcript for this session yet.") &&
+                        seen.peekLabel == null &&
+                        ghost?.title === "Show terminal (V)" &&
+                        opens;
+                    return [ok, { ...seen, opens }];
+                });
+
+                await step("rendered: terminal peek — the folder-trust prompt written to N's terminal shows in a Terminal · last 6 lines card whose Show terminal opens the terminal, and the header does not move", async () => {
+                    const before = await h.ev(emptySeen);
+                    const wrote = await agentPage(
+                        h,
+                        `const { termForBlock } = await mod("app/view/term/termscreen.ts");
+                        const t = termForBlock(${JSON.stringify(ctx.nBlock)});
+                        if (!t?.write) return false;
+                        t.write(${JSON.stringify(TRUST_ROWS.join("\r\n"))});
+                        return true;`
+                    );
+                    await wait(`(${emptySeen})?.peekLabel != null`);
+                    // the card grows in (moment 6b) before the header is measured against it
+                    await sleep(FOLD_MOTION_MS);
+                    const seen = await h.ev(emptySeen);
+                    await h.shot(SHOT(3, "empty-terminal-peek"));
+                    const cardButton = seen?.buttons.find((b) => b.text === "Show terminal");
+                    const opens = await showTerminalOpens(ctx.nId, "[data-no-transcript-peek] button[data-rendered-show-terminal]");
+                    const ok =
+                        wrote &&
+                        seen?.phase === "starting" &&
+                        seen.peekLabel === `· last ${PEEK_MAX} lines` &&
+                        JSON.stringify(seen.peekRows.map((r) => r.trim())) === JSON.stringify(TRUST_ROWS.slice(-PEEK_MAX).map((r) => r.trim())) &&
+                        seen.buttons.length === 1 &&
+                        cardButton?.title === "Show terminal (V)" &&
+                        before?.titleTop != null &&
+                        Math.abs(seen.titleTop - before.titleTop) <= FIT_PX &&
+                        opens;
+                    return [ok, { wrote, beforeTop: before?.titleTop, ...seen, opens }];
+                });
+
+                await step("rendered: exited — X, which exited 1 before a session, shows the dimmed mark with its badge, the exit and its duration, Restart Claude and its own last lines; a remount of its terminal keeps it exited; Restart runs it again and the view returns to starting", async () => {
+                    await focus(ctx.xId);
+                    await clickToggle(h, "Rendered");
+                    await wait(`(() => { const s = ${emptySeen}; return s?.phase === "exited" && s.after !== "" && (s.peekRows ?? []).length > 0; })()`);
+                    await sleep(FOLD_MOTION_MS);
+                    const seen = await h.ev(emptySeen);
+                    const exitedStatus = await blockStatus(ctx.xBlock);
+                    await h.shot(SHOT(3, "empty-exited"));
+                    // off the roster unmounts X's terminal; back on mounts a new one, whose first layout resyncs without
+                    // force, as an app reload does
+                    await focus(ctx.nId);
+                    await setRoster(h, ctx.roster.filter((a) => a.id !== ctx.xId));
+                    const unmounted = await wait(`!${viewOf(ctx.xId)}.termInDom`);
+                    await setRoster(h, ctx.roster);
+                    await focus(ctx.xId);
+                    await clickToggle(h, "Rendered");
+                    const relaidOut = await wait(`${viewOf(ctx.xId)}.termLaidOut`);
+                    await sleep(RESYNC_SETTLE_MS);
+                    const remounted = await h.ev(emptySeen);
+                    const remountedStatus = await blockStatus(ctx.xBlock);
+                    const restart = seen?.buttons.find((b) => b.text === "Restart Claude");
+                    const rows = (seen?.peekRows ?? []).map((r) => r.trim()).filter(Boolean);
+                    const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector("[data-no-transcript-restart]"); b?.click(); return b != null; })()`);
+                    const back = await wait(`(${emptySeen})?.phase === "starting"`);
+                    const restartedStatus = await blockStatus(ctx.xBlock);
+                    const after = await h.ev(emptySeen);
+                    await h.shot(SHOT(3, "empty-restarted"));
+                    const ok =
+                        seen?.phase === "exited" &&
+                        seen.badge &&
+                        !seen.dot &&
+                        seen.markOpacity < 1 &&
+                        seen.title === "Claude exited before it started a session" &&
+                        seen.exit === "exit 1" &&
+                        /^after (<1s|\d+s)$/.test(seen.after) &&
+                        restart?.title === "Run the same launch again in this tab" &&
+                        rows.at(-1) === EXIT_ROWS.at(-1) &&
+                        !rows.some((r) => EXIT_BANNER.test(r)) &&
+                        unmounted &&
+                        relaidOut &&
+                        remounted?.phase === "exited" &&
+                        remountedStatus?.shellprocstatus === "done" &&
+                        remountedStatus.shellprocstartts === exitedStatus?.shellprocstartts &&
                         clicked &&
-                        !term.rendered &&
-                        term.termShown;
-                    return [ok, { skeleton, none, clicked, term }];
+                        back &&
+                        restartedStatus?.shellprocstatus === "running" &&
+                        restartedStatus.shellprocstartts > (exitedStatus?.shellprocstartts ?? Infinity) &&
+                        after?.title === "Starting Claude";
+                    return [ok, { ...seen, rows, exitedStatus, unmounted, relaidOut, remountedPhase: remounted?.phase, remountedStatus, restartedStatus, afterPhase: after?.phase, afterTitle: after?.title }];
                 });
 
                 await focus(ctx.aId);

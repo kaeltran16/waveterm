@@ -32,6 +32,8 @@ const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 const COMPACT_PX = 380;
 // a layout box's rounding slack
 const FIT_PX = 2;
+// the empty state's headline top below the scroll area's: the boards' 150px offset, then the 44px mark and its 14px gap
+const EMPTY_TITLE_TOP_PX = 208;
 
 // the first prompt is long enough for the bubble's clamp; the last one is the prompt the bar pins
 const LONG_PROMPT = Array.from({ length: 16 }, (_, i) => `Step ${i + 1}: check the retry backoff and note what you find.`).join("\n");
@@ -368,23 +370,29 @@ export const renderedShell = {
             return [ready && shown, { ready, shown }];
         });
 
-        await step("Empty: a tab with no transcript shows the centred line", async () => {
+        await step("Empty: a tab with no transcript shows the starting headline, centred across and top-anchored at the boards' offset", async () => {
             const ready = await focus(ctx.nId);
-            await wait(`${RV}?.querySelector('[data-rendered-empty="no-transcript"]') != null`);
+            await wait(`${RV}?.querySelector('[data-rendered-empty="no-transcript"] [data-no-transcript-title]') != null`);
             const seen = await h.ev(`(() => {
                 const el = ${RV}?.querySelector('[data-rendered-empty="no-transcript"]');
+                const title = el?.querySelector("[data-no-transcript-title]");
                 const scroll = ${SCROLL};
-                if (!el || !scroll) return null;
+                if (!title || !scroll) return null;
                 const range = document.createRange();
-                range.selectNodeContents(el);
+                range.selectNodeContents(title);
                 const t = range.getBoundingClientRect();
                 const s = scroll.getBoundingClientRect();
-                return { text: el.textContent.trim(), dx: Math.abs((t.left + t.right) / 2 - (s.left + s.right) / 2), dy: Math.abs((t.top + t.bottom) / 2 - (s.top + s.bottom) / 2) };
+                return { title: title.textContent.trim(), text: el.textContent, dx: Math.abs((t.left + t.right) / 2 - (s.left + s.right) / 2), top: title.getBoundingClientRect().top - s.top };
             })()`);
             await h.shot(SHOT(5, "empty"));
-            // the hint and Show terminal under the line are agent-rendered's to check
-            const ok = ready && (seen?.text ?? "").startsWith("No transcript for this session yet.") && seen.dx <= FIT_PX && seen.dy <= FIT_PX;
-            return [ok, { ready, ...seen }];
+            // the rest of the board (elapsed, hint, peek, Show terminal) is agent-rendered's to check
+            const ok =
+                ready &&
+                seen?.title === "Starting Claude" &&
+                !seen.text.includes("No transcript for this session yet.") &&
+                seen.dx <= FIT_PX &&
+                Math.abs(seen.top - EMPTY_TITLE_TOP_PX) <= FIT_PX;
+            return [ok, { ready, ...seen, text: undefined }];
         });
 
         await step("Compact: the fixture at 380 px with a nowLine draws the working line without the tool count", async () => {
