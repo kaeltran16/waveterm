@@ -381,6 +381,7 @@ describe("Escape on the Boards surface", () => {
         expect(liveEscapes(boards)).toEqual(["boards:clear"]);
         const clear = vi.fn();
         canvas = registerBoardEscape(clear);
+        canvas.setOwns(true);
         buildGlobalBindings(model)
             .find((b) => b.id === "boards:clear")!
             .run(boards);
