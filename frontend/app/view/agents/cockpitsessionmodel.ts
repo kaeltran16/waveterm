@@ -493,6 +493,9 @@ function rowStarts(item: LayoutItem): number[] {
 // the thumbnail's cut: back from the newest entry, across turns, until the rows the timeline draws for them reach
 // rows. Laid out as the timeline lays them out (layoutTranscript), so the count is of rendered rows, not entries
 export function fillEntries(entries: AgentEntry[], rows: number, active: boolean): AgentEntry[] {
+    if (rows <= 0) {
+        return [];
+    }
     const starts = layoutTranscript(entries, { active }).flatMap(rowStarts);
     return starts.length <= rows ? entries : entries.slice(starts[starts.length - rows]);
 }

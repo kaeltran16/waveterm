@@ -371,25 +371,39 @@ describe("fillEntries", () => {
     const you = (text: string): AgentEntry => ({ kind: "user", text });
     const ran = (target: string): AgentEntry => ({ kind: "action", verb: "Bash", target, outcome: "ok" });
 
-    // from: the index of the first entry kept
-    it.each<[string, AgentEntry[], number, boolean, number]>([
-        ["keeps every entry when they draw fewer rows than the budget", [you("a"), say("A")], 8, false, 0],
-        ["crosses back into an earlier turn", [you("a"), say("A"), you("b"), say("B")], 3, false, 1],
+    it.each<[string, AgentEntry[], number, boolean, AgentEntry[]]>([
+        [
+            "keeps every entry when they draw fewer rows than the budget",
+            [you("a"), say("A")],
+            8,
+            false,
+            [you("a"), say("A")],
+        ],
+        [
+            "crosses back into an earlier turn",
+            [you("a"), say("A"), you("b"), say("B")],
+            3,
+            false,
+            [say("A"), you("b"), say("B")],
+        ],
         [
             "counts a finished turn's folded work as one row",
             [you("a"), ran("x"), ran("y"), ran("z"), say("A"), you("b"), say("B")],
             4,
             false,
-            1,
+            [ran("x"), ran("y"), ran("z"), say("A"), you("b"), say("B")],
         ],
         [
             "counts each step of the live turn as a row",
             [you("a"), say("A"), you("b"), ran("x"), ran("y"), ran("z")],
             2,
             true,
-            4,
+            [ran("y"), ran("z")],
         ],
-    ])("%s", (_, entries, rows, active, from) => {
-        expect(fillEntries(entries, rows, active)).toEqual(entries.slice(from));
+        ["keeps no entries on a zero budget", [you("a"), say("A")], 0, false, []],
+        ["keeps no entries on a zero budget for an empty transcript", [], 0, false, []],
+        ["keeps no entries on a negative budget", [you("a"), say("A")], -1, true, []],
+    ])("%s", (_, entries, rows, active, kept) => {
+        expect(fillEntries(entries, rows, active)).toEqual(kept);
     });
 });
