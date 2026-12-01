@@ -448,7 +448,7 @@ function useEdgeFade() {
 
 // a fresh iframe paints only once its page loads, long after a view fade ends: fading on load is what shows. A
 // click focuses the board, so the keys it relays come back through the iframe
-export function BoardIframe({ src, title, style }: { src: string; title: string; style: CSSProperties }) {
+function BoardIframe({ src, title, style }: { src: string; title: string; style: CSSProperties }) {
     const [loaded, setLoaded] = useState(false);
     const ref = useRef<HTMLIFrameElement>(null);
     useEffect(() => listenBoardKeys(ref.current!, src), [src]);

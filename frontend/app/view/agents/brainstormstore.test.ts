@@ -23,7 +23,6 @@ import {
     openBrainstormBoard,
     openBrainstormDesign,
     openBrainstormHistory,
-    openQuestionScope,
     setBrainstormMode,
     setReviewCursor,
     toggleReviewRow,
@@ -366,17 +365,6 @@ describe("openBrainstormAt", () => {
             openBrainstormAt("a1", { board: RAIL });
             // the sent answer reads as the question gone, and nothing is decided yet to name them
             expect(opened().labels).toEqual(["Rail", "Strip", "Page"]);
-        });
-
-        it("openQuestionScope is the approaches' scope during the judge's wait, and none once a line is sent", () => {
-            expect(openQuestionScope(null)).toBeNull();
-            arrangeOn(WEIGHING);
-            expect(openQuestionScope(getBrainstorm("a1")!)?.tabs.map((t) => t.label)).toEqual([
-                "1 · Strip first",
-                "2 · Rail first",
-            ]);
-            updateBrainstorm("a1", (s) => ({ ...s, sent: { kind: "answer", at: 1, modifiedMs: null } }));
-            expect(openQuestionScope(getBrainstorm("a1")!)).toBeNull();
         });
     });
 });

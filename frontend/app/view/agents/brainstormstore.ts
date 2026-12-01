@@ -15,7 +15,6 @@ import {
     brainstormFilePath,
     brainstormWait,
     builderCheckView,
-    judgeWait,
     samePath,
     seenMark,
     shownFile,
@@ -25,10 +24,8 @@ import {
     type SeenMark,
     type SentLine,
 } from "./brainstormmodel";
-import { questionScope } from "./brainstormwindowmodel";
 import { canvasDir, type CanvasBoard } from "./canvasmodel";
 import { attachCanvas, openCanvasWindow } from "./canvasstore";
-import type { WindowScope } from "./canvaswindowmodel";
 import { closeWorkspaceTab, openWorkspaceTab } from "./workspacestore";
 
 export type BrainstormState = {
@@ -213,20 +210,6 @@ export function openBrainstormBoard(agentId: string, canvas: string, board: stri
     }
     attachCanvas(agentId, { topic: canvas, dir: canvasDir(s.cwd, canvas), projectDir: s.cwd, board }, now);
     openCanvasWindow(agentId, { board });
-}
-
-// the open question's window scope, which the Canvas tab's row tags read. null when no scope applies (no question, the
-// agent writing over it outside the judge's wait, or none of its boards on the canvas)
-export function openQuestionScope(s: BrainstormState | null): WindowScope | null {
-    const f = shownBrainstormFile(s);
-    if (s == null || f == null) {
-        return null;
-    }
-    return questionScope(
-        f,
-        s.boards.map((b) => b.name),
-        judgeWait(f, s.sent != null)
-    );
 }
 
 export function openBrainstormDesign(agentId: string, open: boolean): void {

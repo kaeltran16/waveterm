@@ -218,7 +218,7 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
         case "brainstorm":
             return name ? `Brainstorm · ${name}` : "Brainstorm";
         case "canvas":
-            return name ? `Canvas · ${name}` : "Canvas";
+            return name ? `Mockups · ${name}` : "Mockups";
         case "board":
             return "Boards";
         case "task":

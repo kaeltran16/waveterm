@@ -260,9 +260,9 @@ describe("tabLabel", () => {
 
     it("names the brainstorm and the canvas by their topic, and by kind alone without one", () => {
         expect(tabLabel({ kind: "brainstorm" }, "tag search")).toBe("Brainstorm · tag search");
-        expect(tabLabel({ kind: "canvas" }, "import-screen")).toBe("Canvas · import-screen");
+        expect(tabLabel({ kind: "canvas" }, "import-screen")).toBe("Mockups · import-screen");
         expect(tabLabel({ kind: "brainstorm" }, undefined)).toBe("Brainstorm");
-        expect(tabLabel({ kind: "canvas" }, "")).toBe("Canvas");
+        expect(tabLabel({ kind: "canvas" }, "")).toBe("Mockups");
     });
 
     it("names Docs plainly and an Initiative by its title, and by kind alone until the title loads", () => {
