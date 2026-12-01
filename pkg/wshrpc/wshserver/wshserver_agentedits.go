@@ -55,6 +55,27 @@ var spellingCache = struct {
 	m map[string]func(string) string
 }{m: map[string]func(string) string{}}
 
+// maxCheckouts bounds the checkouts and anchors kept: a few per agent's cwd
+const maxCheckouts = 64
+
+type knownCheckout struct {
+	head string // agentedits.HeadState when co was read
+	co   agentedits.Checkout
+}
+
+// each call read the checkout with a git launch (about 20 ms on Windows) though HEAD rarely moves between polls
+var checkoutCache = struct {
+	sync.Mutex
+	m map[string]knownCheckout
+}{m: map[string]knownCheckout{}}
+
+// the newest first-parent commit before a time is fixed once HEAD's commit is, so it is kept per checkout root,
+// HEAD and session start
+var anchorCache = struct {
+	sync.Mutex
+	m map[string]string
+}{m: map[string]string{}}
+
 type builtCommits struct {
 	sum       string
 	base, end string
@@ -97,7 +118,7 @@ func readAgentEdits(ctx context.Context, data wshrpc.CommandGitAgentEditsData) (
 	if data.TranscriptPath == "" {
 		return nothingToShow(reasonNoTranscript), 0, false, nil
 	}
-	co, err := agentedits.CheckoutOf(ctx, data.Cwd)
+	co, err := checkoutOf(ctx, data.Cwd)
 	switch {
 	case errors.Is(err, agentedits.ErrNotRepo):
 		return nothingToShow(reasonNotRepo), 0, false, nil
@@ -173,7 +194,7 @@ func checkoutAt(ctx context.Context, root, prefix string) (string, agentedits.Ch
 	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
 		dir = root
 	}
-	co, err := agentedits.CheckoutOf(ctx, dir)
+	co, err := checkoutOf(ctx, dir)
 	if err != nil {
 		return "", co, fmt.Errorf("reading the checkout the agent edited, %s: %w", dir, err)
 	}
@@ -209,7 +230,7 @@ func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l 
 		return noEdits(l), nil
 	}
 	// CommitBefore answers "" for no anchor; HEAD then stands in for the session start
-	anchor, _ := gitinfo.CommitBefore(ctx, cwd, l.SessionStart)
+	anchor := commitBefore(ctx, cwd, co, l.SessionStart)
 	if anchor == "" {
 		anchor = co.Head
 	}
@@ -247,6 +268,55 @@ func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l 
 		}
 	}
 	return rtn, nil
+}
+
+// checkoutOf is agentedits.CheckoutOf, reused while dir's HEAD state is unchanged. A failure is never kept, so a
+// directory that becomes a repository or gets its first commit is read again.
+func checkoutOf(ctx context.Context, dir string) (agentedits.Checkout, error) {
+	// read before git, so a HEAD that moves during the read leaves a key that no longer matches
+	head, known := agentedits.HeadState(dir)
+	if known {
+		checkoutCache.Lock()
+		c, ok := checkoutCache.m[dir]
+		checkoutCache.Unlock()
+		if ok && c.head == head {
+			return c.co, nil
+		}
+	}
+	co, err := agentedits.CheckoutOf(ctx, dir)
+	if err != nil || !known {
+		return co, err
+	}
+	checkoutCache.Lock()
+	if len(checkoutCache.m) >= maxCheckouts {
+		clear(checkoutCache.m)
+	}
+	checkoutCache.m[dir] = knownCheckout{head: head, co: co}
+	checkoutCache.Unlock()
+	return co, nil
+}
+
+// commitBefore is gitinfo.CommitBefore on co.Head, not the live HEAD, so the answer matches its key. Only a
+// found commit is kept: "" may be a failed read.
+func commitBefore(ctx context.Context, cwd string, co agentedits.Checkout, sessionStart int64) string {
+	key := fmt.Sprintf("%s\x00%s\x00%d", co.Root, co.Head, sessionStart)
+	anchorCache.Lock()
+	anchor, ok := anchorCache.m[key]
+	anchorCache.Unlock()
+	if ok {
+		return anchor
+	}
+	anchor, _ = gitinfo.CommitBefore(ctx, cwd, co.Head, sessionStart)
+	if anchor == "" {
+		return ""
+	}
+	anchorCache.Lock()
+	if len(anchorCache.m) >= maxCheckouts {
+		clear(anchorCache.m)
+	}
+	anchorCache.m[key] = anchor
+	anchorCache.Unlock()
+	return anchor
 }
 
 func treeSpelling(ctx context.Context, root, anchor string) (func(string) string, error) {
