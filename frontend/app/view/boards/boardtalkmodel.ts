@@ -1,9 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// What a board says about its talk, on the Boards surface and in its agent's workspace tab: the talk column's items,
-// the tab's one line above its ask bar, the ask box and the bar's input, the facts, the agent chip and its picker,
-// and the switcher's rows. Pure: no React, no RPC.
+// What a board says about its talk: on the Boards surface the talk column's items, the ask box and its input, the
+// facts, the agent chip and its picker, and the switcher's rows; in its agent's Board tab, its row. Pure: no React, no
+// RPC.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { liveAgentsForProject } from "@/app/view/code/codehandoff";
@@ -28,9 +28,6 @@ const BOARD_AGENT_RUNTIMES = new Set(["claude", "pi"]);
 // the roster and the server both read an agent with no runtime as claude
 const DEFAULT_RUNTIME = "claude";
 
-// where the talk column renders: the workspace tab expanded over the center, or the Boards surface
-export type Placement = "expanded" | "surface";
-
 // a forwarded turn's forward; "sending" is the moment between the drawer's flag and the forwarder's first state
 export type ForwardState = "held" | "sent" | "replied" | "needsagent" | "sending";
 
@@ -39,8 +36,7 @@ export type Reroute = "agent" | "draw";
 
 export type TalkItem =
     | { kind: "question"; turnId: string; text: string; on?: string; rerouted?: string }
-    // asked: in the agent's workspace, "the agent asked" with its request line alone (its words are the agent's own)
-    | { kind: "briefing"; turnId: string; from: string; time: string; text: string; ask?: string; asked?: boolean }
+    | { kind: "briefing"; turnId: string; from: string; time: string; text: string; ask?: string }
     | {
           kind: "reply";
           turnId: string;
@@ -55,8 +51,7 @@ export type TalkItem =
           line: string;
           reply?: string; // the copied reply, where the transcript is not in view
           reason?: string; // needsagent: why
-          agentTabId?: string; // replied: the agent that answered
-          way?: "open" | "back"; // replied: Open agent on the surface, Back to the transcript expanded
+          agentTabId?: string; // replied: the agent that answered, which Open agent opens
           reroute: Reroute;
       }
     | { kind: "working"; turnId: string; slow: boolean; elapsed: string; waiting: boolean }
@@ -142,9 +137,9 @@ function hasDrawing(t: BoardTurn): boolean {
     return (t.added ?? 0) + (t.changed ?? 0) + (t.removed ?? 0) > 0;
 }
 
-function headItem(t: BoardTurn, now: number, placement: Placement): TalkItem | null {
+function headItem(t: BoardTurn, now: number): TalkItem | null {
     if (t.briefing != null) {
-        const item: TalkItem = {
+        return {
             kind: "briefing",
             turnId: t.id,
             from: t.briefing.from,
@@ -152,11 +147,6 @@ function headItem(t: BoardTurn, now: number, placement: Placement): TalkItem | n
             text: t.briefing.text,
             ask: t.briefing.ask || undefined,
         };
-        if (placement !== "surface") {
-            item.text = "";
-            item.asked = true;
-        }
-        return item;
     }
     if (t.kept || !t.question) {
         return null;
@@ -203,7 +193,7 @@ function forwardLine(t: BoardTurn, agent: BoardAgent | undefined, now: number): 
     }
 }
 
-function forwardItem(t: BoardTurn, agent: BoardAgent | undefined, placement: Placement, now: number): TalkItem {
+function forwardItem(t: BoardTurn, agent: BoardAgent | undefined, now: number): TalkItem {
     const f = t.forward;
     const state = forwardState(f);
     const item: Extract<TalkItem, { kind: "forward" }> = {
@@ -216,7 +206,6 @@ function forwardItem(t: BoardTurn, agent: BoardAgent | undefined, placement: Pla
     if (state === "replied") {
         item.reply = f.reply ?? "";
         item.agentTabId = f.tabid;
-        item.way = placement === "surface" ? "open" : "back";
     }
     if (state === "needsagent" && f.reason) {
         item.reason = capitalize(f.reason.trim());
@@ -224,13 +213,7 @@ function forwardItem(t: BoardTurn, agent: BoardAgent | undefined, placement: Pla
     return item;
 }
 
-function stateItem(
-    t: BoardTurn,
-    first: boolean,
-    now: number,
-    agent: BoardAgent | undefined,
-    placement: Placement
-): TalkItem | null {
+function stateItem(t: BoardTurn, first: boolean, now: number, agent: BoardAgent | undefined): TalkItem | null {
     switch (t.state) {
         case "waiting":
             return { kind: "working", turnId: t.id, slow: false, elapsed: "", waiting: true };
@@ -255,7 +238,7 @@ function stateItem(
             return item;
         }
         case "forwarded":
-            return forwardItem(t, agent, placement, now);
+            return forwardItem(t, agent, now);
         case "asks":
             return {
                 kind: "asks",
@@ -277,15 +260,15 @@ function stateItem(
     }
 }
 
-export function talkItems(talk: BoardTalk, now: number, placement: Placement): TalkItem[] {
+export function talkItems(talk: BoardTalk, now: number): TalkItem[] {
     const items: TalkItem[] = [];
     let seenAnswered = false;
     for (const t of talk.turns ?? []) {
-        const head = headItem(t, now, placement);
+        const head = headItem(t, now);
         if (head != null) {
             items.push(head);
         }
-        const state = stateItem(t, !seenAnswered, now, talk.agent, placement);
+        const state = stateItem(t, !seenAnswered, now, talk.agent);
         if (state != null) {
             items.push(state);
         }
@@ -296,54 +279,45 @@ export function talkItems(talk: BoardTalk, now: number, placement: Placement): T
     return items;
 }
 
-// the line above the workspace tab's ask bar (decision 4): the newest turn, only while it is unresolved
-export type BarLineState = "drawing" | "asks" | "failed" | "forward";
+// what a board's row in its agent's Board tab says beyond its facts: its newest turn while it draws, waits on your
+// choice (New board from this, Keep it here), or failed (Retry)
+export type BoardRowStatus =
+    | { kind: "drawing" }
+    | { kind: "asks"; turnId: string; text: string }
+    | { kind: "failed"; turnId: string; reason: string };
 
-export interface BarLine {
-    turnId: string;
-    state: BarLineState; // asks: New board from this, Keep it here; failed: Retry; forward: Draw instead
-    text: string; // your line, or the agent's request
-    detail: string;
-    elapsed?: string; // drawing: the time so far, once it runs
-    needs: boolean; // waits on you: it breathes
+export interface BoardRow {
+    name: string;
+    facts: string; // "2 drawings · drawn 10:27"
+    newest: string | null; // the newest drawing's title
+    status: BoardRowStatus | null;
 }
 
-// a forward already in the transcript, or answered there, needs no line
-const FORWARD_UNRESOLVED = new Set<ForwardState>(["sending", "held", "needsagent"]);
-
-function barText(t: BoardTurn): string {
-    return t.briefing != null ? t.briefing.ask || t.briefing.text : (t.question ?? "");
-}
-
-export function barLine(talk: BoardTalk | null, now: number): BarLine | null {
-    const t = talk?.turns?.at(-1);
-    if (t == null) {
-        return null;
-    }
-    const line = { turnId: t.id, text: barText(t), needs: false };
-    switch (t.state) {
+function rowStatus(t: BoardTurn | undefined): BoardRowStatus | null {
+    switch (t?.state) {
         case "waiting":
-            return { ...line, state: "drawing", detail: "Waiting" };
-        case "answering": {
-            const ms = now - t.ts;
-            const detail = ms >= SLOW_AFTER_MS ? "Still drawing" : "Drawing";
-            return { ...line, state: "drawing", detail, elapsed: elapsedText(ms) };
-        }
+        case "answering":
+            return { kind: "drawing" };
         case "asks":
-            return t.choice ? null : { ...line, state: "asks", detail: "wants a new board", needs: true };
+            // the agent's request, else the line you asked
+            return t.choice
+                ? null
+                : { kind: "asks", turnId: t.id, text: t.briefing?.ask || t.briefing?.text || t.question || "" };
         case "failed":
-            return { ...line, state: "failed", detail: "couldn't answer" };
-        case "forwarded": {
-            const state = forwardState(t.forward);
-            if (!FORWARD_UNRESOLVED.has(state)) {
-                return null;
-            }
-            const detail = forwardLine(t, talk.agent, now);
-            return { ...line, state: "forward", detail, needs: state === "needsagent" };
-        }
+            return { kind: "failed", turnId: t.id, reason: capitalize((t.reason ?? "").trim()) };
         default:
             return null;
     }
+}
+
+// the facts are the list's; the newest drawing's title and what waits are the talk's, none until it is read
+export function boardRow(info: BoardInfo, talk: BoardTalk | null, now: number): BoardRow {
+    const drawings = info.drawings ?? 0;
+    const drawn = info.drawnts ? ` · drawn ${talkTime(info.drawnts, now)}` : "";
+    const facts = drawings === 0 ? "no drawings yet" : `${plural(drawings, "drawing")}${drawn}`;
+    const turns = talk?.turns ?? [];
+    const newest = turns.filter((t) => t.state === "answered" && hasDrawing(t) && !!t.title).at(-1)?.title ?? null;
+    return { name: info.name, facts, newest, status: rowStatus(turns.at(-1)) };
 }
 
 function turnInFlight(talk: BoardTalk | null): boolean {

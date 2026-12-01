@@ -27,6 +27,7 @@ import { BoardAgentChip } from "./boardagentpicker";
 import { BoardAskForm, NewBoardDialog, startsWithLines, type BoardAskFormProps } from "./boardaskform";
 import { boardFormAtom, type BoardFormRequest } from "./boardformrequest";
 import { copyElements } from "./boardmodel";
+import { boardsShownAtom } from "./boardplacement";
 import {
     boardListAtom,
     boardsBackAtom,
@@ -221,6 +222,13 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
     };
     useEffect(reloadList, [channelId]);
 
+    // the drawer's toast stays quiet about the board shown here
+    const shownId = board?.id ?? null;
+    useEffect(() => {
+        globalStore.set(boardsShownAtom, channelId != null && shownId != null ? { channelId, boardId: shownId } : null);
+        return () => globalStore.set(boardsShownAtom, null);
+    }, [channelId, shownId]);
+
     // a project opens on its most recently active board
     useEffect(() => {
         if (channelId != null && list != null && board == null && boards.length > 0) {
@@ -376,7 +384,7 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
             column = (
                 <BoardTalk
                     about={aboutTitle(talk.about, project)}
-                    items={talkItems(talk, now, "surface")}
+                    items={talkItems(talk, now)}
                     ask={askBox(talk, view.selection.label, view.asking, !!loadError, view.editing)}
                     shownTurnId={view.shownTurnId}
                     onAsk={view.onAsk}

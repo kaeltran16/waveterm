@@ -6,9 +6,9 @@
 // then acks it with the shape ids it added or changed. An answer that cannot land stays in the inbox for the next
 // try, so a reload or a restart loses nothing; opening a board reads its inbox again, so a board fixed and opened
 // takes its waiting answers then. One answer per board is in flight at a time, oldest first. It also toasts an
-// agent's briefing turn once it is answered, asks you, or fails (decision 14), unless you are looking at the tied
-// agent's workspace (boardplacement.ts); your own asks get no toast. A join puts the board's tab in its agent's
-// workspace.
+// agent's briefing turn once it is answered, asks you, or fails (decision 14), unless the board is on screen
+// (boardplacement.ts); your own asks get no toast. A join, and each of those outcomes, puts the board's row in its
+// agent's Board tab.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -17,11 +17,11 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
 import type { AgentsViewModel } from "../agents/agents";
-import { paneShape } from "../agents/workspacemodel";
-import { joinWorkspaceTab, rendersNow, workspaceAtom } from "../agents/workspacestore";
+import { paneShape, tabKey, type BoardRef } from "../agents/workspacemodel";
+import { joinWorkspaceBoard, rendersNow, workspaceAtom } from "../agents/workspacestore";
 import { openTarget } from "../jarvis/openref";
 import { BoardFileError, parseBoardFile, serializeBoard } from "./boardmodel";
-import { drawerToastShows } from "./boardplacement";
+import { boardsShownAtom, drawerToastShows } from "./boardplacement";
 import { boardListAtom, liveBoardApply, onLiveBoardRegistered, setOpenBoard } from "./boardstore";
 
 const SAVE_TRIES = 3;
@@ -41,14 +41,17 @@ async function boardEntry(channelId: string, boardId: string): Promise<BoardInfo
     }
 }
 
-// whether the cockpit shows the tied agent's workspace, where the board itself shows what the toast would say
-function toastShowsNow(model: AgentsViewModel, agentTabId: string | undefined): boolean {
+// whether the board is off screen, so the toast says something nothing in view does
+function toastShowsNow(model: AgentsViewModel, board: BoardRef): boolean {
     const focusId = globalStore.get(model.focusIdAtom);
-    return drawerToastShows(agentTabId, {
+    const ws = focusId != null ? globalStore.get(workspaceAtom(focusId)) : null;
+    const active = ws?.tabs.find((t) => tabKey(t) === ws.active);
+    return drawerToastShows(board, {
         surface: globalStore.get(model.surfaceAtom),
-        focusId,
+        onBoards: globalStore.get(boardsShownAtom),
         renders: focusId != null && rendersNow(model, focusId),
-        pane: focusId != null ? paneShape(globalStore.get(workspaceAtom(focusId))) : "none",
+        pane: ws != null ? paneShape(ws) : "none",
+        rows: active?.kind === "board" ? active.boards : [],
     });
 }
 
@@ -158,7 +161,12 @@ export function startBoardApplier(model: AgentsViewModel): () => void {
 
     async function toastBriefing(data: BoardUpdateData): Promise<void> {
         const board = await boardEntry(data.channelid, data.boardid);
-        if (!toastShowsNow(model, board?.agenttabid)) {
+        const ref = { channelId: data.channelid, boardId: data.boardid };
+        // a row comes back for Retry, or after its tab was closed between the briefing and its outcome
+        if (board?.agenttabid) {
+            joinWorkspaceBoard(board.agenttabid, ref);
+        }
+        if (!toastShowsNow(model, ref)) {
             return;
         }
         // a toast still names something when the list can't be read
@@ -213,12 +221,8 @@ export function startBoardApplier(model: AgentsViewModel): () => void {
             } else if (data.what === "talk") {
                 onTalk(data);
             } else if (data.what === "join" && data.boardid && data.agenttabid) {
-                // the join can come before the turn's list and talk updates; the tab loads its board itself
-                joinWorkspaceTab(model, data.agenttabid, {
-                    kind: "board",
-                    channelId: data.channelid,
-                    boardId: data.boardid,
-                });
+                // the join can come before the turn's list and talk updates; the row loads its board itself
+                joinWorkspaceBoard(data.agenttabid, { channelId: data.channelid, boardId: data.boardid });
                 // Boards then opens on it too, but never swaps the board you are reading there
                 if (globalStore.get(model.surfaceAtom) !== "boards") {
                     setOpenBoard(data.channelid, data.boardid);

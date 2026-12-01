@@ -1,10 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// A board's talk column (boards B1, B4-B7, B11, A2, W2): About, the turns and the ask box, on the Boards surface and
-// in the agent's workspace tab expanded. A turn is drawn or sent to the board's agent, and each of yours can go the
-// other way. Thin render: the items and the ask box's words come from boardtalkmodel.ts, and every action is the
-// caller's. The workspace tab passes no ask: its ask bar sits under the canvas.
+// A board's talk column on the Boards surface (boards B1, B4-B7, B11, A2): About, the turns and the ask box. A turn is
+// drawn or sent to the board's agent, and each of yours can go the other way. Thin render: the items and the ask box's
+// words come from boardtalkmodel.ts, and every action is the caller's.
 
 import { useChangeFlash } from "@/app/element/motionhooks";
 import { cardVariants, changeFlashClass, settleClass } from "@/app/element/motiontokens";
@@ -38,7 +37,7 @@ const FROM_SEPARATOR = " · ";
 export interface BoardTalkProps {
     about: string; // the About chip's title: "the waveterm code", "claude · waveterm"
     items: TalkItem[];
-    ask?: AskState; // the ask box under the turns; none where the caller asks elsewhere
+    ask: AskState; // the ask box under the turns
     shownTurnId: string | null; // whose Show is on
     onAsk: (question: string) => void; // Enter asks, Shift Enter new line; empty does nothing
     onShow: (turnId: string, shapeIds: string[]) => void;
@@ -47,7 +46,6 @@ export interface BoardTalkProps {
     onChoice: (turnId: string, choice: "keep" | "new") => void;
     onReroute: (turnId: string) => void; // send the other way
     onOpenAgent: (tabId: string) => void;
-    onBack?: () => void; // Back to the transcript, where the talk is expanded over it
     // a turn that needs an agent: the project's live claude and pi agents, picking one, or starting one
     agentChoices: AgentChoice[];
     project: string;
@@ -88,15 +86,7 @@ function Question({ item }: { item: Extract<TalkItem, { kind: "question" }> }) {
     );
 }
 
-export function RerouteButton({
-    turnId,
-    to,
-    onReroute,
-}: {
-    turnId: string;
-    to: "agent" | "draw";
-    onReroute: () => void;
-}) {
+function RerouteButton({ turnId, to, onReroute }: { turnId: string; to: "agent" | "draw"; onReroute: () => void }) {
     return (
         <button
             type="button"
@@ -110,14 +100,6 @@ export function RerouteButton({
 }
 
 function Briefing({ item }: { item: Extract<TalkItem, { kind: "briefing" }> }) {
-    if (item.asked) {
-        return (
-            <div className="flex flex-col gap-1">
-                <span className="text-[11.5px] text-muted">the agent asked · {item.time}</span>
-                {item.ask ? <span className="text-[12.5px] text-ink-mid">{item.ask}</span> : null}
-            </div>
-        );
-    }
     return (
         <div className="flex flex-col gap-2 rounded-lg border border-edge-mid px-[11px] py-[9px]">
             <span className="flex items-center gap-[7px] text-[12px]">
@@ -188,7 +170,7 @@ function Forward({
     item: Extract<TalkItem, { kind: "forward" }>;
     props: Pick<
         BoardTalkProps,
-        "onReroute" | "onOpenAgent" | "onBack" | "agentChoices" | "project" | "onPickAgent" | "onStartAgent"
+        "onReroute" | "onOpenAgent" | "agentChoices" | "project" | "onPickAgent" | "onStartAgent"
     >;
 }) {
     // the line changing under you (waiting to sent, sent to answered) flashes once (moment 14)
@@ -231,7 +213,7 @@ function Forward({
                 />
             ) : null}
             <span className="flex items-center gap-3">
-                {item.way === "open" && item.agentTabId ? (
+                {item.agentTabId ? (
                     <button
                         type="button"
                         data-board-open-agent={item.agentTabId}
@@ -239,16 +221,6 @@ function Forward({
                         className={cn(TEXT_BTN, "text-accent-soft hover:text-primary")}
                     >
                         Open agent
-                    </button>
-                ) : null}
-                {item.way === "back" && props.onBack != null ? (
-                    <button
-                        type="button"
-                        data-board-back
-                        onClick={props.onBack}
-                        className={cn(TEXT_BTN, "text-accent-soft hover:text-primary")}
-                    >
-                        Back to the transcript
                     </button>
                 ) : null}
                 {reroute}
@@ -541,7 +513,7 @@ export function BoardTalk(props: BoardTalkProps) {
                     </AnimatePresence>
                 </div>
             )}
-            {ask != null ? <AskBox ask={ask} onAsk={props.onAsk} onStop={props.onStop} /> : null}
+            <AskBox ask={ask} onAsk={props.onAsk} onStop={props.onStop} />
         </aside>
     );
 }

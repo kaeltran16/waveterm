@@ -44,13 +44,17 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { AgentsViewModel, SurfaceKey } from "../agents/agents";
 import type { AgentVM } from "../agents/agentsviewmodel";
+import { viewModeAtom } from "../agents/renderedmode";
+import type { WorkspaceTab } from "../agents/workspacemodel";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "../agents/workspacestore";
 import { startBoardApplier } from "./boardapplier";
 import { parseBoardFile } from "./boardmodel";
+import { boardsShownAtom } from "./boardplacement";
 import { openBoardByChannelAtom, registerLiveBoard } from "./boardstore";
 
 const BOARD = "0a1b2c3d";
-const BOARD_KEY = `board:${BOARD}`;
+const BOARD_KEY = "board";
+const BOARD_TAB: WorkspaceTab = { kind: "board", boards: [{ channelId: "c1", boardId: BOARD }] };
 const AGENT = "tab-applier";
 const OTHER = "tab-applier-other";
 
@@ -115,6 +119,8 @@ beforeEach(() => {
     rpc.BoardReadCommand.mockResolvedValue(readRtn("rev-1"));
     rpc.BoardSaveCommand.mockResolvedValue({ rev: "rev-2" });
     showAgent("cockpit", undefined);
+    globalStore.set(boardsShownAtom, null);
+    globalStore.set(viewModeAtom(AGENT), "rendered");
 });
 
 afterEach(() => {
@@ -277,21 +283,59 @@ describe("toasts by placement", () => {
         });
     }
 
-    it("stays quiet while the Agent surface shows the tied agent with its board pane open", async () => {
+    async function settled(): Promise<void> {
+        await vi.waitFor(() => expect(rpc.BoardListCommand).toHaveBeenCalled());
+        await new Promise((r) => setTimeout(r, 20));
+    }
+
+    it("stays quiet while the tied agent's pane shows its Board tab with the board's row", async () => {
         tiedList();
-        openWorkspaceTab(AGENT, { kind: "board", channelId: "c1", boardId: BOARD });
+        openWorkspaceTab(AGENT, BOARD_TAB);
         showAgent("agent", AGENT);
         stop = startBoardApplier(model);
         emit(briefingTalk("answered"));
         emit(briefingTalk("failed"));
-        await vi.waitFor(() => expect(rpc.BoardListCommand).toHaveBeenCalled());
-        await new Promise((r) => setTimeout(r, 20));
+        await settled();
         expect(pushToast).not.toHaveBeenCalled();
+    });
+
+    it("stays quiet while Boards shows the board", async () => {
+        tiedList();
+        showAgent("boards", AGENT);
+        globalStore.set(boardsShownAtom, { channelId: "c1", boardId: BOARD });
+        stop = startBoardApplier(model);
+        emit(briefingTalk("answered"));
+        await settled();
+        expect(pushToast).not.toHaveBeenCalled();
+    });
+
+    it("toasts while the tied agent's pane shows another tab, the board's row joining behind it", async () => {
+        tiedList();
+        openWorkspaceTab(AGENT, { kind: "changes", selected: null });
+        showAgent("agent", AGENT);
+        stop = startBoardApplier(model);
+        emit(briefingTalk("answered"));
+        await vi.waitFor(() => expect(pushToast).toHaveBeenCalledOnce());
+        const ws = globalStore.get(workspaceAtom(AGENT));
+        expect(ws.tabs).toEqual([{ kind: "changes", selected: null }, BOARD_TAB]);
+        expect(ws.active).toBe("changes");
+        expect(ws.unseen).toEqual([BOARD_KEY]);
+    });
+
+    it("toasts while the tied agent shows its terminal, though its Board tab lists the board", async () => {
+        tiedList();
+        globalStore.set(viewModeAtom(AGENT), "terminal");
+        openWorkspaceTab(AGENT, BOARD_TAB);
+        showAgent("agent", AGENT);
+        stop = startBoardApplier(model);
+        emit(briefingTalk("asks"));
+        await vi.waitFor(() => expect(pushToast).toHaveBeenCalledOnce());
+        expect(pushToast.mock.calls[0][0].title).toBe("The drawer asks you on Escalation");
     });
 
     it("toasts while another surface shows, and its Open goes through the router from the board's agent", async () => {
         tiedList();
-        openWorkspaceTab(AGENT, { kind: "board", channelId: "c1", boardId: BOARD });
+        openWorkspaceTab(AGENT, BOARD_TAB);
         showAgent("boards", AGENT);
         stop = startBoardApplier(model);
         emit(briefingTalk("answered"));
@@ -317,18 +361,18 @@ describe("toasts by placement", () => {
 });
 
 describe("joins", () => {
-    it("adds the board's tab behind the active one, unseen, in the joining agent's workspace", async () => {
+    it("adds the board's row behind the active tab, unseen, in the joining agent's workspace", async () => {
         openWorkspaceTab(AGENT, { kind: "changes", selected: null });
         stop = startBoardApplier(model);
         emit({ channelid: "c1", boardid: BOARD, what: "join", agenttabid: AGENT });
         const ws = globalStore.get(workspaceAtom(AGENT));
-        expect(ws.tabs.map((t) => t.kind)).toEqual(["changes", "board"]);
+        expect(ws.tabs).toEqual([{ kind: "changes", selected: null }, BOARD_TAB]);
         expect(ws.active).toBe("changes");
         expect(ws.unseen).toEqual([BOARD_KEY]);
         expect(pushToast).not.toHaveBeenCalled();
     });
 
-    it("moves the tab out of the agent it was with", async () => {
+    it("moves the row out of the agent it was with", async () => {
         openWorkspaceTab(AGENT, { kind: "changes", selected: null });
         openWorkspaceTab(OTHER, { kind: "changes", selected: null });
         stop = startBoardApplier(model);
@@ -336,6 +380,16 @@ describe("joins", () => {
         emit({ channelid: "c1", boardid: BOARD, what: "join", agenttabid: OTHER });
         expect(globalStore.get(workspaceAtom(AGENT)).tabs.map((t) => t.kind)).toEqual(["changes"]);
         expect(globalStore.get(workspaceAtom(OTHER)).tabs.map((t) => t.kind)).toEqual(["changes", "board"]);
+    });
+
+    it("brings a closed Board tab back with the board when a briefing turn's outcome lands", async () => {
+        rpc.BoardListCommand.mockResolvedValue({
+            project: "waveterm",
+            boards: [{ id: BOARD, name: "Escalation", channelid: "c1", path: "", createdts: 1, agenttabid: AGENT }],
+        });
+        stop = startBoardApplier(model);
+        emit(briefingTalk("failed"));
+        await vi.waitFor(() => expect(globalStore.get(workspaceAtom(AGENT)).tabs).toEqual([BOARD_TAB]));
     });
 
     it.each([
