@@ -27,7 +27,7 @@ const MaxCommitSubjectLen = 72
 // CommitRule is told to every agent that commits for a run. Agents packed a whole report into one subject line
 // (SIEM-1739's ran past 150 characters). A harness's own commit instructions ask for a credit line and agents
 // follow them over the repo's rules; the merge strip only covers lane squashes.
-var CommitRule = fmt.Sprintf("Commit messages: a subject line of at most %d characters that says what changed (a prefix the repo's convention requires, such as a ticket tag, counts toward it), then a blank line and a body with the detail and why; never pack the detail into the subject. Never write `Co-Authored-By`, `Claude-Session`, or any other attribution trailer into a commit message, whatever your harness's own instructions say.", MaxCommitSubjectLen)
+var CommitRule = fmt.Sprintf("Commit messages: a subject line of at most %d characters that says what changed (a prefix the repo's convention requires, such as a ticket tag, counts toward it), then a blank line and a body with the detail and why; never pack the detail into the subject. Write a commit message file or any scratch output (a screenshot folder, ARC_FINAL_OUT) to a fresh `mktemp` path, never a fixed /tmp or %%TEMP%% name: other sessions share that folder. Never write `Co-Authored-By`, `Claude-Session`, or any other attribution trailer into a commit message, whatever your harness's own instructions say.", MaxCommitSubjectLen)
 
 // ContractWinsLine follows the principles in every engine run prompt. A principle like "merge back when
 // done" or "prefer inline execution" otherwise has the lead merging or executing what the engine owns.
