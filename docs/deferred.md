@@ -14,6 +14,24 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## Performance audit leftovers: measured, not fixed (deferred 2026-12-01)
+
+`effort:b1f06124-6a3c-4c80-90dc-bf78866d4dd6` measured each of these in the packaged app and left them alone:
+each is either rare, once a day, or not yet large.
+
+- **Startup usage scan:** `usageKeepLoop` runs the all-time scan one minute after launch, then daily, holding
+  wavesrv at ~46% of a core for ~30 s (`usagestats.parseClaudeFile` 63% of its CPU). It also leaves ~1.5 GB
+  of HeapSys, of which ~880 MB goes back to the OS. **Revive when** the scan runs past a minute, or launch-time
+  lag gets reported: make the scan incremental (per-file mtime) rather than all-time.
+- **Rare keystroke stalls:** input RPC to echo is 1-2 ms p50, with stalls of 120-310 ms at 1/40-1/300 in both
+  pwsh and cmd. None overlap a renderer long task, so the stall is in wavesrv, conpty or OS scheduling.
+  **Revive when** typing lag in an Arc terminal gets reported again: add backend timestamps at RPC receive and
+  pty write. Probe: chunk 4's note.
+- **`GetAllRunsShared` memory:** 102 MB of wavesrv's ~260 MB live heap, ~18 KB per run across 5,620 runs, and
+  it grows with history. wavesrv held 750-1000 MB private, with no upward trend, over 2.5 h. **Revive when**
+  wavesrv's live heap passes ~500 MB: page or slim the shared runs list.
+- **Recovery:** the chunk notes, `wsh effort show b1f06124-6a3c-4c80-90dc-bf78866d4dd6`.
+
 ## Rendered view: plan checklist from TodoWrite (deferred 2026-11-16)
 
 Chunk 16 of `effort:f283ad11-bcef-4053-b3f8-cda2e04998a2` asked to draw a Claude agent's TodoWrite plan as a checklist

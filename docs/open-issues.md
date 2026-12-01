@@ -110,6 +110,11 @@ Cockpit and surfaces:
 - **Incremental stateful transcript projection** — only if the capped re-project profiles hot (CDP /
   React-DevTools pass against a populated cockpit first).
 
+Performance (audit 2026-12-01):
+
+- **Three measured costs left unfixed** (2026-12-01) — the startup usage scan, rare 120-310 ms keystroke
+  stalls, and `GetAllRunsShared` memory growing with run history; each revives on its own trigger.
+
 Orchestrator:
 
 - **Plan-skill bench** (2026-11-16) — the tooling shipped 2026-11-17 (`scripts/bench/README.md`); the replay
