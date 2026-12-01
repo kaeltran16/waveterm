@@ -273,6 +273,8 @@ const pointer = (h, at) => h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved
 const tileCenter = (h, k) =>
     h.ev(`(() => { const r = document.querySelector('[data-cockpit-thumb="${S[k].id}"] [data-thumb-transcript]').getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+// no tile mid-transition: its rect is where it rests
+const TILES_SETTLED = `[...document.querySelectorAll("[data-cockpit-thumb]")].every((t) => t.getAnimations().length === 0)`;
 // over the surface's title, clear of every tile
 const pointerAway = async (h) => {
     const at = await h.ev(`(() => { const r = document.querySelector("[data-cockpit-surface] h1").getBoundingClientRect();
@@ -442,7 +444,9 @@ export const cockpitPolish = {
             JSON.stringify({ thin: thin && { headerW: thin.headerW, project: thin.project, name: thin.name, chipKept: thin.chipKept, ageKept: thin.ageKept }, wide: wide && { headerW: wide.headerW, project: wide.project } })
         );
 
-        await waitBoard(h, `(b) => b.board?.grid === "3x4"`);
+        // the grid reads 3x4 at the commit, while each tile still slides from its narrow rect (the refit), so a center
+        // read then can sit outside Kafka's settled box and the pointer lands on its neighbour
+        const settled = await waitBoard(h, `(b) => b.board?.grid === "3x4" && ${TILES_SETTLED}`);
         const before = await readFace(h);
         await pointer(h, await tileCenter(h, "kafka"));
         await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
@@ -464,7 +468,7 @@ export const cockpitPolish = {
                 tile(onAsks, "plan").grip === 1 &&
                 tile(off, "kafka")?.grip === 0 &&
                 tile(off, "plan")?.grip === 0,
-            JSON.stringify({ kafka: [before, onWorking, off].map((x) => [tile(x, "kafka")?.edge, tile(x, "kafka")?.grip]), plan: [before, onAsks, off].map((x) => [tile(x, "plan")?.edge, tile(x, "plan")?.grip]), edgeStrong: tk["edge-strong"] })
+            JSON.stringify({ settled, kafka: [before, onWorking, off].map((x) => [tile(x, "kafka")?.edge, tile(x, "kafka")?.grip]), plan: [before, onAsks, off].map((x) => [tile(x, "plan")?.edge, tile(x, "plan")?.grip]), edgeStrong: tk["edge-strong"] })
         );
         await statesCases(h, true);
         await waitBoard(
