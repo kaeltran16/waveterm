@@ -15,7 +15,6 @@ import {
     brainstormFilePath,
     brainstormWait,
     builderCheckView,
-    judgeWait,
     samePath,
     seenMark,
     shownFile,
@@ -25,10 +24,8 @@ import {
     type SeenMark,
     type SentLine,
 } from "./brainstormmodel";
-import { questionScope } from "./brainstormwindowmodel";
 import { canvasDir, type CanvasBoard } from "./canvasmodel";
 import { attachCanvas, openCanvasWindow } from "./canvasstore";
-import type { WindowScope } from "./canvaswindowmodel";
 import { closeWorkspaceTab, openWorkspaceTab } from "./workspacestore";
 
 export type BrainstormState = {
@@ -205,48 +202,14 @@ export function stampBrainstormViewed(agentId: string, now: number): void {
     updateBrainstorm(agentId, (s) => ({ ...s, lastViewedMs: now }));
 }
 
-// a board of the brainstorm's canvas full size: the canvas window, as every canvas opens a board in full. scope gives
-// the window the tabs of the question or part it was opened from
-export function openBrainstormBoard(
-    agentId: string,
-    canvas: string,
-    board: string,
-    now: number = Date.now(),
-    scope?: WindowScope
-): void {
+// a mockup the brainstorm names, full size: the canvas window, which decides its own tabs
+export function openBrainstormBoard(agentId: string, canvas: string, board: string, now: number = Date.now()): void {
     const s = getBrainstorm(agentId);
     if (s == null) {
         return;
     }
     attachCanvas(agentId, { topic: canvas, dir: canvasDir(s.cwd, canvas), projectDir: s.cwd, board }, now);
-    openCanvasWindow(agentId, { board, scope });
-}
-
-// the open question's window scope: what openQuestionBoard opens, and what the Canvas tab's row tags read. null when
-// no scope applies (no question, the agent writing over it outside the judge's wait, or none of its boards on the canvas)
-export function openQuestionScope(s: BrainstormState | null): WindowScope | null {
-    const f = shownBrainstormFile(s);
-    if (s == null || f == null) {
-        return null;
-    }
-    return questionScope(
-        f,
-        s.boards.map((b) => b.name),
-        judgeWait(f, s.sent != null)
-    );
-}
-
-// a chip on the open question: the window scoped to the question, on the chip's board. Unscoped when no scope applies
-// or the board has no tab in it (not on the canvas)
-export function openQuestionBoard(agentId: string, board: string, now: number = Date.now()): void {
-    const s = getBrainstorm(agentId);
-    const f = shownBrainstormFile(s);
-    if (s == null || f?.canvas == null) {
-        return;
-    }
-    const scope = openQuestionScope(s);
-    const tabbed = scope?.tabs.some((t) => t.board === board) === true;
-    openBrainstormBoard(agentId, f.canvas, board, now, tabbed ? scope! : undefined);
+    openCanvasWindow(agentId, { board });
 }
 
 export function openBrainstormDesign(agentId: string, open: boolean): void {

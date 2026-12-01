@@ -1,9 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// One open board, wherever it renders (the Boards surface, an agent's workspace tab): its talk, the canvas's
-// selection and Show, and the actions on it (ask, stop, retry, the briefing's choice, send the other way, the
-// board's agent), with the lazily loaded canvas. What must outlive an unmount lives in boardstore.ts.
+// One open board on the Boards surface: its talk, the canvas's selection and Show, and the actions on it (ask, stop,
+// retry, the briefing's choice, send the other way, the board's agent), with the lazily loaded canvas. Retry and Keep
+// it here also act from the board's row in its agent's Board tab. What must outlive an unmount lives in boardstore.ts.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { TickNumber } from "@/app/element/ticknumber";
@@ -59,6 +59,25 @@ export function act(what: string, fn: () => Promise<unknown>): void {
             pushToast({ title: `Couldn't ${what}`, message: errorText(e), level: "error" });
         }
     });
+}
+
+// Retry on a failed turn, in place
+export function retryBoardTurn(channelId: string, boardId: string, turnId: string): void {
+    act("retry", () =>
+        RpcApi.BoardAskRetryCommand(TabRpcClient, { channelid: channelId, boardid: boardId, turnid: turnId })
+    );
+}
+
+// Keep it here on a request that asks where it goes, in place; New board from this is the caller's form
+export function keepBoardTurn(channelId: string, boardId: string, turnId: string): void {
+    act("keep it here", () =>
+        RpcApi.BoardAskChoiceCommand(TabRpcClient, {
+            channelid: channelId,
+            boardid: boardId,
+            turnid: turnId,
+            choice: "keep",
+        })
+    );
 }
 
 function inFlight(talk: BoardTalk | null): boolean {
@@ -215,9 +234,16 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
                 act("stop the answer", () => RpcApi.BoardAskStopCommand(TabRpcClient, ref));
             }
         },
-        onRetry: (turnId) => onTurn("retry", turnId, (d) => RpcApi.BoardAskRetryCommand(TabRpcClient, d)),
-        onKeep: (turnId) =>
-            onTurn("keep it here", turnId, (d) => RpcApi.BoardAskChoiceCommand(TabRpcClient, { ...d, choice: "keep" })),
+        onRetry: (turnId) => {
+            if (ref != null) {
+                retryBoardTurn(ref.channelid, ref.boardid, turnId);
+            }
+        },
+        onKeep: (turnId) => {
+            if (ref != null) {
+                keepBoardTurn(ref.channelid, ref.boardid, turnId);
+            }
+        },
         onReroute: (turnId) =>
             onTurn("send it the other way", turnId, (d) => RpcApi.BoardRerouteCommand(TabRpcClient, d)),
         onSetAgent: (tabId) => {

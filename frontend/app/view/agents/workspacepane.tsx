@@ -40,7 +40,6 @@ import {
 import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { useBoardInfo } from "../boards/boardview";
 import { effortDetailAtom } from "../jarvis/effortstore";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
@@ -62,7 +61,6 @@ import { FileTab } from "./workspacefiletab";
 import { FinalTab } from "./workspacefinaltab";
 import { InitiativeTab } from "./workspaceinitiativetab";
 import {
-    boardPaneWidth,
     DEFAULT_PANE_PX,
     iconOnlyTabs,
     paneShape,
@@ -82,7 +80,6 @@ import {
     activateWorkspaceTab,
     setWorkspaceCollapsed,
     setWorkspaceExpanded,
-    workspaceBoardWidthAtom,
     workspaceWidthAtom,
 } from "./workspacestore";
 import { TaskTab } from "./workspacetasktab";
@@ -104,7 +101,6 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
 const MIDDLE_BUTTON = 1;
 
 const RESET_TITLE = `Drag to resize · double-click resets to ${DEFAULT_PANE_PX}px`;
-const BOARD_RESET_TITLE = "Drag to resize · double-click resets to full width";
 
 // a tab's box, shared by the tab and its hidden full-label copy so the measured width is the one it would draw
 const TAB_FACE = "flex items-center gap-[7px] pl-[10px] pr-[4px] text-[12.5px] font-semibold";
@@ -145,12 +141,10 @@ export function WorkspacePane({
     availablePx: number | null;
 }) {
     const [stored, setStored] = useAtom(workspaceWidthAtom);
-    const [boardStored, setBoardStored] = useAtom(workspaceBoardWidthAtom);
     const [dragPx, setDragPx] = useState<number | null>(null);
     const room = availablePx ?? Number.POSITIVE_INFINITY;
     const shape = paneShape(ws);
-    const onBoard = ws.tabs.find((t) => tabKey(t) === ws.active)?.kind === "board";
-    const openPx = dragPx ?? (onBoard ? boardPaneWidth(boardStored, room) : paneWidth(stored, room));
+    const openPx = dragPx ?? paneWidth(stored, room);
     const target = shape === "strip" ? STRIP_PX : shape === "expanded" && availablePx != null ? availablePx : openPx;
     const waits = useWaitInput(model, agent);
     const runWaits = useRunWaits(ws.tabs);
@@ -203,13 +197,12 @@ export function WorkspacePane({
                             <ResizeHandle
                                 widthPx={openPx}
                                 availablePx={room}
-                                resetTitle={onBoard ? BOARD_RESET_TITLE : RESET_TITLE}
                                 onDrag={setDragPx}
                                 onCommit={(px) => {
-                                    (onBoard ? setBoardStored : setStored)(px);
+                                    setStored(px);
                                     setDragPx(null);
                                 }}
-                                onReset={() => (onBoard ? setBoardStored(null) : setStored(DEFAULT_PANE_PX))}
+                                onReset={() => setStored(DEFAULT_PANE_PX)}
                             />
                         ) : null}
                         <TabStrip agentId={agent.id} ws={ws} waits={waits} runWaits={runWaits} />
@@ -262,14 +255,12 @@ function useWaitInput(model: AgentsViewModel, agent: AgentVM): WaitInput {
 function ResizeHandle({
     widthPx,
     availablePx,
-    resetTitle,
     onDrag,
     onCommit,
     onReset,
 }: {
     widthPx: number;
     availablePx: number;
-    resetTitle: string;
     onDrag: (px: number | null) => void;
     onCommit: (px: number) => void;
     onReset: () => void;
@@ -306,7 +297,7 @@ function ResizeHandle({
             aria-orientation="vertical"
             aria-label="Resize the workspace pane"
             aria-valuenow={Math.round(widthPx)}
-            title={resetTitle}
+            title={RESET_TITLE}
             data-workspace-resize
             onPointerDown={down}
             onPointerMove={move}
@@ -543,16 +534,12 @@ function TabButton({
     );
 }
 
-// what a tab's label names beyond its kind: the run's title, the brainstorm's or canvas's topic, the board's name or the
-// initiative's title
+// what a tab's label names beyond its kind: the run's title, the brainstorm's or canvas's topic, or the initiative's
+// title
 function useTabName(agentId: string, tab: WorkspaceTab): string | undefined {
     const run = useRunInfo(tab.kind === "run" ? tab.runId : null).run;
     const brainstorm = useAtomValue(brainstormAtom(agentId));
     const canvas = useAtomValue(canvasStateAtom(agentId));
-    const board = useBoardInfo(
-        tab.kind === "board" ? tab.channelId : null,
-        tab.kind === "board" ? tab.boardId : null
-    ).board;
     const effort = useAtomValue(effortDetailAtom).get(tab.kind === "initiative" ? `effort:${tab.effortId}` : "");
     switch (tab.kind) {
         case "initiative":
@@ -563,8 +550,6 @@ function useTabName(agentId: string, tab: WorkspaceTab): string | undefined {
             return brainstorm?.topic;
         case "canvas":
             return canvas?.topic;
-        case "board":
-            return board?.name;
         default:
             return undefined;
     }
@@ -590,7 +575,7 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
             ) : tab.kind === "brainstorm" ? (
                 <BrainstormPane model={model} agent={agent} inTab />
             ) : tab.kind === "board" ? (
-                <WorkspaceBoardTab model={model} agent={agent} tab={tab} expanded={ws.expanded} />
+                <WorkspaceBoardTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "task" ? (
                 <TaskTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "final" ? (

@@ -10,25 +10,21 @@ import {
     agentChoices,
     askBox,
     askInput,
-    barLine,
     boardFacts,
+    boardRow,
     elapsedText,
     latestBoardChannel,
     SLOW_AFTER_MS,
     switcherGroups,
     switcherRows,
-    talkItems as talkItemsIn,
+    talkItems,
     talkTime,
-    type Placement,
 } from "./boardtalkmodel";
 
 const at = (h: number, m: number, s = 0) => new Date(2026, 10, 12, h, m, s).getTime();
 const NOW = at(16, 0);
 
 const about: BoardSource = { kind: "project", ref: "", title: "waveterm" };
-
-// the Boards surface's items unless a test names another placement
-const talkItems = (t: BoardTalk, now: number, placement: Placement = "surface") => talkItemsIn(t, now, placement);
 
 function turn(over: Partial<BoardTurn>): BoardTurn {
     return { id: "t1", ts: at(15, 20), state: "answered", ...over };
@@ -246,9 +242,8 @@ describe("talkItems, routed turns", () => {
             forward,
             ...over,
         });
-    const forwardItem = (t: BoardTurn, placement: Placement, agent?: BoardAgent) =>
-        talkItems(talk([t], agent), NOW, placement).find((i) => i.kind === "forward");
-    const placements: Placement[] = ["expanded", "surface"];
+    const forwardItem = (t: BoardTurn, agent?: BoardAgent) =>
+        talkItems(talk([t], agent), NOW).find((i) => i.kind === "forward");
 
     it("shows a drawn turn as its card with no words, offering Send to the agent", () => {
         const items = talkItems(talk([drawn()]), NOW);
@@ -274,24 +269,20 @@ describe("talkItems, routed turns", () => {
         expect(items.filter((i) => "reroute" in i)).toEqual([]);
     });
 
-    it("words a forward waiting on an asking agent by the agent it waits for, in every placement", () => {
+    it("words a forward waiting on an asking agent by the agent it waits for", () => {
         const held: BoardForward = { state: "held", tabid: "tab1", title: "claude · waveterm", runtime: "claude" };
-        for (const p of placements) {
-            expect(forwardItem(forwarded(held), p)).toEqual({
-                kind: "forward",
-                turnId: "f1",
-                state: "held",
-                line: "waiting for claude · waveterm",
-                reroute: "draw",
-            });
-        }
+        expect(forwardItem(forwarded(held))).toEqual({
+            kind: "forward",
+            turnId: "f1",
+            state: "held",
+            line: "waiting for claude · waveterm",
+            reroute: "draw",
+        });
     });
 
-    it("says a sent forward was sent, in every placement", () => {
+    it("says a sent forward was sent", () => {
         const sent: BoardForward = { state: "sent", tabid: "tab1", title: "claude · waveterm", sentts: at(15, 22) };
-        for (const p of placements) {
-            expect(forwardItem(forwarded(sent), p)).toMatchObject({ line: "sent to the agent", reroute: "draw" });
-        }
+        expect(forwardItem(forwarded(sent))).toMatchObject({ line: "sent to the agent", reroute: "draw" });
     });
 
     it("shows the copied reply where the transcript is not in view, with the way to the agent", () => {
@@ -303,42 +294,38 @@ describe("talkItems, routed turns", () => {
             replyts: at(15, 23),
         };
         const line = "claude · waveterm answered · 15:23";
-        expect(forwardItem(forwarded(replied), "surface")).toEqual({
+        expect(forwardItem(forwarded(replied))).toEqual({
             kind: "forward",
             turnId: "f1",
             state: "replied",
             line,
             reply: "Because a run outlives any one agent tab.",
             agentTabId: "tab1",
-            way: "open",
             reroute: "draw",
         });
-        expect(forwardItem(forwarded(replied), "expanded")).toMatchObject({ line, way: "back", reply: replied.reply });
     });
 
-    it("keeps a needs-an-agent turn's reason, capitalised, in every placement", () => {
+    it("keeps a needs-an-agent turn's reason, capitalised", () => {
         const needs: BoardForward = { state: "needsagent", reason: "the board has no agent" };
-        for (const p of placements) {
-            expect(forwardItem(forwarded(needs), p)).toEqual({
-                kind: "forward",
-                turnId: "f1",
-                state: "needsagent",
-                line: "needs an agent",
-                reason: "The board has no agent",
-                reroute: "draw",
-            });
-        }
+        expect(forwardItem(forwarded(needs))).toEqual({
+            kind: "forward",
+            turnId: "f1",
+            state: "needsagent",
+            line: "needs an agent",
+            reason: "The board has no agent",
+            reroute: "draw",
+        });
     });
 
     it("names the agent from the board's tie when the forward names none, else 'the agent'", () => {
-        expect(forwardItem(forwarded({ state: "held" }), "surface", CLAUDE)).toMatchObject({
+        expect(forwardItem(forwarded({ state: "held" }), CLAUDE)).toMatchObject({
             line: "waiting for claude · waveterm",
         });
-        expect(forwardItem(forwarded({ state: "held" }), "surface")).toMatchObject({ line: "waiting for the agent" });
+        expect(forwardItem(forwarded({ state: "held" }))).toMatchObject({ line: "waiting for the agent" });
     });
 
     it("shows a forwarded turn not yet sent as on its way", () => {
-        expect(forwardItem(forwarded(undefined), "surface")).toEqual({
+        expect(forwardItem(forwarded(undefined))).toEqual({
             kind: "forward",
             turnId: "f1",
             state: "sending",
@@ -607,101 +594,60 @@ describe("latestBoardChannel", () => {
     });
 });
 
-describe("the board tab in the agent's workspace", () => {
-    const request = (over: Partial<BoardTurn> = {}) =>
+describe("boardRow", () => {
+    const drawn = (over: Partial<BoardTurn> = {}) =>
+        turn({ id: "d1", question: "Open this up", title: "Restarting a worker", added: 4, ...over });
+    const request = (over: Partial<BoardTurn>) =>
         turn({
-            id: "a1",
-            briefing: { from: "claude · waveterm", text: "The shell starts wavesrv.", ask: "how the app fits" },
-            route: "draw",
-            title: "How Arc fits together",
-            added: 9,
-            shapeids: ["s1"],
-            answeredts: at(15, 12),
+            id: "n1",
+            briefing: { from: "claude · waveterm", text: "the cancel path", ask: "Draw the cancel path too" },
             ...over,
         });
+    const listed = info({ name: "App architecture", drawings: 2, drawnts: at(10, 27) });
 
-    describe("talkItems", () => {
-        it("says the agent asked, with its one-line request, expanded over the transcript", () => {
-            expect(talkItems(talk([request()]), NOW, "expanded")[0]).toEqual({
-                kind: "briefing",
-                turnId: "a1",
-                from: "claude · waveterm",
-                time: "15:20",
-                text: "",
-                ask: "how the app fits",
-                asked: true,
-            });
-        });
-
-        it("keeps the full briefing on the Boards surface", () => {
-            expect(talkItems(talk([request()]), NOW, "surface")[0]).toMatchObject({
-                text: "The shell starts wavesrv.",
-                ask: "how the app fits",
-            });
-            expect(talkItems(talk([request()]), NOW, "surface")[0]).not.toHaveProperty("asked");
+    it("names the board, its drawings and when it last drew, and the newest drawing's title", () => {
+        const turns = [
+            drawn({ id: "d0", title: "How Arc fits" }),
+            drawn(),
+            turn({ id: "w", question: "why?", reply: "words" }),
+        ];
+        expect(boardRow(listed, talk(turns), NOW)).toEqual({
+            name: "App architecture",
+            facts: "2 drawings · drawn 10:27",
+            newest: "Restarting a worker",
+            status: null,
         });
     });
-});
 
-describe("barLine", () => {
-    const mine = (over: Partial<BoardTurn>) => turn({ id: "n1", question: "Add the retry", ts: NOW - 18_000, ...over });
-    const request = (over: Partial<BoardTurn>) =>
-        turn({ id: "n1", briefing: { from: "claude · waveterm", text: "", ask: "Draw the cancel path too" }, ...over });
-    const forward = (f: BoardForward | undefined) => mine({ state: "forwarded", route: "agent", forward: f });
-    const line = (over: Partial<ReturnType<typeof barLine>>) => ({
-        turnId: "n1",
-        text: "Add the retry",
-        needs: false,
-        ...over,
+    it("says no drawings yet, and names no newest, before anything drew or the talk is read", () => {
+        expect(boardRow(info({ name: "Merge order" }), null, NOW)).toEqual({
+            name: "Merge order",
+            facts: "no drawings yet",
+            newest: null,
+            status: null,
+        });
     });
 
-    it.each<[string, BoardTurn[]]>([
-        ["answered", [mine({})]],
-        ["stopped", [mine({ state: "stopped" })]],
-        ["sent", [forward({ state: "sent" })]],
-        ["replied", [forward({ state: "replied", reply: "r" })]],
-        ["a request already chosen", [request({ state: "asks", reply: "New board?", choice: "keep" })]],
-        ["an answered turn after a failed one", [mine({ id: "x", state: "failed" }), mine({})]],
-        ["no turns", []],
-    ])("shows nothing when the newest turn is %s", (_, turns) => {
-        expect(barLine(talk(turns, CLAUDE), NOW)).toBeNull();
-    });
-
-    it("shows nothing before the talk is read", () => {
-        expect(barLine(null, NOW)).toBeNull();
-    });
-
-    it.each<[string, BoardTurn[], object]>([
-        ["waiting", [mine({ state: "waiting" })], line({ state: "drawing", detail: "Waiting" })],
-        ["answering", [mine({ state: "answering" })], line({ state: "drawing", detail: "Drawing", elapsed: "18 s" })],
-        [
-            "answering past the slow mark",
-            [mine({ state: "answering", ts: NOW - SLOW_AFTER_MS })],
-            line({ state: "drawing", detail: "Still drawing", elapsed: "1 min 30 s" }),
-        ],
+    it.each<[string, BoardTurn[], ReturnType<typeof boardRow>["status"]]>([
+        ["waiting", [drawn({ id: "q", state: "waiting" })], { kind: "drawing" }],
+        ["answering", [drawn({ id: "q", state: "answering" })], { kind: "drawing" }],
         [
             "a request waiting on your choice",
             [request({ state: "asks", reply: "Does this belong on a new board?" })],
-            line({ state: "asks", text: "Draw the cancel path too", detail: "wants a new board", needs: true }),
+            { kind: "asks", turnId: "n1", text: "Draw the cancel path too" },
         ],
+        ["a request already chosen", [request({ state: "asks", choice: "keep" })], null],
         [
-            "failed, after an answered turn",
-            [mine({ id: "x" }), mine({ state: "failed", reason: "the reply was not JSON" })],
-            line({ state: "failed", detail: "couldn't answer" }),
+            "failed, after a drawing",
+            [drawn(), drawn({ id: "f", state: "failed", reason: "the reply was not JSON" })],
+            { kind: "failed", turnId: "f", reason: "The reply was not JSON" },
         ],
-        ["a forward on its way", [forward(undefined)], line({ state: "forward", detail: "sending to the agent" })],
-        [
-            "a forward held for its agent",
-            [forward({ state: "held" })],
-            line({ state: "forward", detail: "waiting for claude · waveterm" }),
-        ],
-        [
-            "a forward that needs an agent",
-            [forward({ state: "needsagent", reason: "no agent" })],
-            line({ state: "forward", detail: "needs an agent", needs: true }),
-        ],
-    ])("shows the newest turn when it is %s", (_, turns, want) => {
-        expect(barLine(talk(turns, CLAUDE), NOW)).toEqual(want);
+        ["failed with no reason", [drawn({ id: "f", state: "failed" })], { kind: "failed", turnId: "f", reason: "" }],
+        ["answered after a failed turn", [drawn({ id: "f", state: "failed" }), drawn()], null],
+        ["forwarded to the agent", [drawn({ state: "forwarded", forward: { state: "sent" } })], null],
+        ["stopped", [drawn({ state: "stopped" })], null],
+    ])("reads the newest turn when it is %s", (_what, turns, want) => {
+        expect(boardRow(listed, talk(turns), NOW).status).toEqual(want);
     });
 });
 

@@ -84,6 +84,8 @@ const DRAG_STEPS = 6;
 const SLIDES_BOARD = "Landing, slide by slide";
 const OLD_BOARD = "Landing notes";
 const EARLIER = "Earlier drawings";
+// frameless shapes on a board the drawer never drew on: yours, so no drawing
+const HAND_BOARD = "Hand sketch";
 const row3 = (a, b, c) => [box(0, 0, a), box(260, 0, b), box(520, 0, c)];
 const SLIDES = [
     { title: "How a run lands", add: row3("wavesrv", "orchestrate", "land") },
@@ -1356,8 +1358,19 @@ export const boardsAsk = {
             return { ok, detail: q({ followed, fitted, left, back, earlier }) };
         });
 
-        await run("20. an old board opens as Earlier drawings: a board made with frameless shapes opens with one chip, Earlier drawings, and its saved file holds that frame", async () => {
-            const made = await makeBoard(h, ctx, OLD_BOARD, { drawings: [FIRST_DRAWING], talk: () => ({ turns: [] }) });
+        await run("20. an old board opens as Earlier drawings: a board the drawer drew on with frameless shapes opens with one chip, Earlier drawings, and its saved file holds that frame", async () => {
+            const now = Date.now();
+            const made = await makeBoard(h, ctx, OLD_BOARD, {
+                drawings: [FIRST_DRAWING],
+                talk: ({ ids }) => ({
+                    turns: [
+                        {
+                            id: "o1", ts: now - 40 * MIN, question: "How does a run land?", state: "answered",
+                            added: FIRST_DRAWING.length, shapeids: ids[0], answeredts: now - 39 * MIN,
+                        },
+                    ],
+                }),
+            });
             await openBoard(h, ctx, made.info.id);
             await polishWaitFor(h, `${SURFACE}?.querySelectorAll("[data-board-drawing]").length === 1`, WAIT_MS);
             const chips = await readRow(h);
@@ -1374,6 +1387,21 @@ export const boardsAsk = {
                 chips[0].n === "1" &&
                 q(saved) === q([{ id: chips[0].id, name: EARLIER }]);
             return { ok, detail: q({ chips, saved }) };
+        });
+
+        await run("20a. a board with no drawings shows no drawings chip: frameless shapes on a board the drawer never drew on open loose, with no drawings row, and its file gains no frame", async () => {
+            const made = await makeBoard(h, ctx, HAND_BOARD, { drawings: [FIRST_DRAWING], talk: () => ({ turns: [] }) });
+            await openBoard(h, ctx, made.info.id);
+            const seen = await page(h, `return {
+                row: !!document.querySelector("[data-boards-surface] [data-board-drawings]"),
+                chips: row().length,
+                shapes: shapes().length,
+                frames: app()?.scene.getNonDeletedElements().filter((e) => e.type === "frame").length ?? null,
+            };`);
+            const savedFrames = JSON.parse(readFileSync(made.info.path, "utf8")).elements.filter((e) => e.type === "frame").length;
+            await h.shot(SHOT("D7", "no-drawings"));
+            const ok = !seen.row && seen.chips === 0 && seen.shapes > 0 && seen.frames === 0 && savedFrames === 0;
+            return { ok, detail: q({ ...seen, savedFrames }) };
         });
 
         await run("21. a graph answer lands laid out: the Agent workers lifecycle fed as a graph lands as one drawing of 7 labelled boxes and 10 labelled arrows, and no text on it overlaps another text or crosses a shape's outline", async () => {

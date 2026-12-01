@@ -6,11 +6,12 @@ import type { Lineage } from "./runlineage";
 import {
     activateTab,
     addTab,
-    boardPaneWidth,
     closeTab,
+    dropBoard,
     EMPTY_WORKSPACE,
     finishedRowTabs,
     iconOnlyTabs,
+    joinBoard,
     openTab,
     paneShape,
     paneWidth,
@@ -21,6 +22,7 @@ import {
     tabWaiting,
     toggleCollapsed,
     updateTab,
+    type BoardRef,
     type RunGraphState,
     type WorkspaceState,
     type WorkspaceTab,
@@ -231,20 +233,6 @@ describe("paneWidth", () => {
     });
 });
 
-describe("boardPaneWidth", () => {
-    it.each([
-        { name: "the widest when nothing is stored", stored: null, room: 1362, want: 1002 },
-        { name: "never under 360 on a narrow row", stored: null, room: 600, want: 360 },
-        { name: "a stored width clamped as paneWidth clamps it", stored: 1200, room: 1362, want: 1002 },
-        { name: "a stored width that fits", stored: 700, room: 1362, want: 700 },
-        { name: "a stored width under the floor", stored: 200, room: 1362, want: 360 },
-        { name: "the 600 default for the widest in an unmeasured row", stored: null, room: Infinity, want: 600 },
-        { name: "the stored width in an unmeasured row", stored: 700, room: Infinity, want: 700 },
-    ])("gives $name", ({ stored, room, want }) => {
-        expect(boardPaneWidth(stored, room)).toBe(want);
-    });
-});
-
 describe("paneShape", () => {
     it("is none with no tabs, whatever the flags say", () => {
         expect(paneShape(EMPTY_WORKSPACE)).toBe("none");
@@ -272,9 +260,9 @@ describe("tabLabel", () => {
 
     it("names the brainstorm and the canvas by their topic, and by kind alone without one", () => {
         expect(tabLabel({ kind: "brainstorm" }, "tag search")).toBe("Brainstorm · tag search");
-        expect(tabLabel({ kind: "canvas" }, "import-screen")).toBe("Canvas · import-screen");
+        expect(tabLabel({ kind: "canvas" }, "import-screen")).toBe("Mockups · import-screen");
         expect(tabLabel({ kind: "brainstorm" }, undefined)).toBe("Brainstorm");
-        expect(tabLabel({ kind: "canvas" }, "")).toBe("Canvas");
+        expect(tabLabel({ kind: "canvas" }, "")).toBe("Mockups");
     });
 
     it("names Docs plainly and an Initiative by its title, and by kind alone until the title loads", () => {
@@ -394,23 +382,59 @@ describe("unseen", () => {
     });
 });
 
-describe("the board tab", () => {
-    const board = (boardId: string): WorkspaceTab => ({ kind: "board", channelId: "ch1", boardId });
+describe("the Board tab", () => {
+    const ref = (boardId: string): BoardRef => ({ channelId: "ch1", boardId });
+    const rows = (s: WorkspaceState) => s.tabs.find((t) => t.kind === "board")?.boards.map((b) => b.boardId) ?? null;
 
-    it("keys one tab per board", () => {
-        expect(tabKey(board("b1"))).toBe("board:b1");
-        expect(tabKey(board("b2"))).not.toBe(tabKey(board("b1")));
+    it("is one tab, keyed board and labelled Boards, however many boards it lists", () => {
+        const tab: WorkspaceTab = { kind: "board", boards: [ref("b1"), ref("b2")] };
+        expect(tabKey(tab)).toBe("board");
+        expect(tabLabel(tab, undefined)).toBe("Boards");
     });
 
-    it("names the board, and the kind alone until its name loads", () => {
-        expect(tabLabel(board("b1"), "App architecture")).toBe("Board · App architecture");
-        expect(tabLabel(board("b1"), undefined)).toBe("Board");
+    it("joins behind the active tab with its unseen mark, the active tab kept", () => {
+        const s = joinBoard(withTabs(changes), ref("b1"));
+        expect(s.tabs.map(tabKey)).toEqual(["changes", "board"]);
+        expect(s.active).toBe("changes");
+        expect(s.unseen).toEqual(["board"]);
+        expect(rows(s)).toEqual(["b1"]);
     });
 
-    it("keeps one tab when the board is opened twice", () => {
-        const s = openTab(withTabs(board("b1"), changes), board("b1"));
-        expect(s.tabs.map(tabKey)).toEqual(["board:b1", "changes"]);
-        expect(s.active).toBe("board:b1");
+    it("opens the pane on it when the agent has no tabs", () => {
+        const s = joinBoard(EMPTY_WORKSPACE, ref("b1"));
+        expect(s.active).toBe("board");
+        expect(s.unseen).toEqual([]);
+        expect(paneShape(s)).toBe("open");
+    });
+
+    it("keeps a board's row in place when it draws again, and adds a new board's row after the others", () => {
+        const s = [ref("b1"), ref("b2"), ref("b1"), ref("b3")].reduce(joinBoard, withTabs(changes));
+        expect(rows(s)).toEqual(["b1", "b2", "b3"]);
+        expect(s.tabs.map(tabKey)).toEqual(["changes", "board"]);
+    });
+
+    it("marks nothing unseen when it lands on the tab you are looking at", () => {
+        const s = joinBoard(activateTab(joinBoard(withTabs(changes), ref("b1")), "board"), ref("b2"));
+        expect(s.active).toBe("board");
+        expect(s.unseen).toEqual([]);
+    });
+
+    it("clears its unseen mark when it is shown", () => {
+        expect(activateTab(joinBoard(withTabs(changes), ref("b1")), "board").unseen).toEqual([]);
+    });
+
+    it("drops one board's row, and closes when its last row goes", () => {
+        const two = [ref("b1"), ref("b2")].reduce(joinBoard, withTabs(changes));
+        expect(rows(dropBoard(two, "b1"))).toEqual(["b2"]);
+        const none = dropBoard(dropBoard(two, "b1"), "b2");
+        expect(none.tabs.map(tabKey)).toEqual(["changes"]);
+        expect(none.unseen).toEqual([]);
+        expect(dropBoard(withTabs(changes), "b1")).toEqual(withTabs(changes));
+    });
+
+    it("comes back after a close with only the board that drew next", () => {
+        const closed = closeTab([ref("b1"), ref("b2")].reduce(joinBoard, withTabs(changes)), "board");
+        expect(rows(joinBoard(closed, ref("b2")))).toEqual(["b2"]);
     });
 });
 

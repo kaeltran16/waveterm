@@ -425,11 +425,12 @@ function liveFrameId(elements: readonly ExcalidrawElement[], id: string | undefi
     return elements.some((el) => el.id === id && isFrame(el) && !el.isDeleted) ? id : null;
 }
 
-// a board drawn before drawings were frames keeps its shapes as one drawing; one with a frame is left as it is,
-// so shapes drawn loose beside drawings stay loose.
-export function wrapEarlier(scene: BoardScene, now: number): BoardScene {
+// a board drawn before drawings were frames keeps its shapes as one drawing. drawerDrawings is the board's talk's
+// count of answers that drew: on a board the drawer never drew on, loose shapes are yours, not a drawing. One with a
+// frame is left as it is, so shapes drawn loose beside drawings stay loose.
+export function wrapEarlier(scene: BoardScene, drawerDrawings: number, now: number): BoardScene {
     const shown = live(scene.elements);
-    if (shown.length === 0 || shown.some(isFrame)) {
+    if (drawerDrawings === 0 || shown.length === 0 || shown.some(isFrame)) {
         return scene;
     }
     const frame = newFrame(1, EARLIER_TITLE, unionBounds(shown), now);
@@ -514,15 +515,17 @@ const unmeasured: MeasureText = (elements) => [...elements];
 // added (already converted) goes on top; update and remove skip ids the board no longer has, since you may have
 // deleted them while the drawer answered. An answer edits the drawing it names while that frame is still on the
 // board, and otherwise lands as a new drawing; an edit with a graph redraws it. Text is measured before the
-// drawing lands, so its frame fits it.
+// drawing lands, so its frame fits it. drawerDrawings counts the answers that drew before this one (wrapEarlier):
+// a board no canvas loaded since drawings became frames is wrapped here.
 export function applyAnswer(
     scene: BoardScene,
     answer: BoardAnswer,
     added: readonly ExcalidrawElement[],
     now: number,
+    drawerDrawings = 0,
     measureText: MeasureText = unmeasured
 ): AnswerResult {
-    const board = wrapEarlier(scene, now);
+    const board = wrapEarlier(scene, drawerDrawings, now);
     const editing = liveFrameId(board.elements, answer.drawingid);
     const addedIds = new Set(added.map((el) => el.id));
     const els = [...board.elements, ...added];

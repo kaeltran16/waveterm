@@ -4,12 +4,14 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom } from "jotai";
 import { afterEach, describe, expect, it } from "vitest";
+import type { BrainstormFile } from "./brainstormmodel";
+import { attachBrainstorm, detachBrainstorm, updateBrainstorm } from "./brainstormstore";
 import type { Mark } from "./canvasmarks";
 import {
     attachCanvas,
     canvasOwner,
     canvasWindowAtom,
-    canvasWindowScopeAtom,
+    canvasWindowScope,
     closeCanvasWindow,
     detachCanvas,
     focusedCanvas,
@@ -26,7 +28,7 @@ import {
     stepCanvasWindow,
     updateCanvas,
 } from "./canvasstore";
-import { OTHER_TAB, windowTab, type WindowScope } from "./canvaswindowmodel";
+import { OTHER_TAB, windowTab, windowTabs } from "./canvaswindowmodel";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "./workspacestore";
 
 const IDS = ["a1", "a2"];
@@ -313,53 +315,106 @@ describe("canvas window", () => {
     });
 });
 
-describe("scoped canvas window", () => {
-    const scopeOf = () => globalStore.get(canvasWindowScopeAtom);
-    const tab = (board: string, ...indexes: number[]): WindowScope["tabs"][number] => ({
-        board,
-        label: board,
-        band: {
-            kind: "answers",
-            answers: indexes.map((index) => ({ index, label: "", detail: "", pick: false, pros: [], cons: [] })),
+describe("canvas window tabs", () => {
+    const labels = () => windowTabs(canvasWindowScope()!, getCanvas("a1")!.boards).map((t) => t.label);
+    const shownTab = () => windowTab(canvasWindowScope()!, getCanvas("a1")!);
+    const answer = (label: string, board: string) => ({ label, detail: "", boards: [board] });
+    const asked = (over: Partial<BrainstormFile> = {}): BrainstormFile => ({
+        v: 1,
+        title: "Lag",
+        spec: "",
+        canvas: "t",
+        question: {
+            n: 1,
+            text: "Which layout?",
+            part: "layout",
+            options: [answer("Main", "Main.dc.html"), answer("States", "States.dc.html")],
         },
+        working: null,
+        parts: [{ id: "layout", title: "Layout", state: "asked", body: "" }],
+        history: [],
+        done: false,
+        check: null,
+        run: null,
+        ...over,
     });
-    const SCOPE: WindowScope = {
-        source: { kind: "question", n: 1, text: "q", judging: false, judged: false },
-        tabs: [tab("Main.dc.html", 0), tab("States.dc.html", 1)],
-    };
     const WITH_EXTRA = [...BOARDS, { name: "X.dc.html", x: 0, y: 0, w: 1440, h: 900 }];
-    const attach = (boards = BOARDS) => {
+    const WITH_TWO = [...WITH_EXTRA, { name: "Y.dc.html", x: 0, y: 0, w: 1440, h: 900 }];
+    const attach = (boards = BOARDS, file: BrainstormFile | null = asked()) => {
         attachCanvas("a1", A, 0);
         updateCanvas("a1", (s) => ({ ...s, boards }));
+        if (file != null) {
+            attachBrainstorm("a1", { topic: "lag", cwd: "/p" }, 0);
+            updateBrainstorm("a1", (s) => ({ ...s, file }));
+        }
     };
 
     afterEach(() => {
-        globalStore.set(canvasWindowAtom, null);
-        globalStore.set(canvasWindowScopeAtom, null);
-    });
-
-    it("opening with a scope sets it and opens on the named board; opening without clears it", () => {
-        attach();
-        openCanvasWindow("a1", { board: "States.dc.html", scope: SCOPE });
-        expect(scopeOf()).toBe(SCOPE);
-        expect(getCanvas("a1")).toMatchObject({ board: "States.dc.html", all: false });
-        openCanvasWindow("a1");
-        expect(scopeOf()).toBeNull();
-    });
-
-    it("closing the window and detaching its canvas clear the scope", () => {
-        attach();
-        openCanvasWindow("a1", { scope: SCOPE });
         closeCanvasWindow();
-        expect(scopeOf()).toBeNull();
-        openCanvasWindow("a1", { scope: SCOPE });
-        detachCanvas("a1");
-        expect(scopeOf()).toBeNull();
+        detachBrainstorm("a1");
     });
 
-    it("steps through the scope's tabs both ways, wrapping through Other boards", () => {
+    it("are the open question's whatever board the window opens on", () => {
         attach(WITH_EXTRA);
-        openCanvasWindow("a1", { board: "States.dc.html", scope: SCOPE });
+        const opened = ["Main.dc.html", "States.dc.html", "X.dc.html"].map((board) => {
+            openCanvasWindow("a1", { board });
+            return { labels: labels(), board: getCanvas("a1")!.board };
+        });
+        const tabs = ["1 · Main", "2 · States", "Other mockups · 1"];
+        expect(opened).toEqual([
+            { labels: tabs, board: "Main.dc.html" },
+            { labels: tabs, board: "States.dc.html" },
+            { labels: tabs, board: "X.dc.html" },
+        ]);
+        expect(shownTab()).toBe(OTHER_TAB);
+    });
+
+    it("stay as they were while the brainstorm moves on, and follow it on the next open", () => {
+        attach(WITH_EXTRA);
+        openCanvasWindow("a1", { board: "Main.dc.html" });
+        const options = asked().question!.options;
+        const answered = asked({
+            question: null,
+            history: [{ kind: "question", n: 1, q: "Which layout?", a: "Main", into: ["layout"], options, picked: 0 }],
+        });
+        updateBrainstorm("a1", (s) => ({ ...s, file: answered }));
+        expect(labels()).toEqual(["1 · Main", "2 · States", "Other mockups · 1"]);
+        closeCanvasWindow();
+        openCanvasWindow("a1", { board: "Main.dc.html" });
+        expect(labels()).toEqual(["1 · Main", "2 · States", "X"]);
+        expect(canvasWindowScope()?.source).toEqual({ kind: "canvas" });
+    });
+
+    it("with no brainstorm on the canvas are every mockup, with no All and no Other mockups", () => {
+        attach(WITH_EXTRA, null);
+        openCanvasWindow("a1", { board: "States.dc.html" });
+        expect(canvasWindowScope()?.source).toEqual({ kind: "canvas" });
+        expect(labels()).toEqual(["Main", "States", "X"]);
+        stepCanvasWindow("a1", 1);
+        stepCanvasWindow("a1", 1);
+        expect(getCanvas("a1")).toMatchObject({ all: false, board: "Main.dc.html" });
+    });
+
+    it("a mockup written while the window is open joins them", () => {
+        attach(BOARDS, null);
+        openCanvasWindow("a1");
+        updateCanvas("a1", (s) => ({ ...s, boards: WITH_EXTRA }));
+        expect(labels()).toEqual(["Main", "States", "X"]);
+    });
+
+    it("are gone once the window closes or its canvas detaches", () => {
+        attach();
+        openCanvasWindow("a1");
+        closeCanvasWindow();
+        expect(canvasWindowScope()).toBeNull();
+        openCanvasWindow("a1");
+        detachCanvas("a1");
+        expect(canvasWindowScope()).toBeNull();
+    });
+
+    it("[ and ] step through them both ways, wrapping through Other mockups", () => {
+        attach(WITH_EXTRA);
+        openCanvasWindow("a1", { board: "States.dc.html" });
         stepCanvasWindow("a1", 1);
         expect(getCanvas("a1")).toMatchObject({ all: false, board: "X.dc.html" });
         stepCanvasWindow("a1", 1);
@@ -368,43 +423,37 @@ describe("scoped canvas window", () => {
         expect(getCanvas("a1")).toMatchObject({ all: false, board: "X.dc.html" });
     });
 
-    it("stepping onto Other boards shows the grid when there are several, and drops the mark", () => {
-        attach([...WITH_EXTRA, { name: "Y.dc.html", x: 0, y: 0, w: 1440, h: 900 }]);
-        openCanvasWindow("a1", { board: "States.dc.html", scope: SCOPE });
+    it("stepping onto Other mockups shows the grid when there are several, and drops the mark", () => {
+        attach(WITH_TWO);
+        openCanvasWindow("a1", { board: "States.dc.html" });
         setMark("a1", MARK);
         stepCanvasWindow("a1", 1);
         expect(getCanvas("a1")).toMatchObject({ all: true, mark: null });
     });
 
-    it("selecting a board from the grid shows it alone, the tab staying Other boards", () => {
-        attach([...WITH_EXTRA, { name: "Y.dc.html", x: 0, y: 0, w: 1440, h: 900 }]);
-        openCanvasWindow("a1", { scope: SCOPE });
-        selectCanvasWindowTab("a1", "other");
+    it("selecting a mockup from the grid shows it alone, the tab staying Other mockups", () => {
+        attach(WITH_TWO);
+        openCanvasWindow("a1");
+        selectCanvasWindowTab("a1", OTHER_TAB);
         selectCanvasWindowTab("a1", "Y.dc.html");
-        const s = getCanvas("a1");
-        expect(s).toMatchObject({ all: false, board: "Y.dc.html" });
-        expect(windowTab(SCOPE, s)).toBe(OTHER_TAB);
+        expect(getCanvas("a1")).toMatchObject({ all: false, board: "Y.dc.html" });
+        expect(shownTab()).toBe(OTHER_TAB);
     });
 
-    it("a digit shows that answer's tab, and does nothing past the answers or with no scope", () => {
+    it("a digit shows that answer's tab, and does nothing past the answers", () => {
         attach();
-        openCanvasWindow("a1", { board: "Main.dc.html", scope: SCOPE });
-        selectCanvasWindowDigit("a1", 1);
-        expect(getCanvas("a1").board).toBe("States.dc.html");
-        selectCanvasWindowDigit("a1", 5);
-        expect(getCanvas("a1").board).toBe("States.dc.html");
         openCanvasWindow("a1", { board: "Main.dc.html" });
         selectCanvasWindowDigit("a1", 1);
-        expect(getCanvas("a1").board).toBe("Main.dc.html");
+        expect(getCanvas("a1")!.board).toBe("States.dc.html");
+        selectCanvasWindowDigit("a1", 5);
+        expect(getCanvas("a1")!.board).toBe("States.dc.html");
     });
 
-    it("with no scope, stepping and selecting are today's, All included", () => {
+    it("opening leaves the Terminal view's All for the shown mockup", () => {
         attach();
-        openCanvasWindow("a1", { board: "States.dc.html" });
-        stepCanvasWindow("a1", 1);
-        expect(getCanvas("a1")).toMatchObject({ all: true });
-        selectCanvasWindowTab("a1", "Main.dc.html");
-        expect(getCanvas("a1")).toMatchObject({ all: false, board: "Main.dc.html" });
+        updateCanvas("a1", (s) => ({ ...s, all: true }));
+        openCanvasWindow("a1");
+        expect(getCanvas("a1")!.all).toBe(false);
     });
 });
 

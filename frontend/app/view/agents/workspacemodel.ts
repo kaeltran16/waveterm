@@ -15,6 +15,9 @@ export type RunView = "tasks" | "activity" | "graph";
 // the Graph view's mode, its one selected task, and the Focus back trail; kept on the tab so a view swap keeps it
 export type RunGraphState = { mode: "lanes" | "focus"; focus: string | null; trail: string[] };
 
+// a drawn board, by its project's channel and its id
+export type BoardRef = { channelId: string; boardId: string };
+
 export type WorkspaceTab =
     | { kind: "run"; runId: string; view: RunView; graph?: RunGraphState }
     | { kind: "changes"; selected: string | null }
@@ -25,7 +28,8 @@ export type WorkspaceTab =
     | { kind: "initiative"; effortId: string; open?: number | null }
     | { kind: "brainstorm" }
     | { kind: "canvas" }
-    | { kind: "board"; channelId: string; boardId: string }
+    // one row per board that drew for this agent since Arc started; closing the tab drops them all
+    | { kind: "board"; boards: BoardRef[] }
     // a finished task, read from its lead's run
     | { kind: "task"; runId: string; taskId: string }
     // the run's Final verification. round: the one shown, null for the dag's current round; session: the ended
@@ -67,8 +71,6 @@ export function tabKey(tab: WorkspaceTab): string {
             return `run:${tab.runId}`;
         case "file":
             return `file:${tab.path}`;
-        case "board":
-            return `board:${tab.boardId}`;
         case "initiative":
             return `initiative:${tab.effortId}`;
         case "task":
@@ -84,15 +86,6 @@ export function tabKey(tab: WorkspaceTab): string {
 export function paneWidth(stored: number, availablePx: number): number {
     const want = Number.isFinite(stored) ? stored : DEFAULT_PANE_PX;
     return Math.max(MIN_PANE_PX, Math.min(want, availablePx - MIN_TRANSCRIPT_PX));
-}
-
-// a board tab's pane is as wide as the row leaves the transcript's minimum, unless a drag stored a width (null is the
-// widest). An unmeasured row (Infinity) has no widest to reach, so null reads as the default there
-export function boardPaneWidth(stored: number | null, availablePx: number): number {
-    if (stored != null) {
-        return paneWidth(stored, availablePx);
-    }
-    return Number.isFinite(availablePx) ? paneWidth(availablePx, availablePx) : DEFAULT_PANE_PX;
 }
 
 // reopening a key keeps the tab's sub-state (a Run tab's view, the Changes selection), except a File tab's line,
@@ -141,6 +134,31 @@ export function activateTab(state: WorkspaceState, key: string): WorkspaceState 
     return { ...state, active: key, unseen: seen(state, key) };
 }
 
+const BOARD_KEY = "board";
+
+function boardsOf(state: WorkspaceState): BoardRef[] {
+    const tab = state.tabs.find((t) => t.kind === "board");
+    return tab?.kind === "board" ? tab.boards : [];
+}
+
+// a board that drew joins the Board tab as addTab joins a tab: its row stays where it is when it draws again, and a new
+// board's row goes after the others
+export function joinBoard(state: WorkspaceState, ref: BoardRef): WorkspaceState {
+    const rows = boardsOf(state);
+    const boards = rows.some((b) => b.boardId === ref.boardId) ? rows : [...rows, ref];
+    return updateTab(addTab(state, { kind: "board", boards }), BOARD_KEY, { boards });
+}
+
+// a board has one home: its row leaves this Board tab, and a tab left with no rows closes
+export function dropBoard(state: WorkspaceState, boardId: string): WorkspaceState {
+    const rows = boardsOf(state);
+    if (!rows.some((b) => b.boardId === boardId)) {
+        return state;
+    }
+    const boards = rows.filter((b) => b.boardId !== boardId);
+    return boards.length === 0 ? closeTab(state, BOARD_KEY) : updateTab(state, BOARD_KEY, { boards });
+}
+
 // a patch only changes a tab's sub-state: one that would change its kind or key is refused
 export function updateTab(state: WorkspaceState, key: string, patch: Partial<WorkspaceTab>): WorkspaceState {
     const at = state.tabs.findIndex((t) => tabKey(t) === key);
@@ -183,8 +201,8 @@ export function paneShape(state: WorkspaceState): PaneShape {
     return state.collapsed ? "strip" : state.expanded ? "expanded" : "open";
 }
 
-// name: the run's title for a Run tab, the topic for Brainstorm and Canvas, the board's name, the initiative's title; a
-// run not loaded yet shows its id
+// name: the run's title for a Run tab, the topic for Brainstorm and Canvas, the initiative's title; a run not loaded
+// yet shows its id
 export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
     switch (tab.kind) {
         case "run":
@@ -200,9 +218,9 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
         case "brainstorm":
             return name ? `Brainstorm · ${name}` : "Brainstorm";
         case "canvas":
-            return name ? `Canvas · ${name}` : "Canvas";
+            return name ? `Mockups · ${name}` : "Mockups";
         case "board":
-            return name ? `Board · ${name}` : "Board";
+            return "Boards";
         case "task":
             return `Task · ${tab.taskId}`;
         case "final":

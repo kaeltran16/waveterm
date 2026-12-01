@@ -2,13 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { BrainstormFile } from "./brainstormmodel";
-import { questionScope } from "./brainstormwindowmodel";
 import type { CanvasBoard } from "./canvasmodel";
 import type { CanvasState } from "./canvasstore";
-import { previewFit, stepListBoard, tabRows, tabView } from "./workspacecanvastabmodel";
+import { stepListBoard, tabRows, tabView } from "./workspacecanvastabmodel";
 
 const board = (name: string, w = 1440, h = 900): CanvasBoard => ({ name, x: 0, y: 0, w, h });
+const NOW = 1_700_000_000_000;
 const boards = (n: number): CanvasBoard[] => Array.from({ length: n }, (_, i) => board(`B${i}.dc.html`));
 
 function state(over: Partial<CanvasState>): CanvasState {
@@ -39,7 +38,7 @@ describe("tabRows", () => {
     ];
 
     it("keeps canvas order, labels each board without .dc.html and sizes it with ×", () => {
-        const rows = tabRows(state({ boards: listed, board: "Main.dc.html" }));
+        const rows = tabRows(state({ boards: listed, board: "Main.dc.html" }), NOW);
         expect(rows.map((r) => [r.board.name, r.label, r.size])).toEqual([
             ["Talk.dc.html", "Talk", "1280×800"],
             ["Main.dc.html", "Main", "400×800"],
@@ -48,139 +47,32 @@ describe("tabRows", () => {
     });
 
     it("selects exactly the row of the board shown", () => {
-        const rows = tabRows(state({ boards: listed, board: "Wide.dc.html" }));
+        const rows = tabRows(state({ boards: listed, board: "Wide.dc.html" }), NOW);
         expect(rows.map((r) => r.selected)).toEqual([false, false, true]);
     });
 
     it("selects the first row for a stale pick", () => {
-        const rows = tabRows(state({ boards: listed, board: "Gone.dc.html" }));
+        const rows = tabRows(state({ boards: listed, board: "Gone.dc.html" }), NOW);
         expect(rows.map((r) => r.selected)).toEqual([true, false, false]);
     });
 
     it("has no rows, so none selected, with no boards", () => {
-        expect(tabRows(state({ boards: [] }))).toEqual([]);
-    });
-});
-
-describe("tabRows tags", () => {
-    const BOARDS = ["Rail.dc.html", "Strip.dc.html", "Both.dc.html", "Look.dc.html", "Other.dc.html"];
-    const ASKED: BrainstormFile = {
-        v: 1,
-        title: "Consumer lag alerts",
-        spec: "docs/specs/lag.md",
-        canvas: "lag-canvas",
-        question: {
-            n: 4,
-            text: "When should on-call get paged?",
-            part: "thresholds",
-            options: [
-                { label: "Page at once", detail: "", boards: ["Rail.dc.html", "Both.dc.html"] },
-                { label: "Wait five minutes", detail: "", boards: ["Strip.dc.html"] },
-                { label: "Both ways", detail: "", boards: ["Both.dc.html"] },
-            ],
-        },
-        working: null,
-        parts: [{ id: "thresholds", title: "When it pages", state: "asked", body: "", boards: ["Look.dc.html"] }],
-        history: [],
-        done: false,
-        check: null,
-        run: null,
-    };
-    const WEIGHING: BrainstormFile = {
-        ...ASKED,
-        working: "The judge is weighing 2 approaches.",
-        question: {
-            ...ASKED.question!,
-            approaches: [
-                { name: "Strip first", description: "", facts: [], boards: ["Strip.dc.html"] },
-                { name: "Rail first", description: "", facts: [], boards: ["Rail.dc.html"] },
-            ],
-        },
-    };
-    const canvas = state({ topic: "lag-canvas", boards: BOARDS.map((b) => board(b)) });
-    const tags = (f: BrainstormFile, judging = false, s = canvas) =>
-        tabRows(s, questionScope(f, BOARDS, judging), f.canvas).map((r) => r.tag);
-
-    it("tags each board the open question names with its number and the answer tab's label", () => {
-        expect(tags(ASKED)).toEqual([
-            { n: 4, label: "1 · Rail" },
-            { n: 4, label: "2 · Wait five minutes" },
-            { n: 4, label: "1, 3 · Both" },
-            { n: 4, label: "Every answer" },
-            null,
-        ]);
+        expect(tabRows(state({ boards: [] }), NOW)).toEqual([]);
     });
 
-    it("tags the approaches' boards while the judge weighs", () => {
-        expect(tags(WEIGHING, true)).toEqual([
-            { n: 4, label: "2 · Rail first" },
-            { n: 4, label: "1 · Strip first" },
-            null,
-            { n: 4, label: "Every answer" },
-            null,
-        ]);
+    it("carries each row's own updated time, and none for a board the server gave no time for", () => {
+        const rows = tabRows(
+            state({
+                boards: listed,
+                boardModifiedMs: { "Talk.dc.html": NOW - 5 * 60_000, "Main.dc.html": NOW - 30_000, "Wide.dc.html": 0 },
+            }),
+            NOW
+        );
+        expect(rows.map((r) => r.updated)).toEqual(["updated 5m ago", "updated 30s ago", ""]);
     });
 
-    it("tags nothing while the agent writes over the question, or with no question", () => {
-        expect(tags({ ...ASKED, working: "Writing up your answer." })).toEqual([null, null, null, null, null]);
-        expect(tags({ ...ASKED, question: null })).toEqual([null, null, null, null, null]);
-    });
-
-    it("tags nothing on a canvas other than the brainstorm's", () => {
-        expect(tags(ASKED, false, { ...canvas, topic: "other-canvas" })).toEqual([null, null, null, null, null]);
-    });
-});
-
-describe("previewFit", () => {
-    const BOX_W = 106;
-    const BOX_H = 64;
-    const inside = (w: number, h: number) => {
-        const f = previewFit(w, h);
-        return {
-            ...f,
-            right: f.left + w * f.scale,
-            bottom: f.top + h * f.scale,
-        };
-    };
-
-    it("fits a 1280×800 board to the box's height, centred side to side", () => {
-        const f = inside(1280, 800);
-        // 106 / 1280 shrinks it to 106×66.25, too tall: the height binds at 64 / 800, so it is 102.4 wide
-        expect(f.scale).toBeCloseTo(0.08);
-        expect(f.top).toBeCloseTo(0);
-        expect(f.bottom).toBeCloseTo(BOX_H);
-        expect(f.left).toBeCloseTo((BOX_W - 102.4) / 2);
-        expect(f.right).toBeCloseTo(BOX_W - (BOX_W - 102.4) / 2);
-    });
-
-    it("fits a tall 400×800 board to the box's height, centred side to side", () => {
-        const f = inside(400, 800);
-        expect(f.scale).toBeCloseTo(0.08);
-        expect(f.top).toBeCloseTo(0);
-        expect(f.bottom).toBeCloseTo(BOX_H);
-        // 32 wide
-        expect(f.left).toBeCloseTo(37);
-        expect(f.right).toBeCloseTo(69);
-    });
-
-    it("fits a 1440×2500 board wholly inside, centred side to side", () => {
-        const f = inside(1440, 2500);
-        expect(f.scale).toBeCloseTo(64 / 2500);
-        expect(f.top).toBeCloseTo(0);
-        expect(f.bottom).toBeCloseTo(BOX_H);
-        // 36.864 wide
-        expect(f.left).toBeCloseTo((BOX_W - 36.864) / 2);
-        expect(f.right).toBeLessThanOrEqual(BOX_W);
-    });
-
-    it("fits a wide board to the box's width, centred top to bottom", () => {
-        const f = inside(2120, 640);
-        expect(f.scale).toBeCloseTo(0.05);
-        expect(f.left).toBeCloseTo(0);
-        expect(f.right).toBeCloseTo(BOX_W);
-        // 32 tall
-        expect(f.top).toBeCloseTo(16);
-        expect(f.bottom).toBeCloseTo(48);
+    it("has no updated time for a board the server has not served yet", () => {
+        expect(tabRows(state({ boards: listed }), NOW).map((r) => r.updated)).toEqual(["", "", ""]);
     });
 });
 

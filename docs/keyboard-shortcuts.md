@@ -164,7 +164,7 @@ With a session zoomed:
 
 ### Agent: canvas mode
 
-`c` works when the focused agent has a canvas. In Terminal the canvas takes over the center (canvas mode), and there `[` / `]`, `d`, `f`, `F11` and `Esc` do not do their usual jobs; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the canvas. In Rendered the canvas is the workspace pane's Canvas tab beside the transcript, every board stacked as a preview: `c` and `Ctrl`+`Shift`+`B` (for an agent with no brainstorm) open and close the tab, and while it is the shown tab `[` / `]` move the selection among the boards (no All) and `m` opens the canvas window on the selected board with marking on.
+`c` works when the focused agent has a canvas. In Terminal the canvas takes over the center (canvas mode), and there `[` / `]`, `d`, `f`, `F11` and `Esc` do not do their usual jobs; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the canvas. In Rendered the canvas is the workspace pane's Canvas tab (titled "Mockups") beside the transcript, a text list with one row per mockup (name, title, size, when it was updated) and no previews: `c` and `Ctrl`+`Shift`+`B` (for an agent with no brainstorm) open and close the tab, and while it is the shown tab `[` / `]` move the selection among the mockups (no All) and `m` opens the canvas window on the selected mockup with marking on. A row opens the canvas window on its mockup.
 
 | Keys | Action |
 |---|---|
@@ -174,12 +174,12 @@ With a session zoomed:
 | `m` | Mark part of the board; in mark mode, stop marking |
 | `Enter` / `Esc` | In the note under a drawn box: send the mark to the agent / drop it |
 
-The canvas window opens over the Rendered view on one board, or on every board with All laid out in rows of 3; a brainstorm's board chips and `o` open it too. While it is open the agent and surface keys stand down under it, and these are its keys:
+The canvas window opens over the Rendered view on one mockup, however it is opened (a brainstorm's chips, a Mockups tab row, the transcript's Mockup card, or `o`), and its tabs are decided once, when it opens: with a brainstorm question open, its answers and Every answer, with the other mockups under one Other mockups tab; with none, every mockup, named by its answer, its part or its title. There is no All tab. While it is open the agent and surface keys stand down under it, and these are its keys:
 
 | Keys | Action |
 |---|---|
-| `[` / `]` | Previous / next board, All included; opened from a brainstorm's answer or part, its tabs with Other boards included |
-| `1`…`9` | Opened from a brainstorm's answer: show that answer's board; from a part: show its Nth board |
+| `[` / `]` | Previous / next tab, Other mockups included |
+| `1`…`9` | With a question open: show that answer's mockup; with none: show the Nth tab |
 | `m` | Mark part of the board; in mark mode, stop marking |
 | `Esc` | Drop the drawn mark; with none drawn, close the window. In the mark's note, `Esc` drops the mark only |
 
@@ -192,7 +192,7 @@ The canvas window opens over the Rendered view on one board, or on every board w
 | `b` | Show or close the agent's brainstorm (in Rendered, its tab) |
 | `Ctrl`+`Shift`+`B` | The same switch, and it also works while typing in the terminal |
 | `1`…`9` | While the brainstorm asks a question with answers to pick from: focus the answer with that number; `Enter` sends it |
-| `o` | Open the canvas window on the question's boards (during the judge's wait, the approaches'), on the focused answer's board or else the first; in the builder check's review, on the cursor decision's boards |
+| `o` | Open the canvas window on the question's mockups (during the judge's wait, the approaches'), on the focused answer's mockup or else the first; in the builder check's review, on the cursor part's mockup |
 | `Esc` | Back one level, as the pane's back control does: from the "Decided so far" history opened over the question back to it; from the design opened over the question (or over the agent writing) back to it. A focused field keeps its own `Esc` |
 | `j` / `k` | In the builder check's review: next / previous decision |
 | `Enter` | In the review: open or close the cursor decision (a focused button keeps its own `Enter`) |
@@ -301,7 +301,7 @@ The canvas keeps Excalidraw's own tool keys while it has focus.
 |---|---|
 | `Enter` | In the ask box: ask the drawer (`Shift`+`Enter` is a new line) |
 | `Ctrl`+`Enter` | In an ask form (Ask something new, New board from this): ask |
-| `Esc` | In an ask form: cancel it. Otherwise clear the board's selection or drop its tool, else back to the Cockpit |
+| `Esc` | In an ask form: cancel it. Otherwise clear the board's selection or drop its tool, else, on a board opened from an agent (Open on a Board tab row or a drawer toast), Back to that agent; on any other, back to the Cockpit |
 
 ### Setup: Instructions tab
 

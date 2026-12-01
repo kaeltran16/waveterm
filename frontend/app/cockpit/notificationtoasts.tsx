@@ -27,17 +27,18 @@ export function NotificationToasts(): React.JSX.Element {
     const corner = useAtomValue(petCornerAtom);
     const bubbleHeight = useAtomValue(petBubbleHeightAtom);
     const bottom = toastStackBottom(corner, bubbleHeight, AVATAR_WINDOW_REACH_PX);
-    // the stack stays mounted while empty so the last toast can play its exit; popLayout takes a leaving toast
-    // out of flow at once, so the rest slide into its place instead of waiting for it
+    // the stack stays mounted while empty so the last toast can play its exit. A leaving toast keeps its place until
+    // its exit ends and a new one stacks above the rest, away from the corner the stack grows from, so no toast is
+    // ever drawn over one still fading: popLayout pinned the leaving one while another slid or entered into its place
     return (
         <MotionConfig reducedMotion="user">
             <div
                 role="status"
                 aria-live="polite"
                 style={{ bottom }}
-                className="pointer-events-none fixed right-4 z-50 flex w-80 flex-col gap-2"
+                className="pointer-events-none fixed right-4 z-50 flex w-80 flex-col-reverse gap-2"
             >
-                <AnimatePresence mode="popLayout">
+                <AnimatePresence>
                     {toasts.map((t) => {
                         const level = TOAST_LEVEL[t.level];
                         const body = (

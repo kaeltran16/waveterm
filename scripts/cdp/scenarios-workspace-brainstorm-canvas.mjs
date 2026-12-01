@@ -258,7 +258,8 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
         return [gone && !p.tabs.includes("brainstorm"), { gone, ...p }];
     });
 
-    await step("the canvas card's open link opens the Canvas tab listing every board stacked at the pane's width, with Mark, beside the transcript (Canvas board)", async () => {
+    // the card's Open canvas opens the window (rendered-bs-mockup's step), so the tab opens as the pane's tab strip does
+    await step("the Mockups tab lists every mockup as a text row at the pane's width, with Mark, beside the transcript (Canvas board)", async () => {
         const topic = `${ctx.topic}-canvas`;
         const dir = writeCanvas(ctx, topic);
         // the card draws on the agent's reveal of the canvas
@@ -275,35 +276,36 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
             return true;`
         );
         const card = await polishWaitFor(h, `${MOCKUP}?.getAttribute("data-rendered-mockup") === "boards"`, RBS_KIT.BS_POLL_WAIT_MS);
-        const clicked = await h.ev(`(() => { const b = ${MOCKUP}?.querySelector("[data-rendered-mockup-open]"); b?.click(); return b != null; })()`);
+        const clicked = await store(h, ctx, `W.openWorkspaceTab(id, { kind: "canvas" }); return true;`);
         const loaded = await polishWaitFor(
             h,
-            `(${CANVAS_IN_TAB}?.querySelectorAll("[data-canvas-tab-preview] iframe").length ?? 0) === ${CANVAS_BOARDS.length}`,
+            `(${CANVAS_IN_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${CANVAS_BOARDS.length}`,
             WAIT_MS
         );
         const mark = await h.ev(`[...(${CANVAS_IN_TAB}?.querySelectorAll("button") ?? [])].some((b) => b.textContent.trim() === "Mark")`);
         await polishNap(SETTLE_MS);
-        // the previews in canvas order, one per row at the list's width, none of CanvasPane's board frames
+        // the rows in canvas order, one per line at the list's width, with no iframe and none of CanvasPane's board frames
         const list = await h.ev(`(() => {
             const tab = ${CANVAS_IN_TAB};
             const scroll = tab?.querySelector("[data-canvas-tab-scroll]");
             const inner = scroll ? scroll.clientWidth - parseFloat(getComputedStyle(scroll).paddingLeft) - parseFloat(getComputedStyle(scroll).paddingRight) : 0;
-            const previews = [...(tab?.querySelectorAll("[data-canvas-tab-preview]") ?? [])].map((el) => {
+            const previews = [...(tab?.querySelectorAll("[data-canvas-tab-row]") ?? [])].map((el) => {
                 const r = el.getBoundingClientRect();
-                return { name: el.getAttribute("data-canvas-tab-preview"), left: Math.round(r.left), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width) };
+                return { name: el.getAttribute("data-canvas-tab-row"), left: Math.round(r.left), top: Math.round(r.top), bottom: Math.round(r.bottom), width: Math.round(r.width) };
             });
-            return { inner: Math.round(inner), previews, paneFrames: tab?.querySelectorAll("[data-canvas-board], [data-canvas-frame]").length ?? -1 };
+            return { inner: Math.round(inner), previews, iframes: tab?.querySelectorAll("iframe").length ?? -1, paneFrames: tab?.querySelectorAll("[data-canvas-board], [data-canvas-frame]").length ?? -1 };
         })()`);
         const pv = list.previews;
         const stacked =
             JSON.stringify(pv.map((x) => x.name)) === JSON.stringify(CANVAS_BOARDS) &&
             pv.every((x, i) => i === 0 || (x.left === pv[0].left && x.top > pv[i - 1].bottom)) &&
             pv.every((x) => Math.abs(x.width - list.inner) <= 2) &&
+            list.iframes === 0 &&
             list.paneFrames === 0;
         const p = await readPane(h);
         await h.shot(SHOT(4, "canvas-tab"));
         return [
-            card && clicked && loaded && stacked && mark && p.active === "canvas" && (p.label ?? "").startsWith("Canvas") && p.transcript && p.sideways === 0 && p.width === PANE_PX,
+            card && clicked && loaded && stacked && mark && p.active === "canvas" && (p.label ?? "").startsWith("Mockups") && p.transcript && p.sideways === 0 && p.width === PANE_PX,
             { card, clicked, loaded, stacked, list, mark, ...p },
         ];
     });
@@ -321,7 +323,7 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
     });
 
     await step("after a click on its board the canvas window still closes on Esc, and in marking Esc still does what it does with no click", async () => {
-        const row = `${CANVAS_IN_TAB}?.querySelector('[data-canvas-tab-preview="${CANVAS_BOARDS[0]}"]')`;
+        const row = `${CANVAS_IN_TAB}?.querySelector('[data-canvas-tab-row="${CANVAS_BOARDS[0]}"]')`;
         const openWindow = async () => {
             const clicked = await h.ev(`(() => { const r = ${row}; r?.click(); return r != null; })()`);
             const shown = await polishWaitFor(h, `${WIN_BOARD} != null`, WAIT_MS);
@@ -378,14 +380,16 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
     // a brainstorm on the canvas the tab lists asks question 4, its first answer naming the first board
     const [named, unnamed] = CANVAS_BOARDS;
     const tagLabel = `1 · ${BS_Q4.options[0].label}`;
-    const rowEl = (board) => `${CANVAS_IN_TAB}?.querySelector('[data-canvas-tab-preview="${board}"]')`;
 
-    await step("with question 4 open, the Canvas tab's named row carries the tag line with 4 and the answer's label, an unnamed row none (QuestionCanvasTabTagged board)", async () => {
+    // the first answer and the Intent part both name the first board; the asked part holds the other, every answer's
+    await step("window tabs are the open question's: a part chip and an answer chip on the same mockup open the window with the same tabs and band (Window-scoped board)", async () => {
         const [first, ...rest] = BS_Q4.options;
+        const withBoards = { intent: [named], thresholds: [unnamed] };
         writeFile(ctx, {
             ...WORKING,
             working: null,
             canvas: `${ctx.topic}-canvas`,
+            parts: WORKING.parts.map((p) => (withBoards[p.id] ? { ...p, boards: withBoards[p.id] } : p)),
             question: { ...BS_Q4, options: [{ ...first, boards: [named] }, ...rest] },
         });
         await store(
@@ -395,38 +399,15 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
             S.attachBrainstorm(id, { topic: ${JSON.stringify(ctx.topic)}, cwd: ${JSON.stringify(ctx.cwd)} }, Date.now());
             return true;`
         );
-        // a pane in use keeps its tab, so the Canvas tab still shows; the click only guards a pane that lost it
-        await h.ev(`(() => { ${TAB("canvas")}?.querySelector('[role="tab"]')?.click(); return true; })()`);
-        const tagged = await polishWaitFor(h, `${rowEl(named)}?.querySelector("[data-canvas-tab-answer]") != null`, RBS_KIT.BS_POLL_WAIT_MS);
-        await polishNap(SETTLE_MS);
-        const rows = await h.ev(`[...(${CANVAS_IN_TAB}?.querySelectorAll("[data-canvas-tab-preview]") ?? [])].map((el) => {
-            const tag = el.querySelector("[data-canvas-tab-answer]");
-            return { board: el.getAttribute("data-canvas-tab-preview"), n: tag?.firstElementChild?.textContent ?? null, label: tag?.lastElementChild?.textContent ?? null };
-        })`);
-        const p = await readPane(h);
-        await h.shot(SHOT(8, "canvas-tab-tagged"));
-        const byBoard = Object.fromEntries(rows.map((r) => [r.board, r]));
-        return [
-            tagged &&
-                p.active === "canvas" &&
-                byBoard[named]?.n === "4" &&
-                byBoard[named]?.label === tagLabel &&
-                byBoard[unnamed] != null &&
-                byBoard[unnamed].n == null &&
-                p.sideways === 0,
-            { tagged, rows, ...p },
-        ];
-    });
-
-    await step("a tagged row opens the canvas window on its board with the question's answer tabs, band and Pick; an untagged row opens it with no band (QuestionWindow board)", async () => {
         const readWindow = () =>
             h.ev(`(() => {
                 const win = ${C_WIN};
                 return {
                     board: win?.querySelector("[data-canvas-board]")?.getAttribute("data-canvas-frame") ?? null,
                     tabs: [...(win?.querySelectorAll('[role="tab"]') ?? [])].map((t) => t.textContent.trim()),
+                    selected: win?.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() ?? null,
                     source: win?.querySelector("[data-canvas-scope-source]")?.textContent.trim() ?? null,
-                    band: win?.querySelector("[data-brainstorm-band]") != null,
+                    band: [...(win?.querySelectorAll("[data-brainstorm-band-label]") ?? [])].map((l) => l.textContent.trim()),
                     pick: win?.querySelector("[data-brainstorm-band-pick]") != null,
                 };
             })()`);
@@ -434,38 +415,47 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
             await h.ev(`document.querySelector('[data-canvas-window] button[aria-label="Close"]')?.click()`);
             return polishWaitFor(h, `${C_WIN} == null`, WAIT_MS);
         };
-        const open = async (board) => {
-            const clicked = await h.ev(`(() => { const r = ${rowEl(board)}; r?.click(); return r != null; })()`);
-            const shown = await polishWaitFor(h, `${C_WIN}?.querySelector('[data-canvas-board][data-canvas-frame="${board}"]') != null`, WAIT_MS);
-            return clicked && shown;
+        // a chip's click, then the window once its band has drawn over the chip's board
+        const openFrom = async (chip) => {
+            const shown = await polishWaitFor(h, `${chip} != null`, RBS_KIT.BS_POLL_WAIT_MS);
+            await h.ev(`${chip}?.click()`);
+            const opened = await polishWaitFor(
+                h,
+                `${C_WIN}?.querySelector('[data-canvas-board][data-canvas-frame="${named}"]') != null && ${C_WIN}?.querySelector("[data-brainstorm-band-pick]") != null`,
+                WAIT_MS
+            );
+            await polishNap(SETTLE_MS);
+            return { shown, opened, ...(await readWindow()) };
         };
 
-        const openedTagged = await open(named);
-        const banded = await polishWaitFor(h, `${C_WIN}?.querySelector("[data-brainstorm-band-pick]") != null`, WAIT_MS);
-        await polishNap(SETTLE_MS);
-        const scoped = await readWindow();
-        await h.shot(SHOT(9, "question-window"));
-        const closedTagged = await close();
+        // the part's row, opened in the Brainstorm tab's design over the question
+        await store(h, ctx, `S.openBrainstormAt(id, { part: "intent" }); return true;`);
+        const fromPart = await openFrom(`${BS_IN_TAB}?.querySelector('[data-brainstorm-part="intent"] [data-brainstorm-board-chip="${named}"]')`);
+        await h.shot(SHOT(9, "window-from-part"));
+        const closedPart = await close();
 
-        const openedPlain = await open(unnamed);
-        await polishNap(SETTLE_MS);
-        const plain = await readWindow();
-        const closedPlain = await close();
+        await store(h, ctx, `S.openBrainstormDesign(id, false); return true;`);
+        const fromAnswer = await openFrom(
+            `${BS_IN_TAB}?.querySelector('[data-brainstorm-question] [data-brainstorm-row-boards] [data-brainstorm-board-chip="${named}"]')`
+        );
+        await h.shot(SHOT(10, "window-from-answer"));
+        const closedAnswer = await close();
+
+        const same = (k) => JSON.stringify(fromPart[k]) === JSON.stringify(fromAnswer[k]);
         return [
-            openedTagged &&
-                banded &&
-                scoped.board === named &&
-                scoped.tabs.includes(tagLabel) &&
-                (scoped.source ?? "").startsWith("4") &&
-                scoped.band &&
-                scoped.pick &&
-                closedTagged &&
-                openedPlain &&
-                plain.board === unnamed &&
-                plain.source == null &&
-                !plain.band &&
-                closedPlain,
-            { openedTagged, banded, scoped, closedTagged, openedPlain, plain, closedPlain },
+            fromPart.shown &&
+                fromPart.opened &&
+                fromAnswer.shown &&
+                fromAnswer.opened &&
+                JSON.stringify(fromPart.tabs) === JSON.stringify([tagLabel, "Every answer"]) &&
+                fromPart.selected === tagLabel &&
+                JSON.stringify(fromPart.band) === JSON.stringify([tagLabel]) &&
+                fromPart.pick &&
+                (fromPart.source ?? "").startsWith("4") &&
+                ["tabs", "selected", "band", "source", "pick"].every(same) &&
+                closedPart &&
+                closedAnswer,
+            { fromPart, fromAnswer, closedPart, closedAnswer },
         ];
     });
 });

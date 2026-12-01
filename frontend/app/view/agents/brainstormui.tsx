@@ -48,8 +48,7 @@ import {
     type TrackSegment,
 } from "./brainstormmodel";
 import { sendBrainstorm } from "./brainstormsend";
-import { openBrainstormBoard, openQuestionBoard, type BrainstormState } from "./brainstormstore";
-import { partScope } from "./brainstormwindowmodel";
+import { openBrainstormBoard, type BrainstormState } from "./brainstormstore";
 import { workingTurn, type WorkingStep, type WorkingTurn } from "./brainstormworking";
 import { boardLabel } from "./canvasmodel";
 import { entriesAtomFor } from "./livetranscriptatoms";
@@ -949,8 +948,8 @@ export function QuestionMain({
 type RowBoards = { node: ReactNode; below: boolean; under?: ReactNode };
 
 // the asked question's boards and spikes: shared draws over the rows, rowBoards(i) in row i (judging: the approach
-// rows). Every board is a name chip at every width, opening the canvas window scoped to the question, where the boards
-// are looked at: a thumbnail at the tab's width is too small to read
+// rows). Every board is a name chip at every width, opening the canvas window on it, where the boards are looked at: a
+// thumbnail at the tab's width is too small to read
 function questionBoards(
     agentId: string,
     s: BrainstormState,
@@ -963,7 +962,9 @@ function questionBoards(
         s.boards.map((b) => b.name),
         judging
     );
-    const chip = (name: string) => <BoardChip key={name} name={name} onOpen={() => openQuestionBoard(agentId, name)} />;
+    const chip = (name: string) => (
+        <BoardChip key={name} name={name} onOpen={() => openBrainstormBoard(agentId, f.canvas!, name)} />
+    );
     const spikes = questionSpikes(f, s.base, judging);
     const links = (paths: string[] | undefined) =>
         paths != null && paths.length > 0 ? <Spikes base={s.base!} canvas={f.canvas!} spikes={paths} /> : null;
@@ -1267,16 +1268,7 @@ export function PartMockups({
 }) {
     const boards = partBoards(f, part, s.base);
     const spikes = partSpikes(f, part, s.base);
-    // the window scoped to the part, on the chip's board; unscoped for a board not on the canvas, which has no tab
-    const open = (board: string) => {
-        const scope = partScope(
-            f,
-            part.id,
-            s.boards.map((b) => b.name)
-        );
-        const tabbed = scope?.tabs.some((t) => t.board === board) === true;
-        openBrainstormBoard(agentId, f.canvas!, board, Date.now(), tabbed ? scope! : undefined);
-    };
+    const open = (board: string) => openBrainstormBoard(agentId, f.canvas!, board);
     return (
         <>
             {boards != null ? (
@@ -1376,11 +1368,11 @@ export function WorkingStepLine({ step, elapsed }: { step: WorkingStep; elapsed:
     );
 }
 
-// the boards the turn wrote, by name, each opening today's unscoped window on its own canvas
+// the boards the turn wrote, by name, each opening the canvas window on its own canvas
 function TurnBoards({ agentId, turn }: { agentId: string; turn: WorkingTurn }) {
     return (
         <div data-brainstorm-turn-boards className="flex flex-col gap-[10px]">
-            <span className="text-[12px] text-muted">{`Boards made this turn · ${turn.boards.length}`}</span>
+            <span className="text-[12px] text-muted">{`Mockups made this turn · ${turn.boards.length}`}</span>
             <div className="flex flex-wrap gap-[6px]">
                 {turn.boards.map((b) => (
                     <BoardChip

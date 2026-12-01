@@ -484,7 +484,7 @@ async function canvasSteps(h, ctx) {
 }
 
 // brainstorm-answer-boards' question: a chip opens the canvas window scoped to the question, whose answer band shows
-// under the toolbar on an answer's tab and hides on Other boards; stepping back from Other boards reveals the band
+// under the toolbar on an answer's tab and hides on Other mockups; stepping back from Other mockups reveals the band
 async function boardActionsSteps(h, ctx) {
     const steps = [];
     const rec = (step, ok, detail) => steps.push({ step, ok: !!ok, detail: JSON.stringify(detail) });
@@ -507,7 +507,10 @@ async function boardActionsSteps(h, ctx) {
     const board = await h.ev(
         `(${WIN}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").trim()`
     );
-    await h.ev(`${TAB(JSON.stringify("Other boards"))}?.click()`);
+    // Other mockups carries its count
+    await h.ev(
+        `[...(${WIN}?.querySelectorAll('[role="tab"]') ?? [])].find((t) => t.textContent.trim().startsWith("Other mockups"))?.click()`
+    );
     const hidden = await polishWaitFor(h, `!${BAND}`, 3000);
     await polishNap(SETTLE_MS);
     await h.ev(
@@ -523,8 +526,8 @@ async function boardActionsSteps(h, ctx) {
     await h.shot("cdp-shots/motion-lens-board-actions.png");
     await h.ev(`document.querySelector('[data-canvas-window] button[aria-label="Close"]')?.click()`);
     rec(
-        "8a. stepping from Other boards back onto an answer's tab reveals the answer band from opacity 0 through intermediate heights, settling at 1",
-        shown && board !== "" && board !== "Other boards" && hidden && added[0]?.value === "0" && grewOpen(grow) && settled === "1",
+        "8a. stepping from Other mockups back onto an answer's tab reveals the answer band from opacity 0 through intermediate heights, settling at 1",
+        shown && board !== "" && !board.startsWith("Other mockups") && hidden && added[0]?.value === "0" && grewOpen(grow) && settled === "1",
         { shown, board, hidden, added, grow, settled }
     );
     await brainstormAnswerBoards.teardown(h, ctx.board);

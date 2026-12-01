@@ -17,14 +17,17 @@ import {
     addTab,
     closeTab,
     DEFAULT_PANE_PX,
+    dropBoard,
     EMPTY_WORKSPACE,
     finishedRowTabs,
+    joinBoard,
     openTab,
     setCollapsed,
     setExpanded,
     tabKey,
     toggleCollapsed,
     updateTab,
+    type BoardRef,
     type WorkspaceState,
     type WorkspaceTab,
 } from "./workspacemodel";
@@ -50,11 +53,6 @@ export const workspaceWidthAtom = atomWithStorage<number>("agent.workspace.width
     getOnInit: true,
 });
 
-// a dragged board width, kept apart so narrowing a board does not shrink the other tabs; null is the widest
-export const workspaceBoardWidthAtom = atomWithStorage<number | null>("agent.workspace.boardwidth", null, undefined, {
-    getOnInit: true,
-});
-
 function apply(agentId: string, step: (s: WorkspaceState) => WorkspaceState): void {
     const a = stateAtom(agentId);
     globalStore.set(a, step(globalStore.get(a)));
@@ -70,18 +68,16 @@ export function addArrivals(agentId: string, arrived: Arrival[]): WorkspaceState
     return globalStore.get(stateAtom(agentId));
 }
 
-// a board lives in one workspace (decision 12): a join takes its tab out of every other agent's, and adds it behind
-// the active one, unseen, when this agent renders. Nothing remembers a closed tab, so the next join adds it again
-export function joinWorkspaceTab(model: AgentsViewModel, agentId: string, tab: WorkspaceTab): void {
-    const key = tabKey(tab);
+// a board lives in one Board tab: a join takes its row out of every other agent's and adds it to this agent's, which
+// joins behind the active tab, unseen. State only, so an agent shown as Terminal joins too and the pane shows it in
+// Rendered. Nothing remembers a closed tab, so the next join brings it back with that board alone
+export function joinWorkspaceBoard(agentId: string, ref: BoardRef): void {
     for (const other of workspaceAtoms.keys()) {
         if (other !== agentId) {
-            apply(other, (s) => closeTab(s, key));
+            apply(other, (s) => dropBoard(s, ref.boardId));
         }
     }
-    if (rendersNow(model, agentId)) {
-        apply(agentId, (s) => addTab(s, tab));
-    }
+    apply(agentId, (s) => joinBoard(s, ref));
 }
 
 // a join from outside the pane (`wsh view`): behind the active tab, unseen. A doc pushed to an existing Docs tab is

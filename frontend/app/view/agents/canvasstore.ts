@@ -8,6 +8,8 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom } from "jotai";
 import { atomFamily } from "jotai/utils";
 import type { AgentsViewModel } from "./agents";
+import { getBrainstorm, shownBrainstormFile } from "./brainstormstore";
+import { windowBasis, windowScope, type WindowBasis } from "./brainstormwindowmodel";
 import type { Mark } from "./canvasmarks";
 import { ALL_TAB, canvasTabs, currentTab, stepTab, type CanvasBoard } from "./canvasmodel";
 import { digitTab, OTHER_TAB, otherBoards, windowTab, windowTabs, type WindowScope } from "./canvaswindowmodel";
@@ -43,8 +45,8 @@ export const canvasStateAtom = atomFamily(
 // the agent whose canvas window (the Rendered view's modal over its boards) is open: one window at most
 export const canvasWindowAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
-// what the open window is for (a brainstorm question's answers or a part's boards); null on an unscoped window
-export const canvasWindowScopeAtom = atom<WindowScope | null>(null) as PrimitiveAtom<WindowScope | null>;
+// the brainstorm as it stood when the open window opened, which its tabs are read from; null with no window open
+export const canvasWindowBasisAtom = atom<WindowBasis | null>(null) as PrimitiveAtom<WindowBasis | null>;
 
 // atomFamily can't be enumerated, and canvasOwner has to find an agent by topic
 const attached = new Set<string>();
@@ -102,7 +104,7 @@ export function detachCanvas(agentId: string): void {
     attached.delete(agentId);
     if (globalStore.get(canvasWindowAtom) === agentId) {
         globalStore.set(canvasWindowAtom, null);
-        globalStore.set(canvasWindowScopeAtom, null);
+        globalStore.set(canvasWindowBasisAtom, null);
     }
     globalStore.set(canvasStateAtom(agentId), null);
     closeWorkspaceTab(agentId, "canvas");
@@ -153,25 +155,32 @@ export function selectCanvasBoard(agentId: string, board: string): void {
     updateCanvas(agentId, (s) => ({ ...s, board, mark: null }));
 }
 
-// a window on an agent with no canvas would draw nothing, so it does not open
-export function openCanvasWindow(
-    agentId: string,
-    at: { board?: string; mark?: boolean; scope?: WindowScope } = {}
-): void {
-    if (getCanvas(agentId) == null) {
+// Every way into the window comes here, so its tabs are the same whichever control opened it: they are read from the
+// agent's brainstorm as it stands now (windowScope). A window on an agent with no canvas would draw nothing, so it
+// does not open. With no board named it shows the selected one, never the Terminal view's All
+export function openCanvasWindow(agentId: string, at: { board?: string; mark?: boolean } = {}): void {
+    const s = getCanvas(agentId);
+    if (s == null) {
         return;
     }
-    globalStore.set(canvasWindowScopeAtom, at.scope ?? null);
-    if (at.board != null) {
-        selectCanvasTab(agentId, at.board);
-    }
+    const bs = getBrainstorm(agentId);
+    globalStore.set(canvasWindowBasisAtom, windowBasis(shownBrainstormFile(bs), s.topic, bs?.sent != null));
+    updateCanvas(agentId, (x) => withTab(x, at.board ?? null));
     if (at.mark) {
-        updateCanvas(agentId, (s) => ({ ...s, marking: true, mark: null }));
+        updateCanvas(agentId, (x) => ({ ...x, marking: true, mark: null }));
     }
     globalStore.set(canvasWindowAtom, agentId);
 }
 
-// Other boards is the grid of the boards outside the scope's tabs, or the one board alone when there is only one
+// the open window's tabs over its canvas as it is now; null with no window open
+export function canvasWindowScope(): WindowScope | null {
+    const id = globalStore.get(canvasWindowAtom);
+    const basis = globalStore.get(canvasWindowBasisAtom);
+    const s = id != null ? getCanvas(id) : null;
+    return basis != null && s != null ? windowScope(basis, s.boards) : null;
+}
+
+// Other mockups is the grid of the boards outside the scope's tabs, or the one board alone when there is only one
 function withWindowTab(scope: WindowScope, s: CanvasState, tab: string): CanvasState {
     if (tab !== OTHER_TAB) {
         return withTab(s, tab);
@@ -183,31 +192,30 @@ function withWindowTab(scope: WindowScope, s: CanvasState, tab: string): CanvasS
     return others.length === 1 ? withTab(s, others[0].name) : { ...s, all: true, mark: null };
 }
 
-// [ and ] in the window: the scope's tabs and Other boards when scoped, else today's walk
+// [ and ] in the window: its tabs, Other mockups included
 export function stepCanvasWindow(agentId: string, delta: number): void {
-    const scope = globalStore.get(canvasWindowScopeAtom);
+    const scope = canvasWindowScope();
     if (scope == null) {
-        stepCanvasBoard(agentId, delta);
         return;
     }
     updateCanvas(agentId, (s) => {
-        const tab = stepTab(windowTabs(scope, s.boards), windowTab(scope, s), delta);
+        const keys = windowTabs(scope, s.boards).map((t) => t.key);
+        const tab = stepTab(keys, windowTab(scope, s), delta);
         return tab == null ? s : withWindowTab(scope, s, tab);
     });
 }
 
-// a board name outside the scope's tabs is a pick from the Other boards grid: shown alone, the tab staying Other boards
+// a board name outside the scope's tabs is a pick from the Other mockups grid: shown alone, the tab staying Other
+// mockups
 export function selectCanvasWindowTab(agentId: string, tab: string): void {
-    const scope = globalStore.get(canvasWindowScopeAtom);
-    if (scope == null) {
-        selectCanvasTab(agentId, tab);
-        return;
+    const scope = canvasWindowScope();
+    if (scope != null) {
+        updateCanvas(agentId, (s) => withWindowTab(scope, s, tab));
     }
-    updateCanvas(agentId, (s) => withWindowTab(scope, s, tab));
 }
 
 export function selectCanvasWindowDigit(agentId: string, digit: number): void {
-    const scope = globalStore.get(canvasWindowScopeAtom);
+    const scope = canvasWindowScope();
     const tab = scope == null ? null : digitTab(scope, digit);
     if (tab != null) {
         selectCanvasWindowTab(agentId, tab);
@@ -220,7 +228,7 @@ export function closeCanvasWindow(): void {
         return;
     }
     globalStore.set(canvasWindowAtom, null);
-    globalStore.set(canvasWindowScopeAtom, null);
+    globalStore.set(canvasWindowBasisAtom, null);
     setMarking(id, false);
 }
 

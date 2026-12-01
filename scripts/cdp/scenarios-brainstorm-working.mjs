@@ -186,10 +186,10 @@ export default function (kit) {
         const r3 = await until(h, (r) => r.step?.verb === "wrote" && r.boards?.chips.length === 2);
         await h.shot("cdp-shots/brainstorm-working-3-boards.png");
         rec(
-            "3. two board writes: step wrote Page-trend.dc.html, Boards made this turn · 2, Page then Page-trend as chips by name with no iframe, the latest mark on Page-trend only",
+            "3. two board writes: step wrote Page-trend.dc.html, Mockups made this turn · 2, Page then Page-trend as chips by name with no iframe, the latest mark on Page-trend only",
             r3.ok &&
                 r3.step.target === TREND &&
-                r3.boards.head === "Boards made this turn · 2" &&
+                r3.boards.head === "Mockups made this turn · 2" &&
                 JSON.stringify(r3.boards.chips.map((c) => c.name)) === JSON.stringify([PAGE, TREND]) &&
                 JSON.stringify(r3.boards.chips.map((c) => c.label)) === JSON.stringify(["Page", "Page-trend"]) &&
                 JSON.stringify(r3.boards.chips.filter((c) => c.latest).map((c) => c.name)) === JSON.stringify([TREND]) &&
@@ -197,18 +197,18 @@ export default function (kit) {
             r3
         );
 
-        // 4. (WinToday) a chip opens today's unscoped window on that board; Close returns to the Working view. The
-        // design's note
+        // 4. (WinToday) a chip opens the canvas window on that board, every mockup a tab with no question open; Close returns
+        // to the Working view. The design's note
         await h.ev(`${BS_PANE}?.querySelector('[data-brainstorm-turn-boards] [data-brainstorm-board-chip="${PAGE}"]')?.click()`);
         const r4 = await until(h, (r) => r.canvas?.board === PAGE);
         await h.shot("cdp-shots/brainstorm-working-4-full-size.png");
         await h.ev(`document.querySelector('[data-canvas-window] button[aria-label="Close"]')?.click()`);
         const r4b = await until(h, (r) => r.canvas == null && r.working != null && r.boards != null);
         rec(
-            "4. (WinToday) the Page chip opens today's unscoped canvas window on it: every board by name with All, no scope and no band; its Close returns to the Working view",
+            "4. (WinToday) the Page chip opens the canvas window on it: with no question open every mockup is a tab by its name, no All, no question and no band; its Close returns to the Working view",
             r4.ok &&
                 r4.canvas.topic === CANVAS &&
-                JSON.stringify(r4.canvas.tabs) === JSON.stringify(["All", "Page", "Page-trend"]) &&
+                JSON.stringify(r4.canvas.tabs) === JSON.stringify(["Page", "Page-trend"]) &&
                 !r4.canvas.scoped &&
                 !r4.canvas.band &&
                 r4b.ok,

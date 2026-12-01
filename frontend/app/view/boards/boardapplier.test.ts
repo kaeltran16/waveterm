@@ -13,6 +13,7 @@ const rpc = vi.hoisted(() => ({
 }));
 const pushToast = vi.hoisted(() => vi.fn());
 const openTarget = vi.hoisted(() => vi.fn());
+const landedCounts = vi.hoisted(() => [] as number[]);
 const handlers = vi.hoisted(() => [] as ((event: { data: unknown }) => void)[]);
 
 vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: rpc }));
@@ -27,30 +28,37 @@ vi.mock("@/app/cockpit/notificationstore", () => ({ pushToast: (...a: unknown[])
 vi.mock("../jarvis/openref", () => ({ openTarget: (...a: unknown[]) => openTarget(...a) }));
 // the real landAnswer converts through Excalidraw; this one adds one rectangle per answer
 vi.mock("./boardconvert", () => ({
-    landAnswer: (scene: { elements: unknown[] }, answer: BoardAnswer) => ({
-        scene: {
-            ...scene,
-            elements: [
-                ...scene.elements,
-                { id: `${answer.id}-r`, type: "rectangle", x: 0, y: 0, width: 100, height: 50, isDeleted: false },
-            ],
-        },
-        shapeIds: [`${answer.id}-r`],
-        textIds: [],
-    }),
+    landAnswer: (scene: { elements: unknown[] }, answer: BoardAnswer, _now: number, drawerDrawings: number) => {
+        landedCounts.push(drawerDrawings);
+        return {
+            scene: {
+                ...scene,
+                elements: [
+                    ...scene.elements,
+                    { id: `${answer.id}-r`, type: "rectangle", x: 0, y: 0, width: 100, height: 50, isDeleted: false },
+                ],
+            },
+            shapeIds: [`${answer.id}-r`],
+            textIds: [],
+        };
+    },
 }));
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { AgentsViewModel, SurfaceKey } from "../agents/agents";
 import type { AgentVM } from "../agents/agentsviewmodel";
+import { viewModeAtom } from "../agents/renderedmode";
+import type { WorkspaceTab } from "../agents/workspacemodel";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "../agents/workspacestore";
-import { startBoardApplier } from "./boardapplier";
+import { landedDrawings, startBoardApplier } from "./boardapplier";
 import { parseBoardFile } from "./boardmodel";
+import { boardsShownAtom } from "./boardplacement";
 import { openBoardByChannelAtom, registerLiveBoard } from "./boardstore";
 
 const BOARD = "0a1b2c3d";
-const BOARD_KEY = `board:${BOARD}`;
+const BOARD_KEY = "board";
+const BOARD_TAB: WorkspaceTab = { kind: "board", boards: [{ channelId: "c1", boardId: BOARD }] };
 const AGENT = "tab-applier";
 const OTHER = "tab-applier-other";
 
@@ -106,6 +114,7 @@ let stop: () => void = () => {};
 
 beforeEach(() => {
     vi.resetAllMocks();
+    landedCounts.length = 0;
     rpc.BoardAnswerInboxCommand.mockResolvedValue([]);
     rpc.BoardAnswerAckCommand.mockResolvedValue(undefined);
     rpc.BoardListCommand.mockResolvedValue({
@@ -115,6 +124,8 @@ beforeEach(() => {
     rpc.BoardReadCommand.mockResolvedValue(readRtn("rev-1"));
     rpc.BoardSaveCommand.mockResolvedValue({ rev: "rev-2" });
     showAgent("cockpit", undefined);
+    globalStore.set(boardsShownAtom, null);
+    globalStore.set(viewModeAtom(AGENT), "rendered");
 });
 
 afterEach(() => {
@@ -167,13 +178,79 @@ describe("landing answers", () => {
             emit({ channelid: "c1", boardid: BOARD, what: "answer" });
             await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
             expect(rpc.BoardAnswerInboxCommand).toHaveBeenLastCalledWith({}, { channelid: "c1", boardid: BOARD });
-            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }));
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }), 0);
             expect(rpc.BoardReadCommand).not.toHaveBeenCalled();
             expect(rpc.BoardSaveCommand).not.toHaveBeenCalled();
             expect(rpc.BoardAnswerAckCommand.mock.calls[0][1].shapeids).toEqual(["s1", "s2"]);
         } finally {
             unregister();
         }
+    });
+
+    // wavesrv marks a turn answered before its answer lands, so only the turns before it count
+    it.each(["closed", "open"])(
+        "lands an answer on a %s board with the talk's drawn answers before it",
+        async (how) => {
+            const answered = (id: string, extra: Partial<BoardTurn> = {}): BoardTurn => ({
+                id,
+                ts: 1,
+                state: "answered",
+                ...extra,
+            });
+            rpc.BoardTalkCommand.mockResolvedValue({
+                channelid: "c1",
+                boardid: BOARD,
+                about: { kind: "project", ref: "", title: "" },
+                turns: [
+                    answered("t-0", { added: 3 }),
+                    answered("t-words"),
+                    { id: "t-failed", ts: 1, state: "failed", added: 2 },
+                    answered("t-edit", { changed: 1 }),
+                    answered("t-1", { added: 1 }),
+                    answered("t-2", { added: 2 }),
+                ],
+            } satisfies BoardTalk);
+            const liveCounts: number[] = [];
+            const unregister =
+                how === "open"
+                    ? registerLiveBoard("c1", BOARD, async (_answer, drawerDrawings) => {
+                          liveCounts.push(drawerDrawings);
+                          return ["s1"];
+                      })
+                    : () => {};
+            try {
+                rpc.BoardAnswerInboxCommand.mockResolvedValue([answer]);
+                stop = startBoardApplier(model);
+                await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
+                expect(how === "open" ? liveCounts : landedCounts).toEqual([2]);
+            } finally {
+                unregister();
+            }
+        }
+    );
+
+    // a board's load wraps its frameless shapes only for drawn answers already on it
+    it.each([
+        ["an answered turn whose answer is still in the inbox", [{ id: "t-1", ts: 1, state: "answered", added: 2 }], 0],
+        [
+            "a landed drawn answer before one still in the inbox",
+            [
+                { id: "t-0", ts: 1, state: "answered", added: 3 },
+                { id: "t-1", ts: 2, state: "answered", added: 2 },
+            ],
+            1,
+        ],
+        ["a landed turn with no recorded shape ids", [{ id: "t-old", ts: 1, state: "answered", added: 3 }], 1],
+    ] satisfies [string, BoardTurn[], number][])("landedDrawings counts %s as %i", async (_, turns, want) => {
+        rpc.BoardTalkCommand.mockResolvedValue({
+            channelid: "c1",
+            boardid: BOARD,
+            about: { kind: "project", ref: "", title: "" },
+            turns,
+        } satisfies BoardTalk);
+        rpc.BoardAnswerInboxCommand.mockResolvedValue([answer]);
+        expect(await landedDrawings("c1", BOARD)).toBe(want);
+        expect(rpc.BoardAnswerInboxCommand).toHaveBeenCalledWith({}, { channelid: "c1", boardid: BOARD });
     });
 
     it("reads a board's inbox when it opens after start, and lands its waiting answer", async () => {
@@ -185,7 +262,7 @@ describe("landing answers", () => {
         try {
             await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
             expect(rpc.BoardAnswerInboxCommand).toHaveBeenLastCalledWith({}, { channelid: "c1", boardid: BOARD });
-            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }));
+            expect(apply).toHaveBeenCalledWith(expect.objectContaining({ id: "a-1" }), 0);
         } finally {
             unregister();
         }
@@ -220,7 +297,8 @@ describe("briefing toasts", () => {
         });
         openTarget.mockResolvedValue({ ok: true });
         toast.action.run();
-        expect(openTarget).toHaveBeenCalledWith(model, { kind: "board", channelId: "c1", boardId: BOARD });
+        // a board tied to no agent opens with no Back
+        expect(openTarget.mock.calls[0][1]).toStrictEqual({ kind: "board", channelId: "c1", boardId: BOARD });
     });
 
     it("toasts a briefing turn that asks you", async () => {
@@ -276,21 +354,59 @@ describe("toasts by placement", () => {
         });
     }
 
-    it("stays quiet while the Agent surface shows the tied agent with its board pane open", async () => {
+    async function settled(): Promise<void> {
+        await vi.waitFor(() => expect(rpc.BoardListCommand).toHaveBeenCalled());
+        await new Promise((r) => setTimeout(r, 20));
+    }
+
+    it("stays quiet while the tied agent's pane shows its Board tab with the board's row", async () => {
         tiedList();
-        openWorkspaceTab(AGENT, { kind: "board", channelId: "c1", boardId: BOARD });
+        openWorkspaceTab(AGENT, BOARD_TAB);
         showAgent("agent", AGENT);
         stop = startBoardApplier(model);
         emit(briefingTalk("answered"));
         emit(briefingTalk("failed"));
-        await vi.waitFor(() => expect(rpc.BoardListCommand).toHaveBeenCalled());
-        await new Promise((r) => setTimeout(r, 20));
+        await settled();
         expect(pushToast).not.toHaveBeenCalled();
     });
 
-    it("toasts while another surface shows, and its Open goes through the router", async () => {
+    it("stays quiet while Boards shows the board", async () => {
         tiedList();
-        openWorkspaceTab(AGENT, { kind: "board", channelId: "c1", boardId: BOARD });
+        showAgent("boards", AGENT);
+        globalStore.set(boardsShownAtom, { channelId: "c1", boardId: BOARD });
+        stop = startBoardApplier(model);
+        emit(briefingTalk("answered"));
+        await settled();
+        expect(pushToast).not.toHaveBeenCalled();
+    });
+
+    it("toasts while the tied agent's pane shows another tab, the board's row joining behind it", async () => {
+        tiedList();
+        openWorkspaceTab(AGENT, { kind: "changes", selected: null });
+        showAgent("agent", AGENT);
+        stop = startBoardApplier(model);
+        emit(briefingTalk("answered"));
+        await vi.waitFor(() => expect(pushToast).toHaveBeenCalledOnce());
+        const ws = globalStore.get(workspaceAtom(AGENT));
+        expect(ws.tabs).toEqual([{ kind: "changes", selected: null }, BOARD_TAB]);
+        expect(ws.active).toBe("changes");
+        expect(ws.unseen).toEqual([BOARD_KEY]);
+    });
+
+    it("toasts while the tied agent shows its terminal, though its Board tab lists the board", async () => {
+        tiedList();
+        globalStore.set(viewModeAtom(AGENT), "terminal");
+        openWorkspaceTab(AGENT, BOARD_TAB);
+        showAgent("agent", AGENT);
+        stop = startBoardApplier(model);
+        emit(briefingTalk("asks"));
+        await vi.waitFor(() => expect(pushToast).toHaveBeenCalledOnce());
+        expect(pushToast.mock.calls[0][0].title).toBe("The drawer asks you on Escalation");
+    });
+
+    it("toasts while another surface shows, and its Open goes through the router from the board's agent", async () => {
+        tiedList();
+        openWorkspaceTab(AGENT, BOARD_TAB);
         showAgent("boards", AGENT);
         stop = startBoardApplier(model);
         emit(briefingTalk("answered"));
@@ -298,7 +414,12 @@ describe("toasts by placement", () => {
         expect(pushToast.mock.calls[0][0].title).toBe("The drawer drew on Escalation");
         openTarget.mockResolvedValue({ ok: true });
         pushToast.mock.calls[0][0].action.run();
-        expect(openTarget).toHaveBeenCalledWith(model, { kind: "board", channelId: "c1", boardId: BOARD });
+        expect(openTarget.mock.calls[0][1]).toStrictEqual({
+            kind: "board",
+            channelId: "c1",
+            boardId: BOARD,
+            from: AGENT,
+        });
     });
 
     it("toasts while the Agent surface shows another agent", async () => {
@@ -311,18 +432,18 @@ describe("toasts by placement", () => {
 });
 
 describe("joins", () => {
-    it("adds the board's tab behind the active one, unseen, in the joining agent's workspace", async () => {
+    it("adds the board's row behind the active tab, unseen, in the joining agent's workspace", async () => {
         openWorkspaceTab(AGENT, { kind: "changes", selected: null });
         stop = startBoardApplier(model);
         emit({ channelid: "c1", boardid: BOARD, what: "join", agenttabid: AGENT });
         const ws = globalStore.get(workspaceAtom(AGENT));
-        expect(ws.tabs.map((t) => t.kind)).toEqual(["changes", "board"]);
+        expect(ws.tabs).toEqual([{ kind: "changes", selected: null }, BOARD_TAB]);
         expect(ws.active).toBe("changes");
         expect(ws.unseen).toEqual([BOARD_KEY]);
         expect(pushToast).not.toHaveBeenCalled();
     });
 
-    it("moves the tab out of the agent it was with", async () => {
+    it("moves the row out of the agent it was with", async () => {
         openWorkspaceTab(AGENT, { kind: "changes", selected: null });
         openWorkspaceTab(OTHER, { kind: "changes", selected: null });
         stop = startBoardApplier(model);
@@ -330,6 +451,16 @@ describe("joins", () => {
         emit({ channelid: "c1", boardid: BOARD, what: "join", agenttabid: OTHER });
         expect(globalStore.get(workspaceAtom(AGENT)).tabs.map((t) => t.kind)).toEqual(["changes"]);
         expect(globalStore.get(workspaceAtom(OTHER)).tabs.map((t) => t.kind)).toEqual(["changes", "board"]);
+    });
+
+    it("brings a closed Board tab back with the board when a briefing turn's outcome lands", async () => {
+        rpc.BoardListCommand.mockResolvedValue({
+            project: "waveterm",
+            boards: [{ id: BOARD, name: "Escalation", channelid: "c1", path: "", createdts: 1, agenttabid: AGENT }],
+        });
+        stop = startBoardApplier(model);
+        emit(briefingTalk("failed"));
+        await vi.waitFor(() => expect(globalStore.get(workspaceAtom(AGENT)).tabs).toEqual([BOARD_TAB]));
     });
 
     it.each([

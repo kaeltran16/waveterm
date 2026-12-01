@@ -16,6 +16,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { landedDrawings } from "./boardapplier";
 import "./boardcanvas.css";
 import { landAnswer } from "./boardconvert";
 import { drawingInView, drawingsOf, isFrame } from "./boarddrawings";
@@ -314,13 +315,28 @@ export default function BoardCanvas({
         }
     }, [editing]);
 
+    // the view's own changes publish its following as it is, so following set while this view is off the newest
+    // drawing is a landing's followBoard: fit the newest. A hidden canvas has no view to fit
+    useEffect(
+        () =>
+            globalStore.sub(boardViewportAtom(boardId), () => {
+                const api = apiRef.current;
+                const newest = drawingsOf(api?.getSceneElements() ?? []).at(-1)?.id;
+                const asked = globalStore.get(boardViewportAtom(boardId))?.following;
+                if (asked && !followingRef.current && openedRef.current && newest && api.getAppState().width > 0) {
+                    fitDrawing(newest);
+                }
+            }),
+        [boardId]
+    );
+
     useEffect(() => {
         let cancelled = false;
         const ready = deferred();
         readyRef.current = ready;
         // registered before the read, so no answer can reach the file between this read and the first save.
         // the whole answer is one updateScene, so one undo takes it back (decision 6)
-        const unregister = registerLiveBoard(channelId, boardId, async (answer) => {
+        const unregister = registerLiveBoard(channelId, boardId, async (answer, drawerDrawings) => {
             await ready.promise;
             const api = apiRef.current;
             if (api == null) {
@@ -331,7 +347,7 @@ export default function BoardCanvas({
             // as the person left the view: landing a drawing changes which one is newest
             const following = followingRef.current;
             const inView = inViewRef.current;
-            const { scene, shapeIds, drawingId } = landAnswer(before, answer, Date.now());
+            const { scene, shapeIds, drawingId } = landAnswer(before, answer, Date.now(), drawerDrawings);
             api.updateScene({ elements: scene.elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
             if (!had.has(drawingId)) {
                 if (following) {
@@ -359,10 +375,12 @@ export default function BoardCanvas({
             try {
                 const read = await RpcApi.BoardReadCommand(TabRpcClient, ref);
                 const parsed = parseBoardFile(read.data);
+                // not the list row's count: it includes answers still on their way to the board
+                const drawerDrawings = await landedDrawings(channelId, boardId);
                 if (cancelled) {
                     return;
                 }
-                const scene = wrapEarlier(parsed, Date.now());
+                const scene = wrapEarlier(parsed, drawerDrawings, Date.now());
                 wrappedRef.current = scene !== parsed;
                 openingRef.current = opening(scene, globalStore.get(boardViewportAtom(boardId)));
                 revRef.current = read.rev;

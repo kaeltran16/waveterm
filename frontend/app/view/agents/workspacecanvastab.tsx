@@ -1,11 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The workspace pane's Canvas tab: one row per board of the agent's canvas, a small preview of the whole board beside
-// its name, size and title. A row opens the canvas window (canvaswindow.tsx) on its board, where marking happens; a row
-// the open question names is tagged with it and opens the window scoped to the question. Its own data attributes, not
-// CanvasPane's: sendCanvasMark's capture queries [data-canvas-board] and [data-canvas-scroll], which have to stay the
-// window's.
+// The workspace pane's Canvas tab, titled Mockups: one text row per mockup of the agent's canvas, with its name, title,
+// size and when it was updated, and no preview. A row opens the canvas window (canvaswindow.tsx) on its mockup, where
+// marking happens. Its own data attributes, not CanvasPane's: sendCanvasMark's capture queries [data-canvas-board] and
+// [data-canvas-scroll], which have to stay the window's.
 
 import { cardVariants, morphTransition } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
@@ -19,19 +18,17 @@ import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useEffect, useRef } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { brainstormAtom, openQuestionBoard, openQuestionScope, shownBrainstormFile } from "./brainstormstore";
 import { boardUrl, paneState, shownBoard, updatedAgo } from "./canvasmodel";
-import { BoardIframe, CANVAS_BTN, EdgeState, EXPLAINER, openBuildRun, Removed, ServerDown } from "./canvaspane";
+import { CANVAS_BTN, EdgeState, EXPLAINER, openBuildRun, Removed, ServerDown } from "./canvaspane";
 import { canvasStateAtom, openCanvasWindow } from "./canvasstore";
 import { boardCount } from "./renderedbsboardsmodel";
-import { previewFit, tabRows, tabView, type TabRow } from "./workspacecanvastabmodel";
+import { tabRows, tabView, type TabRow } from "./workspacecanvastabmodel";
 
 // MotionConfig's reducedMotion drops transforms but not a layoutId's travel
 const INSTANT: Transition = { duration: 0 };
 
 export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const s = useAtomValue(canvasStateAtom(agent.id));
-    const bs = useAtomValue(brainstormAtom(agent.id));
     const now = useAtomValue(model.nowAtom);
     const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -42,7 +39,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
     useEffect(() => {
         const scroller = scrollRef.current;
         const row =
-            selected != null ? scroller?.querySelector(`[data-canvas-tab-preview="${CSS.escape(selected)}"]`) : null;
+            selected != null ? scroller?.querySelector(`[data-canvas-tab-row="${CSS.escape(selected)}"]`) : null;
         if (scroller == null || row == null) {
             return;
         }
@@ -60,7 +57,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
     const pane = paneState(s);
     const ago = updatedAgo(now, s.lastModifiedMs);
     const tint = reduce ? INSTANT : morphTransition;
-    const rows = tabRows(s, openQuestionScope(bs), shownBrainstormFile(bs)?.canvas ?? null);
+    const rows = tabRows(s, now);
 
     return (
         <div data-canvas-tab className="flex min-h-0 flex-1 flex-col">
@@ -71,7 +68,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
                     <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">
                         <span className="text-secondary">
                             {view === "no-boards" ? (
-                                "No boards"
+                                "No mockups"
                             ) : (
                                 <TickNumber value={s.boards.length} format={boardCount} />
                             )}
@@ -94,7 +91,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
                         ) : null}
                         <button
                             type="button"
-                            title={`Mark part of the board (${formatChordString("m")}): opens the board in a window`}
+                            title={`Mark part of the mockup (${formatChordString("m")}): opens it in a window`}
                             disabled={pane !== "board" || selected == null}
                             onClick={() => openCanvasWindow(agent.id, { board: selected!, mark: true })}
                             className={cn(CANVAS_BTN, "disabled:cursor-default disabled:opacity-50")}
@@ -121,9 +118,9 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
                     <Removed agent={agent} topic={s.topic} inTab />
                 ) : view === "no-boards" ? (
                     <EdgeState>
-                        <span className="text-[14px] font-semibold text-primary">No boards yet</span>
+                        <span className="text-[14px] font-semibold text-primary">No mockups yet</span>
                         <span className={EXPLAINER}>
-                            canvas.json lists no boards. They show here as the agent writes them.
+                            canvas.json lists no mockups. They show here as the agent writes them.
                         </span>
                     </EdgeState>
                 ) : (
@@ -147,17 +144,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
                                             row={row}
                                             tintId={`canvas-tab-tint:${agent.id}`}
                                             tint={tint}
-                                            src={
-                                                pane === "board" && s.base != null
-                                                    ? boardUrl(s.base, s.topic, row.board.name)
-                                                    : null
-                                            }
-                                            reloadKey={s.reloadKey}
-                                            onOpen={() =>
-                                                row.tag != null
-                                                    ? openQuestionBoard(agent.id, row.board.name)
-                                                    : openCanvasWindow(agent.id, { board: row.board.name })
-                                            }
+                                            onOpen={() => openCanvasWindow(agent.id, { board: row.board.name })}
                                         />
                                     </motion.div>
                                 ))}
@@ -170,36 +157,31 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
     );
 }
 
-// the whole row is one button; the iframe takes no pointer. The selected row's tint is one element that moves
-// between rows (layoutId), and it keeps its tint under the pointer
+// the whole row is one button. The selected row's tint is one element that moves between rows (layoutId), and it
+// keeps its tint under the pointer
 function BoardRow({
     row,
     tintId,
     tint,
-    src,
-    reloadKey,
     onOpen,
 }: {
     row: TabRow;
     tintId: string;
     tint: Transition;
-    src: string | null;
-    reloadKey: number;
     onOpen: () => void;
 }) {
-    const { board, label, size, selected, tag } = row;
-    const fit = previewFit(board.w, board.h);
+    const { board, label, size, updated, selected } = row;
     const open = `Open ${label} in a window`;
     return (
         <button
             type="button"
-            data-canvas-tab-preview={board.name}
+            data-canvas-tab-row={board.name}
             data-selected={selected ? "" : undefined}
             aria-label={open}
             title={open}
             onClick={onOpen}
             className={cn(
-                "group relative flex w-full cursor-pointer items-center gap-[12px] rounded-[8px] py-[7px] pl-[8px] pr-[10px] text-left transition-colors",
+                "group relative flex w-full cursor-pointer items-center gap-[12px] rounded-[8px] py-[8px] pl-[12px] pr-[10px] text-left transition-colors",
                 !selected && "hover:bg-surface-hover"
             )}
         >
@@ -211,29 +193,6 @@ function BoardRow({
                     className="absolute inset-0 rounded-[8px] bg-accentbg"
                 />
             ) : null}
-            <span
-                data-canvas-tab-box
-                className="relative h-[70px] w-[112px] flex-none overflow-hidden rounded-[8px] border border-edge-mid bg-surface-code transition-colors group-hover:border-edge-strong"
-            >
-                <span className="absolute inset-[2px] overflow-hidden">
-                    {src != null ? (
-                        <BoardIframe
-                            key={`${reloadKey}:${board.name}`}
-                            src={src}
-                            title={board.name}
-                            style={{
-                                left: fit.left,
-                                top: fit.top,
-                                width: board.w,
-                                height: board.h,
-                                transform: `scale(${fit.scale})`,
-                                transformOrigin: "0 0",
-                                pointerEvents: "none",
-                            }}
-                        />
-                    ) : null}
-                </span>
-            </span>
             <span className="relative flex min-w-0 flex-1 flex-col gap-[3px]">
                 <span className="flex items-baseline gap-[10px] font-mono">
                     <span
@@ -246,17 +205,12 @@ function BoardRow({
                         {label}
                     </span>
                     <span className="flex-none text-[10.5px] text-ink-faint">{size}</span>
+                    {updated ? (
+                        <span data-canvas-tab-updated className="flex-none text-[10.5px] text-ink-faint">
+                            {updated}
+                        </span>
+                    ) : null}
                 </span>
-                {tag != null ? (
-                    <span
-                        data-canvas-tab-answer
-                        title={tag.label}
-                        className="flex min-w-0 items-baseline gap-[7px] text-[12.5px] font-semibold leading-[1.4]"
-                    >
-                        <span className="flex-none text-warning">{tag.n}</span>
-                        <span className="min-w-0 truncate text-secondary">{tag.label}</span>
-                    </span>
-                ) : null}
                 {board.title != null ? (
                     <span
                         data-canvas-tab-title

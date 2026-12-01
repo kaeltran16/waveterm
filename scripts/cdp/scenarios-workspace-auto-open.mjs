@@ -31,7 +31,7 @@ const bashCall = (command, output) => {
     const id = `toolu_auto_open_${++turn}`;
     return [toolUse(id, "Bash", { command }), toolResult(id, output)];
 };
-const runStart = (runId) => bashCall(`wsh runs start "Auto-open fixture ${runId}"`, `started run ${runId} (quick, pending) in fx\n`);
+const runStart = (runId) => bashCall(`wsh runs start "Auto-open fixture ${runId}"`, `started run ${runId} (orchestrator, pending) in fx\n`);
 const append = (ctx, lines) => appendFileSync(ctx.transcript, lines.join("\n") + "\n");
 
 const store = (h, ctx, body) =>
@@ -84,11 +84,11 @@ const C_TAB = `${PANE}?.querySelector("[data-canvas-tab]")`;
 const MOCKUP = `document.querySelector("[data-rendered-view] [data-rendered-mockup-card] [data-rendered-mockup]")`;
 const readList = (h) =>
     h.ev(`(() => {
-        const rows = [...(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview]") ?? [])];
+        const rows = [...(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]") ?? [])];
         return {
-            names: rows.map((r) => r.getAttribute("data-canvas-tab-preview")),
-            selected: rows.filter((r) => r.hasAttribute("data-selected")).map((r) => r.getAttribute("data-canvas-tab-preview")),
-            answers: ${C_TAB}?.querySelectorAll("[data-canvas-tab-answer]").length ?? -1,
+            names: rows.map((r) => r.getAttribute("data-canvas-tab-row")),
+            selected: rows.filter((r) => r.hasAttribute("data-selected")).map((r) => r.getAttribute("data-canvas-tab-row")),
+            iframes: ${C_TAB}?.querySelectorAll("iframe").length ?? -1,
         };
     })()`);
 
@@ -197,6 +197,8 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
             requestAnimationFrame(tick);
             return true;
         })()`);
+        // the close can commit before the first frame samples, which would lose the width beside the strip
+        await polishWaitFor(h, `window.__autoOpenWidths.widths.length > 0`, WAIT_MS);
         await closeAll(h, ctx);
         await polishWaitFor(h, `${PANE} == null`, WAIT_MS);
         await stampEdit(h, ctx);
@@ -270,10 +272,10 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
         return [ok, { attached, shown, added, card, ...p }];
     });
 
-    await step("the brainstorm agent's Canvas tab lists every board, none tagged with an answer, and ] moves the selected row (CanvasTab board)", async () => {
+    await step("the brainstorm agent's Mockups tab lists every mockup as a text row, and ] moves the selected row (CanvasTab board)", async () => {
         const clicked = await realClick(h, `document.querySelector('${tabSel("canvas")} [role="tab"]')`);
         const active = await waitPane(h, ctx, `s.active === "canvas" && s.unseen.length === 0`);
-        const listed = await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview]").length ?? 0) === ${BS_BOARDS.length}`, WAIT_MS);
+        const listed = await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${BS_BOARDS.length}`, WAIT_MS);
         await polishNap(700);
         const before = await readList(h);
         // the surface's keys fire only from outside a field; a key that never lands must fail the step, so focus is read
@@ -281,7 +283,7 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
         await pressKey(h, { key: "]", code: "BracketRight", keyCode: 221 });
         const at = before.names.indexOf(before.selected[0]);
         const want = before.names[(at + 1) % before.names.length];
-        const moved = await polishWaitFor(h, `${C_TAB}?.querySelector('[data-canvas-tab-preview="${want}"]')?.hasAttribute("data-selected") === true`, WAIT_MS);
+        const moved = await polishWaitFor(h, `${C_TAB}?.querySelector('[data-canvas-tab-row="${want}"]')?.hasAttribute("data-selected") === true`, WAIT_MS);
         const after = await readList(h);
         await h.shot(SHOT(7, "canvas-tab"));
         const ok =
@@ -289,7 +291,7 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
             active &&
             listed &&
             before.names.join() === BS_BOARDS.join() &&
-            before.answers === 0 &&
+            before.iframes === 0 &&
             before.selected.length === 1 &&
             focus.wrap &&
             moved &&

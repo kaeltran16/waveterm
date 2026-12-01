@@ -20,16 +20,24 @@ import {
     getBrainstorm,
     moveReviewCursor,
     openBrainstormAt,
+    openBrainstormBoard,
     openBrainstormDesign,
     openBrainstormHistory,
-    openQuestionBoard,
-    openQuestionScope,
     setBrainstormMode,
     setReviewCursor,
     toggleReviewRow,
     updateBrainstorm,
 } from "./brainstormstore";
-import { canvasWindowAtom, canvasWindowScopeAtom, detachCanvas, getCanvas } from "./canvasstore";
+import {
+    canvasWindowAtom,
+    canvasWindowScope,
+    closeCanvasWindow,
+    detachCanvas,
+    getCanvas,
+    openCanvasWindow,
+    updateCanvas,
+} from "./canvasstore";
+import { windowTabs } from "./canvaswindowmodel";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "./workspacestore";
 
 const IDS = ["a1", "a2"];
@@ -286,9 +294,10 @@ describe("openBrainstormAt", () => {
         expect(globalStore.get(workspaceAtom("a2")).tabs).toEqual([]);
     });
 
-    describe("openQuestionBoard", () => {
+    describe("the canvas window's tabs", () => {
         const RAIL = "Rail.dc.html";
         const STRIP = "Strip.dc.html";
+        const PAGE = "Page.dc.html";
         const ASKED: BrainstormFile = {
             ...TALK,
             question: {
@@ -310,62 +319,52 @@ describe("openBrainstormAt", () => {
                 ],
             },
         };
-        const arrangeOn = (f: BrainstormFile, onCanvas = [RAIL, STRIP]) => {
+        const BOARDS = [RAIL, STRIP, PAGE].map((name) => ({ name, x: 0, y: 0, w: 1440, h: 900 }));
+        const arrangeOn = (f: BrainstormFile) => {
             arrange(f);
-            updateBrainstorm("a1", (s) => ({
-                ...s,
-                boards: onCanvas.map((name) => ({ name, x: 0, y: 0, w: 1440, h: 900 })),
-            }));
+            updateBrainstorm("a1", (s) => ({ ...s, boards: BOARDS }));
         };
-        const scope = () => globalStore.get(canvasWindowScopeAtom);
-        const tabBoards = () => scope()?.tabs.map((t) => t.board);
+        // the window's tabs and shown board, once the canvas poller has read the boards
+        const opened = () => {
+            updateCanvas("a1", (s) => ({ ...s, boards: BOARDS }));
+            const scope = canvasWindowScope()!;
+            const shown = { labels: windowTabs(scope, BOARDS).map((t) => t.label), board: getCanvas("a1")?.board };
+            closeCanvasWindow();
+            return shown;
+        };
 
-        it("opens the window scoped to the question, on the chip's board", () => {
+        it("are the open question's, whichever control opened the window", () => {
             arrangeOn(ASKED);
-            openQuestionBoard("a1", STRIP);
-            expect(globalStore.get(canvasWindowAtom)).toBe("a1");
-            expect(getCanvas("a1")).toMatchObject({ topic: "lag-canvas", board: STRIP, all: false });
-            expect(scope()?.source).toMatchObject({ kind: "question", n: 4, judging: false });
-            expect(tabBoards()).toEqual([RAIL, STRIP]);
-        });
-
-        it("opens the approaches' scope during the judge's wait", () => {
-            arrangeOn(WEIGHING);
-            openQuestionBoard("a1", RAIL);
-            expect(scope()?.source).toMatchObject({ kind: "question", judging: true });
-            expect(tabBoards()).toEqual([STRIP, RAIL]);
-            expect(getCanvas("a1")?.board).toBe(RAIL);
-        });
-
-        it("opens unscoped while the agent writes over the question, or once the answer is sent", () => {
-            arrangeOn({ ...ASKED, working: "Writing up your answer." });
-            openQuestionBoard("a1", RAIL);
-            expect(globalStore.get(canvasWindowAtom)).toBe("a1");
-            expect(scope()).toBeNull();
-
-            arrangeOn(WEIGHING);
-            updateBrainstorm("a1", (s) => ({ ...s, sent: { kind: "answer", at: 1, modifiedMs: null } }));
-            openQuestionBoard("a1", RAIL);
-            expect(scope()).toBeNull();
-        });
-
-        it("openQuestionScope is the approaches' scope during the judge's wait, and none once a line is sent", () => {
-            expect(openQuestionScope(null)).toBeNull();
-            arrangeOn(WEIGHING);
-            expect(openQuestionScope(getBrainstorm("a1")!)?.tabs.map((t) => t.label)).toEqual([
-                "1 · Strip first",
-                "2 · Rail first",
+            openBrainstormAt("a1", { board: STRIP });
+            const chip = opened();
+            openBrainstormBoard("a1", "lag-canvas", RAIL);
+            const partChip = opened();
+            openCanvasWindow("a1", { board: PAGE });
+            const row = opened();
+            const tabs = ["1 · Rail", "2 · Strip", "Other mockups · 1"];
+            expect([chip, partChip, row]).toEqual([
+                { labels: tabs, board: STRIP },
+                { labels: tabs, board: RAIL },
+                { labels: tabs, board: PAGE },
             ]);
-            updateBrainstorm("a1", (s) => ({ ...s, sent: { kind: "answer", at: 1, modifiedMs: null } }));
-            expect(openQuestionScope(getBrainstorm("a1")!)).toBeNull();
         });
 
-        it("opens unscoped on a board with no tab in the question's scope", () => {
-            arrangeOn(ASKED, [RAIL]);
-            openQuestionBoard("a1", STRIP);
-            expect(globalStore.get(canvasWindowAtom)).toBe("a1");
-            expect(scope()).toBeNull();
-            expect(getCanvas("a1")?.board).toBe(STRIP);
+        it("are the approaches during the judge's wait", () => {
+            arrangeOn(WEIGHING);
+            openBrainstormAt("a1", { board: RAIL });
+            expect(opened().labels).toEqual(["1 · Strip first", "2 · Rail first", "Other mockups · 1"]);
+        });
+
+        it("are every mockup while the agent writes over the question, or once the answer is sent", () => {
+            arrangeOn({ ...ASKED, working: "Writing up your answer." });
+            openBrainstormAt("a1", { board: RAIL });
+            expect(opened().labels).toEqual(["1 · Rail", "2 · Strip", "Page"]);
+
+            arrangeOn(WEIGHING);
+            updateBrainstorm("a1", (s) => ({ ...s, sent: { kind: "answer", at: 1, modifiedMs: null } }));
+            openBrainstormAt("a1", { board: RAIL });
+            // the sent answer reads as the question gone, and nothing is decided yet to name them
+            expect(opened().labels).toEqual(["Rail", "Strip", "Page"]);
         });
     });
 });

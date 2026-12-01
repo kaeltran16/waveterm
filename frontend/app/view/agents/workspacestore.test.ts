@@ -13,7 +13,7 @@ import { focusSubagentAtom } from "./subagentsstore";
 import { EMPTY_WORKSPACE, type WorkspaceTab } from "./workspacemodel";
 import {
     closeWorkspaceTab,
-    joinWorkspaceTab,
+    joinWorkspaceBoard,
     openBeside,
     openWorkspaceTab,
     pushWorkspaceTab,
@@ -72,53 +72,34 @@ describe("workspace store", () => {
     });
 });
 
-describe("joinWorkspaceTab", () => {
-    const BOARD: WorkspaceTab = { kind: "board", channelId: "c1", boardId: "0a1b2c3d" };
-    const KEY = "board:0a1b2c3d";
+describe("joinWorkspaceBoard", () => {
+    const B1 = { channelId: "c1", boardId: "0a1b2c3d" };
+    const B2 = { channelId: "c1", boardId: "9f8e7d6c" };
+    const boardTab = (...boards: (typeof B1)[]): WorkspaceTab => ({ kind: "board", boards });
 
-    it("adds the tab behind the active one, unseen, without changing the active tab", () => {
-        const id = freshId("c");
-        openWorkspaceTab(id, RUN);
-        joinWorkspaceTab(fakeModel([claude(id)]), id, BOARD);
-        const ws = globalStore.get(workspaceAtom(id));
-        expect(ws.tabs).toEqual([RUN, BOARD]);
-        expect(ws.active).toBe("run:r1");
-        expect(ws.unseen).toEqual([KEY]);
-    });
-
-    it("moves the tab from another agent's workspace", () => {
+    it("takes the board's row out of every other agent's Board tab, closing a tab left with none", () => {
         const before = freshId("a");
+        const kept = freshId("k");
         const after = freshId("b");
-        const model = fakeModel([claude(before), claude(after)]);
         openWorkspaceTab(before, RUN);
-        joinWorkspaceTab(model, before, BOARD);
+        joinWorkspaceBoard(before, B1);
+        joinWorkspaceBoard(kept, B1);
+        joinWorkspaceBoard(kept, B2);
         openWorkspaceTab(after, CHANGES);
-        joinWorkspaceTab(model, after, BOARD);
+        joinWorkspaceBoard(after, B1);
         expect(globalStore.get(workspaceAtom(before)).tabs).toEqual([RUN]);
-        expect(globalStore.get(workspaceAtom(after)).tabs).toEqual([CHANGES, BOARD]);
+        expect(globalStore.get(workspaceAtom(kept)).tabs).toEqual([boardTab(B2)]);
+        expect(globalStore.get(workspaceAtom(after)).tabs).toEqual([CHANGES, boardTab(B1)]);
     });
 
-    it("adds the tab back after it was closed", () => {
-        const id = freshId("c");
-        const model = fakeModel([claude(id)]);
-        openWorkspaceTab(id, RUN);
-        joinWorkspaceTab(model, id, BOARD);
-        closeWorkspaceTab(id, KEY);
-        joinWorkspaceTab(model, id, BOARD);
-        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([RUN, BOARD]);
-        expect(globalStore.get(workspaceAtom(id)).unseen).toEqual([KEY]);
-    });
-
-    it("adds nothing for an agent that does not render, but still takes the tab from the others", () => {
-        const before = freshId("a");
+    it("joins an agent shown as Terminal too, where the pane is not drawn", () => {
         const term = freshId("t");
         globalStore.set(viewModeAtom(term), "terminal");
-        const model = fakeModel([claude(before), claude(term)]);
-        openWorkspaceTab(before, RUN);
-        joinWorkspaceTab(model, before, BOARD);
-        joinWorkspaceTab(model, term, BOARD);
-        expect(globalStore.get(workspaceAtom(before)).tabs).toEqual([RUN]);
-        expect(globalStore.get(workspaceAtom(term))).toBe(EMPTY_WORKSPACE);
+        openWorkspaceTab(term, RUN);
+        joinWorkspaceBoard(term, B1);
+        const ws = globalStore.get(workspaceAtom(term));
+        expect(ws.tabs).toEqual([RUN, boardTab(B1)]);
+        expect(ws.unseen).toEqual(["board"]);
     });
 });
 

@@ -6,13 +6,13 @@
 // back in teardown; the run tab's ask is injected into the page's ask map and removed with it. A's block names a temp
 // repo with one uncommitted long line, for the Changes tab's wrap.
 //
-// Scenario `workspace-pane-canvas` (end of file): the Canvas tab's board rows and edge states, the canvas window and the transcript's
-// one-row Mockup card (docs/superpowers/plans/2026-11-18-workspace-pane-polish.md), on RBS_KIT's fixture agent with a
-// canvas and no brainstorm.
+// Scenario `workspace-pane-canvas` (end of file): the Mockups tab's text rows and edge states, the canvas window's tabs and the
+// transcript's one-row Mockup card (docs/superpowers/plans/2026-11-18-workspace-pane-polish.md, then
+// 2026-12-01-boards-flow.md), on RBS_KIT's fixture agent with a canvas and no brainstorm.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
     agentPage,
     assistantText,
@@ -29,19 +29,12 @@ import {
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
 import { dragMarkBox } from "./scenarios-agent.mjs";
-import { createProject } from "./scenarios-boards-workspace.mjs";
 import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
 import { git, polishNap, polishWaitFor, RAIL_VISIBLE_KEY, restoreLocalStorage, VIEW_DEFAULT_KEY } from "./scenarios-shared.mjs";
 
 const NAME = "workspace-pane";
 const WIDTH_KEY = "agent.workspace.width";
-const BOARD_WIDTH_KEY = "agent.workspace.boardwidth";
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
-const NARROW_VIEWPORT = { ...VIEWPORT, width: 1000 };
-// the transcript keeps this much beside a board tab's pane (MIN_TRANSCRIPT_PX); a pane never goes under it either
-const TRANSCRIPT_MIN_PX = 360;
-const BOARD_PROJECT = "workspace-pane-board-fx";
-const BOARD_NAME = "Pane width";
 const WAIT_MS = 10_000;
 // longer than the pane's macro reveal (360ms), so a read after it sees the settled pane
 const SETTLE_MS = 700;
@@ -147,7 +140,6 @@ export const workspacePane = {
         try {
             ctx.prev = await h.ev(`({
                 width: localStorage.getItem(${JSON.stringify(WIDTH_KEY)}),
-                boardWidth: localStorage.getItem(${JSON.stringify(BOARD_WIDTH_KEY)}),
                 view: localStorage.getItem(${JSON.stringify(VIEW_DEFAULT_KEY)}),
                 rail: localStorage.getItem(${JSON.stringify(RAIL_VISIBLE_KEY)}),
             })`);
@@ -185,23 +177,10 @@ export const workspacePane = {
             ];
             // a fresh profile: no stored width, the rail closed
             await h.ev(
-                `localStorage.removeItem(${JSON.stringify(WIDTH_KEY)}); localStorage.removeItem(${JSON.stringify(BOARD_WIDTH_KEY)}); localStorage.setItem(${JSON.stringify(RAIL_VISIBLE_KEY)}, "false")`
+                `localStorage.removeItem(${JSON.stringify(WIDTH_KEY)}); localStorage.setItem(${JSON.stringify(RAIL_VISIBLE_KEY)}, "false")`
             );
-            // a real board with no question (so no drawer runs), in a throwaway project: the board tab's fixture
-            ctx.project = BOARD_PROJECT;
-            mkdirSync(join(ctx.dir, "project"));
-            ctx.channelId = (await createProject(h, BOARD_PROJECT, join(ctx.dir, "project"))).oid;
             await h.reload();
             await arrangeRoster(h, ctx);
-            const board = await page(
-                h,
-                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
-                const { TabRpcClient } = await mod("app/store/wshrpcutil.ts");
-                return await RpcApi.BoardStartCommand(TabRpcClient, {
-                    channelid: ${JSON.stringify(ctx.channelId)}, name: ${JSON.stringify(BOARD_NAME)}, about: { kind: "project", ref: "", title: "" },
-                });`
-            );
-            Object.assign(ctx, { boardId: board.id, boardDir: dirname(board.path) });
         } catch (err) {
             ctx.arrangeError = String(err?.message ?? err);
         }
@@ -634,152 +613,6 @@ export const workspacePane = {
             return [!full.tree && full.pane === "open" && back.tree && back.pane === "open", { full: [full.tree, full.pane], back: [back.tree, back.pane] }];
         });
 
-        // a board tab widens the pane to all of the row but the transcript's 360px; its own drag is kept apart from the
-        // width the other tabs share. The tabs it adds are closed again, so the last-tab step below still ends the pane
-        const BOARD_KEY = `board:${ctx.boardId}`;
-        const boardTab = { kind: "board", channelId: ctx.channelId, boardId: ctx.boardId };
-        const showTab = async (key) => {
-            await page(h, `W.activateWorkspaceTab(${A}, ${JSON.stringify(key)}); return true;`);
-            await polishNap(SETTLE_MS);
-        };
-        const stored = (key) => h.ev(`localStorage.getItem(${JSON.stringify(key)})`);
-        const widest = (f) => Math.max(TRANSCRIPT_MIN_PX, f.rowW - TRANSCRIPT_MIN_PX);
-        const dragHandle = async (dx) => {
-            const at = await centreOf(h, "document.querySelector('[data-workspace-resize]')");
-            if (at == null) return false;
-            await mouse(h, "mouseMoved", at.x, at.y);
-            await mouse(h, "mousePressed", at.x, at.y, { button: "left", buttons: 1, clickCount: 1 });
-            for (let i = 1; i <= 6; i++) await mouse(h, "mouseMoved", at.x + (dx * i) / 6, at.y, { button: "left", buttons: 1 });
-            await mouse(h, "mouseReleased", at.x + dx, at.y, { button: "left", buttons: 0, clickCount: 1 });
-            await polishNap(SETTLE_MS);
-            return true;
-        };
-        const hadChanges = (await facts()).tabs.includes("changes");
-
-        await step("a board tab shown in the open pane widens it to the row less 360px", async () => {
-            if (!hadChanges) await openTab(h, ctx.aId, { kind: "changes", selected: null });
-            const before = await facts();
-            await openTab(h, ctx.aId, boardTab);
-            const canvas = await polishWaitFor(h, `document.querySelector('aside[aria-label="Workspace"] [data-board-tab] .excalidraw') != null`, WAIT_MS * 2);
-            await polishNap(SETTLE_MS);
-            const f = await facts();
-            await h.shot("cdp-shots/workspace-pane-board-widest.png");
-            const title = await h.ev(`document.querySelector('[data-workspace-resize]')?.title`);
-            const ok =
-                canvas &&
-                f.active === BOARD_KEY &&
-                f.pane === "open" &&
-                before.paneW === DEFAULT_PX &&
-                f.paneW === widest(f) &&
-                f.paneW > DEFAULT_PX &&
-                title === "Drag to resize · double-click resets to full width";
-            return [ok, { canvas, before: before.paneW, paneW: f.paneW, rowW: f.rowW, title }];
-        });
-
-        await step("showing the Changes tab returns the pane to the stored width, and back to the board widens it again", async () => {
-            await showTab("changes");
-            const changes = await facts();
-            const title = await h.ev(`document.querySelector('[data-workspace-resize]')?.title`);
-            await showTab(BOARD_KEY);
-            const board = await facts();
-            const ok =
-                changes.paneW === DEFAULT_PX &&
-                title === "Drag to resize · double-click resets to 600px" &&
-                board.paneW === widest(board);
-            return [ok, { changes: changes.paneW, title, board: board.paneW }];
-        });
-
-        await step("expanded and strip are unchanged with a board shown", async () => {
-            await h.ev(`document.querySelector("[data-workspace-expand]").click()`);
-            await polishNap(SETTLE_MS);
-            const expanded = await facts();
-            await h.ev(`document.querySelector("[data-workspace-expand]").click()`);
-            await polishNap(SETTLE_MS);
-            await h.ev(`document.querySelector("[data-workspace-collapse]").click()`);
-            await polishNap(SETTLE_MS);
-            const strip = await facts();
-            await h.ev(`document.querySelector("[data-workspace-strip]").click()`);
-            await polishNap(SETTLE_MS);
-            const back = await facts();
-            const ok =
-                expanded.pane === "expanded" &&
-                expanded.paneW === expanded.rowW &&
-                strip.pane === "strip" &&
-                strip.paneW === STRIP_PX &&
-                back.pane === "open" &&
-                back.paneW === widest(back);
-            return [ok, { expanded: [expanded.pane, expanded.paneW], strip: [strip.pane, strip.paneW], back: [back.pane, back.paneW] }];
-        });
-
-        await step("a drag on a board tab writes the board width alone, and holds across a switch away and back", async () => {
-            const widthBefore = await stored(WIDTH_KEY);
-            const start = await facts();
-            // the board is at its widest, so the drag goes right, which narrows the pane
-            if (!(await dragHandle(DRAG_PX))) return [false, "no resize handle"];
-            const dragged = await facts();
-            const boardStored = await stored(BOARD_WIDTH_KEY);
-            await showTab("changes");
-            const changes = await facts();
-            await showTab(BOARD_KEY);
-            const back = await facts();
-            const want = start.paneW - DRAG_PX;
-            const ok =
-                dragged.paneW === want &&
-                Number(boardStored) === want &&
-                (await stored(WIDTH_KEY)) === widthBefore &&
-                changes.paneW === DEFAULT_PX &&
-                back.paneW === want;
-            return [ok, { start: start.paneW, dragged: dragged.paneW, boardStored, widthBefore, changes: changes.paneW, back: back.paneW }];
-        });
-
-        await step("double-clicking a board tab's edge returns it to the widest", async () => {
-            const at = await centreOf(h, "document.querySelector('[data-workspace-resize]')");
-            if (at == null) return [false, "no resize handle"];
-            // the drag above left the pane narrower than the widest, so a reset has something to undo
-            const before = await facts();
-            await mouse(h, "mousePressed", at.x, at.y, { button: "left", buttons: 1, clickCount: 1 });
-            await mouse(h, "mouseReleased", at.x, at.y, { button: "left", buttons: 0, clickCount: 1 });
-            await mouse(h, "mousePressed", at.x, at.y, { button: "left", buttons: 1, clickCount: 2 });
-            await mouse(h, "mouseReleased", at.x, at.y, { button: "left", buttons: 0, clickCount: 2 });
-            await polishNap(SETTLE_MS);
-            const f = await facts();
-            const boardStored = await stored(BOARD_WIDTH_KEY);
-            const ok = before.paneW < widest(before) && f.paneW === widest(f) && (boardStored == null || boardStored === "null");
-            return [ok, { before: before.paneW, paneW: f.paneW, boardStored }];
-        });
-
-        await step("at a 1000px window with the tree hidden the board tab's pane is the row less 360px", async () => {
-            await h.cdp("Emulation.setDeviceMetricsOverride", NARROW_VIEWPORT);
-            await polishNap(SETTLE_MS);
-            // with the tree open the 1000px row is 674px and the pane sits on the 360px floor; hiding it gives the design's ~922px row
-            await press(h, KEY.f);
-            const f = await facts();
-            // the States frame: the bar's facts ellipsize first, and the agent chip keeps its whole label
-            const bar = await page(
-                h,
-                `const bar = document.querySelector('aside[aria-label="Workspace"] [data-board-ask-bar]');
-                const cut = (el) => (el == null ? null : el.scrollWidth > el.clientWidth);
-                return {
-                    chipCut: cut(bar?.querySelector("[data-board-agent-chip] .truncate")),
-                    factsCut: cut(bar?.querySelector("[data-board-facts]")),
-                };`
-            );
-            await h.shot("cdp-shots/workspace-pane-board-narrow.png");
-            await press(h, KEY.f);
-            await h.cdp("Emulation.setDeviceMetricsOverride", VIEWPORT);
-            await polishNap(SETTLE_MS);
-            const ok = f.paneW === f.rowW - TRANSCRIPT_MIN_PX && f.paneW > TRANSCRIPT_MIN_PX && bar.chipCut === false && bar.factsCut === true;
-            return [ok, { paneW: f.paneW, rowW: f.rowW, ...bar }];
-        });
-
-        await page(
-            h,
-            `W.closeWorkspaceTab(${A}, ${JSON.stringify(BOARD_KEY)});
-            ${hadChanges ? "" : `W.closeWorkspaceTab(${A}, "changes");`}
-            return true;`
-        );
-        await polishNap(SETTLE_MS);
-
         // closing the last tab removes the pane, which slides out at its full width, fading, rather than vanishing
         await step("closing the last tab slides the pane out at its full width", async () => {
             const r = await page(
@@ -812,7 +645,7 @@ export const workspacePane = {
             page(
                 h,
                 `for (const id of ${JSON.stringify([ctx.aId, ctx.bId].filter(Boolean))}) {
-                    for (const t of [...ws(id).tabs]) W.closeWorkspaceTab(id, t.kind === "run" ? "run:" + t.runId : t.kind === "file" ? "file:" + t.path : t.kind === "board" ? "board:" + t.boardId : t.kind);
+                    for (const t of [...ws(id).tabs]) W.closeWorkspaceTab(id, t.kind === "run" ? "run:" + t.runId : t.kind === "file" ? "file:" + t.path : t.kind);
                     const R = await mod("app/view/agents/renderedmode.ts");
                     globalStore.set(R.viewModeAtom(id), "rendered");
                 }
@@ -837,7 +670,6 @@ export const workspacePane = {
                 h.ev(
                     [
                         restoreLocalStorage(WIDTH_KEY, ctx.prev.width),
-                        restoreLocalStorage(BOARD_WIDTH_KEY, ctx.prev.boardWidth),
                         restoreLocalStorage(VIEW_DEFAULT_KEY, ctx.prev.view),
                         restoreLocalStorage(RAIL_VISIBLE_KEY, ctx.prev.rail),
                     ].join("; ")
@@ -846,8 +678,6 @@ export const workspacePane = {
             await step("reload onto the restored preferences", () => h.reload());
         }
         await step("clear the viewport", () => h.cdp("Emulation.clearDeviceMetricsOverride", {}));
-        if (ctx.boardDir) await step("remove the board", () => rmSync(ctx.boardDir, { recursive: true, force: true }));
-        if (ctx.project) await step("delete the board project", () => h.rpc("deleteproject", { name: ctx.project }));
         await step("remove the temp dir", () => rmSync(ctx.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
         await step("go home", () => h.goto("cockpit"));
     },
@@ -856,14 +686,15 @@ export const workspacePane = {
 // --- workspace-pane-canvas ------------------------------------------------------------------------------------------
 // The fixture agent's canvas is written under its project and attached in the page, as rendered-bs-mockup does; the
 // attached canvas draws the Mockup card on the transcript's reveal row. Six boards of mixed sizes, one with no title;
-// then canvas.json rewritten (one board added, one removed), to the first two, to twelve, to none, and last the
+// then canvas.json rewritten (one board added, one removed), to the first two, to thirty, to none, and last the
 // project folder deleted.
 
 const CANVAS_NAME = "workspace-pane-canvas";
 const CANVAS_BOARDS = ["Main.dc.html", "States.dc.html", "Empty.dc.html", "Error.dc.html", "Phone.dc.html", "Long.dc.html"];
 const TWO_BOARDS = CANVAS_BOARDS.slice(0, 2);
-// enough tabs that the window's head cannot fit them beside its controls, and more rows than the tab's list shows
-const MANY_BOARDS = Array.from({ length: 12 }, (_, i) => `Board${String(i + 1).padStart(2, "0")}.dc.html`);
+// enough mockups that the window's titled tabs cannot fit beside its controls, and more text rows than the tab's list
+// shows
+const MANY_BOARDS = Array.from({ length: 30 }, (_, i) => `Board${String(i + 1).padStart(2, "0")}.dc.html`);
 // the rewrite that adds one board and removes another
 const ADDED_BOARD = "Added.dc.html";
 const REMOVED_BOARD = CANVAS_BOARDS[2];
@@ -879,9 +710,8 @@ const BOARD_SPEC = {
     "Phone.dc.html": { w: 400, h: 800, title: "The node on a phone" },
     "Long.dc.html": { w: 1440, h: 2500, title: "The full run page, scrolled" },
     [ADDED_BOARD]: { w: BOARD_W, h: BOARD_H, title: "A board the agent added" },
+    ...Object.fromEntries(MANY_BOARDS.map((b) => [b, { w: BOARD_W, h: BOARD_H, title: `${b.replace(/.dc.html$/, "")}: a mockup titled at length so its window tab takes room` }])),
 };
-// the row's preview box (workspacecanvastab.tsx)
-const PREVIEW_BOX = { w: 112, h: 70 };
 const KEY_M = { key: "m", code: "KeyM", keyCode: 77 };
 // ModalShell's p-10 around the window
 const WINDOW_INSET_PX = 40;
@@ -957,28 +787,23 @@ const rowFacts = (h) =>
             return v;
         };
         const t = {
-            accent: token("accent", "color"),
             accentSoft: token("accent-soft", "color"),
             accentbg: token("accentbg", "backgroundColor"),
-            edgeMid: token("edge-mid", "color"),
-            edgeStrong: token("edge-strong", "color"),
             hover: token("surface-hover", "backgroundColor"),
         };
         const head = tab?.firstElementChild;
-        const rows = [...(tab?.querySelectorAll("[data-canvas-tab-preview]") ?? [])].map((el) => {
+        const rows = [...(tab?.querySelectorAll("[data-canvas-tab-row]") ?? [])].map((el) => {
             const r = el.getBoundingClientRect();
-            const box = el.querySelector("[data-canvas-tab-box]");
-            const b = box?.getBoundingClientRect();
-            const f = box?.querySelector("iframe")?.getBoundingClientRect();
             const name = el.querySelector("[data-canvas-tab-name]");
             const title = el.querySelector("[data-canvas-tab-title]");
             const tinted = [...el.children].some((c) => getComputedStyle(c).backgroundColor === t.accentbg);
             return {
-                name: el.getAttribute("data-canvas-tab-preview"),
+                name: el.getAttribute("data-canvas-tab-row"),
                 top: Math.round(r.top),
                 bottom: Math.round(r.bottom),
                 label: name?.textContent ?? null,
                 size: name?.nextElementSibling?.textContent ?? null,
+                updated: el.querySelector("[data-canvas-tab-updated]")?.textContent ?? null,
                 title: title?.textContent ?? null,
                 titleTip: title?.getAttribute("title") ?? null,
                 aria: el.getAttribute("aria-label"),
@@ -987,10 +812,7 @@ const rowFacts = (h) =>
                 tinted,
                 nameAccent: name != null && getComputedStyle(name).color === t.accentSoft,
                 hoverBg: getComputedStyle(el).backgroundColor === t.hover,
-                box: b ? { w: Math.round(b.width), h: Math.round(b.height) } : null,
-                border: box == null ? null : getComputedStyle(box).borderTopColor === t.accent ? "accent" : getComputedStyle(box).borderTopColor === t.edgeStrong ? "edge-strong" : getComputedStyle(box).borderTopColor === t.edgeMid ? "edge-mid" : getComputedStyle(box).borderTopColor,
-                // the whole board drawn inside the box
-                fitted: b != null && f != null && f.left >= b.left - 0.5 && f.top >= b.top - 0.5 && f.right <= b.right + 0.5 && f.bottom <= b.bottom + 0.5,
+                iframes: el.querySelectorAll("iframe").length,
                 open: Number(getComputedStyle(el.querySelector("[data-canvas-tab-open]")).opacity),
                 inView: sv != null && r.top >= sv.top - 1 && r.bottom <= sv.bottom + 1,
             };
@@ -1001,33 +823,13 @@ const rowFacts = (h) =>
             headH: Math.round(head?.getBoundingClientRect().height ?? 0),
             body: (tab?.innerText ?? "").replace(/\\s+/g, " ").trim(),
             scrollTop: scroll?.scrollTop ?? null,
+            iframes: tab?.querySelectorAll("iframe").length ?? -1,
             rows,
         };
     })()`);
 
 const rowNames = (facts) => JSON.stringify(facts.rows.map((r) => r.name));
 const sizeOf = (name) => `${BOARD_SPEC[name].w}×${BOARD_SPEC[name].h}`;
-
-// the window's frames grouped into rows by their top, in canvas order
-const windowRows = (h) =>
-    h.ev(`(() => {
-        const frames = [...(${C_WIN}?.querySelectorAll("[data-canvas-frame]") ?? [])].map((el) => {
-            const r = el.getBoundingClientRect();
-            return { name: el.getAttribute("data-canvas-frame"), left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top) };
-        });
-        const rows = [];
-        for (const f of frames) {
-            const row = rows.find((r) => Math.abs(r[0].top - f.top) <= 1);
-            row ? row.push(f) : rows.push([f]);
-        }
-        return rows.map((r) => r.map((f) => ({ name: f.name, left: f.left, right: f.right })));
-    })()`);
-
-// each row's frames left to right with room between them, the rows in canvas order
-const rowsInOrder = (rows, names, perRow) =>
-    rows.every((r) => r.every((f, i) => i === 0 || f.left > r[i - 1].right)) &&
-    JSON.stringify(rows.map((r) => r.length)) === JSON.stringify(perRow) &&
-    JSON.stringify(rows.flat().map((f) => f.name)) === JSON.stringify(names);
 
 // a button inside root whose text (trimmed) is text
 const clickByText = (h, root, text) =>
@@ -1056,7 +858,9 @@ async function pressKey(h, { key, code, keyCode }) {
 const focusSurfaceWrap = (h) =>
     h.ev(`(() => { document.activeElement?.blur?.(); document.querySelector("[data-cockpit-surface-wrap]")?.focus(); return true; })()`);
 
-const previewSel = (name) => `${C_TAB}?.querySelector('[data-canvas-tab-preview="${name}"]')`;
+const rowSel = (name) => `${C_TAB}?.querySelector('[data-canvas-tab-row="${name}"]')`;
+// a window tab reads the mockup's canvas.json title, else its file label (no brainstorm names it)
+const windowTabLabel = (name) => BOARD_SPEC[name]?.title ?? boardLabel(name);
 
 const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CANVAS_TOPIC, transcript: CANVAS_TRANSCRIPT }, async (h, ctx, step) => {
     mkdirSync(canvasProject(ctx), { recursive: true });
@@ -1092,7 +896,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         await h.shot(CANVAS_SHOT(1, "mockup-row"));
         return [
             boards &&
-                s.text.startsWith(`Mockup ${ctx.topic} ${CANVAS_BOARDS.length} boards · updated`) &&
+                s.text.startsWith(`Mockup ${ctx.topic} ${CANVAS_BOARDS.length} mockups · updated`) &&
                 s.text.endsWith("Open canvas Mark") &&
                 s.open === "Open canvas" &&
                 s.mark === "Mark" &&
@@ -1102,19 +906,17 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         ];
     });
 
-    await step("the Canvas tab lists one row per board in canvas order: a same-size preview, name, size and title; the selected row tinted; a hover shows the open icon (Main board)", async () => {
-        await h.ev(`${C_CARD}?.querySelector("[data-rendered-mockup-open]")?.click()`);
-        const loaded = await polishWaitFor(
-            h,
-            `(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview] iframe").length ?? 0) === ${CANVAS_BOARDS.length}`,
-            WAIT_MS
-        );
+    await step("the Mockups tab lists one text row per mockup: name, title, size and updated time with no iframe, the selected row tinted, a hover showing the open icon; a row click opens the canvas window on it", async () => {
+        // the card's Open canvas opens the window, so the tab opens through the store
+        await canvasStore(h, ctx, `W.openWorkspaceTab(id, { kind: "canvas" }); return true;`);
+        const loaded = await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${CANVAS_BOARDS.length}`, WAIT_MS);
         await polishNap(SETTLE_MS);
         const list = await rowFacts(h);
+        const tabLabel = await h.ev(`document.querySelector('${tabSel("canvas")} [role="tab"]')?.textContent.trim() ?? null`);
         const paneW = await h.ev(`Math.round(document.querySelector('aside[aria-label="Workspace"]')?.getBoundingClientRect().width ?? 0)`);
         // a real hover over a row other than the selected one
         const hoveredName = CANVAS_BOARDS[1];
-        const at = await centreOf(h, previewSel(hoveredName));
+        const at = await centreOf(h, rowSel(hoveredName));
         if (at != null) await mouse(h, "mouseMoved", at.x, at.y);
         await polishNap(400);
         const hovered = await rowFacts(h);
@@ -1124,18 +926,27 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         const rowsOk = list.rows.every((r) => {
             const spec = BOARD_SPEC[r.name];
             const label = boardLabel(r.name);
-            const named =
-                r.label === label && r.size === sizeOf(r.name) && r.aria === `Open ${label} in a window` && r.tip === r.aria;
+            const named = r.label === label && r.size === sizeOf(r.name) && r.aria === `Open ${label} in a window` && r.tip === r.aria;
             const titled = spec.title != null ? r.title === spec.title && r.titleTip === spec.title : r.title == null;
-            return named && titled && r.box?.w === PREVIEW_BOX.w && r.box?.h === PREVIEW_BOX.h && r.fitted;
+            return named && titled && /^updated \d+[smhd] ago$/.test(r.updated ?? "") && r.iframes === 0;
         });
         const selected = list.rows.filter((r) => r.selected);
         const others = hovered.rows.filter((r) => r.name !== hoveredName);
         const hov = hovered.rows.find((r) => r.name === hoveredName);
+
+        // a row click opens the window on its mockup
+        const target = CANVAS_BOARDS[1];
+        const clicked = await realClick(h, rowSel(target));
+        const opened = await polishWaitFor(h, `${C_WIN}?.querySelector("[data-canvas-board] iframe") != null`, WAIT_MS);
+        const onOpen = await canvasFacts(h, ctx);
+        await canvasStore(h, ctx, `C.closeCanvasWindow(); return true;`);
+        const closed = await polishWaitFor(h, `${C_WIN} == null`, WAIT_MS);
         const ok =
             loaded &&
+            tabLabel === `Mockups · ${ctx.topic}` &&
             paneW === DEFAULT_PX &&
             rowNames(list) === JSON.stringify(CANVAS_BOARDS) &&
+            list.iframes === 0 &&
             list.rows.every((r, i) => i === 0 || r.top >= list.rows[i - 1].bottom) &&
             rowsOk &&
             selected.length === 1 &&
@@ -1143,21 +954,24 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             selected[0].tinted &&
             selected[0].nameAccent &&
             list.rows.filter((r) => r.tinted || r.nameAccent).length === 1 &&
-            list.rows.every((r) => r.border === "edge-mid") &&
-            list.head.startsWith(`${CANVAS_BOARDS.length} boards · updated `) &&
+            list.head.startsWith(`${CANVAS_BOARDS.length} mockups · updated `) &&
             !list.head.includes("%") &&
             hov?.open === 1 &&
-            hov.border === "edge-strong" &&
             hov.hoverBg &&
-            others.every((r) => r.open === 0 && r.border === "edge-mid");
-        return [ok, { loaded, paneW, head: list.head, rows: list.rows, hovered: hov, others }];
+            others.every((r) => r.open === 0) &&
+            clicked &&
+            opened &&
+            onOpen.window === ctx.agentId &&
+            onOpen.board === target &&
+            closed;
+        return [ok, { loaded, tabLabel, paneW, head: list.head, rows: list.rows, hovered: hov, others, clicked, opened, onOpen, closed }];
     });
 
-    // twelve boards, so the list scrolls: ] picks the row just below the fold
+    // thirty mockups, so the list scrolls: ] picks the row just below the fold
     await step("] moves the tinted selection down a row and scrolls only the list to keep it in view; the window stays closed", async () => {
         writeCanvasJson(ctx, MANY_BOARDS);
         await waitBoardCount(h, ctx, MANY_BOARDS.length);
-        await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview]").length ?? 0) === ${MANY_BOARDS.length}`, WAIT_MS);
+        await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${MANY_BOARDS.length}`, WAIT_MS);
         await canvasStore(h, ctx, `C.selectCanvasBoard(id, ${JSON.stringify(MANY_BOARDS[0])}); return true;`);
         await h.ev(`(() => { const s = ${C_TAB}?.querySelector("[data-canvas-tab-scroll]"); if (s) s.scrollTop = 0; return true; })()`);
         await polishNap(SETTLE_MS);
@@ -1198,17 +1012,16 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         writeCanvasJson(ctx, CANVAS_BOARDS);
         await waitBoardCount(h, ctx, CANVAS_BOARDS.length);
         await canvasStore(h, ctx, `C.selectCanvasBoard(id, ${JSON.stringify(CANVAS_BOARDS[0])}); return true;`);
-        await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview] iframe").length ?? 0) === ${CANVAS_BOARDS.length}`, WAIT_MS);
+        await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${CANVAS_BOARDS.length}`, WAIT_MS);
         await h.ev(`(() => { const s = ${C_TAB}?.querySelector("[data-canvas-tab-scroll]"); if (s) s.scrollTop = 0; return true; })()`);
         await polishNap(SETTLE_MS);
         return [ok, { fold, from, to, was, now, scroll: [before.scrollTop, after.scrollTop], outerBefore, outerAfter, facts }];
     });
 
-    await step("a row click opens the canvas window on its board: board tabs with All in rows of 3, Mark, Open in browser, Build this; a redraw keeps it open; Esc drops a drawn mark, then closes it", async () => {
+    await step("the canvas window opens on a mockup with a tab per mockup named by its title and no All: Mark, Open in browser, Build this; a redraw keeps it open; Esc drops a drawn mark, then closes it", async () => {
         const target = CANVAS_BOARDS[1];
-        await h.ev(`${previewSel(target)}?.scrollIntoView({ block: "center" })`);
-        await polishNap(SETTLE_MS);
-        const clicked = await realClick(h, previewSel(target));
+        const tablist = `${C_WIN}?.querySelector('[role="tablist"]')`;
+        await canvasStore(h, ctx, `C.openCanvasWindow(id, { board: ${JSON.stringify(target)} }); return true;`);
         const opened = await polishWaitFor(h, `${C_WIN}?.querySelector("[data-canvas-board] iframe") != null`, WAIT_MS);
         await polishNap(SETTLE_MS);
         const onOpen = await canvasFacts(h, ctx);
@@ -1226,25 +1039,26 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             };
         })()`);
         await h.shot(CANVAS_SHOT(4, "window"));
-        const allTab = await clickByText(h, `${C_WIN}?.querySelector('[role="tablist"]')`, "All");
-        await polishWaitFor(h, `(${C_WIN}?.querySelectorAll("[data-canvas-frame] iframe").length ?? 0) === ${CANVAS_BOARDS.length}`, WAIT_MS);
-        await polishNap(SETTLE_MS);
-        const rows = await windowRows(h);
-        await h.shot(CANVAS_SHOT(5, "window-all"));
 
-        // a redraw: one board file rewritten; the frames remount on the new reloadKey, the window stays
+        // another tab shows its own mockup, alone
+        const other = CANVAS_BOARDS[0];
+        await clickByText(h, tablist, windowTabLabel(other));
+        await polishNap(SETTLE_MS);
+        const onOther = await canvasFacts(h, ctx);
+        await clickByText(h, tablist, windowTabLabel(target));
+        await polishNap(SETTLE_MS);
+
+        // a redraw: the shown board's file rewritten; its frame remounts on the new reloadKey, the window stays
         await h.ev(`(() => { for (const f of ${C_WIN}?.querySelectorAll("iframe") ?? []) f.__beforeRedraw = true; return true; })()`);
-        writeCanvasBoard(ctx, CANVAS_BOARDS[2], "Empty, redrawn");
+        writeCanvasBoard(ctx, target, "States, redrawn");
         const reloaded = await polishWaitFor(
             h,
-            `(() => { const fs = [...(${C_WIN}?.querySelectorAll("iframe") ?? [])]; return fs.length === ${CANVAS_BOARDS.length} && fs.every((f) => !f.__beforeRedraw); })()`,
+            `(() => { const fs = [...(${C_WIN}?.querySelectorAll("iframe") ?? [])]; return fs.length === 1 && fs.every((f) => !f.__beforeRedraw); })()`,
             RBS_KIT.BS_POLL_WAIT_MS
         );
         const afterRedraw = await canvasFacts(h, ctx);
 
-        // one board shown, marking on, a box dragged: Esc drops the mark and keeps the window, the next closes it
-        await clickByText(h, `${C_WIN}?.querySelector('[role="tablist"]')`, boardLabel(target));
-        await polishNap(SETTLE_MS);
+        // marking on, a box dragged: Esc drops the mark and keeps the window, the next closes it
         await clickByText(h, C_WIN, "Mark");
         await polishNap(SETTLE_MS);
         await dragMarkBox(h);
@@ -1257,22 +1071,20 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         const closed = await polishWaitFor(h, `${C_WIN} == null`, WAIT_MS);
         const secondEsc = await canvasFacts(h, ctx);
         const ok =
-            clicked &&
             opened &&
             onOpen.window === ctx.agentId &&
             onOpen.board === target &&
             !onOpen.all &&
             frame.inset != null &&
             frame.inset.every((px) => Math.abs(px - WINDOW_INSET_PX) <= 2) &&
-            JSON.stringify(frame.tabs) === JSON.stringify(["All", ...CANVAS_BOARDS.map(boardLabel)]) &&
-            frame.selectedTab === boardLabel(target) &&
+            JSON.stringify(frame.tabs) === JSON.stringify(CANVAS_BOARDS.map(windowTabLabel)) &&
+            frame.selectedTab === windowTabLabel(target) &&
             frame.mark &&
             frame.browser &&
             frame.build &&
             frame.close === "Close (Esc)" &&
-            allTab &&
-            rows.length === 2 &&
-            rowsInOrder(rows, CANVAS_BOARDS, [3, 3]) &&
+            onOther.board === other &&
+            !onOther.all &&
             reloaded &&
             afterRedraw.window === ctx.agentId &&
             drawn.mark &&
@@ -1282,7 +1094,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             closed &&
             secondEsc.window == null &&
             !secondEsc.marking;
-        return [ok, { clicked, opened, onOpen, frame, rows, reloaded, afterRedraw, drawn, firstEsc, stillOpen, closed, secondEsc }];
+        return [ok, { opened, onOpen, frame, onOther, reloaded, afterRedraw, drawn, firstEsc, stillOpen, closed, secondEsc }];
     });
 
     await step("canvas.json rewritten with one board added and one removed: the added row enters, the removed one leaves, the list ends in the new order", async () => {
@@ -1291,7 +1103,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             const seen = { addedMin: 1, removedMin: 1, together: false, done: false };
             window.__canvasTabReflow = seen;
             const opacity = (name) => {
-                const row = ${C_TAB}?.querySelector('[data-canvas-tab-preview="' + name + '"]');
+                const row = ${C_TAB}?.querySelector('[data-canvas-tab-row="' + name + '"]');
                 return row ? Number(getComputedStyle(row.parentElement).opacity) : null;
             };
             const tick = () => {
@@ -1311,7 +1123,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         writeCanvasJson(ctx, REFLOWED_BOARDS);
         const settled = await polishWaitFor(
             h,
-            `JSON.stringify([...(${C_TAB}?.querySelectorAll("[data-canvas-tab-preview]") ?? [])].map((el) => el.getAttribute("data-canvas-tab-preview"))) === ${JSON.stringify(JSON.stringify(REFLOWED_BOARDS))}`,
+            `JSON.stringify([...(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]") ?? [])].map((el) => el.getAttribute("data-canvas-tab-row"))) === ${JSON.stringify(JSON.stringify(REFLOWED_BOARDS))}`,
             RBS_KIT.BS_POLL_WAIT_MS
         );
         await polishNap(SETTLE_MS);
@@ -1328,35 +1140,34 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         return [ok, { settled, seen, rows: list.rows.map((r) => r.name) }];
     });
 
-    await step("with 2 boards the window's All is one row of 2", async () => {
+    await step("with 2 mockups the window has just those two tabs, no All and no Other mockups, and follows canvas.json", async () => {
         await canvasStore(h, ctx, `C.openCanvasWindow(id, { board: ${JSON.stringify(CANVAS_BOARDS[0])} }); return true;`);
         await polishWaitFor(h, `${C_WIN} != null`, WAIT_MS);
         await polishNap(SETTLE_MS);
-        await clickByText(h, `${C_WIN}?.querySelector('[role="tablist"]')`, "All");
         writeCanvasJson(ctx, TWO_BOARDS);
         const two = await polishWaitFor(
             h,
-            `(${C_WIN}?.querySelectorAll("[data-canvas-frame] iframe").length ?? 0) === ${TWO_BOARDS.length}`,
+            `${C_WIN}?.querySelectorAll('[role="tablist"] [role="tab"]').length === ${TWO_BOARDS.length}`,
             RBS_KIT.BS_POLL_WAIT_MS
         );
         await polishNap(SETTLE_MS);
-        const rows = await windowRows(h);
+        const tabs = await h.ev(`[...(${C_WIN}?.querySelectorAll('[role="tablist"] [role="tab"]') ?? [])].map((t) => t.textContent.trim())`);
         await h.shot(CANVAS_SHOT(8, "window-two"));
         const closeTitle = await h.ev(`${C_WIN}?.querySelector('button[aria-label="Close"]')?.title ?? null`);
         await h.ev(`${C_WIN}?.querySelector('button[aria-label="Close"]')?.click()`);
         const closed = await polishWaitFor(h, `${C_WIN} == null`, WAIT_MS);
-        return [two && rows.length === 1 && rowsInOrder(rows, TWO_BOARDS, [2]) && closeTitle === "Close (Esc)" && closed, { two, rows, closed }];
+        return [two && JSON.stringify(tabs) === JSON.stringify(TWO_BOARDS.map(windowTabLabel)) && closeTitle === "Close (Esc)" && closed, { two, tabs, closed }];
     });
 
-    await step("with 12 boards the window's head stays one row: the tabs scroll under an edge fade, the picked tab in view, Close at the right end", async () => {
+    await step("with 30 mockups the window's head stays one row: the tabs scroll under an edge fade, the picked tab in view, Close at the right end", async () => {
         writeCanvasJson(ctx, MANY_BOARDS);
         const last = MANY_BOARDS.at(-1);
-        // the poller has to list all twelve before the window can open on the last one
+        // the poller has to list all thirty before the window can open on the last one
         await waitBoardCount(h, ctx, MANY_BOARDS.length);
         await canvasStore(h, ctx, `C.openCanvasWindow(id, { board: ${JSON.stringify(last)} }); return true;`);
         const drawn = await polishWaitFor(
             h,
-            `${C_WIN}?.querySelectorAll('[role="tablist"] [role="tab"]').length === ${MANY_BOARDS.length + 1}`,
+            `${C_WIN}?.querySelectorAll('[role="tablist"] [role="tab"]').length === ${MANY_BOARDS.length}`,
             RBS_KIT.BS_POLL_WAIT_MS
         );
         await polishNap(SETTLE_MS);
@@ -1401,7 +1212,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             head.height <= head.rowMax + head.padBorder + 2 &&
             head.scrollWidth > head.clientWidth &&
             head.masked &&
-            head.pickedLabel === boardLabel(MANY_BOARDS.at(-1)) &&
+            head.pickedLabel === windowTabLabel(MANY_BOARDS.at(-1)) &&
             head.pickedInside &&
             head.closeIsLast &&
             Math.abs(head.closeGap) <= 2 &&
@@ -1420,14 +1231,14 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
     });
 
     // the States board's two edge states run last: no boards, then the folder gone, which ends the canvas
-    await step("canvas.json listing no boards and no Main board shows No boards yet, a head with no actions, and m and ] stand down (States board, left)", async () => {
+    await step("canvas.json listing no mockups and no Main board shows No mockups yet, a head with no actions, and m and ] stand down (States board, left)", async () => {
         // the control: ] reaches the list while boards are listed, so the keys below are not dead
         await focusSurfaceWrap(h);
         await pressKey(h, NEXT);
         const control = await canvasFacts(h, ctx);
         writeFileSync(join(canvasProject(ctx), "canvas.json"), JSON.stringify({ boards: {} }));
         rmSync(join(canvasProject(ctx), CANVAS_BOARDS[0]), { force: true });
-        const shown = await polishWaitFor(h, `(${C_TAB}?.innerText ?? "").includes("No boards yet")`, RBS_KIT.BS_POLL_WAIT_MS);
+        const shown = await polishWaitFor(h, `(${C_TAB}?.innerText ?? "").includes("No mockups yet")`, RBS_KIT.BS_POLL_WAIT_MS);
         await polishNap(SETTLE_MS);
         const list = await rowFacts(h);
         await h.shot(CANVAS_SHOT(11, "no-boards"));
@@ -1439,8 +1250,8 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         const ok =
             control.board === TWO_BOARDS[1] &&
             shown &&
-            list.body.includes("No boards yet canvas.json lists no boards. They show here as the agent writes them.") &&
-            list.head.startsWith("No boards") &&
+            list.body.includes("No mockups yet canvas.json lists no mockups. They show here as the agent writes them.") &&
+            list.head.startsWith("No mockups") &&
             list.headButtons.length === 0 &&
             list.headH === ctx.rowsHeadH &&
             list.rows.length === 0 &&

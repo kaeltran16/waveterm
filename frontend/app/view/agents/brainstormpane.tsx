@@ -115,7 +115,7 @@ import { bandPickable } from "./brainstormwindowmodel";
 import type { WorkingTurn } from "./brainstormworking";
 import { CANVAS_BTN, CANVAS_PRIMARY_BTN, EdgeState, EXPLAINER } from "./canvaspane";
 import { closeCanvasWindow } from "./canvasstore";
-import type { ScopeTab, WindowScope } from "./canvaswindowmodel";
+import type { ScopeBand, WindowScope } from "./canvaswindowmodel";
 
 export const NO_RUN: Atom<Run | undefined> = atom(undefined as Run | undefined);
 
@@ -138,15 +138,14 @@ function scrollToPart(root: RefObject<HTMLElement>, id: string): void {
 const BAND_TITLE = "text-[15px] font-semibold leading-[1.35] text-primary";
 const BAND_DETAIL = "text-[13px] leading-[1.5] text-ink-mid";
 
-// The canvas window's band over a scope tab's board: the answers it shows, each with its reasoning and Pick, the line
-// that it shows every answer, or the part it belongs to. Pick answers the live question, so it shows only while the
-// scope's question is still the one asked (bandPickable); sent, the window closes on the agent writing it up, and a
-// send that fails stays open with its reason
-function ScopeBandView({ agent, tab, scope }: { agent: AgentVM; tab: ScopeTab; scope: WindowScope }) {
+// The canvas window's band over a tab's board: the answers it shows, each with its reasoning and Pick, the line that it
+// shows every answer, or the part it belongs to. Pick answers the live question, so it shows only while the scope's
+// question is still the one asked (bandPickable); sent, the window closes on the agent writing it up, and a send that
+// fails stays open with its reason
+function ScopeBandView({ agent, band, scope }: { agent: AgentVM; band: ScopeBand; scope: WindowScope }) {
     const s = useAtomValue(brainstormAtom(agent.id));
     const ans = useAnswer(agent);
     const f = shownBrainstormFile(s);
-    const band = tab.band;
     const pickable = f != null && bandPickable(f, scope.source, s?.sent != null);
     const pickMark = scope.source.kind === "question" && scope.source.judged ? "Judge’s pick" : "Agent’s pick";
     const pick = async (label: string) => {
@@ -160,7 +159,7 @@ function ScopeBandView({ agent, tab, scope }: { agent: AgentVM; tab: ScopeTab; s
             className="flex max-h-[40vh] flex-col gap-[12px] overflow-y-auto border-b border-edge-faint bg-surface-raised px-[22px] py-[12px]"
         >
             {band.kind === "every" ? (
-                <span className={BAND_DETAIL}>This board applies to every answer.</span>
+                <span className={BAND_DETAIL}>This mockup applies to every answer.</span>
             ) : band.kind === "part" ? (
                 <div className="flex min-w-0 flex-col gap-[4px]">
                     <span className={BAND_TITLE}>{band.title}</span>
@@ -227,19 +226,19 @@ function ScopeBandView({ agent, tab, scope }: { agent: AgentVM; tab: ScopeTab; s
     );
 }
 
-// what the canvas window adds while it shows the agent's brainstorm's own canvas: the band over a scope tab's board.
+// what the canvas window adds while it shows the agent's brainstorm's own canvas: the band over a tab's board.
 // Its presence also marks the canvas as the brainstorm's, whose brainstorm owns the run launch. null for any other
 // canvas
 export function useBrainstormBoards(
     agent: AgentVM | undefined,
     topic: string | undefined
-): ((tab: ScopeTab, scope: WindowScope) => ReactNode) | null {
+): ((band: ScopeBand, scope: WindowScope) => ReactNode) | null {
     const s = useAtomValue(brainstormAtom(agent?.id ?? ""));
     const f = s != null ? shownBrainstormFile(s) : null;
     if (agent == null || f?.canvas == null || f.canvas !== topic) {
         return null;
     }
-    return (tab, scope) => <ScopeBandView agent={agent} tab={tab} scope={scope} />;
+    return (band, scope) => <ScopeBandView agent={agent} band={band} scope={scope} />;
 }
 
 // inTab: the pane is the workspace's Brainstorm tab, not the Terminal center, so its copy names the tab
