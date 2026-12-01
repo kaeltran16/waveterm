@@ -165,9 +165,9 @@ describe("questionChips", () => {
 });
 
 describe("boardCount", () => {
-    it("counts in the singular for one board", () => {
-        expect(boardCount(1)).toBe("1 board");
-        expect(boardCount(2)).toBe("2 boards");
+    it("counts mockups, in the singular for one", () => {
+        expect(boardCount(1)).toBe("1 mockup");
+        expect(boardCount(2)).toBe("2 mockups");
     });
 });
 

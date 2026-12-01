@@ -3,22 +3,20 @@
 //
 // The boards a Rendered card names: useQuestionBoards, the question card's option chips (Main), and MockupCard, one
 // row for the agent's canvas (CanvasEdge), drawn on the agent's last canvas reveal (useCanvasReveal) rather
-// than pinned after the transcript. The boards themselves draw in the workspace pane's Canvas tab and the canvas
-// window; a card only opens them.
+// than pinned after the transcript. The boards themselves draw in the canvas window; a card only opens it.
 
 import { ViewSwap } from "@/app/element/viewswap";
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { ArrowUpRight, PanelsTopLeft, SquareDashed } from "lucide-react";
+import { PanelsTopLeft, SquareDashed } from "lucide-react";
 import { useEffect, useState, type JSX, type ReactNode } from "react";
-import { openPaneTab } from "./agentpanes";
 import type { AgentActionEntry, AgentVM } from "./agentsviewmodel";
 import type { BrainstormFile } from "./brainstormmodel";
 import { openBrainstormAt, type BrainstormState } from "./brainstormstore";
 import { boardLabel, updatedAgo } from "./canvasmodel";
 import { SERVER_DOWN } from "./canvaspane";
-import { canvasStateAtom, openCanvasWindow, selectCanvasTab } from "./canvasstore";
+import { canvasStateAtom, openCanvasWindow } from "./canvasstore";
 import { CardHead, headIconSize } from "./renderedbrainstorm";
 import { COMPACT_CARD_PX } from "./renderedbrainstormmodel";
 import {
@@ -88,17 +86,6 @@ const AGO_TICK_MS = 1000;
 const LINK =
     "inline-flex cursor-pointer items-center gap-1 whitespace-nowrap border-0 bg-transparent p-0 text-[12px] text-accent-soft hover:underline";
 
-// the Canvas tab at a board, beside the transcript
-function openCanvasTabAt(agentId: string, board: string): void {
-    selectCanvasTab(agentId, board);
-    openPaneTab(agentId, "canvas", Date.now());
-}
-
-function markBoard(agentId: string, board: string): void {
-    openCanvasTabAt(agentId, board);
-    openCanvasWindow(agentId, { board, mark: true });
-}
-
 function useNow(ms: number): number {
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
@@ -108,7 +95,7 @@ function useNow(ms: number): number {
     return now;
 }
 
-// "N boards · updated 40s ago": the count, and (with boards served) when they changed
+// "N mockups · updated 40s ago": the count, and (with boards served) when they changed
 function MockupStatus({ count, updatedMs }: { count: number; updatedMs: number | null }) {
     const now = useNow(AGO_TICK_MS);
     const ago = updatedAgo(now, updatedMs);
@@ -149,11 +136,10 @@ function MockupHead({
                 <button
                     type="button"
                     data-rendered-mockup-open
-                    onClick={() => openCanvasTabAt(agentId, open)}
+                    onClick={() => openCanvasWindow(agentId, { board: open })}
                     className={LINK}
                 >
                     Open canvas
-                    <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden />
                 </button>
             ) : null}
             {markable && open != null ? (
@@ -161,7 +147,7 @@ function MockupHead({
                     type="button"
                     data-rendered-mockup-mark
                     title={MARK_TITLE}
-                    onClick={() => markBoard(agentId, open)}
+                    onClick={() => openCanvasWindow(agentId, { board: open, mark: true })}
                     className="flex cursor-pointer items-center gap-1.5 rounded-[7px] border border-edge-mid bg-surface-raised px-2.5 py-1 text-[12px] font-semibold text-primary hover:border-edge-strong"
                 >
                     <SquareDashed size={13} strokeWidth={2} aria-hidden />
@@ -230,7 +216,7 @@ function MockupBody({ view }: { view: MockupView }) {
             return (
                 <EdgeBody>
                     <span className="text-[13px] text-muted">
-                        No boards yet. They show here as the agent writes them.
+                        No mockups yet. They show here as the agent writes them.
                     </span>
                 </EdgeBody>
             );
@@ -319,12 +305,11 @@ export function OpenCanvasLink({ agentId, board }: { agentId: string; board: str
         <button
             type="button"
             data-reveal-open-canvas
-            title={`Open ${boardLabel(board)} in the Canvas tab`}
-            onClick={() => openCanvasTabAt(agentId, board)}
+            title={`Open ${boardLabel(board)} in a window`}
+            onClick={() => openCanvasWindow(agentId, { board })}
             className={LINK}
         >
             Open canvas
-            <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden />
         </button>
     );
 }

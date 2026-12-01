@@ -13,11 +13,12 @@ import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { AgentsViewModel } from "./agents";
 import { useBrainstormBoards } from "./brainstormpane";
+import { windowScope } from "./brainstormwindowmodel";
 import { CanvasPane } from "./canvaspane";
 import {
     canvasStateAtom,
     canvasWindowAtom,
-    canvasWindowScopeAtom,
+    canvasWindowBasisAtom,
     closeCanvasWindow,
     getCanvas,
     setMark,
@@ -41,7 +42,7 @@ const WINDOW_BINDINGS = buildCanvasWindowBindings(escapeCanvasWindow);
 
 export function CanvasWindow({ model }: { model: AgentsViewModel }) {
     const id = useAtomValue(canvasWindowAtom);
-    const scope = useAtomValue(canvasWindowScopeAtom);
+    const basis = useAtomValue(canvasWindowBasisAtom);
     const surface = useAtomValue(model.surfaceAtom);
     const agents = useAtomValue(model.agentsAtom);
     const canvas = useAtomValue(canvasStateAtom(id ?? ""));
@@ -65,7 +66,7 @@ export function CanvasWindow({ model }: { model: AgentsViewModel }) {
                     <CanvasPane
                         model={model}
                         agent={agent}
-                        scope={scope ?? undefined}
+                        scope={basis != null ? windowScope(basis, canvas.boards) : undefined}
                         band={band ?? undefined}
                         onClose={closeCanvasWindow}
                     />

@@ -109,21 +109,23 @@ describe("window tabs", () => {
         ["C.dc.html", answersBand(2)],
     ]);
 
-    it("lists the scope's boards in scope order, without Other boards when every board is a tab", () => {
-        expect(windowTabs(scope, named("C.dc.html", "A.dc.html", "B.dc.html"))).toEqual([
-            "A.dc.html",
-            "B.dc.html",
-            "C.dc.html",
+    const keys = (boards: CanvasBoard[]) => windowTabs(scope, boards).map((t) => t.key);
+
+    it("lists the scope's boards in scope order, without Other mockups when every board is a tab", () => {
+        expect(keys(named("C.dc.html", "A.dc.html", "B.dc.html"))).toEqual(["A.dc.html", "B.dc.html", "C.dc.html"]);
+    });
+
+    it("drops a tab whose board left the canvas and adds Other mockups, counted, for the boards outside the tabs", () => {
+        const boards = named("A.dc.html", "C.dc.html", "Extra.dc.html", "More.dc.html");
+        expect(windowTabs(scope, boards)).toEqual([
+            { key: "A.dc.html", label: "A.dc.html" },
+            { key: "C.dc.html", label: "C.dc.html" },
+            { key: OTHER_TAB, label: "Other mockups · 2" },
         ]);
+        expect(otherBoards(scope, boards).map((b) => b.name)).toEqual(["Extra.dc.html", "More.dc.html"]);
     });
 
-    it("drops a tab whose board left the canvas and adds Other boards for a board outside the tabs", () => {
-        const boards = named("A.dc.html", "C.dc.html", "Extra.dc.html");
-        expect(windowTabs(scope, boards)).toEqual(["A.dc.html", "C.dc.html", OTHER_TAB]);
-        expect(otherBoards(scope, boards).map((b) => b.name)).toEqual(["Extra.dc.html"]);
-    });
-
-    it("shows the shown board's key, and Other boards for the grid or a board outside the tabs", () => {
+    it("shows the shown board's key, and Other mockups for the grid or a board outside the tabs", () => {
         const boards = named("A.dc.html", "B.dc.html", "Extra.dc.html");
         expect(windowTab(scope, state({ boards, board: "B.dc.html" }))).toBe("B.dc.html");
         expect(windowTab(scope, state({ boards, board: "B.dc.html", all: true }))).toBe(OTHER_TAB);
@@ -143,14 +145,10 @@ describe("digitTab", () => {
         expect(digitTab(scope, 3)).toBeNull();
     });
 
-    it("returns the Nth tab on a part scope", () => {
+    it("returns the Nth tab with no question open", () => {
         const scope: WindowScope = {
-            source: { kind: "part", id: "p", title: "P" },
-            tabs: ["A.dc.html", "B.dc.html"].map((board) => ({
-                board,
-                label: board,
-                band: { kind: "part", title: "P", gist: "" },
-            })),
+            source: { kind: "canvas" },
+            tabs: ["A.dc.html", "B.dc.html"].map((board) => ({ board, label: board, band: null })),
         };
         expect(digitTab(scope, 1)).toBe("B.dc.html");
         expect(digitTab(scope, 2)).toBeNull();

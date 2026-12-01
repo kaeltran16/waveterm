@@ -28,8 +28,8 @@ export function tabView(s: CanvasState): TabView {
     return s.status === "ready" && s.boards.length === 0 ? "no-boards" : "boards";
 }
 
-// question is the open question's window scope; its tabs tag rows only on the brainstorm's own canvas, as opening a
-// tagged row through the question attaches the agent to that canvas
+// question is the open question's window scope; its tabs tag rows only on the brainstorm's own canvas, the one its
+// answers' boards are on
 export function tabRows(
     s: CanvasState,
     question: WindowScope | null = null,

@@ -53,7 +53,7 @@ export function shownOf(boards: string[], want: string | null): string | null {
 }
 
 export function boardCount(n: number): string {
-    return `${n} ${n === 1 ? "board" : "boards"}`;
+    return `${n} ${n === 1 ? "mockup" : "mockups"}`;
 }
 
 // the canvas a `wsh ui reveal` address names, else null

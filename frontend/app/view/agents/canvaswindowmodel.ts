@@ -1,12 +1,12 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// The canvas window's pure half: what Esc does, and how its All tab lays the boards out.
+// The canvas window's pure half: its tabs, what Esc does, and how Other mockups lays the boards out.
 
 import { fitScale, shownBoard, type CanvasBoard, type CanvasLayout } from "./canvasmodel";
 import type { CanvasState } from "./canvasstore";
 
-// the tab that shows the boards outside a scope's tabs: never a board name, which always ends in .dc.html
+// the tab that shows the boards outside the scope's tabs: never a board name, which always ends in .dc.html
 export const OTHER_TAB = "other";
 
 // index is the answer's 0-based position in the question, the number a digit key names
@@ -22,18 +22,21 @@ export type ScopeBand =
     | { kind: "answers"; answers: BandAnswer[] }
     | { kind: "every" }
     | { kind: "part"; title: string; gist: string };
-// board doubles as the tab's key
-export type ScopeTab = { board: string; label: string; band: ScopeBand };
+// board doubles as the tab's key; band is null for a mockup nothing in the brainstorm explains
+export type ScopeTab = { board: string; label: string; band: ScopeBand | null };
+// canvas: no question open, so every mockup on the canvas is a tab
 export type ScopeSource =
     | { kind: "question"; n: number; text: string; judging: boolean; judged: boolean }
-    | { kind: "part"; id: string; title: string };
-// a snapshot taken when the window opens, so the tabs stay put while the brainstorm moves on
+    | { kind: "canvas" };
+// what windowScope (brainstormwindowmodel) makes of the brainstorm as it stood when the window opened
 export type WindowScope = { source: ScopeSource; tabs: ScopeTab[] };
+export type WindowTab = { key: string; label: string };
 
-export function windowTabs(scope: WindowScope, boards: CanvasBoard[]): string[] {
+export function windowTabs(scope: WindowScope, boards: CanvasBoard[]): WindowTab[] {
     const onCanvas = new Set(boards.map((b) => b.name));
-    const tabs = scope.tabs.map((t) => t.board).filter((b) => onCanvas.has(b));
-    return otherBoards(scope, boards).length > 0 ? [...tabs, OTHER_TAB] : tabs;
+    const tabs = scope.tabs.filter((t) => onCanvas.has(t.board)).map((t) => ({ key: t.board, label: t.label }));
+    const others = otherBoards(scope, boards).length;
+    return others > 0 ? [...tabs, { key: OTHER_TAB, label: `Other mockups · ${others}` }] : tabs;
 }
 
 export function otherBoards(scope: WindowScope, boards: CanvasBoard[]): CanvasBoard[] {
@@ -47,7 +50,7 @@ export function windowTab(scope: WindowScope, s: CanvasState): string {
 }
 
 export function digitTab(scope: WindowScope, digit: number): string | null {
-    if (scope.source.kind === "part") {
+    if (scope.source.kind === "canvas") {
         return scope.tabs[digit]?.board ?? null;
     }
     const tab = scope.tabs.find((t) => t.band.kind === "answers" && t.band.answers.some((a) => a.index === digit));
@@ -64,7 +67,7 @@ export function canvasEscape(s: CanvasState): "drop-mark" | "close" {
     return s.mark != null ? "drop-mark" : "close";
 }
 
-// canvas.json positions are free-form, so the window's All ignores them and lays the boards in rows of 3 in canvas
+// canvas.json positions are free-form, so the window's grid ignores them and lays the boards in rows of 3 in canvas
 // order, shrunk (never grown) so the widest row fits the width
 export function windowGridLayout(boards: CanvasBoard[], paneWidth: number): CanvasLayout {
     const rows: CanvasBoard[][] = [];

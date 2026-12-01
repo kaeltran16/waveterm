@@ -2,9 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { AnswerOption, BrainstormFile, BrainstormQuestion, JudgeRecord } from "./brainstormmodel";
-import { bandPickable, partScope, questionScope, scopeOpenBoard } from "./brainstormwindowmodel";
-import type { ScopeSource, WindowScope } from "./canvaswindowmodel";
+import type { AnswerOption, BrainstormFile, BrainstormQuestion, HistoryEntry, JudgeRecord } from "./brainstormmodel";
+import {
+    bandPickable,
+    partOpenBoard,
+    questionScope,
+    scopeOpenBoard,
+    windowBasis,
+    windowScope,
+    type WindowBasis,
+} from "./brainstormwindowmodel";
+import type { CanvasBoard } from "./canvasmodel";
+import { windowTabs, type ScopeSource, type WindowScope } from "./canvaswindowmodel";
 
 const file = (over: Partial<BrainstormFile> = {}): BrainstormFile => ({
     v: 1,
@@ -188,35 +197,129 @@ describe("questionScope bands and source", () => {
     });
 });
 
-describe("partScope", () => {
-    const f = file({
-        parts: [
-            {
-                id: "layout",
-                title: "Layout",
-                state: "yours",
-                gist: "A left rail.",
-                body: "",
-                boards: ["A.dc.html", "B.dc.html"],
-            },
-            { id: "empty", title: "Empty", state: "open", body: "" },
-            { id: "gone", title: "Gone", state: "yours", body: "", boards: ["Gone.dc.html"] },
-        ],
+describe("windowScope", () => {
+    const L = "Left-rail.dc.html";
+    const LF = "Left-rail-failed.dc.html";
+    const T = "Top-strip.dc.html";
+    const R = "Title-row.dc.html";
+    const S = "Run-sheet-today.dc.html";
+    const D = "Dense.dc.html";
+    const A = "Airy.dc.html";
+    const M = "Main.dc.html";
+    const TL = "Timeline.dc.html";
+    const B = "Spare.dc.html";
+    const board = (name: string, title?: string): CanvasBoard => ({
+        name,
+        x: 0,
+        y: 0,
+        w: 1440,
+        h: 900,
+        ...(title ? { title } : {}),
     });
+    const BOARDS = [M, D, A, S, L, LF, T, R, TL].map((n) => board(n));
+    // question 1 decided Dense over Airy; question 2 asks where the run's status sits
+    const decided: HistoryEntry = {
+        kind: "question",
+        n: 1,
+        q: "How dense?",
+        a: "Dense",
+        into: ["density"],
+        options: [opt("Dense", [D]), opt("Airy", [A])],
+        picked: 0,
+    };
+    const run = file({
+        parts: [
+            { id: "density", title: "Density", state: "yours", gist: "Dense rows.", body: "", boards: [D] },
+            { id: "status", title: "Run status", state: "asked", body: "", boards: [S] },
+            { id: "timeline", title: "Timeline", state: "yours", gist: "A timeline.", body: "", boards: [TL] },
+        ],
+        history: [decided],
+        question: {
+            n: 2,
+            text: "Where should a run's status sit on the run sheet?",
+            part: "status",
+            options: [opt("Left rail", [L, LF]), opt("Top strip", [T]), opt("Title row", [R])],
+        },
+    });
+    const labels = (basis: WindowBasis, boards = BOARDS) =>
+        windowTabs(windowScope(basis, boards), boards).map((t) => t.label);
 
-    it("tabs the part's on-canvas boards by name, each with the part's title and gist", () => {
-        const scope = partScope(f, "layout", ["B.dc.html", "A.dc.html", "Other.dc.html"]);
-        expect(scope?.source).toEqual({ kind: "part", id: "layout", title: "Layout" });
-        expect(scope?.tabs).toEqual([
-            { board: "A.dc.html", label: "A", band: { kind: "part", title: "Layout", gist: "A left rail." } },
-            { board: "B.dc.html", label: "B", band: { kind: "part", title: "Layout", gist: "A left rail." } },
+    it("with a question open, its answers by number, Every answer, then the rest as Other mockups", () => {
+        expect(labels(windowBasis(run, "topic", false))).toEqual([
+            "1 · Left-rail",
+            "1 · Left-rail-failed",
+            "2 · Top strip",
+            "3 · Title row",
+            "Every answer",
+            "Other mockups · 4",
         ]);
     });
 
-    it("is null for an unknown part, a part with no boards, or none on the canvas", () => {
-        expect(partScope(f, "nope", ["A.dc.html"])).toBeNull();
-        expect(partScope(f, "empty", ["A.dc.html"])).toBeNull();
-        expect(partScope(f, "gone", ["A.dc.html"])).toBeNull();
+    it("with no question open, every mockup in canvas order, named by its answer, its part, its title, else its file", () => {
+        const after = { ...run, question: null };
+        const boards = [board(M, "Today's screen"), board(D), board(A), board(TL), board(B)];
+        const scope = windowScope(windowBasis(after, "topic", false), boards);
+        expect(scope.source).toEqual({ kind: "canvas" });
+        expect(windowTabs(scope, boards).map((t) => t.label)).toEqual([
+            "Today's screen",
+            "1 · Dense",
+            "2 · Airy",
+            "Timeline",
+            "Spare",
+        ]);
+        expect(scope.tabs.find((t) => t.board === TL)?.band).toEqual({
+            kind: "part",
+            title: "Timeline",
+            gist: "A timeline.",
+        });
+        expect(scope.tabs.find((t) => t.board === B)?.band).toBeNull();
+    });
+
+    it("the agent writing over the question reads as no question open, its answers still naming their mockups", () => {
+        const writing = { ...run, working: "Writing up your answer." };
+        expect(labels(windowBasis(writing, "topic", false), [board(L), board(T), board(S)])).toEqual([
+            "1 · Left rail",
+            "2 · Top strip",
+            "Run status",
+        ]);
+    });
+
+    it("a part with several mockups adds each one's file to its title", () => {
+        const f = file({ parts: [{ id: "p", title: "Layout", state: "yours", body: "", boards: [L, T] }] });
+        expect(labels(windowBasis(f, "topic", false), [board(L), board(T)])).toEqual([
+            "Layout · Left-rail",
+            "Layout · Top-strip",
+        ]);
+    });
+
+    it("a canvas that is not the brainstorm's, or no brainstorm, names every mockup by its title or file", () => {
+        const boards = [board(L, "The rail"), board(T)];
+        expect(labels(windowBasis(run, "another", false), boards)).toEqual(["The rail", "Top-strip"]);
+        expect(labels(windowBasis(null, "topic", false), boards)).toEqual(["The rail", "Top-strip"]);
+    });
+
+    it("the judge's wait opens on the approaches", () => {
+        const weighing = {
+            ...run,
+            working: "Weighing.",
+            question: { ...run.question!, approaches: [{ name: "Rail", description: "", facts: [], boards: [L] }] },
+        };
+        const basis = windowBasis(weighing, "topic", false);
+        expect(basis.judging).toBe(true);
+        expect(windowScope(basis, BOARDS).source).toMatchObject({ kind: "question", judging: true });
+        expect(labels(basis)[0]).toBe("1 · Rail");
+    });
+});
+
+describe("partOpenBoard", () => {
+    const f = file({
+        parts: [{ id: "layout", title: "Layout", state: "yours", body: "", boards: ["Gone.dc.html", "A.dc.html"] }],
+    });
+
+    it("is the part's first mockup on the canvas, else null", () => {
+        expect(partOpenBoard(f, "layout", ["A.dc.html"])).toBe("A.dc.html");
+        expect(partOpenBoard(f, "layout", [])).toBeNull();
+        expect(partOpenBoard(f, "nope", ["A.dc.html"])).toBeNull();
     });
 });
 
@@ -251,8 +354,8 @@ describe("bandPickable", () => {
         expect(bandPickable(f, source, pending)).toBe(expected);
     });
 
-    it("a part source never picks", () => {
-        expect(bandPickable(live, { kind: "part", id: "layout", title: "Layout" }, false)).toBe(false);
+    it("a canvas source never picks", () => {
+        expect(bandPickable(live, { kind: "canvas" }, false)).toBe(false);
     });
 });
 

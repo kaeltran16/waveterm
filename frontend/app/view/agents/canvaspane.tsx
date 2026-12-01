@@ -72,7 +72,7 @@ import {
     windowGridLayout,
     windowTab,
     windowTabs,
-    type ScopeTab,
+    type ScopeBand,
     type WindowScope,
 } from "./canvaswindowmodel";
 import { routeDesign, tauriDesignAttach } from "./designroute";
@@ -128,10 +128,10 @@ export async function openBuildRun(
     }
 }
 
-// onClose makes it the canvas window (canvaswindow.tsx): a Close button, the marking hint in the header, and All in
-// rows of 3. scope (window only) replaces every board and All with the scope's tabs and Other boards, and band draws
-// under the toolbar for the shown scope tab, never on Other boards or while marking. Either marks a brainstorm's
-// canvas, whose brainstorm owns the run launch, so it has no Build this
+// onClose makes it the canvas window (canvaswindow.tsx): a Close button, the marking hint in the header, and Other
+// mockups in rows of 3. scope (window only) replaces every board and All with the window's tabs, and band draws under
+// the toolbar for the shown tab's band, never on Other mockups or while marking. band marks a brainstorm's canvas,
+// whose brainstorm owns the run launch, so it has no Build this
 export function CanvasPane({
     model,
     agent,
@@ -142,7 +142,7 @@ export function CanvasPane({
     model: AgentsViewModel;
     agent: AgentVM;
     scope?: WindowScope;
-    band?: (tab: ScopeTab, scope: WindowScope) => ReactNode;
+    band?: (band: ScopeBand, scope: WindowScope) => ReactNode;
     onClose?: () => void;
 }) {
     const s = useAtomValue(canvasStateAtom(agent.id));
@@ -150,7 +150,7 @@ export function CanvasPane({
     const [measureRef, scrollRef, rect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const selected = s != null ? shownBoard(s).name : null;
     const tab = s == null ? "" : scope != null ? windowTab(scope, s) : currentTab(s);
-    // a board picked from the Other boards grid is a step of its own, though the tab stays Other boards
+    // a board picked from the Other mockups grid is a step of its own, though the tab stays Other mockups
     const step = s == null ? "" : scope != null ? (s.all ? OTHER_TAB : selected!) : tab;
     const stepDir = useStepDir(
         step,
@@ -187,10 +187,11 @@ export function CanvasPane({
     const scopeTab = scope?.tabs.find((t) => t.board === tab);
     const tabOptions =
         scope != null
-            ? windowTabs(scope, s.boards).map((t) => {
-                  const label = t === OTHER_TAB ? "Other boards" : scope.tabs.find((x) => x.board === t)!.label;
-                  return { key: t, title: label, label: <span className="max-w-[260px] truncate">{label}</span> };
-              })
+            ? windowTabs(scope, s.boards).map((t) => ({
+                  key: t.key,
+                  title: t.label,
+                  label: <span className="max-w-[260px] truncate">{t.label}</span>,
+              }))
             : canvasTabs(s.boards).map((t) => ({
                   key: t,
                   label: t === ALL_TAB ? "All" : boardLabel(t),
@@ -217,8 +218,8 @@ export function CanvasPane({
                     inWindow ? "pr-[10px]" : "flex-wrap pr-[22px]"
                 )}
             >
-                {scope != null ? (
-                    <ScopeSourceLabel scope={scope} />
+                {scope?.source.kind === "question" ? (
+                    <ScopeSourceLabel n={scope.source.n} text={scope.source.text} />
                 ) : (
                     <span className="flex-none whitespace-nowrap font-mono text-[12px] font-semibold text-secondary">
                         {s.topic}
@@ -281,7 +282,7 @@ export function CanvasPane({
                                 Open in browser
                             </button>
                         ) : null}
-                        {s.boards.length > 0 && band == null && scope == null ? (
+                        {s.boards.length > 0 && band == null ? (
                             <button
                                 type="button"
                                 onClick={() => {
@@ -310,11 +311,13 @@ export function CanvasPane({
             </div>
             {scope != null ? (
                 <PaneReveal
-                    open={band != null && scopeTab != null && pane === "board" && !marking}
+                    open={band != null && scopeTab?.band != null && pane === "board" && !marking}
                     variants={composerReveal}
                     className="flex-none"
                 >
-                    {scopeTab != null ? <ViewSwap swapKey={scopeTab.board}>{band?.(scopeTab, scope)}</ViewSwap> : null}
+                    {scopeTab?.band != null ? (
+                        <ViewSwap swapKey={scopeTab.board}>{band?.(scopeTab.band, scope)}</ViewSwap>
+                    ) : null}
                 </PaneReveal>
             ) : null}
             <ViewSwap swapKey={pane} className="flex min-h-0 flex-1 flex-col bg-surface-code">
@@ -379,10 +382,9 @@ export function CanvasPane({
     );
 }
 
-// the toolbar's name for where the window came from, in place of the canvas topic
-function ScopeSourceLabel({ scope }: { scope: WindowScope }) {
-    const src = scope.source;
-    const [lead, text] = src.kind === "question" ? [String(src.n), src.text] : ["Part", src.title];
+// the toolbar's name for the open question whose answers the tabs are, in place of the canvas topic
+function ScopeSourceLabel({ n, text }: { n: number; text: string }) {
+    const lead = String(n);
     return (
         <span
             data-canvas-scope-source
@@ -395,9 +397,9 @@ function ScopeSourceLabel({ scope }: { scope: WindowScope }) {
     );
 }
 
-// the slide's order: the scope's tabs, then the boards Other boards shows alone
+// the slide's order: the window's tabs, then the boards Other mockups shows alone
 function scopeOrder(scope: WindowScope, boards: CanvasBoard[]): string[] {
-    return [...windowTabs(scope, boards), ...otherBoards(scope, boards).map((b) => b.name)];
+    return [...windowTabs(scope, boards).map((t) => t.key), ...otherBoards(scope, boards).map((b) => b.name)];
 }
 
 // the side a board switch slides toward: +1 when the new tab sits after the old one in the header, -1 before it

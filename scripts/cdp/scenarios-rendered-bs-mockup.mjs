@@ -114,7 +114,7 @@ export default (kit) => {
             const text = await flat(h, CARD);
             await h.shot(SHOT(1, "no-boards"));
             return [
-                empty && text.includes(`Mockup ${ctx.topic}`) && text.includes("No boards yet. They show here as the agent writes them."),
+                empty && text.includes(`Mockup ${ctx.topic}`) && text.includes("No mockups yet. They show here as the agent writes them."),
                 { empty, text },
             ];
         });
@@ -140,7 +140,7 @@ export default (kit) => {
             await h.shot(SHOT(2, "row"));
             return [
                 boards &&
-                    s.text.startsWith(`Mockup ${ctx.topic} 2 boards · updated`) &&
+                    s.text.startsWith(`Mockup ${ctx.topic} 2 mockups · updated`) &&
                     s.text.endsWith("Open canvas Mark") &&
                     s.oneLine &&
                     /^updated \d+s ago$/.test(s.ago) &&
@@ -195,13 +195,20 @@ export default (kit) => {
             ];
         });
 
-        await step("the earlier reveal's Open canvas opens the Canvas tab at the board", async () => {
+        await step("the earlier reveal's Open canvas, with no arrow, opens the canvas window at the board and no Canvas tab", async () => {
+            const arrows = await h.ev(`${REVEALS}[0]?.querySelectorAll("[data-reveal-open-canvas] svg").length ?? -1`);
             await h.ev(`${REVEALS}[0]?.querySelector("[data-reveal-open-canvas]")?.click()`);
             const at = await store(h, ctx, READ_OPEN);
+            await store(h, ctx, `C.closeCanvasWindow(); return true;`);
             const back = await kit.closePaneTabs(h, ctx);
             return [
-                at.tabs.includes("canvas") && at.board === BOARDS[0] && !at.marking && at.window == null && back,
-                { ...at, back },
+                arrows === 0 &&
+                    !at.tabs.includes("canvas") &&
+                    at.window === ctx.agentId &&
+                    at.board === BOARDS[0] &&
+                    !at.marking &&
+                    back,
+                { arrows, ...at, back },
             ];
         });
 
@@ -219,18 +226,40 @@ export default (kit) => {
             return [now > was && /^updated \d+s ago$/.test(ago), { was, now, ago }];
         });
 
-        await step("Open canvas opens the Canvas tab beside the transcript at the board", async () => {
+        // a canvas with no brainstorm: every mockup is a tab, named by its canvas.json title
+        await step("Open canvas opens the window: the link has no arrow, the window opens on the board with every mockup a tab by its title, and no Canvas tab opens", async () => {
+            const arrows = await h.ev(`${CARD}?.querySelectorAll("[data-rendered-mockup-open] svg").length ?? -1`);
             await h.ev(`${CARD}?.querySelector("[data-rendered-mockup-open]")?.click()`);
+            const WIN = `document.querySelector("[data-canvas-window]")`;
+            const shown = await polishWaitFor(h, `${WIN}?.querySelector('[data-canvas-board][data-canvas-frame="${BOARDS[0]}"]') != null`, WAIT_MS);
+            await polishNap(700);
+            const win = await h.ev(`(() => {
+                const win = ${WIN};
+                return {
+                    tabs: [...(win?.querySelectorAll('[role="tab"]') ?? [])].map((t) => t.textContent.trim()),
+                    selected: win?.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim() ?? null,
+                };
+            })()`);
             const at = await store(h, ctx, READ_OPEN);
             await h.shot(SHOT(3, "open-canvas"));
+            await store(h, ctx, `C.closeCanvasWindow(); return true;`);
             const back = await kit.closePaneTabs(h, ctx);
             return [
-                at.tabs.includes("canvas") && at.board === BOARDS[0] && !at.all && !at.marking && at.window == null && back,
-                { ...at, back },
+                arrows === 0 &&
+                    shown &&
+                    JSON.stringify(win.tabs) === JSON.stringify(BOARDS.map((b) => TITLES[b])) &&
+                    win.selected === TITLES[BOARDS[0]] &&
+                    !at.tabs.includes("canvas") &&
+                    at.window === ctx.agentId &&
+                    at.board === BOARDS[0] &&
+                    !at.all &&
+                    !at.marking &&
+                    back,
+                { arrows, shown, win, ...at, back },
             ];
         });
 
-        await step("Mark opens the Canvas tab and the canvas window on the board with marking on", async () => {
+        await step("Mark opens the canvas window on the board with marking on, and no Canvas tab", async () => {
             await h.ev(`${CARD}?.querySelector("[data-rendered-mockup-mark]")?.click()`);
             const at = await store(h, ctx, READ_OPEN);
             await h.shot(SHOT(4, "mark"));
@@ -238,7 +267,7 @@ export default (kit) => {
             await store(h, ctx, `C.closeCanvasWindow(); return true;`);
             const back = await kit.closePaneTabs(h, ctx);
             return [
-                at.tabs.includes("canvas") &&
+                !at.tabs.includes("canvas") &&
                     at.window === ctx.agentId &&
                     at.board === BOARDS[0] &&
                     !at.all &&
@@ -284,7 +313,7 @@ export default (kit) => {
                 down &&
                     text.includes("Arc could not serve this canvas") &&
                     text.includes("Arc got no answer serving them") &&
-                    text.includes("2 boards") &&
+                    text.includes("2 mockups") &&
                     back,
                 { down, text, back },
             ];

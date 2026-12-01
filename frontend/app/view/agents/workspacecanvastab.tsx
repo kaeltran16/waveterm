@@ -19,7 +19,7 @@ import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useEffect, useRef } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { brainstormAtom, openQuestionBoard, openQuestionScope, shownBrainstormFile } from "./brainstormstore";
+import { brainstormAtom, openQuestionScope, shownBrainstormFile } from "./brainstormstore";
 import { boardUrl, paneState, shownBoard, updatedAgo } from "./canvasmodel";
 import { BoardIframe, CANVAS_BTN, EdgeState, EXPLAINER, openBuildRun, Removed, ServerDown } from "./canvaspane";
 import { canvasStateAtom, openCanvasWindow } from "./canvasstore";
@@ -153,11 +153,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
                                                     : null
                                             }
                                             reloadKey={s.reloadKey}
-                                            onOpen={() =>
-                                                row.tag != null
-                                                    ? openQuestionBoard(agent.id, row.board.name)
-                                                    : openCanvasWindow(agent.id, { board: row.board.name })
-                                            }
+                                            onOpen={() => openCanvasWindow(agent.id, { board: row.board.name })}
                                         />
                                     </motion.div>
                                 ))}
