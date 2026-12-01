@@ -94,6 +94,14 @@ func TestOutputPublishDue(t *testing.T) {
 func TestAgentShouldCloseOnExit(t *testing.T) {
 	agentTab := waveobj.MetaMapType{"session:agent": "claude"}
 	plainTab := waveobj.MetaMapType{}
+	// a session that started records its transcript; meta read back from the store holds lists as []any
+	session := func(extra waveobj.MetaMapType) waveobj.MetaMapType {
+		m := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{"/t/s.jsonl"}}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
 	tests := []struct {
 		name     string
 		block    waveobj.MetaMapType
@@ -101,11 +109,16 @@ func TestAgentShouldCloseOnExit(t *testing.T) {
 		exitCode int
 		want     bool
 	}{
-		{"agent clean exit closes", waveobj.MetaMapType{}, agentTab, 0, true},
-		{"agent nonzero exit closes", waveobj.MetaMapType{}, agentTab, 1, true},
-		{"agent keeponexit keeps", waveobj.MetaMapType{"cmd:keeponexit": true}, agentTab, 0, false},
-		{"agent keeponexit keeps on nonzero too", waveobj.MetaMapType{"cmd:keeponexit": true}, agentTab, 1, false},
-		{"agent force closes over keeponexit", waveobj.MetaMapType{"cmd:keeponexit": true, "cmd:closeonexitforce": true}, agentTab, 1, true},
+		{"agent clean exit closes", session(nil), agentTab, 0, true},
+		{"agent nonzero exit closes", session(nil), agentTab, 1, true},
+		{"agent keeponexit keeps", session(waveobj.MetaMapType{"cmd:keeponexit": true}), agentTab, 0, false},
+		{"agent keeponexit keeps on nonzero too", session(waveobj.MetaMapType{"cmd:keeponexit": true}), agentTab, 1, false},
+		{"agent force closes over keeponexit", session(waveobj.MetaMapType{"cmd:keeponexit": true, "cmd:closeonexitforce": true}), agentTab, 1, true},
+		{"agent exit before a session keeps", waveobj.MetaMapType{}, agentTab, 0, false},
+		{"agent nonzero exit before a session keeps", waveobj.MetaMapType{}, agentTab, 1, false},
+		{"agent failed start keeps", waveobj.MetaMapType{}, agentTab, startFailedExitCode, false},
+		{"agent empty transcript list keeps", waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{}}, agentTab, 1, false},
+		{"agent force closes before a session", waveobj.MetaMapType{"cmd:closeonexitforce": true}, agentTab, 1, true},
 		{"plain terminal no flags keeps", waveobj.MetaMapType{}, plainTab, 0, false},
 		{"plain closeonexit clean exit closes", waveobj.MetaMapType{"cmd:closeonexit": true}, plainTab, 0, true},
 		{"plain closeonexit nonzero keeps", waveobj.MetaMapType{"cmd:closeonexit": true}, plainTab, 1, false},
@@ -130,8 +143,13 @@ func TestFailedStartEndsLikeAnExit(t *testing.T) {
 	sc := MakeShellController("tab-1", "block-1", BlockController_Cmd, "").(*ShellController)
 	sc.failStart(errors.New("The filename or extension is too long."))
 
-	if st := sc.GetRuntimeStatus(); st.ShellProcStatus != Status_Done || st.ShellProcExitCode == 0 {
+	st := sc.GetRuntimeStatus()
+	if st.ShellProcStatus != Status_Done || st.ShellProcExitCode == 0 {
 		t.Fatalf("status = %q exit %d, want done with a nonzero exit", st.ShellProcStatus, st.ShellProcExitCode)
+	}
+	// no process ran, so there is an end but no start
+	if st.ShellProcStartTs != 0 || st.ShellProcExitTs == 0 {
+		t.Fatalf("stamps start %d exit %d, want an exit stamp only", st.ShellProcStartTs, st.ShellProcExitTs)
 	}
 	select {
 	case code := <-exited:
@@ -140,6 +158,51 @@ func TestFailedStartEndsLikeAnExit(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("the outcome hook never heard the failed start")
+	}
+}
+
+// the cockpit shows how long a start has run and when it ended, across a reload, from these stamps
+func TestProcessStampsFollowStartAndExit(t *testing.T) {
+	cc := &captureClient{}
+	prevClient := wps.Broker.GetClient()
+	wps.Broker.SetClient(cc)
+	t.Cleanup(func() { wps.Broker.SetClient(prevClient) })
+	const subscriber = "process-stamps"
+	wps.Broker.Subscribe(subscriber, wps.SubscriptionRequest{Event: wps.Event_ControllerStatus, AllScopes: true})
+	t.Cleanup(func() { wps.Broker.Unsubscribe(subscriber, wps.Event_ControllerStatus) })
+	lastEvent := func() *BlockControllerRuntimeStatus {
+		cc.mu.Lock()
+		defer cc.mu.Unlock()
+		if len(cc.events) == 0 {
+			t.Fatal("no controllerstatus event was published")
+		}
+		return cc.events[len(cc.events)-1].Data.(*BlockControllerRuntimeStatus)
+	}
+
+	sc := MakeShellController("tab-1", "stamps-block", BlockController_Cmd, "").(*ShellController)
+	before := time.Now().UnixMilli()
+	sc.markRunning(nil)
+	running := sc.GetRuntimeStatus()
+	if running.ShellProcStartTs < before || running.ShellProcStartTs > time.Now().UnixMilli() || running.ShellProcExitTs != 0 {
+		t.Fatalf("running stamps start %d exit %d, want a start stamp from now and no exit", running.ShellProcStartTs, running.ShellProcExitTs)
+	}
+	if ev := lastEvent(); ev.ShellProcStartTs != running.ShellProcStartTs || ev.ShellProcExitTs != 0 {
+		t.Fatalf("running event stamps %d/%d, want %d/0", ev.ShellProcStartTs, ev.ShellProcExitTs, running.ShellProcStartTs)
+	}
+
+	sc.markExited(3)
+	done := sc.GetRuntimeStatus()
+	if done.ShellProcStatus != Status_Done || done.ShellProcStartTs != running.ShellProcStartTs || done.ShellProcExitTs < done.ShellProcStartTs {
+		t.Fatalf("done status %q stamps start %d exit %d, want done keeping the start and an exit after it", done.ShellProcStatus, done.ShellProcStartTs, done.ShellProcExitTs)
+	}
+	if ev := lastEvent(); ev.ShellProcStartTs != done.ShellProcStartTs || ev.ShellProcExitTs != done.ShellProcExitTs {
+		t.Fatalf("done event stamps %d/%d, want %d/%d", ev.ShellProcStartTs, ev.ShellProcExitTs, done.ShellProcStartTs, done.ShellProcExitTs)
+	}
+
+	// a restart runs a new process: its own start, and no exit yet
+	sc.markRunning(nil)
+	if again := sc.GetRuntimeStatus(); again.ShellProcStartTs < done.ShellProcExitTs || again.ShellProcExitTs != 0 {
+		t.Fatalf("restarted stamps start %d exit %d, want a fresh start and no exit", again.ShellProcStartTs, again.ShellProcExitTs)
 	}
 }
 

@@ -57,6 +57,8 @@ type ShellController struct {
 	RunLock        *atomic.Bool
 	ProcStatus     string
 	ProcExitCode   int
+	ProcStartTs    int64
+	ProcExitTs     int64
 	VersionTs      utilds.VersionTs
 
 	// for shell/cmd
@@ -127,6 +129,8 @@ func (sc *ShellController) getRuntimeStatus_nolock() BlockControllerRuntimeStatu
 	rtn.ShellProcStatus = sc.ProcStatus
 	rtn.ShellProcConnName = sc.ConnName
 	rtn.ShellProcExitCode = sc.ProcExitCode
+	rtn.ShellProcStartTs = sc.ProcStartTs
+	rtn.ShellProcExitTs = sc.ProcExitTs
 	rtn.LastOutputTs = blockLastOutputTs.Get(sc.BlockId)
 	return rtn
 }
@@ -352,6 +356,8 @@ func (sc *ShellController) failStart(err error) {
 	sc.UpdateControllerAndSendUpdate(func() bool {
 		sc.ProcStatus = Status_Done
 		sc.ProcExitCode = startFailedExitCode
+		sc.ProcStartTs = 0
+		sc.ProcExitTs = time.Now().UnixMilli()
 		return true
 	})
 	if hook := exitHook(); hook != nil {
@@ -462,12 +468,30 @@ func (bc *ShellController) setupAndStartShellProcess(logCtx context.Context, rc 
 	if err != nil {
 		return nil, err
 	}
+	bc.markRunning(shellProc)
+	return shellProc, nil
+}
+
+// markRunning records a started process; a restart's fresh start clears the previous run's exit stamp.
+func (bc *ShellController) markRunning(shellProc *shellexec.ShellProc) {
 	bc.UpdateControllerAndSendUpdate(func() bool {
 		bc.ShellProc = shellProc
 		bc.ProcStatus = Status_Running
+		bc.ProcStartTs = time.Now().UnixMilli()
+		bc.ProcExitTs = 0
 		return true
 	})
-	return shellProc, nil
+}
+
+func (bc *ShellController) markExited(exitCode int) {
+	bc.UpdateControllerAndSendUpdate(func() bool {
+		if bc.ProcStatus == Status_Running {
+			bc.ProcStatus = Status_Done
+		}
+		bc.ProcExitCode = exitCode
+		bc.ProcExitTs = time.Now().UnixMilli()
+		return true
+	})
 }
 
 func (bc *ShellController) manageRunningShellProcess(shellProc *shellexec.ShellProc, rc *RunShellOpts, blockMeta waveobj.MetaMapType) error {
@@ -537,13 +561,7 @@ func (bc *ShellController) manageRunningShellProcess(shellProc *shellexec.ShellP
 		// wait for the shell to finish
 		var exitCode int
 		defer func() {
-			bc.UpdateControllerAndSendUpdate(func() bool {
-				if bc.ProcStatus == Status_Running {
-					bc.ProcStatus = Status_Done
-				}
-				bc.ProcExitCode = exitCode
-				return true
-			})
+			bc.markExited(exitCode)
 			log.Printf("[shellproc] shell process wait loop done\n")
 		}()
 		waitErr := shellProc.Cmd.Wait()
@@ -632,12 +650,17 @@ func emitAgentIdleOnExit(blockId string) {
 
 // agentShouldCloseOnExit reports whether an exited block should be deleted. Agent-session
 // blocks (tab meta session:agent) close on any exit code unless the block opts out with
-// cmd:keeponexit. Non-agent blocks keep the historical opt-in semantics. Pure: no I/O.
+// cmd:keeponexit, or the agent exited before it ever reported a session (no agent:transcripts
+// entry): that tab stays so the cockpit can show why it died and offer a restart. Non-agent
+// blocks keep the historical opt-in semantics. Pure: no I/O.
 func agentShouldCloseOnExit(blockMeta waveobj.MetaMapType, tabMeta waveobj.MetaMapType, exitCode int) bool {
 	if blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExitForce, false) {
 		return true
 	}
 	if tabMeta.GetString(waveobj.MetaKey_SessionAgent, "") != "" {
+		if len(blockMeta.GetStringList(waveobj.MetaKey_AgentTranscripts)) == 0 {
+			return false
+		}
 		return !blockMeta.GetBool(waveobj.MetaKey_CmdKeepOnExit, false)
 	}
 	closeOnExit := blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExit, false)

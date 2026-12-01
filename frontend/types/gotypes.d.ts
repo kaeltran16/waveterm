@@ -286,6 +286,8 @@ declare global {
         shellprocstatus?: string;
         shellprocconnname?: string;
         shellprocexitcode: number;
+        shellprocstartts?: number;
+        shellprocexitts?: number;
         lastoutputts?: number;
     };
 
