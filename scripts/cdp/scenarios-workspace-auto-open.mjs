@@ -31,7 +31,7 @@ const bashCall = (command, output) => {
     const id = `toolu_auto_open_${++turn}`;
     return [toolUse(id, "Bash", { command }), toolResult(id, output)];
 };
-const runStart = (runId) => bashCall(`wsh runs start "Auto-open fixture ${runId}"`, `started run ${runId} (quick, pending) in fx\n`);
+const runStart = (runId) => bashCall(`wsh runs start "Auto-open fixture ${runId}"`, `started run ${runId} (orchestrator, pending) in fx\n`);
 const append = (ctx, lines) => appendFileSync(ctx.transcript, lines.join("\n") + "\n");
 
 const store = (h, ctx, body) =>
@@ -197,6 +197,8 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
             requestAnimationFrame(tick);
             return true;
         })()`);
+        // the close can commit before the first frame samples, which would lose the width beside the strip
+        await polishWaitFor(h, `window.__autoOpenWidths.widths.length > 0`, WAIT_MS);
         await closeAll(h, ctx);
         await polishWaitFor(h, `${PANE} == null`, WAIT_MS);
         await stampEdit(h, ctx);
