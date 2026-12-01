@@ -13,6 +13,7 @@ import { fmtClock } from "./runcompletion";
 import { isTerminal } from "./runmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import { isStandingBy, type ShellTask } from "./shelltasks";
+import { layoutTranscript, stepRows, type LayoutItem } from "./transcriptlayout";
 
 export type SessionState = "asks" | "turn" | "watching" | "working";
 export type WaitOwner = "you" | "conductor";
@@ -475,17 +476,23 @@ export function runLineFace(run: Run, stage: string, wait: RunWait | null): { te
     return { text: stage, tone: isLiveRun(run) ? "live" : "done" };
 }
 
-const isPrompt = (e: AgentEntry) => e.kind === "user" && !e.queued;
-
-// the thumbnail's cut: from the last user prompt on, at most the newest max rows
-export function lastTurnEntries(entries: AgentEntry[], max: number): AgentEntry[] {
-    let start = 0;
-    for (let i = entries.length - 1; i >= 0; i--) {
-        if (isPrompt(entries[i])) {
-            start = i;
-            break;
-        }
+// the entry each row an item draws starts at, in order: a finished turn's fold is its one Worked line, the live turn
+// draws its items open, a stretch of steps draws a row per step (or per image group)
+function rowStarts(item: LayoutItem): number[] {
+    if (item.kind === "turn") {
+        return item.live ? item.items.flatMap(rowStarts) : [item.startIndex];
     }
-    const turn = entries.slice(start);
-    return turn.slice(Math.max(0, turn.length - max));
+    if (item.kind === "steps") {
+        return stepRows(item.steps).map((r) =>
+            r.kind === "step" ? r.step.index : r.kind === "images" ? r.steps[0].index : r.index
+        );
+    }
+    return [item.index];
+}
+
+// the thumbnail's cut: back from the newest entry, across turns, until the rows the timeline draws for them reach
+// rows. Laid out as the timeline lays them out (layoutTranscript), so the count is of rendered rows, not entries
+export function fillEntries(entries: AgentEntry[], rows: number, active: boolean): AgentEntry[] {
+    const starts = layoutTranscript(entries, { active }).flatMap(rowStarts);
+    return starts.length <= rows ? entries : entries.slice(starts[starts.length - rows]);
 }

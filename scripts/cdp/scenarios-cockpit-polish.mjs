@@ -7,7 +7,11 @@
 // the grip on the selected tile only, Idle chips, the Hub button), states (the States board: failed and live run
 // tones, the longest name and run title truncating with chip and age kept, a narrowed tile dropping its project, the
 // hover edge and grip), selection (the Selection board: the selected tile's tinted header and listed runs, and moving
-// the selection folding the previous footer back).
+// the selection folding the previous footer back), motion (the Motion board: the scan line and the breath across
+// driver ticks on the working and asking tiles only, a tile turning asks breathing from no glow, no infinite CSS
+// animation in a tile, a dismissed tile gone and the ring at a new stop within Ambient's timings, and under reduced
+// motion no loop and an instant ring), fill (a tile whose last turn is short drawing rows from earlier turns up to its
+// transcript area's top, at its seed and made taller).
 
 import { agentPage } from "./agent-page-fixtures.mjs";
 import {
@@ -39,8 +43,105 @@ const LIVE = {
     by: "next",
 };
 const LONG_NAME = "Workspace pane: Run tab and Final, and the comment threads on the Diff surface";
+
+// motion: a full scan sweep (1.8s), many of the pulse driver's 12 fps ticks, for the frame evidence
+const SCAN_SAMPLE_MS = 1_800;
+// a breath's first frames, to see it start from no glow
+const BREATH_START_MS = 250;
+const BREATH_START_MAX = 0.15;
+// Ambient's exit (120ms) and slide (150ms) with a frame or two of slack; the old moments took 280ms and 360ms
+const DISMISS_MAX_MS = 200;
+const RING_MAX_MS = 250;
+// under reduced motion the ring lands in the commit's own frames
+const RING_INSTANT_MS = 60;
+const MOTION_WAIT_MS = 5_000;
+const ASK = { questions: [{ header: "Order", question: "Land the parser first?", options: [{ label: "Yes" }, { label: "No" }] }] };
+
+// every rAF frame for ms: each tile's scan bar translateX and breath opacity, keyed by tile id, plus every infinite CSS
+// animation whose target sits in a tile
+const sampleLoops = (h, ms) =>
+    h.ev(`(async () => {
+        const frames = [];
+        const start = performance.now();
+        while (performance.now() - start < ${ms}) {
+            await new Promise((r) => requestAnimationFrame(r));
+            const f = { t: Math.round(performance.now() - start) };
+            for (const t of document.querySelectorAll("[data-cockpit-thumb]")) {
+                const scan = t.querySelector("[data-thumb-scan]");
+                const breathe = t.querySelector("[data-thumb-breathe]");
+                f[t.dataset.cockpitThumb] = {
+                    state: t.dataset.thumbState,
+                    scan: scan ? new DOMMatrix(getComputedStyle(scan).transform).m41 : null,
+                    scanW: scan ? scan.getBoundingClientRect().width : null,
+                    breathe: breathe ? Number(getComputedStyle(breathe).opacity) : null,
+                    loops: t.querySelectorAll(".pulse-scan, .pulse-breathe").length,
+                };
+            }
+            frames.push(f);
+        }
+        const infinite = document.getAnimations().filter((a) =>
+            a.effect?.target?.closest?.("[data-cockpit-thumb]") != null && a.effect.getTiming().iterations === Infinity
+        ).map((a) => a.animationName ?? a.constructor.name);
+        return { frames, infinite };
+    })()`);
+
+const distinct = (xs) => new Set(xs.filter((x) => x != null).map((x) => x.toFixed(2))).size;
+const series = (s, id, key) => s.frames.map((f) => f[id]?.[key] ?? null);
+
+// a roster session's fields replaced, or (over null) put back as they were
+const patchAgent = (h, id, over) =>
+    agentPage(
+        h,
+        `const D = await mod("app/view/agents/devmock.ts");
+        const id = ${JSON.stringify(id)};
+        window.__cockpitPolishAgents ??= {};
+        const over = ${JSON.stringify(over)};
+        if (over != null) window.__cockpitPolishAgents[id] = globalStore.get(D.devMockAgentsAtom).find((a) => a.id === id);
+        const was = window.__cockpitPolishAgents[id];
+        globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) => (a.id === id ? (over != null ? { ...a, ...over } : was) : a)));
+        return true;`
+    );
+
+// the session dismissed in the page, then each frame until its tile leaves the DOM: how long that took
+const timeDismiss = (h, id) =>
+    agentPage(
+        h,
+        `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+        const sel = '[data-cockpit-thumb="${id}"]';
+        const start = performance.now();
+        C.dismissSession(${JSON.stringify(id)});
+        while (document.querySelector(sel) != null && performance.now() - start < ${MOTION_WAIT_MS}) {
+            await new Promise((r) => requestAnimationFrame(r));
+        }
+        return document.querySelector(sel) == null ? Math.round(performance.now() - start) : null;`
+    );
+
+// the cursor set in the page, then each frame until the ring sits on the tile's face: how long that took
+const timeRing = (h, id) =>
+    agentPage(
+        h,
+        `const sel = '[data-cockpit-thumb="${id}"]';
+        const near = (a, b) => Math.abs(a - b) <= 1.5;
+        const start = performance.now();
+        globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(id)});
+        while (performance.now() - start < ${MOTION_WAIT_MS}) {
+            await new Promise((r) => requestAnimationFrame(r));
+            const ring = document.querySelector("[data-cockpit-ring]")?.getBoundingClientRect();
+            const face = document.querySelector(sel)?.firstElementChild?.getBoundingClientRect();
+            // the ring sits inside the face's 1px border
+            if (ring && face && near(ring.left, face.left + 1) && near(ring.top, face.top + 1) &&
+                near(ring.right, face.right - 1) && near(ring.bottom, face.bottom - 1)) {
+                return Math.round(performance.now() - start);
+            }
+        }
+        return null;`
+    );
 // a narrow board's layout for six in which slot 2 takes one of four columns
 const NARROW_ONE_COL = { 0: [0, 0, 2, 1], 1: [2, 0, 2, 1], 2: [0, 1, 1, 1], 3: [1, 1, 3, 1], 4: [0, 2, 2, 1], 5: [2, 2, 2, 1] };
+// a wide layout for six in which slot 0 (Detector) takes its column's full height
+const WIDE_DET_TALL = { 0: [0, 0, 1, 4], 1: [1, 0, 1, 2], 2: [2, 0, 1, 2], 3: [1, 2, 1, 2], 4: [2, 2, 1, 1], 5: [2, 3, 1, 1] };
+// past the tile's settle (150ms) and the quiet a resize waits before its transcript is re-cut (150ms)
+const REFIT_WAIT_MS = 500;
 const asLayout = (rects) => Object.fromEntries(Object.entries(rects).map(([slot, [x, y, w, h]]) => [slot, { x, y, w, h }]));
 
 // each tile's face as it paints: what the header, footer, ask box and grip show, and the colors they take, with the
@@ -72,7 +173,7 @@ const READ_FACE = `(() => {
         const name = header?.querySelector("[data-thumb-name]");
         const project = header?.querySelector("[data-thumb-project]");
         const chip = header?.querySelector("[data-state-chip]");
-        const age = header?.lastElementChild;
+        const age = header?.querySelector("[data-thumb-age]");
         const footer = t.querySelector("[data-thumb-footer]");
         const lines = [...(footer?.querySelectorAll("[data-run-line]") ?? [])];
         const first = lines[0];
@@ -146,6 +247,24 @@ const READ_FACE = `(() => {
 })()`;
 
 const readFace = (h) => h.ev(READ_FACE);
+
+// a tile's transcript area and the timeline in it: where its first row sits against the area's top, how many rows it
+// draws and the shortest, and whether any is from one of Detector's earlier turns ("pass N")
+const readFill = (h, id) =>
+    h.ev(`(() => {
+        const area = document.querySelector('[data-cockpit-thumb="${id}"] [data-thumb-transcript]');
+        const timeline = area?.firstElementChild;
+        if (timeline == null || timeline.hasAttribute("data-thumb-ask")) return null;
+        const heights = [...timeline.children].map((c) => c.getBoundingClientRect().height).filter((x) => x > 0);
+        return {
+            top: timeline.getBoundingClientRect().top,
+            areaTop: area.getBoundingClientRect().top,
+            areaH: area.clientHeight,
+            rows: timeline.children.length,
+            minRowPx: Math.round(Math.min(...heights)),
+            earlier: /pass \\d+/i.test(timeline.textContent),
+        };
+    })()`);
 const tile = (f, k) => f.tiles.find((t) => t.id === S[k].id);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -395,6 +514,125 @@ export const cockpitPolish = {
                 !tile(oneRun, "kafka").preview &&
                 same(tile(oneRun, "kafka").lines.map((l) => [l.id, l.count]), [[R.av.id, "1 run"]]),
             JSON.stringify({ ws: tile(moved, "ws") && { selected: tile(moved, "ws").selected, headerBg: tile(moved, "ws").headerBg, lines: tile(moved, "ws").lines }, det: tile(moved, "det") && { selected: tile(moved, "det").selected, headerBg: tile(moved, "det").headerBg, lines: tile(moved, "det").lines }, kafka: tile(oneRun, "kafka") && { selected: tile(oneRun, "kafka").selected, headerBg: tile(oneRun, "kafka").headerBg, lines: tile(oneRun, "kafka").lines } })
+        );
+
+        // motion: the loops over a full scan sweep, with Detector selected and the pointer clear of every tile
+        await pointerAway(h);
+        const loops = await sampleLoops(h, SCAN_SAMPLE_MS);
+        await h.shot(SHOT(7, "motion"));
+        const end = loops.frames.at(-1) ?? {};
+        const ids = Object.keys(end).filter((k) => k !== "t");
+        const inState = (...st) => ids.filter((id) => st.includes(end[id].state));
+        const working = inState("working");
+        const asking = inState("asks");
+        const still = inState("turn", "watching");
+        const none = (id, key) => series(loops, id, key).every((v) => v == null);
+        // the frame evidence for the scan line at the driver's 12 fps: how often its position changes and by how much
+        const scanOf = (id) => {
+            const xs = series(loops, id, "scan");
+            const steps = [];
+            const at = [];
+            for (let i = 1; i < xs.length; i++) {
+                if (xs[i] != null && xs[i - 1] != null && Math.abs(xs[i] - xs[i - 1]) > 0.01) {
+                    steps.push(Math.abs(xs[i] - xs[i - 1]));
+                    at.push(loops.frames[i].t);
+                }
+            }
+            const gaps = at.slice(1).map((t, i) => t - at[i]).sort((a, b) => a - b);
+            return { frames: xs.length, changes: steps.length, medianChangeMs: gaps[Math.floor(gaps.length / 2)] ?? null,
+                maxStepPx: Math.round(Math.max(0, ...steps)), medianStepPx: Math.round(steps.sort((a, b) => a - b)[Math.floor(steps.length / 2)] ?? 0),
+                barW: Math.round(loops.frames.at(-1)?.[id]?.scanW ?? 0) };
+        };
+        rec(
+            "motion: each Working tile's scan bar moves across driver ticks and each Asks you tile's glow changes opacity, neither on any other tile; a Your turn or Watching tile carries no loop class; no tile holds an infinite CSS animation",
+            working.length > 0 &&
+                asking.length > 0 &&
+                still.length > 0 &&
+                working.every((id) => distinct(series(loops, id, "scan")) >= 3 && none(id, "breathe")) &&
+                asking.every((id) => distinct(series(loops, id, "breathe")) >= 3 && none(id, "scan")) &&
+                still.every((id) => loops.frames.every((f) => f[id]?.loops === 0)) &&
+                loops.infinite.length === 0,
+            JSON.stringify({ working, asking, still, infinite: loops.infinite,
+                scan: Object.fromEntries(working.map((id) => [id, scanOf(id)])),
+                breathe: Object.fromEntries(asking.map((id) => [id, distinct(series(loops, id, "breathe"))])) })
+        );
+
+        // a tile turning asks breathes from no glow, and stops when it leaves asks
+        let rising = null;
+        try {
+            await patchAgent(h, S.next.id, { state: "asking", ask: ASK, blockedMs: 0 });
+            rising = await sampleLoops(h, BREATH_START_MS);
+        } finally {
+            await patchAgent(h, S.next.id, null);
+        }
+        await waitBoard(h, `(b) => b.thumbs.find((t) => t.id === ${JSON.stringify(S.next.id)})?.state !== "asks"`);
+        const after = await sampleLoops(h, BREATH_START_MS);
+        const breath = rising ? series(rising, S.next.id, "breathe").filter((v) => v != null) : [];
+        rec(
+            "motion: Next steps turning Asks you starts its glow from no glow and builds it, and leaving asks takes the glow away",
+            breath.length > 0 &&
+                breath[0] <= BREATH_START_MAX &&
+                breath.at(-1) > breath[0] &&
+                series(after, S.next.id, "breathe").every((v) => v == null),
+            JSON.stringify({ breath, after: series(after, S.next.id, "breathe") })
+        );
+
+        // a dismissal and the ring's slide, timed in the page from the store write
+        const goneMs = await timeDismiss(h, S.next.id);
+        await agentPage(
+            h,
+            `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
+        );
+        const back = await waitBoard(h, `(b) => b.thumbs.length === 6 && b.board?.grid === "3x4"`);
+        await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
+        const ringMs = await timeRing(h, S.ws.id);
+        rec(
+            `motion: a dismissed tile leaves the board within ${DISMISS_MAX_MS}ms and the ring reaches a newly selected tile within ${RING_MAX_MS}ms`,
+            goneMs != null && goneMs <= DISMISS_MAX_MS && back && ringMs != null && ringMs <= RING_MAX_MS,
+            JSON.stringify({ goneMs, back, ringMs })
+        );
+
+        // reduced motion, as the OS query asks it
+        let reduced = null;
+        let instantMs = null;
+        try {
+            await h.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+            await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
+            reduced = await sampleLoops(h, BREATH_START_MS);
+            instantMs = await timeRing(h, S.kafka.id);
+        } finally {
+            await h.cdp("Emulation.setEmulatedMedia", { features: [] });
+            await setCursor(h, S.det.id);
+        }
+        rec(
+            `motion: under reduced motion no tile carries a loop class and the ring lands on a new stop within ${RING_INSTANT_MS}ms`,
+            reduced != null &&
+                reduced.frames.every((f) => ids.every((id) => f[id]?.loops === 0)) &&
+                instantMs != null &&
+                instantMs <= RING_INSTANT_MS,
+            JSON.stringify({ loops: reduced && ids.map((id) => [id, reduced.frames.at(-1)?.[id]?.loops]), instantMs })
+        );
+
+        // fill: Detector's last turn draws three rows, its earlier turns many more; at its seed and made the board's
+        // full height, its transcript reaches the area's top
+        const seedFill = await readFill(h, S.det.id);
+        await h.shot(SHOT(8, "fill"));
+        let tallFill = null;
+        let tall = false;
+        try {
+            await layoutStore(h, `L.setLayout(6, false, ${JSON.stringify(asLayout(WIDE_DET_TALL))});`);
+            tall = await waitBoard(h, `(b) => b.thumbs.find((t) => t.slot === 0)?.rect === "0,0,1,4"`);
+            await h.ev(`new Promise((r) => setTimeout(r, ${REFIT_WAIT_MS}))`);
+            tallFill = await readFill(h, S.det.id);
+            await h.shot(SHOT(9, "fill-tall"));
+        } finally {
+            await layoutStore(h, `L.resetLayout(6, false);`);
+        }
+        const filled = (x) => x != null && x.earlier && x.top <= x.areaTop + 0.5;
+        rec(
+            "fill: Detector, whose last turn is short, shows rows from an earlier turn with its first row at or above the transcript area's top; made the board's full height, the area takes more rows and still fills to its top",
+            tall && filled(seedFill) && filled(tallFill) && tallFill.areaH > seedFill.areaH && tallFill.rows > seedFill.rows,
+            JSON.stringify({ seedFill, tall, tallFill })
         );
         return steps;
     },

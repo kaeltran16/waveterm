@@ -1,30 +1,36 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), the last turn of its
-// transcript with its structured ask under it, and a one-line footer naming the run a zoom would show first, which
-// lists every run while the tile is selected. Read-only: every reply and answer goes through the zoomed view.
+// A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), its transcript filled to
+// the area's top from the newest entries back with its structured ask under it, and a one-line footer naming the run a
+// zoom would show first, which lists every run while the tile is selected. Read-only: every reply and answer goes through the zoomed view.
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
 // onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts). Zoomed, it morphs to the whole
 // board (moment 17) and its body cross-fades to the zoomed view's; under another tile's zoom it fades out.
+// Changes land on Ambient (moment 18); what keeps moving is ongoing state: a working tile's scan line under its
+// header and an asking tile's breath around its edge, both on the pulse driver.
 
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
 import {
-    cardVariants,
+    AMBIENT,
+    ambientSlide,
+    ambientTileVariants,
     changeFlashClass,
     easeFluidCss,
     errorNudge,
-    indicatorSlide,
     morphTransition,
     reorderLift,
     settleClass,
     tileSettle,
     tileSettleClass,
+    turnTransition,
 } from "@/app/element/motiontokens";
+import { atoms } from "@/app/store/global";
 import { cn, jsonDeepEqual } from "@/util/util";
+import useResizeObserver from "@react-hook/resize-observer";
 import { atom, useAtomValue } from "jotai";
-import { AnimatePresence, motion, useAnimationControls, type Variants } from "motion/react";
+import { AnimatePresence, motion, useAnimationControls, type Transition, type Variants } from "motion/react";
 import {
     memo,
     useEffect,
@@ -43,7 +49,7 @@ import { tileNudgesAtom } from "./cockpitlayoutstore";
 import {
     askSummary,
     defaultRun,
-    lastTurnEntries,
+    fillEntries,
     previewRuns,
     runLineFace,
     runStage,
@@ -60,8 +66,9 @@ import { runDigestsAtom } from "./runlineagestore";
 import { runtimeMeta } from "./runtimemeta";
 import type { Grab } from "./usetiledrag";
 
-// the newest rows of the last turn a thumbnail draws
-export const THUMB_ROWS = 8;
+// the shortest row a compact timeline draws, margins included: the transcript area's height over it is the most rows
+// that can show, so the cut fills the area to its top
+const MIN_ROW_PX = 20;
 
 // shared by the thumbnails and the Idle line, so the ring slides between any two stops
 export const RING_LAYOUT_ID = "cockpit-ring";
@@ -103,8 +110,31 @@ const TONE_TEXT: Record<RunLineTone, string> = {
 
 // the zoom's morph (moment 17) as CSS, since a tile's box is a calc() of the board's
 const tileMorph = { transitionDuration: `${morphTransition.duration}s`, transitionTimingFunction: easeFluidCss };
-// moment 1 in and 2 out, and faded on the morph's timing while another tile is zoomed
-const tileVariants: Variants = { ...cardVariants, hidden: { opacity: 0, scale: 1, transition: morphTransition } };
+
+// reduced motion: Ambient's changes land at once
+const INSTANT: Transition = { duration: 0 };
+const instantTileVariants: Variants = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1, transition: INSTANT },
+    exit: { opacity: 0, transition: INSTANT },
+};
+// a tile or an Idle chip appearing and vanishing: Ambient's opacity-only enter and exit
+export const ambientEnterExit = (reduce: boolean): Variants => (reduce ? instantTileVariants : ambientTileVariants);
+export const ambientSlideOf = (reduce: boolean): Transition => (reduce ? INSTANT : ambientSlide);
+// faded on the morph's timing while another tile is zoomed
+const tileHidden: Variants = { hidden: { opacity: 0, transition: morphTransition } };
+const tileVariants: Variants = { ...ambientTileVariants, ...tileHidden };
+const instantTile: Variants = { ...instantTileVariants, ...tileHidden };
+
+const FOOTER_LINE_PX = 18;
+const FOOTER_GAP_PX = 4;
+// a Preview line growing in under the default run's line, or folding back; custom is whether it is the first line,
+// which shows in both footer shapes and so neither grows nor folds
+const footerLine: Variants = {
+    initial: { height: 0, marginTop: 0, opacity: 0 },
+    animate: (first: boolean) => ({ height: FOOTER_LINE_PX, marginTop: first ? 0 : FOOTER_GAP_PX, opacity: 1 }),
+    exit: (first: boolean) => ({ height: 0, marginTop: 0, opacity: 0, ...(first ? { transition: INSTANT } : {}) }),
+};
 // the body's cross-fade runs with the morph, so the zoomed view arrives as the tile reaches the board's edges
 const bodyFade: Variants = {
     initial: { opacity: 0 },
@@ -112,12 +142,13 @@ const bodyFade: Variants = {
     exit: { opacity: 0, transition: morphTransition },
 };
 
-// the selection ring: one element that slides from stop to stop (moment 9)
+// the selection ring: one element that slides from stop to stop (moment 9, on Ambient's slide)
 export function SelectionRing({ className }: { className?: string }) {
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     return (
         <motion.span
             layoutId={RING_LAYOUT_ID}
-            transition={indicatorSlide}
+            transition={ambientSlideOf(reduce)}
             data-cockpit-ring
             aria-hidden
             className={cn("pointer-events-none absolute inset-0 rounded-[10px] border border-accent", className)}
@@ -140,22 +171,20 @@ export function RuntimeGlyph({ provider, className }: { provider: string | undef
     );
 }
 
-// a session's state
+// a session's state, switching at once (Ambient: the change is the information, not its motion)
 function StateChip({ state }: { state: SessionState }) {
     const face = STATE_FACE[state];
     return (
-        <CrossFade swapKey={state} className="shrink-0">
-            <span
-                data-state-chip={state}
-                className={cn(
-                    "inline-flex h-5 items-center gap-[5px] rounded-[5px] border px-[7px] text-[11.5px] font-semibold",
-                    face.chip
-                )}
-            >
-                <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
-                {face.label}
-            </span>
-        </CrossFade>
+        <span
+            data-state-chip={state}
+            className={cn(
+                "inline-flex h-5 shrink-0 items-center gap-[5px] rounded-[5px] border px-[7px] text-[11.5px] font-semibold",
+                face.chip
+            )}
+        >
+            <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
+            {face.label}
+        </span>
     );
 }
 
@@ -201,22 +230,44 @@ function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview
     );
     const run = defaultRun(runs, useAtomValue(waitsAtom));
     const listing = preview && runs.length > 1;
+    const transition = ambientSlideOf(useAtomValue(atoms.prefersReducedMotionAtom));
     // one flat keyed list in both shapes, so the default run's line keeps its state as the Preview opens and folds
     const { lines, more } = listing ? previewRuns(runs, run) : { lines: run != null ? [run] : [], more: 0 };
+    const grown = (key: string, first: boolean, child: ReactNode) => (
+        <motion.div
+            key={key}
+            custom={first}
+            variants={footerLine}
+            // the first line is there in both shapes: it never grows in
+            initial={first ? false : "initial"}
+            animate="animate"
+            exit="exit"
+            transition={transition}
+            className="flex-none overflow-hidden"
+        >
+            {child}
+        </motion.div>
+    );
     return (
         <div
             data-thumb-footer
             data-thumb-preview={listing ? "" : undefined}
-            className="flex flex-none flex-col gap-1 border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
+            className="flex flex-none flex-col border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
         >
-            {lines.map((r) => (
-                <FooterRunLine key={r.id} run={r} count={listing ? undefined : runs.length} now={now} />
-            ))}
-            {more > 0 ? (
-                <span data-thumb-more-runs className="flex h-[18px] items-center whitespace-nowrap">
-                    {plural(more, "more run")}
-                </span>
-            ) : null}
+            <AnimatePresence initial={false}>
+                {lines.map((r, i) =>
+                    grown(r.id, i === 0, <FooterRunLine run={r} count={listing ? undefined : runs.length} now={now} />)
+                )}
+                {more > 0
+                    ? grown(
+                          "more",
+                          false,
+                          <span data-thumb-more-runs className="flex h-[18px] items-center whitespace-nowrap">
+                              {plural(more, "more run")}
+                          </span>
+                      )
+                    : null}
+            </AnimatePresence>
             {run == null ? (
                 <span data-thumb-no-runs className="block truncate">
                     No runs today
@@ -277,6 +328,35 @@ function DragHandles({
             </span>
         </>
     );
+}
+
+// a resize re-cuts the transcript once it has been still this long: a board reflow resizes every tile over its settle,
+// and re-cutting on the frames between slowed a dismissal's exit by ~80ms
+const REFIT_QUIET_MS = AMBIENT.refit * 1000;
+
+// the row budget the transcript area holds, from its height, following a resize once it lands; held while hold is set
+// (a zoom's morph, whose every frame would otherwise re-cut the transcript). Null until the area is first measured
+function useFillRows(area: HTMLElement | null, hold: boolean): number | null {
+    const [rows, setRows] = useState<number | null>(null);
+    const held = useRef(hold);
+    held.current = hold;
+    const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const measure = (el: Element) => {
+        if (!held.current) {
+            setRows(Math.ceil(el.clientHeight / MIN_ROW_PX));
+        }
+    };
+    useLayoutEffect(() => {
+        if (area) {
+            measure(area);
+        }
+    }, [area, hold]);
+    useEffect(() => () => clearTimeout(timer.current), []);
+    useResizeObserver(area, (e) => {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => measure(e.target), REFIT_QUIET_MS);
+    });
+    return rows;
 }
 
 // plays errorNudge (moment 13) each time the slot's nudge count rises; a tile that only changed slot stays still
@@ -382,15 +462,21 @@ function CockpitThumbnailInner({
         ? (how: Grab, e: PointerEvent<HTMLElement>) => acts.grab(slot, agent.id, how, e)
         : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
-    const entries = lastTurnEntries(entriesToShow(live, agent.previousInfo), THUMB_ROWS);
     const face = STATE_FACE[state];
     const ask = askSummary(session);
     const nudge = useTileNudge(slot);
+    // the setting as well as the OS query; the pulse driver stops only on the OS query, so the loops leave with it
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     // the morph's timing holds from the zoom until the way back has landed
     const [morphing, setMorphing] = useState(false);
     if (zoomed && !morphing) {
         setMorphing(true);
     }
+    const [area, setArea] = useState<HTMLDivElement | null>(null);
+    const rows = useFillRows(area, morphing);
+    const shown = entriesToShow(live, agent.previousInfo);
+    const active = state === "working";
+    const entries = useMemo(() => (rows == null ? [] : fillEntries(shown, rows, active)), [shown, rows, active]);
     // the zoom body is laid out at the board's size from the morph's first frame to its last, so the tile growing or
     // shrinking only clips it: sized to the tile, a long transcript rewrapped on every frame. The face's border and
     // header around it are the same at any tile size, so they are measured once, before paint
@@ -407,7 +493,7 @@ function CockpitThumbnailInner({
     const shownBox = useMorphBox(box, morphing && !dragging);
     return (
         <motion.div
-            variants={tileVariants}
+            variants={reduce ? instantTile : tileVariants}
             initial="initial"
             animate={hidden ? "hidden" : "animate"}
             exit="exit"
@@ -461,8 +547,11 @@ function CockpitThumbnailInner({
                     onPointerDown={onGrab ? (e) => onGrab("move", e) : undefined}
                     // a size container of its own (not the tile, whose zoom body sizes against the board's cqw/cqh),
                     // so a narrow header drops the project
+                    // the selected tint fades on micro; overflow-hidden clips the scan line's off-edge travel
+                    style={reduce ? undefined : turnTransition}
                     className={cn(
-                        "@container flex flex-none select-none items-center gap-2 border-b border-border px-[11px] py-2",
+                        "@container relative flex flex-none select-none items-center gap-2 overflow-hidden border-b border-border px-[11px] py-2",
+                        !reduce && "transition-[background-color]",
                         selected && !zoomed && "bg-accentbg"
                     )}
                 >
@@ -484,9 +573,12 @@ function CockpitThumbnailInner({
                     ) : null}
                     <span className="flex-1" />
                     <StateChip state={state} />
-                    <span className="shrink-0 font-mono text-[11px] text-muted">
+                    <span data-thumb-age className="shrink-0 font-mono text-[11px] text-muted">
                         {formatAge(displayAgeMs(agent, now))}
                     </span>
+                    {state === "working" && !reduce ? (
+                        <span aria-hidden data-thumb-scan className="pulse-scan absolute bottom-0 left-0" />
+                    ) : null}
                 </div>
                 <div ref={areaRef} className="relative min-h-0 flex-1">
                     <AnimatePresence initial={false}>
@@ -521,16 +613,12 @@ function CockpitThumbnailInner({
                                 className="absolute inset-0 flex flex-col"
                             >
                                 <div
+                                    ref={setArea}
                                     data-thumb-transcript
                                     className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden bg-background px-3.5 pb-2.5 pt-1 [mask-image:linear-gradient(to_bottom,transparent_0,black_36px)]"
                                 >
                                     {entries.length > 0 ? (
-                                        <NarrationTimeline
-                                            entries={entries}
-                                            active={state === "working"}
-                                            compact
-                                            still
-                                        />
+                                        <NarrationTimeline entries={entries} active={active} compact still />
                                     ) : null}
                                     {ask != null ? (
                                         <div
@@ -550,6 +638,15 @@ function CockpitThumbnailInner({
                     </AnimatePresence>
                 </div>
             </motion.div>
+            {/* after the face and outside its overflow-hidden, so the halo shows around the edge; zoomed, the body
+                holds the ask itself */}
+            {state === "asks" && !reduce && !zoomed ? (
+                <span
+                    aria-hidden
+                    data-thumb-breathe
+                    className="pulse-breathe pointer-events-none absolute inset-0 rounded-[10px]"
+                />
+            ) : null}
             {onGrab ? <DragHandles onGrab={onGrab} selected={selected && !zoomed} /> : null}
         </motion.div>
     );

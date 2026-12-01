@@ -7,9 +7,9 @@ import {
     askSummary,
     cockpitView,
     defaultRun,
+    fillEntries,
     isCockpitSession,
     keepUnchangedSessions,
-    lastTurnEntries,
     observeSessions,
     previewRuns,
     sessionState,
@@ -366,24 +366,30 @@ describe("escalation", () => {
     });
 });
 
-describe("lastTurnEntries", () => {
+describe("fillEntries", () => {
     const say = (text: string): AgentEntry => ({ kind: "message", text });
     const you = (text: string): AgentEntry => ({ kind: "user", text });
+    const ran = (target: string): AgentEntry => ({ kind: "action", verb: "Bash", target, outcome: "ok" });
 
-    it("starts at the last user prompt", () => {
-        const entries = [you("one"), say("a"), you("two"), say("b"), say("c")];
-        expect(lastTurnEntries(entries, 8)).toEqual([you("two"), say("b"), say("c")]);
-    });
-    it("keeps at most max rows, the newest", () => {
-        const entries = [you("go"), say("1"), say("2"), say("3")];
-        expect(lastTurnEntries(entries, 2)).toEqual([say("2"), say("3")]);
-    });
-    it("keeps the newest when there is no prompt", () => {
-        expect(lastTurnEntries([say("1"), say("2"), say("3")], 2)).toEqual([say("2"), say("3")]);
-    });
-    it("does not start a turn at a queued message", () => {
-        const queued: AgentEntry = { kind: "user", text: "also", queued: true };
-        const entries = [you("go"), say("1"), queued, say("2")];
-        expect(lastTurnEntries(entries, 8)).toEqual(entries);
+    // from: the index of the first entry kept
+    it.each<[string, AgentEntry[], number, boolean, number]>([
+        ["keeps every entry when they draw fewer rows than the budget", [you("a"), say("A")], 8, false, 0],
+        ["crosses back into an earlier turn", [you("a"), say("A"), you("b"), say("B")], 3, false, 1],
+        [
+            "counts a finished turn's folded work as one row",
+            [you("a"), ran("x"), ran("y"), ran("z"), say("A"), you("b"), say("B")],
+            4,
+            false,
+            1,
+        ],
+        [
+            "counts each step of the live turn as a row",
+            [you("a"), say("A"), you("b"), ran("x"), ran("y"), ran("z")],
+            2,
+            true,
+            4,
+        ],
+    ])("%s", (_, entries, rows, active, from) => {
+        expect(fillEntries(entries, rows, active)).toEqual(entries.slice(from));
     });
 });

@@ -8,9 +8,10 @@
 // whatever the app bar's scope. Space zooms a session in the board: its tile takes the board and shows the zoomed
 // view's body (cockpitzoom.tsx), and Esc or Space plays it back to its rectangle.
 
-import { cardVariants, microFade } from "@/app/element/motiontokens";
+import { microFade } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
 import { TickNumber } from "@/app/element/ticknumber";
+import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildCockpitBindings } from "@/app/store/keybindings/bindings";
 import { focusClaimed } from "@/app/store/keybindings/dispatcher";
@@ -19,7 +20,7 @@ import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight } from "lucide-react";
-import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentsViewModel } from "./agents";
 import { CockpitBoard } from "./cockpitboard";
@@ -34,7 +35,7 @@ import {
     hubRunCountsAtomFor,
     undismissSession,
 } from "./cockpitsessionstore";
-import { RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
+import { ambientEnterExit, ambientSlideOf, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
 import { CockpitZoom } from "./cockpitzoom";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
@@ -210,6 +211,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     useKeybindings(cockpitBindings);
 
     const empty = seeded && roster.length === 0;
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
 
     return (
         <MotionConfig reducedMotion="user">
@@ -306,7 +308,8 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                         <motion.button
                                             key={s.agent.id}
                                             layout
-                                            variants={cardVariants}
+                                            variants={ambientEnterExit(reduce)}
+                                            transition={ambientSlideOf(reduce)}
                                             initial="initial"
                                             animate="animate"
                                             exit="exit"
