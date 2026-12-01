@@ -1,6 +1,6 @@
 ---
 name: design
-description: Make a multi-artboard .dc.html design canvas locally, in a gitignored scratch folder, in the Claude Design format. Use when the user asks for a design canvas, or for a UI mockup or prototype of a new screen or a redesign.
+description: Make a multi-artboard .dc.html design canvas locally, in a gitignored scratch folder, in the Claude Design format. Use when the user asks for a design canvas, or for a UI mockup or prototype of a new screen or a redesign. Not for a board or whiteboard on Arc's Boards surface: that is `wsh board draw` (arc:cockpit).
 ---
 
 # Design canvas

@@ -1,6 +1,6 @@
 ---
 name: cockpit
-description: Use when the user asks to be shown something in the Arc cockpit (a run, an agent terminal, a record, a memory note, a surface), read what they're looking at, or run a cockpit action for them — via `wsh ui`.
+description: Use when the user asks to be shown something in the Arc cockpit (a run, an agent terminal, a record, a memory note, a surface), read what they're looking at, or run a cockpit action for them — via `wsh ui`; or to put or show something on a board or whiteboard — via `wsh board draw`.
 ---
 
 # Driving the Arc cockpit

@@ -22,7 +22,7 @@ so this skill applies.
 
 **Nothing gets built before approval.** Until the user approves the design, write no product code,
 scaffold nothing, install nothing, and invoke no implementation or plan skill. Reading, recon,
-boards and throwaway spikes are fine. After approval the next step is a run: Arc starts it and its
+mockups and throwaway spikes are fine. After approval the next step is a run: Arc starts it and its
 lead plans from the spec (**The run**, below). When the user asks instead for a plan to run later,
 write it with `arc:plan`, and no other plan skill.
 
@@ -103,11 +103,14 @@ constraints; the approach picked; the decisions; and what is left to the builder
 - A playback is a part written to the file, not a block of text in the terminal.
 - The user reads the pane, not the terminal. Your terminal reply is one short line on what you
   changed, then the question you are waiting on. Never repeat a part's text there.
-- Mockups are `arc:design` boards, listed on the part they illustrate. A live spike is listed on its
-  part too, never only in the terminal. A board or spike that shows one answer also goes on that
+- Mockups are `arc:design` pages, listed in `boards` on the part they illustrate. A live spike is listed on its
+  part too, never only in the terminal. A mockup or spike that shows one answer also goes on that
   answer's option or approach, since a question fills the pane while it is open (**Mockups**, below).
+- A board or whiteboard the user asks for is not a mockup: it is a drawing on Arc's Boards surface,
+  made with `wsh board draw` as `arc:cockpit` describes, and it is not listed in `boards`. Invoke no
+  `arc:design` for it.
 - Recon and mockups need no permission: do the work instead of offering it. Read the project you run
-  in, or search the web, once looking would help, and draw boards whenever seeing would help more
+  in, or search the web, once looking would help, and draw mockups whenever seeing would help more
   than reading (**Mockups**, below). Record what you found as a `recon` entry whose `q` says what you
   looked at, with the parts it fed in `into`. Never spend a question on whether to look or to draw:
   the pane counts every question as a decision, and the user came to decide the design.
@@ -189,10 +192,10 @@ Everything else is optional and read leniently, but write every field as describ
 | Field | What it holds |
 |---|---|
 | `spec` | The spec path, relative to the project (or absolute). You write the spec there on `brainstorm: check`. Use `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`, never a path under `.superpowers/`: git ignores that folder, and a run refuses a spec it cannot commit with its plan. |
-| `canvas` | The `arc:design` topic whose boards and spikes the parts list: boards live in `.superpowers/design/<canvas>/project/`, spikes anywhere under `.superpowers/design/<canvas>/`. Omit it when there are no mockups. |
+| `canvas` | The `arc:design` topic whose mockups and spikes the parts list: mockups live in `.superpowers/design/<canvas>/project/`, spikes anywhere under `.superpowers/design/<canvas>/`. Omit it when there are no mockups. |
 | `question` | `{ "n", "text", "part", "why", "read", "options", "approaches", "judge" }`: the question you are waiting on, its number (1, 2, 3, ...), the id of the part it is for, why you ask it, your one-line read of the options, and the answers you offer (below). On an approach question, `approaches` is the list you made for the judge, and `read`, `options` and `judge` come from the judge (**Approach questions go to the judge**, below). Leave `part` out for a question about no part (below). `null` while you are not asking. |
 | `working` | One short line on what is still underway, set only when a turn ends with work running in the background (below). Arc shows it in place of the question and locks the pane's controls while it is set. `null` otherwise. |
-| `parts[]` | The design, in display order. `title`; `state`; `kind` (`"note"` for background, below; leave it out for a decision); `gist` (the part in one line, below); `body` (the part's text); `from` (where it came from: `answer 2`, `mockup`, `recon`); `boards` (board file names under the canvas's `project/`); `spikes` (live spike pages, as paths under the canvas folder, below); `was` / `why` (below). |
+| `parts[]` | The design, in display order. `title`; `state`; `kind` (`"note"` for background, below; leave it out for a decision); `gist` (the part in one line, below); `body` (the part's text); `from` (where it came from: `answer 2`, `mockup`, `recon`); `boards` (mockup file names under the canvas's `project/`); `spikes` (live spike pages, as paths under the canvas folder, below); `was` / `why` (below). |
 | `history[]` | Every finished exchange, oldest first: `kind` (`question` or `recon`), `n` (the question's number), `q`, `why` (the question's `why`), `a`, `into` (the part ids it went into), and for a question that offered answers, `options` and `picked`, and the question's `judge` when it had one (below). A question dropped after pushback has `superseded: true`, `part` (the part it was asked for) and no `a` (below). |
 | `done` | `true` only when nothing is left to ask. |
 | `check` | The builder check's result (below), else `null`. |
@@ -292,7 +295,7 @@ why question:
 - Its approaches are directions: different kinds of answer to the request, not variants of one. An
   example the user gave is one instance among them, and at least two directions reach wider than it.
 - Each direction's `facts` say what exists today that it builds on or replaces, and what it would
-  change for the user. A direction that would look different from the others carries a board.
+  change for the user. A direction that would look different from the others carries a mockup.
 - Its `why` says what you read in the request, and that a line on why they want it can change the
   pick.
 
@@ -310,7 +313,7 @@ next `question` (its part created as `asked` if new). End the turn with the ques
 terminal too.
 
 **Yours is only what they said.** A part becomes `yours` from an answer only for what the answer
-said. Anything you add to it (a board, a named option, a detail the answer did not give) keeps the
+said. Anything you add to it (a mockup, a named option, a detail the answer did not give) keeps the
 part a `guess` until they confirm it. A part an answer made yours names that answer in `from`
 (`answer 11`), and the answer's history entry lists the part in `into`: Arc shows the answer's text
 beside the part, so a part that says more than the answer stands out.
@@ -389,9 +392,9 @@ choice is a trade-off; a question whose answers need no weighing leaves them and
 
 An option may also carry `boards`: the file names of the mockups that show this answer, as on a part
 (under the canvas's `project/`), and `spikes`: the live spike pages that show it, as on a part (paths
-under the canvas folder). Arc draws them inside that answer's row, each board as a name chip that opens
+under the canvas folder). Arc draws them inside that answer's row, each mockup as a name chip that opens
 the canvas window and each spike as a link, so the user sees what they would pick. Leave them out of an answer with no mockup,
-and never pair a board or spike with an answer by order or by count: only the names you write on the
+and never pair a mockup or spike with an answer by order or by count: only the names you write on the
 option count. An open question (a story, a moment, a number only the user knows) has no
 `options`. An approach question is the exception: the judge writes its options, pick and `read`
 (below).
@@ -485,32 +488,32 @@ decisions. A `guess` or a note is rewritten in place. When you rewrite a part th
 `was` to the body they had confirmed and `why` to the reason (name the answer that caused it), and
 make it a `guess`. It stays a guess until they keep or restore it.
 
-**Mockups.** Draw them as `arc:design` boards under `.superpowers/design/<canvas>/project/`, set
-`canvas`, and list each board's file name in `boards` on the part it illustrates. Arc draws each as a
+**Mockups.** Draw them as `arc:design` pages under `.superpowers/design/<canvas>/project/`, set
+`canvas`, and list each mockup's file name in `boards` on the part it illustrates. Arc draws each as a
 name chip in the part, under its body when the user opens it, in the talk and in the builder check's
-review alike. A chip opens the canvas window: an answer's or a part's boards are its tabs, so the user
-flips between the answers' boards there and picks. The run's prototype is the first board any part
+review alike. A chip opens the canvas window: an answer's or a part's mockups are its tabs, so the user
+flips between the answers' mockups there and picks. The run's prototype is the first mockup any part
 lists.
 
-A board that shows one answer is also named in `boards` on that answer's option (or on its approach),
-and still listed on the part: the part's `boards` stays the full set. A board that is for every
+A mockup that shows one answer is also named in `boards` on that answer's option (or on its approach),
+and still listed on the part: the part's `boards` stays the full set. A mockup that is for every
 answer goes on the part only.
 
-**Like for like.** The boards of one question's answers show the same screen, at the same moment, with
-the same data, so flipping between them shows only what the answer changes. A board carries no banner
-restating its option: the window's band above the board already names the answer, its pros and cons.
+**Like for like.** The mockups of one question's answers show the same screen, at the same moment, with
+the same data, so flipping between them shows only what the answer changes. A mockup carries no banner
+restating its option: the window's band above the mockup already names the answer, its pros and cons.
 
-A spike is a throwaway live page for what a board cannot show, such as motion or a drag: a plain
+A spike is a throwaway live page for what a mockup cannot show, such as motion or a drag: a plain
 HTML file under the canvas folder, e.g. `.superpowers/design/<canvas>/spike/motion.html`. List its
 path relative to the canvas folder in `spikes` on the part it illustrates (`"spikes":
 ["spike/motion.html"]`), and set `canvas`. Arc serves the folder and shows each spike as a link in
 the part that opens it in the browser. A spike is listed on the part it illustrates, never only in
 the terminal: a URL in the terminal is gone once the user reads the pane. A spike that shows one
-answer is also named in `spikes` on that answer's option (or on its approach), as a board is.
+answer is also named in `spikes` on that answer's option (or on its approach), as a mockup is.
 
 **Visual choices show in the answers.** When a question's options differ in how they look or move,
-each option (or each approach, on an approach question) carries a board that shows it, and a spike
-too when motion matters. While a question is open the pane shows only the question: a board or spike
+each option (or each approach, on an approach question) carries a mockup that shows it, and a spike
+too when motion matters. While a question is open the pane shows only the question: a mockup or spike
 that sits only on a note, or on a part the question is not asking, is not in view while the user
 picks, and the user sees text-only options.
 
@@ -597,10 +600,10 @@ answered or decided by you, and every decision is `yours`.
 **The run.** On `brainstorm: approved`, stop. Which of two things happens is Arc's lookup, never your call:
 
 - **A session a run waits on** (a run started it, from **Design first** or the lead's `Needs a design`
-  ask): Approve attaches the design, the spec and the first board as the prototype, to that run and starts its
+  ask): Approve attaches the design, the spec and the first mockup as the prototype, to that run and starts its
   lead. No launcher opens. Arc then sends `brainstorm: run <id>`.
 - **Any other session** (you were asked to brainstorm in chat): Arc opens the run launcher on its **Approved
-  design** start, with the spec and the first board attached, and sends `brainstorm: run <id>` once the run
+  design** start, with the spec and the first mockup attached, and sends `brainstorm: run <id>` once the run
   starts.
 
 Either way, a lead plans from the design: do not plan or start a run yourself. Only when the user
