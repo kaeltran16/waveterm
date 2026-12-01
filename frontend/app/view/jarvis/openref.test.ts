@@ -49,7 +49,15 @@ import { viewModeAtom } from "../agents/renderedmode";
 import { setupTabAtom } from "../agents/setupstore";
 import { closeWorkspaceTab, workspaceAtom } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
-import { boardsChannelAtom, openBoardByChannelAtom } from "../boards/boardstore";
+import {
+    boardsBackAtom,
+    boardsChannelAtom,
+    boardViewportAtom,
+    openBoardByChannelAtom,
+    runBoardEscape,
+    setBoardsBack,
+    setOpenBoard,
+} from "../boards/boardstore";
 import { dagModalStateAtom, dismissDagModal } from "../orchestrate/dagmodalstate";
 import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
@@ -58,6 +66,7 @@ import { briefPeekRecordAtom, briefSheetOpenAtom } from "./jarvisstore";
 import { activeRunIdAtom, activeSubjectAtom, recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
+    landOnBoardsFrom,
     openAddress,
     openBoardAsk,
     openOrPeek,
@@ -1300,6 +1309,8 @@ describe("board landings", () => {
     beforeEach(() => {
         globalStore.set(boardsChannelAtom, null);
         globalStore.set(openBoardByChannelAtom, {});
+        globalStore.set(boardFormAtom, null);
+        setBoardsBack(null);
     });
 
     it("lands a listed board on the Boards surface, selected in its project", async () => {
@@ -1328,46 +1339,85 @@ describe("board landings", () => {
         expect(globalStore.get(openBoardByChannelAtom)).toEqual({});
     });
 
-    it("lands a board tied to a rendering agent on the Agent surface, that agent shown and the board tab active", async () => {
-        const agentId = `tied-${Date.now()}`;
+    // a claude agent in the Rendered view, focused on the Agent surface: once, a tied board opened beside it
+    function tiedModel(agentId: string): AgentsViewModel {
         const model = makeModel();
         globalStore.set(model.agentsAtom as PrimitiveAtom<AgentVM[]>, [
             { id: agentId, name: agentId, task: "", state: "idle", agent: "claude", blockId: `block-${agentId}` },
         ]);
+        globalStore.set(model.focusIdAtom, agentId);
+        globalStore.set(model.surfaceAtom as PrimitiveAtom<SurfaceKey>, "agent");
         rpc.BoardListCommand.mockResolvedValue({
             project: "waveterm",
             boards: [
                 { id: "0a1b2c3d", name: "Escalation", channelid: "c1", path: "", createdts: 1, agenttabid: agentId },
+                { id: "9f8e7d6c", name: "Scratch", channelid: "c1", path: "", createdts: 1 },
             ],
         });
-        try {
-            expect(await openTarget(model, target)).toEqual({ ok: true });
-            expect(globalStore.get(model.surfaceAtom)).toBe("agent");
-            expect(globalStore.get(model.focusIdAtom)).toBe(agentId);
-            expect(globalStore.get(workspaceAtom(agentId)).active).toBe("board:0a1b2c3d");
-            expect(globalStore.get(openBoardByChannelAtom)).toEqual({ c1: "0a1b2c3d" });
-        } finally {
-            closeWorkspaceTab(agentId, "board:0a1b2c3d");
-        }
-    });
+        return model;
+    }
 
-    it("lands a tied board on Boards while its agent shows the terminal", async () => {
-        const agentId = `tied-term-${Date.now()}`;
-        globalStore.set(viewModeAtom(agentId), "terminal");
-        const model = makeModel();
-        globalStore.set(model.agentsAtom as PrimitiveAtom<AgentVM[]>, [
-            { id: agentId, name: agentId, task: "", state: "idle", agent: "claude", blockId: `block-${agentId}` },
-        ]);
-        rpc.BoardListCommand.mockResolvedValue({
-            project: "waveterm",
-            boards: [
-                { id: "0a1b2c3d", name: "Escalation", channelid: "c1", path: "", createdts: 1, agenttabid: agentId },
-            ],
-        });
+    it("lands a board tied to an agent shown Rendered on Boards, following its newest drawing, with no workspace tab", async () => {
+        const agentId = `tied-${Date.now()}`;
+        const model = tiedModel(agentId);
+        globalStore.set(boardViewportAtom("0a1b2c3d"), { scrollX: 1, scrollY: 2, zoom: 1, following: false });
         expect(await openTarget(model, target)).toEqual({ ok: true });
         expect(globalStore.get(model.surfaceAtom)).toBe("boards");
         expect(globalStore.get(openBoardByChannelAtom)).toEqual({ c1: "0a1b2c3d" });
+        expect(globalStore.get(boardViewportAtom("0a1b2c3d"))?.following).toBe(true);
         expect(globalStore.get(workspaceAtom(agentId)).tabs).toEqual([]);
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+    });
+
+    it("with from, starts Back to that agent, which focuses it on the Agent surface and ends", async () => {
+        const agentId = `back-${Date.now()}`;
+        const model = tiedModel(agentId);
+        globalStore.set(model.surfaceAtom as PrimitiveAtom<SurfaceKey>, "cockpit");
+        expect(await openTarget(model, { ...target, from: agentId })).toEqual({ ok: true });
+        expect(globalStore.get(model.surfaceAtom)).toBe("boards");
+        expect(globalStore.get(boardsBackAtom)?.agentId).toBe(agentId);
+        expect(runBoardEscape()).toBe(true);
+        expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+        expect(globalStore.get(model.focusIdAtom)).toBe(agentId);
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+    });
+
+    it("keeps Back across a board switch on Boards, and ends it when Boards is left another way", async () => {
+        const agentId = `switch-${Date.now()}`;
+        const model = tiedModel(agentId);
+        await openTarget(model, { ...target, from: agentId });
+        await openTarget(model, { kind: "board", channelId: "c1", boardId: "9f8e7d6c" });
+        setOpenBoard("c1", "0a1b2c3d");
+        expect(globalStore.get(boardsBackAtom)?.agentId).toBe(agentId);
+        globalStore.set(model.surfaceAtom as PrimitiveAtom<SurfaceKey>, "cockpit");
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+        globalStore.set(model.surfaceAtom as PrimitiveAtom<SurfaceKey>, "boards");
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+    });
+
+    it("ends Back when its agent closes", async () => {
+        const agentId = `closes-${Date.now()}`;
+        const model = tiedModel(agentId);
+        await openTarget(model, { ...target, from: agentId });
+        globalStore.set(model.agentsAtom as PrimitiveAtom<AgentVM[]>, []);
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+        expect(globalStore.get(model.surfaceAtom)).toBe("boards");
+    });
+
+    it("starts no Back for an agent already gone", async () => {
+        const model = tiedModel(`here-${Date.now()}`);
+        expect(await openTarget(model, { ...target, from: "gone" })).toEqual({ ok: true });
+        expect(globalStore.get(model.surfaceAtom)).toBe("boards");
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+    });
+
+    it("landOnBoardsFrom lands on Boards with Back to the agent, the form left to its caller", () => {
+        const agentId = `from-${Date.now()}`;
+        const model = tiedModel(agentId);
+        landOnBoardsFrom(model, agentId);
+        expect(globalStore.get(model.surfaceAtom)).toBe("boards");
+        expect(globalStore.get(boardsBackAtom)?.agentId).toBe(agentId);
+        expect(globalStore.get(boardFormAtom)).toBeNull();
     });
 
     it("is not peekable", () => {

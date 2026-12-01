@@ -16,8 +16,11 @@ import { globalStore } from "@/app/store/jotaiStore";
 import {
     boardListAtom,
     boardOwnsEscapeAtom,
+    boardsBackAtom,
     boardsChannelAtom,
     boardTalkAtom,
+    boardViewportAtom,
+    followBoard,
     liveBoardApply,
     loadBoardList,
     loadBoardTalk,
@@ -29,6 +32,7 @@ import {
     runBoardEscape,
     selectBoard,
     setBoardFormEscape,
+    setBoardsBack,
 } from "./boardstore";
 
 const ABOUT: BoardSource = { kind: "project", ref: "", title: "" };
@@ -165,6 +169,8 @@ describe("the open canvas's hooks", () => {
         const second = vi.fn();
         const a = registerBoardEscape(first);
         const b = registerBoardEscape(second);
+        a.setOwns(true);
+        b.setOwns(true);
         expect(runBoardEscape()).toBe(true);
         expect(second).toHaveBeenCalledOnce();
         expect(first).not.toHaveBeenCalled();
@@ -172,6 +178,7 @@ describe("the open canvas's hooks", () => {
         runBoardEscape();
         expect(first).toHaveBeenCalledOnce();
         const c = registerBoardEscape(second);
+        c.setOwns(true);
         a.unregister();
         runBoardEscape();
         expect(second).toHaveBeenCalledTimes(2);
@@ -211,5 +218,48 @@ describe("the open canvas's hooks", () => {
         expect(globalStore.get(boardOwnsEscapeAtom)).toBe(true);
         canvas.unregister();
         expect(globalStore.get(boardOwnsEscapeAtom)).toBe(false);
+    });
+
+    it("takes Back last: after an open form, then an owning canvas's selection or tool", () => {
+        const cancel = vi.fn();
+        const clear = vi.fn();
+        const go = vi.fn();
+        const canvas = registerBoardEscape(clear);
+        setBoardsBack({ agentId: "tab-1", go });
+        expect(globalStore.get(boardOwnsEscapeAtom)).toBe(true);
+        setBoardFormEscape(cancel);
+        canvas.setOwns(true);
+        runBoardEscape();
+        expect(cancel).toHaveBeenCalledOnce();
+        setBoardFormEscape(null);
+        runBoardEscape();
+        expect(clear).toHaveBeenCalledOnce();
+        canvas.setOwns(false);
+        runBoardEscape();
+        expect(go).toHaveBeenCalledOnce();
+        expect([cancel, clear].map((f) => f.mock.calls.length)).toEqual([1, 1]);
+        setBoardsBack(null);
+        expect(globalStore.get(boardsBackAtom)).toBeNull();
+        expect(globalStore.get(boardOwnsEscapeAtom)).toBe(false);
+        expect(runBoardEscape()).toBe(false);
+        canvas.unregister();
+    });
+});
+
+describe("followBoard", () => {
+    it("puts a board left off its newest drawing back to following, where it was left", () => {
+        globalStore.set(boardViewportAtom("b-follow"), { scrollX: 4, scrollY: 5, zoom: 2, following: false });
+        followBoard("b-follow");
+        expect(globalStore.get(boardViewportAtom("b-follow"))).toEqual({
+            scrollX: 4,
+            scrollY: 5,
+            zoom: 2,
+            following: true,
+        });
+    });
+
+    it("leaves a board never opened as it is: it opens following", () => {
+        followBoard("b-never");
+        expect(globalStore.get(boardViewportAtom("b-never"))).toBeNull();
     });
 });

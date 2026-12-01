@@ -31,10 +31,8 @@ import { runRoleOf } from "../agents/runlineage";
 import { setupTabAtom } from "../agents/setupstore";
 import { usageLensAtom } from "../agents/usagestore";
 import { workflowScanRunAtom } from "../agents/workflowscanstart";
-import { openWorkspaceTab, rendersNow } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
-import { boardHome } from "../boards/boardplacement";
-import { boardsChannelAtom, loadBoardList, selectBoard } from "../boards/boardstore";
+import { boardsChannelAtom, followBoard, loadBoardList, selectBoard, setBoardsBack } from "../boards/boardstore";
 import { openInCode } from "../code/codestore";
 import { openDagLive, openDagTask } from "../orchestrate/dagmodalstate";
 import { isCanvasSegment, parseAddress, type AddressHint, type OpenTarget } from "./address";
@@ -318,7 +316,7 @@ async function land(
         case "code":
             return landCode(model, target, current);
         case "board":
-            return select(await loadBoard(target, current), (b) => selectBoardTarget(model, target, b));
+            return select(await loadBoard(target, current), () => selectBoardTarget(model, target));
     }
 }
 
@@ -337,28 +335,66 @@ async function landCode(model: AgentsViewModel, target: CodeTarget, current: () 
     return OK;
 }
 
-// the list proves the board is there, is what the surface renders on its first frame, and names its agent
-async function loadBoard(target: BoardTarget, current: () => boolean): Promise<Loaded<BoardInfo>> {
+// the list proves the board is there, and is what the surface renders on its first frame
+async function loadBoard(target: BoardTarget, current: () => boolean): Promise<Loaded> {
     const list = await loadBoardList(target.channelId);
     if (!current()) {
         return SUPERSEDED;
     }
     const board = list.boards.find((b) => b.id === target.boardId);
-    return board != null ? loaded(board) : unavailable("This board is gone");
+    return board != null ? loaded() : unavailable("This board is gone");
 }
 
-// a tied board opens as its tab in the agent's workspace while that agent renders; else on the Boards surface
-function selectBoardTarget(model: AgentsViewModel, target: BoardTarget, board: BoardInfo): OpenResult {
-    const home = boardHome(board.agenttabid, (id) => rendersNow(model, id));
-    // the Boards surface shows the same board, wherever it opens
+// every drawn board opens on Boards, following its newest drawing, wherever its agent is; from names the agent a
+// toast or row opened it from, for Back
+function selectBoardTarget(model: AgentsViewModel, target: BoardTarget): OpenResult {
     selectBoard(target.channelId, target.boardId);
-    if (home.kind === "workspace") {
-        openWorkspaceTab(home.agentId, { kind: "board", channelId: target.channelId, boardId: target.boardId });
-        jumpToAgent(model, home.agentId);
-        return OK;
+    followBoard(target.boardId);
+    if (target.from != null) {
+        landOnBoardsFrom(model, target.from);
+    } else {
+        landOn(model.surfaceAtom, "boards");
     }
-    landOn(model.surfaceAtom, "boards");
     return OK;
+}
+
+// ends the Back running now, if any
+let endBack: (() => void) | null = null;
+
+// Lands on Boards with Back to the agent, for a caller that sets the Boards selection or form itself. Back lasts
+// while Boards shows, across board switches, and ends when Boards is left any way or the agent closes.
+export function landOnBoardsFrom(model: AgentsViewModel, agentId: string): void {
+    landOn(model.surfaceAtom, "boards");
+    endBack?.();
+    const present = () => globalStore.get(model.agentsAtom).some((a) => a.id === agentId);
+    if (!present()) {
+        return;
+    }
+    const end = () => {
+        unsubSurface();
+        unsubAgents();
+        if (endBack === end) {
+            endBack = null;
+            setBoardsBack(null);
+        }
+    };
+    const unsubSurface = globalStore.sub(model.surfaceAtom, () => {
+        if (globalStore.get(model.surfaceAtom) !== "boards") {
+            end();
+        }
+    });
+    const unsubAgents = globalStore.sub(model.agentsAtom, () => {
+        if (!present()) {
+            end();
+        }
+    });
+    endBack = end;
+    // set by hand, not landOn: Back closes the round trip, so it leaves no trail back to Boards
+    const go = () => {
+        globalStore.set(model.focusIdAtom, agentId);
+        globalStore.set(model.surfaceAtom, "agent");
+    };
+    setBoardsBack({ agentId, go });
 }
 
 // Ask a board about this…: pins the project, asks the Boards surface for its form on the thing, and lands there.

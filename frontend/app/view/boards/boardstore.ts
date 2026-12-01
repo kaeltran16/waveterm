@@ -49,9 +49,14 @@ export const boardDrawingsAtom = atomFamily(
 // and only the Edit button changes it
 export const boardEditingAtom = atomFamily((_boardId: string) => atom<boolean>(false) as PrimitiveAtom<boolean>);
 
-// the open canvas has a selection or an active tool, or an ask form is open, so Escape is the board's before it
-// is the shell's
+// the open canvas has a selection or an active tool, an ask form is open, or Back is on, so Escape is the board's
+// before it is the shell's
 export const boardOwnsEscapeAtom = atom<boolean>(false) as PrimitiveAtom<boolean>;
+
+// Back to the agent a landing came from (the header's button, and Escape's last rung). The router starts and ends it:
+// it lasts for one visit to Boards, across board switches, and ends when Boards is left or the agent closes.
+export type BoardsBack = { agentId: string; go: () => void };
+export const boardsBackAtom = atom<BoardsBack | null>(null) as PrimitiveAtom<BoardsBack | null>;
 
 export function selectBoard(channelId: string, boardId: string): void {
     globalStore.set(boardsChannelAtom, channelId);
@@ -61,6 +66,12 @@ export function selectBoard(channelId: string, boardId: string): void {
 // the project's open board, without pinning the project as a landing does
 export function setOpenBoard(channelId: string, boardId: string): void {
     globalStore.set(openBoardByChannelAtom, (prev) => ({ ...prev, [channelId]: boardId }));
+}
+
+// a landing shows the board's newest drawing: a board left on an earlier one follows again (a mounted canvas fits it
+// on this change; an unmounted one opens fitted). One never opened opens following already.
+export function followBoard(boardId: string): void {
+    globalStore.set(boardViewportAtom(boardId), (vp) => (vp == null || vp.following ? vp : { ...vp, following: true }));
 }
 
 // an update event can start a read while an earlier one is in flight; only the latest may land
@@ -170,7 +181,7 @@ export function onLiveBoardRegistered(fn: (channelId: string, boardId: string) =
     };
 }
 
-// --- Escape: an open ask form's Cancel first, then the newest mounted canvas's selection or tool
+// --- Escape: an open ask form's Cancel first, then the newest mounted canvas's selection or tool, then Back
 
 type CanvasEscape = { clear: () => void; owns: boolean };
 
@@ -180,7 +191,10 @@ const canvasEscapes: CanvasEscape[] = [];
 let formEscape: (() => void) | null = null;
 
 function syncOwnsEscape(): void {
-    globalStore.set(boardOwnsEscapeAtom, formEscape != null || (canvasEscapes.at(-1)?.owns ?? false));
+    globalStore.set(
+        boardOwnsEscapeAtom,
+        formEscape != null || (canvasEscapes.at(-1)?.owns ?? false) || globalStore.get(boardsBackAtom) != null
+    );
 }
 
 // the canvas registers what clearing its selection or tool means; the keybindings never import Excalidraw
@@ -209,8 +223,14 @@ export function setBoardFormEscape(fn: (() => void) | null): void {
     syncOwnsEscape();
 }
 
+export function setBoardsBack(back: BoardsBack | null): void {
+    globalStore.set(boardsBackAtom, back);
+    syncOwnsEscape();
+}
+
 export function runBoardEscape(): boolean {
-    const fn = formEscape ?? canvasEscapes.at(-1)?.clear;
+    const canvas = canvasEscapes.at(-1);
+    const fn = formEscape ?? (canvas?.owns ? canvas.clear : null) ?? globalStore.get(boardsBackAtom)?.go;
     if (fn == null) {
         return false;
     }

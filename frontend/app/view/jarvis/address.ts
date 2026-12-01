@@ -20,8 +20,9 @@ export type OpenTarget =
     | { kind: "dag"; dagId: string; taskId?: string }
     // built in code only (a terminal path peek's Open in Code); parseAddress never produces it
     | { kind: "code"; projectPath: string; rel: string; line?: number }
-    // built in code only (a draw toast's Open, a follow chip); parseAddress never produces it
-    | { kind: "board"; channelId: string; boardId: string };
+    // built in code only (a draw toast's Open, a follow chip); parseAddress never produces it. from: the agent tab
+    // the open came from, which Back on Boards returns to
+    | { kind: "board"; channelId: string; boardId: string; from?: string };
 
 export type Unsupported = { kind: "unsupported"; message: string };
 

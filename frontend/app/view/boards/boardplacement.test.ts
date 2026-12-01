@@ -1,61 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { globalStore } from "@/app/store/jotaiStore";
-import { atom } from "jotai";
 import { describe, expect, it } from "vitest";
-import type { AgentsViewModel, SurfaceKey } from "../agents/agents";
-import type { AgentVM } from "../agents/agentsviewmodel";
-import { viewModeAtom } from "../agents/renderedmode";
-import { rendersNow } from "../agents/workspacestore";
-import { boardHome, drawerToastShows, type Looking } from "./boardplacement";
-
-let seq = 0;
-// the per-agent view atoms live for the module's lifetime, so every test gets fresh ids
-const freshId = (tag: string) => `${tag}-${++seq}`;
-
-const agent = (id: string, over: Partial<AgentVM> = {}): AgentVM => ({
-    id,
-    name: id,
-    task: "",
-    state: "idle",
-    agent: "claude",
-    blockId: `block-${id}`,
-    ...over,
-});
-
-function homeOf(agents: AgentVM[], agentTabId: string | undefined) {
-    const model = { agentsAtom: atom(agents) } as unknown as AgentsViewModel;
-    return boardHome(agentTabId, (id) => rendersNow(model, id));
-}
-
-describe("boardHome", () => {
-    it("opens a tied board in its agent's workspace while that agent renders", () => {
-        const id = freshId("claude");
-        expect(homeOf([agent(id)], id)).toEqual({ kind: "workspace", agentId: id });
-    });
-
-    it("opens a pi agent's board in its workspace too", () => {
-        const id = freshId("pi");
-        expect(homeOf([agent(id, { agent: "pi" })], id)).toEqual({ kind: "workspace", agentId: id });
-    });
-
-    it("opens on Boards when the agent shows its terminal", () => {
-        const id = freshId("term");
-        globalStore.set(viewModeAtom(id), "terminal");
-        expect(homeOf([agent(id)], id)).toEqual({ kind: "boards" });
-    });
-
-    it("opens on Boards for a codex agent", () => {
-        const id = freshId("codex");
-        expect(homeOf([agent(id, { agent: "codex" })], id)).toEqual({ kind: "boards" });
-    });
-
-    it("opens on Boards with no agent, and when the agent is gone", () => {
-        expect(homeOf([agent(freshId("other"))], undefined)).toEqual({ kind: "boards" });
-        expect(homeOf([], freshId("gone"))).toEqual({ kind: "boards" });
-    });
-});
+import type { SurfaceKey } from "../agents/agents";
+import { drawerToastShows, type Looking } from "./boardplacement";
 
 describe("drawerToastShows", () => {
     const AGENT = "tab-1";

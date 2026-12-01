@@ -96,9 +96,13 @@ export function startBoardApplier(model: AgentsViewModel): () => void {
     const toasted = new Set<string>();
     let stopped = false;
 
-    const openAction = (channelId: string, boardId: string) => ({
+    // a board tied to an agent opens from it, so Boards offers Back to it
+    const openAction = (channelId: string, boardId: string, agentTabId: string | undefined) => ({
         label: "Open",
-        run: () => fireAndForget(() => openTarget(model, { kind: "board", channelId, boardId })),
+        run: () =>
+            fireAndForget(() =>
+                openTarget(model, { kind: "board", channelId, boardId, ...(agentTabId ? { from: agentTabId } : {}) })
+            ),
     });
 
     // true once the answer is on the board
@@ -159,7 +163,7 @@ export function startBoardApplier(model: AgentsViewModel): () => void {
         }
         // a toast still names something when the list can't be read
         const name = board?.name || `board ${data.boardid}`;
-        const action = openAction(data.channelid, data.boardid);
+        const action = openAction(data.channelid, data.boardid, board?.agenttabid);
         if (data.state === "answered") {
             pushToast({
                 title: `The drawer drew on ${name}`,

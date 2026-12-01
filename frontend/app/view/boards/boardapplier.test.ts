@@ -220,7 +220,8 @@ describe("briefing toasts", () => {
         });
         openTarget.mockResolvedValue({ ok: true });
         toast.action.run();
-        expect(openTarget).toHaveBeenCalledWith(model, { kind: "board", channelId: "c1", boardId: BOARD });
+        // a board tied to no agent opens with no Back
+        expect(openTarget.mock.calls[0][1]).toStrictEqual({ kind: "board", channelId: "c1", boardId: BOARD });
     });
 
     it("toasts a briefing turn that asks you", async () => {
@@ -288,7 +289,7 @@ describe("toasts by placement", () => {
         expect(pushToast).not.toHaveBeenCalled();
     });
 
-    it("toasts while another surface shows, and its Open goes through the router", async () => {
+    it("toasts while another surface shows, and its Open goes through the router from the board's agent", async () => {
         tiedList();
         openWorkspaceTab(AGENT, { kind: "board", channelId: "c1", boardId: BOARD });
         showAgent("boards", AGENT);
@@ -298,7 +299,12 @@ describe("toasts by placement", () => {
         expect(pushToast.mock.calls[0][0].title).toBe("The drawer drew on Escalation");
         openTarget.mockResolvedValue({ ok: true });
         pushToast.mock.calls[0][0].action.run();
-        expect(openTarget).toHaveBeenCalledWith(model, { kind: "board", channelId: "c1", boardId: BOARD });
+        expect(openTarget.mock.calls[0][1]).toStrictEqual({
+            kind: "board",
+            channelId: "c1",
+            boardId: BOARD,
+            from: AGENT,
+        });
     });
 
     it("toasts while the Agent surface shows another agent", async () => {

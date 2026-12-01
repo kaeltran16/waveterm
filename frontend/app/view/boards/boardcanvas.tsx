@@ -314,6 +314,21 @@ export default function BoardCanvas({
         }
     }, [editing]);
 
+    // the view's own changes publish its following as it is, so following set while this view is off the newest
+    // drawing is a landing's followBoard: fit the newest. A hidden canvas has no view to fit
+    useEffect(
+        () =>
+            globalStore.sub(boardViewportAtom(boardId), () => {
+                const api = apiRef.current;
+                const newest = drawingsOf(api?.getSceneElements() ?? []).at(-1)?.id;
+                const asked = globalStore.get(boardViewportAtom(boardId))?.following;
+                if (asked && !followingRef.current && openedRef.current && newest && api.getAppState().width > 0) {
+                    fitDrawing(newest);
+                }
+            }),
+        [boardId]
+    );
+
     useEffect(() => {
         let cancelled = false;
         const ready = deferred();

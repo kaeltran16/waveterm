@@ -7,35 +7,36 @@
 // board's state and actions are boardview.tsx's.
 // An ask form (new, about a thing, a handoff, a briefing) takes the talk column's place until it asks. The project
 // is the one a router landing named, else the cockpit's current one, else under "All projects" the one with the latest
-// board; a switcher change made while Boards shows replaces a landing's. What must outlive a surface switch lives in
-// boardstore.ts.
+// board; a switcher change made while Boards shows replaces a landing's. A landing from an agent puts Back to it at the
+// header's start. What must outlive a surface switch lives in boardstore.ts.
 
 import { palettePickChannel } from "@/app/cockpit/palette-data";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
-import { fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { Shapes } from "lucide-react";
+import { ArrowLeft, Shapes } from "lucide-react";
 import { MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "../agents/agents";
+import type { AgentVM } from "../agents/agentsviewmodel";
 import { activeChannelAtom } from "../agents/channelsstore";
 import { projectListAtom, rowsWithChannel } from "../agents/projectsstore";
 import { SurfaceEmptyState, SurfaceError, SurfaceToolbar } from "../agents/surfacescaffold";
-import { openTarget } from "../jarvis/openref";
 import { BoardAgentChip } from "./boardagentpicker";
 import { BoardAskForm, NewBoardDialog, startsWithLines, type BoardAskFormProps } from "./boardaskform";
 import { boardFormAtom, type BoardFormRequest } from "./boardformrequest";
 import { copyElements } from "./boardmodel";
 import {
     boardListAtom,
+    boardsBackAtom,
     boardsChannelAtom,
     loadBoardList,
     openBoardByChannelAtom,
     selectBoard,
     setBoardFormEscape,
     setOpenBoard,
+    type BoardsBack,
 } from "./boardstore";
 import { BoardStrip } from "./boardstrip";
 import { BoardSwitcher } from "./boardswitcher";
@@ -162,10 +163,6 @@ function useSwitcherLists(model: AgentsViewModel, channelId: string | null, proj
     return useAtomValue(listsAtom);
 }
 
-function openBoardTarget(model: AgentsViewModel, channelId: string, boardId: string): void {
-    fireAndForget(() => openTarget(model, { kind: "board", channelId, boardId }));
-}
-
 interface OpenForm {
     req: BoardFormRequest;
     // a fresh form per request, so its fields start from the request's
@@ -179,6 +176,7 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
     const openMap = useAtomValue(openBoardByChannelAtom);
     const request = useAtomValue(boardFormAtom);
     const agents = useAtomValue(model.agentsAtom);
+    const back = useAtomValue(boardsBackAtom);
     const [form, setForm] = useState<OpenForm | null>(null);
     const [listError, setListError] = useState<string | null>(null);
     const formKeyRef = useRef(0);
@@ -273,15 +271,10 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         }
         await loadBoardList(channelId).catch((e) => console.warn("boards: reloading the list failed", e));
         closeForm();
-        // a board about a claude or pi agent is tied to it, so it opens where that agent's boards do
-        if (req.kind === "about" && req.about.kind === "agent") {
-            openBoardTarget(model, channelId, info.id);
-            return;
-        }
         setOpenBoard(channelId, info.id);
     };
 
-    // a pick here stays here, tied or not; the palette and the agent's own opens go through the router
+    // a pick here stays here; the palette and the agent's own opens go through the router
     const pickBoard = (ch: string, id: string) => {
         if (ch === channelId) {
             setOpenBoard(ch, id);
@@ -445,6 +438,7 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         <MotionConfig reducedMotion="user">
             <div data-boards-surface className="flex h-full min-h-0 flex-col bg-background">
                 <SurfaceToolbar title="Boards" actions={actions}>
+                    {back != null ? <BackToAgent back={back} agents={agents} /> : null}
                     {header}
                 </SurfaceToolbar>
                 {body}
@@ -490,6 +484,22 @@ function formProps(
         default:
             return { form: { title: "Ask something new", about: aboutOf(PROJECT_ABOUT) }, about: PROJECT_ABOUT };
     }
+}
+
+function BackToAgent({ back, agents }: { back: BoardsBack; agents: AgentVM[] }) {
+    const name = agents.find((a) => a.id === back.agentId)?.name ?? "the agent";
+    return (
+        <button
+            type="button"
+            data-boards-back
+            onClick={back.go}
+            title="Back to the agent (Esc)"
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[12.5px] font-semibold text-ink-mid hover:bg-surface-hover hover:text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+            <ArrowLeft size={13} aria-hidden />
+            Back to {name}
+        </button>
+    );
 }
 
 function Slash() {

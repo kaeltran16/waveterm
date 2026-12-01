@@ -87,6 +87,12 @@ const SCRATCH = "Scratch";
 const BOARDS_SURFACE = `document.querySelector("[data-boards-surface]")`;
 const SWITCHER = `${BOARDS_SURFACE}?.querySelector("[data-board-switcher]")`;
 const switcherRow = (boardId) => `${BOARDS_SURFACE}?.querySelector('[data-board-switcher-row="${boardId}"]')`;
+const BACK = `${BOARDS_SURFACE}?.querySelector("[data-boards-back]")`;
+// Escape on the window, as the shell's keybindings read it, with nothing focused
+const PRESS_ESCAPE = `(() => {
+    document.activeElement?.blur?.();
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
+})()`;
 const DRAWER_TITLE = `The drawer drew on ${BOARD}`;
 const DRAWER_TOAST = `[...document.querySelectorAll("[data-notification-toast]")].find((t) => t.textContent.includes(${q(DRAWER_TITLE)}))`;
 // past the applier's list read and the toast's entrance
@@ -779,7 +785,7 @@ export const boardsWorkspace = {
             return { ok, detail: q({ closed, joined, s }) };
         });
 
-        await run("open from Boards: picking the tied board in the Boards switcher opens it on the Boards surface, its agent rendering, the agent's tabs untouched", async () => {
+        await run("open from Boards: picking the tied board in the Boards switcher opens it on the Boards surface, its agent rendering, the agent's tabs untouched, and no Back", async () => {
             const scratch = await page(
                 h,
                 `const info = await RpcApi.BoardStartCommand(TabRpcClient, {
@@ -805,15 +811,15 @@ export const boardsWorkspace = {
             await polishNap(SETTLE_MS);
             const s = await readPane(h);
             const surface = await h.activeSurfaceLabel();
+            const back = await h.ev(`!!${BACK}`);
             await h.shot(SHOT("open", "from-boards"));
-            const ok = onBoards && landed && surface === "Boards" && s.active === before;
-            return { ok, detail: q({ onBoards, landed, surface, before, s }) };
+            const ok = onBoards && landed && surface === "Boards" && s.active === before && !back;
+            return { ok, detail: q({ onBoards, landed, surface, before, s, back }) };
         });
 
-        await run("toast off-screen: with the Boards surface shown, the tied agent's request answering raises the drawer's toast, and its Open lands on the Agent surface with that agent and the board tab active", async () => {
+        await run("open from an agent: Back: off the agent, its request answering raises the drawer's toast, whose Open lands on Boards on that board with Back to the agent at the header's start and no workspace tab moved; Back outlives a board switch; Escape, then the button, focuses the agent on the Agent surface", async () => {
             await page(h, `W.activateWorkspaceTab(${q(ctx.agentId)}, "changes"); return true;`);
-            await h.goto("boards");
-            const onBoards = (await h.activeSurfaceLabel()) === "Boards";
+            await h.goto("cockpit");
             await page(
                 h,
                 `${changeTalk(
@@ -825,21 +831,68 @@ export const boardsWorkspace = {
             );
             const toasted = await polishWaitFor(h, `!!${DRAWER_TOAST}`, WAIT_MS);
             const toast = await h.ev(text(DRAWER_TOAST));
-            await h.shot(SHOT("toast", "off-screen"));
             await h.ev(`${DRAWER_TOAST}?.querySelector("[data-notification-toast-action]")?.click()`);
-            const landed = await polishWaitFor(h, `!!${TAB}?.querySelector(".excalidraw")`, WAIT_MS);
+            const landed = await polishWaitFor(
+                h,
+                `${text(SWITCHER)} === ${q(BOARD)} && !!${BOARDS_SURFACE}?.querySelector(".excalidraw") && !!${BACK}`,
+                WAIT_MS
+            );
             await polishNap(SETTLE_MS);
-            const s = await readPane(h);
+            const header = await page(
+                h,
+                `const bar = ${BOARDS_SURFACE}?.querySelector("[data-surface-toolbar]");
+                const first = [...(bar?.children ?? [])].find((el) => el.tagName !== "H1");
+                return {
+                    back: t(${BACK}),
+                    atStart: first?.hasAttribute("data-boards-back") ?? false,
+                    active: globalStore.get(W.workspaceAtom(${q(ctx.agentId)})).active,
+                };`
+            );
             const surface = await h.activeSurfaceLabel();
+            await h.shot(SHOT("back", "header"));
+            // a board switch on Boards keeps Back
+            await h.ev(`${SWITCHER}?.click()`);
+            await polishWaitFor(h, `!!${switcherRow(ctx.scratchId)}`, WAIT_MS);
+            await h.ev(`${switcherRow(ctx.scratchId)}?.click()`);
+            const switched = await polishWaitFor(h, `${text(SWITCHER)} === ${q(SCRATCH)}`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const keptBack = await h.ev(`!!${BACK}`);
+            await h.ev(PRESS_ESCAPE);
+            const escaped = await polishWaitFor(h, `!${BOARDS_SURFACE} && !!${RV}`, WAIT_MS);
+            const afterEscape = { surface: await h.activeSurfaceLabel(), focusId: (await readPane(h)).focusId };
+            // again through the router with from, as the toast opens it, and back by the button
+            await page(
+                h,
+                `const O = await mod("app/view/jarvis/openref.ts");
+                await O.openTarget(agentsModel(), { kind: "board", channelId: fx.channelId, boardId: ${q(ctx.boardId)}, from: ${q(ctx.agentId)} });
+                return true;`
+            );
+            const again = await polishWaitFor(h, `!!${BACK}`, WAIT_MS);
+            await h.ev(`${BACK}?.click()`);
+            const clicked = await polishWaitFor(h, `!${BOARDS_SURFACE} && !!${RV}`, WAIT_MS);
+            const afterClick = { surface: await h.activeSurfaceLabel(), focusId: (await readPane(h)).focusId };
+            await h.shot(SHOT("back", "agent"));
             const ok =
-                onBoards &&
                 toasted &&
                 toast === `${DRAWER_TITLE}From ${AGENT_NAME}'s briefingOpen` &&
                 landed &&
-                surface === "Agent" &&
-                s.focusId === ctx.agentId &&
-                s.active === `Board · ${BOARD}`;
-            return { ok, detail: q({ onBoards, toasted, toast, landed, surface, s }) };
+                surface === "Boards" &&
+                header.back === `Back to ${AGENT_NAME}` &&
+                header.atStart &&
+                header.active === "changes" &&
+                switched &&
+                keptBack &&
+                escaped &&
+                afterEscape.surface === "Agent" &&
+                afterEscape.focusId === ctx.agentId &&
+                again &&
+                clicked &&
+                afterClick.surface === "Agent" &&
+                afterClick.focusId === ctx.agentId;
+            return {
+                ok,
+                detail: q({ toasted, toast, landed, surface, header, switched, keptBack, escaped, afterEscape, again, clicked, afterClick }),
+            };
         });
 
         await run("Edit is the board's: Edit, turned on in the agent's board tab, is still on for that board on the Boards surface and on the tab after switching back", async () => {
@@ -860,6 +913,9 @@ export const boardsWorkspace = {
                         toolbar: !!el?.querySelector(".App-toolbar"),
                     };`
                 );
+            // the step before leaves the agent on its Changes tab
+            await page(h, `W.activateWorkspaceTab(${q(ctx.agentId)}, ${q(BOARD_KEY(ctx))}); return true;`);
+            await polishWaitFor(h, `!!${TAB_EDIT}`, WAIT_MS);
             if ((await h.ev(`${TAB_EDIT}?.getAttribute("aria-pressed")`)) !== "true") {
                 await h.ev(`${TAB_EDIT}?.click()`);
             }
@@ -907,10 +963,7 @@ export const boardsWorkspace = {
                 app.updateScene({ appState: { selectedElementIds: { [shape.id]: true } }, captureUpdate: "NEVER" });
             })()`);
             const selected = await polishWaitFor(h, `${SELECTED} === 1`, WAIT_MS);
-            await h.ev(`(() => {
-                document.activeElement?.blur?.();
-                window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-            })()`);
+            await h.ev(PRESS_ESCAPE);
             const cleared = await polishWaitFor(h, `${SELECTED} === 0`, WAIT_MS);
             await polishNap(SETTLE_MS);
             const surface = await h.activeSurfaceLabel();
