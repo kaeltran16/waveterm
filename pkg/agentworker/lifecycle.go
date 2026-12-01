@@ -17,12 +17,16 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 const (
 	// idleSweepEvery is how often the sweep looks for workers idle past their prompt cache's lifetime.
 	idleSweepEvery = time.Minute
+	// stoppedTabTTL is how long a stopped worker's tab stays after its last transcript write: long enough for the
+	// parent's read and a follow-up, short enough that finished workers do not pile up in the tree.
+	stoppedTabTTL = time.Hour
 	// answerWait bounds the wait for a worker's answer to reach its transcript before its notice and stop: claude
 	// writes it after its Stop hooks, so a stop on the Stop hook's idle lost it (live check 2026-11-23), and a turn
 	// that ended without text never writes one.
@@ -295,6 +299,7 @@ func StartIdleSweep(ctx context.Context) {
 				return
 			case <-ticker.C:
 				sweepIdle(ctx)
+				sweepStopped(ctx)
 			}
 		}
 	}()
@@ -332,6 +337,70 @@ func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {
 		return false
 	}
 	return !hasRunningChild(ctx, tab.OID)
+}
+
+// sweepStopped closes the tab of each worker stopped for stoppedTabTTL with nothing left to deliver or read. Each
+// close runs under resumeMu, so a message resuming the worker cannot race it, and outside lifeMu, which the tab close
+// hook takes.
+func sweepStopped(ctx context.Context) {
+	tabs, err := wstore.DBGetAllObjsByType[*waveobj.Tab](ctx, waveobj.OType_Tab)
+	if err != nil {
+		logErr("stopped sweep: loading tabs: %v", err)
+		return
+	}
+	for _, tab := range tabs {
+		if ParentOf(tab) == "" || len(tab.BlockIds) == 0 {
+			continue
+		}
+		closeIfExpired(ctx, tab.OID)
+	}
+}
+
+func closeIfExpired(ctx context.Context, tabId string) {
+	resumeMu.Lock()
+	defer resumeMu.Unlock()
+	lifeMu.Lock()
+	tab, blockId := loadTab(ctx, tabId)
+	expired := tab != nil && stoppedTooLong(ctx, tab, blockId)
+	lifeMu.Unlock()
+	if !expired {
+		return
+	}
+	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
+	if err != nil {
+		logErr("stopped sweep: finding the workspace of worker %s: %v", tabId, err)
+		return
+	}
+	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, workspaceId)
+	if err != nil || ws == nil {
+		logErr("stopped sweep: loading workspace %s: %v", workspaceId, err)
+		return
+	}
+	// the user is looking at it; the boot sweep keeps the active tab too
+	if ws.ActiveTabId == tabId {
+		return
+	}
+	if _, err := wcore.DeleteTab(ctx, workspaceId, tabId, false); err != nil {
+		logErr("stopped sweep: closing worker %s: %v", tabId, err)
+	}
+}
+
+// stoppedTooLong reports whether a worker is disarmed, last wrote its transcript stoppedTabTTL ago, and has no notice
+// owed or held, no unacknowledged orphan answer and no worker tab of its own: each of those still needs its tab.
+func stoppedTooLong(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
+	if tab.Meta.HasKey(jarvis.MetaWorkerOrphaned) {
+		return false
+	}
+	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
+	if err != nil || block == nil || block.Meta.GetString(waveobj.MetaKey_Controller, "") != "" ||
+		block.Meta.GetBool(MetaNoticeOwed, false) || block.Meta.GetBool(MetaNoticeHeld, false) {
+		return false
+	}
+	written, ok := lastTranscriptWrite(block)
+	if !ok || now().Sub(written) < stoppedTabTTL {
+		return false
+	}
+	return len(childTabs(ctx, tab.OID)) == 0
 }
 
 // backgroundTasksRunning reports whether the worker's transcript shows a background shell task or monitor it started

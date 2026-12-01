@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
@@ -448,6 +449,68 @@ func TestIdleSweepStopsAWorkerIdleFiveMinutes(t *testing.T) {
 	}
 	if !armed(t, taskBlock) {
 		t.Error("a worker idle 5 minutes with a background task running was stopped, killing the task")
+	}
+}
+
+func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T) {
+	cases := []struct {
+		name      string
+		age       time.Duration
+		blockMeta waveobj.MetaMapType
+		tabMeta   waveobj.MetaMapType
+		child     bool
+		active    bool
+		closed    bool
+	}{
+		{name: "stopped an hour", age: stoppedTabTTL, closed: true},
+		{name: "stopped under an hour", age: stoppedTabTTL - time.Minute},
+		{name: "armed", age: stoppedTabTTL, blockMeta: waveobj.MetaMapType{waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd}},
+		{name: "notice owed", age: stoppedTabTTL, blockMeta: waveobj.MetaMapType{MetaNoticeOwed: true}},
+		{name: "notice held", age: stoppedTabTTL, blockMeta: waveobj.MetaMapType{MetaNoticeHeld: true}},
+		{name: "orphan answer unread", age: stoppedTabTTL, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
+		{name: "has a worker of its own", age: stoppedTabTTL, child: true},
+		{name: "the active tab", age: stoppedTabTTL, active: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			ctx := context.Background()
+			parentTab, _ := f.agent(t, "", false)
+			tabMeta := waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: parentTab}
+			for k, v := range tc.tabMeta {
+				tabMeta[k] = v
+			}
+			tabId, blockId := seedWorker(t, tabMeta, tc.blockMeta)
+			transcript := workerTranscript(t, blockId)
+			if err := os.WriteFile(transcript, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			written := f.now.Add(-tc.age)
+			if err := os.Chtimes(transcript, written, written); err != nil {
+				t.Fatal(err)
+			}
+			tabIds := []string{parentTab, tabId}
+			if tc.child {
+				childTab, _ := seedWorker(t, waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: tabId}, nil)
+				tabIds = append(tabIds, childTab)
+			}
+			ws := &waveobj.Workspace{OID: uuid.NewString(), TabIds: tabIds}
+			if tc.active {
+				ws.ActiveTabId = tabId
+			}
+			if err := wstore.DBInsert(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+
+			sweepStopped(ctx)
+
+			if got := !tabExists(t, tabId); got != tc.closed {
+				t.Errorf("closed = %v, want %v", got, tc.closed)
+			}
+			if !tabExists(t, parentTab) {
+				t.Error("the sweep closed a tab that is not a worker")
+			}
+		})
 	}
 }
 
