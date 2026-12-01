@@ -33,7 +33,12 @@ type agentEditsEntry struct {
 	key       string
 	editCalls int
 	rtn       wshrpc.CommandGitAgentEditsRtnData
+	parser    *agentedits.Parser // resumes from the last parse, so a grown transcript reads only its new lines
+	used      time.Time
 }
+
+// maxAgentEdits bounds the transcripts kept: each entry holds its transcript's parse state
+const maxAgentEdits = 64
 
 // one entry per transcript path, so the Diff surface's poll rebuilds only when a transcript has grown
 var agentEditsCache = struct {
@@ -110,12 +115,20 @@ func readAgentEdits(ctx context.Context, data wshrpc.CommandGitAgentEditsData) (
 	}
 	agentEditsCache.Lock()
 	e, ok := agentEditsCache.m[data.TranscriptPath]
+	if ok {
+		e.used = time.Now()
+		agentEditsCache.m[data.TranscriptPath] = e
+	}
 	agentEditsCache.Unlock()
 	if ok && e.key == key {
 		r := e.rtn
 		return &r, e.editCalls, true, nil
 	}
-	l, err := agentedits.Parse(data.TranscriptPath, agentedits.FileHistoryDir(data.TranscriptPath))
+	parser := e.parser
+	if parser == nil {
+		parser = agentedits.NewParser(data.TranscriptPath, agentedits.FileHistoryDir(data.TranscriptPath))
+	}
+	l, err := parser.Parse()
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -132,10 +145,25 @@ func readAgentEdits(ctx context.Context, data wshrpc.CommandGitAgentEditsData) (
 	if cwd != data.Cwd {
 		rtn.Cwd = cwd
 	}
-	agentEditsCache.Lock()
-	agentEditsCache.m[data.TranscriptPath] = agentEditsEntry{key: key, editCalls: l.EditCalls, rtn: *rtn}
-	agentEditsCache.Unlock()
+	storeAgentEdits(data.TranscriptPath, agentEditsEntry{key: key, editCalls: l.EditCalls, rtn: *rtn, parser: parser, used: time.Now()})
 	return rtn, l.EditCalls, false, nil
+}
+
+// storeAgentEdits caches a transcript's entry, dropping the transcript asked about least recently when full.
+func storeAgentEdits(transcript string, e agentEditsEntry) {
+	agentEditsCache.Lock()
+	defer agentEditsCache.Unlock()
+	m := agentEditsCache.m
+	if _, ok := m[transcript]; !ok && len(m) >= maxAgentEdits {
+		oldest := ""
+		for p, x := range m {
+			if oldest == "" || x.used.Before(m[oldest].used) {
+				oldest = p
+			}
+		}
+		delete(m, oldest)
+	}
+	m[transcript] = e
 }
 
 // checkoutAt reads the checkout at root, from the session cwd's subfolder in it when it has one, so a sibling
