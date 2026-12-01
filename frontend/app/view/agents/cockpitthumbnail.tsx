@@ -21,10 +21,11 @@ import {
     tileSettle,
     tileSettleClass,
 } from "@/app/element/motiontokens";
-import { cn } from "@/util/util";
+import { cn, jsonDeepEqual } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls, type Variants } from "motion/react";
 import {
+    memo,
     useEffect,
     useLayoutEffect,
     useMemo,
@@ -280,22 +281,24 @@ function useMorphBox(box: CSSProperties, morphing: boolean): CSSProperties {
     return shown.current;
 }
 
-export function CockpitThumbnail({
-    session,
-    slot,
-    rect,
-    box,
-    dragging,
-    raised,
-    selected,
-    zoomed,
-    hidden,
-    zoomBody,
-    now,
-    onClick,
-    onDoubleClick,
-    onGrab,
-}: {
+// a tile's handlers, stable across the board's renders, so a change to one session re-renders that tile alone
+export interface TileActs {
+    select: (agentId: string) => void;
+    // zoomed, only from the header: a double-click in the body selects text
+    doubleClick: (agentId: string, zoomed: boolean) => void;
+    grab: (slot: number, agentId: string, how: Grab, e: PointerEvent<HTMLElement>) => void;
+}
+
+// the board builds box and rect afresh each render, so they compare by content
+function sameTileProps(a: TileProps, b: TileProps): boolean {
+    return (Object.keys(b) as (keyof TileProps)[]).every((k) =>
+        k === "box" || k === "rect" ? jsonDeepEqual(a[k], b[k]) : Object.is(a[k], b[k])
+    );
+}
+
+export const CockpitThumbnail = memo(CockpitThumbnailInner, sameTileProps);
+
+interface TileProps {
     session: CockpitSession;
     slot: number;
     // the settled rectangle, in cells, and where the board draws it
@@ -312,13 +315,30 @@ export function CockpitThumbnail({
     hidden: boolean;
     zoomBody: ReactNode;
     now: number;
-    onClick: () => void;
-    // zoomed, only from the header: a double-click in the body selects text
-    onDoubleClick: () => void;
-    // drags the tile; absent with one session
-    onGrab?: (how: Grab, e: PointerEvent<HTMLElement>) => void;
-}) {
+    // the tile drags; not with one session
+    draggable: boolean;
+    acts: TileActs;
+}
+
+function CockpitThumbnailInner({
+    session,
+    slot,
+    rect,
+    box,
+    dragging,
+    raised,
+    selected,
+    zoomed,
+    hidden,
+    zoomBody,
+    now,
+    draggable,
+    acts,
+}: TileProps) {
     const { agent, state, runs } = session;
+    const onGrab = draggable
+        ? (how: Grab, e: PointerEvent<HTMLElement>) => acts.grab(slot, agent.id, how, e)
+        : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
     const entries = lastTurnEntries(entriesToShow(live, agent.previousInfo), THUMB_ROWS);
     const face = STATE_FACE[state];
@@ -358,10 +378,10 @@ export function CockpitThumbnail({
             data-tile-slot={slot}
             data-tile-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
             data-tile-lifted={dragging ? "" : undefined}
-            onClick={onClick}
+            onClick={() => acts.select(agent.id)}
             onDoubleClick={(e) => {
                 if (!zoomed || (e.target as Element).closest("[data-tile-header]") != null) {
-                    onDoubleClick();
+                    acts.doubleClick(agent.id, zoomed);
                 }
             }}
             onTransitionEnd={(e) => {

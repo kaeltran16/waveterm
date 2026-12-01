@@ -14,7 +14,7 @@ vi.mock("@/app/store/wshclientapi", () => ({
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 import { globalStore } from "@/app/store/jotaiStore";
-import { atom, type PrimitiveAtom } from "jotai";
+import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { popupBubble } from "./attentionpopup";
@@ -179,6 +179,37 @@ describe("refreshCockpitRuns", () => {
         await refreshCockpitRuns();
 
         expect(globalStore.get(hubRunCountsAtomFor(model)).live).toBe(1);
+    });
+
+    it("writes every channel at once, and a refresh that moved nothing keeps what readers hold", async () => {
+        const { model } = fakeModel([det("working")]);
+        getChannels.mockResolvedValue({ channels: [{ oid: "c1" }, { oid: "c2" }, { oid: "c3" }] });
+        const c1 = run("r-c1", { origintranscript: TRANSCRIPT });
+        runChanges.mockImplementation(async (_c: unknown, data: { channelid: string }) =>
+            data.channelid === "c1" ? { runids: [c1.id], runs: [c1] } : { runids: [], runs: [] }
+        );
+        globalStore.set(attentionAtom, [item({ key: "w", runid: "r-c1", channelid: "c1" })]);
+        await refreshCockpitRuns();
+        stepCockpit(model);
+        const readers: Atom<unknown>[] = [
+            cockpitViewAtomFor(model),
+            outwardAttentionAtomFor(model),
+            hubRunCountsAtomFor(model),
+        ];
+        const before = readers.map((a) => globalStore.get(a));
+        let writes = 0;
+        const unsub = globalStore.sub(cockpitRunsAtom, () => writes++);
+
+        runChanges.mockImplementation(async (_c: unknown, data: { channelid: string }) => ({
+            runids: data.channelid === "c1" ? [c1.id] : [],
+            runs: [],
+        }));
+        await refreshCockpitRuns();
+        stepCockpit(model);
+        unsub();
+
+        expect(writes).toBe(1);
+        readers.forEach((a, i) => expect(globalStore.get(a)).toBe(before[i]));
     });
 });
 

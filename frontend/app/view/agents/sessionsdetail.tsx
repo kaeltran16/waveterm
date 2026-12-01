@@ -706,15 +706,14 @@ export function RunDetail({
     view,
     member,
     memberSession,
-    now,
 }: {
     model: AgentsViewModel;
     view: RunView;
     member: RunMember;
     // the session the member in view opens, including a live one the scan has not picked up yet
     memberSession?: LiveSession;
-    now: number;
 }) {
+    const now = useAtomValue(model.nowAtom);
     useEndFindElsewhere(model);
     const lead = view.members[0].session;
     const head: Status =

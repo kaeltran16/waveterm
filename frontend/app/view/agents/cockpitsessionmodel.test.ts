@@ -7,6 +7,7 @@ import {
     cockpitView,
     defaultRun,
     isCockpitSession,
+    keepUnchangedSessions,
     lastTurnEntries,
     observeSessions,
     sessionState,
@@ -130,6 +131,25 @@ describe("cockpitView", () => {
         expect(v.idle.map((s) => s.agent.id)).toEqual(["q"]);
         expect(v.sessions.map((s) => s.agent.id)).toEqual(["t", "k", "c"]);
         expect(v.turnCount).toBe(2);
+    });
+});
+
+describe("keepUnchangedSessions", () => {
+    it("keeps an unchanged session's object, on the grid or idle, and takes a changed one", () => {
+        const a = agent({ id: "a", state: "working" });
+        const q = agent({ id: "q", state: "idle", idleSince: NOW - 60 * MIN });
+        const input = (b: AgentVM) => [
+            { agent: a, state: "working" as SessionState },
+            { agent: b, state: "working" as SessionState },
+            { agent: q, state: "turn" as SessionState },
+        ];
+        const build = (b: AgentVM) => cockpitView({ sessions: input(b), runs: [], sights: {}, loaded: true, now: NOW });
+        const prev = build(agent({ id: "b", state: "working", task: "old" }));
+        const next = keepUnchangedSessions(prev, build(agent({ id: "b", state: "working", task: "new" })));
+        expect(next.sessions[0]).toBe(prev.sessions[0]);
+        expect(next.idle[0]).toBe(prev.idle[0]);
+        expect(next.sessions[1]).not.toBe(prev.sessions[1]);
+        expect(next.sessions[1].agent.task).toBe("new");
     });
 });
 

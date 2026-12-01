@@ -10,7 +10,9 @@ import { isEngineChild } from "@/app/cockpit/palette-data";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { jsonDeepEqual } from "@/util/util";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
+import { selectAtom } from "jotai/utils";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import type { OutwardItem } from "./attentionpopup";
@@ -24,6 +26,7 @@ import {
     escalationReason,
     isCockpitSession,
     isLiveRun,
+    keepUnchangedSessions,
     observeSessions,
     runWaitOf,
     sessionState,
@@ -60,6 +63,15 @@ export const cockpitZoomAtom = atom<string | null>(null) as PrimitiveAtom<string
 // the model the shell steps, so a per-run read needs no model of its own
 const steppedModelAtom = atom<AgentsViewModel | null>(null) as PrimitiveAtom<AgentsViewModel | null>;
 
+// a refresh stamps every channel's fetchedAt, so a reader of the runs alone reads these instead
+const byChannelAtom = atom((get) => get(cockpitRunsAtom).byChannel);
+const runsLoadedAtom = atom((get) => get(cockpitRunsAtom).loadedAt != null);
+
+// keeps its last value while a recompute yields equal content, so a poll that changed nothing re-renders no reader
+function steady<T>(a: Atom<T>): Atom<T> {
+    return selectAtom(a, (v) => v, jsonDeepEqual);
+}
+
 interface RunIndex {
     // every loaded run but the engine's children
     runs: Run[];
@@ -70,7 +82,7 @@ interface RunIndex {
 const runIndexAtom: Atom<RunIndex> = atom((get) => {
     const runs: Run[] = [];
     const byId = new Map<string, Run>();
-    for (const list of Object.values(get(cockpitRunsAtom).byChannel)) {
+    for (const list of Object.values(get(byChannelAtom))) {
         const leads = new Map<string, Run>();
         for (const r of list) {
             if (!isEngineChild(r)) {
@@ -110,14 +122,16 @@ export interface SessionRow {
 
 // every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs
 export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
-    atom((get) => {
-        const roles = get(model.lineageAtom).roles;
-        const tasks = get(shellTasksByIdAtom);
-        const subs = get(subagentsByIdAtom);
-        return get(model.agentsAtom)
-            .filter((a) => isCockpitSession(a, roles[a.id] != null))
-            .map((agent) => ({ agent, state: sessionState(agent, tasks[agent.id] ?? [], subs[agent.id] ?? []) }));
-    })
+    steady(
+        atom((get) => {
+            const roles = get(model.lineageAtom).roles;
+            const tasks = get(shellTasksByIdAtom);
+            const subs = get(subagentsByIdAtom);
+            return get(model.agentsAtom)
+                .filter((a) => isCockpitSession(a, roles[a.id] != null))
+                .map((agent) => ({ agent, state: sessionState(agent, tasks[agent.id] ?? [], subs[agent.id] ?? []) }));
+        })
+    )
 );
 
 // a workflow scan names a run but waits on its own agent, not on the run
@@ -133,56 +147,66 @@ export interface WaitEntry {
 }
 
 export const waitEntriesAtomFor = perModel<WaitEntry[]>((model) =>
-    atom((get) => {
-        const sessions = get(sessionsAtomFor(model));
-        const { byId } = get(runIndexAtom);
-        const { fetchedAt, loadedAt } = get(cockpitRunsAtom);
-        return get(attentionAtom)
-            .filter(isRunWait)
-            .map((item) => {
-                const run = byId.get(item.runid);
-                const checkedAt =
-                    loadedAt == null ? null : item.channelid ? (fetchedAt[item.channelid] ?? null) : loadedAt;
-                return { item, runId: run?.id ?? item.runid, run, read: conductorRead(run, sessions, checkedAt) };
-            });
-    })
+    steady(
+        atom((get) => {
+            const sessions = get(sessionsAtomFor(model));
+            const { byId } = get(runIndexAtom);
+            const { fetchedAt, loadedAt } = get(cockpitRunsAtom);
+            return get(attentionAtom)
+                .filter(isRunWait)
+                .map((item) => {
+                    const run = byId.get(item.runid);
+                    const checkedAt =
+                        loadedAt == null ? null : item.channelid ? (fetchedAt[item.channelid] ?? null) : loadedAt;
+                    return { item, runId: run?.id ?? item.runid, run, read: conductorRead(run, sessions, checkedAt) };
+                });
+        })
+    )
 );
 
 // each run wait with its verdict; wait is null while pending
 const waitsAtomFor = perModel<{ item: AttentionItem; wait: RunWait | null }[]>((model) =>
-    atom((get) => {
-        const tracks = get(escalationStateAtom);
-        return get(waitEntriesAtomFor(model)).map((e) => ({
-            item: e.item,
-            wait: runWaitOf(e.item, e.runId, e.run, tracks[e.item.key], e.read),
-        }));
-    })
+    steady(
+        atom((get) => {
+            const tracks = get(escalationStateAtom);
+            return get(waitEntriesAtomFor(model)).map((e) => ({
+                item: e.item,
+                wait: runWaitOf(e.item, e.runId, e.run, tracks[e.item.key], e.read),
+            }));
+        })
+    )
 );
 
 export const cockpitViewAtomFor = perModel<CockpitView>((model) =>
-    atom((get) =>
-        cockpitView({
-            sessions: get(sessionsAtomFor(model)),
-            runs: get(runIndexAtom).runs,
-            sights: get(sessionSightAtom),
-            loaded: get(cockpitRunsAtom).loadedAt != null,
-            now: get(model.structuralNowAtom),
-        })
+    selectAtom(
+        atom((get) =>
+            cockpitView({
+                sessions: get(sessionsAtomFor(model)),
+                runs: get(runIndexAtom).runs,
+                sights: get(sessionSightAtom),
+                loaded: get(runsLoadedAtom),
+                now: get(model.structuralNowAtom),
+            })
+        ),
+        (view, prev?: CockpitView) => keepUnchangedSessions(prev, view),
+        jsonDeepEqual
     )
 );
 
 // the header's Hub link: live loaded runs, and loaded runs with a wait that is yours (never one its conductor has)
 export const hubRunCountsAtomFor = perModel<{ live: number; waits: number }>((model) =>
-    atom((get) => {
-        const { runs, byId } = get(runIndexAtom);
-        const waiting = new Set<string>();
-        for (const { wait } of get(waitsAtomFor(model))) {
-            if (wait?.owner === "you" && byId.has(wait.runId)) {
-                waiting.add(wait.runId);
+    steady(
+        atom((get) => {
+            const { runs, byId } = get(runIndexAtom);
+            const waiting = new Set<string>();
+            for (const { wait } of get(waitsAtomFor(model))) {
+                if (wait?.owner === "you" && byId.has(wait.runId)) {
+                    waiting.add(wait.runId);
+                }
             }
-        }
-        return { live: runs.filter(isLiveRun).length, waits: waiting.size };
-    })
+            return { live: runs.filter(isLiveRun).length, waits: waiting.size };
+        })
+    )
 );
 
 const runWaitAtoms = new Map<string, Atom<RunWait | null>>();
@@ -225,22 +249,24 @@ const brainstormItemsAtomFor = perModel<AttentionItem[]>((model) =>
 // Server items first, so their rank wins, then brainstorms. A run's wait is in it only once it is the user's, so it
 // enters the list, and pops and flashes, exactly once: when it escalates.
 export const outwardAttentionAtomFor = perModel<OutwardItem[]>((model) =>
-    atom((get) => {
-        const yours = new Map<string, RunWait>();
-        for (const { item, wait } of get(waitsAtomFor(model))) {
-            if (wait?.owner === "you") {
-                yours.set(item.key, wait);
+    steady(
+        atom((get) => {
+            const yours = new Map<string, RunWait>();
+            for (const { item, wait } of get(waitsAtomFor(model))) {
+                if (wait?.owner === "you") {
+                    yours.set(item.key, wait);
+                }
             }
-        }
-        const server = get(attentionAtom).flatMap((i): OutwardItem[] => {
-            if (!isRunWait(i)) {
-                return [i];
-            }
-            const wait = yours.get(i.key);
-            return wait ? [{ ...i, escalated: escalationReason(wait) }] : [];
-        });
-        return [...server, ...get(brainstormItemsAtomFor(model))];
-    })
+            const server = get(attentionAtom).flatMap((i): OutwardItem[] => {
+                if (!isRunWait(i)) {
+                    return [i];
+                }
+                const wait = yours.get(i.key);
+                return wait ? [{ ...i, escalated: escalationReason(wait) }] : [];
+            });
+            return [...server, ...get(brainstormItemsAtomFor(model))];
+        })
+    )
 );
 
 function setSight(agentId: string, dismissedAt: number | null): void {
@@ -260,37 +286,62 @@ export function undismissSession(agentId: string): void {
 
 const inFlight = new Map<string, Promise<void>>();
 
-// one channel's runs by difference; a failure keeps what the channel had
+interface ChannelFetch {
+    channelId: string;
+    startedAt: number;
+    runIds: string[];
+    changed: Run[];
+}
+
+// one channel's runs by difference; null when the fetch failed, which keeps what the channel had
+async function fetchChanges(channelId: string): Promise<ChannelFetch | null> {
+    const startedAt = Date.now();
+    const held = globalStore.get(cockpitRunsAtom).byChannel[channelId] ?? [];
+    try {
+        const rtn = await RpcApi.GetChannelRunChangesCommand(TabRpcClient, {
+            channelid: channelId,
+            known: knownRunVersions(held),
+        });
+        return { channelId, startedAt, runIds: rtn.runids ?? [], changed: rtn.runs ?? [] };
+    } catch (err) {
+        console.warn(`cockpit: loading runs failed for channel ${channelId}`, err);
+        return null;
+    }
+}
+
+// a channel whose runs did not move keeps its list, and byChannel keeps its identity while none moved
+function applyFetches(prev: CockpitRuns, fetches: ChannelFetch[]): CockpitRuns {
+    let byChannel = prev.byChannel;
+    const fetchedAt = { ...prev.fetchedAt };
+    for (const f of fetches) {
+        const held = byChannel[f.channelId] ?? [];
+        const merged = mergeRunChanges(held, f.runIds, f.changed);
+        if (merged !== held) {
+            byChannel = { ...byChannel, [f.channelId]: merged };
+        }
+        fetchedAt[f.channelId] = f.startedAt;
+    }
+    return { ...prev, byChannel, fetchedAt };
+}
+
 export function fetchChannelRuns(channelId: string): Promise<void> {
     const running = inFlight.get(channelId);
     if (running != null) {
         return running;
     }
-    const load = (async () => {
-        const startedAt = Date.now();
-        const held = globalStore.get(cockpitRunsAtom).byChannel[channelId] ?? [];
-        try {
-            const rtn = await RpcApi.GetChannelRunChangesCommand(TabRpcClient, {
-                channelid: channelId,
-                known: knownRunVersions(held),
-            });
-            globalStore.set(cockpitRunsAtom, (prev) => ({
-                ...prev,
-                byChannel: {
-                    ...prev.byChannel,
-                    [channelId]: mergeRunChanges(prev.byChannel[channelId] ?? [], rtn.runids ?? [], rtn.runs ?? []),
-                },
-                fetchedAt: { ...prev.fetchedAt, [channelId]: startedAt },
-            }));
-        } catch (err) {
-            console.warn(`cockpit: loading runs failed for channel ${channelId}`, err);
-        }
-    })().finally(() => inFlight.delete(channelId));
+    const load = fetchChanges(channelId)
+        .then((f) => {
+            if (f != null) {
+                globalStore.set(cockpitRunsAtom, (prev) => applyFetches(prev, [f]));
+            }
+        })
+        .finally(() => inFlight.delete(channelId));
     inFlight.set(channelId, load);
     return load;
 }
 
-// every listed channel's runs; a failed channel list changes nothing
+// every listed channel's runs in one write: a write per channel re-derived every reader once per channel, hundreds
+// of times a poll. A failed channel list changes nothing.
 export async function refreshCockpitRuns(): Promise<void> {
     const startedAt = Date.now();
     let channels: Channel[];
@@ -300,8 +351,8 @@ export async function refreshCockpitRuns(): Promise<void> {
         console.warn("cockpit: loading the channel list failed", err);
         return;
     }
-    await Promise.all(channels.map((c) => fetchChannelRuns(c.oid)));
-    globalStore.set(cockpitRunsAtom, (prev) => ({ ...prev, loadedAt: startedAt }));
+    const fetches = (await Promise.all(channels.map((c) => fetchChanges(c.oid)))).filter((f) => f != null);
+    globalStore.set(cockpitRunsAtom, (prev) => ({ ...applyFetches(prev, fetches), loadedAt: startedAt }));
 }
 
 // One step of the shell: sessions observed (quiet ones dismissed), every open run wait's escalation advanced, and the

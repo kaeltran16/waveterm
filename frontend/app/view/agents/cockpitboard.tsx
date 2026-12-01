@@ -13,11 +13,11 @@ import { errorNudge, morphTransition, tileSettle, tileSettleClass } from "@/app/
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
-import { CockpitThumbnail } from "./cockpitthumbnail";
+import { CockpitThumbnail, type TileActs } from "./cockpitthumbnail";
 import { useTileDrag, type TileDrag } from "./usetiledrag";
 
 // n cells of total along the board, each cell's share carrying one gap; a size drops the gap after its last cell
@@ -81,6 +81,34 @@ export function CockpitBoard({
     const shown = drag?.layout ?? layout;
     const draggable = sessions.length > 1 && zoomedId == null;
     const morphId = useSettledZoom(zoomedId);
+    // the tiles are memoized: their handlers reach this render's drag and callbacks through a ref
+    const latest = useRef({ grab, clickGuarded, onSelect, onZoom, onUnzoom });
+    latest.current = { grab, clickGuarded, onSelect, onZoom, onUnzoom };
+    const acts = useMemo<TileActs>(
+        () => ({
+            select: (agentId) => {
+                if (!latest.current.clickGuarded()) {
+                    latest.current.onSelect(agentId);
+                }
+            },
+            doubleClick: (agentId, zoomed) => {
+                const l = latest.current;
+                if (l.clickGuarded()) {
+                    return;
+                }
+                if (zoomed) {
+                    l.onUnzoom();
+                } else {
+                    l.onZoom(agentId);
+                }
+            },
+            grab: (slot, agentId, how, e) => {
+                latest.current.onSelect(agentId);
+                latest.current.grab(slot, how, e);
+            },
+        }),
+        []
+    );
     return (
         <div
             ref={boardRef}
@@ -113,29 +141,8 @@ export function CockpitBoard({
                             hidden={morphId != null && !zoomed}
                             zoomBody={zoomed ? zoomBody : null}
                             now={now}
-                            onClick={() => {
-                                if (!clickGuarded()) {
-                                    onSelect(s.agent.id);
-                                }
-                            }}
-                            onDoubleClick={() => {
-                                if (clickGuarded()) {
-                                    return;
-                                }
-                                if (zoomed) {
-                                    onUnzoom();
-                                } else {
-                                    onZoom(s.agent.id);
-                                }
-                            }}
-                            onGrab={
-                                draggable
-                                    ? (how, e) => {
-                                          onSelect(s.agent.id);
-                                          grab(slot, how, e);
-                                      }
-                                    : undefined
-                            }
+                            draggable={draggable}
+                            acts={acts}
                         />
                     );
                 })}

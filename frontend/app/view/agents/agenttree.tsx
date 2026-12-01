@@ -11,8 +11,9 @@ import { ContextMenuModel } from "@/app/store/contextmenu";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
 import { petCornerAtom } from "@/app/view/jarvis/petstore";
 import { AVATAR_SURFACE_REACH_PX } from "@/app/view/jarvis/petview";
-import { cn, fireAndForget } from "@/util/util";
+import { cn, fireAndForget, jsonDeepEqual } from "@/util/util";
 import { useAtomValue } from "jotai";
+import { atomFamily, selectAtom } from "jotai/utils";
 import {
     ArrowRight,
     ArrowUpRight,
@@ -1273,9 +1274,20 @@ function FoldRow({
 
 // A background terminal row: no agent chrome (no model / subagents) — a glyph, the name, and under it what
 // its shell is running (read off the Resource Manager poll), so a dev server or docker stack shows at a glance.
+// a row's read of the 2s Resource Manager poll, kept while equal, so a poll re-renders only the rows it changed
+const terminalReadAtom = atomFamily((blockId: string | undefined) =>
+    selectAtom(
+        resmonSnapshotAtom,
+        (snap) => {
+            const status = terminalStatus(snap?.groups.find((g) => g.ownerid === blockId));
+            return { status, age: status?.running && status.since > 0 ? fmtAge(status.since, snap.ts) : null };
+        },
+        jsonDeepEqual
+    )
+);
+
 function TerminalRow({ model, terminal }: { model: AgentsViewModel; terminal: AgentVM }) {
-    const snap = useAtomValue(resmonSnapshotAtom);
-    const status = terminalStatus(snap?.groups.find((g) => g.ownerid === terminal.blockId));
+    const { status, age } = useAtomValue(terminalReadAtom(terminal.blockId));
     const ports = status?.running ? status.ports : [];
     const focusId = useAtomValue(model.focusIdAtom);
     const selected = focusId === terminal.id;
@@ -1355,9 +1367,7 @@ function TerminalRow({ model, terminal }: { model: AgentsViewModel; terminal: Ag
                                 <span title={status.command} className="min-w-0 truncate text-ink-mid">
                                     {status.command}
                                 </span>
-                                {status.since > 0 ? (
-                                    <span className="flex-none text-muted">{fmtAge(status.since, snap.ts)}</span>
-                                ) : null}
+                                {age != null ? <span className="flex-none text-muted">{age}</span> : null}
                             </>
                         ) : (
                             <span className="text-muted">idle</span>

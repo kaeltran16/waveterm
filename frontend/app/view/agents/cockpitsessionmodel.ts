@@ -5,6 +5,7 @@
 // conductor lists, and whether a run's wait is still its conductor's or has come to the user. The shell store
 // (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
 
+import { keepUnchanged } from "@/util/util";
 import type { AgentEntry, AgentState, AgentVM } from "./agentsviewmodel";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
@@ -178,6 +179,15 @@ export function cockpitView(input: CockpitViewInput): CockpitView {
         turnCount: sessions.filter((s) => onYou(s.state)).length,
         loaded: input.loaded,
     };
+}
+
+// next, keeping each of prev's session objects whose content is unchanged, so a change to one agent re-renders that
+// agent's tile alone
+export function keepUnchangedSessions(prev: CockpitView | undefined, next: CockpitView): CockpitView {
+    // a session moves between the grid and the idle line, so either of prev's lists may hold its old object
+    const held = prev && [...prev.sessions, ...prev.idle];
+    const id = (s: CockpitSession) => s.agent.id;
+    return { ...next, sessions: keepUnchanged(held, next.sessions, id), idle: keepUnchanged(held, next.idle, id) };
 }
 
 // what the shell knows of a wait's conductor. unknown: the run is not loaded; checkedAt is when the store last

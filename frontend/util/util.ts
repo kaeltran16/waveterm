@@ -104,6 +104,19 @@ function jsonDeepEqual(v1: any, v2: any): boolean {
     return false;
 }
 
+// next, with each item equal to prev's item of the same key replaced by prev's object, so a reader memoized on
+// identity re-renders only the items that changed
+function keepUnchanged<T>(prev: T[] | undefined, next: T[], key: (item: T) => string): T[] {
+    if (prev == null) {
+        return next;
+    }
+    const held = new Map(prev.map((item) => [key(item), item]));
+    return next.map((item) => {
+        const old = held.get(key(item));
+        return old !== undefined && jsonDeepEqual(old, item) ? old : item;
+    });
+}
+
 function makeIconClass(icon: string, fw: boolean, opts?: { spin?: boolean; defaultIcon?: string }): string {
     if (isBlank(icon)) {
         if (opts?.defaultIcon != null) {
@@ -519,6 +532,7 @@ export {
     isBlank,
     jotaiLoadableValue,
     jsonDeepEqual,
+    keepUnchanged,
     lazy,
     makeConnRoute,
     makeExternLink,

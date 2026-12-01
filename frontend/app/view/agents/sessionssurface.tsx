@@ -16,11 +16,12 @@ import { useSurfaceListNav, type ListNavController } from "@/app/store/keybindin
 import { useKeybindings } from "@/app/store/keybindings/store";
 import * as WOS from "@/app/store/wos";
 import { REGION_LABEL } from "@/app/view/jarvis/briefstyle";
-import { cn, fireAndForget } from "@/util/util";
-import { atom, useAtom, useAtomValue } from "jotai";
+import { cn, fireAndForget, keepUnchanged } from "@/util/util";
+import { atom, useAtom, useAtomValue, type Atom } from "jotai";
+import { selectAtom } from "jotai/utils";
 import { Activity, Check, Copy, Pin, PinOff, Search, Workflow } from "lucide-react";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "motion/react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { formatAge, formatTokens } from "./agentsviewmodel";
@@ -63,7 +64,6 @@ import {
     soloStatus,
     withoutBrainstormSessions,
     type RunMember,
-    type RunView,
     type Status,
 } from "./sessionsruns";
 import {
@@ -123,8 +123,23 @@ function needsRow(r: Row): boolean {
 }
 
 // a card reads an ended run or session as its age alone: its other marks already say how it ended
-function cardStatus(status: Status, lastactivets: number, now: number): Status {
-    return status.key === "done" ? { key: "muted", text: formatAge(now - lastactivets) } : status;
+function cardStatus(status: Status, age: string): Status {
+    return status.key === "done" ? { key: "muted", text: age } : status;
+}
+
+// a text off the 1 s clock that re-renders its reader only when the text changes
+function useClockText(nowAtom: Atom<number>, text: (now: number) => string, deps: unknown[]): string {
+    return useAtomValue(useMemo(() => selectAtom(nowAtom, text), [nowAtom, ...deps]));
+}
+
+// a card's handlers, stable across renders
+interface CardActs {
+    select: (key: string) => void;
+    selectSolo: (key: string) => void;
+    open: (m: CardMatch) => void;
+    hit: (row: SnippetRow) => void;
+    member: (runId: string, key: string) => void;
+    menu: (row: Row, e: React.MouseEvent) => void;
 }
 
 // the session a member opens: its own, else the live agent of its run the scan has not picked up yet
@@ -141,7 +156,11 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const base = useAtomValue(sessionsArchiveAtom);
     const loadError = useAtomValue(sessionsErrorAtom);
     const roster = useAtomValue(model.agentsAtom);
-    const now = useAtomValue(model.nowAtom);
+    // off the 1 s clock: a tick re-rendering the list re-renders every card's motion wrappers, so the list reads only
+    // the day, and each card, the feed and the run detail read the clock themselves
+    const startOfToday = useAtomValue(
+        useMemo(() => selectAtom(model.nowAtom, (now) => new Date(now).setHours(0, 0, 0, 0)), [model])
+    );
     const [sel, setSel] = useAtom(model.sessionsSelAtom);
     const [member, setMember] = useAtom(model.sessionsMemberAtom);
     const [filter, setFilter] = useAtom(model.sessionsStatusFilterAtom);
@@ -237,13 +256,23 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     );
 
     // everything derived from the archive is memoized off the 1 s clock: only the day it groups by reads time
+    // a roster change rebuilds every session (overlayLive), so an unchanged row keeps its object and its card its render
+    const prevRows = useRef<Row[]>(undefined);
     const rows = useMemo(
-        () => [
-            ...runRows,
-            ...solos.map((s): Row => ({ key: sessionKey(s), live: s.live, lastactivets: s.lastactivets, session: s })),
-        ],
+        () =>
+            keepUnchanged(
+                prevRows.current,
+                [
+                    ...runRows,
+                    ...solos.map(
+                        (s): Row => ({ key: sessionKey(s), live: s.live, lastactivets: s.lastactivets, session: s })
+                    ),
+                ],
+                (r) => r.key
+            ),
         [runRows, solos]
     );
+    prevRows.current = rows;
     const scoped = useMemo(() => scopeRows(rows, projectFilter), [rows, projectFilter]);
     const shown = useMemo(
         () =>
@@ -253,7 +282,6 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
         [matches, rows, scoped, filter, projectFilter]
     );
     const pinSet = useMemo(() => new Set(pins), [pins]);
-    const startOfToday = new Date(now).setHours(0, 0, 0, 0);
     const groups = useMemo(
         () => groupByRecency(shown, startOfToday, (r: Row) => isRowPinned(r, pinSet)),
         [shown, startOfToday, pinSet]
@@ -382,6 +410,28 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
         }
     });
 
+    // the cards are memoized: they reach this render's handlers through a ref, so a change re-renders only its card
+    const cardActsRef = useRef<CardActs>(null);
+    cardActsRef.current = {
+        select,
+        selectSolo: setSel,
+        open: openCard,
+        hit: openHit,
+        member: selectMember,
+        menu: (row, e) => pinMenu(row)(e),
+    };
+    const cardActs = useMemo<CardActs>(
+        () => ({
+            select: (key) => cardActsRef.current.select(key),
+            selectSolo: (key) => cardActsRef.current.selectSolo(key),
+            open: (m) => cardActsRef.current.open(m),
+            hit: (row) => cardActsRef.current.hit(row),
+            member: (runId, key) => cardActsRef.current.member(runId, key),
+            menu: (row, e) => cardActsRef.current.menu(row, e),
+        }),
+        []
+    );
+
     const runTitles = useMemo(
         () => Object.fromEntries(runRows.map((r) => [r.run!.group.runId, r.run!.view.title])),
         [runRows]
@@ -438,139 +488,133 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                 ) : null}
 
                 <div className="flex min-h-0 flex-1">
-                    {/* layoutScroll: the cards' layout animations read a cursor scroll as scroll, not as every card moving */}
-                    <motion.div
-                        layoutScroll
-                        ref={listRef}
-                        data-sessions-list=""
-                        className="flex w-[380px] flex-none flex-col gap-1.5 overflow-y-auto border-r border-edge-faint p-3 pb-10"
-                    >
-                        <SearchHeader
-                            query={query}
-                            setQuery={setQuery}
-                            runAgents={runAgents}
-                            setRunAgents={setRunAgents}
-                            summary={summary}
-                            incomplete={searching && search.incomplete}
-                        />
-                        <button
-                            type="button"
-                            onClick={() => setSel("all")}
-                            className={cn(
-                                "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-[9px] text-left",
-                                sel === "all"
-                                    ? "border-accent bg-surface-selected"
-                                    : "border-border bg-surface hover:bg-surface-hover"
-                            )}
+                    {/* layoutScroll: the cards' layout animations read a cursor scroll as scroll, not as every card moving.
+                        LayoutGroup: a memoized card that skips a render still measures when the list moves */}
+                    <LayoutGroup>
+                        <motion.div
+                            layoutScroll
+                            ref={listRef}
+                            data-sessions-list=""
+                            className="flex w-[380px] flex-none flex-col gap-1.5 overflow-y-auto border-r border-edge-faint p-3 pb-10"
                         >
-                            <Activity size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-hidden />
-                            <span className="flex-1 text-[12.5px] font-semibold text-secondary">All activity</span>
-                            <span className="font-mono text-[10.5px] text-muted">
-                                {totalEvents(scopedSessions)} events
-                            </span>
-                        </button>
+                            <SearchHeader
+                                query={query}
+                                setQuery={setQuery}
+                                runAgents={runAgents}
+                                setRunAgents={setRunAgents}
+                                summary={summary}
+                                incomplete={searching && search.incomplete}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setSel("all")}
+                                className={cn(
+                                    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-[9px] text-left",
+                                    sel === "all"
+                                        ? "border-accent bg-surface-selected"
+                                        : "border-border bg-surface hover:bg-surface-hover"
+                                )}
+                            >
+                                <Activity size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-hidden />
+                                <span className="flex-1 text-[12.5px] font-semibold text-secondary">All activity</span>
+                                <span className="font-mono text-[10.5px] text-muted">
+                                    {totalEvents(scopedSessions)} events
+                                </span>
+                            </button>
 
-                        {searching && search.error != null ? (
-                            <div
-                                data-sessions-search-error=""
-                                className="mt-3 flex items-center gap-2 px-1 text-[12px] text-error"
-                            >
-                                <span className="flex-1">Search failed: {search.error}</span>
-                                <button
-                                    type="button"
-                                    onClick={search.retry}
-                                    className="cursor-pointer rounded-[6px] border border-border px-2 py-[3px] text-[11px] text-secondary hover:text-primary"
-                                >
-                                    Retry
-                                </button>
-                            </div>
-                        ) : base == null || (searching && results == null) || readingEmpty ? (
-                            <SkeletonRows className="mt-3 min-h-0 flex-1 space-y-[7px]">
-                                {(i) => <SkeletonLine key={i} className="h-[58px] rounded-[10px]" />}
-                            </SkeletonRows>
-                        ) : searching && groups.length === 0 ? (
-                            <div
-                                data-sessions-search-empty=""
-                                className="mt-6 px-1 text-center text-[12.5px] text-muted"
-                            >
-                                No sessions match “{query.trim()}”.
-                            </div>
-                        ) : groups.length === 0 ? (
-                            <div data-sessions-empty="" className="mt-6">
-                                <SurfaceEmptyState
-                                    title={empty.title}
-                                    body={empty.body}
-                                    action={
-                                        empty.action === "show-all"
-                                            ? { label: "Show all", onClick: () => setFilter("all") }
-                                            : empty.action === "new-agent"
-                                              ? {
-                                                    label: "New agent",
-                                                    onClick: () => globalStore.set(model.newAgentOpenAtom, true),
-                                                }
-                                              : undefined
-                                    }
-                                />
-                            </div>
-                        ) : (
-                            paged.map((g) => (
+                            {searching && search.error != null ? (
                                 <div
-                                    key={g.key}
-                                    data-sessions-group={g.key}
-                                    data-sessions-search-pending={searchPending ? "" : undefined}
-                                    className={cn(
-                                        "flex flex-col gap-1.5 transition-opacity",
-                                        searchPending && "opacity-60"
-                                    )}
+                                    data-sessions-search-error=""
+                                    className="mt-3 flex items-center gap-2 px-1 text-[12px] text-error"
                                 >
-                                    <div className="flex items-center gap-2.5 px-1 pb-0.5 pt-3">
-                                        <span className={cn(REGION_LABEL, "text-muted")}>{g.label}</span>
-                                        <div className="h-px flex-1 bg-edge-faint" />
-                                        <span className="font-mono text-[10.5px] text-muted">{g.total}</span>
-                                    </div>
-                                    <AnimatePresence initial={false} mode="popLayout">
-                                        {g.items.map((r) =>
-                                            r.run ? (
-                                                <RunCard
-                                                    key={r.key}
-                                                    rowKey={r.key}
-                                                    view={r.run.view}
-                                                    active={viewRunId === r.run.group.runId}
-                                                    member={member}
-                                                    now={now}
-                                                    match={matches?.get(r.key)}
-                                                    onSelect={() => select(r.key)}
-                                                    onOpen={openCard}
-                                                    onHit={openHit}
-                                                    onMember={(key) => selectMember(r.run!.group.runId, key)}
-                                                    onContextMenu={pinMenu(r)}
-                                                />
-                                            ) : (
-                                                <SoloCard
-                                                    key={r.key}
-                                                    rowKey={r.key}
-                                                    session={r.session!}
-                                                    active={sel === r.key}
-                                                    now={now}
-                                                    match={matches?.get(r.key)}
-                                                    onSelect={() => setSel(r.key)}
-                                                    onOpen={openCard}
-                                                    onHit={openHit}
-                                                    onContextMenu={pinMenu(r)}
-                                                />
-                                            )
-                                        )}
-                                    </AnimatePresence>
+                                    <span className="flex-1">Search failed: {search.error}</span>
+                                    <button
+                                        type="button"
+                                        onClick={search.retry}
+                                        className="cursor-pointer rounded-[6px] border border-border px-2 py-[3px] text-[11px] text-secondary hover:text-primary"
+                                    >
+                                        Retry
+                                    </button>
                                 </div>
-                            ))
-                        )}
-                        <div ref={listPage.sentinelRef} className="h-px flex-none" />
-                        {base != null && incomplete ? (
-                            <div data-sessions-loading="" className="px-1 pt-2 text-[12px] text-muted">
-                                Loading older sessions…
-                            </div>
-                        ) : null}
-                    </motion.div>
+                            ) : base == null || (searching && results == null) || readingEmpty ? (
+                                <SkeletonRows className="mt-3 min-h-0 flex-1 space-y-[7px]">
+                                    {(i) => <SkeletonLine key={i} className="h-[58px] rounded-[10px]" />}
+                                </SkeletonRows>
+                            ) : searching && groups.length === 0 ? (
+                                <div
+                                    data-sessions-search-empty=""
+                                    className="mt-6 px-1 text-center text-[12.5px] text-muted"
+                                >
+                                    No sessions match “{query.trim()}”.
+                                </div>
+                            ) : groups.length === 0 ? (
+                                <div data-sessions-empty="" className="mt-6">
+                                    <SurfaceEmptyState
+                                        title={empty.title}
+                                        body={empty.body}
+                                        action={
+                                            empty.action === "show-all"
+                                                ? { label: "Show all", onClick: () => setFilter("all") }
+                                                : empty.action === "new-agent"
+                                                  ? {
+                                                        label: "New agent",
+                                                        onClick: () => globalStore.set(model.newAgentOpenAtom, true),
+                                                    }
+                                                  : undefined
+                                        }
+                                    />
+                                </div>
+                            ) : (
+                                paged.map((g) => (
+                                    <div
+                                        key={g.key}
+                                        data-sessions-group={g.key}
+                                        data-sessions-search-pending={searchPending ? "" : undefined}
+                                        className={cn(
+                                            "flex flex-col gap-1.5 transition-opacity",
+                                            searchPending && "opacity-60"
+                                        )}
+                                    >
+                                        <div className="flex items-center gap-2.5 px-1 pb-0.5 pt-3">
+                                            <span className={cn(REGION_LABEL, "text-muted")}>{g.label}</span>
+                                            <div className="h-px flex-1 bg-edge-faint" />
+                                            <span className="font-mono text-[10.5px] text-muted">{g.total}</span>
+                                        </div>
+                                        <AnimatePresence initial={false} mode="popLayout">
+                                            {g.items.map((r) =>
+                                                r.run ? (
+                                                    <RunCard
+                                                        key={r.key}
+                                                        row={r}
+                                                        active={viewRunId === r.run.group.runId}
+                                                        member={member}
+                                                        nowAtom={model.nowAtom}
+                                                        match={matches?.get(r.key)}
+                                                        acts={cardActs}
+                                                    />
+                                                ) : (
+                                                    <SoloCard
+                                                        key={r.key}
+                                                        row={r}
+                                                        active={sel === r.key}
+                                                        nowAtom={model.nowAtom}
+                                                        match={matches?.get(r.key)}
+                                                        acts={cardActs}
+                                                    />
+                                                )
+                                            )}
+                                        </AnimatePresence>
+                                    </div>
+                                ))
+                            )}
+                            <div ref={listPage.sentinelRef} className="h-px flex-none" />
+                            {base != null && incomplete ? (
+                                <div data-sessions-loading="" className="px-1 pt-2 text-[12px] text-muted">
+                                    Loading older sessions…
+                                </div>
+                            ) : null}
+                        </motion.div>
+                    </LayoutGroup>
 
                     <div className="flex min-w-0 flex-1 flex-col px-8 py-[22px]">
                         <AnimatePresence mode="wait" initial={false}>
@@ -588,7 +632,6 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                                         view={selRun.view}
                                         member={selMember}
                                         memberSession={selMemberSession}
-                                        now={now}
                                     />
                                 ) : selSession ? (
                                     <SoloDetail model={model} session={selSession} />
@@ -596,7 +639,7 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                                     <MergedFeed
                                         list={scopedSessions}
                                         titles={runTitles}
-                                        now={now}
+                                        nowAtom={model.nowAtom}
                                         onOpen={openSession}
                                     />
                                 )}
@@ -609,43 +652,39 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     );
 }
 
-function RunCard({
-    rowKey,
-    view,
+const RunCard = memo(function RunCard({
+    row,
     active,
     member,
-    now,
+    nowAtom,
     match,
-    onSelect,
-    onOpen,
-    onHit,
-    onMember,
-    onContextMenu,
+    acts,
 }: {
-    rowKey: string;
-    view: RunView;
+    row: Row;
     active: boolean;
     member: string;
-    now: number;
+    nowAtom: Atom<number>;
     match?: CardMatch;
-    onSelect: () => void;
-    onOpen: (m: CardMatch) => void;
-    onHit: (row: SnippetRow) => void;
-    onMember: (key: string) => void;
-    onContextMenu: (e: React.MouseEvent) => void;
+    acts: CardActs;
 }) {
+    const view = row.run!.view;
     const rt = runtimeMeta(view.runtime);
-    const head = cardStatus(view.head, view.lastactivets, now);
-    const elapsed = (view.live ? now : view.lastactivets) - view.startedts;
+    const age = useClockText(nowAtom, (now) => formatAge(now - view.lastactivets), [view.lastactivets]);
+    const ran = useClockText(nowAtom, (now) => ranLabel((view.live ? now : view.lastactivets) - view.startedts), [
+        view.live,
+        view.lastactivets,
+        view.startedts,
+    ]);
+    const head = cardStatus(view.head, age);
     return (
         <motion.div
             layout
-            data-session-row={rowKey}
+            data-session-row={row.key}
             variants={cardVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            onContextMenu={onContextMenu}
+            onContextMenu={(e) => acts.menu(row, e)}
             className={cn(
                 "rounded-[10px] border",
                 active ? "border-accent bg-surface-selected" : "border-border bg-surface hover:border-edge-strong"
@@ -653,7 +692,7 @@ function RunCard({
         >
             <button
                 type="button"
-                onClick={() => (match ? onOpen(match) : onSelect())}
+                onClick={() => (match ? acts.open(match) : acts.select(row.key))}
                 className="flex w-full cursor-pointer flex-col gap-2 rounded-[10px] px-3 pb-[11px] pt-2.5 text-left"
             >
                 <span className="flex w-full items-center gap-2">
@@ -685,8 +724,7 @@ function RunCard({
                     )}
                     <span className="flex-1" />
                     <span className="truncate">
-                        <span className={rt.text}>{rt.glyph}</span>{" "}
-                        {[ranLabel(elapsed), view.project].filter(Boolean).join(" · ")}
+                        <span className={rt.text}>{rt.glyph}</span> {[ran, view.project].filter(Boolean).join(" · ")}
                     </span>
                 </span>
             </button>
@@ -700,7 +738,7 @@ function RunCard({
                         <button
                             key={m.key}
                             type="button"
-                            onClick={() => onMember(m.key)}
+                            onClick={() => acts.member(row.run!.group.runId, m.key)}
                             className={cn(
                                 "grid h-[30px] cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-[6px] px-1.5 text-left",
                                 active && member === m.key ? "bg-surface-selected" : "hover:bg-surface-hover"
@@ -720,42 +758,36 @@ function RunCard({
                     ))}
                 </div>
             ) : null}
-            {match ? <SnippetRows match={match} runtime={view.runtime} onHit={onHit} /> : null}
+            {match ? <SnippetRows match={match} runtime={view.runtime} onHit={acts.hit} /> : null}
         </motion.div>
     );
-}
+});
 
-function SoloCard({
-    rowKey,
-    session,
+const SoloCard = memo(function SoloCard({
+    row,
     active,
-    now,
+    nowAtom,
     match,
-    onSelect,
-    onOpen,
-    onHit,
-    onContextMenu,
+    acts,
 }: {
-    rowKey: string;
-    session: LiveSession;
+    row: Row;
     active: boolean;
-    now: number;
+    nowAtom: Atom<number>;
     match?: CardMatch;
-    onSelect: () => void;
-    onOpen: (m: CardMatch) => void;
-    onHit: (row: SnippetRow) => void;
-    onContextMenu: (e: React.MouseEvent) => void;
+    acts: CardActs;
 }) {
+    const session = row.session!;
     const rt = runtimeMeta(session.runtime);
+    const age = useClockText(nowAtom, (now) => formatAge(now - session.lastactivets), [session.lastactivets]);
     return (
         <motion.div
             layout
-            data-session-row={rowKey}
+            data-session-row={row.key}
             variants={cardVariants}
             initial="initial"
             animate="animate"
             exit="exit"
-            onContextMenu={onContextMenu}
+            onContextMenu={(e) => acts.menu(row, e)}
             className={cn(
                 "rounded-[10px] border",
                 active ? "border-accent bg-surface-selected" : "border-border bg-surface hover:border-edge-strong"
@@ -763,14 +795,14 @@ function SoloCard({
         >
             <button
                 type="button"
-                onClick={() => (match ? onOpen(match) : onSelect())}
+                onClick={() => (match ? acts.open(match) : acts.selectSolo(row.key))}
                 className="flex w-full cursor-pointer flex-col gap-2 rounded-[10px] px-3 py-2.5 text-left"
             >
                 <span className="flex w-full items-center gap-2">
                     <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-primary">
                         {session.task || "(untitled session)"}
                     </span>
-                    <StatusMark status={cardStatus(soloStatus(session), session.lastactivets, now)} />
+                    <StatusMark status={cardStatus(soloStatus(session), age)} />
                 </span>
                 <span className="flex w-full items-center gap-2 font-mono text-[10.5px] text-muted">
                     <span className={rt.text}>{rt.glyph}</span>
@@ -786,10 +818,10 @@ function SoloCard({
                     ) : null}
                 </span>
             </button>
-            {match ? <SnippetRows match={match} runtime={session.runtime} onHit={onHit} /> : null}
+            {match ? <SnippetRows match={match} runtime={session.runtime} onHit={acts.hit} /> : null}
         </motion.div>
     );
-}
+});
 
 function SearchHeader({
     query,
@@ -955,14 +987,15 @@ function SnippetRows({
 function MergedFeed({
     list,
     titles,
-    now,
+    nowAtom,
     onOpen,
 }: {
     list: LiveSession[];
     titles: Record<string, string>;
-    now: number;
+    nowAtom: Atom<number>;
     onOpen: (sessionKey: string) => void;
 }) {
+    const now = useAtomValue(nowAtom);
     const feed = useMemo(() => mergedFeed(list, (s) => sessionLabel(s, titles)), [list, titles]);
     const feedPage = usePaging(FEED_PAGE, feed.length);
     return (
