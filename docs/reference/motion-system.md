@@ -56,12 +56,12 @@ same vocabulary rather than inventing one.
 |---|---|---|---|
 | 1 | Item entrance | Framer | `cardVariants` (opacity+scale only — never x/y) |
 | 2 | Item exit + list reflow | Framer | `<AnimatePresence mode="popLayout">` + `exit` variant + `layout` |
-| 3 | Attention / "needs you" | CSS | `breatheGlow` (persistent, token-amber, until resolved) |
+| 3 | Attention / "needs you" | CSS + pulse driver | `pulse-glow` (persistent, token-amber, until resolved) |
 | 4 | Completion settle | CSS | `settle` (one-shot soft scale on finish) |
 | 5 | Streaming text line | Framer | opacity-only fade + `shouldFadeEntry` burst guard |
 | 6 | Inline reveal (composer strip) | Framer | `composerReveal` (height+opacity, micro) |
 | 6b | Disclosure pane reveal | Framer | `paneReveal` (same signature, macro — micro reads as a snap over a few hundred px) |
-| 7 | Status pulse + micro | CSS | `pulseDot` (unified 1.6s) + kept hover/press |
+| 7 | Status pulse + micro | pulse driver + CSS | `pulse-dot` (unified 1.6s) + kept hover/press |
 | 8 | Drag lift + drop | Framer | `reorderLift` (`whileDrag`) + `dragTransition` drop-settle |
 | 9 | Active-tab indicator slide | Framer | `indicatorSlide` on a `layoutId` bar (command palette scope tabs) |
 | 10 | Step forward/back through a sequence | Framer | `stepSlide` via `StepSwap` (x ±16px with opacity, `dir` sets the side; `mode="wait"`) |
