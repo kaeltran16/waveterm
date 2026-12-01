@@ -54,7 +54,8 @@ const sessionContextText = "You are running inside Arc, the user's agent cockpit
 	"- Other live agents: `wsh agents list`; message one with `wsh agents send <tab> \"<msg>\"`, read its answer with `wsh agents wait <tab>`; start a worker agent in its own tab with `wsh agents start \"<task>\"`, which prints its tab id.\n" +
 	"- What is waiting on the user: `wsh runs attention`.\n" +
 	"- A Jira key: `wsh jira show <KEY>`.\n" +
-	"- When the user asks: notes (arc:notes), boards and cockpit actions (arc:cockpit). `wsh <cmd> --help` for flags."
+	"- The user asks to put or show something on a board or whiteboard: `wsh board draw` (arc:cockpit), not an arc:design mockup.\n" +
+	"- When the user asks: notes (arc:notes), cockpit actions (arc:cockpit). `wsh <cmd> --help` for flags."
 
 // `git [global options] commit`, anywhere in a compound command; `commit-tree` and words ending in git miss
 var gitCommitRe = regexp.MustCompile(`(?:^|[\s;&|(])git(?:\s+(?:-[cC]\s+\S+|--?[\w.-]+(?:=\S+)?))*\s+commit(?:\s|$)`)
