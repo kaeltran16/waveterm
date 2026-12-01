@@ -26,8 +26,8 @@ const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 const DEV_ITEMS_KEY = "wave:dev-attention-items";
 const MIN = 60_000;
 const DIR = "C:\\arc-verify-cockpit-thumbs";
-const CHANNEL = "c7a1e0f2-3b4d-4c5e-8f60-71829a3b4c5d";
-const tx = (id) => `${DIR}\\${id}.jsonl`;
+export const CHANNEL = "c7a1e0f2-3b4d-4c5e-8f60-71829a3b4c5d";
+export const tx = (id) => `${DIR}\\${id}.jsonl`;
 const WAIT_MS = 10_000;
 // the failed-Final run's dag, so its Run tab draws the Final row its wait sits under
 const DAG_FT = "d4f2c19e-1a2b-4c3d-8e4f-5a6b7c8d9e10";
@@ -40,7 +40,7 @@ const MORPH_SAMPLE_MS = 700;
 const NUDGE_SAMPLE_MS = 500;
 
 // the prototype's sessions; the last three are quiet at first sight, so they start in the Idle line
-const S = {
+export const S = {
     det: { id: "cthumbs-det", name: "Detector on ClickHouse", project: "cyber-anomaly-detector" },
     plan: { id: "cthumbs-plan", name: "Plan-skill bench", project: "waveterm" },
     ws: { id: "cthumbs-ws", name: "Workspace pane: Run tab and Final", project: "waveterm" },
@@ -51,10 +51,10 @@ const S = {
     sub: { id: "cthumbs-sub", name: "Transcript subagents", project: "waveterm" },
     bfs: { id: "cthumbs-bfs", name: "Board forwarder fix", project: "waveterm" },
 };
-const GRID = ["det", "plan", "ws", "kafka", "nas", "next"];
+export const GRID = ["det", "plan", "ws", "kafka", "nas", "next"];
 const IDLE = ["mem", "sub", "bfs"];
 
-const R = {
+export const R = {
     ft: { id: "4f2c19e0-1a2b-4c3d-8e4f-5a6b7c8d9e01", title: "Feature tables in ClickHouse", by: "det" },
     dj: { id: "7d01b2aa-1a2b-4c3d-8e4f-5a6b7c8d9e02", title: "Detector job writes shared tables", by: "det" },
     rb: { id: "91a9c3d2-1a2b-4c3d-8e4f-5a6b7c8d9e03", title: "Run B: bench harness", by: "plan" },
@@ -291,7 +291,7 @@ const READ = `(() => {
     };
 })()`;
 
-const read = (h) => h.ev(READ);
+export const read = (h) => h.ev(READ);
 
 // the zoomed tile as the DOM draws it, or null while the board shows
 const READ_ZOOM = `(() => {
@@ -400,7 +400,7 @@ const clearZoom = (h) =>
         return true;`
     );
 
-const waitBoard = (h, test) =>
+export const waitBoard = (h, test) =>
     agentPage(h, `return until(() => { const b = ${READ}; return (${test})(b); }, ${WAIT_MS});`);
 
 // one chord on the surface, sampling the tile's face every frame for NUDGE_SAMPLE_MS: how far it moved sideways
@@ -440,7 +440,7 @@ const press = (h, keys, mods = {}) =>
         return seen;`
     );
 
-const setCursor = (h, id) =>
+export const setCursor = (h, id) =>
     agentPage(h, `globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(id)}); await nap(300); return true;`);
 
 // the board's gap (TILE_GAP_PX in cockpitlayoutmodel.ts) and the prototype's seeds, each slot's [x, y, w, h]
@@ -452,8 +452,8 @@ const NARROW6 = { grid: "4x3", rects: [[0, 0, 2, 1], [2, 0, 2, 1], [0, 1, 2, 1],
 const CUSTOM6 = { grid: "3x4", rects: [[0, 0, 2, 2], [2, 0, 1, 2], [0, 2, 1, 2], [1, 2, 1, 2], [2, 2, 1, 1], [2, 3, 1, 1]] };
 const asLayout = (want) => Object.fromEntries(want.rects.map(([x, y, w, h], slot) => [slot, { x, y, w, h }]));
 // verify's viewport (VERIFY_VIEWPORT in verify.mjs), and one under the board's 1100 px narrow threshold
-const VIEW_WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
-const VIEW_NARROW = { ...VIEW_WIDE, width: 1000 };
+export const VIEW_WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
+export const VIEW_NARROW = { ...VIEW_WIDE, width: 1000 };
 
 // every tile settled at its rectangle on that grid, in slot order: each cell's share of the board with the gap
 // between tiles. Also runs in the page (waitGrid), so it reads nothing outside itself
@@ -474,14 +474,14 @@ function onGrid(b, want, gap) {
 
 const waitGrid = (h, want) => waitBoard(h, `(b) => (${onGrid.toString()})(b, ${JSON.stringify(want)}, ${GAP_PX})`);
 
-const layoutStore = (h, js) =>
+export const layoutStore = (h, js) =>
     agentPage(h, `const L = await mod("app/view/agents/cockpitlayoutstore.ts"); ${js} return true;`);
 
 const tiles = (b) => b.thumbs.map((t) => [t.id, t.slot, t.rect, t.box]);
 
 const ids = (keys) => keys.map((k) => S[k].id);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const thumb = (board, k) => board.thumbs.find((t) => t.id === S[k].id);
+export const thumb = (board, k) => board.thumbs.find((t) => t.id === S[k].id);
 
 export const cockpitThumbs = {
     name: NAME,
@@ -566,6 +566,8 @@ export const cockpitThumbs = {
             h,
             `(b) => b.hub?.live === ${hubWant.live} && b.hub?.waits === ${hubWant.waits} && b.hub.text.replace(/\\s+/g, "") === ${JSON.stringify(hubText)}`
         );
+        // the board's first stop, pinned: the selected tile previews its runs
+        await setCursor(h, S.det.id);
         const b = await read(h);
         await h.shot(SHOT(1, "grid"));
         const chips = Object.fromEntries(GRID.map((k) => [k, thumb(b, k)?.chip]));
@@ -582,8 +584,11 @@ export const cockpitThumbs = {
         const oneLine = (t, runId, tone, text) =>
             t?.footerItems === 1 && t.runs.length === 1 && t.runs[0].id === runId && t.runs[0].tone === tone && t.runs[0].text === text;
         const noRuns = (t) => t?.footerItems === 1 && t.noRuns && t.runs.length === 0 && t.footer === "No runs today";
+        // a footer's parts (title, stage, count) sit apart by a flex gap, so its text is compared without whitespace
+        const squash = (s) => (s ?? "").replace(/\s+/g, "");
+        const footerIs = (t, ...parts) => squash(t?.footer) === squash(parts.join(""));
         rec(
-            "grid: six tiles in all four states with the prototype's face (no project label, the project in the name's tooltip); each footer one line, 'No runs today' or the run a zoom shows first: the Your turn conductor's failed Final amber 'waits on you', the Working conductor's wait muted 'conductor has it'; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile, a running step's ring turning on the pulse driver",
+            "grid: six tiles in all four states with the polished face (the project after the name, and in its tooltip); each unselected footer one line, 'No runs today' or the run a zoom shows first as title, stage, count: the Working conductor's wait muted 'conductor has it'; the selected Your turn conductor's footer lists both its runs, its failed Final amber 'waits on you' first; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile, a running step's ring turning on the pulse driver",
             same(chips, {
                 det: "Your turn",
                 plan: "Asks you",
@@ -594,15 +599,20 @@ export const cockpitThumbs = {
             }) &&
                 GRID.every((k) => {
                     const t = thumb(b, k);
-                    return t?.name === S[k].name && t.nameTitle === S[k].project && !t.head.includes(S[k].project);
+                    return t?.name === S[k].name && t.nameTitle === S[k].project && t.head.includes(S[k].project);
                 }) &&
-                oneLine(det, R.ft.id, "yours", "Final failed · waits on you") &&
-                det.footer === `2 runs: ${R.ft.title} (Final failed · waits on you)` &&
+                det?.selected === true &&
+                det.footerItems === 2 &&
+                same(det.runs.map((r) => [r.id, r.tone]), [[R.ft.id, "yours"], [R.dj.id, "done"]]) &&
+                det.runs[0].text === "Final failed · waits on you" &&
+                squash(det.footer).startsWith(squash(`${R.ft.title}Final failed · waits on you${R.dj.title}Landed`)) &&
                 oneLine(kafka, R.av.id, "conductor", "Plan to approve · conductor has it") &&
-                kafka.footer === `1 run: ${R.av.title} (Plan to approve · conductor has it)` &&
+                footerIs(kafka, R.av.title, "Plan to approve · conductor has it", "1 run") &&
                 oneLine(ws, R.rf.id, "conductor", "Asks · conductor has it") &&
+                footerIs(ws, R.rf.title, "Asks · conductor has it", "2 runs") &&
                 plan?.runs[0]?.id === R.rb.id &&
-                plan.footer.startsWith(`1 run: ${R.rb.title} (Landed`) &&
+                squash(plan.footer).startsWith(squash(`${R.rb.title}Landed`)) &&
+                squash(plan.footer).endsWith("1run") &&
                 noRuns(thumb(b, "nas")) &&
                 noRuns(thumb(b, "next")) &&
                 ids(IDLE).every((id) => b.idleNames.includes(id)) &&
@@ -615,7 +625,7 @@ export const cockpitThumbs = {
                 turns.length > 0 &&
                 turns.every(([, first, next]) => first != null && next != null && first !== next) &&
                 fixtureThumbs.every((t) => t.animated === 0 && t.infinite === 0),
-            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), turns })
+            JSON.stringify({ chips, faces: GRID.map((k) => [thumb(b, k)?.head, thumb(b, k)?.nameTitle, thumb(b, k)?.footer]), detSelected: det?.selected, det: det?.runs, kafka: kafka?.runs, ws: ws?.runs, idle: b.idleNames, idleCount: b.idleCount, strip: b.strip, header: b.header, hubBase: ctx.hubBase, hub: b.hub, spin: fixtureThumbs.map((t) => [t.id, t.ring, t.animated, t.infinite]), turns })
         );
         const seeded = await waitGrid(h, WIDE6);
         const g = await read(h);

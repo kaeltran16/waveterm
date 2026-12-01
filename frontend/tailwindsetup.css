@@ -435,6 +435,23 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
     );
 }
 
+/* Ambient (moment 18) loops, both on pulsedriver.tsx rather than infinite CSS animations (see .pulse-glow).
+   The working scan line: a short bar the caller positions under the header, swept from just off its left edge
+   to past its right as --scan turns 0 to 1 (-110% to 370% of its own width). */
+.pulse-scan {
+    height: 2px;
+    width: 28%;
+    background: color-mix(in oklab, var(--color-success) 75%, transparent);
+    transform: translateX(calc(-110% + 480% * var(--scan, 0)));
+}
+
+/* The asking breath: an overlay layer whose fixed amber halo fades in and out, so only its opacity changes per
+   tick. --breathe is 1 at rest and 0 at the peak, so without the driver the layer rests unseen. */
+.pulse-breathe {
+    opacity: calc(1 - var(--breathe, 1));
+    box-shadow: 0 0 16px 0 color-mix(in oklab, var(--color-warning) 38%, transparent);
+}
+
 /* Finished settle (moment 4): a single soft scale acknowledgement on working -> idle. */
 @keyframes settle {
     0% {

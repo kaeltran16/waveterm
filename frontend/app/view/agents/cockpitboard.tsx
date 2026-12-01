@@ -3,8 +3,8 @@
 //
 // The Cockpit's Span board: every session's tile at its rectangle on the session count's grid, as shares of the
 // board with the gap between them. The layout is the count's remembered one or its seed (cockpitlayoutstore.ts); a
-// session starting or ending moves the board to the new count's grid, its tile entering (moment 1) or leaving
-// (moment 2) while the rest settle. The selection belongs to the surface, which passes it in. With two or more
+// session starting or ending moves the board to the new count's grid, its tile fading in or out while the rest
+// settle, all on Ambient (moment 18). The selection belongs to the surface, which passes it in. With two or more
 // sessions each tile can be dragged (usetiledrag.ts): while a drag is on the grid's cells show, and a dashed target
 // marks where the dragged tile lands. A zoom happens in the board: the zoomed tile takes the whole board, showing the
 // zoomed view's body, while the others fade out; nothing drags until it returns.

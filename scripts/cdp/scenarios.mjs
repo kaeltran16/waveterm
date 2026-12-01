@@ -216,6 +216,7 @@ import { codeEditor } from "./scenarios-code-editor.mjs";
 import { cockpitLaunchStays } from "./scenarios-cockpit-launch.mjs";
 import { cockpitThumbs } from "./scenarios-cockpit-thumbs.mjs";
 import { cockpitLayout } from "./scenarios-cockpit-layout.mjs";
+import { cockpitPolish } from "./scenarios-cockpit-polish.mjs";
 import { motionRunSheet } from "./scenarios-motion-run-sheet.mjs";
 import { motionDagPeek } from "./scenarios-motion-dag-peek.mjs";
 import { dagRunSettings } from "./scenarios-dag-run-settings.mjs";
@@ -436,6 +437,7 @@ export const SCENARIOS = [
     cockpitLaunchStays,
     cockpitThumbs,
     cockpitLayout,
+    cockpitPolish,
     workflowScan,
     workflowScanEntry,
     jiraSettings,

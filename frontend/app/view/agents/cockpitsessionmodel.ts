@@ -6,12 +6,14 @@
 // (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
 
 import { keepUnchanged } from "@/util/util";
-import type { AgentEntry, AgentState, AgentVM } from "./agentsviewmodel";
+import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
+import { plural } from "./cockpitsurfacemodel";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
 import { isTerminal } from "./runmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import { isStandingBy, type ShellTask } from "./shelltasks";
+import { layoutTranscript, stepRows, type LayoutItem } from "./transcriptlayout";
 
 export type SessionState = "asks" | "turn" | "watching" | "working";
 export type WaitOwner = "you" | "conductor";
@@ -90,6 +92,27 @@ const newestFirst = (a: Run, b: Run) => b.createdts - a.createdts;
 // (runs are newest first)
 export function defaultRun(runs: Run[], waits: Record<string, RunWait | null>): Run | undefined {
     return runs.find((r) => waits[r.id] != null) ?? runs.find(isLiveRun) ?? runs[0];
+}
+
+// the most run lines a selected tile's footer lists; the rest show as a count
+export const PREVIEW_RUN_CAP = 4;
+
+// a selected tile's footer: the default run first, then the session's other runs in their order, up to the cap
+export function previewRuns(runs: Run[], first: Run | undefined): { lines: Run[]; more: number } {
+    if (first == null) {
+        return { lines: [], more: 0 };
+    }
+    const lines = [first, ...runs.filter((r) => r !== first)].slice(0, PREVIEW_RUN_CAP);
+    return { lines, more: runs.length - lines.length };
+}
+
+// the box under an asking tile's last turn: its first structured question. A prose ask has none: its turn says it
+export function askSummary(session: CockpitSession): { question: string; meta: string } | null {
+    const first = session.state === "asks" && hasAnswerableAsk(session.agent) ? session.agent.ask.questions[0] : null;
+    if (first == null) {
+        return null;
+    }
+    return { question: first.question, meta: `${plural(first.options?.length ?? 0, "option")} · Space to answer` };
 }
 
 // in memory only: when a session was dismissed (or found quiet), whether it has been prompted since it was first
@@ -453,17 +476,26 @@ export function runLineFace(run: Run, stage: string, wait: RunWait | null): { te
     return { text: stage, tone: isLiveRun(run) ? "live" : "done" };
 }
 
-const isPrompt = (e: AgentEntry) => e.kind === "user" && !e.queued;
-
-// the thumbnail's cut: from the last user prompt on, at most the newest max rows
-export function lastTurnEntries(entries: AgentEntry[], max: number): AgentEntry[] {
-    let start = 0;
-    for (let i = entries.length - 1; i >= 0; i--) {
-        if (isPrompt(entries[i])) {
-            start = i;
-            break;
-        }
+// the entry each row an item draws starts at, in order: a finished turn's fold is its one Worked line, the live turn
+// draws its items open, a stretch of steps draws a row per step (or per image group)
+function rowStarts(item: LayoutItem): number[] {
+    if (item.kind === "turn") {
+        return item.live ? item.items.flatMap(rowStarts) : [item.startIndex];
     }
-    const turn = entries.slice(start);
-    return turn.slice(Math.max(0, turn.length - max));
+    if (item.kind === "steps") {
+        return stepRows(item.steps).map((r) =>
+            r.kind === "step" ? r.step.index : r.kind === "images" ? r.steps[0].index : r.index
+        );
+    }
+    return [item.index];
+}
+
+// the thumbnail's cut: back from the newest entry, across turns, until the rows the timeline draws for them reach
+// rows. Laid out as the timeline lays them out (layoutTranscript), so the count is of rendered rows, not entries
+export function fillEntries(entries: AgentEntry[], rows: number, active: boolean): AgentEntry[] {
+    if (rows <= 0) {
+        return [];
+    }
+    const starts = layoutTranscript(entries, { active }).flatMap(rowStarts);
+    return starts.length <= rows ? entries : entries.slice(starts[starts.length - rows]);
 }

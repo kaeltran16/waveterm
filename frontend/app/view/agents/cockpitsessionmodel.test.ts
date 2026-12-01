@@ -4,12 +4,14 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
+    askSummary,
     cockpitView,
     defaultRun,
+    fillEntries,
     isCockpitSession,
     keepUnchangedSessions,
-    lastTurnEntries,
     observeSessions,
+    previewRuns,
     sessionState,
     stepWait,
     WAIT_TIMER_MS,
@@ -172,6 +174,47 @@ describe("defaultRun", () => {
     });
 });
 
+describe("previewRuns", () => {
+    const rs = ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => run({ id }));
+    const [r1, r2, r3, r4, r5] = rs;
+
+    it.each<[string, Run[], Run | undefined, string[], number]>([
+        ["nothing with no runs", [], undefined, [], 0],
+        ["the one run", [r1], r1, ["r1"], 0],
+        ["the default run first, then the rest in order", [r1, r2, r3], r2, ["r2", "r1", "r3"], 0],
+        ["four lines at most", [r1, r2, r3, r4], r4, ["r4", "r1", "r2", "r3"], 0],
+        ["past four, the rest as a count", [r1, r2, r3, r4, r5], r1, ["r1", "r2", "r3", "r4"], 1],
+        ["a later default still leads", rs, rs[5], ["r6", "r1", "r2", "r3"], 2],
+    ])("%s", (_, runs, first, want, more) => {
+        const got = previewRuns(runs, first);
+        expect(got.lines.map((r) => r.id)).toEqual(want);
+        expect(got.more).toBe(more);
+    });
+});
+
+describe("askSummary", () => {
+    const q = (question: string, options: number) => ({
+        question,
+        options: Array.from({ length: options }, (_, i) => ({ label: `o${i}` })),
+    });
+    const asking = (questions: ReturnType<typeof q>[]) => agent({ state: "asking", ask: { questions } });
+
+    it.each<[string, AgentVM, SessionState, ReturnType<typeof askSummary>]>([
+        [
+            "the first question and its option count",
+            asking([q("Restart now?", 2), q("Second?", 5)]),
+            "asks",
+            { question: "Restart now?", meta: "2 options · Space to answer" },
+        ],
+        ["one option", asking([q("Go?", 1)]), "asks", { question: "Go?", meta: "1 option · Space to answer" }],
+        ["a prose ask with no question", agent({ state: "asking" }), "asks", null],
+        ["an empty question list", asking([]), "asks", null],
+        ["a tile not on asks", asking([q("Go?", 2)]), "turn", null],
+    ])("%s", (_, a, state, want) => {
+        expect(askSummary({ agent: a, state, conductor: false, runs: [] })).toEqual(want);
+    });
+});
+
 describe("observeSessions", () => {
     const inIdle = (a: AgentVM, sights: ReturnType<typeof observeSessions>) =>
         cockpitView({ sessions: [{ agent: a, state: "turn" }], runs: [], sights, loaded: true, now: NOW }).idle
@@ -323,24 +366,44 @@ describe("escalation", () => {
     });
 });
 
-describe("lastTurnEntries", () => {
+describe("fillEntries", () => {
     const say = (text: string): AgentEntry => ({ kind: "message", text });
     const you = (text: string): AgentEntry => ({ kind: "user", text });
+    const ran = (target: string): AgentEntry => ({ kind: "action", verb: "Bash", target, outcome: "ok" });
 
-    it("starts at the last user prompt", () => {
-        const entries = [you("one"), say("a"), you("two"), say("b"), say("c")];
-        expect(lastTurnEntries(entries, 8)).toEqual([you("two"), say("b"), say("c")]);
-    });
-    it("keeps at most max rows, the newest", () => {
-        const entries = [you("go"), say("1"), say("2"), say("3")];
-        expect(lastTurnEntries(entries, 2)).toEqual([say("2"), say("3")]);
-    });
-    it("keeps the newest when there is no prompt", () => {
-        expect(lastTurnEntries([say("1"), say("2"), say("3")], 2)).toEqual([say("2"), say("3")]);
-    });
-    it("does not start a turn at a queued message", () => {
-        const queued: AgentEntry = { kind: "user", text: "also", queued: true };
-        const entries = [you("go"), say("1"), queued, say("2")];
-        expect(lastTurnEntries(entries, 8)).toEqual(entries);
+    it.each<[string, AgentEntry[], number, boolean, AgentEntry[]]>([
+        [
+            "keeps every entry when they draw fewer rows than the budget",
+            [you("a"), say("A")],
+            8,
+            false,
+            [you("a"), say("A")],
+        ],
+        [
+            "crosses back into an earlier turn",
+            [you("a"), say("A"), you("b"), say("B")],
+            3,
+            false,
+            [say("A"), you("b"), say("B")],
+        ],
+        [
+            "counts a finished turn's folded work as one row",
+            [you("a"), ran("x"), ran("y"), ran("z"), say("A"), you("b"), say("B")],
+            4,
+            false,
+            [ran("x"), ran("y"), ran("z"), say("A"), you("b"), say("B")],
+        ],
+        [
+            "counts each step of the live turn as a row",
+            [you("a"), say("A"), you("b"), ran("x"), ran("y"), ran("z")],
+            2,
+            true,
+            [ran("y"), ran("z")],
+        ],
+        ["keeps no entries on a zero budget", [you("a"), say("A")], 0, false, []],
+        ["keeps no entries on a zero budget for an empty transcript", [], 0, false, []],
+        ["keeps no entries on a negative budget", [you("a"), say("A")], -1, true, []],
+    ])("%s", (_, entries, rows, active, kept) => {
+        expect(fillEntries(entries, rows, active)).toEqual(kept);
     });
 });

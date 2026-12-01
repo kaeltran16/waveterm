@@ -3,8 +3,11 @@
 
 import { describe, expect, it } from "vitest";
 import {
+    AMBIENT,
     CHANGE_FLASH_MS,
     MOTION,
+    ambientSlide,
+    ambientTileVariants,
     autoHeightTransition,
     barFillClass,
     cardVariants,
@@ -13,6 +16,7 @@ import {
     computeEntrances,
     drawCheck,
     easeFluidCss,
+    easeSnapCss,
     errorNudge,
     initialEntranceState,
     indicatorSlide,
@@ -27,6 +31,7 @@ import {
     shouldFadeEntry,
     stepSlide,
     tickRoll,
+    tileSettle,
     turnTransition,
     viewFade,
 } from "./motiontokens";
@@ -262,5 +267,29 @@ describe("morphTransition and autoHeightTransition", () => {
     it("move on the macro duration and the fluid ease", () => {
         expect(morphTransition).toEqual({ duration: MOTION.durMacro, ease: MOTION.easeFluid });
         expect(autoHeightTransition).toEqual({ duration: MOTION.durMacro, ease: MOTION.easeFluid });
+    });
+});
+
+describe("Ambient (moment 18)", () => {
+    it("changes land in 150ms on the snap curve, and leave in 120ms", () => {
+        expect(AMBIENT).toEqual({ ease: [0.2, 0, 0, 1], refit: 0.15, enter: 0.15, exit: 0.12, slide: 0.15 });
+        expect(easeSnapCss).toBe("cubic-bezier(0.2, 0, 0, 1)");
+    });
+
+    it("a tile appears and vanishes on opacity alone", () => {
+        expect(ambientTileVariants.initial).toEqual({ opacity: 0 });
+        expect(ambientTileVariants.animate).toEqual({
+            opacity: 1,
+            transition: { duration: 0.15, ease: [0.2, 0, 0, 1] },
+        });
+        expect(ambientTileVariants.exit).toEqual({ opacity: 0, transition: { duration: 0.12, ease: [0.2, 0, 0, 1] } });
+        expect(ambientSlide).toEqual({ duration: 0.15, ease: [0.2, 0, 0, 1] });
+    });
+
+    it("a tile settles to a new rectangle on the ambient refit, timing only", () => {
+        expect(tileSettle).toEqual({
+            transitionDuration: "0.15s",
+            transitionTimingFunction: "cubic-bezier(0.2, 0, 0, 1)",
+        });
     });
 });

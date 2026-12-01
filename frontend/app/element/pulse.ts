@@ -18,12 +18,14 @@ export interface PulseSpec {
     selector?: string;
 }
 
-/** A spin rather than a pulse: 0 to 1 once per period, linear, so CSS reads it as turns. */
+/** A spin rather than a pulse: 0 to 1 once per period, so CSS reads it as turns. */
 export interface TurnSpec {
     periodMs: number;
     turn: true;
     prop: string;
     selector?: string;
+    /** timing function over each period; linear unless set */
+    ease?: (t: number) => number;
 }
 
 /** CSS cubic-bezier(x1, y1, x2, y2) as a function of progress, solved by bisection on x. */
@@ -49,6 +51,8 @@ export const STILL_HOST_CLASS = "still-host";
 
 // Keyed by the class a call site puts on its dot. Each keeps the CSS animation it replaces exactly:
 // pulseDot 1.6s (default `ease`), pulseDot 1.8s ease-in-out, tailwind's animate-pulse, breatheGlow, and animate-spin.
+// pulse-scan and pulse-breathe are Ambient's two loops (motiontokens.ts, moment 18), drawn here from the start.
+const easeInOut = cubicBezier(0.42, 0, 0.58, 1);
 export const PULSES: Record<string, PulseSpec | TurnSpec> = {
     "pulse-dot": { periodMs: 1_600, low: 0.32, ease: cubicBezier(0.25, 0.1, 0.25, 1) },
     "pulse-dot-slow": { periodMs: 1_800, low: 0.32, ease: cubicBezier(0.42, 0, 0.58, 1) },
@@ -57,6 +61,10 @@ export const PULSES: Record<string, PulseSpec | TurnSpec> = {
     "pulse-glow": { periodMs: 2_400, low: 0, ease: cubicBezier(0.42, 0, 0.58, 1), prop: "--pulse" },
     // animate-spin's 1s turn, which a still host reads as its spinners' rotation
     "pulse-spin": { periodMs: 1_000, turn: true, prop: "--spin", selector: `.${STILL_HOST_CLASS} .animate-spin` },
+    // a working tile's scan line: tailwindsetup.css's .pulse-scan reads --scan as its sweep across the header
+    "pulse-scan": { periodMs: 1_800, turn: true, prop: "--scan", ease: easeInOut },
+    // an asking tile's breath: .pulse-breathe reads --breathe as 1 at rest and 0 at the peak, as .pulse-glow does
+    "pulse-breathe": { periodMs: 2_400, low: 0, ease: easeInOut, prop: "--breathe" },
 };
 
 /** How far `elapsedMs` is into a turn, 0 to 1. */
@@ -64,7 +72,8 @@ export function turnAt(spec: TurnSpec, elapsedMs: number): number {
     if (!Number.isFinite(elapsedMs) || elapsedMs < 0) {
         return 0;
     }
-    return (elapsedMs % spec.periodMs) / spec.periodMs;
+    const phase = (elapsedMs % spec.periodMs) / spec.periodMs;
+    return spec.ease ? spec.ease(phase) : phase;
 }
 
 /** The value the driver writes for a spec `elapsedMs` into it. */
