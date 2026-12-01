@@ -56,7 +56,8 @@ const planFormatIntro = "Plan format. Verify, Setup and Check are optional, go b
 	"should exit 0 and append that test's name to the file, one per line, and the run then lists each as a flaky test " +
 	"among what it could not verify instead of reading as a clean pass. " +
 	"Check is a fast whole-project static check (for example typecheck plus go vet) that each worker runs " +
-	"itself, instead of Verify, before it completes. "
+	"itself, instead of Verify, before it completes. Setup, Check and Verify also run in a task's tree, which holds only the base and what its Depends landed, " +
+	"so none may name a path a task of the plan creates (a package, a script). "
 
 const planFormatRules = "An optional Final line, also one command in backticks, runs once on the merged result after every task landed and Check " +
 	"passed, with ARC_FINAL_OUT set to a directory for its screenshots and reports: exit 0 passes, exit 3 means it could not " +
@@ -81,7 +82,7 @@ const planFormatRules = "An optional Final line, also one command in backticks, 
 	"A task may also carry one **Model:** <model id> line in that same place (not in backticks): the model its worker runs on, " +
 	"used when the run's workers setting is Reviewer picks and ignored otherwise. " +
 	"A task should also carry a **Files:** line in that same place: every repo-relative path the task creates, edits or deletes, " +
-	"generated files and every test or caller the change breaks included, each in backticks and separated by commas (files, not directories or globs; a second Files line " +
+	"generated files and every test, scenario step or caller the change breaks included (grep the scenarios for UI a task removes), each in backticks and separated by commas (files, not directories or globs; a second Files line " +
 	"continues the list). Submit refuses a plan in which two tasks that can run at the same time list the same path. A task " +
 	"without the line takes no part in that check, so list every task's files. " +
 	"Number tasks 1, 2, 3... in order under `##` or `###` headings. A Depends on line must be the first line under its heading: " +

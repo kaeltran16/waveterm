@@ -4,6 +4,8 @@ import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { projectorsBuildOptions } from "../../../scripts/sync-remote-web.mjs";
 import { projectFor } from "./static/projectors.js";
+// imported so `vitest related` (verify.mjs) selects this freshness test when a projector source changes
+import "../../../frontend/app/view/agents/remoteprojectors";
 
 const COMMITTED = new URL("./static/projectors.js", import.meta.url);
 const L = JSON.stringify;
