@@ -114,11 +114,33 @@ export const easeFluidCss = `cubic-bezier(${MOTION.easeFluid.join(", ")})`;
 // timing lives here, so reduced motion (transition-property: none) still wins over the inline style.
 export const turnTransition = { transitionDuration: `${MOTION.durMicro}s`, transitionTimingFunction: easeFluidCss };
 
-// Tile settle: a Cockpit tile easing to a new rectangle (a refit, a drop, a session count's new grid). Micro, as the
-// prototype pins it: the tile is already where the pointer or the key put it, so this only lands it. CSS, since a
-// tile's box is a calc() of the board's; the property list is a class, so reduced motion (transition-property: none)
-// still wins over the inline timing.
-export const tileSettle = { transitionDuration: `${MOTION.durMicro}s`, transitionTimingFunction: easeFluidCss };
+// Ambient (moment 18): on the Cockpit, motion shows ongoing state rather than changes. A change lands near-instantly on
+// a snap curve, so the board reads as already there; what keeps moving is a state that lasts (the working scan line and
+// the asking breath, pulse.ts's pulse-scan and pulse-breathe). Seconds, as Framer takes them.
+export const AMBIENT = {
+    ease: [0.2, 0, 0, 1] as [number, number, number, number],
+    refit: 0.15,
+    enter: 0.15,
+    exit: 0.12,
+    slide: 0.15,
+} as const;
+export const easeSnapCss = `cubic-bezier(${AMBIENT.ease.join(", ")})`;
+
+// A tile appearing or vanishing: opacity only, as cardVariants, since the tile's box is its grid cell.
+export const ambientTileVariants: Variants = {
+    initial: { opacity: 0 },
+    animate: { opacity: 1, transition: { duration: AMBIENT.enter, ease: AMBIENT.ease } },
+    exit: { opacity: 0, transition: { duration: AMBIENT.exit, ease: AMBIENT.ease } },
+};
+
+// Something sliding to its new place under Ambient: the selection ring, the Preview footer.
+export const ambientSlide: Transition = { duration: AMBIENT.slide, ease: AMBIENT.ease };
+
+// Tile settle: a Cockpit tile easing to a new rectangle (a refit, a drop, a session count's new grid), on Ambient's
+// refit: the tile is already where the pointer or the key put it, so this only lands it. CSS, since a tile's box is a
+// calc() of the board's; the property list is a class, so reduced motion (transition-property: none) still wins over
+// the inline timing.
+export const tileSettle = { transitionDuration: `${AMBIENT.refit}s`, transitionTimingFunction: easeSnapCss };
 export const tileSettleClass = "transition-[left,top,width,height] motion-reduce:transition-none";
 
 // Completion settle (moment 4): the one-shot `@keyframes settle` in tailwindsetup.css, gated by useSettle. A

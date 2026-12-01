@@ -68,4 +68,26 @@ describe("PULSES", () => {
         expect(pulseValue(spin, 250 + 1000 * 3600)).toBeCloseTo(0.25);
         expect(pulseValue(spin, -5)).toBe(0);
     });
+
+    it("sweeps the scan line across once per 1.8s, slow at both ends", () => {
+        const scan = PULSES["pulse-scan"];
+        expect(scan).toMatchObject({ periodMs: 1800, turn: true, prop: "--scan" });
+        expect(pulseValue(scan, 0)).toBeCloseTo(0, 5);
+        expect(pulseValue(scan, 900)).toBeCloseTo(0.5, 5);
+        // ease-in-out at a quarter of the way: the browser's cubic-bezier(0.42, 0, 0.58, 1) gives ~0.129
+        expect(pulseValue(scan, 450)).toBeCloseTo(0.129, 2);
+        expect(pulseValue(scan, 1350)).toBeCloseTo(0.871, 2);
+        expect(pulseValue(scan, 1799)).toBeGreaterThan(0.99);
+        expect(pulseValue(scan, 450 + 1800 * 3600)).toBeCloseTo(pulseValue(scan, 450));
+    });
+
+    it("breathes an asking tile from rest to its peak and back every 2.4s", () => {
+        // .pulse-breathe draws opacity 1 - --breathe: 1 is at rest, 0 is the peak
+        const breathe = PULSES["pulse-breathe"];
+        expect(breathe).toMatchObject({ periodMs: 2400, low: 0, prop: "--breathe" });
+        expect(pulseValue(breathe, 0)).toBeCloseTo(1, 5);
+        expect(pulseValue(breathe, 600)).toBeCloseTo(0.5, 5);
+        expect(pulseValue(breathe, 1200)).toBeCloseTo(0, 5);
+        expect(pulseValue(breathe, 2400)).toBeCloseTo(1, 5);
+    });
 });
