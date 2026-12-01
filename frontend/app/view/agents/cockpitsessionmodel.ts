@@ -6,7 +6,8 @@
 // (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
 
 import { keepUnchanged } from "@/util/util";
-import type { AgentEntry, AgentState, AgentVM } from "./agentsviewmodel";
+import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
+import { plural } from "./cockpitsurfacemodel";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
 import { isTerminal } from "./runmodel";
@@ -90,6 +91,27 @@ const newestFirst = (a: Run, b: Run) => b.createdts - a.createdts;
 // (runs are newest first)
 export function defaultRun(runs: Run[], waits: Record<string, RunWait | null>): Run | undefined {
     return runs.find((r) => waits[r.id] != null) ?? runs.find(isLiveRun) ?? runs[0];
+}
+
+// the most run lines a selected tile's footer lists; the rest show as a count
+export const PREVIEW_RUN_CAP = 4;
+
+// a selected tile's footer: the default run first, then the session's other runs in their order, up to the cap
+export function previewRuns(runs: Run[], first: Run | undefined): { lines: Run[]; more: number } {
+    if (first == null) {
+        return { lines: [], more: 0 };
+    }
+    const lines = [first, ...runs.filter((r) => r !== first)].slice(0, PREVIEW_RUN_CAP);
+    return { lines, more: runs.length - lines.length };
+}
+
+// the box under an asking tile's last turn: its first structured question. A prose ask has none: its turn says it
+export function askSummary(session: CockpitSession): { question: string; meta: string } | null {
+    const first = session.state === "asks" && hasAnswerableAsk(session.agent) ? session.agent.ask.questions[0] : null;
+    if (first == null) {
+        return null;
+    }
+    return { question: first.question, meta: `${plural(first.options?.length ?? 0, "option")} · Space to answer` };
 }
 
 // in memory only: when a session was dismissed (or found quiet), whether it has been prompted since it was first

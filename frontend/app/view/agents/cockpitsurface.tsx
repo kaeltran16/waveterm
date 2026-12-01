@@ -18,6 +18,7 @@ import { useKeybindings } from "@/app/store/keybindings/store";
 import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
+import { ArrowUpRight } from "lucide-react";
 import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentsViewModel } from "./agents";
@@ -33,7 +34,7 @@ import {
     hubRunCountsAtomFor,
     undismissSession,
 } from "./cockpitsessionstore";
-import { SelectionRing } from "./cockpitthumbnail";
+import { RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
 import { CockpitZoom } from "./cockpitzoom";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
@@ -299,7 +300,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                             <span data-idle-count className="font-mono text-[11px] text-muted">
                                 <TickNumber value={view.idle.length} />
                             </span>
-                            <div className="flex min-w-0 gap-1 overflow-hidden">
+                            <div className="flex min-w-0 gap-1.5 overflow-hidden">
                                 <AnimatePresence initial={false} mode="popLayout">
                                     {view.idle.map((s) => (
                                         <motion.button
@@ -314,12 +315,13 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                             data-idle-name={s.agent.id}
                                             data-cockpit-stop={s.agent.id}
                                             onClick={() => zoomIdle(s.agent.id)}
-                                            className="relative flex-none cursor-pointer rounded-[6px] border border-transparent px-[7px] py-0.5 text-muted hover:text-secondary"
+                                            className="relative inline-flex h-6 flex-none cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-border bg-surface px-[9px] text-ink-mid hover:text-secondary"
                                         >
                                             {cursorId === s.agent.id ? (
                                                 <SelectionRing className="rounded-[6px]" />
                                             ) : null}
-                                            {s.agent.name}
+                                            <RuntimeGlyph provider={s.agent.agent} className="text-[11px]" />
+                                            <span>{s.agent.name}</span>
                                         </motion.button>
                                     ))}
                                 </AnimatePresence>
@@ -343,7 +345,7 @@ function HubLink({ model }: { model: AgentsViewModel }) {
             data-hub-live={live}
             data-hub-waits={waits}
             onClick={() => landOn(model.surfaceAtom, "jarvis")}
-            className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-[12px] text-ink-mid hover:text-secondary"
+            className="inline-flex h-6 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-edge-mid px-[9px] text-[12px] text-ink-mid hover:text-secondary"
         >
             <span>Runs in Hub:</span>
             <span>
@@ -357,6 +359,7 @@ function HubLink({ model }: { model: AgentsViewModel }) {
                     </span>
                 </>
             ) : null}
+            <ArrowUpRight size={12} aria-hidden />
         </button>
     );
 }

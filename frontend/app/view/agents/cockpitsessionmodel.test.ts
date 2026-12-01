@@ -4,12 +4,14 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
+    askSummary,
     cockpitView,
     defaultRun,
     isCockpitSession,
     keepUnchangedSessions,
     lastTurnEntries,
     observeSessions,
+    previewRuns,
     sessionState,
     stepWait,
     WAIT_TIMER_MS,
@@ -169,6 +171,47 @@ describe("defaultRun", () => {
         ["nothing with no runs", [], {}, undefined],
     ])("%s", (_, runs, waits, want) => {
         expect(defaultRun(runs, waits)?.id).toBe(want);
+    });
+});
+
+describe("previewRuns", () => {
+    const rs = ["r1", "r2", "r3", "r4", "r5", "r6"].map((id) => run({ id }));
+    const [r1, r2, r3, r4, r5] = rs;
+
+    it.each<[string, Run[], Run | undefined, string[], number]>([
+        ["nothing with no runs", [], undefined, [], 0],
+        ["the one run", [r1], r1, ["r1"], 0],
+        ["the default run first, then the rest in order", [r1, r2, r3], r2, ["r2", "r1", "r3"], 0],
+        ["four lines at most", [r1, r2, r3, r4], r4, ["r4", "r1", "r2", "r3"], 0],
+        ["past four, the rest as a count", [r1, r2, r3, r4, r5], r1, ["r1", "r2", "r3", "r4"], 1],
+        ["a later default still leads", rs, rs[5], ["r6", "r1", "r2", "r3"], 2],
+    ])("%s", (_, runs, first, want, more) => {
+        const got = previewRuns(runs, first);
+        expect(got.lines.map((r) => r.id)).toEqual(want);
+        expect(got.more).toBe(more);
+    });
+});
+
+describe("askSummary", () => {
+    const q = (question: string, options: number) => ({
+        question,
+        options: Array.from({ length: options }, (_, i) => ({ label: `o${i}` })),
+    });
+    const asking = (questions: ReturnType<typeof q>[]) => agent({ state: "asking", ask: { questions } });
+
+    it.each<[string, AgentVM, SessionState, ReturnType<typeof askSummary>]>([
+        [
+            "the first question and its option count",
+            asking([q("Restart now?", 2), q("Second?", 5)]),
+            "asks",
+            { question: "Restart now?", meta: "2 options · Space to answer" },
+        ],
+        ["one option", asking([q("Go?", 1)]), "asks", { question: "Go?", meta: "1 option · Space to answer" }],
+        ["a prose ask with no question", agent({ state: "asking" }), "asks", null],
+        ["an empty question list", asking([]), "asks", null],
+        ["a tile not on asks", asking([q("Go?", 2)]), "turn", null],
+    ])("%s", (_, a, state, want) => {
+        expect(askSummary({ agent: a, state, conductor: false, runs: [] })).toEqual(want);
     });
 });
 

@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A Cockpit thumbnail: a session's header (name, state chip, age), the last turn of its transcript and a one-line
-// footer naming the run a zoom would show first. Read-only: every reply and answer goes through the zoomed view.
+// A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), the last turn of its
+// transcript with its structured ask under it, and a one-line footer naming the run a zoom would show first, which
+// lists every run while the tile is selected. Read-only: every reply and answer goes through the zoomed view.
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
 // onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts). Zoomed, it morphs to the whole
 // board (moment 17) and its body cross-fades to the zoomed view's; under another tile's zoom it fades out.
@@ -40,8 +41,10 @@ import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import type { Cell, Side } from "./cockpitlayoutmodel";
 import { tileNudgesAtom } from "./cockpitlayoutstore";
 import {
+    askSummary,
     defaultRun,
     lastTurnEntries,
+    previewRuns,
     runLineFace,
     runStage,
     type CockpitSession,
@@ -49,6 +52,7 @@ import {
     type SessionState,
 } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
+import { plural } from "./cockpitsurfacemodel";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
 import { runTitle } from "./runlineage";
@@ -79,13 +83,13 @@ const STATE_FACE: Record<SessionState, { label: string; chip: string; dot: strin
         label: "Watching",
         chip: "border-edge-mid bg-pill text-ink-mid",
         dot: "border-[1.5px] border-ink-mid",
-        edge: "border-edge-mid",
+        edge: "border-edge-mid group-hover/tile:border-edge-strong",
     },
     working: {
         label: "Working",
         chip: "border-transparent bg-success/10 text-success",
         dot: "bg-success",
-        edge: "border-edge-mid",
+        edge: "border-edge-mid group-hover/tile:border-edge-strong",
     },
 };
 
@@ -121,6 +125,21 @@ export function SelectionRing({ className }: { className?: string }) {
     );
 }
 
+// a session's runtime, as its glyph in the runtime's color
+export function RuntimeGlyph({ provider, className }: { provider: string | undefined; className?: string }) {
+    const rt = runtimeMeta(provider);
+    return (
+        <span
+            role="img"
+            aria-label={rt.label}
+            data-runtime-glyph
+            className={cn("shrink-0 leading-none", rt.text, className)}
+        >
+            {rt.glyph}
+        </span>
+    );
+}
+
 // a session's state
 function StateChip({ state }: { state: SessionState }) {
     const face = STATE_FACE[state];
@@ -140,8 +159,9 @@ function StateChip({ state }: { state: SessionState }) {
     );
 }
 
-// the footer's run: how many runs the session lists, the run's title, and its stage or what its wait needs and whose
-function FooterRunLine({ run, count, now }: { run: Run; count: number; now: number }) {
+// a footer run line: the run's title and its stage or what its wait needs and whose; given count, how many runs the
+// session lists, at the right
+function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: number }) {
     const wait = useAtomValue(runWaitAtom(run.id));
     const digest = useAtomValue(runDigestsAtom)[run.id];
     const face = runLineFace(run, runStage(run, digest, now), wait);
@@ -154,42 +174,54 @@ function FooterRunLine({ run, count, now }: { run: Run; count: number; now: numb
             data-run-line={run.id}
             data-run-tone={face.tone}
             className={cn(
-                "flex min-w-0 items-center rounded-[6px] whitespace-nowrap",
+                "flex h-[18px] min-w-0 items-center gap-2 rounded-[6px] whitespace-nowrap",
                 flashing && changeFlashClass,
                 settling && settleClass
             )}
         >
-            <span className="min-w-0 truncate">
-                {count} {count === 1 ? "run" : "runs"}: {runTitle(run, undefined)}
-            </span>
-            <span className="shrink-0">&nbsp;(</span>
+            <span className="min-w-0 truncate text-ink-mid">{runTitle(run, undefined)}</span>
             <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
                 <span data-run-line-text>{face.text}</span>
             </CrossFade>
-            <span className="shrink-0">)</span>
+            {count != null ? (
+                <span data-run-count className="ml-auto shrink-0 font-mono text-[11px] text-muted">
+                    {plural(count, "run")}
+                </span>
+            ) : null}
         </div>
     );
 }
 
-function ThumbFooter({ runs, now }: { runs: Run[]; now: number }) {
+// one line naming the run a zoom shows first; selected with 2+ runs, the Preview: every run a line, up to the cap
+function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview: boolean }) {
     const runsKey = runs.map((r) => r.id).join(",");
     const waitsAtom = useMemo(
         () => atom((get) => Object.fromEntries(runs.map((r) => [r.id, get(runWaitAtom(r.id))]))),
         [runsKey]
     );
     const run = defaultRun(runs, useAtomValue(waitsAtom));
+    const listing = preview && runs.length > 1;
+    // one flat keyed list in both shapes, so the default run's line keeps its state as the Preview opens and folds
+    const { lines, more } = listing ? previewRuns(runs, run) : { lines: run != null ? [run] : [], more: 0 };
     return (
         <div
             data-thumb-footer
-            className="flex-none border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
+            data-thumb-preview={listing ? "" : undefined}
+            className="flex flex-none flex-col gap-1 border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
         >
-            {run != null ? (
-                <FooterRunLine run={run} count={runs.length} now={now} />
-            ) : (
+            {lines.map((r) => (
+                <FooterRunLine key={r.id} run={r} count={listing ? undefined : runs.length} now={now} />
+            ))}
+            {more > 0 ? (
+                <span data-thumb-more-runs className="flex h-[18px] items-center whitespace-nowrap">
+                    {plural(more, "more run")}
+                </span>
+            ) : null}
+            {run == null ? (
                 <span data-thumb-no-runs className="block truncate">
                     No runs today
                 </span>
-            )}
+            ) : null}
         </div>
     );
 }
@@ -203,7 +235,14 @@ const EDGES: { side: Side; className: string }[] = [
 ];
 const CORNER: Side[] = ["r", "b"];
 
-function DragHandles({ onGrab }: { onGrab: (how: Grab, e: PointerEvent<HTMLElement>) => void }) {
+// off the hovered or selected tile the grip fades rather than unmounting, so a drag from its corner still starts
+function DragHandles({
+    onGrab,
+    selected,
+}: {
+    onGrab: (how: Grab, e: PointerEvent<HTMLElement>) => void;
+    selected: boolean;
+}) {
     return (
         <>
             {EDGES.map(({ side, className }) => (
@@ -221,7 +260,10 @@ function DragHandles({ onGrab }: { onGrab: (how: Grab, e: PointerEvent<HTMLEleme
                 title="Drag to resize width and height"
                 data-tile-grip
                 onPointerDown={(e) => onGrab(CORNER, e)}
-                className="absolute bottom-[3px] right-[3px] z-[1] flex h-5 w-5 cursor-nwse-resize touch-none items-center justify-center text-ink-faint hover:text-accent"
+                className={cn(
+                    "absolute bottom-[3px] right-[3px] z-[1] flex h-5 w-5 cursor-nwse-resize touch-none items-center justify-center text-ink-mid hover:text-accent",
+                    !selected && "opacity-0 group-hover/tile:opacity-100"
+                )}
             >
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                     <path
@@ -342,6 +384,7 @@ function CockpitThumbnailInner({
     const live = useAtomValue(entriesAtomFor(agent.id));
     const entries = lastTurnEntries(entriesToShow(live, agent.previousInfo), THUMB_ROWS);
     const face = STATE_FACE[state];
+    const ask = askSummary(session);
     const nudge = useTileNudge(slot);
     // the morph's timing holds from the zoom until the way back has landed
     const [morphing, setMorphing] = useState(false);
@@ -391,7 +434,7 @@ function CockpitThumbnailInner({
             }}
             style={dragging ? box : { ...shownBox, ...(morphing ? tileMorph : tileSettle) }}
             className={cn(
-                "absolute",
+                "group/tile absolute",
                 !zoomed && "cursor-pointer",
                 !dragging && tileSettleClass,
                 (raised || morphing) && "z-[2]",
@@ -416,21 +459,30 @@ function CockpitThumbnailInner({
                 <div
                     data-tile-header
                     onPointerDown={onGrab ? (e) => onGrab("move", e) : undefined}
-                    className="flex flex-none select-none items-center gap-2 border-b border-border px-[11px] py-2"
+                    // a size container of its own (not the tile, whose zoom body sizes against the board's cqw/cqh),
+                    // so a narrow header drops the project
+                    className={cn(
+                        "@container flex flex-none select-none items-center gap-2 border-b border-border px-[11px] py-2",
+                        selected && !zoomed && "bg-accentbg"
+                    )}
                 >
-                    <span
-                        className={cn(
-                            "h-[7px] w-[7px] shrink-0 rounded-full bg-current",
-                            runtimeMeta(agent.agent).text
-                        )}
-                    />
+                    <RuntimeGlyph provider={agent.agent} className="text-[12px]" />
                     <span
                         data-thumb-name
                         title={agent.project}
-                        className="min-w-0 flex-1 truncate text-[12.5px] font-semibold text-primary"
+                        className="min-w-0 truncate text-[12.5px] font-semibold text-primary"
                     >
                         {agent.name}
                     </span>
+                    {agent.project ? (
+                        <span
+                            data-thumb-project
+                            className="hidden min-w-0 truncate font-mono text-[11px] text-muted @min-[260px]:block"
+                        >
+                            {agent.project}
+                        </span>
+                    ) : null}
+                    <span className="flex-1" />
                     <StateChip state={state} />
                     <span className="shrink-0 font-mono text-[11px] text-muted">
                         {formatAge(displayAgeMs(agent, now))}
@@ -480,14 +532,25 @@ function CockpitThumbnailInner({
                                             still
                                         />
                                     ) : null}
+                                    {ask != null ? (
+                                        <div
+                                            data-thumb-ask
+                                            className="mt-2.5 flex flex-none flex-col gap-[3px] rounded-[8px] border border-warning/45 bg-askingbg px-2.5 py-2"
+                                        >
+                                            <span className="text-[12.5px] font-semibold text-primary">
+                                                {ask.question}
+                                            </span>
+                                            <span className="text-[11.5px] text-ink-mid">{ask.meta}</span>
+                                        </div>
+                                    ) : null}
                                 </div>
-                                <ThumbFooter runs={runs} now={now} />
+                                <ThumbFooter runs={runs} now={now} preview={selected} />
                             </motion.div>
                         )}
                     </AnimatePresence>
                 </div>
             </motion.div>
-            {onGrab ? <DragHandles onGrab={onGrab} /> : null}
+            {onGrab ? <DragHandles onGrab={onGrab} selected={selected && !zoomed} /> : null}
         </motion.div>
     );
 }
