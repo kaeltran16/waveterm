@@ -8,7 +8,7 @@ import { CommitTick } from "./committick";
 // Single source of truth for the in-view dot. Colors mirror the sidebar STATUS_COLOR map (Wave @theme tokens).
 const COLOR: Record<AgentState, string> = {
     asking: "var(--color-warning)",
-    working: "var(--color-accent)",
+    working: "var(--color-working)",
     idle: "var(--color-muted)",
 };
 

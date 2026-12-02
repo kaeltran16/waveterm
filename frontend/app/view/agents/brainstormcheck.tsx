@@ -137,7 +137,7 @@ export function Check({
                                     under !== "working" && "border-warning/45 bg-warning/12"
                                 )}
                             >
-                                <span className={cn(SMALL_DOT, under === "working" ? "bg-success" : "bg-warning")} />
+                                <span className={cn(SMALL_DOT, under === "working" ? "bg-working" : "bg-warning")} />
                                 {under === "working" ? "Back to what the agent is writing" : "Back to the question"}
                             </button>
                         </div>

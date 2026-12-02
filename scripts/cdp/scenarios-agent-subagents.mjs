@@ -52,7 +52,7 @@ const treeSub = `(() => {
     const dot = row?.querySelector("span.rounded-full");
     if (!dot) return { row: false };
     const probe = document.createElement("span");
-    probe.style.backgroundColor = "var(--color-accent)";
+    probe.style.backgroundColor = "var(--color-working)";
     document.body.appendChild(probe);
     const want = getComputedStyle(probe).backgroundColor;
     probe.remove();

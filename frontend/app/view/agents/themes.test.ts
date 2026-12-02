@@ -50,16 +50,17 @@ describe("buildThemeVars — Midnight parity", () => {
 });
 
 describe("color math (via override derivation)", () => {
-    it("accent override propagates to accent-400 and accentbg", () => {
+    it("accent override propagates to accent-400, accentbg and working", () => {
         const vars = buildThemeVars(activePalette("midnight"), { accent: "#66d9ef" });
         expect(vars["--color-accent"]).toBe("#66d9ef");
         expect(vars["--color-accent-400"]).toBe("#66d9ef");
         expect(vars["--color-accentbg"]).toBe("rgba(102, 217, 239, 0.12)");
+        expect(vars["--color-working"]).toBe("#66d9ef");
     });
-    it("status override propagates: success -> success + working", () => {
+    it("status override propagates: success -> success, not working", () => {
         const vars = buildThemeVars(activePalette("midnight"), { success: "#00ff00" });
         expect(vars["--color-success"]).toBe("#00ff00");
-        expect(vars["--color-working"]).toBe("#00ff00");
+        expect(vars["--color-working"]).not.toBe("#00ff00");
     });
     it("no override -> preset accent", () => {
         const vars = buildThemeVars(activePalette("slate"), {});

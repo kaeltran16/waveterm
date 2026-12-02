@@ -394,7 +394,7 @@ export function buildThemeVars(
         "--color-accentbg": rgba(p.accent, 0.12),
         // status
         "--color-success": p.success,
-        "--color-working": p.success,
+        "--color-working": p.accent,
         "--color-success-soft": lighten(p.success, 0.4),
         "--color-warning": p.warning,
         "--color-asking": p.warning,

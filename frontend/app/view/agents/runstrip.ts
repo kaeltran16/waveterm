@@ -10,7 +10,7 @@ import { runSegments, type LaneState } from "./runrail";
 
 export const SEG_FILL: Record<LaneState, string> = {
     done: "bg-success",
-    working: "bg-accent",
+    working: "bg-working",
     asking: "bg-warning",
     lead: "bg-accent",
     pending: "bg-edge-strong",

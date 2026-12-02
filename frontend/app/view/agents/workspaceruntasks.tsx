@@ -52,7 +52,7 @@ const DOT_MORPH = { transitionDuration: `${MOTION.durMacro}s`, transitionTimingF
 
 export const STATE_TEXT: Record<RowDot, string> = {
     merged: "text-muted",
-    working: "text-accent",
+    working: "text-working",
     asked: "text-warning",
     failed: "text-error",
     waits: "text-muted",

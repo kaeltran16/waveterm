@@ -94,8 +94,8 @@ const STATE_FACE: Record<SessionState, { label: string; chip: string; dot: strin
     },
     working: {
         label: "Working",
-        chip: "border-transparent bg-success/10 text-success",
-        dot: "bg-success",
+        chip: "border-transparent bg-working/10 text-working",
+        dot: "bg-working",
         edge: "border-edge-mid group-hover/tile:border-edge-strong",
     },
 };

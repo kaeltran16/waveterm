@@ -58,7 +58,7 @@ import { openBeside } from "./workspacestore";
 
 export const LANE_DOT: Record<LaneState, string> = {
     done: "bg-success",
-    working: "bg-accent pulse-dot",
+    working: "bg-working pulse-dot",
     asking: "bg-warning pulse-dot",
     lead: "bg-muted",
     pending: "border border-muted bg-transparent",
@@ -68,7 +68,7 @@ export const LANE_DOT: Record<LaneState, string> = {
 
 export const LANE_TEXT: Record<LaneState, string> = {
     done: "text-success",
-    working: "text-accent",
+    working: "text-working",
     asking: "text-warning",
     lead: "text-muted",
     pending: "text-muted",

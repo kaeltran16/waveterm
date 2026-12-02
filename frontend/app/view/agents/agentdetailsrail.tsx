@@ -49,7 +49,7 @@ import { focusSubagentAtom, openSubagent, subagentsByIdAtom } from "./subagentss
 import { TokenUsageSection } from "./tokenusagesection";
 
 const SUB_COLOR: Record<SubagentState, string> = {
-    working: "var(--color-accent)",
+    working: "var(--color-working)",
     success: "var(--color-success)",
     failure: "var(--color-error)",
     done: "var(--color-muted)",

@@ -50,7 +50,7 @@ colors:
   asking: "#e6b450"
   warning-soft: "#f0d79f"
   success: "#54c79a"
-  working: "#54c79a"
+  working: "#5e9cff"
   success-soft: "#bfe6d6"
   on-warning: "#1a1306"
   askingbg: "rgba(230, 180, 80, 0.12)"
@@ -170,8 +170,8 @@ designed to be operated entirely from the keyboard; the mouse is a fallback).
 The visual identity is **midnight ink + periwinkle accent**. Backgrounds are
 near-black blue-greys layered in a tonal surface ramp; text rides an ink ramp
 that steps from `ink-faint` through `muted` to near-white; interaction is
-driven by a single periwinkle accent (`#5e9cff`). Status is semantic and never
-color-alone: amber = asking, green = working, red = error.
+driven by a single periwinkle accent (`#5e9cff`), which also marks work in progress. Status is semantic and
+never color-alone: accent = working, amber = asking, red = error, green = done.
 
 Typography pairs **Hanken Grotesk** (UI voice) with **JetBrains Mono**
 (technical data, terminal, code). Motion is functional-first: it exists only
@@ -236,7 +236,8 @@ Don'ts): `ink-faint 3.54:1 < muted 5.18:1 < ink-mid 7.56:1 < secondary
 
 ### Status (semantic, never color alone)
 
-- **`working` / `success` `#54c79a`** (green), **`asking` / `warning`
+- **`working`** is the accent (the token follows the theme's accent), **`success` `#54c79a`** (green: done,
+  landed, passed), **`asking` / `warning`
   `#e6b450`** (amber), **`error` `#e0726c`** (red), each with a `-soft`
   variant for tinted fills; **`on-warning` `#1a1306`** for text on filled
   amber badges, **`askingbg` `rgba(230,180,80,0.12)`** for asking-tint fills

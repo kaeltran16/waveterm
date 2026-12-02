@@ -14,7 +14,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SwitcherGroup, SwitcherRow } from "./boardtalkmodel";
 
 const MARK: Record<NonNullable<SwitcherRow["mark"]>, { label: string; text: string; dot: string }> = {
-    answering: { label: "answering", text: "text-success", dot: "bg-working pulse-dot" },
+    answering: { label: "answering", text: "text-working", dot: "bg-working pulse-dot" },
     asks: { label: "asks you", text: "text-warning", dot: "bg-warning pulse-glow" },
     failed: { label: "failed", text: "text-error", dot: "bg-error" },
     wontopen: { label: "won't open", text: "text-error", dot: "bg-error" },

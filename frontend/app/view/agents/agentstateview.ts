@@ -13,7 +13,7 @@ export const STATE_TONE_COLOR: Record<StateTone, string> = {
     warning: "var(--color-warning)",
     accent: "var(--color-accent)",
     asking: "var(--color-warning)",
-    working: "var(--color-accent)",
+    working: "var(--color-working)",
     idle: "var(--color-muted)",
 };
 

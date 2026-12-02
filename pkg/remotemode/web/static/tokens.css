@@ -56,7 +56,7 @@
     --color-feed-summary: #9aa3ad;
     --color-feed-time: #4f565f;
     --color-feed-glyph: #454c55;
-    --color-working: #54c79a;
+    --color-working: var(--color-accent);
     --color-conn-1: #53b4ea;
     --color-conn-2: #aa67ff;
     --color-conn-3: #fda7fd;

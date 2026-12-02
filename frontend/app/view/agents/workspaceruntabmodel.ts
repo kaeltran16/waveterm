@@ -40,7 +40,7 @@ export type RowDot = "merged" | "working" | "asked" | "failed" | "waits";
 // unpulsed fills, for the head strip; waits is the strip's empty track as the rail's strip draws it
 export const STRIP_FILL: Record<RowDot, string> = {
     merged: "bg-success",
-    working: "bg-accent",
+    working: "bg-working",
     asked: "bg-warning",
     failed: "bg-error",
     waits: "bg-edge-strong",
@@ -48,7 +48,7 @@ export const STRIP_FILL: Record<RowDot, string> = {
 
 export const ROW_DOT: Record<RowDot, string> = {
     merged: "bg-success",
-    working: "bg-accent pulse-dot",
+    working: "bg-working pulse-dot",
     asked: "bg-warning pulse-dot",
     failed: "bg-error",
     waits: "bg-ink-faint",

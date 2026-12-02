@@ -84,7 +84,7 @@
     --color-feed-summary: #9aa3ad; /* tool-line summary text */
     --color-feed-time: #4f565f; /* tool-line faint meta */
     --color-feed-glyph: #454c55; /* drag handle glyph */
-    --color-working: #54c79a;
+    --color-working: var(--color-accent);
 
     /* Connection status icon palette (legacy block/connectionbutton; identity, never theme-derived) */
     --color-conn-1: #53b4ea;
@@ -451,7 +451,7 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
 .scan-line {
     height: 2px;
     width: 28%;
-    background: color-mix(in oklab, var(--color-success) 75%, transparent);
+    background: color-mix(in oklab, var(--color-working) 75%, transparent);
     animation: scanSweep 1.8s ease-in-out infinite;
 }
 
