@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/authkey"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/blocklogger"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/filestore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -428,6 +429,7 @@ func main() {
 		memgate.SetRoomHook(orchestrate.KickHeldRuns)
 		memgate.StartLoop(context.Background())
 		orchestrate.StartWatchdog(context.Background()) // dag advance + stall detection tick
+		conductor.StartLoops(context.Background())      // an autonomous initiative's conductor: wakes, restarts, usage limits
 	}
 	agentask.AnswerHook = wshserver.RecordAskAnswered // one ask lifecycle row per delivered answer, whichever surface delivered it
 	blocklogger.InitBlockLogger()

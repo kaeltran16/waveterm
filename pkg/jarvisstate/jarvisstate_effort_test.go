@@ -101,3 +101,22 @@ func TestEffortSummaryBlockedChunkCarriesNeedsAndAge(t *testing.T) {
 		t.Errorf("a done chunk carries Blocked %+v", s.Chunks[3].Blocked)
 	}
 }
+
+func TestEffortSummaryCarriesAutonomyWithoutPending(t *testing.T) {
+	eff := &waveobj.Effort{OID: "eff-3", Autonomy: &waveobj.EffortAutonomy{
+		State: waveobj.EffortAuto_CheckIn, Conductor: "tab:t1", Pending: []string{"initiative: resumed"},
+	}}
+	got := EffortSummaryOf(eff).Autonomy
+	if got == nil || got.State != waveobj.EffortAuto_CheckIn || got.Conductor != "tab:t1" {
+		t.Fatalf("summary autonomy = %+v", got)
+	}
+	if got.Pending != nil {
+		t.Errorf("summary carries Pending %v", got.Pending)
+	}
+	if len(eff.Autonomy.Pending) != 1 {
+		t.Errorf("the effort's own Pending was cleared: %v", eff.Autonomy.Pending)
+	}
+	if EffortSummaryOf(&waveobj.Effort{OID: "plain"}).Autonomy != nil {
+		t.Error("an ordinary initiative's summary has autonomy")
+	}
+}

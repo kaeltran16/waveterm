@@ -506,3 +506,29 @@ func TestFailedOrNoopChangesPublishNothing(t *testing.T) {
 		t.Fatalf("published %v for changes that wrote nothing", got)
 	}
 }
+
+func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
+	useTempRoot(t)
+	e := mustCreate(t, &waveobj.Effort{Title: "Autonomous", Autonomy: &waveobj.EffortAutonomy{
+		State: waveobj.EffortAuto_Auto, Conductor: "tab:t1", Baseline: 6, Pending: []string{"initiative: resumed"},
+		Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
+	}})
+	got, err := Get(context.Background(), e.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got.Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Conductor != "tab:t1" || a.Baseline != 6 ||
+		!slices.Equal(a.Pending, []string{"initiative: resumed"}) || a.Merge == nil || a.Merge.Reason != "dirty" {
+		t.Fatalf("autonomy lost in the round trip: %+v", a)
+	}
+	a.Pending[0] = "mutated"
+	a.Merge.Notes[0] = "mutated"
+	again, err := Get(context.Background(), e.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.Merge.Notes[0] != "n" {
+		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
+	}
+}

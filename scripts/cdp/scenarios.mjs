@@ -234,6 +234,11 @@ import { SESSIONS_KIT } from "./scenarios-shared.mjs";
 import { BOARDS_ASK_SCENARIOS } from "./scenarios-boards-ask.mjs";
 import { BOARDS_WORKSPACE_SCENARIOS } from "./scenarios-boards-workspace.mjs";
 import { BOARDS_TRANSCRIPT_SCENARIOS } from "./scenarios-boards-transcript.mjs";
+import { AUTO_NEW_SCENARIOS } from "./scenarios-auto-new.mjs";
+import { AUTO_HUB_SCENARIOS } from "./scenarios-auto-hub.mjs";
+import { AUTO_PLAN_SCENARIOS } from "./scenarios-auto-plan.mjs";
+import { AUTO_TILE_SCENARIOS } from "./scenarios-auto-tile.mjs";
+import { AUTO_KICKOFF_SCENARIOS } from "./scenarios-auto-kickoff.mjs";
 
 
 export const SCENARIOS = [
@@ -452,6 +457,11 @@ export const SCENARIOS = [
     ...BOARDS_ASK_SCENARIOS,
     ...BOARDS_WORKSPACE_SCENARIOS,
     ...BOARDS_TRANSCRIPT_SCENARIOS,
+    ...AUTO_NEW_SCENARIOS,
+    ...AUTO_HUB_SCENARIOS,
+    ...AUTO_PLAN_SCENARIOS,
+    ...AUTO_TILE_SCENARIOS,
+    ...AUTO_KICKOFF_SCENARIOS,
     // last: its fixture roster stands in for the live one until its teardown reloads
     agentComposer,
 ];

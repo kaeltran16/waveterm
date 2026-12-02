@@ -910,13 +910,67 @@ type Effort struct {
 	Events    []EffortEvent `json:"events,omitempty"` // delta-source event log (six kinds)
 	// Jira is the last-seen copy of the Ticket's Jira issue; nil until Arc has read it. Changing the
 	// ticket clears it, so it never describes a different key.
-	Jira      *EffortJira `json:"jira,omitempty"`
-	CreatedTs int64       `json:"createdts"`
-	UpdatedTs int64       `json:"updatedts"`
-	Meta      MetaMapType `json:"meta"`
+	Jira *EffortJira `json:"jira,omitempty"`
+	// Autonomy is the autonomous mode's record; nil for an ordinary initiative.
+	Autonomy  *EffortAutonomy `json:"autonomy,omitempty"`
+	CreatedTs int64           `json:"createdts"`
+	UpdatedTs int64           `json:"updatedts"`
+	Meta      MetaMapType     `json:"meta"`
 }
 
 func (*Effort) GetOType() string { return OType_Effort }
+
+// EffortAutonomy.State values. Kept apart from Effort.Status, whose "paused" means something else.
+const (
+	EffortAuto_Kickoff = "kickoff"
+	EffortAuto_Auto    = "auto"
+	EffortAuto_Paused  = "paused"
+	EffortAuto_CheckIn = "checkin"
+	EffortAuto_Usage   = "usage"
+	EffortAuto_Stopped = "stopped"
+	EffortAuto_Review  = "review"
+	EffortAuto_Done    = "done"
+)
+
+// EffortAutonomy is the state of an initiative driven by a conductor session: one record every surface and the
+// start gate read.
+type EffortAutonomy struct {
+	State        string   `json:"state"`
+	PausedFrom   string   `json:"pausedfrom,omitempty"` // the state Resume returns to
+	PausedTs     int64    `json:"pausedts,omitempty"`
+	Conductor    string   `json:"conductor,omitempty"` // "tab:<id>"
+	Harness      string   `json:"harness,omitempty"`
+	Goal         string   `json:"goal,omitempty"`
+	Landing      string   `json:"landing,omitempty"` // "branch" | "main"
+	Branch       string   `json:"branch,omitempty"`
+	Worktree     string   `json:"worktree,omitempty"`
+	Kickoff      string   `json:"kickoff,omitempty"` // absolute path
+	Report       string   `json:"report,omitempty"`  // absolute path
+	Summary      string   `json:"summary,omitempty"`
+	HandoffTs    int64    `json:"handoffts,omitempty"`
+	Baseline     int      `json:"baseline,omitempty"`
+	CheckInTs    int64    `json:"checkints,omitempty"`
+	UsageResetTs int64    `json:"usageresetts,omitempty"`
+	Pending      []string `json:"pending,omitempty"` // lines owed to the conductor, persisted so a restart loses none
+	Merge        *RunLand `json:"merge,omitempty"`
+	Acked        bool     `json:"acked,omitempty"`
+	StartedTs    int64    `json:"startedts,omitempty"`
+}
+
+// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending or Merge with a caller.
+func (a *EffortAutonomy) Clone() *EffortAutonomy {
+	if a == nil {
+		return nil
+	}
+	c := *a
+	c.Pending = slices.Clone(a.Pending)
+	if a.Merge != nil {
+		m := *a.Merge
+		m.Notes = slices.Clone(a.Merge.Notes)
+		c.Merge = &m
+	}
+	return &c
+}
 
 type EffortJira struct {
 	Summary        string          `json:"summary"`

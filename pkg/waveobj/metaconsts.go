@@ -75,6 +75,7 @@ const (
 	MetaKey_SessionLabel                     = "session:label"
 	MetaKey_SessionProject                   = "session:project"
 	MetaKey_SessionEffort                    = "session:effort"
+	MetaKey_SessionConductor                 = "session:conductor"
 	MetaKey_SessionBrainstorm                = "session:brainstorm"
 	MetaKey_SessionCollapsedGroups           = "session:collapsedgroups"
 

@@ -81,6 +81,7 @@ type MetaTSType struct {
 	SessionLabel           string   `json:"session:label,omitempty"`           // tab (user-set custom name; overrides the agent-derived row label)
 	SessionProject         string   `json:"session:project,omitempty"`         // tab (launch-time project name; roster group + boot label below the ai-title)
 	SessionEffort          string   `json:"session:effort,omitempty"`          // tab ("effort:<oid>": the initiative the session was launched from, or last read or wrote through `wsh effort`)
+	SessionConductor       string   `json:"session:conductor,omitempty"`       // tab ("effort:<oid>": the tab is that autonomous initiative's conductor)
 	SessionBrainstorm      string   `json:"session:brainstorm,omitempty"`      // tab (absolute path of the brainstorm.json the session's agent writes)
 	SessionCollapsedGroups []string `json:"session:collapsedgroups,omitempty"` // workspace
 	SessionsPinned         []string `json:"sessions:pinned,omitempty"`         // client (Sessions surface pins: row keys "<runtime>:<id>" or "run:<runId>")

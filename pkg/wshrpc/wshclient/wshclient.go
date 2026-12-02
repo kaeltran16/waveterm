@@ -510,6 +510,12 @@ func DetachDossierEdgeCommand(w *wshutil.WshRpc, data wshrpc.CommandDossierEdgeD
 	return err
 }
 
+// command "effortauto", wshserver.EffortAutoCommand
+func EffortAutoCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortAutoData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortMutateRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortMutateRtnData](w, "effortauto", data, opts)
+	return resp, err
+}
+
 // command "effortcreate", wshserver.EffortCreateCommand
 func EffortCreateCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortCreateData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortCreateRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortCreateRtnData](w, "effortcreate", data, opts)
@@ -531,6 +537,12 @@ func EffortGetCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortGetData, opts 
 // command "effortlist", wshserver.EffortListCommand
 func EffortListCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortListData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortListRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortListRtnData](w, "effortlist", data, opts)
+	return resp, err
+}
+
+// command "effortmerge", wshserver.EffortMergeCommand
+func EffortMergeCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortMergeData, opts *wshrpc.RpcOpts) (*waveobj.RunLand, error) {
+	resp, err := sendRpcRequestCallHelper[*waveobj.RunLand](w, "effortmerge", data, opts)
 	return resp, err
 }
 

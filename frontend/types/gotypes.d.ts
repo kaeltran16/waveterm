@@ -1191,6 +1191,21 @@ declare global {
         runoref: string;
     };
 
+    // wshrpc.CommandEffortAutoData
+    type CommandEffortAutoData = {
+        effortoid: string;
+        action: string;
+        workspaceid?: string;
+        runtime?: string;
+        landing?: string;
+        done?: string;
+        notdoing?: string;
+        failedif?: string;
+        report?: string;
+        summary?: string;
+        sourceblock?: string;
+    };
+
     // wshrpc.CommandEffortChunkSeed
     type CommandEffortChunkSeed = {
         label: string;
@@ -1204,6 +1219,10 @@ declare global {
         ticket?: string;
         parentoid?: string;
         chunks?: CommandEffortChunkSeed[];
+        autonomous?: boolean;
+        goal?: string;
+        workspaceid?: string;
+        runtime?: string;
     };
 
     // wshrpc.CommandEffortCreateRtnData
@@ -1236,6 +1255,11 @@ declare global {
     // wshrpc.CommandEffortListRtnData
     type CommandEffortListRtnData = {
         efforts: EffortSummary[];
+    };
+
+    // wshrpc.CommandEffortMergeData
+    type CommandEffortMergeData = {
+        effortoid: string;
     };
 
     // wshrpc.CommandEffortMutateData
@@ -2659,8 +2683,33 @@ declare global {
         notes?: EffortNote[];
         events?: EffortEvent[];
         jira?: EffortJira;
+        autonomy?: EffortAutonomy;
         createdts: number;
         updatedts: number;
+    };
+
+    // waveobj.EffortAutonomy
+    type EffortAutonomy = {
+        state: string;
+        pausedfrom?: string;
+        pausedts?: number;
+        conductor?: string;
+        harness?: string;
+        goal?: string;
+        landing?: string;
+        branch?: string;
+        worktree?: string;
+        kickoff?: string;
+        report?: string;
+        summary?: string;
+        handoffts?: number;
+        baseline?: number;
+        checkints?: number;
+        usageresetts?: number;
+        pending?: string[];
+        merge?: RunLand;
+        acked?: boolean;
+        startedts?: number;
     };
 
     // waveobj.EffortChunk
@@ -2775,6 +2824,7 @@ declare global {
         updatedts: number;
         lastnote?: EffortLastNote;
         ticketseen?: EffortTicketSeen;
+        autonomy?: EffortAutonomy;
     };
 
     // wshrpc.EffortTicketSeen
@@ -3386,6 +3436,7 @@ declare global {
         "session:label"?: string;
         "session:project"?: string;
         "session:effort"?: string;
+        "session:conductor"?: string;
         "session:brainstorm"?: string;
         "session:collapsedgroups"?: string[];
         "sessions:pinned"?: string[];
