@@ -70,6 +70,11 @@ var (
 	goSettle      = func(settle func()) { go settle() }
 )
 
+// StoppedParentNotice, when set (by pkg/conductor, which imports this package), is offered a worker's notice whose
+// parent has no process, before it is held: true means the parent took it as owed and restarts for it. Called under
+// lifeMu, so it must not resume the parent itself.
+var StoppedParentNotice func(ctx context.Context, parentTabId, notice string) bool
+
 // NoteStatus applies an agent's status report to the workers: a worker idle after its parent's turn notifies the
 // parent and stops once its answer is written, and a parent whose agent runs receives the notices held for it.
 func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
@@ -199,6 +204,13 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		return
 	}
 	if !agentLive(parentTab.OID, parentBlock) {
+		notice := agentmsg.WorkerNotice(tab.Name, tab.OID)
+		if StoppedParentNotice != nil && StoppedParentNotice(ctx, parentTab.OID, notice) {
+			if err := stopLocked(ctx, tab.OID, false); err != nil {
+				logErr("stopping worker %s after its notice: %v", tab.OID, err)
+			}
+			return
+		}
 		if err := setBlockMeta(ctx, blockId, MetaNoticeHeld, true); err != nil {
 			logErr("holding the notice of worker %s: %v", tab.OID, err)
 		}
@@ -275,7 +287,8 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	// its tasks died with it
 	delete(standingBy, blockId)
 	tab, _ := loadTab(ctx, tabId)
-	if tab == nil || ParentOf(tab) == "" {
+	// a conductor, the one session no agent starts, resumes like a worker and replays like one
+	if tab == nil || (ParentOf(tab) == "" && !tab.Meta.HasKey(waveobj.MetaKey_SessionConductor)) {
 		return
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
@@ -411,6 +424,16 @@ func backgroundTasksRunning(tab *waveobj.Tab, block *waveobj.Block) bool {
 		return false
 	}
 	return agentsessions.RunningBackgroundTasks(transcript, tab.Meta.GetString(metaTabHarness, ""), now()) > 0
+}
+
+// BackgroundTasksRunning reports whether the agent's transcript shows a background task it started still running.
+func BackgroundTasksRunning(tab *waveobj.Tab, block *waveobj.Block) bool {
+	return backgroundTasksRunning(tab, block)
+}
+
+// WorkerTabs are the worker tabs whose parent is tabId, each with a block.
+func WorkerTabs(ctx context.Context, tabId string) []*waveobj.Tab {
+	return childTabs(ctx, tabId)
 }
 
 func hasRunningChild(ctx context.Context, tabId string) bool {

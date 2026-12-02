@@ -1,0 +1,310 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package conductor
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+const typedCompact = "compact"
+
+// fakes stands in for the processes: a block runs while the test says so and its block is armed, so a stop the code
+// makes reads as stopped and a resume as running. typed is what reached the session, in order; started the prompt each
+// process start (a first start or a resume) ran with.
+type fakes struct {
+	mu       sync.Mutex
+	running  map[string]bool
+	typed    []string
+	started  []string
+	root     string
+	resumeCh chan string
+}
+
+func fake(t *testing.T) *fakes {
+	t.Helper()
+	f := &fakes{running: map[string]bool{}, root: t.TempDir(), resumeCh: make(chan string, 8)}
+	t.Cleanup(effortstore.UseRootForTest(f.root))
+	t.Cleanup(memgate.SetStoreDirForTest(t.TempDir()))
+	t.Cleanup(memgate.SetFreeForTest(func() (uint64, error) { return ^uint64(0), nil }))
+	prevRunning, prevLine, prevCompact := sessionRunning, sendLine, sendCompact
+	sessionRunning = func(blockId string) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.running[blockId] && armed(t, blockId)
+	}
+	sendLine = func(_ string, text string) { f.record(text) }
+	sendCompact = func(string) { f.record(typedCompact) }
+	t.Cleanup(agentworker.SetStartForTest(func(_ context.Context, _, blockId string) error {
+		prompt := blockMeta(t, blockId).GetStringList(waveobj.MetaKey_CmdArgs)
+		f.mu.Lock()
+		f.running[blockId] = true
+		f.started = append(f.started, prompt[len(prompt)-1])
+		f.mu.Unlock()
+		f.resumeCh <- prompt[len(prompt)-1]
+		return nil
+	}))
+	t.Cleanup(func() {
+		sessionRunning, sendLine, sendCompact = prevRunning, prevLine, prevCompact
+		mu.Lock()
+		clear(sessions)
+		mu.Unlock()
+	})
+	return f
+}
+
+func (f *fakes) record(text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.typed = append(f.typed, text)
+}
+
+func (f *fakes) typedLines() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.typed)
+}
+
+func (f *fakes) startPrompts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.started)
+}
+
+type seeded struct {
+	oid, tabId, blockId string
+}
+
+// conductor seeds an auto initiative and its conductor's tab, stored as a start leaves it, running when running is
+// set.
+func (f *fakes) conductor(t *testing.T, running bool) seeded {
+	t.Helper()
+	ctx := context.Background()
+	oid := uuid.NewString()
+	tabId, blockORef := seedTab(t, waveobj.MetaMapType{
+		waveobj.MetaKey_SessionConductor: "effort:" + oid,
+		waveobj.MetaKey_SessionAgent:     "claude",
+	})
+	blockId := blockORef[len("block:"):]
+	meta := waveobj.MetaMapType{
+		waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd,
+		waveobj.MetaKey_CmdCwd:     t.TempDir(),
+		agentworker.MetaSessionId:  "sess-" + oid[:8],
+		"agent:baseargs":           []string{"--permission-mode", "bypassPermissions"},
+	}
+	if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, blockId), meta, false); err != nil {
+		t.Fatal(err)
+	}
+	e := &waveobj.Effort{OID: oid, Title: "parser", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + tabId}}
+	if err := effortstore.Create(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.running[blockId] = running
+	f.mu.Unlock()
+	t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId}) })
+	return seeded{oid, tabId, blockId}
+}
+
+// status publishes the conductor's status as of at and hands it to NoteStatus, as publishEvent does.
+func (s seeded) status(t *testing.T, state, hook string, at time.Time) {
+	t.Helper()
+	ev := blockcontroller.AgentStatusEvent(s.blockId, state, "claude", at.UnixMilli())
+	data := ev.Data.(baseds.AgentStatusData)
+	data.Hook = hook
+	ev.Data = data
+	wps.Broker.Publish(ev)
+	NoteStatus(context.Background(), &data)
+}
+
+func (s seeded) ended(t *testing.T) {
+	t.Helper()
+	ev := blockcontroller.AgentStatusEvent(s.blockId, baseds.AgentState_Idle, "claude", time.Now().UnixMilli())
+	data := ev.Data.(baseds.AgentStatusData)
+	data.Ended = true
+	ev.Data = data
+	wps.Broker.Publish(ev)
+	NoteStatus(context.Background(), &data)
+}
+
+// contextAt reports the conductor's context share, as its status line does.
+func (s seeded) contextAt(pct float64) {
+	NoteStatus(context.Background(), &baseds.AgentStatusData{ORef: "block:" + s.blockId, Usage: &baseds.AgentUsage{ContextPct: pct}})
+}
+
+func (s seeded) pending(t *testing.T) []string {
+	t.Helper()
+	e, err := effortstore.Get(context.Background(), s.oid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.Autonomy.Pending
+}
+
+func armed(t *testing.T, blockId string) bool {
+	t.Helper()
+	return blockMeta(t, blockId).GetString(waveobj.MetaKey_Controller, "") != ""
+}
+
+func blockMeta(t *testing.T, blockId string) waveobj.MetaMapType {
+	t.Helper()
+	b, err := wstore.DBMustGet[*waveobj.Block](context.Background(), blockId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Meta
+}
+
+func TestLinePostedWhileWorkingIsTypedJoinedOnceIdle(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	ctx := context.Background()
+	c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now())
+
+	Post(ctx, c.oid, "initiative: run aaaa1111 landed (chunk parser)")
+	Post(ctx, c.oid, "initiative: chunk unblocked: lexer")
+	if got := f.typedLines(); len(got) != 0 {
+		t.Fatalf("typed %q into a conductor at work", got)
+	}
+	// the record on disk, not a cached copy, holds what is owed
+	effortstore.UseRootForTest(f.root)
+	if got := c.pending(t); len(got) != 2 {
+		t.Fatalf("pending after a reload %q, want both lines owed", got)
+	}
+
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+	want := []string{"initiative: run aaaa1111 landed (chunk parser)\ninitiative: chunk unblocked: lexer"}
+	if got := f.typedLines(); !slices.Equal(got, want) {
+		t.Fatalf("typed %q, want the queue joined once: %q", got, want)
+	}
+	if got := c.pending(t); len(got) != 0 {
+		t.Errorf("pending %q after delivery, want none", got)
+	}
+	c.status(t, baseds.AgentState_Waiting, baseds.AgentHook_Notification, time.Now())
+	if got := f.typedLines(); len(got) != 1 {
+		t.Errorf("typed %q: a delivered line went twice", got)
+	}
+}
+
+func TestLinePostedToAStoppedConductorResumesItAfterAdmission(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, false)
+	ctx := context.Background()
+	// an empty book always admits, so another claim holds the memory
+	held, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{RunId: "run-1", TaskId: "t-1", Role: memgate.RoleWorker}})
+	if !ok {
+		t.Fatal("an empty book must admit")
+	}
+	t.Cleanup(held.Release)
+	free := uint64(0)
+	t.Cleanup(memgate.SetFreeForTest(func() (uint64, error) { return free, nil }))
+
+	Post(ctx, c.oid, "initiative: resumed")
+	if got := f.startPrompts(); len(got) != 0 {
+		t.Fatalf("resumed %q past a refused admission", got)
+	}
+	if got := c.pending(t); !slices.Equal(got, []string{"initiative: resumed"}) {
+		t.Fatalf("pending %q after a refused admission, want the line still owed", got)
+	}
+
+	Post(ctx, c.oid, "initiative: usage limit reset")
+	free = ^uint64(0)
+	sessionTick(ctx)
+	want := []string{"initiative: resumed\ninitiative: usage limit reset"}
+	if got := f.startPrompts(); !slices.Equal(got, want) {
+		t.Fatalf("resumed with %q, want its own session resumed with the lines %q", got, want)
+	}
+	if got := blockMeta(t, c.blockId).GetStringList(waveobj.MetaKey_CmdArgs); got[0] != "--resume" || got[1] != "sess-"+c.oid[:8] {
+		t.Errorf("args %q, want its own session resumed", got)
+	}
+	if got := c.pending(t); len(got) != 0 {
+		t.Errorf("pending %q after the resume, want none", got)
+	}
+}
+
+func TestCompactionBeforeALineAtAChunkBoundary(t *testing.T) {
+	landed := "initiative: run aaaa1111 landed (chunk parser)"
+	cases := []struct {
+		name string
+		pct  float64
+		line string // "" posts nothing
+		want []string
+	}{
+		{"landed at 60%", 60, landed, []string{typedCompact, landed}},
+		{"held at 70%", 70, "initiative: run aaaa1111 held: Final failed", []string{typedCompact, "initiative: run aaaa1111 held: Final failed"}},
+		{"landed under 60%", 59, landed, []string{landed}},
+		{"not a chunk boundary at 70%", 70, "initiative: chunk unblocked: lexer", []string{"initiative: chunk unblocked: lexer"}},
+		{"any prompt at 85%", 85, "", []string{typedCompact}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, true)
+			ctx := context.Background()
+			c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now())
+			c.contextAt(tc.pct)
+			if tc.line != "" {
+				Post(ctx, c.oid, tc.line)
+			}
+
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+			// the compaction's own turn: it works, then its session starts again at the prompt
+			c.status(t, baseds.AgentState_Working, "", time.Now().Add(time.Millisecond))
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(2*time.Millisecond))
+			if got := f.typedLines(); !slices.Equal(got, tc.want) {
+				t.Fatalf("typed %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLineWaitsForTheCompactionToFinish(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	ctx := context.Background()
+	c.contextAt(70)
+	Post(ctx, c.oid, "initiative: run aaaa1111 landed")
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+	// claude's idle notification lands while the compaction has not begun
+	c.status(t, baseds.AgentState_Waiting, baseds.AgentHook_Notification, time.Now().Add(time.Millisecond))
+	if got := f.typedLines(); !slices.Equal(got, []string{typedCompact}) {
+		t.Fatalf("typed %q, want only the compaction until it finishes", got)
+	}
+}
+
+// a worker's notice held for a stopped conductor is owed to it, and restarts it
+func TestWorkerNoticeForAStoppedConductorResumesIt(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, false)
+	plainTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionAgent: "claude"})
+
+	if agentworker.StoppedParentNotice(context.Background(), plainTab, "notice") {
+		t.Fatal("a tab that is no conductor took a notice")
+	}
+	if !agentworker.StoppedParentNotice(context.Background(), c.tabId, "[worker notice]") {
+		t.Fatal("the conductor did not take the notice")
+	}
+	select {
+	case got := <-f.resumeCh:
+		if got != "[worker notice]" {
+			t.Fatalf("resumed with %q, want the notice", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the conductor was not resumed for the notice")
+	}
+}

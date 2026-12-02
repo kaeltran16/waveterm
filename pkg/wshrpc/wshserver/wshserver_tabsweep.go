@@ -5,10 +5,12 @@ package wshserver
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -124,10 +126,14 @@ func liveWorkspaceTabs(ctx context.Context, wsId string) (*waveobj.Workspace, []
 	return ws, live
 }
 
-// keepsItself reports whether a tab stays on its own account: a plain terminal, a brainstorm session still reading,
-// or a tab of an unfinished run.
+// keepsItself reports whether a tab stays on its own account: a plain terminal, the conductor of an initiative still in
+// the autonomous mode (its session is resumed when a line is owed to it), a brainstorm session still reading, or a tab
+// of an unfinished run.
 func keepsItself(tab *waveobj.Tab, runs *sweepRuns) bool {
 	if tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") == "" {
+		return true
+	}
+	if oid := effortstore.BareOID(tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "")); oid != "" && autonomousLive(runs.ctx, oid) {
 		return true
 	}
 	// ResumeBrainstormSessions re-arms it
@@ -148,6 +154,18 @@ func keepsItself(tab *waveobj.Tab, runs *sweepRuns) bool {
 		return owner.Mode == jarvis.RunMode_Orchestrator
 	}
 	return true
+}
+
+// autonomousLive reports whether the initiative is in the autonomous mode and not done.
+func autonomousLive(ctx context.Context, oid string) bool {
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		if !errors.Is(err, wstore.ErrNotFound) {
+			log.Printf("tab sweep: loading initiative %s of a conductor tab: %v", oid, err)
+		}
+		return false
+	}
+	return e.Autonomy != nil && e.Autonomy.State != waveobj.EffortAuto_Done
 }
 
 func owesNotice(ctx context.Context, tab *waveobj.Tab) bool {

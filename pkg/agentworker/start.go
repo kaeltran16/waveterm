@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"strings"
 	"time"
@@ -71,44 +72,106 @@ func Start(ctx context.Context, data wshrpc.CommandAgentsStartData) (*wshrpc.Com
 		return nil, err
 	}
 
-	ctx = waveobj.ContextWithUpdates(ctx)
-	defer func() { wps.Broker.SendUpdateEvents(waveobj.ContextGetUpdatesRtn(ctx)) }()
 	// the tab's name is the one its notices and wsh agents list show; session:label is the tree's and the cockpit's,
 	// which outlives a reload as the agent's own title does not
 	name := workerName(data.Prompt)
-	tabId, blockId, err := jarvis.OpenAgentTab(ctx, jarvis.AgentTabSpec{
-		WorkspaceId: parent.workspaceId,
-		TabName:     name,
-		TabMeta: waveobj.MetaMapType{
-			metaTabHarness:               launch.Harness,
-			metaTabProject:               parent.tab.Meta.GetString(metaTabProject, ""),
-			waveobj.MetaKey_SessionLabel: name,
-			MetaParentTab:                parent.tab.OID,
+	tabId, err := launchTab(ctx, tabLaunch{
+		spec: jarvis.AgentTabSpec{
+			WorkspaceId: parent.workspaceId,
+			TabName:     name,
+			TabMeta: waveobj.MetaMapType{
+				metaTabHarness:               launch.Harness,
+				metaTabProject:               parent.tab.Meta.GetString(metaTabProject, ""),
+				waveobj.MetaKey_SessionLabel: name,
+				MetaParentTab:                parent.tab.OID,
+			},
+			BlockMeta: workerBlockMeta(launch, cwd, sessionId, prompt),
 		},
-		BlockMeta: workerBlockMeta(launch, cwd, sessionId, prompt),
+		cwd: cwd, parentCwd: parent.cwd, branch: data.Worktree, harness: launch.Harness,
 	})
 	if err != nil {
 		return nil, err
 	}
-	claim, err := Admit(cwd, tabId)
-	if err != nil {
-		removeTab(ctx, parent.workspaceId, tabId)
-		return nil, err
+	return &wshrpc.CommandAgentsStartRtnData{TabId: tabId, Harness: launch.Harness, Cwd: cwd}, nil
+}
+
+// unattendedPermissionMode is the mode a session no agent started runs in: nobody is there to answer a prompt.
+const unattendedPermissionMode = "bypassPermissions"
+
+// SessionStart is an agent session no agent starts (an autonomous initiative's conductor). TabMeta is added to the
+// harness and label the start sets.
+type SessionStart struct {
+	WorkspaceId, Cwd, Harness, Name, Prompt string
+	TabMeta                                 waveobj.MetaMapType
+}
+
+// StartSession opens and starts an un-parented agent session through a worker's launch and memory admission, with
+// permission prompts skipped. Like Start it leaves nothing behind on a refusal.
+func StartSession(ctx context.Context, s SessionStart) (string, error) {
+	if strings.TrimSpace(s.Prompt) == "" {
+		return "", fmt.Errorf("the session's prompt is empty")
 	}
-	if err := prepareDir(ctx, parent.cwd, cwd, data.Worktree, launch.Harness); err != nil {
-		abandon(ctx, claim, parent.workspaceId, tabId)
-		return nil, err
+	if s.WorkspaceId == "" || s.Cwd == "" {
+		return "", fmt.Errorf("a session needs a workspace and a directory")
+	}
+	launch, err := ComposeLaunch(SessionOptions{Harness: s.Harness}, Parent{Harness: s.Harness, PermissionMode: unattendedPermissionMode})
+	if err != nil {
+		return "", err
+	}
+	if !wavebase.SnapshotMayStart(s.Cwd) {
+		return "", fmt.Errorf("snapshot store: not starting a session in %q, only inside %s", s.Cwd, wavebase.SnapshotScratchDir())
+	}
+	sessionId := uuid.NewString()
+	prompt, err := jarvis.LaunchPrompt(s.Prompt, sessionId)
+	if err != nil {
+		return "", err
+	}
+	tabMeta := waveobj.MetaMapType{metaTabHarness: launch.Harness, waveobj.MetaKey_SessionLabel: s.Name}
+	maps.Copy(tabMeta, s.TabMeta)
+	blockMeta := workerBlockMeta(launch, s.Cwd, sessionId, prompt)
+	// no parent waits on it
+	delete(blockMeta, MetaNoticeOwed)
+	return launchTab(ctx, tabLaunch{
+		spec: jarvis.AgentTabSpec{WorkspaceId: s.WorkspaceId, TabName: s.Name, TabMeta: tabMeta, BlockMeta: blockMeta},
+		cwd:  s.Cwd, harness: launch.Harness,
+	})
+}
+
+// tabLaunch is one agent tab to open and start in cwd; parentCwd and branch ask for a new worktree.
+type tabLaunch struct {
+	spec                            jarvis.AgentTabSpec
+	cwd, parentCwd, branch, harness string
+}
+
+// launchTab opens the tab unstarted, asks the memory gate with its id, and starts it; a refusal deletes it before the
+// one flush of updates, so the UI never shows it.
+func launchTab(ctx context.Context, l tabLaunch) (string, error) {
+	ctx = waveobj.ContextWithUpdates(ctx)
+	defer func() { wps.Broker.SendUpdateEvents(waveobj.ContextGetUpdatesRtn(ctx)) }()
+	workspaceId := l.spec.WorkspaceId
+	tabId, blockId, err := jarvis.OpenAgentTab(ctx, l.spec)
+	if err != nil {
+		return "", err
+	}
+	claim, err := Admit(l.cwd, tabId)
+	if err != nil {
+		removeTab(ctx, workspaceId, tabId)
+		return "", err
+	}
+	if err := prepareDir(ctx, l.parentCwd, l.cwd, l.branch, l.harness); err != nil {
+		abandon(ctx, claim, workspaceId, tabId)
+		return "", err
 	}
 	if err := startAgentTab(ctx, tabId, blockId); err != nil {
-		abandon(ctx, claim, parent.workspaceId, tabId)
-		return nil, fmt.Errorf("starting the worker: %w", err)
+		abandon(ctx, claim, workspaceId, tabId)
+		return "", fmt.Errorf("starting the agent: %w", err)
 	}
 	Bind(claim, blockId)
-	// the worker runs either way; the roster lists it once its own hooks report
+	// the agent runs either way; the roster lists it once its own hooks report
 	if err := PublishStatus(ctx, blockId, baseds.AgentState_Working, time.Now()); err != nil {
-		log.Printf("agentworker: publishing the first status of worker %s: %v", tabId, err)
+		log.Printf("agentworker: publishing the first status of %s: %v", tabId, err)
 	}
-	return &wshrpc.CommandAgentsStartRtnData{TabId: tabId, Harness: launch.Harness, Cwd: cwd}, nil
+	return tabId, nil
 }
 
 // workerName names a worker by its task: the task's first line, cut to workerNameMax. A double quote becomes a single

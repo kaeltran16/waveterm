@@ -377,6 +377,32 @@ func TestNoticeHeldForAParentWithNoProcessIsDeliveredOnceWhenItRuns(t *testing.T
 	}
 }
 
+// a parent that takes a notice while stopped (a conductor restarts for it) gets it instead of a hold
+func TestNoticeForAStoppedParentThatTakesItIsNotHeld(t *testing.T) {
+	f := fakeLife(t)
+	parentTab, parentBlock := f.agent(t, "", false)
+	f.running[parentBlock] = false
+	workerTab, workerBlock := f.agent(t, parentTab, true)
+	type taken struct{ parentTab, notice string }
+	var got []taken
+	prev := StoppedParentNotice
+	StoppedParentNotice = func(_ context.Context, tabId, notice string) bool {
+		got = append(got, taken{tabId, notice})
+		return true
+	}
+	t.Cleanup(func() { StoppedParentNotice = prev })
+
+	f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+	if len(got) != 1 || got[0].parentTab != parentTab || got[0].notice != agentmsg.WorkerNotice("", workerTab) {
+		t.Fatalf("taken %+v, want the worker's notice once for its parent %s", got, parentTab)
+	}
+	if blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) || armed(t, workerBlock) {
+		t.Error("a taken notice is not held, and the worker stops as after a delivery")
+	}
+}
+
 func TestWorkerWithARunningWorkerNotifiesAfterTheChildsNoticeTurn(t *testing.T) {
 	f := fakeLife(t)
 	parentTab, parentBlock := f.agent(t, "", false)
@@ -519,12 +545,19 @@ func TestWorkerExitingOnItsOwnEndsDisarmed(t *testing.T) {
 	parentTab, _ := f.agent(t, "", false)
 	workerTab, workerBlock := f.agent(t, parentTab, false)
 	plainTab, plainBlock := f.agent(t, "", false)
+	conductorTab, conductorBlock := seedWorker(t,
+		waveobj.MetaMapType{metaTabHarness: "claude", waveobj.MetaKey_SessionConductor: "effort:e-1"},
+		waveobj.MetaMapType{waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd})
 
 	jarvis.AgentExitHook(context.Background(), workerTab, workerBlock)
 	jarvis.AgentExitHook(context.Background(), plainTab, plainBlock)
+	jarvis.AgentExitHook(context.Background(), conductorTab, conductorBlock)
 
 	if armed(t, workerBlock) {
 		t.Error("a worker whose process exited is still armed, so a remount would replay its first prompt")
+	}
+	if armed(t, conductorBlock) {
+		t.Error("a conductor whose process exited is still armed, so a remount would replay its last prompt")
 	}
 	if !armed(t, plainBlock) {
 		t.Error("an agent tab that is not a worker was disarmed")

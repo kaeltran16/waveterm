@@ -315,6 +315,80 @@ func TestStartThatFailsReleasesItsClaim(t *testing.T) {
 	}
 }
 
+func TestStartSessionOpensAnUnparentedSessionWithPermissionsSkipped(t *testing.T) {
+	isolateHome(t)
+	isolateGate(t)
+	started := stubStart(t, nil)
+	ws, err := wcore.CreateWorkspace(context.Background(), "", "", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	tabId, err := StartSession(ctx, SessionStart{
+		WorkspaceId: ws.OID, Cwd: dir, Harness: "claude", Name: "Conductor: parser", Prompt: "kick off",
+		TabMeta: waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:e-1"},
+	})
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	t.Cleanup(func() {
+		memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: firstBlockOf(t, tabId)})
+	})
+	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTabMeta := waveobj.MetaMapType{"session:agent": "claude", "session:label": "Conductor: parser", waveobj.MetaKey_SessionConductor: "effort:e-1"}
+	if !reflect.DeepEqual(tab.Meta, wantTabMeta) || tab.Name != "Conductor: parser" {
+		t.Errorf("tab %q meta %v, want %v and no parent", tab.Name, tab.Meta, wantTabMeta)
+	}
+	m := blockMeta(t, tab.BlockIds[0])
+	args := m.GetStringList(waveobj.MetaKey_CmdArgs)
+	sessionId := m.GetString(MetaSessionId, "")
+	if sessionId == "" || !reflect.DeepEqual(args[len(args)-3:], []string{"--session-id", sessionId, "kick off"}) {
+		t.Errorf("cmd:args %q, want --session-id and the prompt last", args)
+	}
+	if i := slices.Index(args, "--permission-mode"); i < 0 || args[i+1] != "bypassPermissions" {
+		t.Errorf("cmd:args %q: nobody answers a permission prompt, so it starts bypassing them", args)
+	}
+	if m.HasKey(MetaNoticeOwed) || m.GetString(waveobj.MetaKey_CmdCwd, "") != dir {
+		t.Errorf("block meta %v: want cwd %s and no notice owed (it has no parent)", m, dir)
+	}
+	if len(*started) != 1 || memgate.LiveClaimsForTest() != 1 {
+		t.Errorf("started %v with %d claims, want one start through the gate", *started, memgate.LiveClaimsForTest())
+	}
+
+	// a refused admission leaves no tab
+	memgate.SetFreeForTest(func() (uint64, error) { return 0, nil })
+	before := len(wsTabIds(t, ws.OID))
+	if _, err := StartSession(ctx, SessionStart{WorkspaceId: ws.OID, Cwd: dir, Harness: "claude", Name: "x", Prompt: "p"}); err == nil || !strings.Contains(err.Error(), "memory is short") {
+		t.Fatalf("err = %v, want the gate's refusal", err)
+	}
+	if after := len(wsTabIds(t, ws.OID)); after != before {
+		t.Errorf("tabs %d -> %d: a refused start leaves no tab", before, after)
+	}
+}
+
+func firstBlockOf(t *testing.T, tabId string) string {
+	t.Helper()
+	tab, err := wstore.DBMustGet[*waveobj.Tab](context.Background(), tabId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tab.BlockIds[0]
+}
+
+func wsTabIds(t *testing.T, wsId string) []string {
+	t.Helper()
+	ws, err := wstore.DBMustGet[*waveobj.Workspace](context.Background(), wsId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ws.TabIds
+}
+
 // gitRepo is a repository with one commit.
 func gitRepo(t *testing.T) string {
 	t.Helper()

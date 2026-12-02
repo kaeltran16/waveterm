@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -36,7 +37,9 @@ type sweepCase struct {
 	tabs   []sweepTab
 	active string
 	runs   map[string]sweepRun
-	kept   []string
+	// efforts are autonomous initiatives by name, each with its state; a tab's conductor meta names one
+	efforts map[string]string
+	kept    []string
 }
 
 func TestSweepDeadTabsKeepRule(t *testing.T) {
@@ -72,7 +75,27 @@ func TestSweepDeadTabsKeepRule(t *testing.T) {
 		}
 		return c
 	}
+	conductorOf := func(name, effort string) sweepTab {
+		return sweepTab{name: name, tabMeta: waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + effort}}
+	}
+	conductor := func(state string, kept bool) sweepCase {
+		c := sweepCase{
+			name:    "conductor of a " + state + " initiative",
+			tabs:    []sweepTab{conductorOf("c", "init"), worker("w", "c")},
+			efforts: map[string]string{"init": state},
+		}
+		if kept {
+			c.kept = []string{"c", "w"}
+		}
+		return c
+	}
 	cases := []sweepCase{
+		conductor(waveobj.EffortAuto_Auto, true),
+		conductor(waveobj.EffortAuto_Paused, true),
+		conductor(waveobj.EffortAuto_CheckIn, true),
+		conductor(waveobj.EffortAuto_Review, true),
+		conductor(waveobj.EffortAuto_Done, false),
+		{name: "conductor of an initiative that is gone", tabs: []sweepTab{conductorOf("c", "gone")}},
 		{name: "active tab", tabs: []sweepTab{agent("a"), agent("b")}, active: "b", kept: []string{"b"}},
 		{name: "plain terminal", tabs: []sweepTab{{name: "term", plain: true}, agent("a")}, kept: []string{"term"}},
 		{name: "agent tab with no run", tabs: []sweepTab{agent("a")}},
@@ -191,6 +214,12 @@ func seedSweepWorld(t *testing.T, ctx context.Context, c sweepCase) (string, map
 	ids := map[string]string{}
 	for _, tab := range c.tabs {
 		ids[tab.name] = uuid.NewString()
+	}
+	t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+	for name, state := range c.efforts {
+		if err := effortstore.Create(ctx, &waveobj.Effort{OID: name, Title: name, Autonomy: &waveobj.EffortAutonomy{State: state}}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	runIds := map[string]string{}
 	for name := range c.runs {

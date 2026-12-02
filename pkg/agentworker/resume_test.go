@@ -81,6 +81,32 @@ func TestResumeWorkerStartsItsSessionWithTheMessage(t *testing.T) {
 	}
 }
 
+// a session no agent started resumes in its own session as a worker does; ResumeWorker still refuses it
+func TestResumeSessionResumesAnUnparentedSession(t *testing.T) {
+	isolateGate(t)
+	starts := stubStart(t, nil)
+	tabId, blockId := seedWorker(t,
+		waveobj.MetaMapType{"session:agent": "claude"},
+		waveobj.MetaMapType{
+			waveobj.MetaKey_Controller: "",
+			waveobj.MetaKey_CmdCwd:     t.TempDir(),
+			MetaSessionId:              "sess-2",
+			"agent:baseargs":           []string{"--permission-mode", "bypassPermissions"},
+		})
+
+	if err := ResumeWorker(context.Background(), tabId, "x"); err == nil || !strings.Contains(err.Error(), "not a worker") {
+		t.Fatalf("ResumeWorker err = %v, want it to refuse a tab that is not a worker", err)
+	}
+	if err := ResumeSession(context.Background(), tabId, "initiative: resumed"); err != nil {
+		t.Fatalf("ResumeSession: %v", err)
+	}
+	t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId}) })
+	wantArgs := []string{"--resume", "sess-2", "--permission-mode", "bypassPermissions", "initiative: resumed"}
+	if got := blockMeta(t, blockId).GetStringList(waveobj.MetaKey_CmdArgs); !slices.Equal(got, wantArgs) || len(*starts) != 1 {
+		t.Errorf("args %q after %d starts, want %q once", got, len(*starts), wantArgs)
+	}
+}
+
 // each refusal leaves the worker as it was: disarmed, with no process started and no claim held
 func TestResumeWorkerRefusalsLeaveItStopped(t *testing.T) {
 	cases := []struct {
