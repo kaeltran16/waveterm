@@ -30,6 +30,12 @@ each is either rare, once a day, or not yet large.
 - **`GetAllRunsShared` memory:** 102 MB of wavesrv's ~260 MB live heap, ~18 KB per run across 5,620 runs, and
   it grows with history. wavesrv held 750-1000 MB private, with no upward trend, over 2.5 h. **Revive when**
   wavesrv's live heap passes ~500 MB: page or slim the shared runs list.
+- **agentedits right after an edit** (added 2026-12-02): the per-dir checkout cache (bb71380e6) cut steady
+  calls to ~4 ms p50, but a call whose transcript just gained an edit still misses and takes 0.6-1.3 s (p50
+  716 ms, max ~3 s), mostly in run worktrees: about one per minute while agents edit, ~35 s/h of handler time.
+  The edit list updates up to 1-3 s late. Cause unmeasured (likely per-file git work on the fresh edit).
+  **Revive when** the edit list feels laggy, or wavesrv CPU while agents edit gets reported: time the stages of
+  a growth call, as chunk 10 did.
 - **Recovery:** the chunk notes, `wsh effort show b1f06124-6a3c-4c80-90dc-bf78866d4dd6`.
 
 ## Rendered view: plan checklist from TodoWrite (deferred 2026-11-16)

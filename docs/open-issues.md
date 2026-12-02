@@ -112,8 +112,9 @@ Cockpit and surfaces:
 
 Performance (audit 2026-12-01):
 
-- **Three measured costs left unfixed** (2026-12-01) — the startup usage scan, rare 120-310 ms keystroke
-  stalls, and `GetAllRunsShared` memory growing with run history; each revives on its own trigger.
+- **Four measured costs left unfixed** (2026-12-01) — the startup usage scan, rare 120-310 ms keystroke
+  stalls, `GetAllRunsShared` memory growing with run history, and 0.6-3 s agentedits calls right after an
+  agent edits (added 12-02); each revives on its own trigger.
 
 Orchestrator:
 
