@@ -32,6 +32,7 @@ import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
 import { compareOnAtom } from "@/app/view/agents/comparestore";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
+import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
@@ -96,7 +97,8 @@ for (const predicateAtom of PREDICATE_ATOMS) {
 // The canvas and brainstorm predicates (buildAgentBindings, and the surface/agent switches in buildGlobalBindings)
 // read the focused agent's canvasStateAtom and brainstormAtom: one atom per agent, picked by a model-owned focus
 // id, so neither can be a static PREDICATE_ATOMS entry. Whether either shows (agentpanes.ts's paneShown) and the `d`
-// bindings read its workspace, view mode and picker flip the same way. This follows the focus and re-subscribes them, and watches the terminal roster
+// bindings read its workspace, view mode and picker flip the same way, and the Judge view's Ctrl+Shift+B and paneShown
+// read its judge records and judge mode (judgestore). This follows the focus and re-subscribes them, and watches the terminal roster
 // agent:toggle-rail reads; the completeness test counts these atoms and the roster as covered here. Returns the
 // unsubscribe.
 export function watchFocusedCanvas(model: AgentsViewModel): () => void {
@@ -111,6 +113,8 @@ export function watchFocusedCanvas(model: AgentsViewModel): () => void {
                 workspaceAtom(id),
                 viewModeAtom(id),
                 pickerFlipAtom(id),
+                judgeRecordsAtom(id),
+                judgeModeAtom(id),
             ].map((a) => globalStore.sub(a, bumpWhenVersion));
             unsub = () => unsubs.forEach((u) => u());
         } else {
