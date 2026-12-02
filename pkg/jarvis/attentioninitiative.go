@@ -1,0 +1,198 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+//
+// Pure: the waiting cards of an autonomous initiative. Each state that stops on the human (the check-in, the
+// branch review, a held merge, a finished main landing) is one card, computed from the initiative's Autonomy
+// record and chunks. Only the review card reads git, and it reads it through InitiativeGit, gathered outside.
+
+package jarvis
+
+import (
+	"context"
+	"fmt"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/gitinfo"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+)
+
+const (
+	AttentionInitiativeCheckIn = "initiative-checkin"
+	AttentionInitiativeReview  = "initiative-review"
+	AttentionInitiativeHeld    = "initiative-held"
+	AttentionInitiativeDone    = "initiative-done"
+)
+
+// mirrors the effort chunk statuses (waveobj.EffortChunk.Status) and the effort event kind effortops writes.
+const (
+	chunkStatusDone     = "done"
+	chunkStatusActive   = "active"
+	chunkStatusDeferred = "deferred"
+	eventChunkAdded     = "chunk-added"
+	// mirrors orchestrate.LandState_Held
+	landStateHeld = "held"
+)
+
+const initiativeGitTimeout = 5 * time.Second
+
+// InitiativeGit is what the review card reads off the initiative's branch: its own changes against main, and
+// when main was last merged into it (0 when never).
+type InitiativeGit struct {
+	Add      int
+	Del      int
+	Files    int
+	SyncedTs int64
+}
+
+// AttentionInitiative is an initiative in the autonomous mode with the git facts its review card needs.
+type AttentionInitiative struct {
+	Effort *waveobj.Effort
+	Git    InitiativeGit
+}
+
+func initiativeItems(in AttentionInput) []wshrpc.AttentionItem {
+	var out []wshrpc.AttentionItem
+	for _, ini := range in.Initiatives {
+		if it, ok := initiativeItem(ini, in.NowMs); ok {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func initiativeItem(ini AttentionInitiative, nowMs int64) (wshrpc.AttentionItem, bool) {
+	e := ini.Effort
+	if e == nil || e.Autonomy == nil {
+		return wshrpc.AttentionItem{}, false
+	}
+	a := e.Autonomy
+	item := wshrpc.AttentionItem{EffortOID: e.OID, Source: e.Title, WaitingSince: e.UpdatedTs}
+	switch {
+	case a.State == waveobj.EffortAuto_CheckIn:
+		item.Kind, item.Action = AttentionInitiativeCheckIn, "Decide"
+		item.Text = fmt.Sprintf("grew from %d to %d chunks. Keep going?", a.Baseline, len(e.Chunks))
+		item.Why = checkInWhy(e)
+		item.Reason = "nothing new starts"
+		item.WaitingSince = a.CheckInTs
+	case a.State == waveobj.EffortAuto_Review && a.Merge != nil && a.Merge.State == landStateHeld:
+		item.Kind, item.Action = AttentionInitiativeHeld, "Review"
+		item.Text = "merge held: " + rowLine(firstLine(a.Merge.Reason))
+		item.Why = a.Merge.Reason
+		item.Reason = "branch kept as it was"
+	case a.State == waveobj.EffortAuto_Review:
+		item.Kind, item.Action = AttentionInitiativeReview, "Review"
+		item.Text = "done line met. Review the branch and merge."
+		item.Why = fmt.Sprintf("%s · %d chunks landed · +%d −%d in %d files · %d went to follow-ups",
+			a.Branch, countChunks(e, chunkStatusDone), ini.Git.Add, ini.Git.Del, ini.Git.Files, countChunks(e, chunkStatusDeferred))
+		synced := ini.Git.SyncedTs
+		if synced == 0 {
+			synced = a.HandoffTs
+		}
+		item.Reason = "synced with main " + ageText(nowMs-synced)
+	case a.State == waveobj.EffortAuto_Done && a.Landing == "main" && !a.Acked:
+		item.Kind, item.Action = AttentionInitiativeDone, "Acknowledge"
+		item.Text = fmt.Sprintf("done on main, %d chunks", countChunks(e, chunkStatusDone))
+		item.Why = a.Summary
+		item.Reason = "landed on main"
+	default:
+		return wshrpc.AttentionItem{}, false
+	}
+	item.Key = item.Kind + ":" + e.OID
+	return item, true
+}
+
+func countChunks(e *waveobj.Effort, status string) int {
+	n := 0
+	for _, c := range e.Chunks {
+		if c.Status == status {
+			n++
+		}
+	}
+	return n
+}
+
+// checkInWhy counts what was taken in from the chunk-added events since the hand-off: the kickoff's own
+// chunk plan was added before it and is the baseline, not growth.
+func checkInWhy(e *waveobj.Effort) string {
+	added, newest := 0, ""
+	for _, ev := range e.Events {
+		if ev.Kind == eventChunkAdded && ev.Ts >= e.Autonomy.HandoffTs {
+			added++
+			newest = ev.Label
+		}
+	}
+	why := fmt.Sprintf("%d landed · %d live · %d taken in since kickoff",
+		countChunks(e, chunkStatusDone), countChunks(e, chunkStatusActive), added)
+	if newest != "" {
+		why += " · newest: " + newest
+	}
+	return why
+}
+
+func ageText(ms int64) string {
+	d := time.Duration(ms) * time.Millisecond
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d < time.Hour:
+		return fmt.Sprintf("%dm ago", int(d.Minutes()))
+	case d < 24*time.Hour:
+		return fmt.Sprintf("%dh ago", int(d.Hours()))
+	}
+	return fmt.Sprintf("%dd ago", int(d.Hours()/24))
+}
+
+// initiativeGitFacts reads the branch's own changes against main (the three-dot diff, so main's progress is not
+// the branch's) and the newest merge of main into it, from the initiative's worktree. A tree that cannot be
+// read yields zero facts: the card still shows, with counts of nothing, rather than hiding a gate.
+func initiativeGitFacts(ctx context.Context, a *waveobj.EffortAutonomy) InitiativeGit {
+	ctx, cancel := context.WithTimeout(ctx, initiativeGitTimeout)
+	defer cancel()
+	mainRef, err := gitinfo.DefaultBranch(ctx, a.Worktree)
+	if err != nil || mainRef == "" {
+		return InitiativeGit{}
+	}
+	var facts InitiativeGit
+	if numstat, err := gitOut(ctx, a.Worktree, "diff", "--numstat", mainRef+"..."+a.Branch); err == nil {
+		for _, f := range parseNumstatStatus(numstat, "") {
+			facts.Add += f.Add
+			facts.Del += f.Del
+			facts.Files++
+		}
+	}
+	facts.SyncedTs = lastSyncWithMain(ctx, a.Worktree, mainRef, a.Branch)
+	return facts
+}
+
+// lastSyncWithMain is the commit time of the newest merge on the branch whose second parent is already in main.
+// A run's branch merged into the initiative branch is also a merge, but its tip is not in main.
+func lastSyncWithMain(ctx context.Context, cwd, mainRef, branch string) int64 {
+	out, err := gitOut(ctx, cwd, "log", "--merges", "--first-parent", "--format=%ct %P", mainRef+".."+branch)
+	if err != nil {
+		return 0
+	}
+	for _, line := range strings.Split(out, "\n") {
+		cols := strings.Fields(line)
+		if len(cols) < 3 {
+			continue
+		}
+		if _, err := gitOut(ctx, cwd, "merge-base", "--is-ancestor", cols[2], mainRef); err != nil {
+			continue
+		}
+		secs, err := strconv.ParseInt(cols[0], 10, 64)
+		if err != nil {
+			return 0
+		}
+		return secs * 1000
+	}
+	return 0
+}
+
+func gitOut(ctx context.Context, cwd string, args ...string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...).Output()
+	return string(out), err
+}
