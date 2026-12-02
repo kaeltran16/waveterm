@@ -201,19 +201,3 @@ func landingText(landing string) string {
 	}
 	return Landing_Main + ": each run lands on main as it finishes"
 }
-
-// LaunchPrompt is the conductor's first prompt. fresh: the initiative was just created, so the kickoff is for all
-// of it; else it is for what is left of an existing one.
-func LaunchPrompt(e *waveobj.Effort, fresh bool) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "You are the conductor of the autonomous initiative effort:%s, %q. Load the arc:conductor skill and follow it.\n", e.OID, e.Title)
-	if fresh {
-		b.WriteString("The initiative was just created: run the kickoff for all of it.\n")
-	} else {
-		fmt.Fprintf(&b, "The initiative already exists with %d chunks: run the kickoff for what is left (wsh effort show effort:%s).\n", len(e.Chunks), e.OID)
-	}
-	if e.Autonomy != nil && e.Autonomy.Goal != "" {
-		fmt.Fprintf(&b, "What it should achieve:\n%s\n", e.Autonomy.Goal)
-	}
-	return b.String()
-}

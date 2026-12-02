@@ -111,13 +111,13 @@ func startAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wsh
 	if err != nil {
 		return nil, err
 	}
-	return launchConductor(ctx, started, data.WorkspaceId, false)
+	return launchConductor(ctx, started, data.WorkspaceId)
 }
 
 // launchConductor starts e's conductor and records its tab. A conductor that cannot start takes the autonomy
 // record with it, leaving an ordinary initiative.
-func launchConductor(ctx context.Context, e *waveobj.Effort, workspaceId string, fresh bool) (*wshrpc.CommandEffortMutateRtnData, error) {
-	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, effortauto.LaunchPrompt(e, fresh))
+func launchConductor(ctx context.Context, e *waveobj.Effort, workspaceId string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
 	if err != nil {
 		if uerr := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
 			s.Autonomy = nil

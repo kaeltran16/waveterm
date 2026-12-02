@@ -31,7 +31,11 @@ func stubConductor(t *testing.T, failWith error) (starts *[]conductorStart, post
 	t.Helper()
 	starts, posted = &[]conductorStart{}, &[]string{}
 	oldStart, oldPost := startConductor, conductor.Post
-	startConductor = func(_ context.Context, effortOID, workspaceId, runtime, _ string) (string, error) {
+	startConductor = func(_ context.Context, effortOID, workspaceId, runtime, prompt string) (string, error) {
+		// conductor.Start's own launch prompt is the whole first prompt
+		if prompt != "" {
+			t.Errorf("startConductor prompt = %q, want empty", prompt)
+		}
 		*starts = append(*starts, conductorStart{effortOID, workspaceId, runtime})
 		if failWith != nil {
 			return "", failWith
