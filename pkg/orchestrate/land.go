@@ -169,11 +169,33 @@ func landPrecheck(ctx context.Context, run *waveobj.Run) *waveobj.RunLand {
 	return nil
 }
 
-// landRun makes the merge, or says why it may not. The cheap checks on the checkout run before the re-run of
+// branchLand is a branch the land merges into the checkout it forked from: a run's wave/<runId>, or an
+// initiative's (LandInitiative), which the land treats as a run keyed by its branch.
+type branchLand struct {
+	run   *waveobj.Run       // ID keys the branch wave/<ID> and its tree LandPath; it merges into BaseBranch in ProjectPath
+	g     *waveobj.TaskGroup // Check and Verify, re-run before the merge, and Final.Commit, the commit they passed on
+	hold  string             // why it may not land, unless its work is already in the base
+	what  string             // the branch's work as a hold names it
+	rerun string             // a failed re-run's lead-in: why Check and Verify ran again
+	retry string             // what lands it again once a hold is cleared
+}
+
+// landRun makes a run's merge, or says why it may not.
+func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force bool) *waveobj.RunLand {
+	b := &branchLand{run: run, g: g, what: "the run", rerun: "the run changed after the final stage verified it, and ",
+		retry: fmt.Sprintf("`wsh runs land %s`", run.ID)}
+	if !force {
+		b.hold = finalHold(g)
+	}
+	return landBranch(ctx, b)
+}
+
+// landBranch makes the merge, or says why it may not. The cheap checks on the checkout run before the re-run of
 // Check and Verify, so a held reason the human can fix at once is not minutes away, and again under the checkout
 // claim, since the checkout can change while they run.
-func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force bool) *waveobj.RunLand {
-	if reason := landingTreeHold(ctx, run); reason != "" {
+func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
+	run, g := b.run, b.g
+	if reason := landingTreeHold(ctx, b); reason != "" {
 		return heldLand(reason)
 	}
 	if commit := mergedCommit(ctx, run); commit != "" {
@@ -182,14 +204,14 @@ func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force 
 		removeLandedTree(ctx, run.ProjectPath, run.ID)
 		return &waveobj.RunLand{State: LandState_Landed, Commit: commit, Tip: tip}
 	}
-	if reason := finalHold(g); reason != "" && !force {
-		return heldLand(reason)
+	if b.hold != "" {
+		return heldLand(b.hold)
 	}
 	if hold := landPrecheck(ctx, run); hold != nil {
 		return hold
 	}
 	project, branch := run.ProjectPath, "wave/"+run.ID
-	reason, checkedBase, checkNote := reverifyHold(ctx, run, g)
+	reason, checkedBase, checkNote := reverifyHold(ctx, b)
 	if reason != "" {
 		return heldLand(reason)
 	}
@@ -231,7 +253,8 @@ func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force 
 
 // landingTreeHold is why the land may not remove the run's landing tree, which every land ends by doing: changes
 // nothing committed there would go with it. "" when there are none.
-func landingTreeHold(ctx context.Context, run *waveobj.Run) string {
+func landingTreeHold(ctx context.Context, b *branchLand) string {
+	run := b.run
 	changed, err := landingTreeChanges(ctx, run, false)
 	if err != nil {
 		return err.Error()
@@ -243,7 +266,7 @@ func landingTreeHold(ctx context.Context, run *waveobj.Run) string {
 	if _, err := git(ctx, run.LandPath, "rev-parse", "-q", "--verify", "MERGE_HEAD"); err == nil {
 		return midMergeHold(run)
 	}
-	return fmt.Sprintf("the landing tree %s has uncommitted changes to %s, which removing the tree would delete: commit them on wave/%s or drop them, then `wsh runs land %s`", run.LandPath, strings.Join(changed, ", "), run.ID, run.ID)
+	return fmt.Sprintf("the landing tree %s has uncommitted changes to %s, which removing the tree would delete: commit them on wave/%s or drop them, then %s", run.LandPath, strings.Join(changed, ", "), run.ID, b.retry)
 }
 
 func midMergeHold(run *waveobj.Run) string {
@@ -422,7 +445,8 @@ func unstagedOverlap(ctx context.Context, project, branch string) ([]string, err
 // on an unmoved base skips Check, which cannot scope itself and would re-run whole for Markdown; Verify still runs.
 // checkedBase is the base commit the run was checked against, so the land notes only base commits that arrived
 // after it.
-func reverifyHold(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup) (reason, checkedBase, note string) {
+func reverifyHold(ctx context.Context, b *branchLand) (reason, checkedBase, note string) {
+	run, g := b.run, b.g
 	if g == nil || (g.Check == "" && g.Verify == "") {
 		return "", "", ""
 	}
@@ -444,7 +468,7 @@ func reverifyHold(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup) (
 		return "", base, ""
 	}
 	if err := checkLandingTree(ctx, run); err != nil {
-		return "the run changed after the final stage verified it, and it cannot be checked again: " + err.Error(), "", ""
+		return b.rerun + "it cannot be checked again: " + err.Error(), "", ""
 	}
 	// a merge someone left open would be checked as if it were the run's, and the land would remove the tree with it
 	inMerge, err := mergeHeadExists(ctx, run.LandPath)
@@ -456,7 +480,7 @@ func reverifyHold(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup) (
 	}
 	if baseMoved {
 		if _, err := git(ctx, run.LandPath, "merge", "--no-commit", "--no-ff", base); err != nil {
-			return "checking the run merged with " + run.BaseBranch + " in its landing tree: " + mergeRefusal(ctx, run.LandPath, run.BaseBranch, err), "", ""
+			return "checking " + b.what + " merged with " + run.BaseBranch + " in its landing tree: " + mergeRefusal(ctx, run.LandPath, run.BaseBranch, err), "", ""
 		}
 		defer func() {
 			if _, err := git(context.Background(), run.LandPath, "merge", "--abort"); err != nil {
@@ -477,13 +501,13 @@ func reverifyHold(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup) (
 		if _, err := runPlanCommand(cmdCtx, run.LandPath, c.cmd, c.env, VerifyTimeout, nil); err != nil {
 			// the final stage let this through as unverified; holding here would leave no way to land
 			if c.name == PlanCmd_Check && baseCheckFailed(g) {
-				note = sharedCheckFailure(g, "the run merged with "+run.BaseBranch, failureDetail(err))
+				note = sharedCheckFailure(g, b.what+" merged with "+run.BaseBranch, failureDetail(err))
 				continue
 			}
 			if planCommandKilled(err) {
-				return fmt.Sprintf("the run changed after the final stage verified it, and %s `%s` did not finish on the run merged with %s (%s); `wsh runs land %s` runs it again", c.name, c.cmd, run.BaseBranch, failureDetail(err), run.ID), "", ""
+				return fmt.Sprintf("%s%s `%s` did not finish on %s merged with %s (%s); %s runs it again", b.rerun, c.name, c.cmd, b.what, run.BaseBranch, failureDetail(err), b.retry), "", ""
 			}
-			return fmt.Sprintf("the run changed after the final stage verified it, and %s `%s` failed on the run merged with %s (%s)", c.name, c.cmd, run.BaseBranch, failureDetail(err)), "", ""
+			return fmt.Sprintf("%s%s `%s` failed on %s merged with %s (%s)", b.rerun, c.name, c.cmd, b.what, run.BaseBranch, failureDetail(err)), "", ""
 		}
 	}
 	return "", base, note

@@ -1,0 +1,165 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package orchestrate
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+// initFixture is an initiative branch wave/init-<oid8> in its own tree, one commit ahead of main, on a clean
+// checkout of main. No run has landed on it yet.
+type initFixture struct {
+	ctx                            context.Context
+	project, tree, branch, channel string
+}
+
+func newInitFixture(t *testing.T) *initFixture {
+	t.Helper()
+	ctx := context.Background()
+	project := newGitRepo(t)
+	ch, err := wstore.CreateChannel(ctx, "init-"+t.Name(), project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the runs table is shared by every test in the process, so each initiative needs its own branch
+	key := "init-" + uuid.NewString()[:8]
+	tree, err := CreateRunWorktree(ctx, project, key, gitCmd(t, project, "rev-parse", "HEAD"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitOnBranch(t, tree, "feature.txt", "feature\n")
+	return &initFixture{ctx: ctx, project: project, tree: tree, branch: "wave/" + key, channel: ch.OID}
+}
+
+// landedRun stores a done run that landed on the initiative branch at completedTs, whose plan has verify.
+func (f *initFixture) landedRun(t *testing.T, verify string, completedTs int64) {
+	t.Helper()
+	run := jarvis.NewRun("chunk", "ws-1", f.tree, nil, jarvis.RunMode_Orchestrator, jarvis.DefaultOrchestratorPlaybook(), 1)
+	g, err := NewTaskGroup(run.ID, f.channel, "chunk", 1, true, []waveobj.TaskNode{{ID: "t-0", Label: "first"}}, 1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Verify = verify
+	if err := wstore.AppendDag(f.ctx, &g); err != nil {
+		t.Fatal(err)
+	}
+	run.DagORef, run.BaseBranch, run.Status, run.CompletedTs = g.OID, f.branch, jarvis.RunStatus_Done, completedTs
+	run.Land = &waveobj.RunLand{State: LandState_Landed}
+	if err := wstore.AppendRun(f.ctx, f.channel, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *initFixture) land(t *testing.T) *waveobj.RunLand {
+	t.Helper()
+	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return land
+}
+
+// assertHeld checks the hold's reason, and that neither main nor the initiative branch moved.
+func (f *initFixture) assertHeld(t *testing.T, land *waveobj.RunLand, main, tip, want string) {
+	t.Helper()
+	if land == nil || land.State != LandState_Held || !strings.Contains(land.Reason, want) {
+		t.Fatalf("land = %+v, want held with %q", land, want)
+	}
+	if got := gitCmd(t, f.project, "rev-parse", "main"); got != main {
+		t.Fatalf("main moved from %s to %s", main, got)
+	}
+	if got := gitCmd(t, f.project, "rev-parse", f.branch); got != tip {
+		t.Fatalf("%s moved from %s to %s", f.branch, tip, got)
+	}
+}
+
+func TestLandInitiativeMergesTheBranchIntoMain(t *testing.T) {
+	f := newInitFixture(t)
+	f.landedRun(t, "test -f feature.txt", 1)
+	tip := gitCmd(t, f.project, "rev-parse", f.branch)
+	pre := gitCmd(t, f.project, "rev-parse", "main")
+
+	land := f.land(t)
+
+	if land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+	head := gitCmd(t, f.project, "rev-parse", "main")
+	if land.Commit != head {
+		t.Fatalf("land commit %s, want main's new head %s", land.Commit, head)
+	}
+	if parents := gitCmd(t, f.project, "rev-parse", head+"^1", head+"^2"); parents != pre+"\n"+tip {
+		t.Fatalf("merge parents %q, want a --no-ff merge of %s onto %s", parents, tip, pre)
+	}
+	// core.autocrlf may check it out with CRLF
+	if got := strings.ReplaceAll(readFile(t, filepath.Join(f.project, "feature.txt")), "\r\n", "\n"); got != "feature\n" {
+		t.Fatalf("feature.txt = %q after the merge", got)
+	}
+	if branchExists(f.project, f.branch) {
+		t.Fatal("the initiative branch is still there")
+	}
+	if _, err := os.Stat(f.tree); !os.IsNotExist(err) {
+		t.Fatalf("the initiative tree is still there: %v", err)
+	}
+}
+
+// the Verify is the newest landed run's: an older run's passing one does not let the branch through
+func TestLandInitiativeHoldsOnTheNewestRunsFailingVerify(t *testing.T) {
+	f := newInitFixture(t)
+	f.landedRun(t, "true", 1)
+	f.landedRun(t, "exit 1", 2)
+	main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
+
+	f.assertHeld(t, f.land(t), main, tip, "Verify `exit 1` failed")
+	if _, err := os.Stat(f.tree); err != nil {
+		t.Fatalf("a held merge removed the initiative tree: %v", err)
+	}
+}
+
+func TestLandInitiativeHoldsOnTheCheckout(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, f *initFixture)
+		want  string
+	}{
+		{"a staged change", func(t *testing.T, f *initFixture) {
+			writeFile(t, filepath.Join(f.project, "mine.txt"), "mine\n")
+			gitCmd(t, f.project, "add", "mine.txt")
+		}, "the checkout has staged changes"},
+		{"a merge in progress", func(t *testing.T, f *initFixture) {
+			gitCmd(t, f.project, "branch", "side", "main")
+			gitCmd(t, f.project, "switch", "-q", "side")
+			commitOnBase(t, f.project, "side.txt", "side\n")
+			gitCmd(t, f.project, "switch", "-q", "main")
+			gitCmd(t, f.project, "merge", "--no-commit", "--no-ff", "side")
+		}, "a merge is in progress"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.landedRun(t, "true", 1)
+			c.setup(t, f)
+			main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
+			f.assertHeld(t, f.land(t), main, tip, c.want)
+		})
+	}
+}
+
+func TestLandInitiativeRefusesABranchNoRunLandedOn(t *testing.T) {
+	f := newInitFixture(t)
+	if land, err := LandInitiative(f.ctx, "Coupon codes", f.branch); err == nil {
+		t.Fatalf("land = %+v, want a refusal", land)
+	}
+	if !branchExists(f.project, f.branch) {
+		t.Fatal("a refused merge deleted the branch")
+	}
+}
