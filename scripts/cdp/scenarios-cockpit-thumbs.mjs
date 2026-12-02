@@ -244,7 +244,8 @@ const READ = `(() => {
     const thumbs = [...document.querySelectorAll("[data-cockpit-thumb]")].map((t) => {
         const transcript = t.querySelector("[data-thumb-transcript]");
         const animated = [...(transcript?.querySelectorAll("*") ?? [])].filter((el) => getComputedStyle(el).animationName !== "none").length;
-        const infinite = t.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity).length;
+        // a Working tile's scan line is the one infinite CSS animation a tile may hold (tailwindsetup.css .scan-line)
+        const infinite = t.getAnimations({ subtree: true }).filter((a) => a.effect?.getTiming().iterations === Infinity && a.animationName !== "scanSweep").length;
         const name = t.querySelector("[data-thumb-name]");
         const footer = t.querySelector("[data-thumb-footer]");
         return {
@@ -588,7 +589,7 @@ export const cockpitThumbs = {
         const squash = (s) => (s ?? "").replace(/\s+/g, "");
         const footerIs = (t, ...parts) => squash(t?.footer) === squash(parts.join(""));
         rec(
-            "grid: six tiles in all four states with the polished face (the project after the name, and in its tooltip); each unselected footer one line, 'No runs today' or the run a zoom shows first as title, stage, count: the Working conductor's wait muted 'conductor has it'; the selected Your turn conductor's footer lists both its runs, its failed Final amber 'waits on you' first; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile, a running step's ring turning on the pulse driver",
+            "grid: six tiles in all four states with the polished face (the project after the name, and in its tooltip); each unselected footer one line, 'No runs today' or the run a zoom shows first as title, stage, count: the Working conductor's wait muted 'conductor has it'; the selected Your turn conductor's footer lists both its runs, its failed Final amber 'waits on you' first; the Idle line with its count; no strip and no Space/Esc hint; the header's 'Runs in Hub' link reads the fixture's live and waiting runs; no CSS or infinite animation in a tile but a Working tile's scan sweep, a running step's ring turning on the pulse driver",
             same(chips, {
                 det: "Your turn",
                 plan: "Asks you",
