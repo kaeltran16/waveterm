@@ -51,7 +51,7 @@ export const STILL_HOST_CLASS = "still-host";
 
 // Keyed by the class a call site puts on its dot. Each keeps the CSS animation it replaces exactly:
 // pulseDot 1.6s (default `ease`), pulseDot 1.8s ease-in-out, tailwind's animate-pulse, breatheGlow, and animate-spin.
-// pulse-scan and pulse-breathe are Ambient's two loops (motiontokens.ts, moment 18), drawn here from the start.
+// pulse-breathe is Ambient's asking breath (motiontokens.ts, moment 18); its scan line is a CSS animation (tailwindsetup.css).
 const easeInOut = cubicBezier(0.42, 0, 0.58, 1);
 export const PULSES: Record<string, PulseSpec | TurnSpec> = {
     "pulse-dot": { periodMs: 1_600, low: 0.32, ease: cubicBezier(0.25, 0.1, 0.25, 1) },
@@ -61,8 +61,6 @@ export const PULSES: Record<string, PulseSpec | TurnSpec> = {
     "pulse-glow": { periodMs: 2_400, low: 0, ease: cubicBezier(0.42, 0, 0.58, 1), prop: "--pulse" },
     // animate-spin's 1s turn, which a still host reads as its spinners' rotation
     "pulse-spin": { periodMs: 1_000, turn: true, prop: "--spin", selector: `.${STILL_HOST_CLASS} .animate-spin` },
-    // a working tile's scan line: tailwindsetup.css's .pulse-scan reads --scan as its sweep across the header
-    "pulse-scan": { periodMs: 1_800, turn: true, prop: "--scan", ease: easeInOut },
     // an asking tile's breath: .pulse-breathe reads --breathe as 1 at rest and 0 at the peak, as .pulse-glow does
     "pulse-breathe": { periodMs: 2_400, low: 0, ease: easeInOut, prop: "--breathe" },
 };

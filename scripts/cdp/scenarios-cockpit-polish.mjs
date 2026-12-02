@@ -44,7 +44,7 @@ const LIVE = {
 };
 const LONG_NAME = "Workspace pane: Run tab and Final, and the comment threads on the Diff surface";
 
-// motion: a full scan sweep (1.8s), many of the pulse driver's 12 fps ticks, for the frame evidence
+// motion: a full scan sweep (1.8s), for the frame evidence
 const SCAN_SAMPLE_MS = 1_800;
 // a breath's first frames, to see it start from no glow
 const BREATH_START_MS = 250;
@@ -58,7 +58,7 @@ const MOTION_WAIT_MS = 5_000;
 const ASK = { questions: [{ header: "Order", question: "Land the parser first?", options: [{ label: "Yes" }, { label: "No" }] }] };
 
 // every rAF frame for ms: each tile's scan bar translateX and breath opacity, keyed by tile id, plus every infinite CSS
-// animation whose target sits in a tile
+// animation whose target sits in a tile, by the tile it sits in
 const sampleLoops = (h, ms) =>
     h.ev(`(async () => {
         const frames = [];
@@ -74,14 +74,14 @@ const sampleLoops = (h, ms) =>
                     scan: scan ? new DOMMatrix(getComputedStyle(scan).transform).m41 : null,
                     scanW: scan ? scan.getBoundingClientRect().width : null,
                     breathe: breathe ? Number(getComputedStyle(breathe).opacity) : null,
-                    loops: t.querySelectorAll(".pulse-scan, .pulse-breathe").length,
+                    loops: t.querySelectorAll(".scan-line, .pulse-breathe").length,
                 };
             }
             frames.push(f);
         }
         const infinite = document.getAnimations().filter((a) =>
             a.effect?.target?.closest?.("[data-cockpit-thumb]") != null && a.effect.getTiming().iterations === Infinity
-        ).map((a) => a.animationName ?? a.constructor.name);
+        ).map((a) => ({ tile: a.effect.target.closest("[data-cockpit-thumb]").dataset.cockpitThumb, name: a.animationName ?? a.constructor.name }));
         return { frames, infinite };
     })()`);
 
@@ -531,7 +531,7 @@ export const cockpitPolish = {
         const asking = inState("asks");
         const still = inState("turn", "watching");
         const none = (id, key) => series(loops, id, key).every((v) => v == null);
-        // the frame evidence for the scan line at the driver's 12 fps: how often its position changes and by how much
+        // the frame evidence for the scan line: how often its position changes and by how much
         const scanOf = (id) => {
             const xs = series(loops, id, "scan");
             const steps = [];
@@ -548,14 +548,14 @@ export const cockpitPolish = {
                 barW: Math.round(loops.frames.at(-1)?.[id]?.scanW ?? 0) };
         };
         rec(
-            "motion: each Working tile's scan bar moves across driver ticks and each Asks you tile's glow changes opacity, neither on any other tile; a Your turn or Watching tile carries no loop class; no tile holds an infinite CSS animation",
+            "motion: each Working tile's scan bar sweeps and each Asks you tile's glow changes opacity, neither on any other tile; a Your turn or Watching tile carries no loop class; the only infinite CSS animation in a tile is a Working tile's scan sweep",
             working.length > 0 &&
                 asking.length > 0 &&
                 still.length > 0 &&
                 working.every((id) => distinct(series(loops, id, "scan")) >= 3 && none(id, "breathe")) &&
                 asking.every((id) => distinct(series(loops, id, "breathe")) >= 3 && none(id, "scan")) &&
                 still.every((id) => loops.frames.every((f) => f[id]?.loops === 0)) &&
-                loops.infinite.length === 0,
+                loops.infinite.every((a) => a.name === "scanSweep" && working.includes(a.tile)),
             JSON.stringify({ working, asking, still, infinite: loops.infinite,
                 scan: Object.fromEntries(working.map((id) => [id, scanOf(id)])),
                 breathe: Object.fromEntries(asking.map((id) => [id, distinct(series(loops, id, "breathe"))])) })

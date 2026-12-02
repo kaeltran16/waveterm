@@ -116,7 +116,7 @@ export const turnTransition = { transitionDuration: `${MOTION.durMicro}s`, trans
 
 // Ambient (moment 18): on the Cockpit, motion shows ongoing state rather than changes. A change lands near-instantly on
 // a snap curve, so the board reads as already there; what keeps moving is a state that lasts (the working scan line and
-// the asking breath, pulse.ts's pulse-scan and pulse-breathe). Seconds, as Framer takes them.
+// the asking breath: tailwindsetup.css's .scan-line and pulse.ts's pulse-breathe). Seconds, as Framer takes them.
 export const AMBIENT = {
     ease: [0.2, 0, 0, 1] as [number, number, number, number],
     refit: 0.15,

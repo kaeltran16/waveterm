@@ -435,14 +435,24 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
     );
 }
 
-/* Ambient (moment 18) loops, both on pulsedriver.tsx rather than infinite CSS animations (see .pulse-glow).
-   The working scan line: a short bar the caller positions under the header, swept from just off its left edge
-   to past its right as --scan turns 0 to 1 (-110% to 370% of its own width). */
-.pulse-scan {
+/* Ambient (moment 18) loops. The working scan line is the one infinite CSS animation: a moving bar steps visibly at
+   the pulse driver's 12fps, and a transform-only animation runs on the compositor (measured 12-02: ~7 points of a
+   core with six working tiles, against ~31 for drawing it per frame from JS). A short bar the caller positions under
+   the header, swept from just off its left edge to past its right (-110% to 370% of its own width). */
+@keyframes scanSweep {
+    from {
+        transform: translateX(-110%);
+    }
+    to {
+        transform: translateX(370%);
+    }
+}
+
+.scan-line {
     height: 2px;
     width: 28%;
     background: color-mix(in oklab, var(--color-success) 75%, transparent);
-    transform: translateX(calc(-110% + 480% * var(--scan, 0)));
+    animation: scanSweep 1.8s ease-in-out infinite;
 }
 
 /* The asking breath: an overlay layer whose fixed amber halo fades in and out, so only its opacity changes per

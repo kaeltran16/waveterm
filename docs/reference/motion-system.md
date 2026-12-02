@@ -31,8 +31,8 @@ work: the north star, the shared primitives, the moments, and the guardrails.
 | `frontend/app/element/crossfade.tsx` | Micro cross-fade for a mark swapping in place (DAG state glyph, copy -> copied); never plays on mount. |
 | `frontend/app/element/copyfeedback.ts` | `useCopyFeedback`: the one copy-to-clipboard outcome (copied / failed) and its hold, for every copy affordance. |
 | `frontend/app/element/popoverreveal.tsx` | Shared dropdown/popover reveal. Wraps the panel only; callers own positioning + backdrop. Adopted across all live cockpit popovers. |
-| `frontend/app/element/pulse.ts` + `pulsedriver.tsx` | Perpetual loops as numbers, drawn at 12 fps by the always-mounted driver instead of an infinite CSS animation (which holds the page at display rate). A call site opts in with a `PULSES` class: the status dots, `pulse-glow`, `pulse-spin`, and moment 18's `pulse-scan` / `pulse-breathe`. The driver stops under the OS reduced-motion query only, so a call site honoring the `window:reducedmotion` setting drops the class while `prefersReducedMotionAtom` is true. |
-| `frontend/tailwindsetup.css` | CSS one-shots and the loops' looks: `@keyframes settle`, `freshMark`, `changeFlash` (moment 14); `.pulse-glow`, `.pulse-scan`, `.pulse-breathe` read the driver's custom properties. Token-colored via `color-mix(... var(--color-*) ...)` — no raw hex. |
+| `frontend/app/element/pulse.ts` + `pulsedriver.tsx` | Perpetual loops as numbers, drawn at 12 fps by the always-mounted driver instead of an infinite CSS animation (which holds the page at display rate). A call site opts in with a `PULSES` class: the status dots, `pulse-glow`, `pulse-spin`, and moment 18's `pulse-breathe`. The driver stops under the OS reduced-motion query only, so a call site honoring the `window:reducedmotion` setting drops the class while `prefersReducedMotionAtom` is true. |
+| `frontend/tailwindsetup.css` | CSS one-shots and the loops' looks: `@keyframes settle`, `freshMark`, `changeFlash` (moment 14); `.pulse-glow`, `.pulse-breathe` read the driver's custom properties; `.scan-line` (`@keyframes scanSweep`) is the one infinite CSS loop. Token-colored via `color-mix(... var(--color-*) ...)` — no raw hex. |
 | `frontend/app/element/motiontokens.test.ts` | Guards token values + the burst-guard helper. |
 | `frontend/app/element/motionhooks.ts` (+ test) | `useSettle` (moment 4), `useDidBecomeTrue`, `useChangeFlash` (moment 14) with its pure edge helper `nextChangeFlash`. |
 | `frontend/app/element/panereveal.tsx` | Shared height reveal for every disclosure and banner (moments 6/6b); render unconditionally and drive `open`. |
@@ -45,7 +45,9 @@ work: the north star, the shared primitives, the moments, and the guardrails.
 
 Framer (`motion/react`, v12) is the default tool. CSS is the fallback for one-shots, transitions on a box
 CSS already sizes, and pre-existing hover/press micro-transitions. A perpetual loop goes on the pulse driver,
-never an infinite CSS animation.
+never an infinite CSS animation, unless it moves something across the screen: at 12 fps a moving bar visibly steps, so
+the working scan line is a transform-only CSS animation, which the compositor runs (measured 12-02: ~7 points of a core
+with six working tiles on screen).
 
 ## The moments
 
@@ -72,7 +74,7 @@ same vocabulary rather than inventing one.
 | 15 | Grew/shrank because its content did | Framer | `AutoHeight` (ResizeObserver, macro; first measure snaps) |
 | 16 | This just finished | Framer | `DrawCheck` (`drawCheck`: `pathLength` 0 → 1, macro; mounted already-done it is drawn) |
 | 17 | The same thing, now here | Framer | `morphTransition` on a `layout`/`layoutId` element (Fit ↔ Actual, chip selection, a row changing sections) |
-| 18 | Ambient: motion shows ongoing state, not changes (Cockpit) | Framer + CSS + pulse driver | Changes on the snap curve `cubic-bezier(0.2, 0, 0, 1)` (`AMBIENT`, `easeSnapCss`): refit (`tileSettle`) and slide (`ambientSlide`: the selection ring, the Preview footer) 150ms, tile enter 150ms / exit 120ms on opacity (`ambientTileVariants`). Loops on the pulse driver: the working scan line `pulse-scan` (1.8s ease-in-out sweep, `--scan`) and the asking breath `pulse-breathe` (2.4s ease-in-out amber halo, `--breathe`, opacity only on an overlay layer) |
+| 18 | Ambient: motion shows ongoing state, not changes (Cockpit) | Framer + CSS + pulse driver | Changes on the snap curve `cubic-bezier(0.2, 0, 0, 1)` (`AMBIENT`, `easeSnapCss`): refit (`tileSettle`) and slide (`ambientSlide`: the selection ring, the Preview footer) 150ms, tile enter 150ms / exit 120ms on opacity (`ambientTileVariants`). Loops: the working scan line `.scan-line` (CSS `scanSweep`, 1.8s ease-in-out sweep, compositor-run) and, on the pulse driver, the asking breath `pulse-breathe` (2.4s ease-in-out amber halo, `--breathe`, opacity only on an overlay layer) |
 
 ## Guardrails
 

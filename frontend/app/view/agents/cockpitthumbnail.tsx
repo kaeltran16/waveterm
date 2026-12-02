@@ -577,7 +577,7 @@ function CockpitThumbnailInner({
                         {formatAge(displayAgeMs(agent, now))}
                     </span>
                     {state === "working" && !reduce ? (
-                        <span aria-hidden data-thumb-scan className="pulse-scan absolute bottom-0 left-0" />
+                        <span aria-hidden data-thumb-scan className="scan-line absolute bottom-0 left-0" />
                     ) : null}
                 </div>
                 <div ref={areaRef} className="relative min-h-0 flex-1">
