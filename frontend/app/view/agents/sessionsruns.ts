@@ -8,7 +8,15 @@
 import type { LaunchAgentOpts } from "@/app/cockpit/cockpit-actions";
 import type { AgentVM } from "./agentsviewmodel";
 import type { Runtime } from "./launch";
-import { BRAINSTORM_JUDGE_ROLE, BUILDER_CHECK_ROLE, planReviewerOf, runTitle, stageLabel, unmetDeps } from "./runlineage";
+import {
+    BRAINSTORM_JUDGE_ROLE,
+    BUILDER_CHECK_ROLE,
+    MINI_JUDGE_ROLE,
+    planReviewerOf,
+    runTitle,
+    stageLabel,
+    unmetDeps,
+} from "./runlineage";
 import { runComplete } from "./runmodel";
 import type { LiveSession } from "./sessionsarchivestore";
 
@@ -45,7 +53,7 @@ export function runIdOfSel(sel: string): string | undefined {
 const newestFirst = (a: LiveSession, b: LiveSession) => b.lastactivets - a.lastactivets;
 
 function isBrainstormSession(s: Pick<SessionActivity, "role">): boolean {
-    return s.role === BUILDER_CHECK_ROLE || s.role === BRAINSTORM_JUDGE_ROLE;
+    return s.role === BUILDER_CHECK_ROLE || s.role === BRAINSTORM_JUDGE_ROLE || s.role === MINI_JUDGE_ROLE;
 }
 
 // a builder check or judge is bookkeeping of the brainstorm pane, not the user's work: the list leaves it out, as

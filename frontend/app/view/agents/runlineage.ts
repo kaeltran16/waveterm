@@ -7,7 +7,9 @@
 
 import { modelLabel } from "@/app/view/agents/session-models/sessionviewmodel";
 import { formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
+import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalStageId, finalStageView } from "./finalstage";
+import { sessionIdFromTranscript } from "./launch";
 import { planReviewLensTitle } from "./runtimeline";
 
 // a stage session judges the whole run rather than one task: its plan reviewer, its final verifier
@@ -44,6 +46,13 @@ export interface RunInfo {
 export interface Lineage {
     roles: Record<string, RunRole>; // by agent id
     runs: Record<string, RunInfo>; // by lead run id
+    judges?: Record<string, JudgeLink>; // by the judge's run id
+}
+
+// a /judge's session and the agent it judges, which its run names by that agent's Claude session
+export interface JudgeLink {
+    ownerId: string;
+    state: BuilderCheckRecord["state"];
 }
 
 export const NO_LINEAGE: Lineage = { roles: {}, runs: {} };
@@ -126,7 +135,10 @@ function dagTaskRoleOf(runId: string, runs: Record<string, RunInfo>): RunRole | 
 // lineageOf is the lineage of the roster's agents. A worker tab joins the roster before its own run object loads;
 // the lead's dag already names that run, so the tab is placed in its task's row from its first frame instead of
 // rendering as a row of its own that moves once the run arrives.
-export function lineageOf(agents: Pick<AgentVM, "id" | "runId" | "blockId">[], reads: LineageReads): Lineage {
+export function lineageOf(
+    agents: Pick<AgentVM, "id" | "runId" | "blockId" | "transcriptPath">[],
+    reads: LineageReads
+): Lineage {
     const roles: Record<string, RunRole> = {};
     const runs: Record<string, RunInfo> = {};
     const unplaced: { id: string; runId: string }[] = [];
@@ -158,7 +170,46 @@ export function lineageOf(agents: Pick<AgentVM, "id" | "runId" | "blockId">[], r
             roles[a.id] = role;
         }
     }
-    return { roles: { ...roles, ...endedRoles(runs), ...finalStageRoles(runs) }, runs };
+    return {
+        roles: { ...roles, ...endedRoles(runs), ...finalStageRoles(runs) },
+        runs,
+        judges: judgesOf(agents, reads),
+    };
+}
+
+const CLAUDE_LEAD_PREFIX = "claude:";
+
+// a judge's run ends done with its report, or is stopped; one that ended without a report gave no verdict
+function judgeRunState(run: Run): JudgeLink["state"] {
+    if (run.status === "done") {
+        return run.report ? "answered" : "failed";
+    }
+    return run.status === "cancelled" || run.status === "blocked" ? "failed" : "reading";
+}
+
+// judgesOf links each /judge session in the roster to the agent whose Claude session its run's brainstormlead
+// names, as a brainstorm judge is linked by its agent's tab meta
+function judgesOf(agents: Pick<AgentVM, "id" | "runId" | "transcriptPath">[], reads: LineageReads) {
+    const bySession = new Map<string, string>(); // agent id by its Claude session id
+    for (const a of agents) {
+        const session = sessionIdFromTranscript(a.transcriptPath);
+        if (session && !bySession.has(session)) {
+            bySession.set(session, a.id);
+        }
+    }
+    const judges: Record<string, JudgeLink> = {};
+    for (const a of agents) {
+        const run = a.runId ? reads.run(a.runId) : undefined;
+        const lead = run?.brainstormlead ?? "";
+        if (run?.stagerole !== MINI_JUDGE_ROLE || !lead.startsWith(CLAUDE_LEAD_PREFIX)) {
+            continue;
+        }
+        const ownerId = bySession.get(lead.slice(CLAUDE_LEAD_PREFIX.length));
+        if (ownerId != null && ownerId !== a.id) {
+            judges[a.runId] = { ownerId, state: judgeRunState(run) };
+        }
+    }
+    return judges;
 }
 
 // holdsTask reports whether agent's run is the one taskId currently points at, its worker or its reviewer, rather
@@ -573,6 +624,9 @@ export const BUILDER_CHECK_ROLE = "builder-check";
 // a brainstorm's judge runs the same way: a run of its own, no lead
 export const BRAINSTORM_JUDGE_ROLE = "brainstorm-judge";
 
+// a /judge on an agent's proposal runs the same way: a run of its own, no lead
+export const MINI_JUDGE_ROLE = "mini-judge";
+
 export const PLAN_REVIEWER_ROLE = "plan-reviewer";
 
 const STAGE_LABELS: Record<string, string> = {
@@ -581,6 +635,7 @@ const STAGE_LABELS: Record<string, string> = {
     "end-reviewer": "End review",
     [BUILDER_CHECK_ROLE]: "Builder check",
     [BRAINSTORM_JUDGE_ROLE]: "Judge",
+    [MINI_JUDGE_ROLE]: "Quick judge",
 };
 
 // stageLabel is what a stage session's row is titled.

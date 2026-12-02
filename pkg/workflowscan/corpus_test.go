@@ -145,9 +145,11 @@ func TestCorpusSkipsBrainstormAndScanRuns(t *testing.T) {
 	scan := testRun("eeeeeeee-0000-0000-0000-000000000003", daysAgo(1))
 	scan.WorkflowScan = &waveobj.WorkflowScan{State: waveobj.WorkflowScanState_Picking}
 	kept := testRun("eeeeeeee-0000-0000-0000-000000000004", daysAgo(1))
+	mini := testRun("eeeeeeee-0000-0000-0000-000000000005", daysAgo(1))
+	mini.StageRole = "mini-judge"
 	var runs []RunInfo
 	var events []waveobj.RunEvent
-	for _, r := range []*waveobj.Run{check, judge, scan, kept} {
+	for _, r := range []*waveobj.Run{check, judge, scan, kept, mini} {
 		runs = append(runs, info(r, "p"))
 		events = append(events, ev(r.OID, "land-held", daysAgo(1), map[string]any{"reason": "held"}))
 	}

@@ -422,6 +422,7 @@ func main() {
 		orchestrate.MarkInterruptedRuns(context.Background())    // no worker survives a restart; the previous wavesrv's non-dag runs would otherwise read executing forever
 		orchestrate.ResumeInterruptedLeads(context.Background()) // nor does a dag run's lead, and unlike its workers nothing else restarts it
 		wshserver.ResumeBrainstormSessions(context.Background()) // a brainstorm's builder check and judge were watched by goroutines the restart ended
+		wshserver.ResumeJudges(context.Background())             // so was each /judge
 		// before the watchdog and the loop: their first tick can admit, and a hold or pause is a run event
 		memgate.SetEventSink(orchestrate.RecordMemoryEvent)
 		memgate.SetRoomHook(orchestrate.KickHeldRuns)
