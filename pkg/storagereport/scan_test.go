@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -574,5 +575,68 @@ func TestProbeFinalRowsCount(t *testing.T) {
 		if fresh, err := probe(ctx, *item); err != nil || fresh.Count != 2 {
 			t.Fatalf("probe of %s = %+v %v, want count 2", c.kind, fresh, err)
 		}
+	}
+}
+
+// an autonomous initiative's tree and branch (init-<oid8>) are kept while it is live and clearable once it is done
+func TestScanInitiativeTreeAndBranch(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		state, group string
+		clearable    bool
+	}{
+		{waveobj.EffortAuto_Auto, wshrpc.StorageGroup_Kept, false},
+		{waveobj.EffortAuto_Done, wshrpc.StorageGroup_Left, true},
+	}
+	for _, c := range cases {
+		t.Run(c.state, func(t *testing.T) {
+			useScanEnv(t)
+			t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+			repo := newRepo(t)
+			registerProject(t, "proj", repo)
+			oid := uuid.NewString()
+			key := orchestrate.InitiativeKey(oid)
+			tree, err := orchestrate.CreateRunWorktree(ctx, repo, key, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitFile(t, tree, "chunk.txt", "chunk\n", "a chunk landed")
+			if c.state == waveobj.EffortAuto_Done {
+				gitT(t, repo, "merge", "-q", "--no-ff", "-m", "merge the initiative", "wave/"+key)
+			}
+			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "init", Autonomy: &waveobj.EffortAutonomy{State: c.state}}); err != nil {
+				t.Fatal(err)
+			}
+
+			items, _, err := scan(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := findItem(items, wshrpc.StorageKind_RunTree, tree)
+			if row == nil || row.EffortOID != oid || row.Branch != "wave/"+key || row.Group != c.group || row.Clearable != c.clearable {
+				t.Fatalf("tree row = %+v, want %s clearable %v", row, c.group, c.clearable)
+			}
+			if countKind(items, wshrpc.StorageKind_Branch) != 0 {
+				t.Fatal("the tree's branch got a row of its own")
+			}
+			if again, err := probe(ctx, *row); err != nil || again.Group != c.group || again.Clearable != c.clearable {
+				t.Fatalf("probe = %+v, %v", again, err)
+			}
+
+			gitT(t, repo, "worktree", "remove", "--force", tree)
+			items, _, err = scan(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var branch *wshrpc.StorageItem
+			for i := range items {
+				if items[i].Kind == wshrpc.StorageKind_Branch {
+					branch = &items[i]
+				}
+			}
+			if branch == nil || branch.EffortOID != oid || branch.Group != c.group || branch.Clearable != c.clearable {
+				t.Fatalf("branch row = %+v, want %s clearable %v", branch, c.group, c.clearable)
+			}
+		})
 	}
 }

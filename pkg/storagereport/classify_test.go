@@ -39,6 +39,9 @@ func TestClassify(t *testing.T) {
 		{"a legacy group", wshrpc.StorageItem{Kind: wshrpc.StorageKind_LegacyGroup, Count: 16, RunCount: 9}, wshrpc.StorageGroup_Left, true, ""},
 		{"hand-run final output", wshrpc.StorageItem{Kind: wshrpc.StorageKind_FinalOut, Count: 21}, wshrpc.StorageGroup_Left, true, ""},
 		{"a stale clearable flag is recomputed", wshrpc.StorageItem{Kind: wshrpc.StorageKind_RunTree, RunId: runID, RunStatus: "executing", Clearable: true, Group: wshrpc.StorageGroup_Left}, wshrpc.StorageGroup_InUse, false, ""},
+		{"a live initiative's tree is kept", wshrpc.StorageItem{Kind: wshrpc.StorageKind_RunTree, EffortOID: "e1", EffortState: "paused", Dirty: 2, OnlyCount: 3}, wshrpc.StorageGroup_Kept, false, ""},
+		{"a live initiative's branch is kept", wshrpc.StorageItem{Kind: wshrpc.StorageKind_Branch, EffortOID: "e1", EffortState: "review", OnlyCount: 3}, wshrpc.StorageGroup_Kept, false, ""},
+		{"a done initiative's merged branch is clearable", wshrpc.StorageItem{Kind: wshrpc.StorageKind_Branch, EffortOID: "e1", EffortState: "done", AlsoOn: "main"}, wshrpc.StorageGroup_Left, true, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

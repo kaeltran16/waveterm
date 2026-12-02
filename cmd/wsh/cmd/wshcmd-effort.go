@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -70,6 +71,46 @@ var effortCreateCmd = &cobra.Command{
 		fmt.Printf("created effort %s\n", rtn.EffortOID)
 		return nil
 	},
+}
+
+var effortFinishCmd = &cobra.Command{
+	Use:     "finish <effort> --report <file> --summary \"<line>\"",
+	Short:   "the conductor's end of an autonomous initiative: store its final report and move it to review (branch) or done (main)",
+	Args:    cobra.ExactArgs(1),
+	PreRunE: preRunSetupRpcClient,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		data, err := effortFinishData(args[0], mustFlagString(cmd, "report"), mustFlagString(cmd, "summary"), RpcContext.BlockId)
+		if err != nil {
+			return err
+		}
+		rtn, err := wshclient.EffortAutoCommand(RpcClient, data, nil)
+		if err != nil {
+			return err
+		}
+		if isJSON(cmd) {
+			return jsonOut(rtn)
+		}
+		fmt.Printf("finished effort %s: %s\n", rtn.Effort.OID, rtn.Effort.Autonomy.State)
+		return nil
+	},
+}
+
+// effortFinishData is finish's request: the report as an absolute path, since wavesrv reads it from another
+// directory, and the calling terminal, since only the initiative's conductor may finish it.
+func effortFinishData(effort, report, summary, blockId string) (wshrpc.CommandEffortAutoData, error) {
+	var d wshrpc.CommandEffortAutoData
+	summary = strings.TrimSpace(summary)
+	if report == "" || summary == "" {
+		return d, fmt.Errorf("finish needs --report <file> and --summary \"<line>\"")
+	}
+	if blockId == "" {
+		return d, fmt.Errorf("finish runs in the conductor's terminal: no calling block")
+	}
+	abs, err := filepath.Abs(report)
+	if err != nil {
+		return d, fmt.Errorf("resolving --report %s: %w", report, err)
+	}
+	return wshrpc.CommandEffortAutoData{EffortOID: effort, Action: "finish", Report: abs, Summary: summary, SourceBlock: "block:" + blockId}, nil
 }
 
 // effortCreateProject is --project, else the project holding the current directory: an agent filing
@@ -523,6 +564,9 @@ func init() {
 	effortCreateCmd.Flags().StringArray("chunk", nil, "chunk label (repeatable)")
 	effortCreateCmd.Flags().String("parent", "", "parent effort oid")
 	effortCreateCmd.Flags().Bool("json", false, "JSON output")
+	effortFinishCmd.Flags().String("report", "", "the final report file (required)")
+	effortFinishCmd.Flags().String("summary", "", "one line for the done card (required)")
+	effortFinishCmd.Flags().Bool("json", false, "JSON output")
 	effortListCmd.Flags().String("project", "", "filter by project")
 	effortListCmd.Flags().Bool("archived", false, "include archived efforts")
 	effortListCmd.Flags().Bool("json", false, "JSON output")
@@ -543,7 +587,7 @@ func init() {
 
 	effortCmd.AddCommand(effortCreateCmd, effortListCmd, effortShowCmd, effortRenameCmd,
 		effortProjectCmd, effortTicketCmd, effortStatusCmd, effortUnarchiveCmd, effortLinkCmd, effortUnlinkCmd,
-		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortChunkCmd)
+		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortChunkCmd)
 	effortChunkCmd.AddCommand(effortChunkAddCmd, effortChunkRenameCmd, effortChunkMoveCmd,
 		effortChunkRemoveCmd, effortChunkStatusCmd, effortChunkNoteCmd, effortChunkOwnerCmd,
 		effortChunkStageCmd, effortChunkAttachCmd, effortChunkDetachCmd)

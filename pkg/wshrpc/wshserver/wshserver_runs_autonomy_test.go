@@ -1,0 +1,108 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package wshserver
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+// a conductor's run start is gated on its initiative's state and shaped to the mode
+func TestCreateRunGatesAConductorsRuns(t *testing.T) {
+	ctx := context.Background()
+	stubRunServer(t, "pi", nil)
+	projectDir, execGit := newLandingRepo(t)
+	ch, err := wstore.CreateChannel(ctx, "autonomy-gate", projectDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an initiative on the branch landing, with its tree, whose conductor (or worker) starts the run
+	arrange := func(t *testing.T, state string, viaWorker bool) (oid, originBlockId, tree string) {
+		t.Helper()
+		oid = uuid.NewString()
+		_, tree, err := effortauto.CreateBranch(ctx, projectDir, oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { execGit("worktree", "remove", "--force", tree) })
+		e := &waveobj.Effort{OID: oid, Title: "gated", Chunks: []waveobj.EffortChunk{{Label: "c1", Status: "pending"}},
+			Autonomy: &waveobj.EffortAutonomy{State: state, Landing: effortauto.Landing_Branch, Worktree: tree}}
+		if err := effortstore.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		cleanupEffort(t, oid)
+		conductorTab, block := seedConductorTab(t, oid, nil)
+		if viaWorker {
+			_, block = seedConductorTab(t, oid, waveobj.MetaMapType{agentworker.MetaParentTab: conductorTab})
+		}
+		return oid, strings.TrimPrefix(block, "block:"), tree
+	}
+	start := func(originBlockId, mode string) (*waveobj.Run, error) {
+		asking := false
+		rtn, err := (&WshServer{}).CreateRunCommand(ctx, wshrpc.CommandCreateRunData{
+			ChannelId: ch.OID, WorkspaceId: "ws", Goal: "a chunk", Runtime: "pi", Mode: mode, DeferStart: true,
+			ChunkLabel: "c1", Autonomous: &asking, OriginBlockId: originBlockId,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return rtn.Run, nil
+	}
+
+	for _, state := range []string{waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
+		waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done} {
+		for _, viaWorker := range []bool{false, true} {
+			name := state
+			if viaWorker {
+				name += " via a worker"
+			}
+			t.Run(name, func(t *testing.T) {
+				before, _ := wstore.GetChannelRuns(ctx, ch.OID)
+				_, origin, _ := arrange(t, state, viaWorker)
+				_, err := start(origin, jarvis.RunMode_Orchestrator)
+				if err == nil || !strings.Contains(err.Error(), "EC-AUTO-GATE") || !strings.Contains(err.Error(), state) {
+					t.Fatalf("err = %v, want the gate naming %s", err, state)
+				}
+				if after, _ := wstore.GetChannelRuns(ctx, ch.OID); len(after) != len(before) {
+					t.Fatal("a gated start left a run behind")
+				}
+			})
+		}
+	}
+
+	t.Run("auto refuses a quick run", func(t *testing.T) {
+		_, origin, _ := arrange(t, waveobj.EffortAuto_Auto, false)
+		if _, err := start(origin, ""); err == nil || !strings.Contains(err.Error(), "EC-AUTO-GATE") {
+			t.Fatalf("err = %v, want the quick run refused", err)
+		}
+	})
+
+	t.Run("auto shapes the run", func(t *testing.T) {
+		oid, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false)
+		run, err := start(origin, jarvis.RunMode_Orchestrator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !run.Autonomous {
+			t.Error("Ask me reached an autonomous initiative's run")
+		}
+		if run.EffortRef == nil || run.EffortRef.EffortOID != oid || run.EffortRef.ChunkLabel != "c1" {
+			t.Errorf("effortref = %+v, want %s / c1", run.EffortRef, oid)
+		}
+		if a, aerr := os.Stat(run.ProjectPath); aerr != nil || !os.SameFile(a, mustStat(t, tree)) {
+			t.Errorf("projectpath = %q, want the initiative's tree %s", run.ProjectPath, tree)
+		}
+	})
+}

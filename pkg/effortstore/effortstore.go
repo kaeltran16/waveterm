@@ -309,6 +309,27 @@ func Update(ctx context.Context, oid string, fn func(*waveobj.Effort) error) err
 	return nil
 }
 
+// WriteFile writes a markdown file beside the effort, efforts/<oid>-<kind>.md (the autonomous mode's kickoff and
+// report), and returns its absolute path. Its extension keeps GetAll from reading it as an effort.
+func WriteFile(ctx context.Context, oid, kind string, b []byte) (string, error) {
+	root := vaultRoot()
+	effort, err := effortPath(root, oid)
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSuffix(effort, effortExt) + "-" + kind + ".md"
+	unlockRoot := wavevault.LockRoot(root)
+	defer unlockRoot()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return "", fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, b, 0o644); err != nil {
+		return "", fmt.Errorf("write %s: %w", path, err)
+	}
+	wavevault.Poke()
+	return path, nil
+}
+
 // Delete removes the effort's file. A missing effort is not an error, as with wstore.DBDelete.
 func Delete(ctx context.Context, oid string) error {
 	root := vaultRoot()

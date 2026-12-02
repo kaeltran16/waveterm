@@ -532,3 +532,26 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
 	}
 }
+
+// the kickoff and report files sit beside the effort and never read as efforts
+func TestWriteFileBesideTheEffort(t *testing.T) {
+	root := useTempRoot(t)
+	e := mustCreate(t, &waveobj.Effort{Title: "With files"})
+	path, err := WriteFile(context.Background(), "effort:"+e.OID, "kickoff", []byte("# Kickoff\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, wavevault.EffortsDir, e.OID+"-kickoff.md"); path != want {
+		t.Fatalf("path = %s, want %s", path, want)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "# Kickoff\n" {
+		t.Fatalf("file = %q, %v", b, err)
+	}
+	all, err := GetAll(context.Background())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("GetAll = %d efforts, %v; want the one effort", len(all), err)
+	}
+	if _, err := WriteFile(context.Background(), "../x", "kickoff", nil); err == nil {
+		t.Fatal("an oid outside efforts/ was written")
+	}
+}

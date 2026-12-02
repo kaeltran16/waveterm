@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
 	"github.com/wavetermdev/waveterm/pkg/harness"
@@ -362,6 +363,17 @@ func (ws *WshServer) CreateRunCommand(ctx context.Context, data wshrpc.CommandCr
 // createRun is CreateRunCommand with the run's WorkflowScan, which is on the run from its first write: its
 // agent calls back as a scan before anything written after the spawn could land.
 func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRunData, scan *waveobj.WorkflowScan) (*wshrpc.CommandCreateRunRtnData, error) {
+	// an autonomous initiative's conductor, or its worker: gated on the initiative's state, and shaped to the mode
+	// before anything below reads the effort, mode or worktree
+	if data.OriginBlockId != "" {
+		effortOID, autonomy, err := conductorInitiative(ctx, waveobj.MakeORef(waveobj.OType_Block, data.OriginBlockId).String())
+		if err != nil {
+			return nil, err
+		}
+		if err := effortauto.GateRun(effortOID, autonomy, &data); err != nil {
+			return nil, err
+		}
+	}
 	// a plan start is refused before anything persists: a plan that will not parse, or a shape that cannot
 	// run one, must not leave a run behind
 	if data.PlanPath != "" {

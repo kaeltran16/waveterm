@@ -1,0 +1,352 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package wshserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+type conductorStart struct{ effortOID, workspaceId, runtime string }
+
+// stubConductor replaces the conductor's start (a tab and a process) and its line delivery. Start answers with a
+// new tab id, or fails with failWith.
+func stubConductor(t *testing.T, failWith error) (starts *[]conductorStart, posted *[]string) {
+	t.Helper()
+	starts, posted = &[]conductorStart{}, &[]string{}
+	oldStart, oldPost := startConductor, conductor.Post
+	startConductor = func(_ context.Context, effortOID, workspaceId, runtime, _ string) (string, error) {
+		*starts = append(*starts, conductorStart{effortOID, workspaceId, runtime})
+		if failWith != nil {
+			return "", failWith
+		}
+		return uuid.NewString(), nil
+	}
+	conductor.Post = func(_ context.Context, _ string, line string) { *posted = append(*posted, line) }
+	t.Cleanup(func() { startConductor, conductor.Post = oldStart, oldPost })
+	return starts, posted
+}
+
+// seedConductorTab is a tab marked as oid's conductor, with one block, as conductor.Start leaves it.
+func seedConductorTab(t *testing.T, oid string, meta waveobj.MetaMapType) (tabId, blockORef string) {
+	t.Helper()
+	ctx := context.Background()
+	tabId, blockId := uuid.NewString(), uuid.NewString()
+	if meta == nil {
+		meta = waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid}
+	}
+	if err := wstore.DBInsert(ctx, &waveobj.Tab{OID: tabId, BlockIds: []string{blockId}, Meta: meta}); err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.DBInsert(ctx, &waveobj.Block{OID: blockId, ParentORef: "tab:" + tabId}); err != nil {
+		t.Fatal(err)
+	}
+	return tabId, "block:" + blockId
+}
+
+// autoEffort is an initiative in the mode, in state, with n chunks.
+func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
+	t.Helper()
+	e := &waveobj.Effort{Title: "Autonomous " + a.State, Autonomy: &a}
+	for i := range n {
+		e.Chunks = append(e.Chunks, waveobj.EffortChunk{Label: fmt.Sprintf("c%d", i+1), Status: "pending"})
+	}
+	if err := effortstore.Create(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	return e
+}
+
+func mustEffort(t *testing.T, oid string) *waveobj.Effort {
+	t.Helper()
+	e, err := effortstore.Get(context.Background(), oid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func autoAction(t *testing.T, data wshrpc.CommandEffortAutoData) error {
+	t.Helper()
+	_, err := (&WshServer{}).EffortAutoCommand(context.Background(), data)
+	return err
+}
+
+func TestAutonomousCreateStartsTheConductor(t *testing.T) {
+	ctx := context.Background()
+	starts, _ := stubConductor(t, nil)
+	rtn, err := (&WshServer{}).EffortCreateCommand(ctx, wshrpc.CommandEffortCreateData{
+		Title: "Ship it", Autonomous: true, Goal: "ship the thing", WorkspaceId: "ws-1", Runtime: "pi",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, rtn.EffortOID)
+	if len(*starts) != 1 || (*starts)[0] != (conductorStart{rtn.EffortOID, "ws-1", "pi"}) {
+		t.Fatalf("starts = %+v", *starts)
+	}
+	a := mustEffort(t, rtn.EffortOID).Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_Kickoff || a.Goal != "ship the thing" || a.Harness != "pi" {
+		t.Fatalf("autonomy = %+v", a)
+	}
+	if !strings.HasPrefix(a.Conductor, "tab:") || len(a.Conductor) == len("tab:") {
+		t.Fatalf("conductor = %q, want the started tab", a.Conductor)
+	}
+}
+
+func TestAConductorThatCannotStartLeavesAnOrdinaryInitiative(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, errors.New("no memory"))
+	_, err := (&WshServer{}).EffortCreateCommand(ctx, wshrpc.CommandEffortCreateData{
+		Title: "Refused conductor", Autonomous: true, WorkspaceId: "ws-1",
+	})
+	if err == nil || !strings.Contains(err.Error(), "no memory") {
+		t.Fatalf("err = %v, want the start's error", err)
+	}
+	all, gerr := effortstore.GetAll(ctx)
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	i := slices.IndexFunc(all, func(e *waveobj.Effort) bool { return e.Title == "Refused conductor" })
+	if i < 0 {
+		t.Fatal("the initiative is gone")
+	}
+	cleanupEffort(t, all[i].OID)
+	if all[i].Autonomy != nil {
+		t.Fatalf("the autonomy record stayed: %+v", all[i].Autonomy)
+	}
+}
+
+func TestStartSwitchesAnExistingInitiativeIntoTheMode(t *testing.T) {
+	starts, _ := stubConductor(t, nil)
+	e := &waveobj.Effort{Title: "Existing", Chunks: []waveobj.EffortChunk{{Label: "a", Status: "done"}}}
+	if err := effortstore.Create(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: "effort:" + e.OID, Action: effortauto.Action_Start, WorkspaceId: "ws-2"}); err != nil {
+		t.Fatal(err)
+	}
+	a := mustEffort(t, e.OID).Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_Kickoff || a.Harness != "claude" || !strings.HasPrefix(a.Conductor, "tab:") {
+		t.Fatalf("autonomy = %+v", a)
+	}
+	if len(*starts) != 1 || (*starts)[0].runtime != "claude" {
+		t.Fatalf("starts = %+v, want one claude start", *starts)
+	}
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Start, WorkspaceId: "ws-2"})
+	if err == nil || !strings.Contains(err.Error(), waveobj.EffortAuto_Kickoff) || len(*starts) != 1 {
+		t.Fatalf("a second start: err %v, starts %d", err, len(*starts))
+	}
+}
+
+func TestHandoffOnTheBranchLanding(t *testing.T) {
+	stubConductor(t, nil)
+	projectDir, execGit := newLandingRepo(t)
+	old := initiativeProjectPath
+	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
+	t.Cleanup(func() { initiativeProjectPath = old })
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, 3)
+	handoff := wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Handoff, Landing: effortauto.Landing_Branch,
+		Done: "the done line", NotDoing: "no rewrite", FailedIf: "it is slow"}
+	if err := autoAction(t, handoff); err != nil {
+		t.Fatal(err)
+	}
+	a := mustEffort(t, e.OID).Autonomy
+	key := orchestrate.InitiativeKey(e.OID)
+	if a.State != waveobj.EffortAuto_Auto || a.Baseline != 3 || a.Landing != effortauto.Landing_Branch || a.HandoffTs == 0 {
+		t.Fatalf("autonomy = %+v", a)
+	}
+	if a.Branch != "wave/"+key || a.Worktree != filepath.Join(orchestrate.WorktreeRoot(), key) {
+		t.Fatalf("branch %s tree %s", a.Branch, a.Worktree)
+	}
+	t.Cleanup(func() { execGit("worktree", "remove", "--force", a.Worktree) })
+	if got := execGit("-C", a.Worktree, "rev-parse", "--abbrev-ref", "HEAD"); got != a.Branch {
+		t.Fatalf("the tree is on %s", got)
+	}
+	b, err := os.ReadFile(a.Kickoff)
+	if err != nil || !strings.Contains(string(b), "the done line") || !filepath.IsAbs(a.Kickoff) {
+		t.Fatalf("kickoff file %s: %q, %v", a.Kickoff, b, err)
+	}
+}
+
+func TestHandoffRefusalsMakeNoBranch(t *testing.T) {
+	stubConductor(t, nil)
+	projectDir, execGit := newLandingRepo(t)
+	old := initiativeProjectPath
+	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
+	t.Cleanup(func() { initiativeProjectPath = old })
+	cases := map[string]struct {
+		chunks  int
+		landing string
+	}{"zero chunks": {0, effortauto.Landing_Branch}, "a bad landing": {2, "sideways"}}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, c.chunks)
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Handoff, Landing: c.landing, Done: "d"})
+			if err == nil {
+				t.Fatal("the hand off was accepted")
+			}
+			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Kickoff != "" {
+				t.Fatalf("a refused hand off left %+v", a)
+			}
+			if out := execGit("branch", "--list", "wave/init-*"); out != "" {
+				t.Fatalf("a refused hand off made %s", out)
+			}
+		})
+	}
+}
+
+// the doubling check-in through the chunk ops, keep going, and the next doubling
+func TestAddChunkRaisesTheCheckIn(t *testing.T) {
+	ctx := context.Background()
+	_, posted := stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 6, Landing: effortauto.Landing_Main}, 6)
+	addTo := func(t *testing.T, total int) {
+		t.Helper()
+		for n := len(mustEffort(t, e.OID).Chunks) + 1; n <= total; n++ {
+			if _, err := (&WshServer{}).EffortMutateCommand(ctx, wshrpc.CommandEffortMutateData{
+				EffortOID: e.OID, Ops: []wshrpc.EffortOp{{Op: "addChunk", Label: fmt.Sprintf("c%d", n)}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	addTo(t, 11)
+	if s := mustEffort(t, e.OID).Autonomy.State; s != waveobj.EffortAuto_Auto {
+		t.Fatalf("11 chunks: state %s", s)
+	}
+	addTo(t, 12)
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_CheckIn || a.CheckInTs == 0 {
+		t.Fatalf("the 12th chunk left %+v", a)
+	}
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_KeepGoing}); err != nil {
+		t.Fatal(err)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Auto || a.Baseline != 12 {
+		t.Fatalf("keep going left %+v", a)
+	}
+	if !slices.Equal(*posted, []string{"initiative: check-in: keep going"}) {
+		t.Fatalf("posted %q", *posted)
+	}
+	addTo(t, 23)
+	if s := mustEffort(t, e.OID).Autonomy.State; s != waveobj.EffortAuto_Auto {
+		t.Fatalf("23 chunks: state %s", s)
+	}
+	addTo(t, 24)
+	if s := mustEffort(t, e.OID).Autonomy.State; s != waveobj.EffortAuto_CheckIn {
+		t.Fatalf("the 24th chunk left state %s", s)
+	}
+}
+
+func TestPauseAndResumeOweTheResumedLine(t *testing.T) {
+	_, posted := stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 1)
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Pause}); err != nil {
+		t.Fatal(err)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Paused || a.PausedFrom != waveobj.EffortAuto_Auto {
+		t.Fatalf("pause left %+v", a)
+	}
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Pause})
+	if err == nil || !strings.Contains(err.Error(), waveobj.EffortAuto_Paused) {
+		t.Fatalf("a second pause: %v", err)
+	}
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Resume}); err != nil {
+		t.Fatal(err)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Auto {
+		t.Fatalf("resume left %+v", a)
+	}
+	if !slices.Equal(*posted, []string{"initiative: resumed"}) {
+		t.Fatalf("posted %q", *posted)
+	}
+}
+
+func TestUnblockingAChunkOwesTheConductor(t *testing.T) {
+	ctx := context.Background()
+	_, posted := stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 2)
+	setStatus := func(status string) {
+		t.Helper()
+		if _, err := (&WshServer{}).EffortMutateCommand(ctx, wshrpc.CommandEffortMutateData{
+			EffortOID: e.OID, Ops: []wshrpc.EffortOp{{Op: "setChunkStatus", Chunk: "c2", Status: status}},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setStatus("blocked")
+	setStatus("active")
+	if !slices.Equal(*posted, []string{"initiative: chunk unblocked: c2"}) {
+		t.Fatalf("posted %q", *posted)
+	}
+}
+
+func TestFinish(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, nil)
+	report := filepath.Join(t.TempDir(), "report.md")
+	if err := os.WriteFile(report, []byte("# What landed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		landing, state, status string
+	}{
+		{effortauto.Landing_Branch, waveobj.EffortAuto_Review, "active"},
+		{effortauto.Landing_Main, waveobj.EffortAuto_Done, "done"},
+	}
+	for _, c := range cases {
+		t.Run(c.landing, func(t *testing.T) {
+			oid := uuid.NewString()
+			tabId, block := seedConductorTab(t, oid, nil)
+			e := &waveobj.Effort{OID: oid, Title: "Finishing", Chunks: []waveobj.EffortChunk{{Label: "a", Status: "done"}},
+				Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: c.landing, Conductor: "tab:" + tabId}}
+			if err := effortstore.Create(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			cleanupEffort(t, oid)
+			finish := wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Finish, Report: report, Summary: "all landed"}
+
+			_, worker := seedConductorTab(t, oid, waveobj.MetaMapType{})
+			for name, from := range map[string]string{"no block": "", "another block": worker} {
+				finish.SourceBlock = from
+				if err := autoAction(t, finish); err == nil {
+					t.Fatalf("finish from %s was accepted", name)
+				}
+			}
+			if got := mustEffort(t, oid).Autonomy.State; got != waveobj.EffortAuto_Auto {
+				t.Fatalf("a refused finish moved the state to %s", got)
+			}
+
+			finish.SourceBlock = block
+			if err := autoAction(t, finish); err != nil {
+				t.Fatal(err)
+			}
+			got := mustEffort(t, oid)
+			if got.Autonomy.State != c.state || got.Status != c.status || got.Autonomy.Summary != "all landed" {
+				t.Fatalf("finish left state %s status %s summary %q", got.Autonomy.State, got.Status, got.Autonomy.Summary)
+			}
+			b, err := os.ReadFile(got.Autonomy.Report)
+			if err != nil || string(b) != "# What landed\n" || got.Autonomy.Report == report {
+				t.Fatalf("stored report %s: %q, %v", got.Autonomy.Report, b, err)
+			}
+		})
+	}
+}

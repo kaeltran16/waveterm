@@ -57,3 +57,36 @@ func TestAgentsStartRefusesARunsAgent(t *testing.T) {
 		})
 	}
 }
+
+// Pause, the check-in, usage limits, the kickoff and the finished states all mean nothing new starts
+func TestAgentsStartGatesAConductorOutsideAuto(t *testing.T) {
+	for _, state := range []string{waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
+		waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done} {
+		t.Run(state, func(t *testing.T) {
+			e := autoEffort(t, waveobj.EffortAutonomy{State: state}, 1)
+			ws := newLaunchWorkspace(t)
+			_, blockId, err := jarvis.OpenAgentTab(context.Background(), jarvis.AgentTabSpec{
+				WorkspaceId: ws.OID, TabName: "conductor",
+				TabMeta:   waveobj.MetaMapType{"session:agent": "claude", waveobj.MetaKey_SessionConductor: "effort:" + e.OID},
+				BlockMeta: waveobj.MetaMapType{waveobj.MetaKey_View: "term", waveobj.MetaKey_Controller: "cmd", waveobj.MetaKey_CmdCwd: t.TempDir()},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// a harness no worker can run, so a start the gate lets through fails without launching a process
+			_, err = (&WshServer{}).AgentsStartCommand(context.Background(), wshrpc.CommandAgentsStartData{
+				FromORef: waveobj.MakeORef(waveobj.OType_Block, blockId).String(), Prompt: "task", Harness: "none",
+			})
+			gated := err != nil && strings.Contains(err.Error(), "EC-AUTO-GATE")
+			if state == waveobj.EffortAuto_Auto {
+				if gated {
+					t.Fatalf("auto was gated: %v", err)
+				}
+				return
+			}
+			if !gated || !strings.Contains(err.Error(), state) {
+				t.Fatalf("err = %v, want the gate naming %s", err, state)
+			}
+		})
+	}
+}

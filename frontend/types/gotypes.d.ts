@@ -4095,6 +4095,8 @@ declare global {
         runlanddismissed?: boolean;
         runts?: number;
         runcount?: number;
+        effortoid?: string;
+        effortstate?: string;
         tracked?: boolean;
         hasgit?: boolean;
         dirty?: number;
