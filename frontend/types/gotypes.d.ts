@@ -1864,6 +1864,25 @@ declare global {
         seents: number;
     };
 
+    // wshrpc.CommandJudgeListData
+    type CommandJudgeListData = {
+        blockid: string;
+    };
+
+    // wshrpc.CommandJudgeSendData
+    type CommandJudgeSendData = {
+        blockid: string;
+        id: string;
+    };
+
+    // wshrpc.CommandJudgeStartData
+    type CommandJudgeStartData = {
+        blockid: string;
+        line?: string;
+        again?: boolean;
+        earlier?: string;
+    };
+
     // wshrpc.CommandLandRunData
     type CommandLandRunData = {
         channelid: string;
@@ -3107,6 +3126,61 @@ declare global {
         id: string;
         name: string;
         to: string;
+    };
+
+    // wshrpc.JudgeAlternative
+    type JudgeAlternative = {
+        name: string;
+        argument: string;
+    };
+
+    // wshrpc.JudgeClaim
+    type JudgeClaim = {
+        status: string;
+        claim: string;
+        evidence: string;
+    };
+
+    // wshrpc.JudgePick
+    type JudgePick = {
+        text: string;
+        direction: string;
+    };
+
+    // wshrpc.JudgeRecord
+    type JudgeRecord = {
+        id: string;
+        session: string;
+        blockid: string;
+        askedts: number;
+        line?: string;
+        earlier?: string;
+        againline?: string;
+        judgedts: number;
+        judgeduuid: string;
+        judgedtext: string;
+        subject: string;
+        cuttokens: number;
+        state: string;
+        startedts: number;
+        pickts?: number;
+        endts?: number;
+        model: string;
+        runid?: string;
+        channelid?: string;
+        reason?: string;
+        verdict?: JudgeVerdict;
+        sentts?: number;
+    };
+
+    // wshrpc.JudgeVerdict
+    type JudgeVerdict = {
+        stance: string;
+        headline: string;
+        why: string;
+        pick: JudgePick;
+        claims: JudgeClaim[];
+        alternative: JudgeAlternative;
     };
 
     // wshrpc.MemBatch

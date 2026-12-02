@@ -960,6 +960,24 @@ export class RpcApiType {
         return client.wshRpcCall("jirashow", data, opts);
     }
 
+    // command "judgelist" [call]
+    JudgeListCommand(client: WshClient, data: CommandJudgeListData, opts?: RpcOpts): Promise<JudgeRecord[]> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "judgelist", data, opts);
+        return client.wshRpcCall("judgelist", data, opts);
+    }
+
+    // command "judgesend" [call]
+    JudgeSendCommand(client: WshClient, data: CommandJudgeSendData, opts?: RpcOpts): Promise<void> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "judgesend", data, opts);
+        return client.wshRpcCall("judgesend", data, opts);
+    }
+
+    // command "judgestart" [call]
+    JudgeStartCommand(client: WshClient, data: CommandJudgeStartData, opts?: RpcOpts): Promise<JudgeRecord> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "judgestart", data, opts);
+        return client.wshRpcCall("judgestart", data, opts);
+    }
+
     // command "landrun" [call]
     LandRunCommand(client: WshClient, data: CommandLandRunData, opts?: RpcOpts): Promise<RunLand> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "landrun", data, opts);

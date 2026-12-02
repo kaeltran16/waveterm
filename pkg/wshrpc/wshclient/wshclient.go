@@ -954,6 +954,24 @@ func JiraShowCommand(w *wshutil.WshRpc, data wshrpc.CommandJiraShowData, opts *w
 	return resp, err
 }
 
+// command "judgelist", wshserver.JudgeListCommand
+func JudgeListCommand(w *wshutil.WshRpc, data wshrpc.CommandJudgeListData, opts *wshrpc.RpcOpts) ([]*wshrpc.JudgeRecord, error) {
+	resp, err := sendRpcRequestCallHelper[[]*wshrpc.JudgeRecord](w, "judgelist", data, opts)
+	return resp, err
+}
+
+// command "judgesend", wshserver.JudgeSendCommand
+func JudgeSendCommand(w *wshutil.WshRpc, data wshrpc.CommandJudgeSendData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "judgesend", data, opts)
+	return err
+}
+
+// command "judgestart", wshserver.JudgeStartCommand
+func JudgeStartCommand(w *wshutil.WshRpc, data wshrpc.CommandJudgeStartData, opts *wshrpc.RpcOpts) (*wshrpc.JudgeRecord, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.JudgeRecord](w, "judgestart", data, opts)
+	return resp, err
+}
+
 // command "landrun", wshserver.LandRunCommand
 func LandRunCommand(w *wshutil.WshRpc, data wshrpc.CommandLandRunData, opts *wshrpc.RpcOpts) (*waveobj.RunLand, error) {
 	resp, err := sendRpcRequestCallHelper[*waveobj.RunLand](w, "landrun", data, opts)
