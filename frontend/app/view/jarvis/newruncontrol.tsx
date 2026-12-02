@@ -127,7 +127,7 @@ const MODEL_TONE: Record<PlanModelTone, string> = {
     workers: "text-ink-mid",
 };
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+export function Field({ label, children }: { label: string; children: ReactNode }) {
     return (
         <div className="flex flex-col gap-2">
             <span className={EYEBROW}>{label}</span>

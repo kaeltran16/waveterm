@@ -12,6 +12,7 @@ const WAIT_MS = 8000;
 // F11's parent: its title shares a prefix with TITLE, so one query lists both and only the parent may be offered
 const PARENT_TITLE = "verify jira details parent";
 const PARENT_QUERY = "verify jira details";
+const CHUNK_TEXT = "Phase 1: Retry on 429\nPhase 1: Backoff schedule\nPhase 2: Alert on exhausted retries";
 const VIEWPORT_1600 = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 
 const FIELD = `document.querySelector('[data-effort-field="ticket"]')`;
@@ -63,7 +64,7 @@ async function openNewInitiative(h) {
 
 async function closeForm(h) {
     await h.ev(
-        `[...(${DIALOG}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Cancel")?.click()`
+        `${DIALOG}?.querySelector("[data-effort-cancel]")?.click()`
     );
     await polishWaitFor(h, `${FIELD} == null`, WAIT_MS);
 }
@@ -119,6 +120,23 @@ export const jiraDetails = {
             "2. released, the found row names the summary and 'Story · To Do'",
             found.kind === "found" && found.text.includes(PAY_318_SUMMARY) && found.text.includes("Story · To Do"),
             JSON.stringify(found)
+        );
+        // the create-mode shot shows the whole window: chunk lines parsed into the preview, one ticked
+        const preview = await h.ev(`(async () => {
+            const ta = ${DIALOG}?.querySelector("textarea");
+            if (!ta) return null;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(CHUNK_TEXT)});
+            ta.dispatchEvent(new Event("input", { bubbles: true }));
+            await new Promise((r) => setTimeout(r, 150));
+            ${DIALOG}?.querySelector("button[aria-pressed]:not([title])")?.click();
+            await new Promise((r) => setTimeout(r, 150));
+            const rows = [...(${DIALOG}?.querySelectorAll("button[aria-pressed]:not([title])") ?? [])];
+            return { rows: rows.length, ticked: rows.filter((b) => b.getAttribute("aria-pressed") === "true").length };
+        })()`);
+        rec(
+            "2b. New initiative parses the chunk lines into the preview, and a click ticks a row",
+            preview?.rows === 3 && preview.ticked === 1,
+            JSON.stringify(preview)
         );
         await polishNap(300);
         await h.shot("cdp-shots/jira-details-found.png");
@@ -237,7 +255,7 @@ export const jiraDetails = {
             })()`);
             await h.shot("cdp-shots/jira-details-parent.png");
             await h.ev(
-                `[...(${DIALOG}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Save changes")?.click()`
+                `${DIALOG}?.querySelector("[data-effort-save]")?.click()`
             );
             const saved = await polishWaitFor(h, `${PARENT_FIELD} == null && document.querySelector('[data-effort-parent-chosen]') == null`, WAIT_MS);
             let parentoid = null;
