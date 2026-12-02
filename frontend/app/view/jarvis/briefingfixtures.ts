@@ -20,7 +20,8 @@ export type BriefingFixtureName =
     | "review"
     | "initiatives"
     | "keyless-one"
-    | "keyless-two";
+    | "keyless-two"
+    | "autonomy";
 export interface BriefingFixture {
     load: BriefingLoadState;
     agents: AgentVM[];
@@ -586,6 +587,273 @@ const keylessState = (items: ActiveWorkItem[]): WorkState => ({
 });
 const keylessFirst = keylessRun(KEYLESS_RUN_GOAL, NOW - 2 * HOUR);
 
+// "autonomy": initiatives the conductor drives, in each state Hub draws (board Main of the autonomous
+// initiatives plan). Waiting holds the four initiative cards and a chunk the conductor parked; Initiatives
+// holds an auto row with the conductor's latest move, a paused row with a run finishing, and an ordinary row
+// that offers Run autonomously.
+export const AUTONOMY_FIXTURE = {
+    auto: "Conductor mode",
+    paused: "Cockpit polish follow-ups",
+    checkin: "Detector rules",
+    review: "Consumer lag alerts",
+    held: "Detector calibration",
+    done: "Boards follow-ups",
+    ordinary: "Arc: no-transcript exited board follow-ups",
+    parked: "DEV smoke of the packaged app",
+    latest: "started Pause gate on run and worker starts",
+    checkinOid: "auto-checkin",
+};
+const autoEffort = (
+    oid: string,
+    title: string,
+    idle: number,
+    chunks: EffortChunkSummary[],
+    autonomy?: EffortAutonomy,
+    lastnote?: EffortLastNote
+): EffortSummary => ({ ...actEffort(oid, title, idle, chunks), autonomy, lastnote });
+const chunksOf = (done: number, rest: number, extra: EffortChunkSummary[] = []): EffortChunkSummary[] => [
+    ...Array.from({ length: done }, (_, i) => ({ label: `landed ${i + 1}`, status: "done" })),
+    ...extra,
+    ...Array.from({ length: rest }, (_, i) => ({ label: `next ${i + 1}`, status: "pending" })),
+];
+const AUTO_REPORT = "C:\\Users\\dev\\vault\\efforts\\auto-review-report.md";
+
+// The auto initiative's opened plan (board InitE3-Both): a chunk the kickoff did, runs done and live, a fork's
+// chunk, two the conductor added after hand-off, and the parked one. Its Hub summary is derived from it below.
+const HANDOFF = NOW - 3 * HOUR;
+export const AUTO_PLAN_FIXTURE = {
+    oid: "auto-live",
+    buildingRun: "run:8e1f5a20-live",
+    reviewingRun: "run:77a0c3d1-live",
+    added: ["Initiative-level attention cards", "Lane merge flake in Final"],
+    kickoff: "Kickoff: done line, non-goals, landing",
+    fork: "Kickoff hand-off in the pane",
+};
+const planChunk = (label: string, status: string, stage: string, more: Partial<EffortChunk> = {}): EffortChunk => ({
+    label,
+    status,
+    stage,
+    updatedts: NOW - HOUR,
+    ...more,
+});
+const PARKED_NEEDS = "needs a person: install on the DEV box";
+const AUTO_LIVE_CHUNKS: EffortChunk[] = [
+    planChunk(AUTO_PLAN_FIXTURE.kickoff, "done", "Start"),
+    planChunk("Approvals on New initiative", "done", "Start", {
+        workrefs: [{ kind: "run", oref: "run:2a90e7b4-done", ts: HANDOFF + 10 * MIN }],
+    }),
+    planChunk(AUTO_PLAN_FIXTURE.fork, "done", "Start", { owner: "fork" }),
+    planChunk("Event push into the conductor", "done", "The conductor", {
+        workrefs: [{ kind: "run", oref: "run:3c41aa07-done", ts: HANDOFF + 40 * MIN }],
+    }),
+    planChunk("Restart a stopped conductor", "active", "The conductor", {
+        workrefs: [{ kind: "run", oref: AUTO_PLAN_FIXTURE.buildingRun, ts: NOW - 20 * MIN }],
+    }),
+    planChunk("Pause gate on run and worker starts", "active", "The conductor", {
+        workrefs: [{ kind: "run", oref: AUTO_PLAN_FIXTURE.reviewingRun, ts: NOW - 2 * MIN }],
+    }),
+    planChunk(AUTO_PLAN_FIXTURE.added[0], "pending", "The conductor"),
+    planChunk(AUTO_PLAN_FIXTURE.added[1], "pending", "Finish"),
+    planChunk("Initiative branch sync before each chunk", "pending", "Finish"),
+    planChunk("Final Merge through the land", "pending", "Finish"),
+    planChunk("Doubling check-in", "pending", "Finish"),
+    planChunk(AUTONOMY_FIXTURE.parked, "blocked", "Finish", {
+        notes: [{ ts: NOW - 22 * MIN, text: `marked blocked · ${PARKED_NEEDS}` }],
+    }),
+];
+// what the Hub summary carries of a planned chunk
+const summaryChunk = (c: EffortChunk): EffortChunkSummary => ({
+    label: c.label,
+    status: c.status,
+    stage: c.stage,
+    owner: c.owner,
+    workrefs: c.workrefs,
+    ...(c.status === "blocked" ? { blocked: { since: NOW - 22 * MIN, needs: PARKED_NEEDS } } : {}),
+});
+
+const AUTONOMY_EFFORTS: EffortSummary[] = [
+    autoEffort(
+        AUTO_PLAN_FIXTURE.oid,
+        AUTONOMY_FIXTURE.auto,
+        2 * MIN,
+        AUTO_LIVE_CHUNKS.map(summaryChunk),
+        {
+            state: "auto",
+            baseline: 12,
+            landing: "branch",
+            branch: "wave/init-7c2e91ab",
+            handoffts: HANDOFF,
+            conductor: "tab:fixture-conductor",
+        },
+        { ts: NOW - 2 * MIN, text: AUTONOMY_FIXTURE.latest }
+    ),
+    autoEffort(
+        "auto-paused",
+        AUTONOMY_FIXTURE.paused,
+        5 * MIN,
+        chunksOf(1, 3, [
+            {
+                label: "tile spacing",
+                status: "active",
+                workrefs: [{ kind: "run", oref: "run:77a00000-paused", ts: NOW - 30 * MIN }],
+            },
+        ]),
+        { state: "paused", pausedfrom: "auto", pausedts: NOW - 40 * MIN },
+        { ts: NOW - 45 * MIN, text: "started run 77a0 on tile spacing" }
+    ),
+    autoEffort("auto-plain", AUTONOMY_FIXTURE.ordinary, 8 * MIN, [{ label: "relaunch kept tab", status: "active" }]),
+    autoEffort(
+        AUTONOMY_FIXTURE.checkinOid,
+        AUTONOMY_FIXTURE.checkin,
+        10 * MIN,
+        chunksOf(4, 8),
+        { state: "checkin", baseline: 6, checkints: NOW - 4 * MIN, handoffts: HANDOFF, landing: "main" },
+        { ts: NOW - 6 * MIN, text: "added lane merge flake blocks Final on the branch" }
+    ),
+    autoEffort(
+        "auto-review",
+        AUTONOMY_FIXTURE.review,
+        12 * MIN,
+        chunksOf(9, 0),
+        {
+            state: "review",
+            landing: "branch",
+            branch: "wave/init-4c1e09ab",
+            report: AUTO_REPORT,
+            summary: "All 9 chunks landed on the branch. Final passed.",
+        },
+        { ts: NOW - 12 * MIN, text: "wrote the final report" }
+    ),
+    autoEffort(
+        "auto-held",
+        AUTONOMY_FIXTURE.held,
+        HOUR,
+        chunksOf(6, 0),
+        {
+            state: "review",
+            landing: "branch",
+            merge: { state: "held", reason: "Verify failed on the merged result" },
+            report: AUTO_REPORT,
+        },
+        { ts: NOW - HOUR, text: "wrote the final report" }
+    ),
+    autoEffort(
+        "auto-done",
+        AUTONOMY_FIXTURE.done,
+        3 * HOUR,
+        chunksOf(5, 0),
+        { state: "done", landing: "main", summary: "done line moved once", report: AUTO_REPORT },
+        { ts: NOW - 3 * HOUR, text: "wrote the final report" }
+    ),
+];
+const autoCard = (kind: string, oid: string, ago: number, text: string, why: string, reason: string) => ({
+    kind,
+    key: `${kind}:${oid}`,
+    effortoid: oid,
+    // the server sends the initiative's title as the source (pkg/jarvis attentioninitiative.go)
+    source: AUTONOMY_EFFORTS.find((e) => e.oref === "effort:" + oid)?.title ?? "",
+    text,
+    why,
+    reason,
+    action: "",
+    phaseidx: 0,
+    waitingsince: NOW - ago,
+});
+const autonomyAttention: AttentionItem[] = [
+    autoCard(
+        "initiative-checkin",
+        AUTONOMY_FIXTURE.checkinOid,
+        4 * MIN,
+        "grew from 6 to 12 chunks. Keep going?",
+        "4 landed · 2 live · 6 taken in since kickoff · newest: lane merge flake blocks Final on the branch",
+        "nothing new starts"
+    ),
+    autoCard(
+        "initiative-review",
+        "auto-review",
+        12 * MIN,
+        "done line met. Review the branch and merge.",
+        "wave/init-4c1e09ab · 9 chunks landed · +2,184 −612 in 47 files · 3 went to follow-ups",
+        "synced with main 12m ago"
+    ),
+    autoCard(
+        "initiative-held",
+        "auto-held",
+        HOUR,
+        "merge held: Verify failed on the merged result",
+        "go test ./pkg/detector: 2 failing (TestOwnCutAutoencoder, TestQuietEntityAgg) · main untouched",
+        "branch kept as it was"
+    ),
+    autoCard(
+        "initiative-done",
+        "auto-done",
+        3 * HOUR,
+        "done on main, 5 chunks",
+        'done line moved once: "drag keeps layout" dropped, a run showed it was never broken',
+        "landed on main"
+    ),
+];
+// the live runs on the autonomy fixture's chunks, whose status the plan's chunk rows read as their stage
+const autoRun = (oref: string, title: string, status: string): ActiveWorkItem => ({
+    project: REVIEW_PROJECT,
+    kind: "run",
+    title,
+    detail: "status: " + status,
+    ts: NOW - 20 * MIN,
+    navtarget: oref,
+    mode: "orchestrator",
+});
+const autonomyState: WorkState = {
+    projects: [
+        {
+            project: REVIEW_PROJECT,
+            active: [
+                autoRun(AUTO_PLAN_FIXTURE.buildingRun, "Restart a stopped conductor", "executing"),
+                autoRun(AUTO_PLAN_FIXTURE.reviewingRun, "Pause gate on run and worker starts", "awaiting-review"),
+            ],
+            shipped: [],
+            events: [],
+            delta: [],
+        },
+    ],
+    sources: { runs: true, sessions: true, dossiers: true, efforts: true, attention: "volatile" },
+    efforts: AUTONOMY_EFFORTS,
+};
+
+// The opened plans of the autonomy fixture's initiatives. A fixture oid never reaches EffortGetCommand, so the
+// auto-plan scenario seeds the effort detail cache with these. The auto initiative's plan is AUTO_LIVE_CHUNKS; the
+// others are their summaries' chunks, and a check-in's chunks past its baseline were added after hand-off.
+function autonomyPlan(s: EffortSummary): Effort {
+    const a = s.autonomy;
+    const live = s.oref === "effort:" + AUTO_PLAN_FIXTURE.oid;
+    const chunks: EffortChunk[] = live
+        ? AUTO_LIVE_CHUNKS
+        : (s.chunks ?? []).map((c) => ({ ...c, stage: c.stage ?? "", updatedts: NOW - HOUR }));
+    const late = new Set(
+        live ? AUTO_PLAN_FIXTURE.added : chunks.slice(a?.baseline ?? chunks.length).map((c) => c.label)
+    );
+    const events: EffortEvent[] = chunks.flatMap((c, i) => [
+        { ts: late.has(c.label) ? HANDOFF + (62 + i) * MIN : HANDOFF - 30 * MIN, kind: "chunk-added", label: c.label },
+        ...(c.label === AUTO_PLAN_FIXTURE.kickoff
+            ? [{ ts: HANDOFF - 5 * MIN, kind: "chunk-done", label: c.label }]
+            : []),
+    ]);
+    return {
+        oid: s.oref.replace(/^effort:/, ""),
+        version: 1,
+        title: s.title,
+        project: s.project,
+        status: s.status,
+        chunks,
+        events,
+        autonomy: a,
+        createdts: HANDOFF - HOUR,
+        updatedts: NOW,
+        meta: {},
+    } as Effort;
+}
+export const AUTONOMY_PLANS: Effort[] = AUTONOMY_EFFORTS.filter((e) => e.autonomy != null).map(autonomyPlan);
+
 export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
     normal: { load: loaded(normalState), agents, attention: [] },
     attention: { load: loaded(attentionState), agents, attention: attentionItems },
@@ -601,4 +869,5 @@ export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
         agents: [],
         attention: [],
     },
+    autonomy: { load: loaded(autonomyState), agents: [], attention: autonomyAttention },
 };

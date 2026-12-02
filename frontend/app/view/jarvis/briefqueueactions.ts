@@ -17,6 +17,8 @@ export type QueueActionDeps = {
         setChunkStatus: (oref: string, chunk: string, status: string, note?: string) => Promise<void>;
         setMeta: (data: CommandSetMetaData) => Promise<void>;
         landRun: (data: CommandLandRunData) => Promise<RunLand>;
+        effortAuto: (data: CommandEffortAutoData) => Promise<unknown>;
+        effortMerge: (data: CommandEffortMergeData) => Promise<RunLand>;
     };
     undo: Pick<UndoOps, "notify" | "error">;
     openLine: (target: LineTarget) => void;
@@ -24,6 +26,10 @@ export type QueueActionDeps = {
     openChunk: (effortOref: string, label: string) => void;
     // hides (on) or restores (off) a chunk's waiting row ahead of the snapshot (settledChunksAtom)
     settle: (key: string, on: boolean) => void;
+    // opens an initiative's report file
+    openReport: (path: string) => void;
+    // where a conductor starts: the cockpit's workspace and the launcher's runtime
+    launch: () => { workspaceid: string; runtime: string };
 };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -75,7 +81,36 @@ export async function actOnQueue(
     };
     const runIds = { channelid: q.channelId, runid: q.runId! };
     const name = q.source || q.title;
+    const effortoid = q.initiative?.effortOid ?? "";
+    const answer = (action: string, label: string) =>
+        run(`${label} · ${q.title}`, () => deps.rpc.effortAuto({ effortoid, action }).then(() => {}));
     switch (act.kind) {
+        case "keep-going":
+            return answer("keepgoing", "Keep going");
+        case "stop-initiative":
+            return answer("stop", "Stopped");
+        case "ack-initiative":
+            return answer("ack", "Acknowledged");
+        case "open-report":
+            if (q.initiative?.report) {
+                deps.openReport(q.initiative.report);
+            } else {
+                deps.undo.error(`${q.title} has no report yet`);
+            }
+            return;
+        // a merge that holds is not a failed call: the card turns held and says why
+        case "merge-initiative":
+            try {
+                const result = await deps.rpc.effortMerge({ effortoid });
+                deps.undo.notify(
+                    result?.state === LAND_STATE_LANDED
+                        ? `Merged · ${q.title}`
+                        : ["Merge held", result?.reason].filter(Boolean).join(" · ")
+                );
+            } catch (e) {
+                deps.undo.error(message(e));
+            }
+            return;
         case "unblock-chunk":
         case "done-chunk": {
             if (chunk == null) {
@@ -124,6 +159,23 @@ export async function actOnQueue(
         }
         default:
             openQueueRow(deps, q, line);
+    }
+}
+
+// Run autonomously on an initiative row: Arc starts its conductor, which opens the kickoff
+export async function startAutonomy(
+    deps: Pick<QueueActionDeps, "rpc" | "undo" | "launch">,
+    effort: { oref: string; title: string }
+): Promise<void> {
+    try {
+        await deps.rpc.effortAuto({
+            effortoid: effort.oref.replace(/^effort:/, ""),
+            action: "start",
+            ...deps.launch(),
+        });
+        deps.undo.notify(`Kickoff started · ${effort.title}`);
+    } catch (e) {
+        deps.undo.error(message(e));
     }
 }
 

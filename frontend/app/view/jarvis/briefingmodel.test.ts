@@ -1092,12 +1092,32 @@ describe("buildAttentionQueue", () => {
 
     // F7: pins the kind the row draws, not a field nothing renders
     it("writes a label for every kind the server can emit", () => {
-        const kinds = ["escalation", "ask", "dag-blocked", "run-land-held", "run-unverified"];
+        const kinds = [
+            "escalation",
+            "ask",
+            "dag-blocked",
+            "run-land-held",
+            "run-unverified",
+            "initiative-checkin",
+            "initiative-review",
+            "initiative-held",
+            "initiative-done",
+        ];
         const q = buildAttentionQueue({
             attention: kinds.map((k, i) => item({ kind: k, key: k + i })),
             efforts: [],
         });
-        expect(q.map((r) => queueLine(r, T0).kind)).toEqual(["ask", "ask", "blocked", "land held", "unverified"]);
+        expect(q.map((r) => queueLine(r, T0).kind)).toEqual([
+            "ask",
+            "ask",
+            "blocked",
+            "land held",
+            "unverified",
+            "check-in",
+            "review",
+            "held",
+            "done",
+        ]);
     });
 
     it("counts unverified runs and held lands by their own words", () => {
@@ -1306,6 +1326,58 @@ describe("buildAttentionQueue rows", () => {
         expect(rowOf(item({ effortoid: "pre-effort:e-7", chunklabel: "c" }), efforts).attrib).toBe("Mislabelled · c");
     });
 
+    it("rows an initiative card under its initiative's title: text as the tail, why below, reason as meta", () => {
+        const report = "C:/vault/efforts/e-9-report.md";
+        const efforts = [
+            {
+                oref: "effort:e-9",
+                title: "Consumer lag alerts",
+                blockedChunks: [],
+                autonomy: { state: "review", report },
+            } as EffortCardModel,
+        ];
+        const row = rowOf(
+            item({
+                kind: "initiative-review",
+                key: "initiative-review:e-9",
+                channelid: "",
+                channelname: "",
+                runid: "",
+                effortoid: "e-9",
+                source: "conductor",
+                text: "done line met. Review the branch and merge.",
+                why: "wave/init-e9 · 9 chunks landed",
+                reason: "synced with main 12m ago",
+            }),
+            efforts
+        );
+        expect(row).toMatchObject({
+            title: "Consumer lag alerts",
+            why: "done line met. Review the branch and merge.",
+            subline: "wave/init-e9 · 9 chunks landed",
+            detail: "synced with main 12m ago",
+            attrib: "",
+            nav: { kind: "effort", oref: "effort:e-9" },
+            initiative: { effortOid: "e-9", report },
+        });
+        expect(queueActions(row).map((a) => a.label)).toEqual(["Report", "Merge"]);
+    });
+
+    it("marks a blocked chunk of an initiative the conductor drives as parked, and no other", () => {
+        const effort = (oid: string, autonomy?: EffortAutonomy) =>
+            ({
+                oref: "effort:" + oid,
+                title: oid,
+                autonomy,
+                blockedChunks: [{ label: "smoke", since: 40, needs: "needs a person" }],
+            }) as EffortCardModel;
+        const rows = buildAttentionQueue({
+            attention: [],
+            efforts: [effort("auto", { state: "auto" }), effort("plain")],
+        });
+        expect(rows.map((r) => r.chunk?.parked)).toEqual([true, false]);
+    });
+
     it("rows a blocked chunk with its initiative as source and detail, and nothing to retry", () => {
         const rows = buildAttentionQueue({
             attention: [],
@@ -1335,7 +1407,13 @@ describe("buildAttentionQueue rows", () => {
                 runId: null,
                 taskId: "",
                 retry: false,
-                chunk: { effortOref: "effort:e-1", label: "Phase 5", needs: "needs: SRE sign-off", latest: undefined },
+                chunk: {
+                    effortOref: "effort:e-1",
+                    label: "Phase 5",
+                    needs: "needs: SRE sign-off",
+                    latest: undefined,
+                    parked: false,
+                },
             },
         ]);
     });

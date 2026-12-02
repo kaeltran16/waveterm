@@ -24,8 +24,10 @@
 // (briefwaiting, briefinitiatives, briefruns, briefbehind) from briefprimitives, under brieftoolbar; the
 // writes and queue actions are briefmutations and briefqueueactions, and j/k is briefnav.
 
+import { openFileInCode } from "@/app/cockpit/openfilestore";
 import { computeEntrances, initialEntranceState, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
+import { atoms } from "@/app/store/global-atoms";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildJarvisBindings } from "@/app/store/keybindings/bindings";
 import { useSurfaceListNav, type ListNavController } from "@/app/store/keybindings/listnav";
@@ -87,7 +89,7 @@ import { briefListNav, cursorAction, resolveBriefCursor, runNavFold, runNavLines
 import { BriefPeek } from "./briefpeekview";
 import { REGIONS, showInitiativeMenu, type RegionId } from "./briefprimitives";
 import { BriefProfileModal } from "./briefprofileview";
-import { ackAll, actOnQueue, openQueueRow, type QueueActionDeps } from "./briefqueueactions";
+import { ackAll, actOnQueue, openQueueRow, startAutonomy, type QueueActionDeps } from "./briefqueueactions";
 import { briefRestorePlan } from "./briefrestore";
 import {
     behindGroups,
@@ -159,7 +161,7 @@ import { freshKeys } from "./freshrows";
 import { type PeekFocus } from "./graphfocus";
 import { GraphPeek } from "./graphpeek";
 import { initiativeResume, type InitiativeResume } from "./initiativework";
-import { workOnInitiative } from "./initiativeworkaction";
+import { briefLaunchCommand, workOnInitiative } from "./initiativeworkaction";
 import { expandableORef, trackerNavIds, trackerRows, type DetailRow } from "./inlinetracker";
 import type { TrackerEdits } from "./inlinetrackerview";
 import {
@@ -238,6 +240,9 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     setChunkStatus,
     setMeta: (data) => RpcApi.SetMetaCommand(TabRpcClient, data),
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
+    effortAuto: (data) => RpcApi.EffortAutoCommand(TabRpcClient, data),
+    // the final Merge re-runs Check and Verify on the merged result, as a run's land does
+    effortMerge: (data) => RpcApi.EffortMergeCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
 };
 
 export function BriefSurface({ model }: { model: AgentsViewModel }) {
@@ -510,7 +515,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             initiatives: filterLines(
                 [...effortWindow.rows, ...(showArchived ? archivedShown : [])]
                     .filter((r) => !pendingDeletes.has(effortKey(r.oref)))
-                    .map(initiativeLine),
+                    .map((c) => initiativeLine(c, now)),
                 query
             ),
             sessions: filterLines(
@@ -842,6 +847,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         openLine,
         openChunk: (oref, label) => revealChunk(oref, label, true),
         settle: settleChunk,
+        openReport: (path) => fireAndForget(() => openFileInCode(model, path)),
+        launch: () => ({ workspaceid: globalStore.get(atoms.workspaceId), runtime: briefLaunchCommand().runtime }),
     };
     // Ctrl still peeks the initiative, as every other row's click does
     const openWaiting = (q: QueueRow, l: BriefLine, e?: React.MouseEvent) => {
@@ -1234,6 +1241,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                     >
                                         {view.shows("initiatives") ? (
                                             <InitiativesRegion
+                                                model={model}
                                                 lines={lines.initiatives}
                                                 empty={efforts.length === 0 && archivedCards.length === 0}
                                                 missing={missingLegs.includes("Initiatives")}
@@ -1279,6 +1287,12 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                                     const c = cardOf(l);
                                                     if (c != null) {
                                                         void workOnInitiative(model, c);
+                                                    }
+                                                }}
+                                                onRunAutonomously={(l) => {
+                                                    const c = cardOf(l);
+                                                    if (c != null) {
+                                                        fireAndForget(() => startAutonomy(queueDeps, c));
                                                     }
                                                 }}
                                                 onContextMenu={showMenuFor}
