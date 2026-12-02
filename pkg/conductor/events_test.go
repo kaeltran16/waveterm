@@ -1,0 +1,142 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package conductor
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+type postedLine struct{ effort, line string }
+
+// capturePosts replaces Post for the test and returns the lines it is handed.
+func capturePosts(t *testing.T) chan postedLine {
+	t.Helper()
+	posted := make(chan postedLine, 16)
+	prev := Post
+	Post = func(ctx context.Context, effortOID, line string) { posted <- postedLine{effortOID, line} }
+	t.Cleanup(func() { Post = prev })
+	return posted
+}
+
+// expectPosts reads want lines in any order, then fails on any further line.
+func expectPosts(t *testing.T, posted chan postedLine, want ...postedLine) {
+	t.Helper()
+	missing := map[postedLine]int{}
+	for _, w := range want {
+		missing[w]++
+	}
+	for range want {
+		select {
+		case got := <-posted:
+			if missing[got] == 0 {
+				t.Fatalf("unexpected post %+v; want %+v", got, want)
+			}
+			missing[got]--
+		case <-time.After(5 * time.Second):
+			t.Fatalf("missing posts; want %+v", want)
+		}
+	}
+	select {
+	case got := <-posted:
+		t.Fatalf("unexpected extra post %+v", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func seedEffort(t *testing.T, autonomy *waveobj.EffortAutonomy) string {
+	t.Helper()
+	e := &waveobj.Effort{Title: "init", Autonomy: autonomy}
+	if err := effortstore.Create(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	return e.OID
+}
+
+func seedRun(t *testing.T, channelId string, ref *waveobj.RunEffortRef) string {
+	t.Helper()
+	runId := uuid.NewString()
+	if err := wstore.AppendRun(context.Background(), channelId, waveobj.Run{ID: runId, EffortRef: ref}); err != nil {
+		t.Fatal(err)
+	}
+	return runId
+}
+
+func publishRunEvent(t *testing.T, channelId, runId, kind string, detail map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(detail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wps.Broker.Publish(wps.WaveEvent{
+		Event: wps.Event_RunEvent,
+		Data: wshrpc.RunEventData{ChannelId: channelId, RunId: runId,
+			Event: waveobj.RunEvent{RunID: runId, ChannelID: channelId, Kind: kind, Detail: raw}},
+	})
+}
+
+func TestRunOutcomesPostToTheConductor(t *testing.T) {
+	t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+	registerOnce.Do(registerEvents)
+	ch, err := wstore.CreateChannel(context.Background(), "events", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	auto := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto})
+	done := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done})
+	ordinary := seedEffort(t, nil)
+
+	type ev struct {
+		kind   string
+		detail map[string]any
+	}
+	cases := []struct {
+		name   string
+		effort string
+		chunk  string
+		events []ev
+		want   string // after "initiative: run <id8> "; "" posts nothing
+	}{
+		{"landed", auto, "Parser", []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
+		{"held", auto, "Parser", []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, `held: checkout is dirty (chunk "Parser")`},
+		{"run without a chunk", auto, "", []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
+		{"cancelled dag run says it once", auto, "Lexer", []ev{
+			{waveobj.RunEventKindDagCancelled, map[string]any{"source": "cancel"}},
+			{waveobj.RunEventKindRunCancelled, nil},
+		}, `cancelled (chunk "Lexer")`},
+		{"an event the conductor is not woken for", auto, "Parser", []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
+		{"ordinary initiative", ordinary, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+		{"finished initiative", done, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			posted := capturePosts(t)
+			runId := seedRun(t, ch.OID, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
+			for _, e := range c.events {
+				publishRunEvent(t, ch.OID, runId, e.kind, e.detail)
+			}
+			if c.want == "" {
+				expectPosts(t, posted)
+				return
+			}
+			expectPosts(t, posted, postedLine{c.effort, "initiative: run " + runId[:8] + " " + c.want})
+		})
+	}
+
+	t.Run("a run with no initiative", func(t *testing.T) {
+		posted := capturePosts(t)
+		runId := seedRun(t, ch.OID, nil)
+		publishRunEvent(t, ch.OID, runId, waveobj.RunEventKindLanded, nil)
+		expectPosts(t, posted)
+	})
+}
