@@ -516,6 +516,12 @@ export class RpcApiType {
         return client.wshRpcCall("detachdossieredge", data, opts);
     }
 
+    // command "effortauto" [call]
+    EffortAutoCommand(client: WshClient, data: CommandEffortAutoData, opts?: RpcOpts): Promise<CommandEffortMutateRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortauto", data, opts);
+        return client.wshRpcCall("effortauto", data, opts);
+    }
+
     // command "effortcreate" [call]
     EffortCreateCommand(client: WshClient, data: CommandEffortCreateData, opts?: RpcOpts): Promise<CommandEffortCreateRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortcreate", data, opts);
@@ -538,6 +544,12 @@ export class RpcApiType {
     EffortListCommand(client: WshClient, data: CommandEffortListData, opts?: RpcOpts): Promise<CommandEffortListRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortlist", data, opts);
         return client.wshRpcCall("effortlist", data, opts);
+    }
+
+    // command "effortmerge" [call]
+    EffortMergeCommand(client: WshClient, data: CommandEffortMergeData, opts?: RpcOpts): Promise<RunLand> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortmerge", data, opts);
+        return client.wshRpcCall("effortmerge", data, opts);
     }
 
     // command "effortmutate" [call]

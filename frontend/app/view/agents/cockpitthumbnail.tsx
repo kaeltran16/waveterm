@@ -4,12 +4,15 @@
 // A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), its transcript filled to
 // the area's top from the newest entries back with its structured ask under it, and a one-line footer naming the run a
 // zoom would show first, which lists every run while the tile is selected. Read-only: every reply and answer goes through the zoomed view.
+// A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names the initiative, reads
+// as the initiative stands, and acts on it (Pause, Resume, the check-in's answers).
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
 // onGrab its four edges, its corner grip and its header start a drag (usetiledrag.ts). Zoomed, it morphs to the whole
 // board (moment 17) and its body cross-fades to the zoomed view's; under another tile's zoom it fades out.
 // Changes land on Ambient (moment 18); what keeps moving is ongoing state: a working tile's scan line under its
 // header and an asking tile's breath around its edge, both on the pulse driver.
 
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { CrossFade } from "@/app/element/crossfade";
 import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
 import {
@@ -17,6 +20,7 @@ import {
     ambientSlide,
     ambientTileVariants,
     changeFlashClass,
+    composerReveal,
     easeFluidCss,
     errorNudge,
     morphTransition,
@@ -26,7 +30,11 @@ import {
     tileSettleClass,
     turnTransition,
 } from "@/app/element/motiontokens";
+import { PaneReveal } from "@/app/element/panereveal";
+import { StepSwap } from "@/app/element/stepswap";
 import { atoms } from "@/app/store/global";
+import { RpcApi } from "@/app/store/wshclientapi";
+import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn, jsonDeepEqual } from "@/util/util";
 import useResizeObserver from "@react-hook/resize-observer";
 import { atom, useAtomValue } from "jotai";
@@ -42,6 +50,7 @@ import {
     type PointerEvent,
     type ReactNode,
 } from "react";
+import { openTarget } from "../jarvis/openref";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
 import type { Cell, Side } from "./cockpitlayoutmodel";
@@ -55,10 +64,10 @@ import {
     runStage,
     type CockpitSession,
     type RunLineTone,
-    type SessionState,
 } from "./cockpitsessionmodel";
-import { runWaitAtom } from "./cockpitsessionstore";
+import { runWaitAtom, steppedModel } from "./cockpitsessionstore";
 import { plural } from "./cockpitsurfacemodel";
+import { conductorTile, type ConductorCard, type ConductorControl, type ConductorFace } from "./conductortile";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
 import { runTitle } from "./runlineage";
@@ -73,7 +82,14 @@ const MIN_ROW_PX = 20;
 // shared by the thumbnails and the Idle line, so the ring slides between any two stops
 export const RING_LAYOUT_ID = "cockpit-ring";
 
-const STATE_FACE: Record<SessionState, { label: string; chip: string; dot: string; edge: string }> = {
+const STATE_FACE: Record<ConductorFace, { label: string; chip: string; dot: string; edge: string }> = {
+    // a conductor's initiative paused by you (conductortile.ts): the dot is a pause glyph
+    paused: {
+        label: "Paused",
+        chip: "border-edge-mid bg-pill text-ink-mid",
+        dot: "",
+        edge: "border-edge-mid group-hover/tile:border-edge-strong",
+    },
     asks: {
         label: "Asks you",
         chip: "border-warning bg-warning text-on-warning",
@@ -171,8 +187,9 @@ export function RuntimeGlyph({ provider, className }: { provider: string | undef
     );
 }
 
-// a session's state, switching at once (Ambient: the change is the information, not its motion)
-function StateChip({ state }: { state: SessionState }) {
+// a session's state, or a conductor's word for its initiative's, switching at once (Ambient: the change is the
+// information, not its motion)
+function StateChip({ state, label }: { state: ConductorFace; label?: string }) {
     const face = STATE_FACE[state];
     return (
         <span
@@ -182,15 +199,176 @@ function StateChip({ state }: { state: SessionState }) {
                 face.chip
             )}
         >
-            <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
-            {face.label}
+            {state === "paused" ? (
+                <svg width="8" height="8" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                    <path
+                        d="M8 4v16M16 4v16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2.25"
+                        strokeLinecap="round"
+                    />
+                </svg>
+            ) : (
+                <span className={cn("h-1.5 w-1.5 rounded-full", face.dot)} />
+            )}
+            {label ?? face.label}
         </span>
     );
 }
 
-// a footer run line: the run's title and its stage or what its wait needs and whose; given count, how many runs the
-// session lists, at the right
-function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: number }) {
+const effortOid = (oref: string) => oref.replace(/^effort:/, "");
+
+// one autonomy action on the initiative; the tile follows the effort:update the write publishes
+async function actOnInitiative(effort: EffortSummary, action: string): Promise<void> {
+    try {
+        await RpcApi.EffortAutoCommand(TabRpcClient, { effortoid: effortOid(effort.oref), action });
+    } catch (e) {
+        pushToast({ title: `Couldn't ${action} ${effort.title}`, message: String(e), level: "error" });
+    }
+}
+
+// a control inside the tile acts alone: no zoom and no drag from the header under it (each click handler also stops
+// its click, so the tile does not select)
+const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+const own = { onDoubleClick: stop, onPointerDown: stop };
+
+// the press waits on its write, so a second press while it is in flight does nothing; the ref, not the state, guards
+// it, since a second click can land before the first one's re-render
+function useAct(effort: EffortSummary): { busy: boolean; act: (action: string) => void } {
+    const [busy, setBusy] = useState(false);
+    const inFlight = useRef(false);
+    const act = (action: string) => {
+        if (inFlight.current) {
+            return;
+        }
+        inFlight.current = true;
+        setBusy(true);
+        void actOnInitiative(effort, action).finally(() => {
+            inFlight.current = false;
+            setBusy(false);
+        });
+    };
+    return { busy, act };
+}
+
+const CONTROL: Record<ConductorControl, { label: string; title: string; path: ReactNode }> = {
+    pause: {
+        label: "Pause",
+        title: "Start nothing new; live runs finish",
+        path: <path d="M9 5v14M15 5v14" fill="none" stroke="currentColor" strokeWidth="2.25" strokeLinecap="round" />,
+    },
+    resume: {
+        label: "Resume",
+        title: "Let the conductor start work again",
+        path: <path d="M7 4l13 8-13 8z" fill="currentColor" />,
+    },
+};
+
+// Pause or Resume in a conductor's header, swapping with the step swap (moment 10)
+function ConductorControlButton({ effort, control }: { effort: EffortSummary; control: ConductorControl }) {
+    const { busy, act } = useAct(effort);
+    const c = CONTROL[control];
+    return (
+        <StepSwap stepKey={control} dir={control === "resume" ? 1 : -1} className="flex shrink-0">
+            <button
+                type="button"
+                data-conductor-control={control}
+                aria-label={`${c.label} ${effort.title}`}
+                title={c.title}
+                disabled={busy}
+                {...own}
+                onClick={(e) => {
+                    e.stopPropagation();
+                    act(control);
+                }}
+                className="flex h-5 cursor-pointer items-center gap-1 rounded-[5px] border border-edge-mid bg-pill px-1.5 font-mono text-[10.5px] font-semibold text-primary hover:border-edge-strong disabled:cursor-default disabled:text-muted"
+            >
+                <svg width="10" height="10" viewBox="0 0 24 24" aria-hidden="true" className="shrink-0">
+                    {c.path}
+                </svg>
+                {c.label}
+            </button>
+        </StepSwap>
+    );
+}
+
+const CARD_BUTTON =
+    "cursor-pointer rounded-[6px] border px-[9px] py-[3px] text-[11px] font-semibold disabled:cursor-default disabled:opacity-60";
+
+// the card under a conductor's transcript: paused by you, or the doubling check-in with its three answers
+function ConductorCardView({ effort, card }: { effort: EffortSummary; card: ConductorCard }) {
+    const { busy, act } = useAct(effort);
+    const checkin = card.kind === "checkin";
+    const whatItAdded = () => {
+        const model = steppedModel();
+        if (model != null) {
+            void openTarget(model, { kind: "effort", effortId: effortOid(effort.oref) });
+        }
+    };
+    return (
+        <div
+            data-conductor-card={card.kind}
+            className={cn(
+                "mt-2.5 flex flex-col gap-[3px] rounded-[8px] border px-2.5 py-2",
+                checkin ? "border-warning/45 bg-askingbg" : "border-border bg-surface-raised"
+            )}
+        >
+            <span data-conductor-card-title className="text-[12.5px] font-semibold text-primary">
+                {card.title}
+            </span>
+            <span data-conductor-card-detail className="text-[11.5px] text-ink-mid">
+                {card.detail}
+            </span>
+            {checkin ? (
+                <div className="mt-[5px] flex gap-1.5">
+                    <button
+                        type="button"
+                        data-conductor-act="added"
+                        {...own}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            whatItAdded();
+                        }}
+                        className={cn(CARD_BUTTON, "border-border bg-surface-raised text-ink-mid hover:text-primary")}
+                    >
+                        What it added
+                    </button>
+                    <button
+                        type="button"
+                        data-conductor-act="stop"
+                        disabled={busy}
+                        {...own}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            act("stop");
+                        }}
+                        className={cn(CARD_BUTTON, "border-border bg-surface-raised text-ink-mid hover:text-primary")}
+                    >
+                        Stop
+                    </button>
+                    <button
+                        type="button"
+                        data-conductor-act="keepgoing"
+                        disabled={busy}
+                        {...own}
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            act("keepgoing");
+                        }}
+                        className={cn(CARD_BUTTON, "border-accent bg-accent text-background hover:bg-accenthover")}
+                    >
+                        Keep going
+                    </button>
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
+// a footer run line: the run's title (a conductor's first line: its initiative's active chunk) and its stage or what
+// its wait needs and whose; given count, how many runs the session lists, at the right
+function FooterRunLine({ run, count, now, label }: { run: Run; count?: number; now: number; label?: string }) {
     const wait = useAtomValue(runWaitAtom(run.id));
     const digest = useAtomValue(runDigestsAtom)[run.id];
     const face = runLineFace(run, runStage(run, digest, now), wait);
@@ -208,7 +386,7 @@ function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: num
                 settling && settleClass
             )}
         >
-            <span className="min-w-0 truncate text-ink-mid">{runTitle(run, undefined)}</span>
+            <span className="min-w-0 truncate text-ink-mid">{label ?? runTitle(run, undefined)}</span>
             <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
                 <span data-run-line-text>{face.text}</span>
             </CrossFade>
@@ -221,8 +399,9 @@ function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: num
     );
 }
 
-// one line naming the run a zoom shows first; selected with 2+ runs, the Preview: every run a line, up to the cap
-function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview: boolean }) {
+// one line naming the run a zoom shows first (for a conductor, under its active chunk); selected with 2+ runs, the
+// Preview: every run a line, up to the cap
+function ThumbFooter({ runs, now, preview, chunk }: { runs: Run[]; now: number; preview: boolean; chunk?: string }) {
     const runsKey = runs.map((r) => r.id).join(",");
     const waitsAtom = useMemo(
         () => atom((get) => Object.fromEntries(runs.map((r) => [r.id, get(runWaitAtom(r.id))]))),
@@ -256,7 +435,16 @@ function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview
         >
             <AnimatePresence initial={false}>
                 {lines.map((r, i) =>
-                    grown(r.id, i === 0, <FooterRunLine run={r} count={listing ? undefined : runs.length} now={now} />)
+                    grown(
+                        r.id,
+                        i === 0,
+                        <FooterRunLine
+                            run={r}
+                            count={listing ? undefined : runs.length}
+                            now={now}
+                            label={i === 0 && !listing ? chunk : undefined}
+                        />
+                    )
                 )}
                 {more > 0
                     ? grown(
@@ -269,8 +457,11 @@ function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview
                     : null}
             </AnimatePresence>
             {run == null ? (
-                <span data-thumb-no-runs className="block truncate">
-                    No runs today
+                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
+                    {chunk ? <span className="min-w-0 truncate text-ink-mid">{chunk}</span> : null}
+                    <span data-thumb-no-runs className="block truncate">
+                        No runs today
+                    </span>
                 </span>
             ) : null}
         </div>
@@ -462,8 +653,13 @@ function CockpitThumbnailInner({
         ? (how: Grab, e: PointerEvent<HTMLElement>) => acts.grab(slot, agent.id, how, e)
         : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
-    const face = STATE_FACE[state];
+    const initiative = session.initiative;
+    const cond = initiative != null ? conductorTile(initiative, state, runs) : null;
+    // a conductor's tile reads as its initiative stands: its edge, chip and loops follow the initiative's word
+    const shownState: ConductorFace = cond?.chip?.face ?? state;
+    const face = STATE_FACE[shownState];
     const ask = askSummary(session);
+    const project = cond?.project ?? agent.project;
     const nudge = useTileNudge(slot);
     // the setting as well as the OS query; the pulse driver stops only on the OS query, so the loops leave with it
     const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
@@ -503,6 +699,7 @@ function CockpitThumbnailInner({
             data-cockpit-zoom-state={zoomed ? state : undefined}
             data-cockpit-stop={agent.id}
             data-thumb-state={state}
+            data-thumb-conductor={initiative?.autonomy?.state}
             data-thumb-selected={selected ? "" : undefined}
             data-tile-slot={slot}
             data-tile-rect={`${rect.x},${rect.y},${rect.w},${rect.h}`}
@@ -558,25 +755,28 @@ function CockpitThumbnailInner({
                     <RuntimeGlyph provider={agent.agent} className="text-[12px]" />
                     <span
                         data-thumb-name
-                        title={agent.project}
+                        title={project}
                         className="min-w-0 truncate text-[12.5px] font-semibold text-primary"
                     >
-                        {agent.name}
+                        {cond?.title ?? agent.name}
                     </span>
-                    {agent.project ? (
+                    {project ? (
                         <span
                             data-thumb-project
                             className="hidden min-w-0 truncate font-mono text-[11px] text-muted @min-[260px]:block"
                         >
-                            {agent.project}
+                            {project}
                         </span>
                     ) : null}
                     <span className="flex-1" />
-                    <StateChip state={state} />
+                    <StateChip state={shownState} label={cond?.chip?.word} />
                     <span data-thumb-age className="shrink-0 font-mono text-[11px] text-muted">
-                        {formatAge(displayAgeMs(agent, now))}
+                        {formatAge(cond?.since != null ? Math.max(0, now - cond.since) : displayAgeMs(agent, now))}
                     </span>
-                    {state === "working" && !reduce ? (
+                    {cond?.control != null ? (
+                        <ConductorControlButton effort={initiative} control={cond.control} />
+                    ) : null}
+                    {shownState === "working" && !reduce ? (
                         <span aria-hidden data-thumb-scan className="scan-line absolute bottom-0 left-0" />
                     ) : null}
                 </div>
@@ -631,8 +831,18 @@ function CockpitThumbnailInner({
                                             <span className="text-[11.5px] text-ink-mid">{ask.meta}</span>
                                         </div>
                                     ) : null}
+                                    {/* the card grows in under the transcript (moment 6) */}
+                                    <PaneReveal
+                                        open={cond?.card != null}
+                                        variants={composerReveal}
+                                        className="flex-none"
+                                    >
+                                        {cond?.card != null ? (
+                                            <ConductorCardView effort={initiative} card={cond.card} />
+                                        ) : null}
+                                    </PaneReveal>
                                 </div>
-                                <ThumbFooter runs={runs} now={now} preview={selected} />
+                                <ThumbFooter runs={runs} now={now} preview={selected} chunk={cond?.chunk} />
                             </motion.div>
                         )}
                     </AnimatePresence>
@@ -640,7 +850,7 @@ function CockpitThumbnailInner({
             </motion.div>
             {/* after the face and outside its overflow-hidden, so the halo shows around the edge; zoomed, the body
                 holds the ask itself */}
-            {state === "asks" && !reduce && !zoomed ? (
+            {shownState === "asks" && !reduce && !zoomed ? (
                 <span
                     aria-hidden
                     data-thumb-breathe

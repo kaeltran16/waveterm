@@ -116,6 +116,21 @@ describe("cockpitView", () => {
         expect(v.sessions[0].runs).toEqual([]);
     });
 
+    it("makes a session bound to an initiative a conductor before it has any run", () => {
+        const initiative = { oref: "effort:e1", title: "Conductor mode", autonomy: { state: "auto" } } as EffortSummary;
+        const v = cockpitView({
+            sessions: [{ agent: conductor, state: "working" }],
+            runs: [],
+            sights: {},
+            loaded: true,
+            now: NOW,
+            conductors: { c: initiative },
+        });
+        expect(v.sessions[0].conductor).toBe(true);
+        expect(v.sessions[0].initiative).toBe(initiative);
+        expect(v.sessions[0].runs).toEqual([]);
+    });
+
     it("folds a session idle at first sight into idle, and counts only the grid's sessions on you", () => {
         const quiet = agent({ id: "q", state: "idle", idleSince: NOW - 60 * MIN });
         const turn = agent({ id: "t", state: "idle", idleSince: NOW - MIN });

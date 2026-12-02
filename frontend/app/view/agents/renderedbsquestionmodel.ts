@@ -6,8 +6,11 @@
 // and Skip it offers, the judge's status and clock start, and the row that opens a brainstorm.
 
 import {
+    AGENT_PICK,
+    JUDGE_PICK,
     judgeWork,
     OPTION_KEYS,
+    pickLabel,
     plural,
     progressView,
     type AnswerOption,
@@ -18,8 +21,7 @@ import {
 } from "./brainstormmodel";
 
 // the pane's words for the pick
-export const JUDGE_PICK = "Judge’s pick";
-export const AGENT_PICK = "Agent’s pick";
+export { AGENT_PICK, JUDGE_PICK };
 
 const ORDINALS = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"];
 
@@ -49,7 +51,7 @@ function keptNotes(options: AnswerOption[]): (i: number) => string | null {
 }
 
 // a rerun's earlier options, read and judge are left out while the judge weighs, as the pane does
-export function questionRows(q: BrainstormQuestion, judging: boolean): QuestionRows {
+export function questionRows(q: BrainstormQuestion, judging: boolean, kickoff = false): QuestionRows {
     if (judging) {
         const options = (q.approaches ?? []).map((a) => ({ label: a.name, detail: a.description }));
         return { state: "judging", options, badge: NONE, note: NONE, work: null };
@@ -57,7 +59,7 @@ export function questionRows(q: BrainstormQuestion, judging: boolean): QuestionR
     const options = q.options ?? [];
     const work = judgeWork(q);
     const judged = work?.judged === true;
-    const label = judged ? JUDGE_PICK : AGENT_PICK;
+    const label = pickLabel(judged, kickoff);
     return {
         state: work == null ? "plain" : judged ? "judged" : "failed",
         options,

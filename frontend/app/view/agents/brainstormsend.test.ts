@@ -9,7 +9,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { brainstormLine, runPrefill, type BrainstormAction, type BrainstormFile } from "./brainstormmodel";
-import { approveAndOpenRun, openRunLauncher, pickPart, reportSendFailure, sendBrainstorm } from "./brainstormsend";
+import {
+    approveAndOpenRun,
+    handOffKickoff,
+    openRunLauncher,
+    pickPart,
+    reportSendFailure,
+    sendBrainstorm,
+} from "./brainstormsend";
 import {
     attachBrainstorm,
     brainstormAnswersAtom,
@@ -451,6 +458,48 @@ describe("approveAndOpenRun", () => {
         expect(io.sent).toEqual([["blk-1", "brainstorm: approved"]]);
         expect(globalStore.get(newRunPrefillAtom)).toBeNull();
         expect(globalStore.get(model.newRunOpenAtom)).toBe(false);
+    });
+});
+
+describe("handOffKickoff", () => {
+    const KICKOFF = { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing: "main" as const };
+    const kickoffState = (landing: "main" | null = "main") => {
+        const file = { ...FILE, kickoff: { ...KICKOFF, landing } };
+        updateBrainstorm(AGENT.id, (s) => ({ ...s, file }));
+        return { ...STATE, file };
+    };
+
+    it("hands the record to the initiative, then tells the agent it is approved, with no launcher", async () => {
+        const model = fakeModel();
+        const io = fakeIO();
+        const asked: CommandEffortAutoData[] = [];
+        await handOffKickoff(AGENT, kickoffState(), io, async (d) => {
+            asked.push(d);
+            expect(io.sent).toEqual([]);
+        });
+        expect(asked).toEqual([
+            { effortoid: "e-1", action: "handoff", landing: "main", done: "D", notdoing: "N", failedif: "F" },
+        ]);
+        expect(io.sent).toEqual([["blk-1", "brainstorm: approved"]]);
+        expect(globalStore.get(newRunPrefillAtom)).toBeNull();
+        expect(globalStore.get(model.newRunOpenAtom)).toBe(false);
+    });
+
+    it("a refused hand off throws its reason and tells the agent nothing", async () => {
+        const io = fakeIO();
+        const refuse = async () => {
+            throw new Error("initiative has no chunks");
+        };
+        await expect(handOffKickoff(AGENT, kickoffState(), io, refuse)).rejects.toThrow("no chunks");
+        expect(io.sent).toEqual([]);
+    });
+
+    it("refuses before asking while the landing is unanswered", async () => {
+        const io = fakeIO();
+        const asked: unknown[] = [];
+        await expect(handOffKickoff(AGENT, kickoffState(null), io, async (d) => void asked.push(d))).rejects.toThrow();
+        expect(asked).toEqual([]);
+        expect(io.sent).toEqual([]);
     });
 });
 

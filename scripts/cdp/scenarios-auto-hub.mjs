@@ -1,0 +1,158 @@
+// auto-hub: Hub's rows and Waiting cards for initiatives the conductor drives (Task 8 of
+// docs/superpowers/plans/2026-12-02-autonomous-initiative-pipeline.md, board Main). Everything is seeded by the
+// "autonomy" briefing fixture (briefingfixtures.ts AUTONOMY_FIXTURE); the one write, Keep going, is held, so no
+// conductor is touched.
+import { lookEval, lookHover, MODELS_VIEWPORT, releaseRpc } from "./scenarios-shared.mjs";
+
+const setFixture = (h, name) =>
+    lookEval(h, `
+        const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+        (await mod("app/store/jotaiStore.ts")).globalStore.set(briefingFixtureAtom, ${JSON.stringify(name)});
+        await nap(700);
+    `);
+
+// the fixture's titles, read from the app so the scenario and the fixture cannot drift
+const FIXTURE = `(await mod("app/view/jarvis/briefingfixtures.ts")).AUTONOMY_FIXTURE`;
+
+export const autoHub = {
+    name: "auto-hub",
+    surface: "jarvis",
+    // the fixture carries every state, so nothing is written to the store
+    async arrange() {
+        return {};
+    },
+    async assert(h) {
+        const steps = [];
+        await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
+        await h.goto("jarvis");
+        await setFixture(h, "autonomy");
+
+        // 1. Waiting holds the four initiative cards and the parked chunk, each with its buttons
+        const waiting = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const summary = document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]');
+            summary?.click();
+            await until(() => document.querySelectorAll('[data-jarvis-brief-row="queue"]').length >= 5, 4000);
+            await nap(500);
+            const rows = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')];
+            const card = (title) => {
+                const r = rows.find((el) => flat(el).includes(title));
+                if (r == null) return null;
+                const kind = r.querySelector("[data-jarvis-queue-kind]");
+                return {
+                    kind: flat(kind),
+                    pulse: kind?.classList.contains("pulse-glow") ?? false,
+                    acts: [...r.querySelectorAll("[data-jarvis-queue-act]")].map((b) => flat(b)),
+                    primary: [...r.querySelectorAll("[data-jarvis-queue-act][data-primary]")].map((b) => flat(b)),
+                    text: flat(r),
+                };
+            };
+            return {
+                fx,
+                checkin: card(fx.checkin),
+                review: card(fx.review),
+                held: card(fx.held),
+                parked: card(fx.parked),
+                done: card(fx.done),
+            };
+        `);
+        const { fx } = waiting;
+        const is = (c, kind, acts) => c != null && c.kind === kind && JSON.stringify(c.acts) === JSON.stringify(acts);
+        steps.push({
+            step: "1. Waiting shows the check-in, review, held, parked and done cards with their buttons",
+            ok:
+                is(waiting.checkin, "check-in", ["Keep going", "Stop"]) &&
+                waiting.checkin.pulse &&
+                is(waiting.review, "review", ["Report", "Merge"]) &&
+                JSON.stringify(waiting.review.primary) === JSON.stringify(["Merge"]) &&
+                is(waiting.held, "held", ["Open", "Retry"]) &&
+                is(waiting.parked, "blocked", ["Unblock", "Done"]) &&
+                waiting.parked.text.includes("parked by the conductor") &&
+                is(waiting.done, "done", ["Report", "Ack"]),
+            detail: JSON.stringify(waiting),
+        });
+        await h.ev(`document.querySelector('[data-jarvis-brief-region="waiting"]')?.scrollIntoView({ block: "start" })`);
+        await h.shot("cdp-shots/auto-hub-1-waiting.png");
+
+        // 2. Initiatives: the auto row with the conductor's latest move, the paused row with what is finishing, and an
+        // ordinary row whose hover brings Run autonomously
+        const rowsExpr = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')]`;
+        const box = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const r = ${rowsExpr}.find((el) => flat(el).includes(fx.ordinary));
+            r?.scrollIntoView({ block: "center" });
+            await nap(300);
+            const b = r?.getBoundingClientRect();
+            return b ? { x: b.left + b.width / 2, y: b.top + b.height / 2 } : null;
+        `);
+        if (box != null) {
+            await lookHover(h, box.x, box.y);
+        }
+        const initiatives = await lookEval(h, `
+            const fx = ${FIXTURE};
+            await nap(300);
+            const rows = ${rowsExpr};
+            const row = (title) => {
+                const r = rows.find((el) => flat(el).includes(title));
+                if (r == null) return null;
+                const run = r.querySelector("[data-jarvis-run-autonomously]");
+                return {
+                    state: r.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
+                    line: flat(r.querySelector("[data-jarvis-autonomy-line]")),
+                    run: run != null,
+                    runShown: run != null && getComputedStyle(run).opacity === "1",
+                };
+            };
+            return { auto: row(fx.auto), paused: row(fx.paused), ordinary: row(fx.ordinary) };
+        `);
+        const { auto, paused, ordinary } = initiatives;
+        steps.push({
+            step: "2. an auto row reads the conductor's latest move, a paused row what finishes, an ordinary row Run autonomously",
+            ok:
+                auto?.state === "auto" &&
+                auto.line.startsWith("conductor") &&
+                auto.line.includes(fx.latest) &&
+                !auto.run &&
+                paused?.state === "paused" &&
+                paused.line.startsWith("paused by you") &&
+                paused.line.includes("run 77a0 finishing; nothing new starts") &&
+                !paused.run &&
+                ordinary?.state === null &&
+                ordinary.runShown,
+            detail: JSON.stringify(initiatives),
+        });
+        await h.shot("cdp-shots/auto-hub-2-initiatives.png");
+        await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+
+        // 3. Keep going on the check-in, with the RPC held: the payload names the initiative and the action
+        const sent = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            (window.__heldRpc ??= {}).EffortAutoCommand ??= RpcApi.EffortAutoCommand;
+            window.__autoHubSent = [];
+            RpcApi.EffortAutoCommand = (_client, data) => {
+                window.__autoHubSent.push(data);
+                return new Promise(() => {});
+            };
+            const r = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((el) => flat(el).includes(fx.checkin));
+            r?.scrollIntoView({ block: "center" });
+            r?.querySelector('[data-jarvis-queue-act="keep-going"]')?.click();
+            await until(() => window.__autoHubSent.length > 0, 3000);
+            return { oid: fx.checkinOid, sent: window.__autoHubSent };
+        `);
+        await h.shot("cdp-shots/auto-hub-3-keep-going.png");
+        await releaseRpc(h, "EffortAutoCommand");
+        steps.push({
+            step: "3. Keep going sends EffortAutoCommand with the initiative and action keepgoing",
+            ok:
+                sent.sent.length === 1 &&
+                JSON.stringify(sent.sent[0]) === JSON.stringify({ effortoid: sent.oid, action: "keepgoing" }),
+            detail: JSON.stringify(sent),
+        });
+
+        await setFixture(h, null);
+        return steps;
+    },
+};
+
+export const AUTO_HUB_SCENARIOS = [autoHub];

@@ -1,0 +1,199 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package effortauto
+
+import (
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+)
+
+const now = int64(1_000)
+
+var allStates = []string{
+	waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
+	waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done,
+}
+
+func TestApplyAllowedTransitions(t *testing.T) {
+	handoff := Facts{Chunks: 6, Landing: Landing_Branch, Done: "it ships", Now: now}
+	cases := []struct {
+		name   string
+		from   waveobj.EffortAutonomy
+		action string
+		facts  Facts
+		want   waveobj.EffortAutonomy
+		owe    string
+	}{
+		{"hand off", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, Action_Handoff, handoff,
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch, Baseline: 6, HandoffTs: now}, ""},
+		{"pause the kickoff", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Kickoff, PausedTs: now}, ""},
+		{"pause auto", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: now}, ""},
+		{"pause a usage wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: 9}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Usage, PausedTs: now, UsageResetTs: 9}, ""},
+		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: 5}, Action_Resume, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, "initiative: resumed"},
+		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_KeepGoing, Facts{Chunks: 12, Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 12}, "initiative: check-in: keep going"},
+		{"stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Baseline: 6, CheckInTs: 5}, "initiative: check-in: stop"},
+		{"finish on the branch", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch}, ""},
+		{"finish on main", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: Landing_Main}, ""},
+		{"finish after stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: Landing_Branch}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch}, ""},
+		{"ack", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}, Action_Ack, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Acked: true}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := c.from
+			owe, err := Apply(&a, c.action, c.facts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(a, c.want) || owe != c.owe {
+				t.Fatalf("got %+v owing %q, want %+v owing %q", a, owe, c.want, c.owe)
+			}
+		})
+	}
+}
+
+func TestApplyRefusesFromOtherStates(t *testing.T) {
+	allowed := map[string][]string{
+		Action_Handoff:   {waveobj.EffortAuto_Kickoff},
+		Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+		Action_Resume:    {waveobj.EffortAuto_Paused},
+		Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
+		Action_Stop:      {waveobj.EffortAuto_CheckIn},
+		Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
+		Action_Ack:       {waveobj.EffortAuto_Done},
+	}
+	for action, ok := range allowed {
+		for _, state := range allStates {
+			if slices.Contains(ok, state) {
+				continue
+			}
+			t.Run(action+" from "+state, func(t *testing.T) {
+				a := waveobj.EffortAutonomy{State: state}
+				_, err := Apply(&a, action, Facts{Chunks: 3, Landing: Landing_Main, Done: "d", Now: now})
+				if err == nil || !strings.Contains(err.Error(), state) {
+					t.Fatalf("err = %v, want a refusal naming %q", err, state)
+				}
+				if a.State != state {
+					t.Fatalf("a refused %s moved the state to %q", action, a.State)
+				}
+			})
+		}
+	}
+	a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}
+	if _, err := Apply(&a, "explode", Facts{}); err == nil {
+		t.Fatal("an unknown action was accepted")
+	}
+}
+
+func TestHandoffRefusals(t *testing.T) {
+	cases := map[string]Facts{
+		"zero chunks":   {Chunks: 0, Landing: Landing_Main, Done: "d"},
+		"a bad landing": {Chunks: 2, Landing: "sideways", Done: "d"},
+		"no landing":    {Chunks: 2, Done: "d"},
+		"no done line":  {Chunks: 2, Landing: Landing_Branch, Done: "  "},
+	}
+	for name, f := range cases {
+		t.Run(name, func(t *testing.T) {
+			a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}
+			if _, err := Apply(&a, Action_Handoff, f); err == nil || a.State != waveobj.EffortAuto_Kickoff {
+				t.Fatalf("err = %v, state %q; want a refusal that stays in kickoff", err, a.State)
+			}
+		})
+	}
+}
+
+func TestStartRefusesAnInitiativeAlreadyInTheMode(t *testing.T) {
+	got, err := Start(nil, " the goal ", "", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff, Goal: "the goal", Harness: "claude", StartedTs: now}
+	if !reflect.DeepEqual(*got, want) {
+		t.Fatalf("got %+v, want %+v", *got, want)
+	}
+	if _, err := Start(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review}, "", "pi", now); err == nil || !strings.Contains(err.Error(), "review") {
+		t.Fatalf("err = %v, want a refusal naming review", err)
+	}
+}
+
+// the doubling check-in, then keep going, then the next doubling
+func TestNoteChunksRaisesTheCheckInAtEachDoubling(t *testing.T) {
+	a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 6}
+	for total := 7; total <= 11; total++ {
+		if NoteChunks(&a, total, now) || a.State != waveobj.EffortAuto_Auto {
+			t.Fatalf("%d chunks raised the check-in", total)
+		}
+	}
+	if !NoteChunks(&a, 12, now) || a.State != waveobj.EffortAuto_CheckIn || a.CheckInTs != now {
+		t.Fatalf("the 12th chunk left %+v", a)
+	}
+	if GateStart(&a) == nil {
+		t.Fatal("a check-in allows starts")
+	}
+	if _, err := Apply(&a, Action_KeepGoing, Facts{Chunks: 12, Now: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := GateStart(&a); err != nil {
+		t.Fatalf("keep going still refuses starts: %v", err)
+	}
+	if NoteChunks(&a, 23, now) {
+		t.Fatal("the 23rd chunk raised the check-in")
+	}
+	if !NoteChunks(&a, 24, now) || a.State != waveobj.EffortAuto_CheckIn {
+		t.Fatalf("the 24th chunk left %+v", a)
+	}
+	paused := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Baseline: 6}
+	if NoteChunks(&paused, 12, now) {
+		t.Fatal("a paused initiative raised the check-in")
+	}
+}
+
+func TestGateStartAllowsOnlyAuto(t *testing.T) {
+	if err := GateStart(nil); err != nil {
+		t.Fatalf("an ordinary initiative is gated: %v", err)
+	}
+	for _, state := range allStates {
+		err := GateStart(&waveobj.EffortAutonomy{State: state})
+		if state == waveobj.EffortAuto_Auto {
+			if err != nil {
+				t.Fatalf("auto refused: %v", err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), state) {
+			t.Fatalf("%s: err = %v, want a refusal naming it", state, err)
+		}
+	}
+}
+
+func TestUnblockedLines(t *testing.T) {
+	before := []waveobj.EffortChunk{{Label: "a", Status: "blocked"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "active"}}
+	after := []waveobj.EffortChunk{{Label: "a", Status: "active"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "blocked"}}
+	got := Unblocked(before, after)
+	if want := []string{"initiative: chunk unblocked: a"}; !slices.Equal(got, want) {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestKickoffFileHasEverySection(t *testing.T) {
+	got := KickoffFile("Ship it", Kickoff{Done: "the done line", NotDoing: "no rewrite", FailedIf: "it is slow", Landing: Landing_Branch})
+	for _, want := range []string{"the done line", "no rewrite", "it is slow", Landing_Branch, "Ship it"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("kickoff file lacks %q:\n%s", want, got)
+		}
+	}
+}

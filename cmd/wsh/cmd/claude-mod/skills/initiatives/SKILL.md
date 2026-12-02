@@ -12,6 +12,9 @@ cockpit's briefing surfaces it as a card with an inline chunk tracker.
 The CLI calls an initiative an effort: `wsh effort`, the `<effort>` argument, and `effort:<oid>`
 addresses all name one.
 
+An initiative can also run autonomously (New initiative's Autonomous approvals, or Hub's Run autonomously):
+Arc starts a conductor bound to it, which follows `arc:conductor` from a short kickoff to the final report.
+
 ## When to create
 
 At design approval (or when a task decomposes into 3+ ordered phases), create one initiative:

@@ -10,6 +10,7 @@
 
 import { formatAge } from "@/app/view/agents/agentsviewmodel";
 import { parseAddress, type OpenTarget } from "./address";
+import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
     ACTIVE_CAP,
     mergeActiveWork,
@@ -62,6 +63,8 @@ export type BriefLine = {
     group?: "delta" | "shipped";
     // an initiative's Jira key, "" with none: the meta draws it as a link
     ticket?: string;
+    // an initiative the conductor drives: its mode and the line under its title
+    autonomy?: AutonomyFace;
 };
 
 export type LineGroup = { label: string; lines: BriefLine[] };
@@ -106,22 +109,32 @@ export function queueLine(q: QueueRow, now: number): BriefLine {
         target: target != null ? { queue: target } : null,
         why: q.why,
         age: q.ts != null ? age(q.ts, now) : "",
-        // a note written after the block often says it cleared, which is what Unblock and Done act on
-        detail: q.chunk?.latest != null ? `latest ${age(q.chunk.latest.ts, now)} · ${q.chunk.latest.text}` : "",
+        detail:
+            q.chunk != null
+                ? joined([
+                      q.chunk.parked ? "parked by the conductor" : "",
+                      // a note written after the block often says it cleared, which is what Unblock and Done act on
+                      q.chunk.latest != null ? `latest ${age(q.chunk.latest.ts, now)} · ${q.chunk.latest.text}` : "",
+                  ])
+                : (q.subline ?? ""),
     };
 }
 
-export function initiativeLine(card: EffortCardModel): BriefLine {
+export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLine {
     const blocked = card.blockedChunks.length;
-    // blocked first: it is the one state that is waiting on someone
+    const auto = autonomyFace(card.autonomy, { lastnote: card.lastnote, finishing: card.finishing ?? [], now });
+    // the conductor's mode first: its parked chunks are on the Waiting list. Otherwise blocked first: it is
+    // the one state that is waiting on someone
     const [state, stateTone]: [string, LineTone] =
         card.status === "archived"
             ? ["archived", "faint"]
-            : blocked > 0
-              ? [`${blocked} blocked`, "asking"]
-              : card.activeTone === "deferred"
-                ? ["deferred", "muted"]
-                : [card.status, card.status === "paused" ? "muted" : "ok"];
+            : auto != null
+              ? [auto.state, auto.tone]
+              : blocked > 0
+                ? [`${blocked} blocked`, "asking"]
+                : card.activeTone === "deferred"
+                  ? ["deferred", "muted"]
+                  : [card.status, card.status === "paused" ? "muted" : "ok"];
     return {
         id: "initiatives:" + card.oref,
         kind: "",
@@ -138,6 +151,7 @@ export function initiativeLine(card: EffortCardModel): BriefLine {
         why: "",
         age: "",
         detail: "",
+        ...(auto != null ? { autonomy: auto } : {}),
     };
 }
 

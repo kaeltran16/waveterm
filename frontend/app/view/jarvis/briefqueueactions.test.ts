@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { QueueRow } from "./briefingmodel";
 import { buildAttentionQueue, queueActions, type QueueAct } from "./briefingmodel";
-import { ackAll, actOnQueue, openQueueRow } from "./briefqueueactions";
+import { ackAll, actOnQueue, openQueueRow, startAutonomy } from "./briefqueueactions";
 import { queueLine, type BriefLine } from "./briefrows";
 
 const row = (over: Partial<QueueRow>): QueueRow => ({
@@ -38,11 +38,15 @@ function fakeDeps(fail = false, land: RunLand = { state: "landed" }) {
             setChunkStatus: rpc(),
             setMeta: rpc(),
             landRun: vi.fn(() => (fail ? Promise.reject(new Error("refused")) : Promise.resolve(land))),
+            effortAuto: rpc(),
+            effortMerge: vi.fn(() => (fail ? Promise.reject(new Error("refused")) : Promise.resolve(land))),
         },
         undo: { notify: vi.fn(), error: vi.fn() },
         openLine: vi.fn(),
         openChunk: vi.fn(),
         settle: vi.fn(),
+        openReport: vi.fn(),
+        launch: () => ({ workspaceid: "ws-1", runtime: "claude" }),
     };
 }
 
@@ -270,6 +274,91 @@ describe("an orphaned worker's row", () => {
     it("a refused Acknowledge reports through undo.error", async () => {
         const deps = fakeDeps(true);
         await actOnQueue(deps, orphan, line(null), ack);
+        expect(deps.undo.error).toHaveBeenCalledWith("refused");
+        expect(deps.undo.notify).not.toHaveBeenCalled();
+    });
+});
+
+describe("an initiative card's row", () => {
+    const REPORT = "C:/vault/efforts/e-9-report.md";
+    const card = (wireKind: string, report = REPORT) =>
+        row({
+            wireKind,
+            title: "Consumer lag alerts",
+            channelId: "",
+            runId: null,
+            nav: { kind: "effort", oref: "effort:e-9" },
+            initiative: { effortOid: "e-9", report },
+        });
+    const act = (kind: QueueAct["kind"]) => ({ label: "Open", kind }) as QueueAct;
+
+    it.each([
+        ["keep-going", "keepgoing", "Keep going · Consumer lag alerts"],
+        ["stop-initiative", "stop", "Stopped · Consumer lag alerts"],
+        ["ack-initiative", "ack", "Acknowledged · Consumer lag alerts"],
+    ] as const)("%s sends the %s action and says so", async (kind, action, toast) => {
+        const deps = fakeDeps();
+        await actOnQueue(deps, card("initiative-checkin"), line(null), act(kind));
+        expect(deps.rpc.effortAuto).toHaveBeenCalledWith({ effortoid: "e-9", action });
+        expect(deps.undo.notify).toHaveBeenCalledWith(toast);
+    });
+
+    it("a refused answer reports through undo.error", async () => {
+        const deps = fakeDeps(true);
+        await actOnQueue(deps, card("initiative-checkin"), line(null), act("keep-going"));
+        expect(deps.undo.error).toHaveBeenCalledWith("refused");
+        expect(deps.undo.notify).not.toHaveBeenCalled();
+    });
+
+    it("Merge lands the branch and says Merged", async () => {
+        const deps = fakeDeps();
+        await actOnQueue(deps, card("initiative-review"), line(null), act("merge-initiative"));
+        expect(deps.rpc.effortMerge).toHaveBeenCalledWith({ effortoid: "e-9" });
+        expect(deps.undo.notify).toHaveBeenCalledWith("Merged · Consumer lag alerts");
+    });
+
+    it("a merge that holds notifies its reason, not an error", async () => {
+        const deps = fakeDeps(false, { state: "held", reason: "Verify failed on the merged result" });
+        await actOnQueue(deps, card("initiative-held"), line(null), act("merge-initiative"));
+        expect(deps.undo.notify).toHaveBeenCalledWith("Merge held · Verify failed on the merged result");
+        expect(deps.undo.error).not.toHaveBeenCalled();
+    });
+
+    it("a refused merge reports through undo.error", async () => {
+        const deps = fakeDeps(true);
+        await actOnQueue(deps, card("initiative-review"), line(null), act("merge-initiative"));
+        expect(deps.undo.error).toHaveBeenCalledWith("refused");
+    });
+
+    it("Report opens the report file, and says so when there is none", async () => {
+        const deps = fakeDeps();
+        await actOnQueue(deps, card("initiative-done"), line(null), act("open-report"));
+        expect(deps.openReport).toHaveBeenCalledWith(REPORT);
+        const none = fakeDeps();
+        await actOnQueue(none, card("initiative-done", ""), line(null), act("open-report"));
+        expect(none.openReport).not.toHaveBeenCalled();
+        expect(none.undo.error).toHaveBeenCalledWith("Consumer lag alerts has no report yet");
+    });
+});
+
+describe("startAutonomy", () => {
+    const effort = { oref: "effort:e-3", title: "Cockpit polish" };
+
+    it("starts the mode in the cockpit's workspace with the launcher's runtime", async () => {
+        const deps = fakeDeps();
+        await startAutonomy(deps, effort);
+        expect(deps.rpc.effortAuto).toHaveBeenCalledWith({
+            effortoid: "e-3",
+            action: "start",
+            workspaceid: "ws-1",
+            runtime: "claude",
+        });
+        expect(deps.undo.notify).toHaveBeenCalledWith("Kickoff started · Cockpit polish");
+    });
+
+    it("reports a refused start through undo.error", async () => {
+        const deps = fakeDeps(true);
+        await startAutonomy(deps, effort);
         expect(deps.undo.error).toHaveBeenCalledWith("refused");
         expect(deps.undo.notify).not.toHaveBeenCalled();
     });

@@ -326,7 +326,7 @@ export function QuestionCard({
     if (q == null) {
         return null;
     }
-    const rows = questionRows(q, judging);
+    const rows = questionRows(q, judging, f.kickoff != null);
     // the read and the pros and cons are left out while the judge weighs, as the pane does
     const prosCons = !judging && hasProsCons(q);
     const readLine = !judging && (!!q.read || prosCons);

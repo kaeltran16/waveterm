@@ -7,9 +7,11 @@
 // to the Chunk sidebar (chunksidebar.tsx), because an initiative's notes here average ~1.1k characters and
 // the sheet this replaces could not hold plan and prose at 640px.
 
-import { microFade } from "@/app/element/motiontokens";
+import { useChangeFlash } from "@/app/element/motionhooks";
+import { changeFlashClass, microFade } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { getApi } from "@/app/store/global";
+import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import {
@@ -30,7 +32,10 @@ import {
     type LucideIcon,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { AutonomyBandView } from "./autonomyband";
+import { addedChunks, chunkWorkers, runStages, type ChunkWorker } from "./autonomymodel";
+import { briefingStateAtom } from "./briefingstore";
 import { chunkTone, type ChunkTone } from "./effortmodel";
 import { effortDetailAtom } from "./effortstore";
 import type { DetailRow } from "./inlinetracker";
@@ -112,13 +117,22 @@ export type TrackerEdits = {
 
 type Editing = { id: string; draft: string } | null;
 
+// while the conductor drives, it owns chunk status; a pause hands it back, and so does the finished initiative
+const AUTONOMY_DONE = "done";
+const OWNS_STATUS_UNTIL = new Set(["paused", AUTONOMY_DONE]);
+
 export function InitiativeDetail({
+    model,
+    latest,
     rows,
     cursor,
     edits,
     onSelectChunk,
     onToggleStage,
 }: {
+    model: AgentsViewModel;
+    // an autonomous initiative's latest conductor move, as its row reads it
+    latest?: { text: string; when: string };
     rows: DetailRow[];
     cursor: string | undefined;
     edits: TrackerEdits;
@@ -134,6 +148,19 @@ export function InitiativeDetail({
     const oref = "effort:" + edits.oid;
     const effort = useAtomValue(effortDetailAtom).get(oref);
     const [postOpen, setPostOpen] = useAtom(jiraPostOpenAtom);
+    const auto = effort?.autonomy;
+    const briefing = useAtomValue(briefingStateAtom).snapshot?.state;
+    const workers = useMemo(
+        () => (effort != null ? chunkWorkers(effort, runStages(briefing)) : new Map<string, ChunkWorker>()),
+        [effort, briefing]
+    );
+    // What it added marks the chunks the conductor took in after hand-off
+    const [markAdded, setMarkAdded] = useState(false);
+    const added = useMemo(
+        () => (markAdded && effort != null ? addedChunks(effort) : new Set<string>()),
+        [markAdded, effort]
+    );
+    const statusLocked = auto != null && !OWNS_STATUS_UNTIL.has(auto.state);
     // a menu left open when the plan unmounts would hold Escape away from the surface
     useEffect(() => () => setMenu(null), [setMenu]);
     // and a dialog left open would come back the next time any plan opens
@@ -215,6 +242,14 @@ export function InitiativeDetail({
             data-jarvis-initiative-detail="true"
             className="mb-3 rounded-b-[10px] border border-t-0 border-border bg-surface pb-2.5 pl-2.5 pr-3.5 pt-3"
         >
+            {auto != null && effort != null ? (
+                <AutonomyBandView
+                    model={model}
+                    effort={effort}
+                    latest={latest}
+                    onWhatItAdded={() => setMarkAdded((on) => !on)}
+                />
+            ) : null}
             {rows.map((row, i) => {
                 const tail = addAfter.get(i);
                 const add =
@@ -327,6 +362,8 @@ export function InitiativeDetail({
                 const label = row.row.label;
                 const menuId = row.id + "#menu";
                 const otherStages = [...edits.stages, ""].filter((s) => s !== row.row.stage);
+                const parked = auto != null && row.row.status === "blocked";
+                const marked = added.has(label);
                 return (
                     <Fragment key={row.id}>
                         <div className="relative">
@@ -338,9 +375,16 @@ export function InitiativeDetail({
                                 onClick={() => onSelectChunk(row.id)}
                                 onDoubleClick={() => startEdit(row.id, label)}
                                 data-jarvis-tracker-chunk={label}
+                                data-jarvis-chunk-added={marked ? "" : undefined}
                                 className={cn(
                                     "my-px flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-[6px] py-[5px] pl-[7px] pr-1.5 text-left",
-                                    selected ? "bg-surface-selected" : "hover:bg-surface-hover"
+                                    selected
+                                        ? "bg-surface-selected"
+                                        : parked
+                                          ? "bg-warning/8 hover:bg-warning/12"
+                                          : marked
+                                            ? "bg-accent/10 hover:bg-accent/15"
+                                            : "hover:bg-surface-hover"
                                 )}
                             >
                                 <ToneIcon tone={row.row.tone} />
@@ -387,24 +431,52 @@ export function InitiativeDetail({
                                         {row.notes} {row.notes === 1 ? "note" : "notes"}
                                     </span>
                                 ) : null}
-                                <button
-                                    type="button"
-                                    title="Change status"
-                                    data-jarvis-chunk-status={row.row.status}
-                                    onClick={(e) => {
-                                        e.stopPropagation();
-                                        setMenu(menu === menuId ? null : menuId);
-                                    }}
-                                    className={cn(
-                                        "flex w-[86px] flex-none cursor-pointer items-center justify-between gap-1 rounded-[5px] border px-[7px] py-0.5 text-[11px] font-medium hover:border-edge-mid",
-                                        menu === menuId ? "border-edge-strong" : "border-border",
-                                        TONE_FG[row.row.tone],
-                                        FOCUS
-                                    )}
-                                >
-                                    {row.row.status}
-                                    <ChevronDown size={11} aria-hidden className="text-muted" />
-                                </button>
+                                {auto != null ? <WorkerCell worker={workers.get(label)} /> : null}
+                                {parked ? (
+                                    <button
+                                        type="button"
+                                        data-jarvis-chunk-unblock
+                                        title="Unblock: the conductor picks it up again"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            edits.onSetStatus(label, "pending");
+                                        }}
+                                        className={cn(SMALL_BUTTON, "w-[86px] flex-none font-semibold", FOCUS)}
+                                    >
+                                        Unblock
+                                    </button>
+                                ) : statusLocked ? (
+                                    <span
+                                        title="The conductor owns chunk status; pause it to change one"
+                                        data-jarvis-chunk-status={row.row.status}
+                                        data-readonly=""
+                                        className={cn(
+                                            "w-[86px] flex-none px-[7px] py-0.5 text-right font-mono text-[10.5px]",
+                                            TONE_FG[row.row.tone]
+                                        )}
+                                    >
+                                        {row.row.status}
+                                    </span>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        title="Change status"
+                                        data-jarvis-chunk-status={row.row.status}
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            setMenu(menu === menuId ? null : menuId);
+                                        }}
+                                        className={cn(
+                                            "flex w-[86px] flex-none cursor-pointer items-center justify-between gap-1 rounded-[5px] border px-[7px] py-0.5 text-[11px] font-medium hover:border-edge-mid",
+                                            menu === menuId ? "border-edge-strong" : "border-border",
+                                            TONE_FG[row.row.tone],
+                                            FOCUS
+                                        )}
+                                    >
+                                        {row.row.status}
+                                        <ChevronDown size={11} aria-hidden className="text-muted" />
+                                    </button>
+                                )}
                             </div>
                             <Menu open={menu === menuId} className="right-1 top-[calc(100%+2px)] w-[184px]">
                                 <MenuHead>Status</MenuHead>
@@ -512,6 +584,7 @@ export function InitiativeDetail({
             <TrackerFooter
                 facts={rows.find((r): r is Extract<DetailRow, { kind: "facts" }> => r.kind === "facts") ?? null}
                 edits={edits}
+                autonomy={auto}
                 jira={effort?.ticket ? effort.jira : null}
                 onPost={effort?.ticket ? () => setPostOpen(oref) : null}
                 confirming={confirming}
@@ -527,6 +600,29 @@ export function InitiativeDetail({
                 />
             ) : null}
         </div>
+    );
+}
+
+const WORKER_TONE: Record<ChunkWorker["tone"], string> = {
+    live: "text-accent-soft",
+    muted: "text-muted",
+    warn: "text-warning-soft",
+};
+
+// who works a chunk of an autonomous initiative; a change washes once (moment 14)
+function WorkerCell({ worker }: { worker: ChunkWorker | undefined }) {
+    const flash = useChangeFlash(worker?.text);
+    return (
+        <span
+            data-jarvis-chunk-worker={worker?.text ?? ""}
+            className={cn(
+                "w-[150px] flex-none truncate rounded-[4px] text-right font-mono text-[10.5px]",
+                worker != null ? WORKER_TONE[worker.tone] : undefined,
+                flash && changeFlashClass
+            )}
+        >
+            {worker?.text}
+        </span>
     );
 }
 
@@ -721,6 +817,7 @@ function NewStageRow({
 function TrackerFooter({
     facts,
     edits,
+    autonomy,
     jira,
     onPost,
     confirming,
@@ -728,12 +825,15 @@ function TrackerFooter({
 }: {
     facts: Extract<DetailRow, { kind: "facts" }> | null;
     edits: TrackerEdits;
+    autonomy: EffortAutonomy | undefined;
     jira: EffortJira | null | undefined;
     onPost: (() => void) | null; // null: the initiative has no ticket, so there is nothing to post to
     confirming: boolean;
     onConfirm: (on: boolean) => void;
 }) {
     const archived = edits.effortStatus === "archived";
+    // while the conductor drives, the band holds the one pause control
+    const driven = autonomy != null && autonomy.state !== AUTONOMY_DONE;
     const lastPost = jira?.lastpost;
     const action = (name: string, label: string, run: (e: React.MouseEvent) => void, danger = false, peek = false) => (
         <button
@@ -834,7 +934,9 @@ function TrackerFooter({
                     ) : null}
                     {archived
                         ? action("unarchive", "Unarchive", edits.onUnarchive)
-                        : action("pause", edits.effortStatus === "paused" ? "Resume" : "Pause", edits.onTogglePause)}
+                        : driven
+                          ? null
+                          : action("pause", edits.effortStatus === "paused" ? "Resume" : "Pause", edits.onTogglePause)}
                     {archived ? null : action("archive", "Archive", edits.onArchive, true)}
                     {action("delete", "Delete", () => onConfirm(true), true)}
                 </span>

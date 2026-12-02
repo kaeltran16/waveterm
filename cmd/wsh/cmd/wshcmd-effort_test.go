@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -161,5 +162,26 @@ func TestEffortListTicketColumn(t *testing.T) {
 	base.TicketSeen = &wshrpc.EffortTicketSeen{Type: "Story", Status: "In Review"}
 	if got, want := effortListLine(base), "effort:3f81\tRetry\tactive\t1/3\tGive up\tPAY-318 Story · In Review"; got != want {
 		t.Fatalf("with copy: got %q want %q", got, want)
+	}
+}
+
+func TestEffortFinishData(t *testing.T) {
+	if !hasSub(effortCmd, "finish") {
+		t.Fatal("`effort finish` subcommand is not registered")
+	}
+	got, err := effortFinishData("effort:3f81", "report.md", " all landed ", "blk-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Action != "finish" || got.EffortOID != "effort:3f81" || got.Summary != "all landed" || got.SourceBlock != "block:blk-1" {
+		t.Fatalf("data = %+v", got)
+	}
+	if !filepath.IsAbs(got.Report) || filepath.Base(got.Report) != "report.md" {
+		t.Fatalf("report = %q, want the absolute path of report.md", got.Report)
+	}
+	for name, args := range map[string][3]string{"no report": {"", "s", "blk-1"}, "no summary": {"r.md", " ", "blk-1"}, "no terminal": {"r.md", "s", ""}} {
+		if _, err := effortFinishData("effort:3f81", args[0], args[1], args[2]); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }

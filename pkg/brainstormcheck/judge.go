@@ -99,6 +99,9 @@ type JudgeInput struct {
 	Approaches []Approach
 	// Earlier is question.options when question.judge is a weighed record: the last judge's options, for a rerun.
 	Earlier []JudgeOption
+	// KickoffFile is the autonomous initiative's kickoff record, when the brainstorm names one: an absolute path the
+	// judge reads (it sits outside .superpowers/).
+	KickoffFile string
 }
 
 type judgeDrop struct {
@@ -129,7 +132,8 @@ type judgeWork struct {
 
 // brainstormSource is the part of brainstorm.json ReadJudgeInput reads.
 type brainstormSource struct {
-	Question *struct {
+	KickoffFile string `json:"kickofffile"`
+	Question    *struct {
 		Text       string          `json:"text"`
 		Approaches []Approach      `json:"approaches"`
 		Options    []JudgeOption   `json:"options"`
@@ -166,7 +170,7 @@ func ReadJudgeInput(raw []byte) (JudgeInput, error) {
 	if q == nil {
 		return JudgeInput{}, errors.New("the brainstorm has no open question")
 	}
-	in := JudgeInput{Question: q.Text}
+	in := JudgeInput{Question: q.Text, KickoffFile: strings.TrimSpace(src.KickoffFile)}
 	for _, a := range q.Approaches {
 		if strings.TrimSpace(a.Name) != "" {
 			in.Approaches = append(in.Approaches, a)
@@ -219,6 +223,7 @@ func JudgePrompt(in JudgeInput, line, reportPath string, shuffle func(n int, swa
 		"[CONFIRMED]", confirmedText(in.Confirmed),
 		"[QUESTION]", in.Question,
 		"[APPROACHES]", approachesText(approaches),
+		"[KICKOFF]", kickoffText(in.KickoffFile),
 		"[RERUN]", rerunText(in.Earlier, line),
 		"[REPORT_PATH]", reportPath,
 	).Replace(judgePromptTemplate)
@@ -266,6 +271,15 @@ func approachesText(approaches []Approach) string {
 		}
 	}
 	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// kickoffText is the kickoff section, "" when the brainstorm names no kickoff file.
+func kickoffText(path string) string {
+	if path == "" {
+		return ""
+	}
+	return "\nThis decision belongs to an autonomous initiative. Read its kickoff at " + path + ": what done looks " +
+		"like, what it is not doing, and what would make it fail. Weigh the approaches against those three.\n"
 }
 
 // rerunText is the rerun section, "" on a question's first judge. A bare "double check" is no reason to change a

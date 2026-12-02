@@ -6,6 +6,7 @@
 // here; React components do not reinterpret wire kinds inline.
 
 import { formatAge, type AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { initiativeCard, type InitiativeCardWord } from "./autonomymodel";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
@@ -189,8 +190,19 @@ export interface QueueRow {
     retry: boolean;
     // a blocked initiative chunk: what Unblock and Done write to, and the open that lands on it
     chunk?: QueueChunk;
+    // an initiative card (autonomymodel): the initiative its buttons act on, its report file ("" before one
+    // is written), and the card's detail line
+    initiative?: { effortOid: string; report: string };
+    subline?: string;
 }
-export type QueueChunk = { effortOref: string; label: string; needs: string; latest?: EffortLastNote };
+// parked: the chunk's initiative is the conductor's, which parks a chunk by blocking it
+export type QueueChunk = {
+    effortOref: string;
+    label: string;
+    needs: string;
+    latest?: EffortLastNote;
+    parked?: boolean;
+};
 
 // A queue row is the one region whose destination is not implied by what it is, and without this it has
 // none: the decision a row waits on (a plan gate, an escalation, a released task) is resolved by the run
@@ -253,10 +265,14 @@ export function buildAttentionQueue(input: {
     // an effort the Brief is not holding (archived, or another project's) resolves to no title; the
     // chunk label still names the work, so the row keeps it rather than dropping the attribution.
     const effortTitles = new Map(input.efforts.map((e) => [e.oref.replace(/^effort:/, ""), e.title]));
+    const effortsByOid = new Map(input.efforts.map((e) => [e.oref.replace(/^effort:/, ""), e]));
     const agentNames = new Map((input.agents ?? []).map((a) => [TAB_OREF_PREFIX + a.id, a.name]));
     // wire order is the priority claim (gates, then escalations, then asks; oldest first inside a
     // kind — pkg/jarvis/attention.go), so this preserves it rather than re-sorting on age.
     const rows: QueueRow[] = (input.attention ?? []).map((a) => {
+        if (initiativeCard(a.kind) != null) {
+            return initiativeRow(a, effortsByOid.get(a.effortoid ?? ""));
+        }
         const channelId = a.channelid ?? "";
         const tab = agentAskTab(a, channelId);
         const source = (tab != null ? agentNames.get(tab) : undefined) ?? a.source;
@@ -312,7 +328,13 @@ export function buildAttentionQueue(input: {
                 runId: null,
                 taskId: "",
                 retry: false,
-                chunk: { effortOref: e.oref, label: c.label, needs: c.needs, latest: c.latest },
+                chunk: {
+                    effortOref: e.oref,
+                    label: c.label,
+                    needs: c.needs,
+                    latest: c.latest,
+                    parked: e.autonomy != null,
+                },
             });
         }
     }
@@ -343,6 +365,32 @@ export function buildAttentionQueue(input: {
     return rows;
 }
 
+// An initiative card reads under its initiative's title: the server's text is the tail after the dash, its
+// why the line below, its reason the meta (pkg/jarvis attentioninitiative.go). It opens the initiative.
+function initiativeRow(a: AttentionItem, effort: EffortCardModel | undefined): QueueRow {
+    const oid = a.effortoid ?? "";
+    return {
+        key: a.key,
+        title: effort?.title ?? a.source,
+        source: effort?.title ?? a.source,
+        detail: a.reason ?? "",
+        ts: a.waitingsince > 0 ? a.waitingsince : null,
+        action: null,
+        nav: oid !== "" ? { kind: "effort", oref: "effort:" + oid } : null,
+        tone: "asking",
+        attrib: "",
+        why: a.text,
+        cites: a.cites ?? [],
+        wireKind: a.kind,
+        channelId: "",
+        runId: null,
+        taskId: "",
+        retry: false,
+        initiative: { effortOid: oid, report: effort?.autonomy?.report ?? "" },
+        subline: a.why ?? "",
+    };
+}
+
 export interface QueueSummary {
     title: string;
     detail: string;
@@ -356,7 +404,11 @@ const RUN_LAND_HELD_KIND = "run-land-held";
 // orphaned worker, which name what is waiting better than "blocked" does. Every wire kind reads as one of them.
 export function queueKindLabel(
     row: QueueRow
-): "ask" | "failed" | "blocked" | "workflow scan" | "unverified" | "land held" | "orphaned" {
+): "ask" | "failed" | "blocked" | "workflow scan" | "unverified" | "land held" | "orphaned" | InitiativeCardWord {
+    const card = initiativeCard(row.wireKind);
+    if (card != null) {
+        return card.word;
+    }
     switch (row.wireKind) {
         case WORKFLOW_SCAN_KIND:
             return "workflow scan";
@@ -377,7 +429,20 @@ export function queueKindLabel(
 }
 
 export type QueueAct = {
-    label: "Retry" | "Acknowledge" | "Open" | "Answer" | "Unblock" | "Done" | "Retry land" | "Dismiss";
+    label:
+        | "Retry"
+        | "Acknowledge"
+        | "Open"
+        | "Answer"
+        | "Unblock"
+        | "Done"
+        | "Retry land"
+        | "Dismiss"
+        | "Keep going"
+        | "Stop"
+        | "Report"
+        | "Merge"
+        | "Ack";
     kind:
         | "retry-dag"
         | "ack-run"
@@ -386,7 +451,14 @@ export type QueueAct = {
         | "unblock-chunk"
         | "done-chunk"
         | "land-run"
-        | "dismiss-land";
+        | "dismiss-land"
+        | "keep-going"
+        | "stop-initiative"
+        | "open-report"
+        | "merge-initiative"
+        | "ack-initiative";
+    // the row's one filled button (an initiative's Merge)
+    primary?: boolean;
 };
 
 // What the row's button does in place (design L1598-1609). Retry needs the exact task the server named;
@@ -426,6 +498,10 @@ const LAND_ACTS: QueueAct[] = [
 export function queueActions(row: QueueRow): QueueAct[] {
     if (row.chunk != null) {
         return CHUNK_ACTS;
+    }
+    const card = initiativeCard(row.wireKind);
+    if (card != null) {
+        return card.acts;
     }
     if (queueOpenTarget(row.nav) == null) {
         return [];
@@ -477,6 +553,10 @@ const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     unverified: "unverified",
     "land held": "held lands",
     orphaned: "orphaned",
+    "check-in": "check-ins",
+    review: "reviews",
+    held: "held",
+    done: "done",
 };
 
 // one count per kind word in queue order (design L1010-1013), then how many initiatives the blocked chunks span: ten blockers

@@ -500,3 +500,19 @@ func TestSweepWorktreeRootKeepsTheMarkerOf(t *testing.T) {
 		})
 	}
 }
+
+// an initiative's tree sits under the root by its own key, which no run key shares
+func TestInitiativeKey(t *testing.T) {
+	root := useRoot(t)
+	oid := "3f81c2d4-0000-4000-8000-000000000001"
+	key := InitiativeKey(oid)
+	if want := filepath.Join(root, "init-3f81c2d4"); worktreeDir(t.TempDir(), key) != want {
+		t.Fatalf("worktreeDir(%s) = %s, want %s", key, worktreeDir(t.TempDir(), key), want)
+	}
+	for name, want := range map[string]string{"init-3f81c2d4": "3f81c2d4", "init-3f81c2d4.2": "3f81c2d4", "3f81c2d4-t-1": "", "init-": ""} {
+		got, ok := InitiativeOfKey(name)
+		if got != want || ok != (want != "") {
+			t.Errorf("InitiativeOfKey(%s) = %q, %v; want %q", name, got, ok, want)
+		}
+	}
+}

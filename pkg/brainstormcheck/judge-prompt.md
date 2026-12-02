@@ -20,7 +20,7 @@ The decision to put to the user:
 The approaches, in random order:
 
 [APPROACHES]
-[RERUN]
+[KICKOFF][RERUN]
 How to weigh them:
 
 - The facts above may be wrong or incomplete. Verify in the code the ones the choice turns on: the code each

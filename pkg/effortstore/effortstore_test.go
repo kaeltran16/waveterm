@@ -506,3 +506,52 @@ func TestFailedOrNoopChangesPublishNothing(t *testing.T) {
 		t.Fatalf("published %v for changes that wrote nothing", got)
 	}
 }
+
+func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
+	useTempRoot(t)
+	e := mustCreate(t, &waveobj.Effort{Title: "Autonomous", Autonomy: &waveobj.EffortAutonomy{
+		State: waveobj.EffortAuto_Auto, Conductor: "tab:t1", Baseline: 6, Pending: []string{"initiative: resumed"},
+		Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
+	}})
+	got, err := Get(context.Background(), e.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := got.Autonomy
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Conductor != "tab:t1" || a.Baseline != 6 ||
+		!slices.Equal(a.Pending, []string{"initiative: resumed"}) || a.Merge == nil || a.Merge.Reason != "dirty" {
+		t.Fatalf("autonomy lost in the round trip: %+v", a)
+	}
+	a.Pending[0] = "mutated"
+	a.Merge.Notes[0] = "mutated"
+	again, err := Get(context.Background(), e.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.Merge.Notes[0] != "n" {
+		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
+	}
+}
+
+// the kickoff and report files sit beside the effort and never read as efforts
+func TestWriteFileBesideTheEffort(t *testing.T) {
+	root := useTempRoot(t)
+	e := mustCreate(t, &waveobj.Effort{Title: "With files"})
+	path, err := WriteFile(context.Background(), "effort:"+e.OID, "kickoff", []byte("# Kickoff\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(root, wavevault.EffortsDir, e.OID+"-kickoff.md"); path != want {
+		t.Fatalf("path = %s, want %s", path, want)
+	}
+	if b, err := os.ReadFile(path); err != nil || string(b) != "# Kickoff\n" {
+		t.Fatalf("file = %q, %v", b, err)
+	}
+	all, err := GetAll(context.Background())
+	if err != nil || len(all) != 1 {
+		t.Fatalf("GetAll = %d efforts, %v; want the one effort", len(all), err)
+	}
+	if _, err := WriteFile(context.Background(), "../x", "kickoff", nil); err == nil {
+		t.Fatal("an oid outside efforts/ was written")
+	}
+}

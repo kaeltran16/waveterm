@@ -90,6 +90,15 @@ export type BuilderQuestion = {
 };
 export type BuilderCall = { text: string; part?: string };
 export type BuilderCheck = { yours: BuilderQuestion[]; calls: BuilderCall[]; answered: string[]; touched?: string[] };
+// an autonomous initiative's kickoff, written by its conductor; landing is null until the landing question is answered
+export type KickoffLanding = "branch" | "main";
+export type Kickoff = {
+    effort: string;
+    done: string;
+    notdoing: string;
+    failedif: string;
+    landing: KickoffLanding | null;
+};
 export type BrainstormFile = {
     v: 1;
     title: string;
@@ -103,6 +112,7 @@ export type BrainstormFile = {
     check: BuilderCheck | null;
     run: string | null;
     compacted?: number;
+    kickoff?: Kickoff;
 };
 export type ParseResult = { ok: true; file: BrainstormFile } | { ok: false; error: string };
 
@@ -312,6 +322,29 @@ function parseCheck(raw: unknown): BuilderCheck | null {
     };
 }
 
+const LANDINGS: readonly KickoffLanding[] = ["branch", "main"];
+
+// without an effort there is no initiative to hand off to; any landing but the two reads as not yet answered
+function parseKickoff(raw: unknown): Kickoff | undefined {
+    if (raw == null) {
+        return undefined;
+    }
+    if (!isRecord(raw)) {
+        throw new FieldError("kickoff must be an object");
+    }
+    const effort = filled(raw.effort);
+    if (effort == null) {
+        throw new FieldError("kickoff has no effort");
+    }
+    return {
+        effort,
+        done: str(raw.done) ?? "",
+        notdoing: str(raw.notdoing) ?? "",
+        failedif: str(raw.failedif) ?? "",
+        landing: LANDINGS.includes(raw.landing as KickoffLanding) ? (raw.landing as KickoffLanding) : null,
+    };
+}
+
 // once an answer picks one option, the mockups only the others showed are out of the design: the agent keeps them on
 // the part (its boards stay the full set), so they are dropped here. An answer in the user's own words drops nothing
 function withoutPassedOver(parts: BrainstormPart[], history: HistoryEntry[]): BrainstormPart[] {
@@ -355,6 +388,7 @@ function buildFile(j: Rec): BrainstormFile {
         seen.add(p.id);
     }
     const history = parseHistory(j.history);
+    const kickoff = parseKickoff(j.kickoff);
     return {
         v: FILE_VERSION,
         title: j.title,
@@ -368,6 +402,7 @@ function buildFile(j: Rec): BrainstormFile {
         check: parseCheck(j.check),
         run: filled(j.run) ?? null,
         ...(typeof j.compacted === "number" ? { compacted: j.compacted } : {}),
+        ...(kickoff != null ? { kickoff } : {}),
     };
 }
 
@@ -421,10 +456,71 @@ export function brainstormCounts(f: BrainstormFile): { yours: number; guesses: n
     return { yours: n("yours"), guesses: n("guess"), open: n("asked", "open") };
 }
 
-// a question still open (one about no part can come after done) waits for its answer first
+// a question still open (one about no part can come after done) waits for its answer first. A kickoff settles intent,
+// not a design a run builds, so it is never checked
 export function canCheck(f: BrainstormFile): boolean {
     const parts = decisionParts(f);
-    return f.done && f.question == null && parts.length > 0 && parts.every((p) => p.state === "yours");
+    return (
+        f.kickoff == null && f.done && f.question == null && parts.length > 0 && parts.every((p) => p.state === "yours")
+    );
+}
+
+// a done kickoff goes straight to its approve bar, whose Hand off replaces the builder check and the run
+export function kickoffReady(f: BrainstormFile): boolean {
+    return f.kickoff != null && f.done && f.question == null && f.run == null;
+}
+
+const AGENT = "Agent’s";
+const JUDGE = "Judge’s";
+const CONDUCTOR = "Conductor’s";
+export const AGENT_PICK = `${AGENT} pick`;
+export const JUDGE_PICK = `${JUDGE} pick`;
+export const CONDUCTOR_PICK = `${CONDUCTOR} pick`;
+
+// whose a question's read and marked option are: the judge's when it weighed the question, else the conductor's on a
+// kickoff
+export function pickOwner(judged: boolean, kickoff: boolean): string {
+    return judged ? JUDGE : kickoff ? CONDUCTOR : AGENT;
+}
+
+export function pickLabel(judged: boolean, kickoff: boolean): string {
+    return `${pickOwner(judged, kickoff)} pick`;
+}
+
+const LANDING_ROW: Record<KickoffLanding, string> = {
+    branch: "The initiative branch, merged once at the end.",
+    main: "Main, each chunk as it lands.",
+};
+const LANDING_LINE: Record<KickoffLanding, string> = {
+    branch: "lands on the initiative branch",
+    main: "lands on main",
+};
+const NO_LANDING = "not chosen yet";
+
+// the four lines over the kickoff's approve bar
+export function kickoffRows(k: Kickoff): { label: string; text: string }[] {
+    return [
+        { label: "Done when", text: k.done },
+        { label: "Not doing", text: k.notdoing },
+        { label: "Failed if", text: k.failedif },
+        { label: "Lands on", text: k.landing != null ? LANDING_ROW[k.landing] : capitalize(NO_LANDING) },
+    ];
+}
+
+// the approve bar's line: the project, who takes it over, and where the work lands
+export function kickoffLine(project: string, landing: KickoffLanding | null): string {
+    return `${project} · conductor · ${landing != null ? LANDING_LINE[landing] : `landing ${NO_LANDING}`}`;
+}
+
+export function handoffData(k: Kickoff): CommandEffortAutoData {
+    return {
+        effortoid: k.effort,
+        action: "handoff",
+        landing: k.landing ?? undefined,
+        done: k.done,
+        notdoing: k.notdoing,
+        failedif: k.failedif,
+    };
 }
 
 // a line Arc sent, which the agent has not answered yet: modifiedMs is the file's when it was sent. An answer closes
@@ -626,6 +722,12 @@ export function brainstormWait(f: BrainstormFile, check: BuilderCheckView): Brai
         return blocker == null
             ? { key: "approve", text: f.title, reason: "Ready to approve", line: "ready to approve" }
             : { key: "check-review", text: blocker, reason: "Builder check", line: "review before approving" };
+    }
+    if (kickoffReady(f)) {
+        const blocker = approveBlocker(f);
+        return blocker == null
+            ? { key: "handoff", text: f.title, reason: "Ready to hand off", line: "ready to hand off" }
+            : { key: "handoff-blocked", text: blocker, reason: "Kickoff", line: "review before handing off" };
     }
     if (canCheck(f)) {
         const reason = "Ready for the builder check";
@@ -1506,7 +1608,7 @@ export function reviewHead(f: BrainstormFile, check: BuilderCheckView = { kind: 
 // what the left column holds under the question: the builder check once it is ready, else what stands before it.
 // nothing while the agent writes, nor beside the first question, when the list would only repeat it
 export function leftPanel(f: BrainstormFile): "ready" | "left" | "none" {
-    if (f.working != null) {
+    if (f.working != null || kickoffReady(f)) {
         return "none";
     }
     if (canCheck(f)) {
@@ -1643,6 +1745,9 @@ export function approveBlocker(f: BrainstormFile): string | null {
     }
     if (f.working != null) {
         return "The agent is writing; this opens when it is done";
+    }
+    if (f.kickoff != null && f.kickoff.landing == null) {
+        return "Answer where the work lands; Hand off opens once it is chosen";
     }
     const asked = f.question != null ? `answer question ${f.question.n}` : null;
     const unanswered = f.check?.yours.filter((y) => y.a == null).length ?? 0;

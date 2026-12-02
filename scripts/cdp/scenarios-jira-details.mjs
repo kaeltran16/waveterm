@@ -63,9 +63,7 @@ async function openNewInitiative(h) {
 }
 
 async function closeForm(h) {
-    await h.ev(
-        `${DIALOG}?.querySelector("[data-effort-cancel]")?.click()`
-    );
+    await h.ev(`${DIALOG}?.querySelector("[data-effort-cancel]")?.click()`);
     await polishWaitFor(h, `${FIELD} == null`, WAIT_MS);
 }
 
@@ -123,14 +121,14 @@ export const jiraDetails = {
         );
         // the create-mode shot shows the whole window: chunk lines parsed into the preview, one ticked
         const preview = await h.ev(`(async () => {
-            const ta = ${DIALOG}?.querySelector("textarea");
+            const ta = ${DIALOG}?.querySelector('textarea[aria-label="Chunks, one per line"]');
             if (!ta) return null;
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(CHUNK_TEXT)});
             ta.dispatchEvent(new Event("input", { bubbles: true }));
             await new Promise((r) => setTimeout(r, 150));
-            ${DIALOG}?.querySelector("button[aria-pressed]:not([title])")?.click();
+            ${DIALOG}?.querySelector("[data-chunk-tick]")?.click();
             await new Promise((r) => setTimeout(r, 150));
-            const rows = [...(${DIALOG}?.querySelectorAll("button[aria-pressed]:not([title])") ?? [])];
+            const rows = [...(${DIALOG}?.querySelectorAll("[data-chunk-tick]") ?? [])];
             return { rows: rows.length, ticked: rows.filter((b) => b.getAttribute("aria-pressed") === "true").length };
         })()`);
         rec(
@@ -254,9 +252,7 @@ export const jiraDetails = {
                 return { oid: c?.getAttribute('data-effort-parent-chosen') ?? null, text: ${flat("c")}, width: window.innerWidth };
             })()`);
             await h.shot("cdp-shots/jira-details-parent.png");
-            await h.ev(
-                `${DIALOG}?.querySelector("[data-effort-save]")?.click()`
-            );
+            await h.ev(`${DIALOG}?.querySelector("[data-effort-submit]")?.click()`);
             const saved = await polishWaitFor(h, `${PARENT_FIELD} == null && document.querySelector('[data-effort-parent-chosen]') == null`, WAIT_MS);
             let parentoid = null;
             for (let waited = 0; waited < WAIT_MS && parentoid !== ctx.parentoid; waited += 250) {

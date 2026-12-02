@@ -1,0 +1,231 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package jarvis
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+)
+
+const initNow = int64(10_000_000)
+
+func initEffort(auto *waveobj.EffortAutonomy, chunks ...waveobj.EffortChunk) *waveobj.Effort {
+	return &waveobj.Effort{OID: "e1", Title: "Ship billing", Chunks: chunks, Autonomy: auto, UpdatedTs: 900}
+}
+
+func chunkOf(label, status string) waveobj.EffortChunk {
+	return waveobj.EffortChunk{Label: label, Status: status}
+}
+
+func TestBuildAttentionInitiativeCards(t *testing.T) {
+	added := func(ts int64, label string) waveobj.EffortEvent {
+		return waveobj.EffortEvent{Ts: ts, Kind: "chunk-added", Label: label}
+	}
+	cases := []struct {
+		name   string
+		effort *waveobj.Effort
+		git    InitiativeGit
+		want   *wshrpc.AttentionItem // nil: no card
+	}{
+		{
+			name: "check-in counts landed, live and what was taken in since kickoff",
+			effort: func() *waveobj.Effort {
+				e := initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 2, HandoffTs: 100, CheckInTs: 700},
+					chunkOf("a", "done"), chunkOf("b", "done"), chunkOf("c", "active"), chunkOf("d", "pending"))
+				e.Events = []waveobj.EffortEvent{added(50, "a"), added(150, "c"), added(250, "d")}
+				return e
+			}(),
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeCheckIn, Text: "grew from 2 to 4 chunks. Keep going?",
+				Why:    "2 landed · 1 live · 2 taken in since kickoff · newest: d",
+				Reason: "nothing new starts", WaitingSince: 700,
+			},
+		},
+		{
+			name: "check-in with nothing taken in since kickoff drops the newest clause",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 1, HandoffTs: 100, CheckInTs: 700},
+				chunkOf("a", "pending"), chunkOf("b", "pending")),
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeCheckIn, Text: "grew from 1 to 2 chunks. Keep going?",
+				Why:    "0 landed · 0 live · 0 taken in since kickoff",
+				Reason: "nothing new starts", WaitingSince: 700,
+			},
+		},
+		{
+			name: "review reads the branch facts and the last sync with main",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Branch: "wave/init-e1", HandoffTs: 100},
+				chunkOf("a", "done"), chunkOf("b", "done"), chunkOf("c", "deferred")),
+			git: InitiativeGit{Add: 120, Del: 30, Files: 7, SyncedTs: initNow - 3*60*60*1000},
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeReview, Text: "done line met. Review the branch and merge.",
+				Why:    "wave/init-e1 · 2 chunks landed · +120 −30 in 7 files · 1 went to follow-ups",
+				Reason: "synced with main 3h ago", WaitingSince: 900,
+			},
+		},
+		{
+			name: "review with no merge of main falls back to the hand-off time",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Branch: "wave/init-e1", HandoffTs: initNow - 2*24*60*60*1000},
+				chunkOf("a", "done")),
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeReview, Text: "done line met. Review the branch and merge.",
+				Why:    "wave/init-e1 · 1 chunks landed · +0 −0 in 0 files · 0 went to follow-ups",
+				Reason: "synced with main 2d ago", WaitingSince: 900,
+			},
+		},
+		{
+			name: "a held merge replaces the review card",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Branch: "wave/init-e1",
+				Merge: &waveobj.RunLand{State: "held", Reason: "verify failed: TestX\nsecond line"}},
+				chunkOf("a", "done")),
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeHeld, Text: "merge held: verify failed: TestX",
+				Why:    "verify failed: TestX\nsecond line",
+				Reason: "branch kept as it was", WaitingSince: 900,
+			},
+		},
+		{
+			name: "done on main shows the summary",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: "main", Summary: "billing shipped"},
+				chunkOf("a", "done"), chunkOf("b", "done"), chunkOf("c", "skipped")),
+			want: &wshrpc.AttentionItem{
+				Kind: AttentionInitiativeDone, Text: "done on main, 2 chunks",
+				Why: "billing shipped", Reason: "landed on main", WaitingSince: 900,
+			},
+		},
+		{
+			name: "an acked done initiative yields none",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: "main", Acked: true},
+				chunkOf("a", "done")),
+		},
+		{
+			name: "done on a branch landing yields none",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: "branch"},
+				chunkOf("a", "done")),
+		},
+		{
+			name:   "an ordinary initiative yields none",
+			effort: initEffort(nil, chunkOf("a", "done")),
+		},
+		{
+			name: "a running initiative yields none",
+			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 1},
+				chunkOf("a", "active")),
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			items := BuildAttention(AttentionInput{
+				NowMs:       initNow,
+				Initiatives: []AttentionInitiative{{Effort: c.effort, Git: c.git}},
+			})
+			if c.want == nil {
+				if len(items) != 0 {
+					t.Fatalf("want no card, got %+v", items)
+				}
+				return
+			}
+			if len(items) != 1 {
+				t.Fatalf("want exactly one card, got %+v", items)
+			}
+			got := items[0]
+			c.want.Key = got.Kind + ":e1"
+			c.want.EffortOID = "e1"
+			c.want.Source = "Ship billing"
+			c.want.Action = got.Action
+			if !reflect.DeepEqual(got, *c.want) {
+				t.Fatalf("card mismatch\n got %+v\nwant %+v", got, *c.want)
+			}
+			if got.Action == "" {
+				t.Fatal("a card needs an action label")
+			}
+		})
+	}
+}
+
+func TestBuildAttentionInitiativeGatesSortAheadOfAsks(t *testing.T) {
+	in := AttentionInput{
+		NowMs: initNow,
+		Channels: []AttentionChannel{
+			{OID: "c1", Runs: []*waveobj.Run{heldRun("r1", "g", 500)}},
+		},
+		Initiatives: []AttentionInitiative{{Effort: initEffort(
+			&waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 1, CheckInTs: 900},
+			chunkOf("a", "pending"), chunkOf("b", "pending"))}},
+	}
+	// a workflow scan is an ask-group item; any later group would do for the order
+	in.Channels[0].Runs = append(in.Channels[0].Runs, &waveobj.Run{
+		ID: "r2", Goal: "scan", CreatedTs: 1,
+		WorkflowScan: &waveobj.WorkflowScan{State: waveobj.WorkflowScanState_Picking},
+	})
+	var kinds []string
+	for _, it := range BuildAttention(in) {
+		kinds = append(kinds, it.Kind)
+	}
+	want := []string{AttentionRunLandHeld, AttentionInitiativeCheckIn, AttentionWorkflowScan}
+	if len(kinds) != len(want) {
+		t.Fatalf("kinds %v, want %v", kinds, want)
+	}
+	for i := range want {
+		if kinds[i] != want[i] {
+			t.Fatalf("kinds %v, want %v", kinds, want)
+		}
+	}
+}
+
+func TestInitiativeGitFacts(t *testing.T) {
+	main := t.TempDir()
+	write := func(dir, name, body string) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitCmd(t, main, "init", "-b", "main")
+	write(main, "base.txt", "one\ntwo\n")
+	gitCmd(t, main, "add", ".")
+	gitCmd(t, main, "commit", "-m", "init")
+
+	wt := filepath.Join(t.TempDir(), "init-e1")
+	gitCmd(t, main, "worktree", "add", "-b", "wave/init-e1", wt)
+	write(wt, "new.txt", "a\nb\nc\n")
+	write(wt, "base.txt", "one\n")
+	gitCmd(t, wt, "add", ".")
+	gitCmd(t, wt, "commit", "-m", "chunk")
+
+	// main moves on, and the branch takes it in: that merge is the sync
+	write(main, "other.txt", "x\ny\n")
+	gitCmd(t, main, "add", ".")
+	gitCmd(t, main, "commit", "-m", "main moved")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-03-01T10:00:00Z")
+	gitCmd(t, wt, "merge", "--no-ff", "-m", "sync", "main")
+
+	// a --no-ff merge of a run's branch into the initiative branch is not a sync with main
+	gitCmd(t, wt, "checkout", "-b", "wave/run1")
+	write(wt, "run.txt", "r\n")
+	gitCmd(t, wt, "add", ".")
+	gitCmd(t, wt, "commit", "-m", "run work")
+	gitCmd(t, wt, "checkout", "wave/init-e1")
+	t.Setenv("GIT_COMMITTER_DATE", "2026-03-02T10:00:00Z")
+	gitCmd(t, wt, "merge", "--no-ff", "-m", "land run1", "wave/run1")
+
+	got := initiativeGitFacts(context.Background(), &waveobj.EffortAutonomy{Worktree: wt, Branch: "wave/init-e1"})
+	// the branch's own changes against main: new.txt +3, base.txt -1, run.txt +1; main's other.txt is not the branch's
+	want := InitiativeGit{Add: 4, Del: 1, Files: 3, SyncedTs: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC).UnixMilli()}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestInitiativeGitFactsOfAMissingTreeAreEmpty(t *testing.T) {
+	got := initiativeGitFacts(context.Background(), &waveobj.EffortAutonomy{Worktree: filepath.Join(t.TempDir(), "gone"), Branch: "wave/init-e1"})
+	if got != (InitiativeGit{}) {
+		t.Fatalf("got %+v, want zero facts", got)
+	}
+}

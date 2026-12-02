@@ -1830,13 +1830,13 @@ export const briefAct = {
         await actFilter(h, ACT_EFFORT);
         const footerMenu = await actMenuClick(h, ACT_EFFORT, "Details");
         const editFooter = await lookEval(h, `
-            const save = () => document.querySelector("[data-effort-save]");
+            const save = () => document.querySelector("[data-effort-submit]");
             const opened = await until(() => save() != null, 10000);
             await nap(300);
             const footer = save()?.parentElement;
             if (footer == null) return { opened, found: false };
             const kids = [...footer.children];
-            const cancel = kids.find((b) => b.hasAttribute("data-effort-cancel"));
+            const cancel = kids.find((b) => b.matches("[data-effort-cancel]"));
             const fr = footer.getBoundingClientRect();
             const sr = save().getBoundingClientRect();
             const cr = cancel?.getBoundingClientRect();

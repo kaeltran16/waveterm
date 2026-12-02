@@ -34,6 +34,10 @@ const planReveal: Variants = {
     exit: { ...(paneReveal.exit as object), overflow: "hidden" },
 };
 
+// the conductor's latest move as the row reads it, which the opened plan's band repeats
+const conductorMove = (l: BriefLine) =>
+    l.autonomy?.who === "conductor" ? { text: l.autonomy.text, when: l.autonomy.when } : undefined;
+
 export type RenameField = {
     title: string;
     onChange: (title: string) => void;
@@ -42,6 +46,7 @@ export type RenameField = {
 };
 
 export function InitiativesRegion({
+    model,
     lines,
     empty,
     missing,
@@ -57,6 +62,7 @@ export function InitiativesRegion({
     rename,
     resumeOf,
     onWork,
+    onRunAutonomously,
     onContextMenu,
     onOpen,
     edits,
@@ -74,6 +80,7 @@ export function InitiativesRegion({
     showArchived,
     onToggleArchived,
 }: {
+    model: AgentsViewModel;
     lines: BriefLine[];
     empty: boolean;
     // the snapshot could not read the efforts leg, so the absence of an initiative proves nothing
@@ -99,6 +106,8 @@ export function InitiativesRegion({
     rename: RenameField | null;
     resumeOf: (l: BriefLine) => InitiativeResume | undefined;
     onWork: (l: BriefLine) => void;
+    // a live initiative outside the conductor's mode offers it (startAutonomy)
+    onRunAutonomously: (l: BriefLine) => void;
     onContextMenu: (l: BriefLine, ev: React.MouseEvent) => void;
     onOpen: (l: BriefLine) => void;
     edits: TrackerEdits | null;
@@ -189,6 +198,7 @@ export function InitiativesRegion({
                                     expanded={l.id === openInitiative}
                                     resume={resumeOf(l)}
                                     onWork={() => onWork(l)}
+                                    onRunAutonomously={resumeOf(l) != null ? () => onRunAutonomously(l) : undefined}
                                     onContextMenu={(ev) => onContextMenu(l, ev)}
                                     onOpen={() => onOpen(l)}
                                     titleSlot={
@@ -230,6 +240,8 @@ export function InitiativesRegion({
                                                         <TicketBar oref={l.target.oref} />
                                                     ) : null}
                                                     <InitiativeDetail
+                                                        model={model}
+                                                        latest={conductorMove(l)}
                                                         rows={detail}
                                                         cursor={cursor}
                                                         edits={edits}

@@ -1,0 +1,253 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package wshserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/conductor"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memroots"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+// the files Arc writes beside an autonomous initiative (effortstore.WriteFile kinds)
+const (
+	kickoffFileKind = "kickoff"
+	reportFileKind  = "report"
+)
+
+// startConductor opens an initiative's conductor tab; a var so tests start no session.
+var startConductor = conductor.Start
+
+// initiativeProjectPath is the folder of an initiative's project; a var so tests point it at a temp repository.
+var initiativeProjectPath = func(name string) (string, error) {
+	path, ok := memroots.RegistryProjects()[name]
+	if name == "" || !ok {
+		return "", fmt.Errorf("EC-AUTO-PROJECT: the initiative's project %q is not a registered project, so it has no branch to land on", name)
+	}
+	return wavebase.ExpandHomeDirSafe(path), nil
+}
+
+func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	data.EffortOID = effortstore.BareOID(data.EffortOID)
+	switch data.Action {
+	case effortauto.Action_Start:
+		return startAutonomy(ctx, data)
+	case effortauto.Action_Handoff:
+		return handoffAutonomy(ctx, data)
+	case effortauto.Action_Finish:
+		return finishAutonomy(ctx, data)
+	}
+	return applyAutonomy(ctx, data.EffortOID, data.Action, effortauto.Facts{}, nil)
+}
+
+// applyAutonomy applies action to the stored record, then (when given) fills the rest of the effort in the same
+// write, and delivers the line it owes the conductor.
+func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, then func(*waveobj.Effort)) (*wshrpc.CommandEffortMutateRtnData, error) {
+	var owe string
+	var updated *waveobj.Effort
+	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		if e.Autonomy == nil {
+			return fmt.Errorf("EC-AUTO-STATE: the initiative is not autonomous")
+		}
+		f.Chunks, f.Now = len(e.Chunks), time.Now().UnixMilli()
+		line, err := effortauto.Apply(e.Autonomy, action, f)
+		if err != nil {
+			return err
+		}
+		if then != nil {
+			then(e)
+		}
+		owe, updated = line, e
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	// after the write: Post records the line on the same effort, and the store's lock is not reentrant
+	if owe != "" {
+		conductor.Post(ctx, oid, owe)
+	}
+	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
+}
+
+// checkAutonomy refuses action on e before anything outside the record (a branch, a file) is made for it.
+func checkAutonomy(e *waveobj.Effort, action string, f effortauto.Facts) error {
+	if e.Autonomy == nil {
+		return fmt.Errorf("EC-AUTO-STATE: the initiative is not autonomous")
+	}
+	f.Chunks = len(e.Chunks)
+	_, err := effortauto.Apply(e.Autonomy.Clone(), action, f)
+	return err
+}
+
+// startAutonomy switches an existing initiative into the mode and starts its conductor on a kickoff for what is left.
+func startAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	if data.WorkspaceId == "" {
+		return nil, fmt.Errorf("EC-AUTO-WORKSPACE: workspaceid is required to start a conductor")
+	}
+	var started *waveobj.Effort
+	err := effortstore.Update(ctx, data.EffortOID, func(e *waveobj.Effort) error {
+		a, err := effortauto.Start(e.Autonomy, "", data.Runtime, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		e.Autonomy, started = a, e
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return launchConductor(ctx, started, data.WorkspaceId)
+}
+
+// launchConductor starts e's conductor and records its tab. A conductor that cannot start takes the autonomy
+// record with it, leaving an ordinary initiative.
+func launchConductor(ctx context.Context, e *waveobj.Effort, workspaceId string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
+	if err != nil {
+		if uerr := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+			s.Autonomy = nil
+			return nil
+		}); uerr != nil {
+			log.Printf("effort %s: removing the autonomy record of a conductor that did not start: %v", e.OID, uerr)
+		}
+		return nil, fmt.Errorf("starting the conductor: %w", err)
+	}
+	var updated *waveobj.Effort
+	err = effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+		if s.Autonomy == nil {
+			return fmt.Errorf("EC-AUTO-STATE: the initiative left the mode while its conductor started (tab %s)", tabId)
+		}
+		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		updated = s
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
+}
+
+// handoffAutonomy ends the kickoff: it saves the kickoff file, makes the initiative branch on the branch landing,
+// and puts the initiative in auto with its chunk total as the check-in baseline.
+func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil {
+		return nil, err
+	}
+	facts := effortauto.Facts{Landing: data.Landing, Done: data.Done}
+	if err := checkAutonomy(e, effortauto.Action_Handoff, facts); err != nil {
+		return nil, err
+	}
+	var project, branch, tree string
+	if data.Landing == effortauto.Landing_Branch {
+		if project, err = initiativeProjectPath(e.Project); err != nil {
+			return nil, err
+		}
+		if branch, tree, err = effortauto.CreateBranch(ctx, project, e.OID); err != nil {
+			return nil, err
+		}
+	}
+	undoBranch := func() {
+		if tree == "" {
+			return
+		}
+		if rerr := effortauto.RemoveBranch(ctx, project, e.OID); rerr != nil {
+			log.Printf("effort %s: removing the branch of a hand off that failed: %v", e.OID, rerr)
+		}
+	}
+	kickoff := effortauto.KickoffFile(e.Title, effortauto.Kickoff{Done: data.Done, NotDoing: data.NotDoing, FailedIf: data.FailedIf, Landing: data.Landing})
+	path, err := effortstore.WriteFile(ctx, e.OID, kickoffFileKind, []byte(kickoff))
+	if err != nil {
+		undoBranch()
+		return nil, err
+	}
+	rtn, err := applyAutonomy(ctx, e.OID, effortauto.Action_Handoff, facts, func(s *waveobj.Effort) {
+		s.Autonomy.Kickoff, s.Autonomy.Branch, s.Autonomy.Worktree = path, branch, tree
+	})
+	if err != nil {
+		undoBranch()
+		return nil, err
+	}
+	return rtn, nil
+}
+
+// finishAutonomy takes the conductor's final report: review on the branch landing, done on main.
+func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	if data.Report == "" || strings.TrimSpace(data.Summary) == "" {
+		return nil, fmt.Errorf("EC-AUTO-FINISH: finish needs the report file and a summary line")
+	}
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkAutonomy(e, effortauto.Action_Finish, effortauto.Facts{}); err != nil {
+		return nil, err
+	}
+	if tab := tabOfBlock(ctx, data.SourceBlock); tab == "" || tab != e.Autonomy.Conductor {
+		return nil, fmt.Errorf("EC-AUTO-FINISH: only the initiative's conductor finishes it")
+	}
+	b, err := os.ReadFile(data.Report)
+	if err != nil {
+		return nil, fmt.Errorf("EC-AUTO-FINISH: reading the report: %w", err)
+	}
+	path, err := effortstore.WriteFile(ctx, e.OID, reportFileKind, b)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, effortauto.Facts{}, func(s *waveobj.Effort) {
+		s.Autonomy.Report, s.Autonomy.Summary = path, strings.TrimSpace(data.Summary)
+		if s.Autonomy.State != waveobj.EffortAuto_Done {
+			return
+		}
+		// through the op, so the status change gets its note and event like any other
+		if err := jarvis.ApplyEffortOpsAs(s, []wshrpc.EffortOp{{Op: "setStatus", Status: "done"}}, "", now, jarvis.NoteAuthor{Who: "agent"}); err != nil {
+			log.Printf("effort %s: marking a finished initiative done: %v", s.OID, err)
+		}
+	})
+}
+
+// tabOfBlock is the "tab:<id>" holding a "block:<id>", "" when there is none.
+func tabOfBlock(ctx context.Context, blockORef string) string {
+	oref, err := waveobj.ParseORef(blockORef)
+	if err != nil || oref.OType != waveobj.OType_Block {
+		return ""
+	}
+	tabId, err := wstore.DBFindTabForBlockId(ctx, oref.OID)
+	if err != nil || tabId == "" {
+		return ""
+	}
+	return waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+}
+
+// conductorInitiative is the initiative whose conductor, or a worker under it, owns the block, with its autonomy
+// record; "" for any other block, and for an initiative that is gone.
+func conductorInitiative(ctx context.Context, blockORef string) (string, *waveobj.EffortAutonomy, error) {
+	oid, ok := conductor.EffortOf(ctx, blockORef)
+	if !ok {
+		return "", nil, nil
+	}
+	e, err := effortstore.Get(ctx, oid)
+	if errors.Is(err, wstore.ErrNotFound) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, fmt.Errorf("reading the conductor's initiative %s: %w", oid, err)
+	}
+	return oid, e.Autonomy, nil
+}

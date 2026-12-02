@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -30,6 +31,13 @@ func (ws *WshServer) AgentsStartCommand(ctx context.Context, data wshrpc.Command
 	}
 	if block.Meta.GetString("agent:runid", "") != "" || ownerRun(facts.Runs, tab.OID) != nil {
 		return nil, fmt.Errorf("a run's agent cannot start workers: runs delegate through their plan")
+	}
+	_, autonomy, err := conductorInitiative(ctx, data.FromORef)
+	if err != nil {
+		return nil, err
+	}
+	if err := effortauto.GateStart(autonomy); err != nil {
+		return nil, err
 	}
 	return agentworker.Start(ctx, data)
 }

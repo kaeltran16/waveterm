@@ -77,6 +77,25 @@ func UseWorktreeRootForTest(dir string) (restore func()) {
 	}
 }
 
+// initiativeKeyPrefix keys an autonomous initiative's tree and branch, init-<oid8>: no run key starts with it, so the
+// sweep and the run lookups pass it by
+const initiativeKeyPrefix = "init-"
+
+// InitiativeKey is the engine key of an initiative's tree (<root>/init-<oid8>) and branch (wave/init-<oid8>).
+func InitiativeKey(effortOID string) string {
+	return initiativeKeyPrefix + effortOID[:min(runPrefixLen, len(effortOID))]
+}
+
+// InitiativeOfKey is the oid prefix an initiative key names, a tree folder's name with the number a fresh path adds
+// (claimLaneTreeDir) dropped.
+func InitiativeOfKey(name string) (string, bool) {
+	oid8, ok := strings.CutPrefix(strings.TrimSuffix(name, treeDirAlt.FindString(name)), initiativeKeyPrefix)
+	if !ok || oid8 == "" {
+		return "", false
+	}
+	return oid8, true
+}
+
 // WorktreeDir is worktreeDir, for other packages' tests.
 func WorktreeDir(projectPath, key string) string {
 	return worktreeDir(projectPath, key)

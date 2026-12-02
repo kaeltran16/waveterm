@@ -17,6 +17,8 @@ type EffortCommands interface {
 	EffortListCommand(ctx context.Context, data CommandEffortListData) (*CommandEffortListRtnData, error)
 	EffortGetCommand(ctx context.Context, data CommandEffortGetData) (*CommandEffortGetRtnData, error)
 	EffortDeleteCommand(ctx context.Context, data CommandEffortDeleteData) error
+	EffortAutoCommand(ctx context.Context, data CommandEffortAutoData) (*CommandEffortMutateRtnData, error)
+	EffortMergeCommand(ctx context.Context, data CommandEffortMergeData) (*waveobj.RunLand, error)
 }
 
 type CommandEffortCreateData struct {
@@ -25,6 +27,34 @@ type CommandEffortCreateData struct {
 	Ticket    string                   `json:"ticket,omitempty"`
 	ParentOID string                   `json:"parentoid,omitempty"`
 	Chunks    []CommandEffortChunkSeed `json:"chunks,omitempty"` // may be empty; chunks can be added later
+	// Autonomous creates the initiative and starts its conductor in one call, with Goal as its brief.
+	Autonomous  bool   `json:"autonomous,omitempty"`
+	Goal        string `json:"goal,omitempty"`
+	WorkspaceId string `json:"workspaceid,omitempty"` // Autonomous: the workspace the conductor's tab opens in
+	Runtime     string `json:"runtime,omitempty"`     // Autonomous: the conductor's harness
+}
+
+// CommandEffortAutoData is one action on an initiative's Autonomy record.
+type CommandEffortAutoData struct {
+	EffortOID string `json:"effortoid"`
+	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | ack
+	// start
+	WorkspaceId string `json:"workspaceid,omitempty"`
+	Runtime     string `json:"runtime,omitempty"`
+	// handoff
+	Landing  string `json:"landing,omitempty"`
+	Done     string `json:"done,omitempty"`
+	NotDoing string `json:"notdoing,omitempty"`
+	FailedIf string `json:"failedif,omitempty"`
+	// finish
+	Report  string `json:"report,omitempty"`  // the conductor's report file
+	Summary string `json:"summary,omitempty"` // one line for the done card
+	// SourceBlock is the calling terminal ("block:<id>"), sent by wsh.
+	SourceBlock string `json:"sourceblock,omitempty"`
+}
+
+type CommandEffortMergeData struct {
+	EffortOID string `json:"effortoid"`
 }
 
 type CommandEffortChunkSeed struct {
@@ -98,19 +128,20 @@ type EffortOp struct {
 
 // EffortSummary is the ledger-friendly projection of an effort (no note trails).
 type EffortSummary struct {
-	ORef        string               `json:"oref"`
-	Title       string               `json:"title"`
-	Project     string               `json:"project,omitempty"`
-	Ticket      string               `json:"ticket,omitempty"`
-	Status      string               `json:"status"`
-	ParentOID   string               `json:"parentoid,omitempty"`
-	Chunks      []EffortChunkSummary `json:"chunks,omitempty"`
-	Done        int                  `json:"done"`
-	Total       int                  `json:"total"`
-	ActiveChunk string               `json:"activechunk,omitempty"` // first chunk with status active, else first non-done label
-	UpdatedTs   int64                `json:"updatedts"`
-	LastNote    *EffortLastNote      `json:"lastnote,omitempty"`   // the newest note on the effort or any chunk
-	TicketSeen  *EffortTicketSeen    `json:"ticketseen,omitempty"` // from Effort.Jira; nil before Arc has read the ticket
+	ORef        string                  `json:"oref"`
+	Title       string                  `json:"title"`
+	Project     string                  `json:"project,omitempty"`
+	Ticket      string                  `json:"ticket,omitempty"`
+	Status      string                  `json:"status"`
+	ParentOID   string                  `json:"parentoid,omitempty"`
+	Chunks      []EffortChunkSummary    `json:"chunks,omitempty"`
+	Done        int                     `json:"done"`
+	Total       int                     `json:"total"`
+	ActiveChunk string                  `json:"activechunk,omitempty"` // first chunk with status active, else first non-done label
+	UpdatedTs   int64                   `json:"updatedts"`
+	LastNote    *EffortLastNote         `json:"lastnote,omitempty"`   // the newest note on the effort or any chunk
+	TicketSeen  *EffortTicketSeen       `json:"ticketseen,omitempty"` // from Effort.Jira; nil before Arc has read the ticket
+	Autonomy    *waveobj.EffortAutonomy `json:"autonomy,omitempty"`   // Pending left out
 }
 
 type EffortTicketSeen struct {

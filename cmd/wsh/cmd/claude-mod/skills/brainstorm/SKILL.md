@@ -201,6 +201,8 @@ Everything else is optional and read leniently, but write every field as describ
 | `check` | The builder check's result (below), else `null`. |
 | `run` | The run id once a run started from this brainstorm, else `null`. |
 | `compacted` | Unix milliseconds of your last re-read after a compaction (below). |
+| `kickoff` | Only in an autonomous initiative's kickoff, written by its conductor (`arc:conductor`): `{ "effort", "done", "notdoing", "failedif", "landing" }` (**A kickoff**, below). |
+| `kickofffile` | The absolute path of an autonomous initiative's kickoff file, written at the first message when your brief names one (a worker its conductor started). The judge reads it. |
 
 Part states:
 
@@ -608,6 +610,24 @@ answered or decided by you, and every decision is `yours`.
 
 Either way, a lead plans from the design: do not plan or start a run yourself. Only when the user
 asks you for a plan to run later do you write one, with `arc:plan`.
+
+**A kickoff.** An autonomous initiative's conductor runs its kickoff with the user as a brainstorm whose file
+carries a top-level `kickoff` record:
+
+```json
+"kickoff": { "effort": "<initiative oid>", "done": "<the done line>", "notdoing": "<the non-goals>", "failedif": "<what would make it a failure even if it works>", "landing": "branch" }
+```
+
+`landing` is `"branch"`, `"main"` or `null` until the user answers the landing question. On a file with
+`kickoff`, Arc labels your pick "Conductor's pick", skips the builder check (a kickoff settles intent, not a
+design a run builds: there is no spec and no `brainstorm: check`), and goes from `done` straight to the approve
+bar, **Approve and hand off to the conductor**, whose **Hand off** sends the record to Arc instead of opening
+the run launcher; it stays disabled while `landing` is `null`. `arc:conductor` has the rest.
+
+**A worker an autonomous initiative started** has a brief naming the initiative's kickoff file. Write its
+absolute path as the top-level `kickofffile` at the first message: the judge reads it and weighs every
+approach against its done line, non-goals and failure criteria. Ask in your terminal as this skill says,
+never through AskUserQuestion: your conductor answers you there.
 
 **Resuming.** Asked to resume a brainstorm from a `brainstorm.json` path (a new agent after the old
 one exited): read the file, carry on from its `question` or its next step, and keep writing the

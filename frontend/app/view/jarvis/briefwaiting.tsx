@@ -6,6 +6,7 @@
 import { cardVariants, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { INITIATIVE_CHECKIN_KIND } from "./autonomymodel";
 import { queueActions, type QueueAct, type QueueRow, type QueueSummary } from "./briefingmodel";
 import { keyOf, NoMatch, QueueSummaryView, Region } from "./briefprimitives";
 import type { BriefLine } from "./briefrows";
@@ -115,6 +116,7 @@ export function WaitingRegion({
                                                 focused={cursor === l.id}
                                                 fresh={fresh.has(keyOf(l))}
                                                 acts={queueActions(queueOf(l))}
+                                                pulse={queueOf(l).wireKind === INITIATIVE_CHECKIN_KIND}
                                                 onOpen={
                                                     l.target != null ? (e) => onOpenRow(queueOf(l), l, e) : undefined
                                                 }

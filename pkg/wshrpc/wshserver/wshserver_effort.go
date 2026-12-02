@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/conductor"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/jarvisstate"
@@ -38,6 +40,13 @@ func (ws *WshServer) EffortCreateCommand(ctx context.Context, data wshrpc.Comman
 	e := &waveobj.Effort{
 		Title: title, Project: data.Project, Ticket: data.Ticket, Status: "active",
 		ParentOID: data.ParentOID,
+	}
+	if data.Autonomous {
+		if data.WorkspaceId == "" {
+			return nil, fmt.Errorf("EC-AUTO-WORKSPACE: workspaceid is required to start a conductor")
+		}
+		// a new effort is not in the mode yet, so Start cannot refuse it
+		e.Autonomy, _ = effortauto.Start(nil, data.Goal, data.Runtime, time.Now().UnixMilli())
 	}
 	seen := map[string]bool{}
 	for _, seed := range data.Chunks {
@@ -71,6 +80,11 @@ func (ws *WshServer) EffortCreateCommand(ctx context.Context, data wshrpc.Comman
 		return nil
 	}); err != nil {
 		return nil, err
+	}
+	if e.Autonomy != nil {
+		if _, err := launchConductor(ctx, e, data.WorkspaceId); err != nil {
+			return nil, err
+		}
 	}
 	return &wshrpc.CommandEffortCreateRtnData{EffortOID: e.OID}, nil
 }
@@ -109,19 +123,40 @@ func (ws *WshServer) EffortMutateCommand(ctx context.Context, data wshrpc.Comman
 		}
 	}
 	author := noteAuthorFor(ctx, data)
+	// the conductor is not told of the unblocks it made itself
+	byConductor := false
+	if data.SourceBlock != "" {
+		oid, _ := conductor.EffortOf(ctx, data.SourceBlock)
+		byConductor = oid == data.EffortOID
+	}
 	var updated *waveobj.Effort
+	var owed []string
 	err := effortstore.Update(ctx, data.EffortOID, func(e *waveobj.Effort) error {
-		if err := jarvis.ApplyEffortOpsAs(e, data.Ops, data.Note, time.Now().UnixMilli(), author); err != nil {
+		before := slices.Clone(e.Chunks)
+		now := time.Now().UnixMilli()
+		if err := jarvis.ApplyEffortOpsAs(e, data.Ops, data.Note, now, author); err != nil {
 			return err
 		}
 		if slices.ContainsFunc(data.Ops, func(op wshrpc.EffortOp) bool { return op.Op == "setTicket" }) {
 			attachSeenTicket(e, "lookup")
+		}
+		if e.Autonomy != nil {
+			if slices.ContainsFunc(data.Ops, func(op wshrpc.EffortOp) bool { return op.Op == "addChunk" }) {
+				effortauto.NoteChunks(e.Autonomy, len(e.Chunks), now)
+			}
+			if e.Autonomy.State != waveobj.EffortAuto_Done && !byConductor {
+				owed = effortauto.Unblocked(before, e.Chunks)
+			}
 		}
 		updated = e
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	// after the write: Post records the line on this effort, and the store's lock is not reentrant
+	for _, line := range owed {
+		conductor.Post(ctx, data.EffortOID, line)
 	}
 	linkSessionToEffort(ctx, data.SourceBlock, data.EffortOID)
 	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil

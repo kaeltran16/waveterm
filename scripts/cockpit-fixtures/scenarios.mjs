@@ -1,6 +1,7 @@
 // Single source of fake cockpit rosters. Consumed by both gen-cockpit-fixtures.mjs (FE mock)
-// and inject-live-agents.mjs (live pipeline). Each scenario is (now) => record[]; records are
-// AgentVM-shaped (frontend/app/view/agents/agentsviewmodel.ts). Kept in sync via validate.mjs.
+// and inject-live-agents.mjs (live pipeline). Each scenario is (now) => record[], or (now) => { agents, efforts }
+// when it binds initiatives to conductors; records are AgentVM-shaped
+// (frontend/app/view/agents/agentsviewmodel.ts), efforts EffortSummary-shaped. Kept in sync via validate.mjs.
 
 // Narration helpers (ported from mockagents.ts). No `now` dependency, so module-level consts.
 const detectorNarration = [
@@ -332,9 +333,80 @@ function empty() {
     return [];
 }
 
+// three conductors of autonomous initiatives: working, paused by you, and at the doubling check-in. Each effort's
+// autonomy.conductor names its agent's tab, which is how the cockpit binds a session to an initiative.
+function conductors(now) {
+    const MIN = 60_000;
+    const say = (text) => ({ kind: "message", text });
+    const ran = (target) => ({ kind: "action", verb: "ran", target, outcome: "ok" });
+    const agent = (id, previousInfo) => ({
+        id,
+        name: "waveterm",
+        project: "waveterm",
+        task: "",
+        state: "working",
+        agent: "claude",
+        model: "opus",
+        activeMs: 2 * MIN,
+        blockId: `${id}-blk`,
+        transcriptPath: `C:\\arc-verify-conductors\\${id}.jsonl`,
+        previousInfo,
+    });
+    const effort = (oid, title, over, autonomy) => ({
+        oref: `effort:${oid}`,
+        title,
+        project: "waveterm",
+        status: "active",
+        updatedts: now - MIN,
+        ...over,
+        autonomy: { harness: "claude", landing: "branch", handoffts: now - 90 * MIN, ...autonomy },
+    });
+    const agents = [
+        agent("cond-work", [
+            say("Run 8e1f landed on the branch."),
+            ran("wsh runs show 8e1f"),
+            say("Final on the branch failed twice on the lane merge flake, so it blocks the done line. I added it as a chunk."),
+            ran("wsh effort chunk add"),
+            say("It goes to a one-task run once 77a0 lands: both touch the merge code."),
+        ]),
+        agent("cond-paused", [
+            say("Took in the attention cards: Hub needs them before the check-in can show."),
+            ran("wsh effort chunk add"),
+            say("Run 3b90 landed on the branch. Next is the lane merge flake."),
+        ]),
+        agent("cond-checkin", [
+            say("Run 3c41 landed: Restart a stopped conductor."),
+            ran("wsh runs show 3c41"),
+            say("The kickoff planned 12 chunks; with the flake and the attention cards the plan is now 24."),
+        ]),
+    ];
+    const efforts = [
+        effort(
+            "7c1f0a2e-4b3d-4c5e-8f60-71829a3b4c01",
+            "Conductor mode",
+            { done: 5, total: 14, activechunk: "Pause gate on run and worker starts" },
+            { state: "auto", conductor: "tab:cond-work", baseline: 12 }
+        ),
+        effort(
+            "7c1f0a2e-4b3d-4c5e-8f60-71829a3b4c02",
+            "Initiative attention cards",
+            { done: 3, total: 8, activechunk: "Lane merge flake" },
+            { state: "paused", conductor: "tab:cond-paused", pausedfrom: "auto", pausedts: now - 18 * MIN, baseline: 6 }
+        ),
+        effort(
+            "7c1f0a2e-4b3d-4c5e-8f60-71829a3b4c03",
+            "Autonomous initiatives",
+            { done: 9, total: 24, activechunk: "Restart a stopped conductor" },
+            { state: "checkin", conductor: "tab:cond-checkin", baseline: 12, checkints: now - 4 * MIN }
+        ),
+    ];
+    return { agents, efforts };
+}
+
 export const SCENARIOS = {
     mixed,
     "all-asking": allAsking,
     heavy,
     empty,
+    conductors,
 };

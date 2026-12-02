@@ -1,0 +1,203 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package effortauto decides the autonomous mode's state machine on waveobj.EffortAutonomy: which states allow
+// each action, the state it moves to, the line it owes the conductor, and the gate on the conductor's starts. It
+// reads and writes nothing; the server applies its answers under effortstore.Update.
+package effortauto
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+)
+
+const (
+	Action_Start     = "start"
+	Action_Handoff   = "handoff"
+	Action_Pause     = "pause"
+	Action_Resume    = "resume"
+	Action_KeepGoing = "keepgoing"
+	Action_Stop      = "stop"
+	Action_Finish    = "finish"
+	Action_Ack       = "ack"
+
+	Landing_Branch = "branch"
+	Landing_Main   = "main"
+
+	// every line Arc types into a conductor starts with it, so its skill can tell them from the human's
+	LinePrefix = "initiative: "
+
+	defaultHarness = "claude"
+	// the check-in is raised when the chunk total reaches this multiple of the baseline
+	checkInFactor = 2
+)
+
+// allowedFrom is the states each action may start from.
+var allowedFrom = map[string][]string{
+	Action_Handoff:   {waveobj.EffortAuto_Kickoff},
+	Action_Pause:     {waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Usage},
+	Action_Resume:    {waveobj.EffortAuto_Paused},
+	Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
+	Action_Stop:      {waveobj.EffortAuto_CheckIn},
+	Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
+	Action_Ack:       {waveobj.EffortAuto_Done},
+}
+
+// Facts is what an action reads beyond the record.
+type Facts struct {
+	Chunks  int    // the initiative's chunk total
+	Landing string // handoff
+	Done    string // handoff: the done line
+	Now     int64
+}
+
+// Line is a line owed to the conductor.
+func Line(text string) string { return LinePrefix + text }
+
+// Start is the record of an initiative entering the mode, refused for one already in it.
+func Start(a *waveobj.EffortAutonomy, goal, harness string, now int64) (*waveobj.EffortAutonomy, error) {
+	if a != nil {
+		return nil, fmt.Errorf("EC-AUTO-STATE: the initiative is already autonomous (%s)", a.State)
+	}
+	if harness == "" {
+		harness = defaultHarness
+	}
+	return &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff, Goal: strings.TrimSpace(goal), Harness: harness, StartedTs: now}, nil
+}
+
+// Apply moves a by action and returns the line it owes the conductor ("" for none). A refusal leaves a as it was.
+func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
+	from, ok := allowedFrom[action]
+	if !ok {
+		return "", fmt.Errorf("EC-AUTO-ACTION: unknown action %q", action)
+	}
+	if !slices.Contains(from, a.State) {
+		return "", fmt.Errorf("EC-AUTO-STATE: cannot %s an initiative that is %s", action, a.State)
+	}
+	switch action {
+	case Action_Handoff:
+		if err := checkHandoff(f); err != nil {
+			return "", err
+		}
+		a.State, a.Landing, a.Baseline, a.HandoffTs = waveobj.EffortAuto_Auto, f.Landing, f.Chunks, f.Now
+	case Action_Pause:
+		a.State, a.PausedFrom, a.PausedTs = waveobj.EffortAuto_Paused, a.State, f.Now
+	case Action_Resume:
+		a.State, a.PausedFrom, a.PausedTs = a.PausedFrom, "", 0
+		return Line("resumed"), nil
+	case Action_KeepGoing:
+		a.State, a.Baseline, a.CheckInTs = waveobj.EffortAuto_Auto, f.Chunks, 0
+		return Line("check-in: keep going"), nil
+	case Action_Stop:
+		a.State = waveobj.EffortAuto_Stopped
+		return Line("check-in: stop"), nil
+	case Action_Finish:
+		a.State = waveobj.EffortAuto_Done
+		if a.Landing == Landing_Branch {
+			a.State = waveobj.EffortAuto_Review
+		}
+	case Action_Ack:
+		a.Acked = true
+	}
+	return "", nil
+}
+
+func checkHandoff(f Facts) error {
+	if f.Landing != Landing_Branch && f.Landing != Landing_Main {
+		return fmt.Errorf("EC-AUTO-LANDING: landing must be %s or %s, not %q", Landing_Branch, Landing_Main, f.Landing)
+	}
+	if strings.TrimSpace(f.Done) == "" {
+		return fmt.Errorf("EC-AUTO-KICKOFF: the kickoff has no done line")
+	}
+	if f.Chunks == 0 {
+		return fmt.Errorf("EC-AUTO-KICKOFF: the initiative has no chunks; add the chunk plan before handing off")
+	}
+	return nil
+}
+
+// NoteChunks raises the check-in on an auto initiative whose chunk total reached twice its baseline, and reports
+// whether it did.
+func NoteChunks(a *waveobj.EffortAutonomy, total int, now int64) bool {
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || total < checkInFactor*a.Baseline {
+		return false
+	}
+	a.State, a.CheckInTs = waveobj.EffortAuto_CheckIn, now
+	return true
+}
+
+// Unblocked is the lines owed for each chunk that was blocked before and is not after.
+func Unblocked(before, after []waveobj.EffortChunk) []string {
+	var lines []string
+	for _, c := range after {
+		if c.Status == "blocked" {
+			continue
+		}
+		if i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label }); i >= 0 && before[i].Status == "blocked" {
+			lines = append(lines, Line("chunk unblocked: "+c.Label))
+		}
+	}
+	return lines
+}
+
+// GateStart refuses a start by the conductor or its workers outside auto; an ordinary initiative (nil) is not gated.
+func GateStart(a *waveobj.EffortAutonomy) error {
+	if a == nil || a.State == waveobj.EffortAuto_Auto {
+		return nil
+	}
+	return fmt.Errorf("EC-AUTO-GATE: the initiative is %s; nothing new starts until it is back in auto", a.State)
+}
+
+// GateRun is GateStart for a run, which it also shapes: an orchestrator run only, with Autonomous approvals,
+// attributed to the initiative and, on the branch landing, built in the initiative's tree.
+func GateRun(effortOID string, a *waveobj.EffortAutonomy, data *wshrpc.CommandCreateRunData) error {
+	if a == nil {
+		return nil
+	}
+	if err := GateStart(a); err != nil {
+		return err
+	}
+	if data.Mode != jarvis.RunMode_Orchestrator {
+		return fmt.Errorf("EC-AUTO-GATE: an autonomous initiative starts orchestrator runs only, not %q: quick runs skip review, Verify and Final", data.Mode)
+	}
+	autonomous := true
+	data.Autonomous = &autonomous
+	if data.EffortOID == "" {
+		data.EffortOID = effortOID
+	}
+	if a.Landing == Landing_Branch && a.Worktree != "" {
+		data.Worktree = a.Worktree
+	}
+	return nil
+}
+
+// Kickoff is the record the kickoff hands off.
+type Kickoff struct {
+	Done, NotDoing, FailedIf, Landing string
+}
+
+// KickoffFile is the kickoff record as the markdown file every worker and the judge read.
+func KickoffFile(title string, k Kickoff) string {
+	section := func(name, body string) string {
+		if strings.TrimSpace(body) == "" {
+			body = "(none)"
+		}
+		return "## " + name + "\n\n" + strings.TrimSpace(body) + "\n\n"
+	}
+	return "# Kickoff: " + title + "\n\n" +
+		section("Done when", k.Done) +
+		section("Not doing", k.NotDoing) +
+		section("Failed if", k.FailedIf) +
+		section("Lands on", landingText(k.Landing))
+}
+
+func landingText(landing string) string {
+	if landing == Landing_Branch {
+		return Landing_Branch + ": every chunk lands on the initiative branch; the human reviews and merges it at the end"
+	}
+	return Landing_Main + ": each run lands on main as it finishes"
+}

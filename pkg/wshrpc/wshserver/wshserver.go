@@ -14,6 +14,7 @@ import (
 	"github.com/skratchdot/open-golang/open"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
@@ -203,6 +204,7 @@ func publishEvent(ctx context.Context, data wps.WaveEvent) {
 		noteAgentTurnEnded(ctx, &data)
 		noteBoardForwardStatus(&data)
 		noteWorkerStatus(ctx, &data)
+		noteConductorStatus(ctx, &data)
 	}
 }
 
@@ -214,6 +216,15 @@ func noteWorkerStatus(ctx context.Context, ev *wps.WaveEvent) {
 		return
 	}
 	agentworker.NoteStatus(ctx, &data)
+}
+
+// noteConductorStatus hands a status to the conductor, decoded as noteWorkerStatus does.
+func noteConductorStatus(ctx context.Context, ev *wps.WaveEvent) {
+	var data baseds.AgentStatusData
+	if utilfn.ReUnmarshal(&data, ev.Data) != nil {
+		return
+	}
+	conductor.NoteStatus(ctx, &data)
 }
 
 func (ws *WshServer) EventSubCommand(ctx context.Context, data wps.SubscriptionRequest) error {

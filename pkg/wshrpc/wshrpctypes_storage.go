@@ -71,6 +71,9 @@ type StorageItem struct {
 	RunTs            int64  `json:"runts,omitempty"`    // completed ts, else created ts (ms)
 	RunCount         int    `json:"runcount,omitempty"` // legacygroup: finished runs it holds
 
+	EffortOID   string `json:"effortoid,omitempty"`   // an autonomous initiative's tree or branch (init-<oid8>)
+	EffortState string `json:"effortstate,omitempty"` // its Autonomy.State: kept until done
+
 	Tracked     bool            `json:"tracked,omitempty"`     // git worktree list of its project lists it
 	HasGit      bool            `json:"hasgit,omitempty"`      // a .git entry exists (false = emptied)
 	Dirty       int             `json:"dirty,omitempty"`       // uncommitted files in a tracked tree

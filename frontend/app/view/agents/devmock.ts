@@ -3,7 +3,7 @@
 //
 // DEV-ONLY runtime roster source. When public/cockpit-fixtures/active.json exists
 // (written by scripts/gen-cockpit-fixtures.mjs, Vite's publicDir served at "/"), the cockpit uses it
-// instead of the live roster. Reload the
+// instead of the live roster, and its efforts, if any, instead of the live effort list. Reload the
 // dev app to pick up a newly-written fixture. The module ships (cockpitRosterAtom is imported unconditionally), but
 // the mock state is inert in a production build: import.meta.env.DEV picks liveAgentsAtom there, and nothing
 // loads a fixture.
@@ -19,6 +19,8 @@ const FIXTURE_URL = "/cockpit-fixtures/active.json";
 // a fixture is active and fully replaces the live roster, so the "empty" scenario renders the empty state.
 // Cast to PrimitiveAtom matches the repo convention (see agents.tsx) so globalStore.set typechecks.
 export const devMockAgentsAtom = atom<AgentVM[] | null>(null) as PrimitiveAtom<AgentVM[] | null>;
+// a fixture's initiatives, which bind conductors to its agents (conductorstore.ts); null = the live effort list
+export const devMockEffortsAtom = atom<EffortSummary[] | null>(null) as PrimitiveAtom<EffortSummary[] | null>;
 
 export function chooseRoster(devMock: AgentVM[] | null, live: AgentVM[]): AgentVM[] {
     return devMock != null ? devMock : live;
@@ -38,8 +40,12 @@ export async function loadDevMockRoster(): Promise<void> {
             return;
         }
         const data = await res.json();
+        // a roster array, or { agents, efforts } when the fixture binds initiatives to conductors
         if (Array.isArray(data)) {
             globalStore.set(devMockAgentsAtom, data as AgentVM[]);
+        } else if (Array.isArray(data?.agents)) {
+            globalStore.set(devMockAgentsAtom, data.agents as AgentVM[]);
+            globalStore.set(devMockEffortsAtom, (data.efforts ?? []) as EffortSummary[]);
         }
     } catch {
         // no fixture served (or the dev server returned index.html) -> stay on the live roster

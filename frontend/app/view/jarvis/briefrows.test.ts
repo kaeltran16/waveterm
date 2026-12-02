@@ -84,6 +84,20 @@ describe("queueLine", () => {
         const line = queueLine({ ...q, nav: null, ts: null, tone: "error" }, NOW);
         expect([line.target, line.age, line.kindTone]).toEqual([null, "", "error"]);
     });
+
+    it("draws an initiative card's why on its second line", () => {
+        const line = queueLine({ ...q, wireKind: "initiative-checkin", attrib: "", subline: "4 landed · 2 live" }, NOW);
+        expect([line.kind, line.detail]).toEqual(["check-in", "4 landed · 2 live"]);
+    });
+
+    it("says a parked chunk was parked by the conductor, ahead of its latest note", () => {
+        const chunk = { effortOref: "effort:e1", label: "smoke", needs: "", parked: true };
+        const latest = { ts: NOW - 3 * MIN, text: "the DEV box is free" };
+        expect(queueLine({ ...q, chunk }, NOW).detail).toBe("parked by the conductor");
+        expect(queueLine({ ...q, chunk: { ...chunk, latest } }, NOW).detail).toBe(
+            "parked by the conductor · latest 3m · the DEV box is free"
+        );
+    });
 });
 
 describe("initiativeLine", () => {
@@ -155,6 +169,34 @@ describe("initiativeLine", () => {
     it("reads an archived initiative as archived, faint, ahead of a blocked chunk", () => {
         const card = buildEffortCard(summary([{ label: "B", status: "blocked" }], { status: "archived" }));
         expect(initiativeLine(card)).toMatchObject({ state: "archived", stateTone: "faint" });
+    });
+
+    it("reads an initiative the conductor drives by its mode, ahead of a blocked chunk, with its latest move", () => {
+        const card = buildEffortCard(
+            summary(
+                [
+                    { label: "A", status: "active" },
+                    { label: "B", status: "blocked" },
+                ],
+                { autonomy: { state: "auto" }, lastnote: { ts: NOW - 2 * MIN, text: "started run 8e1f" } }
+            )
+        );
+        expect(initiativeLine(card, NOW)).toMatchObject({
+            state: "auto",
+            stateTone: "active",
+            autonomy: { who: "conductor", when: "2m", text: "started run 8e1f", mark: "live" },
+        });
+        expect(initiativeLine(buildEffortCard(summary([{ label: "A", status: "active" }]))).autonomy).toBeUndefined();
+    });
+
+    it("tells a paused initiative's row what is finishing", () => {
+        const card = buildEffortCard(
+            summary(
+                [{ label: "A", status: "active", workrefs: [{ kind: "run", oref: "run:77a0ffff", ts: 1 }] } as never],
+                { autonomy: { state: "paused" } }
+            )
+        );
+        expect(initiativeLine(card, NOW).autonomy?.text).toBe("run 77a0 finishing; nothing new starts");
     });
 });
 

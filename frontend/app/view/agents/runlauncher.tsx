@@ -387,7 +387,7 @@ function RoutingSection({ showWorkerRoute }: { showWorkerRoute: boolean }) {
 }
 
 type Approval = "ask" | "autonomous";
-const APPROVAL_LABEL: Record<Approval, string> = { ask: "Ask me", autonomous: "Autonomous" };
+export const APPROVAL_LABEL: Record<Approval, string> = { ask: "Ask me", autonomous: "Autonomous" };
 
 // Approvals, shared with the New run window (NewRun.dc.html): who answers the run's questions.
 export function ApprovalsSection() {

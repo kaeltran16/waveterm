@@ -176,7 +176,7 @@ async function newInitiativeSteps(h, rec) {
         ? await h.ev(`(() => ({
             title: ${NEW_INIT_TITLE}?.value ?? null,
             errors: ${NEW_INIT}?.querySelectorAll('[data-effort-error]').length ?? null,
-            create: ${NEW_INIT}?.querySelector('[data-effort-save] [data-crossfade]')?.textContent.trim() ?? null,
+            create: ${NEW_INIT}?.querySelector('[data-effort-submit] [data-crossfade]')?.textContent.trim() ?? null,
         }))()`)
         : null;
     await h.shot("cdp-shots/motion-brief-controls-2-reopened.png");

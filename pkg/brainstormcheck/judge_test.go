@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -241,6 +242,38 @@ func TestJudgePromptOnARerun(t *testing.T) {
 	pushback := `what about "a socket"? it's cheaper`
 	if got := JudgePrompt(JudgeInput{Approaches: judgeApproaches}, pushback, report, keep); !strings.Contains(got, rerunHead) || !strings.Contains(got, pushback) {
 		t.Errorf("a rerun with only the user's line does not carry it verbatim")
+	}
+}
+
+func TestJudgePromptNamesTheKickoffFile(t *testing.T) {
+	report := filepath.Join("tmp", "judge-report.json")
+	kickoff := filepath.Join("vault", "efforts", "e1-kickoff.md")
+
+	without, err := ReadJudgeInput(judgeFixture(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if without.KickoffFile != "" {
+		t.Errorf("KickoffFile = %q with no kickofffile", without.KickoffFile)
+	}
+	base := JudgePrompt(without, "", report, keep)
+	if strings.Contains(base, "kickoff") {
+		t.Errorf("a brainstorm with no kickofffile gets a prompt that mentions a kickoff")
+	}
+
+	raw := strings.Replace(string(judgeFixture(t, "")), `"v": 1,`, `"v": 1, "kickofffile": `+strconv.Quote(kickoff)+`,`, 1)
+	with, err := ReadJudgeInput([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if with.KickoffFile != kickoff {
+		t.Fatalf("KickoffFile = %q, want %q", with.KickoffFile, kickoff)
+	}
+	if got := JudgePrompt(with, "", report, keep); !strings.Contains(got, kickoff) {
+		t.Errorf("prompt lacks the kickoff path %q", kickoff)
+	}
+	if m := regexp.MustCompile(`\[[A-Z_]+\]`).FindString(JudgePrompt(with, "double check", report, keep)); m != "" {
+		t.Errorf("prompt left placeholder %s", m)
 	}
 }
 

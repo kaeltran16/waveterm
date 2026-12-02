@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/wavetermdev/waveterm/pkg/panichandler"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
@@ -41,6 +42,8 @@ type BrokerType struct {
 	Client     Client
 	SubMap     map[string]*BrokerSubscription
 	PersistMap map[persistKey]*persistEventWrap
+	// Listeners are in-process handlers keyed by event name, each called on its own goroutine after delivery
+	Listeners map[string][]func(WaveEvent)
 }
 
 var Broker = &BrokerType{
@@ -228,14 +231,33 @@ func (b *BrokerType) Publish(event WaveEvent) {
 	if event.Persist > 0 {
 		b.persistEvent(event)
 	}
-	client := b.GetClient()
-	if client == nil {
-		return
+	if client := b.GetClient(); client != nil {
+		for _, routeId := range b.getMatchingRouteIds(event) {
+			client.SendEvent(routeId, event)
+		}
 	}
-	routeIds := b.getMatchingRouteIds(event)
-	for _, routeId := range routeIds {
-		client.SendEvent(routeId, event)
+	b.Lock.Lock()
+	listeners := b.Listeners[event.Event]
+	b.Lock.Unlock()
+	for _, fn := range listeners {
+		go func() {
+			defer func() {
+				panichandler.PanicHandler("wps listener "+event.Event, recover())
+			}()
+			fn(event)
+		}()
 	}
+}
+
+// AddListener calls fn for every published event of that name. It runs on its own goroutine, so a listener
+// that blocks or panics never holds up Publish or the subscribers.
+func (b *BrokerType) AddListener(eventName string, fn func(WaveEvent)) {
+	b.Lock.Lock()
+	defer b.Lock.Unlock()
+	if b.Listeners == nil {
+		b.Listeners = make(map[string][]func(WaveEvent))
+	}
+	b.Listeners[eventName] = append(b.Listeners[eventName], fn)
 }
 
 func (b *BrokerType) SendUpdateEvents(updates waveobj.UpdatesRtnType) {

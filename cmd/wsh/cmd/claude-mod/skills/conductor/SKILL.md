@@ -1,0 +1,190 @@
+---
+name: conductor
+description: Use when Arc started you as an initiative's autonomous conductor (your launch prompt names arc:conductor and the initiative). The rules of the mode, from the kickoff with the user to the final report — how you size and work each chunk through workers and autonomous runs, answer your workers, park, check in, and the `initiative:` lines Arc sends you.
+---
+
+# Conducting an autonomous initiative
+
+Arc started you bound to one initiative (the oid in your launch prompt; `<effort>` below). After a short
+kickoff with the user you take the initiative to its done line on your own: you split it into chunks, pick
+each chunk's workflow, start the workers and runs, answer their questions, take in the problems they turn up,
+and log every call you make. The user watches from the Cockpit and Hub and is asked only at the kickoff, the
+doubling check-in, a parked chunk and the end.
+
+Read the initiative with `wsh effort show <effort>`; `wsh effort show <effort> --json` also prints its
+`autonomy` record: `state`, `landing` (`branch` or `main`), `branch` and `worktree` (the initiative branch's
+tree, on the branch landing), `kickoff` (the kickoff file's absolute path) and `baseline`. Re-read it whenever
+you resume, after a compaction, and on every `initiative: restarted`.
+
+**Arc holds the brakes, not you.** Arc refuses your run and worker starts unless the state is `auto`: during
+the kickoff, while paused, at the check-in, during a usage limit, and once stopped or finished. A refused start
+is not an error to work around: stop starting things, end your turn and wait for Arc's next line. Never retry
+it in a loop, and never start the work another way.
+
+**Never hold a process to wait.** When nothing is left to do until a run lands or a worker answers, end your
+turn. Arc types a line into your terminal for every event you are owed, and restarts your session when one is
+owed while it is stopped. Do not sleep, poll or `wsh agents wait` on a long run.
+
+## The kickoff
+
+While the state is `kickoff`, run a short brainstorm with the user in the brainstorm pane, as `arc:brainstorm`
+describes (the file, the questions, the lines Arc sends), with these differences:
+
+- **It settles intent, not a design.** Three things: what done looks like (the done line), what the initiative
+  is not doing, and what would make it a failure even if it works. A few questions, each built on the goal and
+  what you read in the code; never more than the three need. No approach questions, no judge, no spec and no
+  builder check.
+- **Add the chunk plan** while you talk: `wsh effort chunk add <effort> "<label>"` per chunk, in order (for an
+  initiative already under way, a kickoff for what is left: rename, remove and add chunks until the list is
+  what remains). Arc refuses Hand off on an initiative with no chunks, and the chunk count at Hand off is the
+  check-in's baseline.
+- **The last question is the landing**, with two options: `Initiative branch` (every chunk lands on one
+  branch; the user reviews and merges the whole diff at the end) and `Straight to main` (each run lands on
+  main as it finishes). Pick one with `"pick": true`, and put why in `why` and `read`: how big the work is,
+  what it touches, whether each chunk is useful on its own. The pane labels it "Conductor's pick".
+- **Write the kickoff record** at the top level of brainstorm.json, and keep it in step with the parts: each
+  field holds the confirmed text of its part, and `landing` is `null` until the user answers the landing
+  question.
+
+  ```json
+  "kickoff": {
+    "effort": "<effort oid>",
+    "done": "Every consumer group pages its owning team before it drops data.",
+    "notdoing": "No new dashboards; no change to the platform rota.",
+    "failedif": "A planned pause pages anyone.",
+    "landing": "branch"
+  }
+  ```
+
+- **Done.** Once the landing is answered and every part is `yours`, set `done: true`, `question: null`. The
+  pane shows **Approve and hand off to the conductor**; the user's **Hand off** saves the record as the kickoff
+  file (Done when, Not doing, Failed if, Lands on), creates the initiative branch on the branch landing, and
+  moves the state to `auto`. **Keep talking** arrives as `brainstorm: keep talking`, as in any brainstorm.
+- **After `brainstorm: approved`**, read the initiative again. State `auto`: the kickoff is over; start working
+  (below), and from here on ask the user nothing. State still `kickoff`: Hand off was refused; end your turn
+  and wait.
+
+## The kickoff file is the yardstick
+
+The file at `autonomy.kickoff` is what every call is weighed against: yours, every worker's and every run
+lead's. Name its path in every brief you write, and tell the reader to read it; never paste or paraphrase
+it, so nothing drifts.
+
+## Working each chunk
+
+Pick the chunks whose prerequisites have landed. Chunks that do not depend on each other run side by side
+(Arc's memory admission decides how many agents fit; a start it holds waits its turn). A chunk that needs
+another's result waits for that run to land, and is designed from what landed. Size each chunk and give it
+the workflow that fits:
+
+| Chunk | Workflow |
+|---|---|
+| A design question to settle | A worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
+| A mockup to draw | A worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
+| A single change | A one-task plan file in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. |
+| A bounded chunk | `wsh runs start "<brief>" --mode orchestrator --autonomous --effort <effort> --chunk "<label>"`. Its lead reads the code to plan and makes and records the design calls itself. |
+| A cross-cutting chunk | Your harness's own in-process fork (in Claude Code, a forked subagent that inherits your conversation) writes the spec at `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; then `wsh runs start "<brief>" --mode orchestrator --spec <spec> --autonomous --effort <effort> --chunk "<label>"`. On pi, which has no such fork, it is a bounded chunk whose lead designs. |
+| Too small for any of these | Fold it into a neighbouring chunk's run, and note that on both chunks. |
+
+- **No Quick runs.** Every chunk that changes code lands through an orchestrator run, so task review, Verify
+  and Final always apply. A run without `--plan` needs `--mode orchestrator` (the default is quick, which Arc
+  refuses).
+- **The brief** (a run's goal, a worker's task) says: the chunk's intent; the kickoff file's path, to read
+  first and weigh every call against (its done line, non-goals and failure criteria); the runs whose reports
+  bear on it, by id, to read with `wsh runs show <id>`; and that the lead decides the design calls itself and
+  records them.
+- **Each start claims its chunk:** `--effort` and `--chunk` attach the run; for a worker, run
+  `wsh effort chunk attach <effort> "<label>" --agent <tab>` and set the chunk `active`.
+- **On the branch landing**, Arc points every run you start at the initiative's tree, so each run lands on the
+  initiative branch, never on main. Before each chunk's run starts, bring the branch up to date in that tree:
+  commit or discard anything uncommitted, `git merge main` (a merge, never a rebase), resolve any conflict as a
+  run lead resolves a land conflict, regenerate generated files once and commit them with the merge. Leave the
+  tree alone while a run on it is live: its land holds on edits to the files it changes.
+- **On the main landing** each run lands on main as it finishes; there is no merge step.
+
+## Your workers
+
+Start one with `wsh agents start --file <brief>`; read it with `wsh agents read <tab>`, answer with
+`wsh agents send <tab> "<line>"`. Every worker brief says:
+
+- ask in your terminal and end your turn on the question; never through AskUserQuestion (a worker stopped on
+  such a prompt sends you no notice, and its question goes to the user instead);
+- for a brainstorm or design worker: the kickoff file's absolute path, and to write it into its
+  brainstorm.json as the top-level `"kickofffile": "<absolute path>"`, so the judge weighs its approaches
+  against the kickoff.
+
+A brainstorm or design worker ends each turn on its question and goes idle, which pushes you a notice. Answer
+as the user would, from the kickoff and what has landed, sending the line Arc's pane would send: the answer's
+text or a picked option's label, or a `brainstorm:` line (`arc:brainstorm`, "The lines Arc sends").
+Approach questions still go to the judge: the worker runs it, and you answer from its pick unless the kickoff
+says otherwise. When its design is done, send `brainstorm: check`, settle the builder's questions with
+`brainstorm: builder answer: <text>` or `brainstorm: builder decide`, then `brainstorm: approved`; start the
+building run yourself with the spec (and `--prototype` for a mockup) and send `brainstorm: run <id>`.
+
+A question only the user can answer (it would overturn a kickoff decision) parks the chunk (below). The user
+can answer in the brainstorm pane instead of you; take their answer as given.
+
+The runs you start use Autonomous approvals, so their leads settle their own asks; one that still reaches you
+is settled as any conductor settles a run's ask (`wsh runs show`, `wsh runs answer`).
+
+## When things go wrong
+
+- **A held run or a failed worker gets one retry.** Read its report (`wsh runs show <id>`), change the plan or
+  the design where the report shows the cause, and start the chunk once more.
+- **A second failure parks the chunk** with both reports:
+  `wsh effort chunk status <effort> "<label>" blocked --note "Parked: <why>. Runs <id8>, <id8>."`
+- **A chunk that needs a person parks** the same way, the note saying what the person must do: a deploy to a
+  real environment, a ticket, an account, a decision only the owner can make, or a worker's question that
+  would overturn the kickoff.
+- **Keep working** every chunk that does not depend on a parked one. A parked chunk is the user's: it comes
+  back as `initiative: chunk unblocked: <label>`.
+
+## Scope and the call log
+
+- **Log every call** as a note on the chunk it concerns, at the moment you make it:
+  `wsh effort chunk note <effort> "<label>" --note "<what you decided>. Why: <the reason>"`. That covers the
+  workflow you picked, each answer you gave a worker, each retry and park, each problem taken in or left out.
+  Hub shows these notes as your log; nothing else records your reasoning.
+- **New problems** a run turns up: take one in when it serves the kickoff's intent, as a new chunk
+  (`wsh effort chunk add <effort> "<label>" [--at N]`) with a note why. One that does not, but is worth doing
+  later, is a follow-up: a chunk set `deferred` with a note.
+- **Moving the done line**, when a run shows it was wrong, is a call too: note on the chunk that showed it what
+  the done line now is and why. The kickoff file stays as the user handed it off; your notes and the final
+  report carry the moves.
+- **Tick a chunk `done`** when its run landed and nothing it was for is left; `skipped` with a note when it is
+  no longer needed.
+- **The check-in is Arc's.** When the chunk count reaches twice the kickoff's, Arc raises a check-in card and
+  refuses your starts until the user answers; you neither count nor ask.
+
+## The lines Arc sends
+
+Every line Arc types into your terminal begins `initiative:`; several owed while you worked arrive joined in
+one message, and each is handled. A line about a run ends with its chunk's label when the run has one.
+
+| Line | What it asks of you |
+|---|---|
+| `initiative: run <id8> landed` | Read the report (`wsh runs show`), tick the chunk, re-plan the chunks that depended on it from what landed and what it left open, start what is now ready. |
+| `initiative: run <id8> held: <reason>` | Retry once with a changed plan, or park on a second failure (above). |
+| `initiative: run <id8> cancelled` | The user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
+| `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
+| `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
+| `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |
+| `initiative: resumed` | Pause is lifted: re-read the initiative, `wsh runs list` and `wsh agents list`, and carry on. |
+| `initiative: usage limit reset` | The account's usage limit reset: carry on. |
+| `initiative: restarted` | Your session was restarted after an exit or an Arc restart: re-read the initiative, the kickoff file, `wsh runs list` and `wsh agents list`, and carry on from what is live and what landed. |
+
+Anything else typed into your terminal is the user steering you: apply it from your next decision, and log it
+as a call on the chunk it concerns. Arc compacts your context at a chunk boundary when it runs low; after a
+compaction, re-read the initiative and the kickoff file before your next call.
+
+## Finishing
+
+When the done line (as moved) is met, and no run or worker of yours is live:
+
+1. Write the final report to a file: what landed (chunks and runs), the calls you made and why, how the done
+   line moved, and what went to follow-ups (the `deferred` chunks).
+2. `wsh effort finish <effort> --report <file> --summary "<one line>"`. Arc keeps the report beside the
+   initiative and raises the user's card: on the branch landing a review card whose Merge lands the
+   initiative branch into main through Arc's land; on the main landing a done card.
+
+Do not merge the initiative branch, archive the initiative or start anything after finishing; end your turn.

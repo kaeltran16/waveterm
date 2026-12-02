@@ -27,6 +27,24 @@ describe("validateScenario", () => {
         const r = validateScenario([{ id: "a", name: "alpha", state: "asking" }]);
         expect(r.ok).toBe(true);
     });
+
+    const agents = [{ id: "a", name: "alpha", state: "working" }];
+    const initiative = (autonomy) => ({ oref: "effort:e1", title: "Conductor mode", autonomy });
+
+    test("accepts an efforts array whose conductors name roster agents", () => {
+        const r = validateScenario({ agents, efforts: [initiative({ state: "auto", conductor: "tab:a" })] });
+        expect(r.errors).toEqual([]);
+        expect(r.ok).toBe(true);
+    });
+
+    test.each([
+        ["a conductor no roster agent has", { agents, efforts: [initiative({ state: "auto", conductor: "tab:zz" })] }],
+        ["an unknown autonomy state", { agents, efforts: [initiative({ state: "napping", conductor: "tab:a" })] }],
+        ["an effort with no oref", { agents, efforts: [{ title: "t", autonomy: { state: "auto", conductor: "tab:a" } }] }],
+        ["efforts that are not an array", { agents, efforts: {} }],
+    ])("rejects %s", (_, data) => {
+        expect(validateScenario(data).ok).toBe(false);
+    });
 });
 
 import { SCENARIOS } from "./scenarios.mjs";
@@ -52,6 +70,13 @@ describe("SCENARIOS", () => {
         const roster = SCENARIOS["all-asking"](FIXED_NOW);
         expect(roster.length).toBeGreaterThan(0);
         expect(roster.every((a) => a.state === "asking")).toBe(true);
+    });
+
+    test("conductors binds a working, a paused and a check-in conductor to roster agents", () => {
+        const { agents, efforts } = SCENARIOS.conductors(FIXED_NOW);
+        const ids = new Set(agents.map((a) => a.id));
+        expect(efforts.map((e) => e.autonomy.state).sort()).toEqual(["auto", "checkin", "paused"]);
+        expect(efforts.every((e) => ids.has(e.autonomy.conductor.replace(/^tab:/, "")))).toBe(true);
     });
 
     test("empty is an empty array", () => {

@@ -21,6 +21,13 @@ import (
 // startAgentTab starts a worker's process. A var so tests need no pty.
 var startAgentTab = jarvis.StartAgentTab
 
+// SetStartForTest replaces the process start for tests in other packages and returns the restore func.
+func SetStartForTest(start func(ctx context.Context, tabId, blockId string) error) (restore func()) {
+	prev := startAgentTab
+	startAgentTab = start
+	return func() { startAgentTab = prev }
+}
+
 // resumeMu serializes resumes: a forced start replaces a running process, so two messages reaching one stopped
 // worker at once would start its session twice and kill the first.
 var resumeMu sync.Mutex
@@ -28,13 +35,22 @@ var resumeMu sync.Mutex
 // ResumeWorker starts a worker's process again in its own session with prompt as the turn's message, after the
 // memory gate admits it. On a refusal or a failed start the worker stays stopped.
 func ResumeWorker(ctx context.Context, tabId, prompt string) error {
+	return resume(ctx, tabId, prompt, true)
+}
+
+// ResumeSession resumes a session StartSession opened, as ResumeWorker resumes a worker.
+func ResumeSession(ctx context.Context, tabId, prompt string) error {
+	return resume(ctx, tabId, prompt, false)
+}
+
+func resume(ctx context.Context, tabId, prompt string, worker bool) error {
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
 	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
 	if err != nil {
 		return fmt.Errorf("loading worker tab %s: %w", tabId, err)
 	}
-	if ParentOf(tab) == "" {
+	if worker && ParentOf(tab) == "" {
 		return fmt.Errorf("tab %s is not a worker an agent started", tabId)
 	}
 	if len(tab.BlockIds) == 0 {

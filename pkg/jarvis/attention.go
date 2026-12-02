@@ -1,7 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pure: assemble the cockpit-wide "needs you" list — blocked dags and held lands, Gatekeeper escalations,
+// Pure: assemble the cockpit-wide "needs you" list — blocked dags, held lands and autonomous initiatives' gates, Gatekeeper escalations,
 // blocked workers, unverified runs and orphaned agent workers, in that order, oldest first within each kind. This is the single
 // definition; the frontend derivations it replaces (railneeds.ts / channelneeds.ts) were deleted, because a
 // snapshot of every channel's runs is not live and could never see an item outside the active channel.
@@ -14,10 +14,12 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -79,8 +81,10 @@ type AttentionInput struct {
 	AskChannel    map[string]string
 	AskWorker     map[string]string
 	AskWorkerORef map[string]string
-	Dags          []*waveobj.TaskGroup // engine-owned task DAGs (awaiting-review/blocked surface items)
-	OrphanTabs    []*waveobj.Tab       // worker tabs carrying the orphan mark
+	Dags          []*waveobj.TaskGroup  // engine-owned task DAGs (awaiting-review/blocked surface items)
+	OrphanTabs    []*waveobj.Tab        // worker tabs carrying the orphan mark
+	Initiatives   []AttentionInitiative // initiatives in the autonomous mode, for their gate cards
+	NowMs         int64                 // the clock the cards' ages read; 0 = the wall clock
 }
 
 // runForWorker finds the run whose phases claim this worker tab oref.
@@ -274,6 +278,9 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run) (text, why strin
 }
 
 func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
+	if in.NowMs == 0 {
+		in.NowMs = time.Now().UnixMilli()
+	}
 	var holds, escalations, asks, unverified []wshrpc.AttentionItem
 	// ask orefs already represented by an escalation card — one waiting thing, one item.
 	escalated := map[string]bool{}
@@ -408,6 +415,9 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 			Why:          why,
 		})
 	}
+
+	// an initiative's gate stops everything new in it, so it ranks with the holds, oldest first among them
+	holds = append(holds, initiativeItems(in)...)
 
 	var orphans []wshrpc.AttentionItem
 	for _, tab := range in.OrphanTabs {
@@ -710,7 +720,33 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 			in.OrphanTabs = append(in.OrphanTabs, tab)
 		}
 	}
+	in.Initiatives, err = gatherInitiatives(ctx)
+	if err != nil {
+		return nil, err
+	}
 	return BuildAttention(in), nil
+}
+
+// gatherInitiatives is every initiative in the autonomous mode, with the branch's git facts for the ones whose
+// review card needs them.
+func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
+	efforts, err := effortstore.GetAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing initiatives: %w", err)
+	}
+	var out []AttentionInitiative
+	for _, e := range efforts {
+		a := e.Autonomy
+		if a == nil {
+			continue
+		}
+		ini := AttentionInitiative{Effort: e}
+		if a.State == waveobj.EffortAuto_Review && (a.Merge == nil || a.Merge.State != landStateHeld) && a.Worktree != "" && a.Branch != "" {
+			ini.Git = initiativeGitFacts(ctx, a)
+		}
+		out = append(out, ini)
+	}
+	return out, nil
 }
 
 // livePendingAsks is the registry's pending asks minus the ones whose agent is gone. Closing an

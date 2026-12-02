@@ -86,6 +86,10 @@ const NEEDS_STATUS: Record<string, string> = {
     "run-unverified": "unverified",
     "workflow-scan": "workflow scan",
     "worker-orphan": "orphaned",
+    "initiative-checkin": "check-in",
+    "initiative-review": "review",
+    "initiative-held": "merge held",
+    "initiative-done": "done",
 };
 
 export function themeRows(themePreset: string, { close }: PaletteDeps): PaletteItem[] {

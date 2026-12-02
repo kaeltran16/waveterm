@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -60,6 +61,9 @@ type scanner struct {
 	runs     map[string]*runFacts
 	projects map[string]*project // by pathKey
 	order    []*project
+	// the autonomous initiatives by oid prefix, read on the first init-<oid8> item
+	initiatives    map[string]*waveobj.Effort
+	initiativesErr error
 }
 
 func newScanner(ctx context.Context) *scanner {
@@ -166,7 +170,7 @@ func scan(ctx context.Context) ([]wshrpc.StorageItem, []wshrpc.StorageScanError,
 	var trees []rootTree
 	for _, name := range rootDirs {
 		t := rootTree{path: filepath.Join(root, name)}
-		t.key, _ = orchestrate.RunKeyForTreeDir(root, name)
+		t.key = treeDirKey(root, name)
 		if runID, _, ok := orchestrate.SplitRunKey(t.key); ok {
 			if rf := s.runFor(runID); rf.run != nil && rf.run.ProjectPath != "" {
 				t.proj = s.project("", rf.run.ProjectPath)
@@ -316,6 +320,7 @@ func (s *scanner) fillRun(item *wshrpc.StorageItem, runID string) *waveobj.Run {
 
 // fillTree reads a tree folder's facts: its run, git state, branch and size. proj nil = no project owns it.
 func (s *scanner) fillTree(item *wshrpc.StorageItem, key string, proj *project) {
+	s.fillInitiative(item, key)
 	var run *waveobj.Run
 	if runID, suffix, ok := orchestrate.SplitRunKey(key); ok {
 		item.Suffix = suffix
@@ -464,6 +469,7 @@ func (s *scanner) fillBranch(item *wshrpc.StorageItem, p *project, branch string
 		item.Suffix = suffix
 		run = s.fillRun(item, runID)
 	}
+	s.fillInitiative(item, strings.TrimPrefix(branch, waveBranchPrefix))
 	s.fillBranchFacts(item, p, run)
 }
 
@@ -571,8 +577,47 @@ func treeKey(item wshrpc.StorageItem) string {
 	if item.Kind == wshrpc.StorageKind_LegacyTree {
 		return name
 	}
-	key, _ := orchestrate.RunKeyForTreeDir(filepath.Dir(item.Path), name)
-	return key
+	return treeDirKey(filepath.Dir(item.Path), name)
+}
+
+// treeDirKey is the engine key of a folder under the worktree root: a run's, else an initiative's, else "".
+func treeDirKey(root, name string) string {
+	if key, ok := orchestrate.RunKeyForTreeDir(root, name); ok {
+		return key
+	}
+	if oid8, ok := orchestrate.InitiativeOfKey(name); ok {
+		return orchestrate.InitiativeKey(oid8)
+	}
+	return ""
+}
+
+// fillInitiative sets the initiative fields of an init-<oid8> tree or branch from its stored effort. An effort
+// store it cannot read leaves the item unreadable rather than clearable.
+func (s *scanner) fillInitiative(item *wshrpc.StorageItem, key string) {
+	oid8, ok := orchestrate.InitiativeOfKey(key)
+	if !ok {
+		return
+	}
+	if s.initiatives == nil {
+		s.initiatives = map[string]*waveobj.Effort{}
+		all, err := effortstore.GetAll(s.ctx)
+		if err != nil {
+			log.Printf("storage scan: reading the initiatives: %v", err)
+			s.initiativesErr = err
+		}
+		for _, e := range all {
+			if e.Autonomy != nil {
+				s.initiatives[orchestrate.InitiativeKey(e.OID)] = e
+			}
+		}
+	}
+	if s.initiativesErr != nil {
+		item.Skip = wshrpc.StorageSkip_Unreadable
+		return
+	}
+	if e, ok := s.initiatives[orchestrate.InitiativeKey(oid8)]; ok {
+		item.EffortOID, item.EffortState = e.OID, e.Autonomy.State
+	}
 }
 
 // probe re-reads one item's facts from disk, git and the store, and classifies it. ErrGone when nothing of it is

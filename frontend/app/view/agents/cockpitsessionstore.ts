@@ -39,6 +39,7 @@ import {
     type SessionState,
     type WaitTrack,
 } from "./cockpitsessionmodel";
+import { conductorsAtom } from "./conductorstore";
 import { shellTasksByIdAtom } from "./shelltasksstore";
 import { subagentsByIdAtom } from "./subagentsstore";
 
@@ -66,6 +67,11 @@ const steppedModelAtom = atom<AgentsViewModel | null>(null) as PrimitiveAtom<Age
 // a refresh stamps every channel's fetchedAt, so a reader of the runs alone reads these instead
 const byChannelAtom = atom((get) => get(cockpitRunsAtom).byChannel);
 const runsLoadedAtom = atom((get) => get(cockpitRunsAtom).loadedAt != null);
+
+// the model the shell last stepped, for an act outside any view that needs one (a tile's open)
+export function steppedModel(): AgentsViewModel | null {
+    return globalStore.get(steppedModelAtom);
+}
 
 // keeps its last value while a recompute yields equal content, so a poll that changed nothing re-renders no reader
 function steady<T>(a: Atom<T>): Atom<T> {
@@ -186,6 +192,7 @@ export const cockpitViewAtomFor = perModel<CockpitView>((model) =>
                 sights: get(sessionSightAtom),
                 loaded: get(runsLoadedAtom),
                 now: get(model.structuralNowAtom),
+                conductors: get(conductorsAtom),
             })
         ),
         (view, prev?: CockpitView) => keepUnchangedSessions(prev, view),
