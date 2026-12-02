@@ -63,6 +63,7 @@ const openPlan = (h, title) =>
             primary: [...(band?.querySelectorAll("[data-jarvis-autonomy-control][data-primary]") ?? [])].map((b) => b.dataset.jarvisAutonomyControl),
             lands: flat(band?.querySelector("[data-jarvis-autonomy-lands]")),
             band: flat(band),
+            footer: [...document.querySelectorAll("[data-jarvis-initiative-action]")].map((b) => b.dataset.jarvisInitiativeAction),
             chunks,
         };
     `);
@@ -101,10 +102,12 @@ export const autoPlan = {
             added: fx.plan.added.map((l) => chunk(l)?.worker),
         };
         steps.push({
-            step: "1. the auto initiative's band reads Pause and its landing; chunks name who works them; the parked one offers Unblock; status is read-only",
+            step: "1. the auto initiative's band reads Pause and its landing, and the footer has none; chunks name who works them; the parked one offers Unblock; status is read-only",
             ok:
                 live?.state === "auto" &&
                 same(live.controls, ["pause"]) &&
+                live.footer.length > 0 &&
+                !live.footer.includes("pause") &&
                 live.go &&
                 live.lands === "lands on the initiative branch" &&
                 live.band.includes("checks in past 24 chunks") &&
@@ -124,10 +127,12 @@ export const autoPlan = {
         // 2. paused: Resume, and the status menus are back
         const paused = await openPlan(h, fx.paused);
         steps.push({
-            step: "2. a paused initiative's band offers Resume, and its chunk status menus are back",
+            step: "2. a paused initiative's band offers Resume and the footer no Pause or Resume, and its chunk status menus are back",
             ok:
                 paused?.state === "paused" &&
                 same(paused.controls, ["resume"]) &&
+                paused.footer.length > 0 &&
+                !paused.footer.includes("pause") &&
                 same(paused.primary, ["resume"]) &&
                 paused.text.startsWith("Paused by you.") &&
                 paused.chunks.length > 0 &&
@@ -169,7 +174,20 @@ export const autoPlan = {
         });
         await h.shot("cdp-shots/auto-plan-4-review.png");
 
-        // 5. Pause on the auto initiative, with the RPC held: the payload names the initiative and the action
+        // 5. a done initiative no longer has a conductor driving it, so the footer's Pause is back. It is past the
+        // list's cap, so the list opens for it and closes after (the window is module state).
+        const moreInitiatives = (which) =>
+            h.ev(`document.querySelector('[data-jarvis-brief-region="initiatives"] [data-jarvis-brief-more="${which}"]')?.click()`);
+        await moreInitiatives("more");
+        const done = await openPlan(h, fx.done);
+        await moreInitiatives("less");
+        steps.push({
+            step: "5. a done initiative's footer offers Pause again",
+            ok: done?.state === "done" && done.footer.includes("pause"),
+            detail: JSON.stringify(done),
+        });
+
+        // 6. Pause on the auto initiative, with the RPC held: the payload names the initiative and the action
         await openPlan(h, fx.auto);
         const sent = await lookEval(h, `
             const { RpcApi } = await mod("app/store/wshclientapi.ts");
@@ -183,10 +201,10 @@ export const autoPlan = {
             await until(() => window.__autoPlanSent.length > 0, 3000);
             return window.__autoPlanSent;
         `);
-        await h.shot("cdp-shots/auto-plan-5-pause.png");
+        await h.shot("cdp-shots/auto-plan-6-pause.png");
         await releaseRpc(h, "EffortAutoCommand");
         steps.push({
-            step: "5. Pause sends EffortAutoCommand with the initiative and action pause",
+            step: "6. Pause sends EffortAutoCommand with the initiative and action pause",
             ok: sent.length === 1 && same(sent[0], { effortoid: fx.plan.oid, action: "pause" }),
             detail: JSON.stringify(sent),
         });

@@ -118,7 +118,8 @@ export type TrackerEdits = {
 type Editing = { id: string; draft: string } | null;
 
 // while the conductor drives, it owns chunk status; a pause hands it back, and so does the finished initiative
-const OWNS_STATUS_UNTIL = new Set(["paused", "done"]);
+const AUTONOMY_DONE = "done";
+const OWNS_STATUS_UNTIL = new Set(["paused", AUTONOMY_DONE]);
 
 export function InitiativeDetail({
     model,
@@ -583,6 +584,7 @@ export function InitiativeDetail({
             <TrackerFooter
                 facts={rows.find((r): r is Extract<DetailRow, { kind: "facts" }> => r.kind === "facts") ?? null}
                 edits={edits}
+                autonomy={auto}
                 jira={effort?.ticket ? effort.jira : null}
                 onPost={effort?.ticket ? () => setPostOpen(oref) : null}
                 confirming={confirming}
@@ -815,6 +817,7 @@ function NewStageRow({
 function TrackerFooter({
     facts,
     edits,
+    autonomy,
     jira,
     onPost,
     confirming,
@@ -822,12 +825,15 @@ function TrackerFooter({
 }: {
     facts: Extract<DetailRow, { kind: "facts" }> | null;
     edits: TrackerEdits;
+    autonomy: EffortAutonomy | undefined;
     jira: EffortJira | null | undefined;
     onPost: (() => void) | null; // null: the initiative has no ticket, so there is nothing to post to
     confirming: boolean;
     onConfirm: (on: boolean) => void;
 }) {
     const archived = edits.effortStatus === "archived";
+    // while the conductor drives, the band holds the one pause control
+    const driven = autonomy != null && autonomy.state !== AUTONOMY_DONE;
     const lastPost = jira?.lastpost;
     const action = (name: string, label: string, run: (e: React.MouseEvent) => void, danger = false, peek = false) => (
         <button
@@ -928,7 +934,9 @@ function TrackerFooter({
                     ) : null}
                     {archived
                         ? action("unarchive", "Unarchive", edits.onUnarchive)
-                        : action("pause", edits.effortStatus === "paused" ? "Resume" : "Pause", edits.onTogglePause)}
+                        : driven
+                          ? null
+                          : action("pause", edits.effortStatus === "paused" ? "Resume" : "Pause", edits.onTogglePause)}
                     {archived ? null : action("archive", "Archive", edits.onArchive, true)}
                     {action("delete", "Delete", () => onConfirm(true), true)}
                 </span>
