@@ -8,10 +8,13 @@ import { CrossFade } from "@/app/element/crossfade";
 import { useLastShown } from "@/app/element/motionhooks";
 import { composerReveal, errorNudge, microFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
+import { DialogButton } from "@/app/modals/dialogbutton";
 import { ModalShell } from "@/app/modals/modalshell";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { projectListAtom } from "@/app/view/agents/projectsstore";
+import { EYEBROW } from "@/app/view/agents/runlauncher";
+import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, X } from "lucide-react";
@@ -25,6 +28,7 @@ import { setEffortDetails, type EffortDetails } from "./effortstore";
 import { openJiraSettings } from "./jiraactions";
 import { fromLookupError, lookupLine, shouldLookUp, type LookupState } from "./jiralookup";
 import { normalizeKey } from "./jiraticket";
+import { Field } from "./newruncontrol";
 import { ProjectChips } from "./projectchips";
 import { TicketChip } from "./recordpicker";
 import { chunkRef } from "./trackeredit";
@@ -53,9 +57,11 @@ export function parseChunkLines(text: string): ParsedChunkLine[] {
     return lines;
 }
 
+// New run's field styling (its plan path input and goal textarea)
 const inputCls =
-    "w-full rounded-[7px] border border-edge-mid bg-background px-2.5 py-1.5 text-[12px] text-primary placeholder:text-muted outline-none focus:border-accent/60";
-const fieldLabel = "font-mono text-[10.5px] font-bold uppercase tracking-[.09em] text-ink-mid";
+    "h-9 w-full rounded-[8px] border border-edge-mid bg-surface px-3 text-[12.5px] text-primary placeholder:text-muted outline-none focus:border-accent-700";
+const textareaCls =
+    "min-h-[96px] w-full flex-1 resize-none rounded-[8px] border border-edge-mid bg-surface px-3 py-2.5 font-mono text-[12px] leading-[1.6] text-primary placeholder:text-muted outline-none focus:border-accent-700";
 
 const LINE_TONE = { muted: "text-ink-mid", error: "text-error", faint: "text-muted", ok: "text-success" } as const;
 
@@ -217,220 +223,218 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
         }
     };
 
+    const lookupRow = (
+        <MotionConfig reducedMotion="user">
+            <AnimatePresence mode="wait" initial={false}>
+                {lookup.kind === "idle" ? null : (
+                    <motion.div
+                        key={lookup.kind}
+                        data-jira-lookup={lookup.kind}
+                        variants={microFade}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                    >
+                        {lookup.kind === "found" ? (
+                            <div className="flex items-center gap-[9px] rounded-[8px] bg-surface px-3 py-[9px]">
+                                <Check
+                                    className="h-[13px] w-[13px] flex-none text-success"
+                                    strokeWidth={2.4}
+                                    aria-hidden
+                                />
+                                <span className="min-w-0 flex-1 truncate text-[12.5px] text-secondary">
+                                    {lookup.summary}
+                                </span>
+                                <span className="flex-none text-[11.5px] text-muted">
+                                    {lookup.type} · {lookup.status}
+                                </span>
+                            </div>
+                        ) : line != null ? (
+                            <span className={cn("text-[12px] leading-normal", LINE_TONE[line.tone])}>
+                                {line.text}
+                                {line.connect ? (
+                                    <>
+                                        {" "}
+                                        <button
+                                            type="button"
+                                            data-jira-connect
+                                            onClick={() => {
+                                                onClose();
+                                                openJiraSettings(model);
+                                            }}
+                                            className="cursor-pointer text-accent-soft hover:text-accent"
+                                        >
+                                            Connect Jira
+                                        </button>
+                                    </>
+                                ) : null}
+                            </span>
+                        ) : null}
+                    </motion.div>
+                )}
+            </AnimatePresence>
+        </MotionConfig>
+    );
+
+    const chunks = (
+        <>
+            <div className="flex min-h-0 flex-1 flex-col gap-2">
+                <div className="flex items-baseline gap-2">
+                    <span className={EYEBROW}>Chunks · one per line</span>
+                    <span className="font-mono text-[10.5px] text-muted">Stage: chunk to group</span>
+                </div>
+                <textarea
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder={"Phase 1: WAF posture scan\nPhase 1: Rule diff vs prod\nPhase 2: N1 box upgrade"}
+                    spellCheck={false}
+                    className={textareaCls}
+                />
+            </div>
+            {lines.length > 0 ? (
+                <div className="flex flex-none flex-col gap-2">
+                    <div className="flex items-center gap-2">
+                        <span className={cn("font-mono text-[10.5px]", dupes ? "text-error" : "text-ink-mid")}>
+                            {dupes
+                                ? "duplicate chunk labels"
+                                : `${lines.length} chunks · ${stages} stage${stages === 1 ? "" : "s"} · ${ticked} done`}
+                        </span>
+                        <span className="flex-1" />
+                        <span className="font-mono text-[10.5px] text-muted">tick what's already done</span>
+                    </div>
+                    <div className="flex max-h-[200px] flex-col overflow-y-auto rounded-[8px] border border-border bg-surface px-2 py-1.5">
+                        {lines.map((l, i) => (
+                            <Fragment key={l.label + ":" + i}>
+                                {/* a header on every stage change, including the first unstaged
+                                    line after a staged run (design L1672) */}
+                                {l.stage !== (i === 0 ? "" : lines[i - 1].stage) ? (
+                                    <StageHeader label={l.stage || "unstaged"} />
+                                ) : null}
+                                <button
+                                    type="button"
+                                    aria-pressed={l.checked}
+                                    onClick={() =>
+                                        setLines((prev) =>
+                                            prev.map((x, j) => (j === i ? { ...x, checked: !x.checked } : x))
+                                        )
+                                    }
+                                    className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-1 py-[3px] text-left hover:bg-surface-hover"
+                                >
+                                    <span
+                                        className={cn(
+                                            "flex h-[13px] w-[13px] flex-none items-center justify-center rounded-[3px] border text-background",
+                                            l.checked ? "border-success bg-success" : "border-edge-strong"
+                                        )}
+                                    >
+                                        {l.checked ? (
+                                            <Check className="h-[11px] w-[11px]" strokeWidth={3} aria-hidden />
+                                        ) : null}
+                                    </span>
+                                    <span
+                                        className={cn(
+                                            "min-w-0 flex-1 truncate font-mono text-[11.5px]",
+                                            l.checked ? "text-ink-mid line-through" : "text-primary"
+                                        )}
+                                    >
+                                        {l.label}
+                                    </span>
+                                    {isDupe(l, i) ? (
+                                        <span className="flex-none font-mono text-[10.5px] text-error">duplicate</span>
+                                    ) : null}
+                                </button>
+                            </Fragment>
+                        ))}
+                    </div>
+                </div>
+            ) : null}
+        </>
+    );
+
     return (
         <ModalShell
             open={open}
             onClose={onClose}
             onSubmit={() => void submit()}
-            className="flex w-[min(580px,93vw)] flex-col"
+            // only create mode has a textarea to fill the height; edit mode sizes to its fields
+            className={cn("flex w-[min(960px,94vw)] flex-col", edit == null && "h-[min(720px,88vh)]")}
         >
-            <div className="flex shrink-0 items-center gap-[11px] border-b border-border px-[18px] py-[15px]">
-                <div className="flex h-[18px] w-[18px] items-center justify-center rounded-full bg-accentbg font-mono text-[10.5px] font-bold text-accent-soft">
-                    ✦
-                </div>
-                <span className="flex-1 text-[15px] font-semibold text-primary">
+            <div className="flex shrink-0 items-center gap-[10px] border-b border-border py-[13px] pl-[18px] pr-3">
+                <h2 className="m-0 flex-1 text-[15px] font-semibold text-primary">
                     {edit != null ? "Edit initiative" : "New initiative"}
-                </span>
-                <span className="rounded-[5px] border border-edge-mid px-[7px] py-0.5 font-mono text-[10.5px] text-ink-mid">
-                    ctrl+⏎ to save
-                </span>
+                </h2>
+                <button
+                    type="button"
+                    aria-label="Close"
+                    onClick={onClose}
+                    className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] text-muted hover:bg-surface-hover hover:text-primary"
+                >
+                    <X size={15} strokeWidth={2} />
+                </button>
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-[13px] overflow-y-auto px-[18px] py-4">
-                <div className="flex flex-col gap-1">
-                    <span className={fieldLabel}>Title</span>
-                    <input
-                        autoFocus
-                        value={title}
-                        onChange={(e) => setTitle(e.target.value)}
-                        placeholder="e.g. Scenario gate clearance"
-                        className={cn(inputCls, "text-[12.5px]", titleError != null && "border-error/60")}
-                    />
-                    <PaneReveal open={titleError != null} variants={composerReveal}>
-                        <motion.span
-                            key={failures}
-                            data-effort-error="title"
-                            variants={errorNudge}
-                            initial="initial"
-                            animate="animate"
-                            className="block text-[11px] text-error"
-                        >
-                            {shownTitleError}
-                        </motion.span>
-                    </PaneReveal>
-                </div>
-                <div className="flex flex-col gap-1.5">
-                    <span className={fieldLabel}>Project</span>
-                    {/* the project is optional, so pressing the picked chip again clears it */}
-                    <ProjectChips
-                        names={projects.map((p) => p.name)}
-                        picked={project || null}
-                        recent={null}
-                        onPick={(name) => setProject((cur) => (cur === name ? "" : name))}
-                        columns={1}
-                        allowCustom
-                    />
-                </div>
-                <div className="grid grid-cols-2 gap-[13px]">
-                    <div className="flex flex-col gap-1">
-                        <span className={fieldLabel}>Ticket</span>
+            <div className="grid min-h-0 flex-1 grid-cols-[380px_minmax(0,1fr)]">
+                <div className="flex min-h-0 flex-col gap-5 overflow-y-auto border-r border-border px-[18px] py-4">
+                    <Field label="Project">
+                        {/* the project is optional, so pressing the picked chip again clears it */}
+                        <ProjectChips
+                            names={projects.map((p) => p.name)}
+                            picked={project || null}
+                            recent={null}
+                            onPick={(name) => setProject((cur) => (cur === name ? "" : name))}
+                            columns={1}
+                            allowCustom
+                        />
+                    </Field>
+                    <Field label="Ticket">
                         <input
                             data-effort-field="ticket"
                             value={ticket}
                             onChange={(e) => setTicket(e.target.value)}
                             onBlur={lookUpTicket}
                             placeholder="optional"
-                            className={cn(inputCls, "font-mono", line?.fieldError && "border-error/60")}
+                            className={cn(inputCls, "font-mono text-[12px]", line?.fieldError && "border-error/60")}
                         />
-                    </div>
-                    <div className="flex flex-col gap-1">
-                        <span className={fieldLabel}>Parent initiative</span>
+                        {lookupRow}
+                    </Field>
+                    <Field label="Parent initiative">
                         <ParentPicker
                             value={parent}
                             selfOid={edit != null ? bareOid(edit.oref) : null}
                             onChange={setParent}
                         />
-                    </div>
+                    </Field>
                 </div>
-                <MotionConfig reducedMotion="user">
-                    <AnimatePresence mode="wait" initial={false}>
-                        {lookup.kind === "idle" ? null : (
-                            <motion.div
-                                key={lookup.kind}
-                                data-jira-lookup={lookup.kind}
-                                variants={microFade}
+                <div className="flex min-h-0 min-w-0 flex-col gap-3 px-[18px] py-4">
+                    <Field label="Title">
+                        <input
+                            autoFocus
+                            value={title}
+                            onChange={(e) => setTitle(e.target.value)}
+                            placeholder="e.g. Scenario gate clearance"
+                            className={cn(inputCls, "text-[13px]", titleError != null && "border-error/60")}
+                        />
+                        <PaneReveal open={titleError != null} variants={composerReveal}>
+                            <motion.span
+                                key={failures}
+                                data-effort-error="title"
+                                variants={errorNudge}
                                 initial="initial"
                                 animate="animate"
-                                exit="exit"
-                                className="-mt-1"
+                                className="block text-[12px] text-error"
                             >
-                                {lookup.kind === "found" ? (
-                                    <div className="flex items-center gap-[9px] rounded-[7px] bg-surface px-[11px] py-[9px]">
-                                        <Check
-                                            className="h-[13px] w-[13px] flex-none text-success"
-                                            strokeWidth={2.4}
-                                            aria-hidden
-                                        />
-                                        <span className="min-w-0 flex-1 truncate text-[12.5px] text-secondary">
-                                            {lookup.summary}
-                                        </span>
-                                        <span className="flex-none text-[11.5px] text-muted">
-                                            {lookup.type} · {lookup.status}
-                                        </span>
-                                    </div>
-                                ) : line != null ? (
-                                    <span className={cn("text-[12px] leading-normal", LINE_TONE[line.tone])}>
-                                        {line.text}
-                                        {line.connect ? (
-                                            <>
-                                                {" "}
-                                                <button
-                                                    type="button"
-                                                    data-jira-connect
-                                                    onClick={() => {
-                                                        onClose();
-                                                        openJiraSettings(model);
-                                                    }}
-                                                    className="cursor-pointer text-accent-soft hover:text-accent"
-                                                >
-                                                    Connect Jira
-                                                </button>
-                                            </>
-                                        ) : null}
-                                    </span>
-                                ) : null}
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
-                </MotionConfig>
-                {edit == null ? (
-                    <div className="flex flex-col gap-1.5">
-                        <div className="flex items-baseline gap-2">
-                            <span className={fieldLabel}>Chunks · one per line</span>
-                            <span className="font-mono text-[10.5px] text-muted">Stage: chunk to group</span>
-                        </div>
-                        <textarea
-                            value={text}
-                            onChange={(e) => setText(e.target.value)}
-                            placeholder={
-                                "Phase 1: WAF posture scan\nPhase 1: Rule diff vs prod\nPhase 2: N1 box upgrade"
-                            }
-                            spellCheck={false}
-                            className="min-h-[110px] w-full resize-y rounded-[7px] border border-edge-mid bg-background px-2.5 py-2 font-mono text-[11px] leading-[1.7] text-primary placeholder:text-muted outline-none focus:border-accent/60"
-                        />
-                        {lines.length > 0 ? (
-                            <>
-                                <div className="flex items-center gap-2">
-                                    <span
-                                        className={cn("font-mono text-[10.5px]", dupes ? "text-error" : "text-ink-mid")}
-                                    >
-                                        {dupes
-                                            ? "duplicate chunk labels"
-                                            : `${lines.length} chunks · ${stages} stage${stages === 1 ? "" : "s"} · ${ticked} done`}
-                                    </span>
-                                    <span className="flex-1" />
-                                    <span className="font-mono text-[10.5px] text-muted">tick what's already done</span>
-                                </div>
-                                <div className="flex max-h-[170px] flex-col overflow-y-auto rounded-[7px] border border-edge-faint bg-surface px-2 py-1.5">
-                                    {lines.map((l, i) => (
-                                        <Fragment key={l.label + ":" + i}>
-                                            {/* a header on every stage change, including the first unstaged
-                                                line after a staged run (design L1672) */}
-                                            {l.stage !== (i === 0 ? "" : lines[i - 1].stage) ? (
-                                                <StageHeader label={l.stage || "unstaged"} />
-                                            ) : null}
-                                            <button
-                                                type="button"
-                                                aria-pressed={l.checked}
-                                                onClick={() =>
-                                                    setLines((prev) =>
-                                                        prev.map((x, j) =>
-                                                            j === i ? { ...x, checked: !x.checked } : x
-                                                        )
-                                                    )
-                                                }
-                                                className="flex w-full cursor-pointer items-center gap-2 rounded-[4px] px-1 py-[3px] text-left hover:bg-surface-hover"
-                                            >
-                                                <span
-                                                    className={cn(
-                                                        "flex h-[13px] w-[13px] flex-none items-center justify-center rounded-[3px] border text-background",
-                                                        l.checked ? "border-success bg-success" : "border-edge-strong"
-                                                    )}
-                                                >
-                                                    {l.checked ? (
-                                                        <Check
-                                                            className="h-[11px] w-[11px]"
-                                                            strokeWidth={3}
-                                                            aria-hidden
-                                                        />
-                                                    ) : null}
-                                                </span>
-                                                <span
-                                                    className={cn(
-                                                        "min-w-0 flex-1 truncate font-mono text-[11.5px]",
-                                                        l.checked ? "text-ink-mid line-through" : "text-primary"
-                                                    )}
-                                                >
-                                                    {l.label}
-                                                </span>
-                                                {isDupe(l, i) ? (
-                                                    <span className="flex-none font-mono text-[10.5px] text-error">
-                                                        duplicate
-                                                    </span>
-                                                ) : null}
-                                            </button>
-                                        </Fragment>
-                                    ))}
-                                </div>
-                            </>
-                        ) : null}
-                    </div>
-                ) : (
-                    <span className="text-[12px] text-ink-mid">
-                        Chunks are edited in the plan: double-click to rename, the status pill to change status.
-                    </span>
-                )}
+                                {shownTitleError}
+                            </motion.span>
+                        </PaneReveal>
+                    </Field>
+                    {edit == null ? (
+                        chunks
+                    ) : (
+                        <span className="text-[12px] text-ink-mid">
+                            Chunks are edited in the plan: double-click to rename, the status pill to change status.
+                        </span>
+                    )}
+                </div>
             </div>
-            <div className="flex shrink-0 items-center gap-2 border-t border-border px-[18px] py-3">
+            <div className="flex shrink-0 items-center gap-3 border-t border-border px-[18px] py-[13px]">
                 <PaneReveal open={error != null} variants={composerReveal} className="min-w-0 flex-1">
                     <motion.span
                         key={failures}
@@ -438,34 +442,31 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
                         variants={errorNudge}
                         initial="initial"
                         animate="animate"
-                        className="block truncate text-[11px] text-error"
+                        className="block truncate text-[12px] text-error"
                     >
                         {shownError}
                     </motion.span>
                 </PaneReveal>
-                {error != null ? null : edit == null ? (
-                    <span className="flex-1 font-mono text-[10.5px] text-ink-mid">
+                {error == null && edit == null ? (
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-muted">
                         ticked lines save as already done
                     </span>
                 ) : null}
                 {/* nothing applies before Save, so Edit has no line here: ml-auto keeps the buttons right */}
-                <button
-                    type="button"
-                    onClick={onClose}
-                    className="ml-auto cursor-pointer rounded-[7px] border border-border bg-surface-raised px-3.5 py-1.5 text-[11.5px] font-semibold text-secondary hover:text-primary"
-                >
+                <DialogButton data-effort-cancel variant="secondary" hint="esc" onClick={onClose} className="ml-auto">
                     Cancel
-                </button>
-                <button
-                    type="button"
+                </DialogButton>
+                <DialogButton
+                    data-effort-save
+                    variant="primary"
+                    hint={formatChordString("Cmd:Enter")}
                     disabled={!canSubmit}
                     onClick={() => void submit()}
-                    className="cursor-pointer rounded-[7px] bg-accent px-3.5 py-1.5 text-[11.5px] font-semibold text-background hover:bg-accenthover disabled:cursor-default disabled:bg-border disabled:text-muted"
                 >
                     <CrossFade swapKey={edit == null && submitting ? "busy" : "idle"}>
                         {edit != null ? "Save changes" : submitting ? "Creating…" : "Create initiative"}
                     </CrossFade>
-                </button>
+                </DialogButton>
             </div>
         </ModalShell>
     );
