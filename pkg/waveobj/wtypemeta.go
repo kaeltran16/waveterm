@@ -49,6 +49,11 @@ type MetaTSType struct {
 	CmdInitScriptPwsh string            `json:"cmd:initscript.pwsh,omitempty"`
 	CmdInitScriptFish string            `json:"cmd:initscript.fish,omitempty"`
 
+	// block: the record of a kept pre-session exit, so a wavesrv restart shows it exited instead of relaunching it
+	CmdExitTs   int64 `json:"cmd:exitts,omitempty"`   // UnixMilli it ended; its presence marks the record
+	CmdExitCode int   `json:"cmd:exitcode,omitempty"` // its exit code
+	CmdStartTs  int64 `json:"cmd:startts,omitempty"`  // UnixMilli it started; none for a failed start
+
 	EditorClear               bool    `json:"editor:*,omitempty"`
 	EditorMinimapEnabled      bool    `json:"editor:minimapenabled,omitempty"`
 	EditorStickyScrollEnabled bool    `json:"editor:stickyscrollenabled,omitempty"`

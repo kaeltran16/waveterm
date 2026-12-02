@@ -154,23 +154,30 @@ func TestAgentShouldCloseOnExit(t *testing.T) {
 }
 
 // an agent tab that exited before it reported a session stays exited when its terminal mounts again (a terminal's
-// first layout resyncs without force): only Restart, a forced resync, runs it again
+// first layout resyncs without force), also after a wavesrv restart left no controller in memory: only Restart, a
+// forced resync, runs it again
 func TestResyncOfADoneController(t *testing.T) {
 	agentTab := waveobj.MetaMapType{"session:agent": "claude"}
 	afterSession := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscripts: []any{"/t/s.jsonl"}}
 	// a remote connection refuses the replacement's start, so a restart swaps the controller without running a process
 	const conn = "remote-host"
 	tests := []struct {
-		name      string
-		blockMeta waveobj.MetaMapType
-		tabMeta   waveobj.MetaMapType
-		force     bool
-		wantKept  bool
+		name          string
+		blockMeta     waveobj.MetaMapType
+		tabMeta       waveobj.MetaMapType
+		quit          bool // the exit is a quit's kill
+		serverRestart bool
+		force         bool
+		wantExited    bool
 	}{
-		{"agent tab exited before a session stays exited", nil, agentTab, false, true},
-		{"restart runs a pre-session exit again", nil, agentTab, true, false},
-		{"agent tab exited after a session restarts", afterSession, agentTab, false, false},
-		{"plain terminal restarts", nil, waveobj.MetaMapType{}, false, false},
+		{"agent tab exited before a session stays exited", nil, agentTab, false, false, false, true},
+		{"restart runs a pre-session exit again", nil, agentTab, false, false, true, false},
+		{"agent tab exited after a session restarts", afterSession, agentTab, false, false, false, false},
+		{"plain terminal restarts", nil, waveobj.MetaMapType{}, false, false, false, false},
+		{"a pre-session exit stays exited after a wavesrv restart", nil, agentTab, false, true, false, true},
+		{"restart runs a pre-session exit again after a wavesrv restart", nil, agentTab, false, true, true, false},
+		{"agent tab exited after a session starts after a wavesrv restart", afterSession, agentTab, false, true, false, false},
+		{"an agent a quit killed before its session starts after a wavesrv restart", nil, agentTab, true, true, false, false},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -189,26 +196,35 @@ func TestResyncOfADoneController(t *testing.T) {
 				t.Fatal(err)
 			}
 			sc := MakeShellController(tab.OID, block.OID, BlockController_Cmd, conn).(*ShellController)
-			sc.markRunning(nil)
-			sc.markExited(1)
 			registerController(block.OID, sc)
+			sc.markRunning(nil)
+			shuttingDown.Store(tc.quit)
+			sc.markExited(1)
+			shuttingDown.Store(false)
 			t.Cleanup(func() { DestroyBlockController(block.OID) })
 			before := *sc.GetRuntimeStatus()
+			if tc.serverRestart {
+				DestroyBlockController(block.OID)
+			}
 
 			// the replacement's refused start is the error a restart returns here; the controller says what happened
 			_ = ResyncController(ctx, tab.OID, block.OID, nil, tc.force)
 
-			kept := getController(block.OID) == Controller(sc)
-			if kept != tc.wantKept {
-				t.Fatalf("kept the done controller = %v, want %v", kept, tc.wantKept)
+			after := *getController(block.OID).GetRuntimeStatus()
+			exited := after.ShellProcStatus == Status_Done && after.ShellProcExitCode == before.ShellProcExitCode &&
+				after.ShellProcStartTs == before.ShellProcStartTs && after.ShellProcExitTs == before.ShellProcExitTs
+			if exited != tc.wantExited {
+				t.Fatalf("status = %+v, want exited as it was (%v): %+v", after, tc.wantExited, before)
 			}
-			if !tc.wantKept {
+			if !tc.force {
 				return
 			}
-			after := *sc.GetRuntimeStatus()
-			if after.ShellProcStatus != Status_Done || after.ShellProcExitCode != before.ShellProcExitCode ||
-				after.ShellProcStartTs != before.ShellProcStartTs || after.ShellProcExitTs != before.ShellProcExitTs {
-				t.Fatalf("status = %+v, want it as it was: %+v", after, before)
+			stored, err := wstore.DBMustGet[*waveobj.Block](ctx, block.OID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stored.Meta.HasKey(waveobj.MetaKey_CmdExitTs) {
+				t.Fatalf("a restarted block keeps its exit record: %v", stored.Meta)
 			}
 		})
 	}

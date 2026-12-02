@@ -360,6 +360,7 @@ func (sc *ShellController) failStart(err error) {
 		sc.ProcExitTs = time.Now().UnixMilli()
 		return true
 	})
+	recordKeptExit(sc.BlockId, *sc.GetRuntimeStatus())
 	if hook := exitHook(); hook != nil {
 		go hook(sc.BlockId, startFailedExitCode)
 	}
@@ -492,6 +493,7 @@ func (bc *ShellController) markExited(exitCode int) {
 		bc.ProcExitTs = time.Now().UnixMilli()
 		return true
 	})
+	recordKeptExit(bc.BlockId, *bc.GetRuntimeStatus())
 }
 
 func (bc *ShellController) manageRunningShellProcess(shellProc *shellexec.ShellProc, rc *RunShellOpts, blockMeta waveobj.MetaMapType) error {
@@ -656,6 +658,60 @@ func keptBeforeSession(blockMeta waveobj.MetaMapType, tabMeta waveobj.MetaMapTyp
 	return !blockMeta.GetBool(waveobj.MetaKey_CmdCloseOnExitForce, false) &&
 		tabMeta.GetString(waveobj.MetaKey_SessionAgent, "") != "" &&
 		len(blockMeta.GetStringList(waveobj.MetaKey_AgentTranscripts)) == 0
+}
+
+// recordKeptExit writes an exit the keep rule keeps into its block's meta, so restoreKeptExit can bring it back
+// exited after a wavesrv restart. Synchronous, so a Restart right after the exit cannot clear the record before
+// it is written.
+func recordKeptExit(blockId string, status BlockControllerRuntimeStatus) {
+	// a quit kills an agent still starting: the next launch should start it again, not show it exited
+	if shuttingDown.Load() {
+		return
+	}
+	ctx, cancelFn := context.WithTimeout(context.Background(), DefaultTimeout)
+	defer cancelFn()
+	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
+	if err != nil || block == nil || !keptBeforeSession(block.Meta, blockTabMeta(ctx, blockId)) {
+		return
+	}
+	record := waveobj.MetaMapType{
+		waveobj.MetaKey_CmdExitTs:   status.ShellProcExitTs,
+		waveobj.MetaKey_CmdExitCode: status.ShellProcExitCode,
+		waveobj.MetaKey_CmdStartTs:  status.ShellProcStartTs,
+	}
+	if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, blockId), record, false); err != nil {
+		log.Printf("block %s: recording the kept exit: %v\n", blockId, err)
+	}
+}
+
+// restoreKeptExit registers a done controller from the exit recordKeptExit wrote, for a block a wavesrv restart
+// left without one. False when the block holds no record or the keep rule no longer keeps it.
+func restoreKeptExit(ctx context.Context, tabId string, blockId string, controllerName string, connName string, blockMeta waveobj.MetaMapType) bool {
+	if !blockMeta.HasKey(waveobj.MetaKey_CmdExitTs) || !keptBeforeSession(blockMeta, blockTabMeta(ctx, blockId)) {
+		return false
+	}
+	sc := MakeShellController(tabId, blockId, controllerName, connName).(*ShellController)
+	registerController(blockId, sc)
+	sc.UpdateControllerAndSendUpdate(func() bool {
+		sc.ProcStatus = Status_Done
+		sc.ProcExitCode = blockMeta.GetInt(waveobj.MetaKey_CmdExitCode, 0)
+		sc.ProcStartTs = int64(blockMeta.GetFloat(waveobj.MetaKey_CmdStartTs, 0))
+		sc.ProcExitTs = int64(blockMeta.GetFloat(waveobj.MetaKey_CmdExitTs, 0))
+		return true
+	})
+	return true
+}
+
+// clearKeptExit drops an exit record before its block runs again, so a later wavesrv restart relaunches it.
+func clearKeptExit(ctx context.Context, blockId string, blockMeta waveobj.MetaMapType) error {
+	if !blockMeta.HasKey(waveobj.MetaKey_CmdExitTs) {
+		return nil
+	}
+	drop := waveobj.MetaMapType{waveobj.MetaKey_CmdExitTs: nil, waveobj.MetaKey_CmdExitCode: nil, waveobj.MetaKey_CmdStartTs: nil}
+	if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, blockId), drop, false); err != nil {
+		return fmt.Errorf("clearing the kept exit: %w", err)
+	}
+	return nil
 }
 
 // agentShouldCloseOnExit reports whether an exited block should be deleted. Agent-session

@@ -45,6 +45,9 @@ const (
 	MetaKey_CmdInitScriptZsh                 = "cmd:initscript.zsh"
 	MetaKey_CmdInitScriptPwsh                = "cmd:initscript.pwsh"
 	MetaKey_CmdInitScriptFish                = "cmd:initscript.fish"
+	MetaKey_CmdExitTs                        = "cmd:exitts"
+	MetaKey_CmdExitCode                      = "cmd:exitcode"
+	MetaKey_CmdStartTs                       = "cmd:startts"
 
 	MetaKey_EditorClear                      = "editor:*"
 	MetaKey_EditorMinimapEnabled             = "editor:minimapenabled"

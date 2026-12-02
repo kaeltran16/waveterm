@@ -263,6 +263,12 @@ func ResyncController(ctx context.Context, tabId string, blockId string, rtOpts 
 		}
 	}
 
+	if force {
+		if err := clearKeptExit(ctx, blockId, blockData.Meta); err != nil {
+			return fmt.Errorf("block %s: %w", blockId, err)
+		}
+	}
+
 	// Force restart if requested
 	if force && existing != nil {
 		DestroyBlockController(blockId)
@@ -283,6 +289,12 @@ func ResyncController(ctx context.Context, tabId string, blockId string, rtOpts 
 			time.Sleep(100 * time.Millisecond)
 			existing = nil
 		}
+	}
+
+	// a wavesrv restart leaves no controller: a recorded pre-session exit comes back exited, not relaunched
+	isShellController := controllerName == BlockController_Shell || controllerName == BlockController_Cmd
+	if existing == nil && !force && isShellController && restoreKeptExit(ctx, tabId, blockId, controllerName, connName, blockData.Meta) {
+		return nil
 	}
 
 	// Create or restart controller

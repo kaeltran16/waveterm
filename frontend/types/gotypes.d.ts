@@ -3285,6 +3285,9 @@ declare global {
         "cmd:initscript.zsh"?: string;
         "cmd:initscript.pwsh"?: string;
         "cmd:initscript.fish"?: string;
+        "cmd:exitts"?: number;
+        "cmd:exitcode"?: number;
+        "cmd:startts"?: number;
         "editor:*"?: boolean;
         "editor:minimapenabled"?: boolean;
         "editor:stickyscrollenabled"?: boolean;
