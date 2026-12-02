@@ -35,6 +35,8 @@ export interface CockpitSession {
     state: SessionState;
     conductor: boolean;
     runs: Run[];
+    // the autonomous initiative this session conducts (conductorstore.ts)
+    initiative?: EffortSummary;
 }
 
 export interface CockpitView {
@@ -180,6 +182,8 @@ export interface CockpitViewInput {
     sights: Record<string, SessionSight>;
     loaded: boolean;
     now: number;
+    // autonomous initiatives by their conductor's tab id
+    conductors?: Record<string, EffortSummary>;
 }
 
 export function cockpitView(input: CockpitViewInput): CockpitView {
@@ -188,11 +192,14 @@ export function cockpitView(input: CockpitViewInput): CockpitView {
     const idle: CockpitSession[] = [];
     for (const { agent, state } of input.sessions) {
         const own = input.runs.filter((r) => samePath(agent.transcriptPath, r.origintranscript));
+        const initiative = input.conductors?.[agent.id];
         const session: CockpitSession = {
             agent,
             state,
-            conductor: own.length > 0,
+            // bound to an initiative, a session conducts before it starts any run
+            conductor: own.length > 0 || initiative != null,
             runs: own.filter((r) => inWindow(r, midnight)).sort(newestFirst),
+            ...(initiative != null ? { initiative } : {}),
         };
         (inIdleLine(agent, input.sights[agent.id]) ? idle : sessions).push(session);
     }

@@ -3,11 +3,52 @@
 // (frontend/app/view/agents/agentsviewmodel.ts: AgentVM). No type imports — plain runtime checks.
 
 const STATES = new Set(["asking", "working", "idle"]);
+// waveobj EffortAuto_* (pkg/waveobj/wtype.go)
+const AUTONOMY_STATES = new Set(["kickoff", "auto", "paused", "checkin", "usage", "stopped", "review", "done"]);
 
-export function validateScenario(records) {
-    if (!Array.isArray(records)) {
-        return { ok: false, errors: ["scenario is not an array"] };
+// A scenario is a roster array, or { agents, efforts } when it binds initiatives to conductors: efforts are
+// EffortSummary records whose autonomy.conductor names a roster agent's tab (frontend/app/view/agents/conductorstore.ts).
+export function validateScenario(data) {
+    if (Array.isArray(data)) {
+        return validateRoster(data);
     }
+    if (!Array.isArray(data?.agents)) {
+        return { ok: false, errors: ["scenario is neither an array nor { agents, efforts }"] };
+    }
+    const { errors } = validateRoster(data.agents);
+    errors.push(...validateEfforts(data.efforts ?? [], new Set(data.agents.map((a) => a?.id))));
+    return { ok: errors.length === 0, errors };
+}
+
+function validateEfforts(efforts, agentIds) {
+    if (!Array.isArray(efforts)) {
+        return ["efforts must be an array"];
+    }
+    const errors = [];
+    efforts.forEach((e, i) => {
+        const at = `efforts[${i}]`;
+        if (typeof e?.oref !== "string" || !e.oref.startsWith("effort:")) {
+            errors.push(`${at} oref must be "effort:<oid>"`);
+        }
+        if (typeof e?.title !== "string" || e.title === "") {
+            errors.push(`${at} title must be a non-empty string`);
+        }
+        const a = e?.autonomy;
+        if (a === undefined) {
+            return;
+        }
+        if (!AUTONOMY_STATES.has(a?.state)) {
+            errors.push(`${at} autonomy.state must be one of ${[...AUTONOMY_STATES].join("|")} (got ${JSON.stringify(a?.state)})`);
+        }
+        const tab = typeof a?.conductor === "string" && a.conductor.startsWith("tab:") ? a.conductor.slice(4) : null;
+        if (a?.conductor !== undefined && !agentIds.has(tab)) {
+            errors.push(`${at} autonomy.conductor ${JSON.stringify(a.conductor)} names no roster agent's tab`);
+        }
+    });
+    return errors;
+}
+
+function validateRoster(records) {
     const errors = [];
     const seen = new Set();
     records.forEach((r, i) => {

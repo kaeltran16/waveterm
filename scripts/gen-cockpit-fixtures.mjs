@@ -36,14 +36,17 @@ if (!arg || !names.includes(arg)) {
     process.exit(arg ? 1 : 0);
 }
 
-const roster = SCENARIOS[arg](Date.now());
-const { ok, errors } = validateScenario(roster);
+// a roster array, or { agents, efforts } (devmock.ts reads both)
+const data = SCENARIOS[arg](Date.now());
+const { ok, errors } = validateScenario(data);
 if (!ok) {
     console.error(`scenario "${arg}" is invalid:\n  ${errors.join("\n  ")}`);
     process.exit(1);
 }
 
 mkdirSync(outDir, { recursive: true });
-writeFileSync(outFile, JSON.stringify(roster, null, 2));
-console.log(`wrote ${roster.length} agents (${arg}) -> public/cockpit-fixtures/active.json`);
+writeFileSync(outFile, JSON.stringify(data, null, 2));
+const agents = Array.isArray(data) ? data : data.agents;
+const efforts = Array.isArray(data) ? [] : (data.efforts ?? []);
+console.log(`wrote ${agents.length} agents, ${efforts.length} efforts (${arg}) -> public/cockpit-fixtures/active.json`);
 console.log(`reload the dev app (Ctrl+R) to inject. clear with: node scripts/gen-cockpit-fixtures.mjs --clear`);
