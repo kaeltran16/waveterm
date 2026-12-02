@@ -23,6 +23,8 @@ import {
     checkSummaryLine,
     checkUnder,
     hasProsCons,
+    kickoffLine,
+    kickoffRows,
     lineBox,
     partTitle,
     pickCount,
@@ -30,10 +32,11 @@ import {
     type AskModel,
     type BrainstormFile,
     type BrainstormQuestion,
+    type Kickoff,
     type TrackSegment,
 } from "./brainstormmodel";
 import { AnsweredRail, AnsweredSection, CheckReview, ReviewHints } from "./brainstormreview";
-import { approveAndOpenRun, openRunLauncher, sendBrainstorm } from "./brainstormsend";
+import { approveAndOpenRun, handOffKickoff, openRunLauncher, sendBrainstorm } from "./brainstormsend";
 import { clearPartTarget, openBrainstormDesign, setReviewCursor, type BrainstormState } from "./brainstormstore";
 import {
     AnswerBox,
@@ -455,6 +458,79 @@ function RailHead({ title, caption }: { title: ReactNode; caption?: string }) {
         <div className="flex items-baseline gap-[8px] pb-[6px]">
             <h3 className={SECTION_HEAD}>{title}</h3>
             {caption ? <span className="text-[12px] text-muted">{caption}</span> : null}
+        </div>
+    );
+}
+
+// a done kickoff's approve bar, in the builder check's place: the record it hands off, then Hand off, which gives the
+// initiative to its conductor instead of opening the New run window
+export function KickoffBar({
+    agent,
+    s,
+    f,
+    kickoff,
+}: {
+    agent: AgentVM;
+    s: BrainstormState;
+    f: BrainstormFile;
+    kickoff: Kickoff;
+}) {
+    const act = useAction();
+    const working = f.working != null;
+    const blocker = approveBlocker(f);
+    return (
+        <div data-brainstorm-kickoff-bar className="flex flex-none flex-col border-t border-border">
+            <div className="flex flex-col px-[22px] pb-[10px] pt-[8px]">
+                {kickoffRows(kickoff).map((r) => (
+                    <div
+                        key={r.label}
+                        data-brainstorm-kickoff-row={r.label}
+                        className="flex items-baseline gap-[14px] border-b border-edge-faint py-[8px] last:border-b-0"
+                    >
+                        <span className="w-[110px] flex-none text-[13px] font-semibold text-secondary">{r.label}</span>
+                        <span className="min-w-0 flex-1 text-[13px] leading-[1.5] text-ink-mid">{r.text}</span>
+                    </div>
+                ))}
+            </div>
+            <div className="flex flex-col gap-[8px] border-t border-border bg-surface px-[22px] py-[12px]">
+                <div className="flex flex-wrap items-center gap-x-[14px] gap-y-[8px]">
+                    <div className="flex min-w-0 flex-1 basis-[260px] flex-col gap-[3px]">
+                        <span data-brainstorm-approve-title className="text-[13px] font-semibold text-primary">
+                            Approve and hand off to the conductor
+                        </span>
+                        <span data-brainstorm-approve-line className="break-words font-mono text-[11px] text-muted">
+                            {kickoffLine(projectOf(agent), kickoff.landing)}
+                        </span>
+                        <ErrorLine error={act.error} />
+                    </div>
+                    <div className="ml-auto flex flex-none items-center gap-[14px]">
+                        <button
+                            type="button"
+                            disabled={working || act.busy}
+                            title={working ? WORKING_TITLE : undefined}
+                            onClick={() => void act.run(() => sendBrainstorm(agent, { kind: "keep-talking" }))}
+                            className={cn(CANVAS_BTN, "whitespace-nowrap disabled:cursor-default disabled:opacity-50")}
+                        >
+                            Keep talking
+                        </button>
+                        <button
+                            type="button"
+                            data-brainstorm-handoff
+                            disabled={blocker != null || act.busy}
+                            title={blocker ?? undefined}
+                            onClick={() => void act.run(() => handOffKickoff(agent, s))}
+                            className={cn(CANVAS_PRIMARY_BTN, "whitespace-nowrap")}
+                        >
+                            Hand off
+                        </button>
+                    </div>
+                </div>
+                <PaneReveal open={blocker != null} variants={composerReveal}>
+                    <span data-brainstorm-approve-reason className="block text-[12px] leading-[1.45] text-warning">
+                        {blocker}
+                    </span>
+                </PaneReveal>
+            </div>
         </div>
     );
 }

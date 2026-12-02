@@ -5,7 +5,7 @@
 // shows comes from brainstormmodel, what it knows from the agent's brainstorm state (BrainstormPoller keeps it
 // current), and every action is one line typed into the agent (brainstormsend).
 
-import { cardVariants, turnTransition, viewFade } from "@/app/element/motiontokens";
+import { cardVariants, composerReveal, turnTransition, viewFade } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { StepSwap } from "@/app/element/stepswap";
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
@@ -19,7 +19,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { AgentsViewModel } from "./agents";
 import { type AgentVM } from "./agentsviewmodel";
-import { Check } from "./brainstormcheck";
+import { Check, KickoffBar } from "./brainstormcheck";
 import {
     bodyBeyondGist,
     brainstormGoneText,
@@ -34,6 +34,7 @@ import {
     foldedHistory,
     historyRows,
     isNote,
+    kickoffReady,
     leftPanel,
     lineBox,
     mainView,
@@ -44,6 +45,7 @@ import {
     partGist,
     partView,
     pickCount,
+    pickLabel,
     reviewHead,
     unseenSince,
     type BrainstormAction,
@@ -147,7 +149,7 @@ function ScopeBandView({ agent, band, scope }: { agent: AgentVM; band: ScopeBand
     const ans = useAnswer(agent);
     const f = shownBrainstormFile(s);
     const pickable = f != null && bandPickable(f, scope.source, s?.sent != null);
-    const pickMark = scope.source.kind === "question" && scope.source.judged ? "Judge’s pick" : "Agent’s pick";
+    const pickMark = pickLabel(scope.source.kind === "question" && scope.source.judged, f?.kickoff != null);
     const pick = async (label: string) => {
         if (await ans.sendText(label)) {
             closeCanvasWindow();
@@ -463,6 +465,9 @@ function Design({
                             carrying={pickCount(f, s.picks).picked}
                         />
                     ) : null}
+                    <PaneReveal open={view === "design" && kickoffReady(f)} variants={composerReveal}>
+                        {f.kickoff != null ? <KickoffBar agent={agent} s={s} f={f} kickoff={f.kickoff} /> : null}
+                    </PaneReveal>
                 </div>
                 {narrow ? null : <DecidedRail f={f} rows={rows} goTo={goTo} />}
             </div>
@@ -1192,7 +1197,13 @@ function DecidedHistory({
                                     <IntoLinks into={h.into} goTo={goTo} />
                                 </div>
                             ) : (
-                                <RailQuestion h={h} justNow={i === 0 && working} goTo={goTo} fold={fold} />
+                                <RailQuestion
+                                    h={h}
+                                    justNow={i === 0 && working}
+                                    goTo={goTo}
+                                    fold={fold}
+                                    kickoff={f.kickoff != null}
+                                />
                             )}
                         </motion.div>
                     ))}
@@ -1251,11 +1262,13 @@ function RailQuestion({
     justNow,
     goTo,
     fold,
+    kickoff,
 }: {
     h: HistoryRow;
     justNow: boolean;
     goTo: (id: string) => void;
     fold: boolean;
+    kickoff: boolean;
 }) {
     const [open, setOpen] = useState(false);
     const [unfolded, setUnfolded] = useState(false);
@@ -1302,7 +1315,7 @@ function RailQuestion({
                                 </span>
                                 {o.agentPick ? (
                                     <span className="text-[11px] font-semibold text-accent-soft">
-                                        {h.judged ? "Judge’s pick" : "Agent’s pick"}
+                                        {pickLabel(h.judged, kickoff)}
                                     </span>
                                 ) : null}
                             </span>

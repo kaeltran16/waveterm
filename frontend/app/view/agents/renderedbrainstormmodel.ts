@@ -12,6 +12,7 @@ import {
     checkMain,
     checkReview,
     confirmableGuesses,
+    kickoffReady,
     mainView,
     progressView,
     shownFile,
@@ -62,7 +63,11 @@ function checkCard(f: BrainstormFile, linePending: boolean): RenderedCard {
     }
 }
 
+// a done kickoff's approve card is the check card's, with Hand off
 function talkCard(f: BrainstormFile, linePending: boolean): RenderedCard {
+    if (kickoffReady(f) && f.working == null) {
+        return { kind: "check" };
+    }
     switch (mainView(f, false, linePending)) {
         case "working":
             return NONE;

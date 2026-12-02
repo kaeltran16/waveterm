@@ -12,8 +12,10 @@ import type { AgentsViewModel } from "./agents";
 import { projectOf, type AgentVM } from "./agentsviewmodel";
 import {
     allPicked,
+    approveBlocker,
     brainstormLine,
     carriedPicks,
+    handoffData,
     runPrefill,
     sendBlocker,
     sendLine,
@@ -166,6 +168,30 @@ export function openRunLauncher(
         onStarted: (runId: string) => notifyRun(agent, runId, io),
     });
     globalStore.set(model.newRunOpenAtom, true);
+}
+
+type Handoff = (data: CommandEffortAutoData) => Promise<unknown>;
+
+const tauriHandoff: Handoff = (data) => RpcApi.EffortAutoCommand(TabRpcClient, data);
+
+// Hand off on a kickoff: the initiative takes the record first, so a refused hand off leaves the conductor still in its
+// kickoff with nothing to read; only once Arc holds it does the conductor hear it is approved and start working
+export async function handOffKickoff(
+    agent: AgentVM,
+    s: BrainstormState,
+    io: PromptIO = tauriPromptIO,
+    handoff: Handoff = tauriHandoff
+): Promise<void> {
+    const f = s.file;
+    if (f?.kickoff == null) {
+        throw new Error("This brainstorm is not a kickoff");
+    }
+    const blocked = approveBlocker(f);
+    if (blocked != null) {
+        throw new Error(blocked);
+    }
+    await handoff(handoffData(f.kickoff));
+    await sendBrainstorm(agent, { kind: "approved" }, io);
 }
 
 // the agent hears it is approved first, so a line that cannot be sent leaves the launcher closed. A run waiting

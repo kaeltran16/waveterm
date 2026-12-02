@@ -28,6 +28,7 @@ import {
     partSpikes,
     partTitle,
     phaseSteps,
+    pickOwner,
     plural,
     progressView,
     questionBoardLayout,
@@ -409,12 +410,14 @@ export function QuestionAnswers({
     compact,
     rowBoards,
     reasonsShown,
+    kickoff = false,
 }: {
     q: BrainstormQuestion;
     ans: Answer;
     compact: boolean;
     rowBoards?: (i: number) => RowBoards | null;
     reasonsShown?: boolean;
+    kickoff?: boolean;
 }) {
     const [shown, setShown] = useState(true);
     if (q.options == null) {
@@ -424,7 +427,7 @@ export function QuestionAnswers({
     const showing = reasonsShown ?? shown;
     const reasons = hasProsCons(q);
     const work = judgeWork(q);
-    const who = work?.judged ? "Judge’s" : "Agent’s";
+    const who = pickOwner(work?.judged === true, kickoff);
     const options = (
         <Options
             options={q.options}
@@ -903,7 +906,14 @@ export function QuestionMain({
                     <HiddenMockupsLink f={f} s={s} judging={false} open={openParts ?? ((ids) => goTo(ids[0]))} />
                 </QuestionHead>
                 <SharedBoards shared={shared} heading={offers} />
-                <QuestionAnswers key={q.n} q={q} ans={ans} compact={narrow} rowBoards={rowBoards} />
+                <QuestionAnswers
+                    key={q.n}
+                    q={q}
+                    ans={ans}
+                    compact={narrow}
+                    rowBoards={rowBoards}
+                    kickoff={f.kickoff != null}
+                />
                 <AnswerBox ans={ans} options={q.options != null} />
                 <div className="flex flex-col gap-[10px]">
                     <div className="flex items-center gap-[10px]">

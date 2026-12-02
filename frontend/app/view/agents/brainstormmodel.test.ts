@@ -4,7 +4,10 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import {
+    AGENT_PICK,
     BUILDER_PART,
+    CONDUCTOR_PICK,
+    JUDGE_PICK,
     allPicked,
     answerLine,
     answeredLine,
@@ -41,6 +44,7 @@ import {
     droppedQuestion,
     editLock,
     foldedHistory,
+    handoffData,
     handoffView,
     hasMockups,
     hasProsCons,
@@ -50,6 +54,8 @@ import {
     isDismissed,
     judgeWait,
     judgeWork,
+    kickoffLine,
+    kickoffRows,
     leftPanel,
     lineBox,
     livePicks,
@@ -72,6 +78,7 @@ import {
     partView,
     phaseSteps,
     pickCount,
+    pickLabel,
     pickableOptions,
     pickableParts,
     picksLine,
@@ -105,6 +112,7 @@ import {
     type BuilderCheckView,
     type BuilderQuestion,
     type HistoryEntry,
+    type Kickoff,
     type ParseResult,
     type PartState,
     type SentLine,
@@ -131,6 +139,12 @@ const file = (over: Partial<BrainstormFile> = {}): BrainstormFile => ({
     run: null,
     ...over,
 });
+
+const KICKOFF: Kickoff = { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing: "branch" };
+
+// a done kickoff: every part yours, the landing answered unless over says otherwise
+const kickoffFile = (k: Partial<Kickoff> = {}, over: Partial<BrainstormFile> = {}): BrainstormFile =>
+    file({ done: true, parts: [part("a", "yours")], kickoff: { ...KICKOFF, ...k }, ...over });
 
 const raw = (over: Record<string, unknown> = {}) =>
     JSON.stringify({ v: 1, title: "T", parts: [{ id: "a", title: "A", state: "yours", body: "x" }], ...over });
@@ -208,6 +222,32 @@ describe("parseBrainstorm", () => {
             run: null,
         });
         expect(r.file.parts[0]).toMatchObject({ id: "a", state: "yours", body: "x" });
+        expect(r.file.kickoff).toBeUndefined();
+    });
+
+    it.each([
+        ["branch", "branch"],
+        ["main", "main"],
+        [null, null],
+        ["elsewhere", null],
+        [undefined, null],
+    ])("reads a kickoff record whose landing is %s", (landing, want) => {
+        const kickoff = { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing };
+        const r = parseBrainstorm(raw({ kickoff }));
+        expect(r.ok && r.file.kickoff).toEqual({
+            effort: "e-1",
+            done: "D",
+            notdoing: "N",
+            failedif: "F",
+            landing: want,
+        });
+    });
+
+    it.each([
+        ["a string", "k"],
+        ["a record with no effort", { done: "D", landing: "main" }],
+    ])("rejects a kickoff that is %s", (_, kickoff) => {
+        expect(errorOf(parseBrainstorm(raw({ kickoff })))).toContain("kickoff");
     });
 
     it("turns a bare-string call into {text} and keeps the P4 additions", () => {
@@ -367,6 +407,10 @@ describe("counts and gates", () => {
     it("canCheck waits for a question still open, one about no part included", () => {
         const q = { n: 6, text: "Run the reviewer?", part: "" };
         expect(canCheck(file({ done: true, question: q, parts: [part("a", "yours")] }))).toBe(false);
+    });
+
+    it("canCheck never offers the builder check on a kickoff", () => {
+        expect(canCheck(kickoffFile())).toBe(false);
     });
 
     it("confirmableGuesses counts plain guesses, not changed parts", () => {
@@ -1641,6 +1685,10 @@ describe("leftPanel", () => {
         expect(leftPanel(file({ done: true, parts: yours, working: "w" }))).toBe("none");
     });
 
+    it("holds nothing on a done kickoff, whose approve bar takes the review head's place", () => {
+        expect(leftPanel(kickoffFile())).toBe("none");
+    });
+
     it("holds nothing beside the first question, and the list otherwise", () => {
         expect(leftPanel(file({ question: q1, parts: [part("a", "asked")] }))).toBe("none");
         expect(leftPanel(file({ question: q1, parts: [part("a", "asked")], history: said }))).toBe("left");
@@ -1747,6 +1795,12 @@ describe("approveBlocker", () => {
     it("is null once everything is yours and answered, or once a run started", () => {
         expect(approveBlocker(file({ parts: yoursAll, check: answered }))).toBeNull();
         expect(approveBlocker(file({ check, run: "r1", working: "w" }))).toBeNull();
+    });
+
+    it("on a done kickoff, with no check, blocks only while the landing is unanswered", () => {
+        expect(approveBlocker(kickoffFile())).toBeNull();
+        expect(approveBlocker(kickoffFile({ landing: "main" }))).toBeNull();
+        expect(approveBlocker(kickoffFile({ landing: null }))).not.toBeNull();
     });
 });
 
@@ -2184,6 +2238,15 @@ describe("brainstormWait", () => {
         });
     });
 
+    it("waits on Hand off once a kickoff is done, or on its landing", () => {
+        expect(brainstormWait(kickoffFile(), NO_CHECK)).toMatchObject({ key: "handoff" });
+        const unlanded = brainstormWait(kickoffFile({ landing: null }), NO_CHECK);
+        expect(unlanded).toMatchObject({
+            key: "handoff-blocked",
+            text: approveBlocker(kickoffFile({ landing: null })),
+        });
+    });
+
     it("waits on the builder check once every decision is yours", () => {
         expect(brainstormWait(file({ parts: yours, done: true }), NO_CHECK)).toMatchObject({
             key: "ready",
@@ -2208,6 +2271,47 @@ describe("brainstormWait", () => {
             brainstormWait(f, NO_CHECK)!
         );
         expect(item.key).toBe("brainstorm:t1:check:0");
+    });
+});
+
+describe("pickLabel", () => {
+    it.each([
+        [false, false, AGENT_PICK],
+        [true, false, JUDGE_PICK],
+        [false, true, CONDUCTOR_PICK],
+        [true, true, JUDGE_PICK],
+    ])("judged %s, kickoff %s: %s", (judged, kickoff, want) => {
+        expect(pickLabel(judged, kickoff)).toBe(want);
+    });
+});
+
+describe("the kickoff's approve bar", () => {
+    it("lists the record's done line, non-goals and failure criteria, then the landing", () => {
+        const rows = kickoffRows(KICKOFF);
+        expect(rows.map((r) => r.text).slice(0, 3)).toEqual(["D", "N", "F"]);
+        expect(rows).toHaveLength(4);
+    });
+
+    it("says each landing its own way, in the rows and the bar's line", () => {
+        const said = (landing: Kickoff["landing"]) => [
+            kickoffRows({ ...KICKOFF, landing })[3].text,
+            kickoffLine("waveterm", landing),
+        ];
+        const [branch, main, none] = [said("branch"), said("main"), said(null)];
+        expect(new Set([branch[0], main[0], none[0]]).size).toBe(3);
+        expect(new Set([branch[1], main[1], none[1]]).size).toBe(3);
+        expect(branch[1].startsWith("waveterm · conductor · ")).toBe(true);
+    });
+
+    it("sends the record as a hand off", () => {
+        expect(handoffData(KICKOFF)).toEqual({
+            effortoid: "e-1",
+            action: "handoff",
+            landing: "branch",
+            done: "D",
+            notdoing: "N",
+            failedif: "F",
+        });
     });
 });
 

@@ -124,6 +124,10 @@ const KEEP_TALKING = file({
 });
 const READY = file({ done: true, history: HISTORY });
 const CHECK = { yours: [], calls: [], answered: [] };
+const KICKOFF = file({
+    ...READY,
+    kickoff: { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing: "branch" },
+});
 const QUESTIONS_BACK = file({
     done: true,
     history: HISTORY,
@@ -186,6 +190,7 @@ describe("renderedCard", () => {
         ["the check failed", READY, FAILED],
         ["questions back, one for you", QUESTIONS_BACK, NONE],
         ["settled, the approve bar", SETTLED, NONE],
+        ["a done kickoff, its hand off", KICKOFF, NONE],
     ])("BuilderCheck/CheckStates %s draws the check card", (_what, f, check) => {
         expect(renderedCard(state(f), check)).toEqual({ kind: "check" });
     });
