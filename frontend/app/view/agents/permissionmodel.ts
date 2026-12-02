@@ -4,6 +4,7 @@
 // What the permission band shows for a pending request: its title, a preview of what the tool would do, and the text
 // of the "allowed" timeline row once answered. Pure; the choice labels come from the server (agentask.PermissionChoices).
 
+import type { ReactNode } from "react";
 import type { AgentActionEntry, AgentEntry, EditFile } from "./agentsviewmodel";
 import { buildEditDiff } from "./tooldetail";
 import type { LayoutItem } from "./transcriptlayout";
@@ -126,42 +127,46 @@ export function permissionLogText(p: AgentPermissionData, choice: number, cwd?: 
     return `${p.choices[choice] ?? `choice ${choice + 1}`}: ${subject(p, cwd)}`;
 }
 
-// an "allowed" row the rendered view records after the band answers: drawn after the timeline item holding entry
-// afterEntry - 1
-export type TimelineMark = { afterEntry: number; text: string };
+// a row the timeline draws after the item holding entry afterEntry - 1: the "allowed" row the rendered view records
+// after the band answers, or a node of the host's own (a judge card), keyed so it keeps its row
+export type TimelineMark = { afterEntry: number } & ({ text: string } | { key: string; node: ReactNode });
 
 // an answer the band gave, stamped with when it went. Not an entry index: the entries are re-based whenever the stream
 // restarts or trims (a /clear, a reconnect, a refocus re-tail, the line cap), and an index would then point elsewhere
 export type PermissionMark = { ts: number; text: string };
 
-function entryTime(e: AgentEntry): number | undefined {
+export function entryTime(e: AgentEntry): number | undefined {
     return e.kind === "action" ? (e.ts ?? e.startedTs) : "ts" in e ? e.ts : undefined;
 }
 
 // a mark goes before the first entry stamped after it. One older than every stamped entry belongs to entries this
-// window no longer holds (a /clear's old conversation, a trimmed head), so it is dropped rather than drawn at the top
-export function anchorMarks(entries: AgentEntry[], marks: PermissionMark[]): TimelineMark[] {
+// window no longer holds (a /clear's old conversation, a trimmed head), so it is dropped rather than drawn at the top.
+// A mark keeps its own fields, so a host anchors its own kind (a judge card) by this rule
+export function anchorMarks<M extends { ts: number }>(
+    entries: AgentEntry[],
+    marks: M[]
+): (Omit<M, "ts"> & { afterEntry: number })[] {
     const times = entries.map(entryTime);
     const first = times.find((t) => t != null);
-    const out: TimelineMark[] = [];
-    for (const m of marks) {
-        if (first == null || first > m.ts) {
+    const out: (Omit<M, "ts"> & { afterEntry: number })[] = [];
+    for (const { ts, ...fields } of marks) {
+        if (first == null || first > ts) {
             continue;
         }
-        const at = times.findIndex((t) => t != null && t > m.ts);
-        out.push({ afterEntry: at < 0 ? entries.length : at, text: m.text });
+        const at = times.findIndex((t) => t != null && t > ts);
+        out.push({ ...fields, afterEntry: at < 0 ? entries.length : at });
     }
     return out;
 }
 
 // an item covers the entries from its own start up to the next item's, so a mark goes after the last item starting at
 // or before afterEntry - 1 (keyed by the item's position in `items`); a mark before every item leads them
-export function placeMarks(
+export function placeMarks<M extends { afterEntry: number }>(
     items: LayoutItem[],
-    marks: TimelineMark[]
-): { lead: TimelineMark[]; after: Map<number, TimelineMark[]> } {
-    const lead: TimelineMark[] = [];
-    const after = new Map<number, TimelineMark[]>();
+    marks: M[]
+): { lead: M[]; after: Map<number, M[]> } {
+    const lead: M[] = [];
+    const after = new Map<number, M[]>();
     for (const m of marks) {
         let at = -1;
         for (let i = 0; i < items.length; i++) {

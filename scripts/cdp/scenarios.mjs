@@ -79,6 +79,7 @@ import { workspaceBrainstormCards } from "./scenarios-workspace-brainstorm-cards
 import { workspaceBrainstormCheck } from "./scenarios-workspace-brainstorm-check.mjs";
 import { workspaceAutoOpen } from "./scenarios-workspace-auto-open.mjs";
 import { RENDERED_BS_SCENARIOS } from "./scenarios-rendered-brainstorm.mjs";
+import { JUDGE_SCENARIOS } from "./scenarios-judge.mjs";
 import {
     diffComments,
     diffCompare,
@@ -408,6 +409,7 @@ export const SCENARIOS = [
     workspaceBrainstormCheck,
     workspaceAutoOpen,
     ...RENDERED_BS_SCENARIOS,
+    ...JUDGE_SCENARIOS,
     canvasMark,
     canvasTabsScenario,
     resmonFooter,

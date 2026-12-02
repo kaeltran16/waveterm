@@ -23,6 +23,9 @@ import { sentPromptsAtom } from "./agentsend";
 import { askSentKey, type AgentEntry, type AgentVM } from "./agentsviewmodel";
 import { AnswerBar } from "./answerbar";
 import { useAutoOpen } from "./autoopen";
+import { JudgeCard } from "./judgecard";
+import { anchorJudges } from "./judgemodel";
+import { judgeRecordsAtom } from "./judgestore";
 import { showEarlierTranscript } from "./livetranscript";
 import { earlierAtomFor, entriesAtomFor, waitingAtomFor } from "./livetranscriptatoms";
 import { FileLinkContext } from "./markdownmessage";
@@ -30,7 +33,7 @@ import { CommandChip, NarrationTimeline, PersonBubble } from "./narrationtimelin
 import { NoTranscript } from "./notranscript";
 import { useTurnLive, useWorkingTail } from "./nowlineview";
 import { PermissionBand } from "./permissionband";
-import { anchorMarks } from "./permissionmodel";
+import { anchorMarks, type PermissionMark, type TimelineMark } from "./permissionmodel";
 import { permissionLogAtom } from "./permissionstore";
 import { PI_HARNESS } from "./picommands";
 import { lastPrompt, pinnedPrompt, samePin, type PinnedPrompt, type RowOf } from "./pinnedprompt";
@@ -279,9 +282,33 @@ function useStableSubagents(agentId: string): SubagentVM[] | undefined {
     return useMemo(() => subs, [key]);
 }
 
+// the permission answers' rows and the judge cards, where each was raised. Kept while no card comes, goes or moves,
+// so a judge changing state redraws its card alone, not the timeline
+function useTimelineMarks(
+    model: AgentsViewModel,
+    agent: AgentVM,
+    entries: AgentEntry[],
+    marks: PermissionMark[]
+): TimelineMark[] {
+    const judges = useAtomValue(judgeRecordsAtom(agent.id));
+    const judgesKey = judges.map((r) => `${r.id}@${r.askedts}`).join(",");
+    const blockId = agent.blockId ?? "";
+    return useMemo(
+        () => [
+            ...anchorMarks(entries, marks),
+            ...anchorJudges(entries, judges).map(({ afterEntry, id }) => ({
+                afterEntry,
+                key: `judge:${id}`,
+                node: <JudgeCard model={model} agentId={agent.id} blockId={blockId} id={id} />,
+            })),
+        ],
+        [model, agent.id, blockId, entries, marks, judgesKey]
+    );
+}
+
 export function RenderedView({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const entries = useAtomValue(entriesAtomFor(agent.id));
-    const marks = useAtomValue(permissionLogAtom(agent.id));
+    const marks = useTimelineMarks(model, agent, entries, useAtomValue(permissionLogAtom(agent.id)));
     const earlier = useAtomValue(earlierAtomFor(agent.id));
     const whole = earlier === "shown";
     const feedRef = useRef<HTMLDivElement>(null);
@@ -347,13 +374,13 @@ export function RenderedView({ model, agent }: { model: AgentsViewModel; agent: 
                                     marker="data-rendered-earlier"
                                     onClick={() => fireAndForget(() => showEarlierTranscript(agent.id))}
                                 />
-                                <div data-rendered-feed ref={feedRef}>
+                                <div data-rendered-feed={agent.id} ref={feedRef}>
                                     <FileLinkContext.Provider value={openFileLink}>
                                         <NarrationTimeline
                                             key={whole ? "whole" : "tail"}
                                             entries={entries}
                                             renderers
-                                            marks={anchorMarks(entries, marks)}
+                                            marks={marks}
                                             accentLatest
                                             thoughts
                                             renderAll={whole}

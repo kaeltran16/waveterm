@@ -8,7 +8,9 @@ import { cheatsheetOpenAtom } from "@/app/cockpit/shortcuts-cheatsheet";
 import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
 import { registerModal } from "@/app/modals/modalstack";
 import { globalStore } from "@/app/store/jotaiStore";
+import { RpcApi } from "@/app/store/wshclientapi";
 import { confirmCloseSession } from "@/app/view/agents/agentactions";
+import { paneShown } from "@/app/view/agents/agentpanes";
 import { AgentsViewModel, SURFACE_ORDER, type SurfaceKey } from "@/app/view/agents/agents";
 import type { BrainstormFile } from "@/app/view/agents/brainstormmodel";
 import { pickPart, sendBrainstorm } from "@/app/view/agents/brainstormsend";
@@ -51,6 +53,7 @@ import { filesStateAtom, reloadChanges } from "@/app/view/agents/filesstore";
 import { treeModeAtom } from "@/app/view/agents/filetree";
 import { graphOnAtom, historyFiltersAtom, historyScrollAtom, refreshHistory } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { judgeModeAtom, loadJudges, setJudgeMode } from "@/app/view/agents/judgestore";
 import { railStateAtom, railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { activeReviewAtom, reviewMarksAtom } from "@/app/view/agents/reviewmarks";
@@ -1538,6 +1541,77 @@ describe("agent canvas mode keys", () => {
         expect(active("surface:next")).toBe(true);
         expect(active("agent:canvas-close")).toBe(false);
         expect(getCanvas("a1")!.mode).toBe("canvas");
+    });
+});
+
+describe("Ctrl+Shift+B with a judge", () => {
+    const inTerm: KeyContext = { surface: "agent", editable: true, modalOpen: false, leader: null };
+    let seq = 0;
+    let id = "";
+    let model: any;
+    const chord = () => buildAgentBindings(model).find((b) => b.id === "agent:view-chord")!;
+    const judged: JudgeRecord = {
+        id: "j1",
+        session: "s1",
+        blockid: "b1",
+        askedts: 1,
+        judgedts: 1,
+        judgeduuid: "u",
+        judgedtext: "t",
+        subject: "t",
+        cuttokens: 1,
+        state: "done",
+        startedts: 1,
+        model: "opus",
+    };
+    const brainstorm = () => attachBrainstorm(id, { topic: "bs", cwd: "/p" }, 0);
+    const canvas = () => attachCanvas(id, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
+
+    beforeEach(async () => {
+        id = `jc-${++seq}`;
+        model = {
+            ...stubModel(id),
+            surfaceAtom: atom<SurfaceKey>("agent"),
+            agentsAtom: atom<any[]>([{ id, name: "Agent", blockId: "b1", agent: "claude", kind: "agent" }]),
+        };
+        vi.spyOn(RpcApi, "JudgeListCommand").mockResolvedValue([judged]);
+        await loadJudges(model, id, "b1");
+    });
+
+    afterEach(() => {
+        detachBrainstorm(id);
+        detachCanvas(id);
+        vi.restoreAllMocks();
+    });
+
+    it("closes the Judge view while it is on, over a brainstorm", () => {
+        globalStore.set(viewModeAtom(id), "terminal");
+        brainstorm();
+        setJudgeMode(id, "judge");
+        expect(chord().when!(inTerm)).toBe(true);
+        chord().run(inTerm);
+        expect(globalStore.get(judgeModeAtom(id))).toBe("terminal");
+        expect(paneShown(model, id)).toBeNull();
+    });
+
+    it("closes the shown Judge tab in Rendered", () => {
+        globalStore.set(viewModeAtom(id), "rendered");
+        openWorkspaceTab(id, { kind: "judge" });
+        chord().run(inTerm);
+        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([]);
+        expect(globalStore.get(viewModeAtom(id))).toBe("rendered");
+    });
+
+    it.each([
+        { has: "a brainstorm and a canvas", arrange: [brainstorm, canvas], want: "brainstorm" },
+        { has: "a canvas", arrange: [canvas], want: "canvas" },
+        { has: "nothing else", arrange: [], want: "judge" },
+    ])("otherwise opens the agent's panes in order: with $has it opens the $want", ({ arrange, want }) => {
+        globalStore.set(viewModeAtom(id), "terminal");
+        arrange.forEach((f) => f());
+        chord().run(inTerm);
+        expect(paneShown(model, id)).toBe(want);
+        expect(globalStore.get(viewModeAtom(id))).toBe("terminal");
     });
 });
 

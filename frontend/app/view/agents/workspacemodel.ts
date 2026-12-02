@@ -28,6 +28,8 @@ export type WorkspaceTab =
     | { kind: "initiative"; effortId: string; open?: number | null }
     | { kind: "brainstorm" }
     | { kind: "canvas" }
+    // the newest /judge of the agent's session (judgepane.tsx)
+    | { kind: "judge" }
     // one row per board that drew for this agent since Arc started; closing the tab drops them all
     | { kind: "board"; boards: BoardRef[] }
     // a finished task, read from its lead's run
@@ -227,6 +229,8 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return "Final";
         case "session":
             return "Session";
+        case "judge":
+            return "Judge";
     }
 }
 

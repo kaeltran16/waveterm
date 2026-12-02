@@ -49,6 +49,7 @@ import { DOC_REVIEW_COPY, docReviewAtom, parseDocReview } from "./docreview";
 import { isFinalStageId } from "./finalstage";
 import { canHandToPhone, isHandedOver } from "./handtophone";
 import { HeaderControls } from "./headercontrols";
+import { judgeRecordsAtom } from "./judgestore";
 import { useCheckoutFacts, useRailGit } from "./railgit";
 import { railVisibleAtom, terminalFullscreenAtom } from "./railstore";
 import { remoteStatusAtom, toggleHandToPhone } from "./remotestore";
@@ -232,8 +233,9 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     // in Terminal a brainstorm or canvas takes over the center; in Rendered it is a workspace tab, which replaces the
     // header's switch
     const centerTaken = !rendered && shown != null;
+    const judged = useAtomValue(judgeRecordsAtom(agent.id)).length > 0;
     // Ctrl+Shift+B goes to the pane when the agent has one, so then only v flips the view
-    const viewToggleKeys = brainstorm != null || canvas != null ? formatChordString("v") : viewKeys("v");
+    const viewToggleKeys = brainstorm != null || canvas != null || judged ? formatChordString("v") : viewKeys("v");
     const viewToggleTitle = `${rendered ? "Show the terminal" : "Show rendered"} (${viewToggleKeys})`;
     // in Rendered the rail is gone, so its checkout facts and the run's asks waiting on you read here
     const { facts, yours } = useHeaderFacts(model, agent, rendered);
@@ -545,6 +547,18 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                             },
                         ]}
                         onChange={(m) => showPane(model, agent.id, "canvas", m === "canvas", Date.now())}
+                    />
+                ) : null}
+                {!rendered && judged ? (
+                    <Segmented
+                        role="group"
+                        ariaLabel="Show terminal or judge"
+                        value={shown === "judge" ? "judge" : "terminal"}
+                        options={[
+                            { key: "terminal", label: "Terminal" },
+                            { key: "judge", label: "Judge" },
+                        ]}
+                        onChange={(m) => showPane(model, agent.id, "judge", m === "judge", Date.now())}
                     />
                 ) : null}
                 {blockId != null ? (
