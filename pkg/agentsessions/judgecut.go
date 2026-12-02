@@ -51,8 +51,10 @@ var (
 )
 
 var (
-	headingRe     = regexp.MustCompile(`^\s{0,3}#{1,6}\s+(.*?)[\s#]*$`)
-	sentenceEndRe = regexp.MustCompile(`[.!?](\s|$)`)
+	headingRe = regexp.MustCompile(`^\s{0,3}#{1,6}\s+(.*?)[\s#]*$`)
+	fenceRe   = regexp.MustCompile("^\\s{0,3}(```|~~~)")
+	// a lowercase letter after the stop marks an abbreviation ("e.g. the"), not a sentence's end
+	sentenceEndRe = regexp.MustCompile(`[.!?](\s+[^a-z\s]|$)`)
 )
 
 // judgeLine is a transcript line with the fields only the cut reads.
@@ -192,9 +194,21 @@ func askedQuestion(rec judgeLine) string {
 }
 
 // judgedSubject names the judged message: its first markdown heading, else its first sentence.
+// fenced code is neither: a shell comment there reads as a heading.
 func judgedSubject(text string) string {
-	first := ""
+	first, fence := "", ""
 	for _, line := range strings.Split(text, "\n") {
+		if m := fenceRe.FindStringSubmatch(line); m != nil && (fence == "" || m[1] == fence) {
+			if fence == "" {
+				fence = m[1]
+			} else {
+				fence = ""
+			}
+			continue
+		}
+		if fence != "" {
+			continue
+		}
 		if m := headingRe.FindStringSubmatch(line); m != nil && m[1] != "" {
 			return trimTo(m[1], maxSubjectLen)
 		}
