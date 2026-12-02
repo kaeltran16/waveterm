@@ -1830,13 +1830,13 @@ export const briefAct = {
         await actFilter(h, ACT_EFFORT);
         const footerMenu = await actMenuClick(h, ACT_EFFORT, "Details");
         const editFooter = await lookEval(h, `
-            const save = () => [...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "Save changes");
+            const save = () => document.querySelector("[data-effort-submit]");
             const opened = await until(() => save() != null, 10000);
             await nap(300);
             const footer = save()?.parentElement;
             if (footer == null) return { opened, found: false };
             const kids = [...footer.children];
-            const cancel = kids.find((b) => (b.textContent || "").trim() === "Cancel");
+            const cancel = kids.find((b) => b.matches("[data-effort-cancel]"));
             const fr = footer.getBoundingClientRect();
             const sr = save().getBoundingClientRect();
             const cr = cancel?.getBoundingClientRect();
@@ -1865,7 +1865,7 @@ export const briefAct = {
                 editFooter.cancelRightHalf,
             detail: JSON.stringify({ menu: footerMenu, ...editFooter }),
         });
-        await h.ev(`[...document.querySelectorAll("button")].find((b) => (b.textContent || "").trim() === "Cancel")?.click()`);
+        await h.ev(`document.querySelector("[data-effort-cancel]")?.click()`);
         await actFilter(h, "");
 
         // 48. an orphaned worker's answer waits in the queue: kind word orphaned, its answer, and Acknowledge

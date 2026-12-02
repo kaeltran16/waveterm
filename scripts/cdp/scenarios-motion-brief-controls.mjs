@@ -145,7 +145,7 @@ async function openNewInitiative(h) {
 }
 
 async function closeNewInitiative(h) {
-    await h.ev(clickByText(NEW_INIT, "button", "Cancel"));
+    await h.ev(`${NEW_INIT}?.querySelector("[data-effort-cancel]")?.click()`);
     return polishWaitFor(h, `!${NEW_INIT}`, 3000);
 }
 
@@ -169,14 +169,14 @@ async function newInitiativeSteps(h, rec) {
     await h.ev(setInputExpr(NEW_INIT_TITLE, "verify motion-brief-controls"));
     await polishNap(200);
     await errorLeaveSteps(h, rec);
-    const exit = await h.ev(watchExit(`${NEW_INIT}?.parentElement`, clickByText(NEW_INIT, "button", "Cancel")));
+    const exit = await h.ev(watchExit(`${NEW_INIT}?.parentElement`, `${NEW_INIT}?.querySelector("[data-effort-cancel]")?.click()`));
     rec("2. Cancel fades the form out while it is still attached, then removes it", exitedFading(exit), JSON.stringify(exit));
 
     const reopened = (await openNewInitiative(h))
         ? await h.ev(`(() => ({
             title: ${NEW_INIT_TITLE}?.value ?? null,
             errors: ${NEW_INIT}?.querySelectorAll('[data-effort-error]').length ?? null,
-            create: [...(${NEW_INIT}?.querySelectorAll('button') ?? [])].at(-1)?.textContent.trim() ?? null,
+            create: ${NEW_INIT}?.querySelector('[data-effort-submit] [data-crossfade]')?.textContent.trim() ?? null,
         }))()`)
         : null;
     await h.shot("cdp-shots/motion-brief-controls-2-reopened.png");
@@ -533,7 +533,7 @@ export const motionBriefControls = {
     async teardown(h, ctx) {
         await h.cdp("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
         await h.ev(PEEKS_ESC).catch(() => {});
-        await h.ev(clickByText(NEW_INIT, "button", "Cancel")).catch(() => {});
+        await h.ev(`${NEW_INIT}?.querySelector("[data-effort-cancel]")?.click()`).catch(() => {});
         for (const c of ["EffortCreateCommand", "SetChannelProfileCommand", "SetRunSettingsCommand", ...START_RPCS]) {
             await releaseRpc(h, c).catch(() => {});
         }

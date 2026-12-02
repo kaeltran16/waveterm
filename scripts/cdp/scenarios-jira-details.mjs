@@ -62,9 +62,7 @@ async function openNewInitiative(h) {
 }
 
 async function closeForm(h) {
-    await h.ev(
-        `[...(${DIALOG}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Cancel")?.click()`
-    );
+    await h.ev(`${DIALOG}?.querySelector("[data-effort-cancel]")?.click()`);
     await polishWaitFor(h, `${FIELD} == null`, WAIT_MS);
 }
 
@@ -236,9 +234,7 @@ export const jiraDetails = {
                 return { oid: c?.getAttribute('data-effort-parent-chosen') ?? null, text: ${flat("c")}, width: window.innerWidth };
             })()`);
             await h.shot("cdp-shots/jira-details-parent.png");
-            await h.ev(
-                `[...(${DIALOG}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Save changes")?.click()`
-            );
+            await h.ev(`${DIALOG}?.querySelector("[data-effort-submit]")?.click()`);
             const saved = await polishWaitFor(h, `${PARENT_FIELD} == null && document.querySelector('[data-effort-parent-chosen]') == null`, WAIT_MS);
             let parentoid = null;
             for (let waited = 0; waited < WAIT_MS && parentoid !== ctx.parentoid; waited += 250) {
