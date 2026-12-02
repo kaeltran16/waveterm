@@ -31,6 +31,7 @@ const (
 	// mirrors jarvis.IsBrainstormSession, which this package cannot import without pulling in the store
 	stageRoleBuilderCheck    = "builder-check"
 	stageRoleBrainstormJudge = "brainstorm-judge"
+	stageRoleMiniJudge       = "mini-judge"
 )
 
 // RunInfo is a run with its project name, which the caller resolves: the channel's name, else the base name of
@@ -193,7 +194,8 @@ func evidenceLines(r *waveobj.Run) []string {
 }
 
 func skipped(r *waveobj.Run) bool {
-	return r.WorkflowScan != nil || r.StageRole == stageRoleBuilderCheck || r.StageRole == stageRoleBrainstormJudge
+	return r.WorkflowScan != nil || r.StageRole == stageRoleBuilderCheck || r.StageRole == stageRoleBrainstormJudge ||
+		r.StageRole == stageRoleMiniJudge
 }
 
 func (b Block) text(goal string) string {

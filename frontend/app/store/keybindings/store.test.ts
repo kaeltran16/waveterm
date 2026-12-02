@@ -23,6 +23,7 @@ import {
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
@@ -585,9 +586,9 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             detachCanvas("a1");
         }
 
-        // the focus id, the roster, the terminal roster, and the focused agent's canvas, brainstorm, workspace, view
-        // and picker flip atoms are watched by watchFocusedCanvas, not listed; a1 is not in the stub roster, so its
-        // block id is ""
+        // the focus id, the roster, the terminal roster, and the focused agent's canvas, brainstorm, workspace, view,
+        // picker flip, judge records and judge mode atoms are watched by watchFocusedCanvas, not listed; a1 is not in
+        // the stub roster, so its block id is ""
         const registered = new Set<unknown>([
             ...PREDICATE_ATOMS,
             model.focusIdAtom,
@@ -598,6 +599,8 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             workspaceAtom("a1"),
             viewModeAtom("a1"),
             pickerFlipAtom("a1"),
+            judgeRecordsAtom("a1"),
+            judgeModeAtom("a1"),
         ]);
         const missing = [...seen].filter((a) => !registered.has(a));
         const unused = PREDICATE_ATOMS.filter((a) => !seen.has(a));

@@ -31,6 +31,7 @@ declare global {
         | "remote:status"
         | "effort:update"
         | "board:update"
+        | "judge:update"
     ;
 
     type WaveEvent = {
@@ -63,7 +64,8 @@ declare global {
         { event: "memhygiene:update"; data?: null; } | 
         { event: "remote:status"; data?: RemoteStatusData; } | 
         { event: "effort:update"; data?: null; } | 
-        { event: "board:update"; data?: BoardUpdateData; }
+        { event: "board:update"; data?: BoardUpdateData; } | 
+        { event: "judge:update"; data?: null; }
     );
 
 }

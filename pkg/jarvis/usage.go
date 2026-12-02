@@ -32,14 +32,17 @@ const (
 	UsageRole_BuilderCheck = "builder-check"
 	// UsageRole_BrainstormJudge is a run's StageRole as well: the one-shot judge of a brainstorm's approach question.
 	UsageRole_BrainstormJudge = "brainstorm-judge"
+	// UsageRole_MiniJudge is a run's StageRole as well: the one-shot judge /judge starts on an agent's proposal.
+	UsageRole_MiniJudge = "mini-judge"
 	// UsageRole_WorkflowScan is the role of a scan run's Sonnet pass, recorded as a ConsultSession on the run.
 	UsageRole_WorkflowScan = "workflow-scan"
 )
 
-// IsBrainstormSession reports the run of a brainstorm's one-shot session: a builder check or an approach judge. It
-// is bookkeeping for the session's usage and transcript, so the lists and attention a person reads leave it out.
+// IsBrainstormSession reports the run of a one-shot judging session an agent's pane shows: a brainstorm's builder
+// check or approach judge, or a /judge. It is bookkeeping for the session's usage and transcript, so the lists and
+// attention a person reads leave it out.
 func IsBrainstormSession(r *waveobj.Run) bool {
-	return r.StageRole == UsageRole_BuilderCheck || r.StageRole == UsageRole_BrainstormJudge
+	return r.StageRole == UsageRole_BuilderCheck || r.StageRole == UsageRole_BrainstormJudge || r.StageRole == UsageRole_MiniJudge
 }
 
 // UsageRole is the part a run played in its dag: a dag-level judging session (its StageRole), the child that

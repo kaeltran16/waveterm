@@ -39,12 +39,13 @@ function withTabs(...tabs: WorkspaceTab[]): WorkspaceState {
 }
 
 describe("tabKey", () => {
-    it("keys one tab per run, per file path, and one each for changes, brainstorm and canvas", () => {
+    it("keys one tab per run, per file path, and one each for changes, brainstorm, canvas and judge", () => {
         expect(tabKey(run("r1"))).toBe("run:r1");
         expect(tabKey(file("src/a.ts", 3))).toBe("file:src/a.ts");
         expect(tabKey(changes)).toBe("changes");
         expect(tabKey({ kind: "brainstorm" })).toBe("brainstorm");
         expect(tabKey({ kind: "canvas" })).toBe("canvas");
+        expect(tabKey({ kind: "judge" })).toBe("judge");
     });
 
     it("keys one Task tab per run's task and one Final tab per run, whatever its round", () => {
@@ -271,9 +272,10 @@ describe("tabLabel", () => {
         expect(tabLabel(initiative("e1"), undefined)).toBe("Initiative");
     });
 
-    it("names a Task tab by its task id and the Final tab plainly", () => {
+    it("names a Task tab by its task id, and the Final and Judge tabs plainly", () => {
         expect(tabLabel({ kind: "task", runId: "r1", taskId: "t-4" }, undefined)).toBe("Task · t-4");
         expect(tabLabel({ kind: "final", runId: "r1", round: 2 }, undefined)).toBe("Final");
+        expect(tabLabel({ kind: "judge" }, undefined)).toBe("Judge");
     });
 });
 

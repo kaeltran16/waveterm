@@ -93,6 +93,7 @@ describe("groupRunSessions", () => {
         const listed = withoutBrainstormSessions([
             mk({ id: "bc", runid: "rb", role: "builder-check" }),
             mk({ id: "bj", runid: "rj", role: "brainstorm-judge" }),
+            mk({ id: "mj", runid: "rm", role: "mini-judge" }),
             mk({ id: "pr", runid: "r1", role: "plan-reviewer" }),
             mk({ id: "solo" }),
         ]);

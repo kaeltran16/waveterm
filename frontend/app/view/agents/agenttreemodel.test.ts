@@ -319,6 +319,60 @@ describe("buildAgentTree with a brainstorm judge", () => {
     });
 });
 
+describe("buildAgentTree with a quick judge", () => {
+    // a /judge's run names the agent it judges by that agent's Claude session (brainstormlead claude:<session id>)
+    const AGENT_SESSION = "/home/u/.claude/projects/home-u-waveterm/sess-a.jsonl";
+    const judgeRun = (oid: string, status: string, report?: string): Run =>
+        ({ oid, stagerole: "mini-judge", brainstormlead: "claude:sess-a", status, report }) as Run;
+    const judge = (id: string, runId: string): AgentVM => ({ ...vm(id, "working", WAVE), runId });
+    const tree = (agents: AgentVM[], runs: Run[]) =>
+        buildAgentTree(
+            agents,
+            lineageOf(agents, {
+                run: (id) => runs.find((r) => r.oid === id),
+                dag: () => undefined,
+                block: () => undefined,
+                digests: {},
+            })
+        );
+    const shape = (rows: AgentTreeRow[]) =>
+        rows.map((r) =>
+            r.kind === "group"
+                ? `group:${r.project}:${r.count}:${r.attn}`
+                : r.kind === "check"
+                  ? `  check:${r.agent.id}:${r.stageRole}:${r.state}`
+                  : `${r.kind}:${"agent" in r ? r.agent?.id : ""}`
+        );
+
+    it.each([
+        ["executing", undefined, "reading"],
+        ["done", "the verdict", "answered"],
+        ["cancelled", undefined, "failed"],
+        ["blocked", undefined, "failed"],
+    ])("nests a %s judge under the agent whose session its run names, as %s", (status, report, state) => {
+        const rows = tree([judge("jd", "jdg-1"), vm("ag", "idle", AGENT_SESSION)], [judgeRun("jdg-1", status, report)]);
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "parent:ag", `  check:jd:mini-judge:${state}`]);
+    });
+
+    it("nests two judges of one agent under it", () => {
+        const rows = tree(
+            [vm("ag", "idle", AGENT_SESSION), judge("jd1", "jdg-1"), judge("jd2", "jdg-2")],
+            [judgeRun("jdg-1", "done", "the verdict"), judgeRun("jdg-2", "executing")]
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:3:0",
+            "parent:ag",
+            "  check:jd1:mini-judge:answered",
+            "  check:jd2:mini-judge:reading",
+        ]);
+    });
+
+    it("gives a judge a plain row once its agent's tab is gone", () => {
+        const rows = tree([judge("jd", "jdg-1"), vm("other", "idle", WAVE)], [judgeRun("jdg-1", "executing")]);
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "parent:jd", "parent:other"]);
+    });
+});
+
 describe("buildAgentTree with run lineage", () => {
     const task = (id: string, state: string): TaskNode => ({ id, label: id, state }) as TaskNode;
     const run = (runId: string, tasks: TaskNode[], digest?: DagStatusDigest): RunInfo => ({

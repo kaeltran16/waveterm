@@ -31,6 +31,7 @@ import {
     Maximize2,
     Minimize2,
     PanelRight,
+    Scale,
     Shapes,
     ShieldCheck,
     Workflow,
@@ -51,6 +52,7 @@ import { childAsksAtom } from "./childaskstore";
 import type { RunWait } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { runTabDot, tabNeeds, type TabDot } from "./cockpitzoommodel";
+import { JudgePane } from "./judgepane";
 import { useRunInfo } from "./runlineagestore";
 import { useRunAsks } from "./runrailsections";
 import { WorkspaceBoardTab } from "./workspaceboardtab";
@@ -96,6 +98,7 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
     task: ListChecks,
     final: ShieldCheck,
     session: Gauge,
+    judge: Scale,
 };
 
 const MIDDLE_BUTTON = 1;
@@ -582,6 +585,8 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
                 <FinalTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "session" ? (
                 <SessionTab model={model} agent={agent} tab={tab} />
+            ) : tab.kind === "judge" ? (
+                <JudgePane agent={agent} inTab />
             ) : (
                 <WorkspaceCanvasTab model={model} agent={agent} />
             )}

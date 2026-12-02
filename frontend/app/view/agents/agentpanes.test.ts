@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { RpcApi } from "@/app/store/wshclientapi";
 import { atom } from "jotai";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paneShown, showPane } from "./agentpanes";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { attachBrainstorm, detachBrainstorm, getBrainstorm, setBrainstormMode } from "./brainstormstore";
 import { isUnseen } from "./canvasmodel";
 import { attachCanvas, detachCanvas, getCanvas, setCanvasMode, updateCanvas } from "./canvasstore";
+import { judgeModeAtom, loadJudges, setJudgeMode } from "./judgestore";
 import { pickerFlipAtom, viewModeAtom } from "./renderedmode";
 import { focusSubagentAtom } from "./subagentsstore";
 import { activateWorkspaceTab, openWorkspaceTab, setWorkspaceCollapsed, workspaceAtom } from "./workspacestore";
@@ -41,6 +43,27 @@ function view(mode: "rendered" | "terminal") {
 const brainstorm = () => attachBrainstorm(id, { topic: "lag", cwd: "/p" }, 0);
 const canvas = () => attachCanvas(id, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
 
+const judgeRec = (jid: string, state: string): JudgeRecord => ({
+    id: jid,
+    session: "s1",
+    blockid: `block-${id}`,
+    askedts: 1,
+    judgedts: 1,
+    judgeduuid: "u",
+    judgedtext: "t",
+    subject: "t",
+    cuttokens: 1,
+    state,
+    startedts: 1,
+    model: "opus",
+});
+
+// the server's list of the agent's judges, as JudgeListCommand answers it
+async function listJudges(...records: JudgeRecord[]) {
+    vi.spyOn(RpcApi, "JudgeListCommand").mockResolvedValue(records);
+    await loadJudges(model, id, `block-${id}`);
+}
+
 beforeEach(() => {
     id = `ap-${++seq}`;
     model = fakeModel([claude(id)]);
@@ -50,6 +73,58 @@ beforeEach(() => {
 afterEach(() => {
     detachBrainstorm(id);
     detachCanvas(id);
+    vi.restoreAllMocks();
+});
+
+describe("a judge", () => {
+    it("in Rendered is shown while its tab is active, and only once the agent has a judge", async () => {
+        view("rendered");
+        openWorkspaceTab(id, { kind: "judge" });
+        expect(paneShown(model, id)).toBeNull();
+        await listJudges(judgeRec("j1", "done"));
+        expect(paneShown(model, id)).toBe("judge");
+        openWorkspaceTab(id, { kind: "changes", selected: null });
+        expect(paneShown(model, id)).toBeNull();
+    });
+
+    it("in Terminal is shown while its view is on, over a shown brainstorm, until the brainstorm is shown again", async () => {
+        view("terminal");
+        brainstorm();
+        await listJudges(judgeRec("j1", "done"));
+        showPane(model, id, "brainstorm", true, 1);
+        showPane(model, id, "judge", true, 2);
+        expect(paneShown(model, id)).toBe("judge");
+        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([]);
+        showPane(model, id, "judge", false, 3);
+        expect(paneShown(model, id)).toBe("brainstorm");
+        showPane(model, id, "judge", true, 4);
+        showPane(model, id, "brainstorm", true, 5);
+        expect(paneShown(model, id)).toBe("brainstorm");
+    });
+
+    it("starting in Rendered opens its tab active; the first list, a reload, opens nothing", async () => {
+        view("rendered");
+        openWorkspaceTab(id, { kind: "changes", selected: null });
+        await listJudges(judgeRec("j1", "picking"));
+        expect(globalStore.get(workspaceAtom(id)).active).toBe("changes");
+        await listJudges(judgeRec("j1", "done"), judgeRec("j2", "picking"));
+        expect(globalStore.get(workspaceAtom(id)).active).toBe("judge");
+        expect(globalStore.get(judgeModeAtom(id))).toBe("terminal");
+    });
+
+    it("starting in Terminal opens the Judge view in the center; landing behind Changes in Rendered dots its tab", async () => {
+        view("terminal");
+        await listJudges();
+        await listJudges(judgeRec("j1", "picking"));
+        expect(paneShown(model, id)).toBe("judge");
+        setJudgeMode(id, "terminal");
+        view("rendered");
+        openWorkspaceTab(id, { kind: "changes", selected: null });
+        await listJudges(judgeRec("j1", "done"));
+        const ws = globalStore.get(workspaceAtom(id));
+        expect(ws.active).toBe("changes");
+        expect(ws.unseen).toEqual(["judge"]);
+    });
 });
 
 describe("paneShown in Rendered", () => {

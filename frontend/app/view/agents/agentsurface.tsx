@@ -44,6 +44,8 @@ import { autoOpenedAskIdsAtom, docReviewAtom, shouldAutoOpen } from "./docreview
 import { EndedTranscript } from "./endedtranscript";
 import { finalRowFocusId } from "./finalstage";
 import { FinalStagePane } from "./finalstagepane";
+import { JudgePane } from "./judgepane";
+import { useJudgeWatcher } from "./judgestore";
 import { rosterSeededAtom } from "./liveagents";
 import { terminalFullscreenAtom } from "./railstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
@@ -84,6 +86,7 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const compacted = brainstorm?.file?.compacted;
     const showCompacted = shown == null && compacted != null && compacted > brainstorm!.lastViewedMs;
     useCanvasPoller(model, agent);
+    useJudgeWatcher(model);
     // ended workers and the final stage win over Rendered
     const viewMode = effectiveViewMode(
         useAtomValue(viewModeAtom(agent?.id ?? "")),
@@ -97,8 +100,8 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const inRendered = rendersUnder && !showSub;
     // the workspace pane in the rail's place: Rendered, or a finished row whatever the view
     const paneSide = agent != null && transcriptLook(agent.id, rendersUnder) && !showSub;
-    // in Terminal a brainstorm or canvas takes over the center, hiding the terminal and the rail; Rendered keeps the
-    // transcript and shows it as a workspace tab
+    // in Terminal a brainstorm, canvas or judge takes over the center, hiding the terminal and the rail; Rendered keeps
+    // the transcript and shows it as a workspace tab
     const centerPane = rendersUnder ? null : shown;
     const paneMode = centerPane != null;
     const ws = useAtomValue(workspaceAtom(agent?.id ?? ""));
@@ -317,6 +320,16 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                                         className="flex min-h-0 flex-1 flex-col"
                                     >
                                         <CanvasPane model={model} agent={agent} />
+                                    </motion.div>
+                                ) : centerPane === "judge" ? (
+                                    <motion.div
+                                        key={agent.id}
+                                        variants={viewFade}
+                                        initial="initial"
+                                        animate="animate"
+                                        className="flex min-h-0 flex-1 flex-col"
+                                    >
+                                        <JudgePane agent={agent} />
                                     </motion.div>
                                 ) : agent.blockId == null ? (
                                     <div className="flex flex-1 items-center justify-center text-[13px] text-muted">

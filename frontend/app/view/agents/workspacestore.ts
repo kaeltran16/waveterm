@@ -58,6 +58,11 @@ function apply(agentId: string, step: (s: WorkspaceState) => WorkspaceState): vo
     globalStore.set(a, step(globalStore.get(a)));
 }
 
+// a transition decided elsewhere (judgemodel's applyJudgeArrival)
+export function stepWorkspace(agentId: string, step: (s: WorkspaceState) => WorkspaceState): void {
+    apply(agentId, step);
+}
+
 export function openWorkspaceTab(agentId: string, tab: WorkspaceTab): void {
     apply(agentId, (s) => openTab(s, tab));
 }

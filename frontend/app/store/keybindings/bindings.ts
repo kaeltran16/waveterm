@@ -86,6 +86,7 @@ import {
 } from "@/app/view/agents/githistorystore";
 import { canHandToPhone } from "@/app/view/agents/handtophone";
 import { anyFilterActive } from "@/app/view/agents/historyquery";
+import { judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pressMemoryRow, shownMemoryKey, stepMemorySelection, undoMemoryLine } from "@/app/view/agents/memorystore";
 import { railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { toggleHandToPhone } from "@/app/view/agents/remotestore";
@@ -1160,6 +1161,11 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // in Terminal an agent with a brainstorm never shows its canvas, so the canvas keys stand down for it there; in
     // Rendered its canvas is a tab of its own
     const canvas = () => (rendered() || brainstorm() == null ? focusedCanvas(model) : null);
+    // the focused agent's session has a judge to show
+    const judged = () => {
+        const id = focusId();
+        return id != null && globalStore.get(judgeRecordsAtom(id)).length > 0;
+    };
     // in Terminal a shown brainstorm or canvas hides the rail and the terminal, so their keys stand down there; in
     // Rendered it is a tab beside the transcript, whose keys stay
     const centerFree = () => shown() == null || rendered();
@@ -1711,19 +1717,25 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // b and c only fire off the terminal, and Ctrl+G b / c are Code / Jarvis, so this is the one door
             // that works while typing. A terminal sends it as plain ^B, so no TUI can bind it apart from Ctrl+B.
-            // Not gated on editable, like F11. The brainstorm wins over the canvas: in Terminal an agent with a
-            // brainstorm never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas
-            // tab. With neither it flips Terminal / Rendered, so the composer has the same door back
+            // Not gated on editable, like F11. The shown Judge view closes first, its door back. Otherwise the
+            // brainstorm wins over the canvas, and the canvas over the judge: in Terminal an agent with a brainstorm
+            // never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas tab. With
+            // none it flips Terminal / Rendered, so the composer has the same door back
             id: "agent:view-chord",
             keys: "Ctrl:Shift:b",
             group: "Agent",
-            label: "Switch the terminal with the agent's brainstorm, canvas or Rendered view (works inside the terminal)",
+            label: "Switch the terminal with the agent's brainstorm, canvas, judge or Rendered view (works inside the terminal)",
             when: (ctx) =>
                 ctx.surface === "agent" &&
                 !ctx.modalOpen &&
-                (brainstorm() != null || canvas() != null || renderableId() != null),
+                (brainstorm() != null || canvas() != null || judged() || renderableId() != null),
             run: () => {
-                const kind = brainstorm() != null ? "brainstorm" : canvas() != null ? "canvas" : null;
+                if (shown() === "judge") {
+                    showPane(model, focusId()!, "judge", false, Date.now());
+                    return;
+                }
+                const kind: PaneKind | null =
+                    brainstorm() != null ? "brainstorm" : canvas() != null ? "canvas" : judged() ? "judge" : null;
                 if (kind != null) {
                     showPane(model, focusId()!, kind, shown() !== kind, Date.now());
                     return;

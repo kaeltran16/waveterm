@@ -719,8 +719,8 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     // draws the registered tool output cards open under their rows; only the rendered view sets it,
     // since always-open cards would bloat the cockpit's narrow cards
     renderers?: boolean;
-    // session-local rows the rendered view records after answering a permission prompt, each drawn after the item
-    // holding entry afterEntry - 1
+    // session-local rows the rendered view records after answering a permission prompt, and its judge cards, each
+    // drawn after the item holding entry afterEntry - 1
     marks?: TimelineMark[];
     // draws a thinking-only message as a muted line between steps; only the rendered view sets it
     thoughts?: boolean;
@@ -801,11 +801,17 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         );
 
     const placed = placeMarks(visibleItems, marks ?? []);
-    // a mark arrives when the reader answers a permission prompt, so it enters as the feed's other rows do
+    // a mark arrives when the reader answers a permission prompt or types /judge, so it enters as the feed's other
+    // rows do
     const markRows = (list: TimelineMark[] | undefined) =>
         (list ?? []).map((m, k) => (
-            <motion.div key={`pm${m.afterEntry}-${k}`} variants={viewFade} initial="initial" animate="animate">
-                <PermissionMarkRow text={m.text} compact={isCompact} />
+            <motion.div
+                key={"node" in m ? m.key : `pm${m.afterEntry}-${k}`}
+                variants={viewFade}
+                initial="initial"
+                animate="animate"
+            >
+                {"node" in m ? m.node : <PermissionMarkRow text={m.text} compact={isCompact} />}
             </motion.div>
         ));
     const withMarks = (rows: React.ReactNode[]) => [
@@ -834,6 +840,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                 <motion.div
                     key={item.index}
                     data-find-turn
+                    data-entry-index={item.index}
                     className={cn(
                         "min-w-0",
                         isCompact ? "my-3 text-[13px] leading-[1.55]" : "my-[18px] text-[14px] leading-[1.6]",

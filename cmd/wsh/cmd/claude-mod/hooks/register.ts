@@ -11,6 +11,7 @@ import type { McpToggle, Session } from "./control-core";
 import { ALL_CATEGORIES, applyEdit, goalpostNote, goalpostRole, inspectChange, inspectCommand } from "./goalpost-core";
 import type { GoalpostFinding } from "./goalpost-core";
 import { denial } from "./guard-core";
+import { judgeArgs, judgeText } from "./judge-core";
 import {
     actionEnded,
     hold,
@@ -98,6 +99,23 @@ function publishCommandsAtStart($: EngineInterface): void {
         commandsTimer = $.clock.after(10_000, () => void publishCommands($));
     } catch (err) {
         $.ui.log(`arc: scheduling the slash commands' second publish failed: ${String(err)}`, { to: "debug" });
+    }
+}
+
+const JUDGE_COMMAND = "judge";
+
+// declares /judge for this session, only inside Arc: outside it `wsh judge` has no block to judge. registering a name
+// again replaces it, so a /clear or a reload running session.start again is harmless
+async function registerJudge($: EngineInterface): Promise<void> {
+    try {
+        await $.command.register({
+            name: JUDGE_COMMAND,
+            description: "Have a fresh session check this agent's last proposal; the verdict lands in Arc's Judge tab",
+            argumentHint: "[again] [what to look at]",
+            immediate: true,
+        });
+    } catch (err) {
+        $.ui.log(`arc: registering /judge failed: ${String(err)}`, { to: "debug" });
     }
 }
 
@@ -522,9 +540,25 @@ export const register: Register = (on) => {
         const started = await next(e);
         if (active) {
             void listenToCockpit($);
+            // before the publish, so the list the Rendered box's `/` panel reads holds it
+            await registerJudge($);
             publishCommandsAtStart($);
         }
         return started;
+    });
+
+    // the line is for the person alone: the agent never sees the command or its output, as it never sees the judge
+    on("command.run", { command: JUDGE_COMMAND }, async ($, e, next) => {
+        if (!active) {
+            return next(e);
+        }
+        try {
+            const ran = await $.process.run([WSH, ...judgeArgs(e.args)], { timeoutMs: 30_000 });
+            return { text: judgeText(ran), isTextDisplayOnly: true };
+        } catch (err) {
+            $.ui.log(`arc: wsh judge failed: ${String(err)}`, { to: "debug" });
+            return { text: `could not run wsh judge: ${String(err)}`, isTextDisplayOnly: true };
+        }
     });
 
     on("session.measure", async ($, e, next) => {

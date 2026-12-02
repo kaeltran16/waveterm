@@ -3,10 +3,9 @@
 //
 // Pure view-model logic for the Agent surface's left tree. No React, no Wave runtime imports.
 // Produces group headers, agent rows, each orchestrator run's workers nested under its lead, and a brainstorm's
-// builder-check reviewer and judge nested under the brainstorming agent, and each agent-started worker nested under the
-// agent that started it; subagent
-// children are read from per-block atoms in the component (they're ephemeral and keyed by block ORef), so
-// they stay out of this pure helper.
+// builder-check reviewer and judge nested under the brainstorming agent, a /judge's session under the agent it judges,
+// and each agent-started worker nested under the agent that started it; subagent children are read from per-block
+// atoms in the component (they're ephemeral and keyed by block ORef), so they stay out of this pure helper.
 
 import { displayAgeMs, formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
@@ -21,6 +20,7 @@ import {
     holdsTask,
     isEndedWorkerId,
     mergeGateLine,
+    MINI_JUDGE_ROLE,
     NO_LINEAGE,
     PLAN_REVIEWER_ROLE,
     planReviewerOf,
@@ -421,6 +421,14 @@ export function buildAgentTree(
             }
         }
     }
+    // a /judge's run names its agent by that agent's Claude session rather than by a record on the agent's tab
+    const byId = new Map(agents.map((a) => [a.id, a]));
+    for (const [runId, { ownerId, state }] of Object.entries(lineage.judges ?? {})) {
+        const owner = byId.get(ownerId);
+        if (owner != null && lineage.roles[ownerId] == null && !checkOwners.has(runId)) {
+            checkOwners.set(runId, { owner, stageRole: MINI_JUDGE_ROLE, state });
+        }
+    }
     type Nested = { agent: AgentVM; stageRole: string; state: BuilderCheckRecord["state"] };
     const checks = new Map<string, Nested[]>(); // by the brainstorming agent's id
 
@@ -447,7 +455,6 @@ export function buildAgentTree(
         }
         return !(a.runId != null && checkOwners.has(a.runId));
     };
-    const byId = new Map(agents.map((a) => [a.id, a]));
     const parentOf = (a: AgentVM): AgentVM | undefined => {
         const p = a.parentTabId != null ? byId.get(a.parentTabId) : undefined;
         return p != null && isPlain(p) ? p : undefined;

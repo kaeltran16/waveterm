@@ -238,4 +238,9 @@ describe("anchorMarks", () => {
     it("is dropped when older than every stamped call", () => {
         expect(anchorMarks([done("npm test", 2000), prose("ok", 3000)], [mark])).toEqual([]);
     });
+
+    it("carries a host's own mark fields in place of a text", () => {
+        const entries = [user("go", 1000), ran, user("next", 2000)];
+        expect(anchorMarks(entries, [{ ts: 1500, key: "judge:j1" }])).toEqual([{ afterEntry: 2, key: "judge:j1" }]);
+    });
 });

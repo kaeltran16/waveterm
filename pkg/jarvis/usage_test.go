@@ -161,6 +161,7 @@ func TestIsBrainstormSession(t *testing.T) {
 	}{
 		{waveobj.Run{StageRole: UsageRole_BuilderCheck}, true},
 		{waveobj.Run{StageRole: UsageRole_BrainstormJudge}, true},
+		{waveobj.Run{StageRole: UsageRole_MiniJudge}, true},
 		{waveobj.Run{}, false},
 		{waveobj.Run{StageRole: UsageRole_PlanReviewer}, false},
 		{waveobj.Run{TaskId: "t-1", Review: true}, false},
