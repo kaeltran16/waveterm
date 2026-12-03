@@ -13,6 +13,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/consult"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
@@ -41,7 +42,8 @@ func (f *fakes) setRunning(blockId string, running bool) {
 
 // the first tick owes the idle line and delivers it ahead of the stop; the second, the sweep having ended idle, stops
 func TestIdleConductorIsStoppedOnlyWithNothingLeftToWaitOn(t *testing.T) {
-	pastThreshold := -orchestrate.WorkerCacheTTL - time.Minute
+	// a conductor runs on the long prompt cache, so the workers' short one is no reason to stop it
+	pastThreshold := -consult.LongSessionCacheLife - time.Minute
 	cases := []struct {
 		name          string
 		idleFor       time.Duration
@@ -49,9 +51,9 @@ func TestIdleConductorIsStoppedOnlyWithNothingLeftToWaitOn(t *testing.T) {
 		stopped       bool
 		typed         []string
 	}{
-		{"idle past the threshold", pastThreshold, false, true, []string{lineIdle}},
-		{"idle past the threshold with a running worker", pastThreshold, true, false, nil},
-		{"idle under the threshold", -time.Minute, false, false, []string{lineIdle}},
+		{"idle past the long cache", pastThreshold, false, true, []string{lineIdle}},
+		{"idle past the long cache with a running worker", pastThreshold, true, false, nil},
+		{"idle past the workers' cache, under the long one", -orchestrate.WorkerCacheTTL - time.Minute, false, false, []string{lineIdle}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

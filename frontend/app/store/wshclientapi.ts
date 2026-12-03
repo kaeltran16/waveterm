@@ -564,6 +564,12 @@ export class RpcApiType {
         return client.wshRpcCall("effortmutate", data, opts);
     }
 
+    // command "effortreground" [call]
+    EffortRegroundCommand(client: WshClient, data: CommandEffortRegroundData, opts?: RpcOpts): Promise<CommandEffortRegroundRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortreground", data, opts);
+        return client.wshRpcCall("effortreground", data, opts);
+    }
+
     // command "eventpublish" [call]
     EventPublishCommand(client: WshClient, data: WaveEvent, opts?: RpcOpts): Promise<void> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "eventpublish", data, opts);

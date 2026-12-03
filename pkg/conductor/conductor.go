@@ -77,7 +77,7 @@ func Start(ctx context.Context, effortOID, workspaceId, runtime, prompt string) 
 // and points the conductor at its skill.
 func launchPrompt(e *waveobj.Effort, extra string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are the conductor of the autonomous initiative %q (effort %s).\n", e.Title, e.OID)
+	fmt.Fprintln(&b, identityLine(e))
 	if goal := strings.TrimSpace(e.Autonomy.Goal); goal != "" {
 		fmt.Fprintf(&b, "What it should achieve: %s\n", goal)
 	}
@@ -103,6 +103,13 @@ func launchPrompt(e *waveobj.Effort, extra string) string {
 		b.WriteString("\n\n" + extra)
 	}
 	return b.String()
+}
+
+// freshPrompt opens the fresh session Arc starts in a conductor's own tab once its compaction stopped freeing room: the
+// kickoff is done, the start counts as a restart, and the lines owed follow.
+func freshPrompt(e *waveobj.Effort, lines []string) string {
+	return fmt.Sprintf("%s\nIts kickoff is done (%s); Arc ended your previous session in this tab to free context. Treat this start as `%s`.\nLoad the %s skill now and follow it.\n\n%s",
+		identityLine(e), e.Autonomy.Kickoff, lineRestarted, conductorSkill, strings.Join(lines, "\n"))
 }
 
 // Gone reports a conductor whose tab was closed: the lines owed to it wait until a new conductor is started.

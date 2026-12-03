@@ -131,6 +131,7 @@ func StartSession(ctx context.Context, s SessionStart) (string, error) {
 	blockMeta := workerBlockMeta(launch, s.Cwd, sessionId, prompt)
 	// no parent waits on it
 	delete(blockMeta, MetaNoticeOwed)
+	blockMeta[waveobj.MetaKey_CmdEnv] = longCacheEnv(blockMeta)
 	return launchTab(ctx, tabLaunch{
 		spec: jarvis.AgentTabSpec{WorkspaceId: s.WorkspaceId, TabName: s.Name, TabMeta: tabMeta, BlockMeta: blockMeta},
 		cwd:  s.Cwd, harness: launch.Harness,
@@ -305,6 +306,15 @@ func workerBlockMeta(l Launch, cwd, sessionId, prompt string) waveobj.MetaMapTyp
 		MetaSessionId:                 sessionId,
 		MetaNoticeOwed:                true,
 	}
+}
+
+// longCacheEnv is the block's cmd:env with the prompt cache at consult.LongSessionCacheTTL: a session no agent starts
+// (a conductor) waits on runs that outlast the workers' short cache.
+func longCacheEnv(meta waveobj.MetaMapType) map[string]any {
+	env := map[string]any{}
+	maps.Copy(env, meta.GetMap(waveobj.MetaKey_CmdEnv))
+	env[consult.PromptCacheTTLEnv] = consult.LongSessionCacheTTL
+	return env
 }
 
 // abandon undoes an admitted start that failed before its process ran.

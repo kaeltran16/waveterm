@@ -356,6 +356,10 @@ func TestStartSessionOpensAnUnparentedSessionWithPermissionsSkipped(t *testing.T
 	if m.HasKey(MetaNoticeOwed) || m.GetString(waveobj.MetaKey_CmdCwd, "") != dir {
 		t.Errorf("block meta %v: want cwd %s and no notice owed (it has no parent)", m, dir)
 	}
+	// it waits on runs that outlast the workers' short cache
+	if env := m.GetMap(waveobj.MetaKey_CmdEnv); !reflect.DeepEqual(env, waveobj.MetaMapType{consult.PromptCacheTTLEnv: consult.LongSessionCacheTTL}) {
+		t.Errorf("cmd:env %v, want the long cache TTL", env)
+	}
 	if len(*started) != 1 || memgate.LiveClaimsForTest() != 1 {
 		t.Errorf("started %v with %d claims, want one start through the gate", *started, memgate.LiveClaimsForTest())
 	}

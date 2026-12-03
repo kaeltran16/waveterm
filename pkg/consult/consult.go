@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
@@ -73,6 +74,19 @@ const PromptCacheTTLEnv = "CLAUDE_CODE_PROMPT_CACHE_TTL"
 
 // ShortSessionCacheTTL is the PromptCacheTTLEnv value for a session no person pauses in.
 const ShortSessionCacheTTL = "5m"
+
+// LongSessionCacheTTL is the PromptCacheTTLEnv value for a session that waits past ShortSessionCacheTTL between turns:
+// a conductor waits on runs, which outlast 5m, so on the short TTL every wake re-wrote its whole context.
+const LongSessionCacheTTL = "1h"
+
+// LongSessionCacheLife is LongSessionCacheTTL as a duration.
+var LongSessionCacheLife = func() time.Duration {
+	d, err := time.ParseDuration(LongSessionCacheTTL)
+	if err != nil {
+		panic("consult.LongSessionCacheTTL is not a duration: " + err.Error())
+	}
+	return d
+}()
 
 // runtimeSpecs is keyed by the FE Runtime identifier.
 //

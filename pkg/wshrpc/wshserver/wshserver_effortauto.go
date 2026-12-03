@@ -249,6 +249,11 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 	})
 }
 
+// EffortRegroundCommand is the opening a compaction dropped, for the calling conductor's SessionStart hook.
+func (ws *WshServer) EffortRegroundCommand(ctx context.Context, data wshrpc.CommandEffortRegroundData) (*wshrpc.CommandEffortRegroundRtnData, error) {
+	return &wshrpc.CommandEffortRegroundRtnData{Text: conductor.Reground(ctx, data.BlockORef)}, nil
+}
+
 // tabOfBlock is the "tab:<id>" holding a "block:<id>", "" when there is none.
 func tabOfBlock(ctx context.Context, blockORef string) string {
 	oref, err := waveobj.ParseORef(blockORef)

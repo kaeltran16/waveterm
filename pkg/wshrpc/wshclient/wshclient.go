@@ -558,6 +558,12 @@ func EffortMutateCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortMutateData,
 	return resp, err
 }
 
+// command "effortreground", wshserver.EffortRegroundCommand
+func EffortRegroundCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortRegroundData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortRegroundRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortRegroundRtnData](w, "effortreground", data, opts)
+	return resp, err
+}
+
 // command "eventpublish", wshserver.EventPublishCommand
 func EventPublishCommand(w *wshutil.WshRpc, data wps.WaveEvent, opts *wshrpc.RpcOpts) error {
 	_, err := sendRpcRequestCallHelper[any](w, "eventpublish", data, opts)
