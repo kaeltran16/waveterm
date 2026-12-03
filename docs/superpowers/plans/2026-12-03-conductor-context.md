@@ -21,9 +21,11 @@ Decisions beyond the design, with why:
    Today the resume path types the lines without checking the share, so the chunk-boundary compaction would
    almost never fire. Now a stopped conductor at or above the threshold resumes into a compaction, and its lines
    go in after the compaction ends. Why: a resume past the TTL already pays an uncached read of the whole context.
-   Compacting then costs that one read, and every later turn reads the small context. Not built: compacting while
-   the cache is still warm, before the idle stop. That saves about one uncached read per chunk, but it needs a new
-   trigger the spec doesn't name. The spec tunes this from transcript measurement, so it waits for that.
+   Compacting then costs that one read, and every later turn reads the small context. Since decision 11 the
+   conductor runs on the 1h cache, and the resume-path compaction still applies: a resume now comes after the 1h
+   idle stop, when the 1h cache has also expired. Not built: compacting while the cache is still warm, before the
+   idle stop. That saves about one uncached read per chunk, but it needs a new trigger the spec doesn't name. The
+   spec tunes this from transcript measurement, so it waits for that.
 4. **Arc compacts only claude conductors.** A pi conductor gets no compaction, re-grounding or fresh session from
    Arc. It keeps pi's own compaction, as the spec's non-goal says.
 5. **"Handed off" is `Autonomy.Kickoff != ""`**, the same mark `launchPrompt` reads. Before it, Arc never
@@ -48,6 +50,11 @@ Decisions beyond the design, with why:
 10. **One owner for "handed-off claude conductor".** Task 2 defines
    `handedOffClaude(a *waveobj.EffortAutonomy) bool` (`Kickoff != ""`, and `Harness` is "" or "claude"). Tasks 3
    and 4 use it, so Task 3 waits for Task 2.
+11. **The conductor runs on the 1h prompt cache, and Arc stops an idle conductor after 1h, not 5m** (the spec's
+   Deviations; the owner's decision of 2026-12-03). Why: a conductor mostly waits on runs that outlast 5m, so each
+   wake re-wrote its whole context, while a wake within the hour now reads the cache; the idle stop moves with the
+   cache so a warm cache isn't thrown away. Workers keep the 5m cache and idle stop, and a conductor started
+   before the change takes the 1h cache at its next resume or fresh session.
 
 ### Task 1: Bounded initiative view for the conductor's re-read
 **Depends on:** none

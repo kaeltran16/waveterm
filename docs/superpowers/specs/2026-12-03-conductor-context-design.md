@@ -66,3 +66,13 @@ any prompt, which on a 1M window means carrying up to 600k tokens on every event
 - How the conductor's opening comes back after a compaction; a run lead's session-start re-injection is the
   precedent.
 - How a fresh session starts in the conductor's existing tab, and which line it receives.
+
+## Deviations
+
+- **The conductor runs on the 1h prompt cache, and Arc stops an idle conductor after 1h, not 5m.** This changes how
+  Arc stops and resumes the conductor, which the non-goals exclude. The owner decided it on 2026-12-03, after the
+  first real conductor had lost its 5m cache. Why: a conductor mostly waits on runs, which outlast 5m, so each
+  wake re-wrote its whole context at the cache-write rate. A 1h write costs more than a 5m one, but a wake within
+  the hour then reads the cache instead. The idle stop moves with the cache, since stopping a conductor whose
+  cache is still warm would throw it away. Workers keep the 5m cache and the 5m idle stop. A conductor started
+  before the change takes the 1h cache at its next resume or fresh session.
