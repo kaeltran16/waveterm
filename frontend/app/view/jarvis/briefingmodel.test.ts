@@ -897,9 +897,35 @@ describe("unified active work", () => {
         expect(byKind.run!.oref).toBe("run:r1");
         expect(byKind.blocker!.name).toBe("gate decision");
         expect(byKind.blocker!.meta).toBe("needs the spawn gate");
-        expect(byKind.agent!.name).toBe("loom · the task");
         expect(byKind.agent!.meta).toBe("claude · waveterm");
         expect(byKind.agent!.ts).toBe(T0 - 5 * HOUR);
+        expect(byKind.agent!.stateTs).toBe(T0 - 5 * HOUR);
+    });
+
+    it.each([
+        ["a task of its own", "the task", "the task", "loom"],
+        ["no task", "", "loom", undefined],
+        ["a task that repeats the tab name", "loom", "loom", undefined],
+    ])("titles an agent row with %s, naming the tab only beside a task", (_, task, name, tab) => {
+        const [row] = mergeActiveWork({ activeRuns: [], blockers: [], directAgents: [agentRow({ task })] });
+        expect([row!.name, row!.tab]).toEqual([name, tab]);
+    });
+
+    it("times a run by when it entered its state, and still orders it by creation", () => {
+        const rows = mergeActiveWork({
+            activeRuns: [
+                run({ oref: "run:older", ts: T0 - 4 * HOUR, statusTs: T0 }),
+                run({ oref: "run:newer", ts: T0 - HOUR, statusTs: T0 - 5 * HOUR }),
+                run({ oref: "run:unstamped", ts: T0 - 6 * HOUR }),
+            ],
+            blockers: [],
+            directAgents: [],
+        });
+        expect(rows.map((r) => [r.oref, r.ts, r.stateTs])).toEqual([
+            ["run:newer", T0 - HOUR, T0 - 5 * HOUR],
+            ["run:older", T0 - 4 * HOUR, T0],
+            ["run:unstamped", T0 - 6 * HOUR, T0 - 6 * HOUR],
+        ]);
     });
 
     it("keeps its order when an agent starts a new turn", () => {

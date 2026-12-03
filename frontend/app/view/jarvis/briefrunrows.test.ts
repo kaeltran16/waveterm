@@ -20,6 +20,7 @@ describe("sessionLine", () => {
         chip: { label: "executing", tone: "running" },
         mode: "quick",
         ts: NOW - 10 * DAY,
+        stateTs: NOW - 10 * DAY,
     };
 
     it("folds a run silent past seven days, and dates it by its age", () => {
@@ -54,6 +55,7 @@ describe("sessionLine", () => {
             chip: { label: "asking", tone: "asking" },
             mode: "",
             ts: NOW - 20 * DAY,
+            stateTs: NOW - 20 * DAY,
         };
         expect(sessionLine(agent, NOW)).toMatchObject({
             kind: "! agent",
@@ -75,6 +77,7 @@ describe("sessionLine", () => {
         chip,
         mode: "",
         ts: NOW - DAY,
+        stateTs: NOW - DAY,
     });
 
     it("draws a running agent live, named by its state, and carries its id but no run oid", () => {
@@ -99,7 +102,7 @@ describe("sessionLine", () => {
     });
 
     it("keeps a run's state muted by its age even while it runs, and carries no agent id", () => {
-        const line = sessionLine({ ...run, ts: NOW - DAY }, NOW);
+        const line = sessionLine({ ...run, ts: NOW - DAY, stateTs: NOW - DAY }, NOW);
         expect(line).toMatchObject({ kind: "▶ run", kindTone: "active", state: "1d", stateTone: "muted" });
         expect(line.agentId).toBeUndefined();
     });
@@ -110,6 +113,30 @@ describe("sessionLine", () => {
             kindTone: "muted",
             stateTone: "muted",
         });
+    });
+
+    // [how long ago it was created, how long ago it entered its state]: the time shown is the second, the fold's
+    // is the first
+    it.each([
+        ["blocked", DAY, 120 * MIN, "blocked", "2h", false],
+        ["blocked", 8 * DAY, 120 * MIN, "blocked", "2h", true],
+        ["running", DAY, 120 * MIN, "2h", "2h", false],
+        ["running", DAY, 10 * DAY, "10d", "10d", false],
+    ])(
+        "times a %s run by its state and folds it by its creation (%i, %i)",
+        (label, created, entered, state, shown, stale) => {
+            const tone = label === "blocked" ? ("blocked" as const) : ("running" as const);
+            const row = { ...run, chip: { label, tone }, ts: NOW - created, stateTs: NOW - entered };
+            expect(sessionLine(row, NOW)).toMatchObject({ state, age: shown, stale });
+        }
+    );
+
+    it("keeps the tab name beside an agent's task for the row's tooltip and the filter", () => {
+        const working = agent({ label: "working", tone: "running" });
+        expect(sessionLine({ ...working, name: "polish the composer", tab: "loom" }, NOW).detail).toBe(
+            "loom · polish the composer"
+        );
+        expect(sessionLine(working, NOW).detail).toBe("");
     });
 
     it("strips only a leading run: prefix from the oref", () => {
@@ -204,10 +231,11 @@ describe("runRowFace", () => {
             meta: "lead · arc-infra",
             elapsed: "2h",
             state: "running",
-            stateTone: "ok",
+            stateTone: "active",
             dot: "live",
             canStop: true,
-            chunkLabel: "Scenario gate clearance · Phase 2 · upgrade",
+            chunkLabel: "N1 box upgrade",
+            chunkTip: "Scenario gate clearance",
         });
     });
     it("an asking quick run shows asking and can be answered", () => {
@@ -258,12 +286,13 @@ describe("runRowFace", () => {
             meta: "claude · waveterm",
             elapsed: "2h",
             state: "waiting",
-            stateTone: "ok",
+            stateTone: "active",
             dot: "live",
             asking: false,
             canStop: false,
             stopped: false,
             chunkLabel: "",
+            chunkTip: "",
             effortOref: "",
             chunk: "",
             answer: "agent",
@@ -275,14 +304,23 @@ describe("runRowFace", () => {
         }
     });
 
+    it("reads an unloaded run the snapshot calls blocked as waiting, with nothing to answer", () => {
+        const f = runRowFace({
+            line: { ...line, state: "blocked", stateTone: "asking" },
+            asking: false,
+            project: "",
+        });
+        expect(f).toMatchObject({ state: "blocked", stateTone: "asking", dot: "asking", asking: false });
+    });
+
     it.each([
-        ["blocked", "blocked", "asking", "live", true, false],
-        ["awaiting-review", "review", "asking", "live", true, false],
+        ["blocked", "blocked", "asking", "asking", true, false],
+        ["awaiting-review", "review", "asking", "asking", true, false],
         ["cancelled", "stopped", "faint", "idle", false, true],
         ["done", "done", "ok", "done", false, false],
-        ["planning", "planning", "ok", "live", true, false],
-        ["executing", "running", "ok", "live", true, false],
-        [undefined, "running", "ok", "live", true, false],
+        ["planning", "planning", "active", "live", true, false],
+        ["executing", "running", "active", "live", true, false],
+        [undefined, "running", "active", "live", true, false],
     ])("reads a run whose status is %s", (status, state, stateTone, dot, canStop, stopped) => {
         const f = runRowFace({ line, run: { ...run, status } as unknown as Run, asking: false, project: "p" });
         expect([f.state, f.stateTone, f.dot, f.canStop, f.stopped]).toEqual([state, stateTone, dot, canStop, stopped]);
@@ -295,21 +333,14 @@ describe("runRowFace", () => {
         expect([quick("pi"), quick("")]).toEqual(["pi · p", "claude · p"]);
     });
 
-    it("carries the linked chunk's label, effort and stage, or none when the run names no effort", () => {
+    it("links the chunk by its label under the initiative's title, or not at all when the run names no effort", () => {
         const linked = runRowFace({ line, run, asking: false, project: "p", effort });
-        expect([linked.chunk, linked.effortOref, linked.chunkLabel]).toEqual([
+        expect([linked.chunk, linked.effortOref, linked.chunkLabel, linked.chunkTip]).toEqual([
             "N1 box upgrade",
             "effort:e1",
-            "Scenario gate clearance · Phase 2 · upgrade",
+            "N1 box upgrade",
+            "Scenario gate clearance",
         ]);
-        const unstaged = runRowFace({
-            line,
-            run: { ...run, effortref: { effortoid: "e1", chunklabel: "Other" } } as unknown as Run,
-            asking: false,
-            project: "p",
-            effort,
-        });
-        expect(unstaged.chunkLabel).toBe("Scenario gate clearance · unstaged");
         const bare = runRowFace({
             line,
             run: { ...run, effortref: undefined } as Run,
@@ -317,21 +348,6 @@ describe("runRowFace", () => {
             project: "p",
             effort,
         });
-        expect([bare.chunk, bare.effortOref, bare.chunkLabel]).toEqual(["", "", ""]);
-    });
-});
-
-describe("sessionLine age", () => {
-    it("carries the row's age for the Runs meta line", () => {
-        const now = 10 * DAY;
-        const row = {
-            kind: "run",
-            key: "run:r1",
-            oref: "run:r1",
-            name: "x",
-            meta: "",
-            ts: now - 2 * 60 * MIN,
-        } as ActiveWorkRow;
-        expect(sessionLine(row, now).age).toBe("2h");
+        expect([bare.chunk, bare.effortOref, bare.chunkLabel, bare.chunkTip]).toEqual(["", "", "", ""]);
     });
 });

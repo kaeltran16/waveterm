@@ -1075,13 +1075,16 @@ const hubRun = (
     title: string,
     status: string,
     mode: string,
-    ago: number
+    ago: number,
+    // how long it has been in its status, which is the time its row shows
+    inState: number
 ): ActiveWorkItem => ({
     project: hubPath(project),
     kind: "run",
     title,
     detail: "status: " + status,
     ts: NOW - ago,
+    statusts: NOW - inState,
     navtarget: "run:" + oid,
     mode,
 });
@@ -1273,7 +1276,8 @@ const hubState: WorkState = {
                     "Port the usage charts to the new store",
                     "blocked",
                     "orchestrator",
-                    2 * DAY
+                    DAY,
+                    2 * HOUR
                 ),
                 hubRun(
                     "waveterm",
@@ -1281,10 +1285,11 @@ const hubState: WorkState = {
                     "Behind you line and History",
                     "executing",
                     "orchestrator",
-                    40 * MIN
+                    40 * MIN,
+                    25 * MIN
                 ),
-                hubRun("waveterm", "r-hub-quick-old-1", "e2e quick run 1", "executing", "quick", 9 * DAY),
-                hubRun("waveterm", "r-hub-quick-old-2", "e2e quick run 2", "blocked", "quick", 12 * DAY),
+                hubRun("waveterm", "r-hub-quick-old-1", "e2e quick run 1", "executing", "quick", 9 * DAY, 8 * DAY),
+                hubRun("waveterm", "r-hub-quick-old-2", "e2e quick run 2", "blocked", "quick", 12 * DAY, 11 * DAY),
             ],
             shipped: HUB_SHIPPED.filter((s) => s.project === hubPath("waveterm")),
             events: [],
@@ -1327,6 +1332,7 @@ const hubState: WorkState = {
                     "Opal backoff rerun",
                     "blocked",
                     "orchestrator",
+                    2 * DAY,
                     5 * HOUR
                 ),
             ],

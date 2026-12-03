@@ -947,7 +947,7 @@ export const briefAct = {
                 before,
                 after: { cursor: flat(cursorRow()), top: scroll.scrollTop },
                 opacity,
-                asker: names.findIndex((t) => t.includes("review asker")),
+                asker: names.findIndex((t) => t.includes("pick the first tenant")),
                 live: names.findIndex((t) => t.includes("Review live quick run 2")),
             };
         `);
@@ -974,7 +974,7 @@ export const briefAct = {
                 if (f.memoizedProps?.model?.focusIdAtom) model = f.memoizedProps.model;
             }
             const rows = ${sessionRows};
-            const asker = rows.find((r) => flat(r).includes("review asker"));
+            const asker = rows.find((r) => flat(r).includes("pick the first tenant"));
             const live = rows.find((r) => flat(r).includes("Review live quick run 1"));
             const liveBadge = flat([...(live?.querySelectorAll("span") ?? [])].find((s) => s.className.includes("rounded-[5px]")));
             button(asker, /^Answer$/)?.click();
@@ -1006,8 +1006,8 @@ export const briefAct = {
         const chipN = (s) => Number(/(\d+)\s*$/.exec(s ?? "")?.[1] ?? NaN);
         const liveN = Number(/(\d+) live/.exec(f15.head)?.[1] ?? NaN);
         steps.push({
-            step: "23. F15: the all chip counts the runs the head's N live counts, not the 12 stale ones",
-            ok: liveN === 3 && chipN(f15.all) === liveN && chipN(f15.orchestrator) === 0 && chipN(f15.quick) === 2,
+            step: "23. F15: the kind chips count the live runs the head's N live counts, not the 12 stale ones",
+            ok: liveN === 3 && f15.all === "all" && chipN(f15.orchestrator) === 0 && chipN(f15.quick) === 2,
             detail: JSON.stringify(f15),
         });
         await h.ev(`document.querySelector('[data-jarvis-brief-region="sessions"]')?.scrollIntoView({ block: "start" })`);

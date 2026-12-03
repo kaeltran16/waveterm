@@ -32,6 +32,8 @@ import {
 import { briefUndo } from "./briefundo";
 import { briefEffortIndexAtom } from "./jarvisstore";
 
+const ROW_TRANSITION = { duration: MOTION.durMacro, ease: MOTION.easeFluid };
+
 export function RunsRegion({
     model,
     lines,
@@ -60,7 +62,8 @@ export function RunsRegion({
     onToggleMore,
 }: {
     model: AgentsViewModel;
-    lines: BriefLine[];
+    // the live runs first, then the week-silent ones while the fold is open or a filter reaches them
+    lines: (BriefLine & { stale?: boolean })[];
     empty: boolean;
     // the snapshot could not read the runs leg: the rows left are direct agents, and none proves nothing runs
     missing: boolean;
@@ -89,6 +92,34 @@ export function RunsRegion({
     expanded: boolean;
     onToggleMore: () => void;
 }) {
+    const row = (l: BriefLine) => (
+        <motion.div
+            key={l.id}
+            layout
+            variants={cardVariants}
+            initial={entering.has(keyOf(l)) ? "initial" : false}
+            animate="animate"
+            exit="exit"
+            transition={ROW_TRANSITION}
+        >
+            <BriefRunRow
+                model={model}
+                line={l}
+                focused={cursor === l.id}
+                fresh={fresh.has(keyOf(l))}
+                selected={sheetOpen && stageRunId === l.runOid}
+                onOpenSheet={l.target != null ? (e) => openLine(l.target, e) : undefined}
+                onOpenChunk={onOpenChunk}
+            />
+        </motion.div>
+    );
+    // unfiltered, the head's "N live" already counts what all holds
+    const chips = kindFilterShown(runTotal, runKind)
+        ? runKindFilter(runKind, onRunKind, filtering ? runCounts : { ...runCounts, all: "" })
+        : undefined;
+    // the fold sits between the live rows and the ones it opens; a filter hides it, and its matches run on
+    const foldAt = filtering ? -1 : lines.findIndex((l) => l.stale);
+    const split = foldAt < 0 ? lines.length : foldAt;
     return (
         <Region
             id="sessions"
@@ -98,52 +129,32 @@ export function RunsRegion({
             meta={`${liveN} live`}
             only={only}
             onOnly={onOnly}
-            filter={kindFilterShown(runTotal, runKind) ? runKindFilter(runKind, onRunKind, runCounts) : undefined}
+            tools={chips?.node}
         >
             <div className="flex flex-col">
                 {missing ? <LegMissing what="runs" /> : null}
                 {filtering && lines.length === 0 ? <NoMatch /> : null}
                 <AnimatePresence initial={false}>
-                    {lines.map((l) => (
-                        <motion.div
-                            key={l.id}
-                            layout
-                            variants={cardVariants}
-                            initial={entering.has(keyOf(l)) ? "initial" : false}
-                            animate="animate"
-                            exit="exit"
-                            transition={{
-                                duration: MOTION.durMacro,
-                                ease: MOTION.easeFluid,
-                            }}
-                        >
-                            <BriefRunRow
-                                model={model}
-                                line={l}
-                                focused={cursor === l.id}
-                                fresh={fresh.has(keyOf(l))}
-                                selected={sheetOpen && stageRunId === l.runOid}
-                                onOpenSheet={l.target != null ? (e) => openLine(l.target, e) : undefined}
-                                onOpenChunk={onOpenChunk}
-                            />
-                        </motion.div>
-                    ))}
+                    {lines.slice(0, split).map(row)}
+                    <motion.div key="folds" layout="position" transition={ROW_TRANSITION} className="flex flex-col">
+                        <MoreControl n={more} expanded={expanded} onToggle={onToggleMore} />
+                        {/* runs the lead marked executing and then never touched again: they are
+                            real rows, but a week of silence reads as dead, so they fold */}
+                        {staleCount > 0 && !filtering ? (
+                            <button
+                                type="button"
+                                aria-expanded={staleOpen}
+                                data-jarvis-brief-stale
+                                onClick={onToggleStale}
+                                className={cn(LINK_BTN, staleOpen ? "mt-2 mb-0.5" : "mt-0.5")}
+                            >
+                                {staleOpen ? `Hide ${staleCount}` : `+${staleCount}`}{" "}
+                                {staleCount === 1 ? "run" : "runs"} older than 7 days
+                            </button>
+                        ) : null}
+                    </motion.div>
+                    {lines.slice(split).map(row)}
                 </AnimatePresence>
-                {/* runs the lead marked executing and then never touched again: they are
-                                            real rows, but a week of silence reads as dead, so they fold */}
-                {staleCount > 0 && !filtering ? (
-                    <button
-                        type="button"
-                        aria-expanded={staleOpen}
-                        data-jarvis-brief-stale
-                        onClick={onToggleStale}
-                        className={cn(LINK_BTN, "mt-0.5")}
-                    >
-                        {staleOpen ? `Hide ${staleCount}` : `+${staleCount}`} {staleCount === 1 ? "run" : "runs"} older
-                        than 7 days
-                    </button>
-                ) : null}
-                <MoreControl n={more} expanded={expanded} onToggle={onToggleMore} />
             </div>
         </Region>
     );
@@ -205,7 +216,7 @@ export function RunRowView({
                         {face.type}
                     </span>
                     <span
-                        title={line.title}
+                        title={line.detail || line.title}
                         className={cn("min-w-0 truncate text-[13px]", face.stopped ? "text-ink-mid" : "text-ink-hi")}
                     >
                         {line.title}
@@ -218,7 +229,8 @@ export function RunRowView({
                     {face.chunkLabel !== "" ? (
                         <button
                             type="button"
-                            title="Open this chunk"
+                            title={face.chunkTip}
+                            data-jarvis-run-chunk
                             onClick={stop(onOpenChunk)}
                             className={cn(
                                 "flex min-w-0 cursor-pointer items-center gap-1 font-mono text-[10.5px] text-muted hover:text-accent-soft",
@@ -231,14 +243,6 @@ export function RunRowView({
                     ) : null}
                 </div>
             </div>
-            <span
-                className={cn(
-                    "w-[62px] flex-none text-right font-mono text-[11px] font-semibold",
-                    TONE_TEXT[face.stateTone]
-                )}
-            >
-                {face.state}
-            </span>
             {/* a run starting to ask, or ending, brings its control in or out with a fade rather than a cut */}
             <div className="flex flex-none justify-end gap-1">
                 <AnimatePresence initial={false}>
@@ -257,9 +261,6 @@ export function RunRowView({
                         </motion.button>
                     ) : null}
                 </AnimatePresence>
-                <button type="button" onClick={stop(onOpenAgent)} className={SMALL_BTN}>
-                    Open
-                </button>
                 <AnimatePresence initial={false}>
                     {face.canStop ? (
                         <motion.button
@@ -277,7 +278,18 @@ export function RunRowView({
                         </motion.button>
                     ) : null}
                 </AnimatePresence>
+                <button type="button" onClick={stop(onOpenAgent)} className={SMALL_BTN}>
+                    Open
+                </button>
             </div>
+            <span
+                className={cn(
+                    "w-[62px] flex-none text-right font-mono text-[11px] font-semibold",
+                    TONE_TEXT[face.stateTone]
+                )}
+            >
+                {face.state}
+            </span>
         </div>
     );
 }

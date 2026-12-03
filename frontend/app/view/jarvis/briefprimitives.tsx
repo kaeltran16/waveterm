@@ -131,7 +131,7 @@ function FilterLine<T>({ label, tag, options, value, onChange }: FilterSpec<T>) 
                     )}
                 >
                     {o.label}
-                    {o.count != null ? (
+                    {o.count ? (
                         <span className={cn("tabular-nums", value === o.value ? "text-ink-mid" : "text-muted")}>
                             {o.count}
                         </span>

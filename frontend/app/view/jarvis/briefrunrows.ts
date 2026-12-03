@@ -38,6 +38,7 @@ export function sessionLine(row: ActiveWorkRow, now: number): BriefLine & { stal
     const eyes = needsEyes(row);
     const running = row.chip?.tone === "running";
     const dated = isDated(row);
+    const shownAge = age(row.stateTs, now);
     return {
         id: "sessions:" + row.key,
         kind: (eyes ? "!" : running ? "▶" : "·") + " " + row.kind,
@@ -45,14 +46,15 @@ export function sessionLine(row: ActiveWorkRow, now: number): BriefLine & { stal
         title: row.name,
         note: "",
         meta: row.meta,
-        state: dated ? age(row.ts, now) : (row.chip?.label ?? row.kind),
+        state: dated ? shownAge : (row.chip?.label ?? row.kind),
         stateTone: eyes ? "asking" : !dated && running ? "ok" : "muted",
         progress: null,
         // a run has a sheet; a blocker or a direct agent has none yet, so its row opens nothing
         target: row.kind === "run" ? { oref: row.oref } : null,
         why: "",
-        age: age(row.ts, now),
-        detail: "",
+        age: shownAge,
+        // the tooltip, and what keeps the filter matching the tab name
+        detail: row.tab != null ? row.tab + " · " + row.name : "",
         runOid: row.kind === "run" ? row.oref.replace(/^run:/, "") : undefined,
         agentId: row.kind === "agent" ? row.key.split(":")[1] : undefined,
         runType: row.kind === "run" ? runType(row.mode) : undefined,
@@ -70,7 +72,9 @@ export type RunRowFace = {
     asking: boolean;
     canStop: boolean;
     stopped: boolean;
+    // the chunk link's text and tooltip, "" when the run names no loaded initiative
     chunkLabel: string;
+    chunkTip: string;
     effortOref: string;
     chunk: string;
     // what Answer does: a run answers in its sheet, loaded or not; a direct agent's is on the Agent surface
@@ -88,6 +92,7 @@ export function runRowFace(i: {
     const { line, run } = i;
     if (run == null) {
         const asking = i.asking || line.state === "asking";
+        const waiting = asking || line.stateTone === "asking";
         const isRun = line.runOid != null;
         return {
             // a run whose Run has not loaded yet is still a run: its badge comes from the snapshot's mode
@@ -95,12 +100,13 @@ export function runRowFace(i: {
             meta: line.meta,
             elapsed: line.age,
             state: asking ? "asking" : line.state === "working" ? "running" : line.state,
-            stateTone: asking ? "asking" : "ok",
-            dot: asking ? "asking" : "live",
+            stateTone: waiting ? "asking" : "active",
+            dot: waiting ? "asking" : "live",
             asking,
             canStop: false,
             stopped: false,
             chunkLabel: "",
+            chunkTip: "",
             effortOref: "",
             chunk: "",
             answer: isRun ? "sheet" : line.agentId != null ? "agent" : null,
@@ -119,23 +125,23 @@ export function runRowFace(i: {
               : status === "done"
                 ? ["done", "ok"]
                 : status === "planning"
-                  ? ["planning", "ok"]
-                  : ["running", "ok"];
+                  ? ["planning", "active"]
+                  : ["running", "active"];
     const terminal = status === "done" || status === "cancelled";
     const ref = run.effortref;
     const linked = ref != null && i.effort != null;
-    const stage = linked ? (i.effort.chunkStages[ref.chunklabel] ?? "") : "";
     return {
         type: runType(run.mode),
         meta: orch ? `lead · ${i.project}` : `${run.runtime || "claude"} · ${i.project}`,
         elapsed: line.age,
         state,
         stateTone,
-        dot: i.asking ? "asking" : terminal ? (status === "done" ? "done" : "idle") : "live",
+        dot: stateTone === "asking" ? "asking" : terminal ? (status === "done" ? "done" : "idle") : "live",
         asking: i.asking,
         canStop: !terminal,
         stopped: status === "cancelled",
-        chunkLabel: linked ? `${i.effort.title} · ${stage || "unstaged"}` : "",
+        chunkLabel: linked ? ref.chunklabel : "",
+        chunkTip: linked ? i.effort.title : "",
         effortOref: linked ? i.effort.oref : "",
         chunk: ref?.chunklabel ?? "",
         answer: "sheet",

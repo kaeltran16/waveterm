@@ -127,7 +127,12 @@ export interface ActiveWorkRow {
     chip: { label: string; tone: "blocked" | "asking" | "running" | "muted" } | null;
     // a run's snapshot mode, "" for the other kinds: its type badge before the live Run loads
     mode: string;
+    // what the order and the stale fold read: a run's creation time
     ts: number;
+    // when the row entered its current state: the time it shows
+    stateTs: number;
+    // an agent row titled by its task keeps the tab name here
+    tab?: string;
 }
 
 // calendar-day buckets for the since-last-visit window; empty groups are dropped so a quiet
@@ -616,6 +621,7 @@ export function mergeActiveWork(input: {
                     : { label: r.status || "running", tone: "running" as const },
             mode: r.mode,
             ts: r.ts,
+            stateTs: r.statusTs ?? r.ts,
         })),
         ...input.blockers.map((b) => ({
             key: "blocker:" + b.oref,
@@ -626,16 +632,19 @@ export function mergeActiveWork(input: {
             chip: b.project == null ? { label: "Unscoped record", tone: "muted" as const } : null,
             mode: "",
             ts: b.ts,
+            stateTs: b.ts,
         })),
         ...input.directAgents.map((a) => ({
             key: "agent:" + a.id,
             kind: "agent" as const,
             oref: a.oref,
-            name: a.name + " · " + (a.task || a.name),
+            name: a.task || a.name,
+            tab: a.task && a.task !== a.name ? a.name : undefined,
             meta: [a.runtime, a.project].filter(Boolean).join(" · "),
             chip: { label: a.state, tone: a.state === "asking" ? ("asking" as const) : ("running" as const) },
             mode: "",
             ts: a.startedTs,
+            stateTs: a.startedTs,
         })),
     ];
     return uniqueKeys(

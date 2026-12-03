@@ -341,7 +341,7 @@ async function runRowSteps(h, rec, ctx) {
         const { briefEffortIndexAtom } = await mod("app/view/jarvis/jarvisstore.ts");
         // the Brief republishes the index whenever its projection recomputes (any roster or snapshot change), so the
         // fixture effort is put back each time it is dropped, until restoreRunRow stops it
-        const entry = { oref: "effort:${FX_EFFORT}", title: ${JSON.stringify(FX_EFFORT_TITLE)}, chunkStages: { "mb-a": "Alpha", "mb-b": "Beta" }, ticket: "" };
+        const entry = { oref: "effort:${FX_EFFORT}", title: ${JSON.stringify(FX_EFFORT_TITLE)}, chunkStages: {}, ticket: "" };
         const hold = () => {
             const cur = globalStore.get(briefEffortIndexAtom);
             if (cur.get(${JSON.stringify(FX_EFFORT)}) !== entry) globalStore.set(briefEffortIndexAtom, new Map(cur).set(${JSON.stringify(FX_EFFORT)}, entry));
@@ -350,7 +350,7 @@ async function runRowSteps(h, rec, ctx) {
         window.__motionBriefIndexHold = globalStore.sub(briefEffortIndexAtom, hold);
         hold();
         patch((r) => ({ ...r, effortref: { effortoid: ${JSON.stringify(FX_EFFORT)}, chunklabel: "mb-a" } }));
-        const chunk = () => row()?.querySelector('button[title="Open this chunk"]');
+        const chunk = () => row()?.querySelector("button[data-jarvis-run-chunk]");
         // the hold the wash lasts, read from the token module so the step follows it
         const { CHANGE_FLASH_MS } = await mod("app/element/motiontokens.ts");
         await until(() => chunk() != null, 3000);
@@ -367,8 +367,8 @@ async function runRowSteps(h, rec, ctx) {
     rec(
         "10. the run moving from one chunk to another washes the chunk label with changeFlash, then the wash ends",
         flash.before.animation === "none" &&
-            flash.before.text.endsWith("Alpha") &&
-            flash.during.text.endsWith("Beta") &&
+            flash.before.text === "mb-a" &&
+            flash.during.text === "mb-b" &&
             flash.during.animation === "changeFlash" &&
             flash.after === "none",
         flash

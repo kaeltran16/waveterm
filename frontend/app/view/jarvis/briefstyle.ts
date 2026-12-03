@@ -42,7 +42,7 @@ export function cursorAttrs(focused: boolean) {
 
 // a run's state dot, live and asking pulse
 export const RUN_DOT = {
-    live: "bg-success pulse-dot-slow",
+    live: "bg-accent pulse-dot-slow",
     asking: "bg-asking pulse-dot-slow",
     done: "bg-success/45",
     idle: "bg-feed-glyph",
