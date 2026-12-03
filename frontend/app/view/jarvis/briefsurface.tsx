@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Brief: the queue-first Jarvis surface that replaces the Subjects · Stage · rail composition.
-// One column over the briefing snapshot: the Behind you line, then the bounded regions (waiting on you,
-// initiatives, runs), under a header whose fleet line comes off the live agent roster.
+// One column over the briefing snapshot: the Behind you line, then the bounded regions (initiatives, runs), under a
+// header whose fleet line comes off the live agent roster and whose chip opens what is waiting on you.
 //
 // Two rules shape every region. Absence is a written sentence, never a heading over an empty frame:
 // a region renders rows or it says what is not there, and the `empty` flag on Region makes that
@@ -45,7 +45,7 @@ import { atom, useAtom, useAtomValue, useSetAtom, type PrimitiveAtom } from "jot
 import { TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BehindHistory, BehindLine } from "./briefbehind";
+import { BehindHistory, BehindLine, briefTrayOpenAtom } from "./briefbehind";
 import { behindLine, type BehindLineModel } from "./briefbehindline";
 import { useBehindDwell } from "./briefdwell";
 import { briefFleet } from "./brieffleet";
@@ -59,7 +59,6 @@ import {
     projectBriefing,
     SEVEN_DAYS_MS,
     withoutSettledChunks,
-    type QueueRow,
 } from "./briefingmodel";
 import {
     briefingCursorAtom,
@@ -82,14 +81,22 @@ import {
     type EffortWrites,
     type MutationDeps,
 } from "./briefmutations";
-import { briefListNav, cursorAction, historyRows, resolveBriefCursor, runNavFold, runNavLines } from "./briefnav";
+import {
+    briefListNav,
+    cursorAction,
+    historyRows,
+    resolveBriefCursor,
+    runNavFold,
+    runNavLines,
+    trayRows,
+} from "./briefnav";
 import { BriefPeek } from "./briefpeekview";
 import { REGIONS, showInitiativeMenu, type RegionId } from "./briefprimitives";
 import { BriefProfileModal } from "./briefprofileview";
 import { ackAll, actOnQueue, openQueueRow, startAutonomy, type QueueActionDeps } from "./briefqueueactions";
 import { briefRestorePlan } from "./briefrestore";
 import {
-    filterCount,
+    ackKey,
     filterLines,
     initiativeLine,
     initiativeProjects,
@@ -98,9 +105,8 @@ import {
     kindLabels,
     lineKindCounts,
     projectCountLabels,
-    queueLine,
     runKindLegs,
-    waitingSummary,
+    withoutAckedRuns,
     workProjectCount,
     type BriefLine,
     type LineTarget,
@@ -121,7 +127,8 @@ import {
     settleChunk,
     settledChunksAtom,
 } from "./briefundo";
-import { WaitingRegion } from "./briefwaiting";
+import { WaitingTrayView } from "./briefwaiting";
+import type { TrayItem } from "./briefwaitingtray";
 import { EffortCreateForm } from "./effortcreateform";
 import { effortFeed, feedNoteCounts } from "./effortfeed";
 import { buildEffortCard } from "./effortmodel";
@@ -222,7 +229,20 @@ const EFFORT_WRITES: EffortWrites = {
 };
 const QUEUE_RPC: QueueActionDeps["rpc"] = {
     dagAction: (data) => RpcApi.DagActionCommand(TabRpcClient, data),
-    ackRun: (data) => RpcApi.AckRunCommand(TabRpcClient, data),
+    // an unverified run's row leaves at the click, and a refused write brings it back. Dismissing a held land is the
+    // same command, but its row waits for the server.
+    ackRun: async (data) => {
+        if (data.land) {
+            return RpcApi.AckRunCommand(TabRpcClient, data);
+        }
+        settleChunk(ackKey(data.runid), true);
+        try {
+            await RpcApi.AckRunCommand(TabRpcClient, data);
+        } catch (e) {
+            settleChunk(ackKey(data.runid), false);
+            throw e;
+        }
+    },
     setChunkStatus,
     setMeta: (data) => RpcApi.SetMetaCommand(TabRpcClient, data),
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
@@ -329,8 +349,14 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     // memoized because the j/k controller below is registered per identity: recomputing these every
     // render would re-register it every render.
     const queue = useMemo(
-        () => (model_ != null ? buildAttentionQueue({ attention, efforts, blockers: model_.blockers, agents }) : []),
-        [model_, efforts, attention, agents]
+        () =>
+            model_ != null
+                ? withoutAckedRuns(
+                      buildAttentionQueue({ attention, efforts, blockers: model_.blockers, agents }),
+                      settled
+                  )
+                : [],
+        [model_, efforts, attention, agents, settled]
     );
 
     // Each region opens at its cap and the region's own control opens the rest in place. The caps stay
@@ -343,7 +369,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         (id: RegionId) => setExpanded((prev) => ({ ...prev, [id]: prev[id] !== true })),
         [setExpanded]
     );
-    const waitingOpen = expanded.waiting === true;
     const initiativesOpen = expanded.initiatives === true;
     const sessionsOpen = expanded.sessions === true;
 
@@ -455,6 +480,9 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const [historyOpen, setHistoryOpen] = useState(false);
     // the one earlier day History has open, by its chip's label
     const [historyDay, setHistoryDay] = useState<string | null>(null);
+    const [trayOpen, setTrayOpen] = useAtom(briefTrayOpenAtom);
+    // the atom outlives the surface, and coming back to the Hub should not find the tray still over it
+    useEffect(() => () => setTrayOpen(false), [setTrayOpen]);
     const toggleOnly = (id: RegionId) => {
         // one region alone hides the Behind you line, and an open History with it
         setHistoryOpen(false);
@@ -496,13 +524,13 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         () => historyRows(behind?.history ?? NO_HISTORY, query, historyDay),
         [behind, query, historyDay]
     );
+    const tray = useMemo(
+        () => trayRows({ queue, runs: model_?.activeRuns ?? [], efforts, projects, now: Date.now() }, query),
+        [queue, model_, efforts, projects, query]
+    );
     const lines = useMemo(() => {
         const now = Date.now();
         return {
-            waiting: filterLines(
-                queue.map((q) => queueLine(q, now)),
-                query
-            ),
             initiatives: filterLines(
                 [...effortWindow.rows, ...(showArchived ? archivedShown : [])]
                     .filter((r) => !pendingDeletes.has(effortKey(r.oref)))
@@ -514,32 +542,18 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 query
             ),
         };
-    }, [queue, effortWindow, showArchived, archivedShown, sessions, query, pendingDeletes]);
-    // Waiting's card and head count the rows the filter keeps, "N of M" of the whole queue
-    const waitingMatching = useMemo(() => {
-        const ids = new Set(lines.waiting.map((l) => l.id));
-        return queue.filter((q) => ids.has("waiting:" + q.key));
-    }, [queue, lines.waiting]);
-    const queueSummary = useMemo(
-        () => waitingSummary(queue, waitingMatching, filtering, Date.now()),
-        [queue, waitingMatching, filtering]
-    );
-    // unfiltered, the summary card's title already says how many
-    const waitingCount =
-        queue.length > 0 && filtering ? filterCount(waitingMatching.length, queue.length, filtering) : undefined;
+    }, [effortWindow, showArchived, archivedShown, sessions, query, pendingDeletes]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
-    const waitingShown = waitingOpen || filtering;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;
         // a search reaches the folded runs too: a match hidden behind the fold would read as no match
         const sessionLines = staleOpen || filtering ? lines.sessions : lines.sessions.filter((l) => !l.stale);
         const visible: BriefLine[] = [
-            ...(shows("waiting") && waitingShown ? lines.waiting : []),
             ...(shows("initiatives") ? lines.initiatives : []),
             ...(shows("sessions") ? sessionLines : []),
         ];
         return { shows, sessionLines, visible };
-    }, [lines, only, staleOpen, filtering, waitingShown]);
+    }, [lines, only, staleOpen, filtering]);
 
     // --- inline tracker -----------------------------------------------------------------------------
     // The expanded initiative's plan is spliced into the SAME row list the cursor walks, so j/k falls
@@ -595,18 +609,17 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     }, [view.visible, openInitiative, openEffort, openEffortORef, openCard, stageOverrides, pendingDeletes]);
 
     const [storedCursor, setStoredCursor] = useAtom(briefCursorAtom);
-    // History keeps a cursor of its own, so opening it does not lose the place in the regions under it
-    const [historyCursor, setHistoryCursor] = useState<string | undefined>(undefined);
-    const navIds = useMemo(
-        () => (historyOpen ? history.drawn.map((l) => l.id) : tracker.navIds),
-        [historyOpen, history, tracker.navIds]
-    );
-    const cursor = resolveBriefCursor(navIds, historyOpen ? historyCursor : storedCursor);
+    // An open popover's rows are all j/k walks. They keep a cursor of their own, so opening one does not lose the
+    // place in the regions under it.
+    const popoverLines = trayOpen ? tray.drawn : historyOpen ? history.drawn : null;
+    const [popoverCursor, setPopoverCursor] = useState<string | undefined>(undefined);
+    const navIds = useMemo(() => popoverLines?.map((l) => l.id) ?? tracker.navIds, [popoverLines, tracker.navIds]);
+    const cursor = resolveBriefCursor(navIds, popoverLines != null ? popoverCursor : storedCursor);
     // cursor == selection: landing on a chunk is what shows its notes, so j/k reads the plan as it walks.
     const setCursor = useCallback(
         (id: string) => {
-            if (id.startsWith("behind:")) {
-                setHistoryCursor(id);
+            if (id.startsWith("behind:") || id.startsWith("waiting:")) {
+                setPopoverCursor(id);
                 return;
             }
             setStoredCursor(id);
@@ -811,21 +824,33 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             setReadingNote,
         ]
     );
+    // an act that opens something closes the tray over it; one done in place leaves it open
     const queueDeps: QueueActionDeps = {
         rpc: QUEUE_RPC,
         undo: briefUndo,
-        openLine,
-        openChunk: (oref, label) => revealChunk(oref, label, true),
+        openLine: (target) => {
+            setTrayOpen(false);
+            openLine(target);
+        },
+        openChunk: (oref, label) => {
+            setTrayOpen(false);
+            revealChunk(oref, label, true);
+        },
         settle: settleChunk,
-        openReport: (path) => fireAndForget(() => openFileInCode(model, path)),
+        openReport: (path) => {
+            setTrayOpen(false);
+            fireAndForget(() => openFileInCode(model, path));
+        },
         launch: () => ({ workspaceid: globalStore.get(atoms.workspaceId), runtime: briefLaunchCommand().runtime }),
     };
     // Ctrl still peeks the initiative, as every other row's click does
-    const openWaiting = (q: QueueRow, l: BriefLine, e?: React.MouseEvent) => {
+    const openWaiting = (item: TrayItem, e?: React.MouseEvent) => {
         if (e?.ctrlKey) {
-            openLine(l.target, e);
+            openLine(item.line.target, e);
+        } else if (item.queue != null) {
+            openQueueRow(queueDeps, item.queue, item.line);
         } else {
-            openQueueRow(queueDeps, q, l);
+            queueDeps.openLine(item.line.target);
         }
     };
     // opening a History row closes it, since what opens lands over it; a Ctrl click only peeks
@@ -839,12 +864,12 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         [openLine]
     );
     const cursorRow = useMemo<TrackerRow | null>(() => {
-        if (!historyOpen) {
+        if (popoverLines == null) {
             return tracker.rows.find((r) => r.id === cursor) ?? null;
         }
-        const line = history.drawn.find((l) => l.id === cursor);
+        const line = popoverLines.find((l) => l.id === cursor);
         return line != null ? { kind: "line", id: line.id, line, expanded: false } : null;
-    }, [historyOpen, history, tracker.rows, cursor]);
+    }, [popoverLines, tracker.rows, cursor]);
     const cursorTarget = cursorRow?.kind === "line" ? cursorRow.line.target : null;
     const toggleInitiative = useCallback(
         (lineId: string) => {
@@ -863,14 +888,14 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         } else if (act?.kind === "toggle-initiative") {
             toggleInitiative(act.id);
         } else if (act?.kind === "open") {
-            const q = cursorRow?.kind === "line" ? queue.find((r) => "waiting:" + r.key === cursorRow.line.id) : null;
-            if (q != null && cursorRow?.kind === "line") {
-                openWaiting(q, cursorRow.line);
+            const item = tray.groups.flatMap((g) => g.items).find((i) => i.line.id === cursorRow?.id);
+            if (item != null) {
+                openWaiting(item);
             } else {
                 openBehind(act.target);
             }
         }
-    }, [cursorRow, queue, openWaiting, openBehind, setNoteChunk, setReadingNote, toggleInitiative]);
+    }, [cursorRow, tray, openWaiting, openBehind, setNoteChunk, setReadingNote, toggleInitiative]);
     const stageRun = useAtomValue(stageRunAtom);
     const runList = useAtomValue(briefRunListAtom);
     // The run sheet steps through every run, not only the drawn ones: History's closed days, and Runs' live rows
@@ -1039,8 +1064,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         );
     }, [stageRun, runNavSource]);
 
-    const ackable = ackableRuns(queue);
-
     // the run sheet's ↳ chunk line reveals through the same handler, published because the sheet mounts
     // outside the Brief
     const setRevealChunk = useSetAtom(briefRevealChunkAtom);
@@ -1062,11 +1085,32 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 model={model}
                 query={query}
                 onQuery={setQuery}
-                hits={view.visible.length + (historyOpen ? history.drawn.length : 0)}
+                hits={view.visible.length + (popoverLines?.length ?? 0)}
                 profileOpen={profileTarget != null}
                 onOpenProfile={() => setProfileTarget("")}
                 projectCount={projectCount}
-                waiting={model_ != null ? queue.length : null}
+                waiting={model_ != null ? tray.total : null}
+                trayOpen={trayOpen}
+                onTray={setTrayOpen}
+                tray={
+                    <WaitingTrayView
+                        rows={tray}
+                        entering={entering}
+                        fresh={freshWaiting}
+                        cursor={cursor}
+                        onOpen={openWaiting}
+                        onAct={(item, act) =>
+                            item.queue != null
+                                ? fireAndForget(() => actOnQueue(queueDeps, item.queue, item.line, act))
+                                : openWaiting(item)
+                        }
+                        onAckAll={(group) =>
+                            fireAndForget(() =>
+                                ackAll(queueDeps, ackableRuns(group.items.flatMap((i) => i.queue ?? [])))
+                            )
+                        }
+                    />
+                }
                 fleetLine={fleet.line}
             />
             {/* both bands push the surface down, so height belongs in the animation rather than a cut */}
@@ -1206,26 +1250,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                                 onOpen={openBehind}
                                             />
                                         }
-                                    />
-                                ) : null}
-                                {view.shows("waiting") ? (
-                                    <WaitingRegion
-                                        queue={queue}
-                                        countLabel={waitingCount}
-                                        lines={lines.waiting}
-                                        summary={queueSummary}
-                                        open={waitingOpen}
-                                        shown={waitingShown}
-                                        only={only === "waiting"}
-                                        onOnly={() => toggleOnly("waiting")}
-                                        onToggle={() => toggleRegion("waiting")}
-                                        ackable={ackable.length}
-                                        onAckAll={() => fireAndForget(() => ackAll(queueDeps, ackable))}
-                                        entering={entering}
-                                        fresh={freshWaiting}
-                                        cursor={cursor}
-                                        onOpenRow={openWaiting}
-                                        onAct={(q, l, act) => fireAndForget(() => actOnQueue(queueDeps, q, l, act))}
                                     />
                                 ) : null}
                                 {view.shows("initiatives") ? (

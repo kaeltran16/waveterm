@@ -6,10 +6,12 @@ import {
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     arrangeFixtureRun,
+    closeWaitingTray,
     failRpc,
     floorStep,
     holdRpc,
     lookEval,
+    openWaitingTray,
     paintEval,
     releaseRpc,
     skipStep,
@@ -511,15 +513,14 @@ export const briefAct = {
         }
 
         // 1. live: the blocked chunk's row says what it needs and shows the note written after the block
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
+        await openWaitingTray(h);
         const live = await lookEval(h, `
             await until(() => ${actQueueRow("act-soak")} != null && ${actQueueRow("act-label")} != null, 30000);
             const row = ${actQueueRow("act-soak")};
             return {
                 text: ${actText(actQueueRow("act-soak"))},
-                latest: (row?.querySelector('[data-jarvis-queue-latest]')?.innerText || "").trim(),
+                latest: (row?.querySelector('[data-jarvis-queue-where]')?.innerText || "").trim(),
                 acts: [...(row?.querySelectorAll('[data-jarvis-queue-act]') ?? [])].map((b) => b.innerText.trim()),
-                summary: ${actText(`document.querySelector('[data-jarvis-brief-attention-summary]')`)},
             };
         `);
         steps.push({
@@ -554,7 +555,9 @@ export const briefAct = {
         await h.shot("cdp-shots/brief-act-landed.png");
         await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
 
-        // 3. Unblock writes pending, its undo blocks it again with what it needs; Done finishes the other
+        // 3. Unblock writes pending, its undo blocks it again with what it needs; Done finishes the other. Opening the
+        // row closed the tray.
+        await openWaitingTray(h);
         await h.ev(`(${actQueueRow("act-soak")})?.querySelector('[data-jarvis-queue-act="unblock-chunk"]')?.click()`);
         const unblocked = await actWaitChunk(h, ctx.effortoid, "act-soak", "pending");
         const toast = await h.ev(`(document.querySelector('[data-jarvis-brief-toast]')?.innerText || "").trim()`);
@@ -574,6 +577,8 @@ export const briefAct = {
                 done?.status === "done",
             detail: JSON.stringify({ unblocked: unblocked?.status, toast, reblocked: reblocked?.status, note: newest(reblocked), done: done?.status }),
         });
+
+        await closeWaitingTray(h);
 
         // 4. Move to project from the initiative row's menu
         const menu = await lookEval(h, `
@@ -615,27 +620,27 @@ export const briefAct = {
 
         // the rest reads the act fixture
         await actFixture(h, "act");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
+        await openWaitingTray(h);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const queue = await h.ev(`(() => {
             const rows = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')];
             return {
-                summary: ${actText(`document.querySelector('[data-jarvis-brief-attention-summary]')?.parentElement`)},
+                summary: ${actText(`document.querySelector('[data-jarvis-waiting-stats]')`)},
                 rows: rows.map((r) => (r.innerText || "").replace(/\\s+/g, " ").trim()),
             };
         })()`);
         const order = ["G10 validate", "S6 per-tenant", "P2 cut traffic"].map((t) => queue.rows.findIndex((r) => r.includes(t)));
         steps.push({
-            step: "5. the queue counts blockers by kind and initiative, and lists them oldest first with their age",
+            step: "5. the tray counts the blocked chunks, and lists them oldest first with their age",
             ok:
-                /3 blocked · 2 initiatives · oldest 22d/.test(queue.summary) &&
+                /3 blocked chunks · oldest \d+d$/.test(queue.summary) &&
                 order.every((n, i) => n >= 0 && (i === 0 || n > order[i - 1])) &&
                 /22d/.test(queue.rows[order[0]] ?? "") &&
                 /needs: the G4 label/.test(queue.rows[order[0]] ?? ""),
             detail: JSON.stringify({ summary: queue.summary, order, first: queue.rows[order[0]] }),
         });
         await h.shot("cdp-shots/brief-act-queue.png");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
+        await closeWaitingTray(h);
 
         // 6. the filter reaches rows behind Initiatives' and Runs' folds, and History's
         await actHistory(h, true);
@@ -748,11 +753,11 @@ export const briefAct = {
 
         // 12-18: the 11-05 code review's Waiting and Behind you findings, on the "review" fixture
         await actFixture(h, "review");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
+        await openWaitingTray(h);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const rowActs = (label) => `[...((${actQueueRow(label)})?.querySelectorAll('[data-jarvis-queue-act]') ?? [])].map((b) => b.innerText.trim())`;
         const waiting = await h.ev(`(() => ({
-            summary: ${actText(`document.querySelector('[data-jarvis-brief-attention-summary]')?.parentElement`)},
+            summary: ${actText(`document.querySelector('[data-jarvis-waiting-stats]')`)},
             unverified: ${actText(actQueueRow("review unverified one"))},
             held: ${actText(actQueueRow("review held land"))},
             heldActs: ${rowActs("review held land")},
@@ -805,7 +810,7 @@ export const briefAct = {
         });
         await h.ev(`(${actQueueRow("Which tenant goes first?")})?.scrollIntoView({ block: "center" })`);
         await h.shot("cdp-shots/brief-act-14-no-act.png");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
+        await closeWaitingTray(h);
 
         // 15 + 16. History: newest first across projects, and it lists every folded line
         await actHistory(h, true);
@@ -866,13 +871,13 @@ export const briefAct = {
             step: "18. F18: pressing Runs' head shows only it, and pressing again brings back the line and every region",
             ok:
                 JSON.stringify(onlyRuns) === JSON.stringify(["sessions"]) &&
-                JSON.stringify(allRegions) === JSON.stringify(["line", "waiting", "initiatives", "sessions"]),
+                JSON.stringify(allRegions) === JSON.stringify(["line", "initiatives", "sessions"]),
             detail: JSON.stringify({ onlyRuns, allRegions }),
         });
 
         // 19. live: Unblock hides the row and drops the initiative's count at the click; Undo brings both back
         await actFixture(h, null);
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
+        await openWaitingTray(h);
         const initRow = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => (r.innerText || "").includes(${JSON.stringify(ACT_EFFORT)}))`;
         const blockedN = `Number(/(\\d+) blocked/.exec((${initRow})?.innerText || "")?.[1] ?? 0)`;
         const settle = await lookEval(h, `
@@ -898,7 +903,7 @@ export const briefAct = {
             ok: settle.before > 0 && settle.gone && settle.after === settle.before - 1 && restored.back && reblocked19?.status === "blocked",
             detail: JSON.stringify({ ...settle, restored, chunk: reblocked19?.status }),
         });
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
+        await closeWaitingTray(h);
 
         // 20. live: mark seen empties History's new rows at the click; its Undo brings them back
         await actHistory(h, true);
@@ -1209,6 +1214,7 @@ export const briefAct = {
 
         // 28. a filter matching a Waiting row's needs but not its initiative: opening the row lands on the chunk
         await actFilter(h, "G4 label");
+        await openWaitingTray(h);
         const f3 = await lookEval(h, `
             const found = await until(() => ${actQueueRow("act-label")} != null, 30000);
             ${actQueueRow("act-label")}?.click();
@@ -1459,6 +1465,7 @@ export const briefAct = {
         // 36. a direct agent's ask (no channel, its tab in the oref) names the agent and answers on the Agent surface.
         // The router opens a tab only when the live roster holds it, so the review asker joins the dev roster for the
         // step (devMockAgentsAtom, as sessions-detail-states does) and leaves it after.
+        await openWaitingTray(h);
         const f2 = await lookEval(h, `${ACT_BRIEF_LIB}
             if (window.__briefActAgents != null) await setAgents(window.__briefActAgents);
             const dm = await mod("app/view/agents/devmock.ts");
@@ -1474,7 +1481,6 @@ export const briefAct = {
                     break;
                 }
             }
-            document.querySelector('[data-jarvis-brief-region="waiting"] [data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click();
             await until(() => ${actQueueRow(REVIEW_AGENT_ASK)} != null, 3000);
             await nap(300);
             const row = ${actQueueRow(REVIEW_AGENT_ASK)};
@@ -1510,19 +1516,20 @@ export const briefAct = {
         await h.goto("jarvis");
         await h.ev("new Promise((r) => setTimeout(r, 700))");
 
-        // 37 + 38. the ask's age reads "just now" on one line at both sizes, and the summary counts a single ask.
+        // 37 + 38. the ask's age reads "just now" on one line at both sizes, and the tray counts a single ask.
         // The queue is narrowed page-side to that ask, made fresh, and put back after.
+        await openWaitingTray(h);
         const f14 = (size) =>
             lookEval(h, `${ACT_BRIEF_LIB}
                 window.__briefActAttention ??= fx.attention;
                 const ask = window.__briefActAttention.find((a) => a.key === "ask:review-agent");
                 fx.attention = [{ ...ask, waitingsince: Date.now() }];
                 await setAgents(fx.agents);
-                const region = '[data-jarvis-brief-region="waiting"]';
-                document.querySelector(region + ' [data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click();
-                await until(() => document.querySelector(region + ' [data-jarvis-queue-age]') != null, 3000);
+                const ageOf = () => ${actQueueRow(REVIEW_AGENT_ASK)}?.querySelector('[data-jarvis-queue-age]');
+                await until(() => flat(ageOf()) === "just now", 3000);
                 await nap(400);
-                const age = document.querySelector(region + ' [data-jarvis-queue-age]');
+                const age = ageOf();
+                const tray = document.querySelector("[data-jarvis-waiting-tray]")?.getBoundingClientRect();
                 const cs = age != null ? getComputedStyle(age) : null;
                 const lineHeight = cs != null ? parseFloat(cs.lineHeight) : NaN;
                 const fontSize = cs != null ? parseFloat(cs.fontSize) : NaN;
@@ -1535,14 +1542,15 @@ export const briefAct = {
                     oneLine: Number.isNaN(lineHeight) ? height < fontSize * 2 : Math.abs(height - lineHeight) < 1,
                     scrollWidth: age?.scrollWidth ?? 0,
                     clientWidth: age?.clientWidth ?? 0,
-                    summary: flat(document.querySelector(region + ' [data-jarvis-brief-summary-detail]')),
+                    inWindow: tray != null && tray.right <= window.innerWidth && tray.bottom <= window.innerHeight,
+                    summary: flat(document.querySelector("[data-jarvis-waiting-stats]")),
                 };
             `);
-        const ageOk = (r) => r.text === "just now" && r.oneLine && r.scrollWidth <= r.clientWidth;
+        const ageOk = (r) => r.text === "just now" && r.oneLine && r.scrollWidth <= r.clientWidth && r.inWindow;
         const f14wide = await f14("1600x950");
         await h.shot("cdp-shots/brief-act-37-age-wide.png");
         steps.push({
-            step: "37. F14: at 1600x950 the ask's age reads just now on one line, and the summary counts it as 1 ask",
+            step: "37. F14: at 1600x950 the ask's age reads just now on one line, and the tray counts it as 1 ask",
             ok: ageOk(f14wide) && /(^| )1 ask( |$)/.test(f14wide.summary),
             detail: JSON.stringify(f14wide),
         });
@@ -1551,10 +1559,11 @@ export const briefAct = {
         const f14narrow = await f14("1000x700");
         await h.shot("cdp-shots/brief-act-38-age-narrow.png");
         steps.push({
-            step: "38. F14: at 1000x700 the ask's age cell does not wrap",
+            step: "38. F14: at 1000x700 the ask's age cell does not wrap and the tray stays inside the window",
             ok: ageOk(f14narrow),
             detail: JSON.stringify(f14narrow),
         });
+        await closeWaitingTray(h);
         await actRestoreAttention(h);
         await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
 
@@ -1590,15 +1599,15 @@ export const briefAct = {
             detail: JSON.stringify(f8),
         });
 
-        // 40. a filter matching nothing reads 0 of N on Waiting's summary and head (unfiltered the head drops its count,
-        // which the summary already says) and Initiatives' all chip; cleared, the counts read as before
+        // 40. a filter matching nothing reads 0 of N in the Waiting tray and on Initiatives' all chip; cleared, the counts
+        // read as before
+        await openWaitingTray(h);
         const f16Counts = () =>
             h.ev(`(() => {
                 const t = (el) => (el?.textContent || "").replace(/\\s+/g, " ").trim();
                 const chip = (sel) => t(document.querySelector(sel)?.querySelector("span"));
                 return {
-                    waiting: t(document.querySelector('[data-jarvis-brief-region="waiting"] [data-jarvis-brief-summary-title]')),
-                    waitingHead: t(document.querySelector('[data-jarvis-brief-region="waiting"] [data-jarvis-brief-region-count]')),
+                    waiting: t(document.querySelector("[data-jarvis-waiting-count]")),
                     initiatives: chip('${initRegion} [data-jarvis-initiative-project] [data-filter-option="all"]'),
                 };
             })()`);
@@ -1608,15 +1617,13 @@ export const briefAct = {
         await h.shot("cdp-shots/brief-act-40-filtered-counts.png");
         await actFilter(h, "");
         const f16after = await f16Counts();
-        const waitingN = /^(\d+) things? (?:is|are) waiting on you$/.exec(f16before.waiting)?.[1] ?? null;
+        await closeWaitingTray(h);
         steps.push({
-            step: "40. F16 + F14: a filter matching nothing reads 0 of N on the Waiting summary and head and the Initiatives all chip; cleared, they read N again and the Waiting head has no count",
+            step: "40. F16: a filter matching nothing reads 0 of N in the Waiting tray and on the Initiatives all chip; cleared, they read N again",
             ok:
-                waitingN != null &&
-                f16before.waitingHead === "" &&
+                /^[1-9]\d*$/.test(f16before.waiting) &&
                 f16before.initiatives === "10" &&
-                f16during.waiting === `0 of ${waitingN} waiting match the filter` &&
-                f16during.waitingHead === `0 of ${waitingN}` &&
+                f16during.waiting === `0 of ${f16before.waiting}` &&
                 f16during.initiatives === "0 of 10" &&
                 JSON.stringify(f16after) === JSON.stringify(f16before),
             detail: JSON.stringify({ before: f16before, during: f16during, after: f16after }),
@@ -1755,13 +1762,10 @@ export const briefAct = {
         } catch (e) {
             ctx.peekError = String(e?.message ?? e);
         }
+        await openWaitingTray(h);
         const peekF13 = await lookEval(h, `
-            const region = '[data-jarvis-brief-region="waiting"]';
             const row = () => ${actQueueRow(ACT_PEEK_CHUNK)};
-            const found = await until(() => {
-                document.querySelector(region + ' [data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click();
-                return row() != null;
-            }, 20000);
+            const found = await until(() => row() != null, 20000);
             row()?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
             const item = '[data-pet-peek-item="effort"][data-pet-peek-status="ready"]';
             const ready = await until(() => document.querySelector(item) != null, 6000);
@@ -1771,6 +1775,7 @@ export const briefAct = {
             return { found, ready, text: text.slice(0, 300) };
         `);
         await h.shot("cdp-shots/brief-act-45-initiative-peek.png");
+        await closeWaitingTray(h);
         steps.push({
             step: "45. F13: Ctrl-click on a Waiting row peeks its initiative with the written note as its objective, never effort created",
             ok:
@@ -1866,19 +1871,19 @@ export const briefAct = {
 
         // 48. an orphaned worker's answer waits in the queue: kind word orphaned, its answer, and Acknowledge
         await actFixture(h, "act");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
+        await openWaitingTray(h);
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const orphan = await h.ev(`(() => {
             const t = (el) => (el?.innerText || "").replace(/\\s+/g, " ").trim();
             const row = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((r) => t(r).includes("Parent ended"));
             return {
-                summary: t(document.querySelector('[data-jarvis-brief-attention-summary]')?.parentElement),
+                summary: t(document.querySelector('[data-jarvis-waiting-stats]')),
                 row: t(row),
                 acts: [...(row?.querySelectorAll("[data-jarvis-queue-act]") ?? [])].map((b) => [b.dataset.jarvisQueueAct, t(b)]),
             };
         })()`);
         await h.shot("cdp-shots/brief-act-48-orphan.png");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
+        await closeWaitingTray(h);
         await actFixture(h, null);
         steps.push({
             step: "48. an orphaned worker's row reads orphaned with its Parent ended answer and one Acknowledge button",

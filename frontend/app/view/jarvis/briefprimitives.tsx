@@ -5,6 +5,7 @@
 // control and the initiative context menu. briefsurface.tsx and its region components compose these;
 // nothing here reads the briefing itself.
 
+import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { contextMenuAtom, ContextMenuModel } from "@/app/store/contextmenu";
 import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
@@ -22,40 +23,51 @@ import {
     SlidersHorizontal,
     Trash2,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { EffortOps } from "./briefmutations";
 import { filterAsMenu, RUN_KIND_FILTERS, type BriefLine, type RunKindFilter } from "./briefrows";
 import { LINK_BTN, MONO_FAINT, REGION_LABEL } from "./briefstyle";
 
 export const REGIONS = {
-    waiting: {
-        label: "Waiting on you",
-        absent: "Nothing is waiting on you. The next gate or ask arrives here.",
-        ok: true,
-    },
-    initiatives: { label: "Initiatives", absent: "No initiative is active.", ok: false },
-    sessions: { label: "Runs", absent: "Nothing is running on its own.", ok: false },
+    initiatives: { label: "Initiatives", absent: "No initiative is active." },
+    sessions: { label: "Runs", absent: "Nothing is running on its own." },
 } as const;
 export type RegionId = keyof typeof REGIONS;
+
+// A popover under its button: Escape, which hands focus back to the button, and a press outside both close it.
+// `close` must keep its identity between renders.
+export function usePopoverClose(open: boolean, close: () => void) {
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    useEscapeClose(open, close, triggerRef);
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+        const onPointer = (e: PointerEvent) => {
+            if (!rootRef.current?.contains(e.target as Node)) {
+                close();
+            }
+        };
+        document.addEventListener("pointerdown", onPointer, true);
+        return () => document.removeEventListener("pointerdown", onPointer, true);
+    }, [open, close]);
+    return { rootRef, triggerRef };
+}
 
 // A heading is also how one region is read alone: pressing it hides the other regions, pressing it again
 // brings them back. The count is a plain label inside it, because a bordered pill inside a button would
 // read as a second control.
 export function RegionHead({
-    id,
     label,
     meta,
     count,
-    alert,
     only,
     onOnly,
 }: {
-    id: RegionId;
     label: string;
     meta: string;
-    // a number, or a label such as "N of M" while a filter is active
-    count?: number | string;
-    alert?: boolean;
+    count?: number;
     only: boolean;
     onOnly: () => void;
 }) {
@@ -67,15 +79,7 @@ export function RegionHead({
             onClick={onOnly}
             className="flex w-full cursor-pointer items-center gap-[9px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-            {alert ? <span className="h-1.5 w-1.5 flex-none pulse-soft rounded-full bg-asking" /> : null}
-            <span
-                className={cn(
-                    REGION_LABEL,
-                    alert ? "text-asking" : id === "waiting" ? "text-feed-label" : "text-ink-mid"
-                )}
-            >
-                {label}
-            </span>
+            <span className={cn(REGION_LABEL, "text-ink-mid")}>{label}</span>
             {count != null ? (
                 <span
                     data-jarvis-brief-region-count
@@ -200,41 +204,34 @@ export function Region({
     id,
     meta,
     count,
-    alert,
     empty,
     absent,
     gap,
     only,
     onOnly,
-    tools,
     filter,
     children,
 }: {
     id: RegionId;
     meta: string;
-    count?: number | string;
-    alert?: boolean;
+    count?: number;
     empty: boolean;
     absent?: string;
     gap: string;
     only: boolean;
     onOnly: () => void;
-    tools?: ReactNode;
     filter?: FilterSlot;
     children: ReactNode;
 }) {
     const region = REGIONS[id];
-    const head = (
-        <RegionHead id={id} label={region.label} meta={meta} count={count} alert={alert} only={only} onOnly={onOnly} />
-    );
+    const head = <RegionHead label={region.label} meta={meta} count={count} only={only} onOnly={onOnly} />;
     return (
         <section data-jarvis-brief-region={id} className={cn("flex flex-col", gap)}>
-            {tools != null || filter?.menu ? (
+            {filter?.menu ? (
                 // a control cannot nest inside the head, which is itself a button
                 <div className="flex items-center gap-2.5">
                     {head}
-                    {tools}
-                    {filter?.menu ? filter.node : null}
+                    {filter.node}
                 </div>
             ) : (
                 head
@@ -242,11 +239,6 @@ export function Region({
             {filter != null && !filter.menu ? filter.node : null}
             {empty ? (
                 <div className="flex items-center gap-[11px] rounded-[10px] border border-dashed border-edge-strong bg-surface px-4 py-3">
-                    {region.ok ? (
-                        <span aria-hidden className="flex-none font-mono text-[12px] font-bold text-success">
-                            ✓
-                        </span>
-                    ) : null}
                     <span className="text-[13px] text-secondary">{absent ?? region.absent}</span>
                 </div>
             ) : (

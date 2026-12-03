@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { briefListNav, cursorAction, historyRows, resolveBriefCursor, runNavFold, runNavLines } from "./briefnav";
+import { buildAttentionQueue, type RunRow } from "./briefingmodel";
+import {
+    briefListNav,
+    cursorAction,
+    historyRows,
+    resolveBriefCursor,
+    runNavFold,
+    runNavLines,
+    trayRows,
+} from "./briefnav";
 import { lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
 import type { TrackerRow } from "./inlinetracker";
 
@@ -229,5 +238,62 @@ describe("briefListNav", () => {
         });
         c.setCursor("sessions:b");
         expect(order).toEqual(["reveal sessions:b", "cursor", "open"]);
+    });
+});
+
+describe("trayRows", () => {
+    const now = new Date(2026, 11, 3, 15, 0).getTime();
+    const item = (kind: string, runid: string, source: string): AttentionItem => ({
+        kind,
+        key: `${kind}:${runid}`,
+        channelid: "c1",
+        runid,
+        source,
+        text: "Finished, but 1 thing was not verified.",
+        action: "Review",
+        phaseidx: 0,
+        waitingsince: now - 60_000,
+    });
+    const run = (oid: string, goal: string) =>
+        ({ oref: "run:" + oid, oid, goal, project: "", status: "blocked", mode: "orchestrator", ts: now }) as RunRow;
+    const rows = (query: string) =>
+        trayRows(
+            {
+                queue: buildAttentionQueue({
+                    attention: [
+                        item("run-unverified", "u1", "alpha parser"),
+                        item("run-unverified", "u2", "alpha table"),
+                        item("run-unverified", "u3", "beta"),
+                        item("dag-blocked", "r1", "gamma"),
+                    ],
+                    efforts: [],
+                }),
+                // r1 is the queue's own row, so it is never a second one
+                runs: [run("r1", "alpha listed"), run("r2", "alpha unlisted")],
+                efforts: [],
+                projects: null,
+                now,
+            },
+            query
+        );
+    const ids = (query: string) => rows(query).drawn.map((l) => l.id);
+
+    it("draws the whole tray with no filter", () => {
+        expect(rows(" ").count).toBe("5");
+        expect(ids("")).toHaveLength(5);
+    });
+
+    it("keeps the matches of each group and states them against the whole tray", () => {
+        const r = rows("alpha");
+        expect(ids("alpha")).toEqual(["waiting:run-unverified:u1", "waiting:run-unverified:u2", "waiting:run:r2"]);
+        expect([r.count, r.total]).toEqual(["3 of 5", 5]);
+        expect(r.groups.map((g) => [g.id, g.items.length, g.ack])).toEqual([
+            ["unverified", 2, 2],
+            ["blocked run", 1, 0],
+        ]);
+    });
+
+    it("says 0 of N when nothing matches", () => {
+        expect(rows("zz")).toMatchObject({ count: "0 of 5", total: 5, groups: [], drawn: [] });
     });
 });

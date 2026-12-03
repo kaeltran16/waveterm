@@ -1240,6 +1240,23 @@ export const LOOK_LIB = `
 export const lookEval = (h, body) => h.ev(`(async () => { ${LOOK_LIB} ${body} })()`);
 export const lookShot = (name) => `cdp-shots/look-${name}.png`;
 
+// The Hub's Waiting tray, where its queue rows are drawn. While it is open j/k walks only its rows, so a scenario
+// closes it before it reads the regions' cursor.
+const WAITING_CHIP = `document.querySelector('[data-jarvis-brief-band="waiting"]')`;
+const WAITING_TRAY = `document.querySelector("[data-jarvis-waiting-tray]")`;
+export const openWaitingTray = (h) =>
+    lookEval(h, `
+        await until(() => ${WAITING_CHIP} != null);
+        if (${WAITING_TRAY} == null) ${WAITING_CHIP}?.click();
+        await until(() => ${WAITING_TRAY} != null, 3000);
+        await nap(600);
+    `);
+export const closeWaitingTray = (h) =>
+    lookEval(h, `
+        if (${WAITING_TRAY} != null) ${WAITING_CHIP}?.click();
+        await until(() => ${WAITING_TRAY} == null, 3000);
+    `);
+
 export async function lookOpen(h, surface) {
     await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
     await h.goto(surface);

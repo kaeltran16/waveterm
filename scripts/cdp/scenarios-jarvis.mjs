@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
     MIN_FONT_PX,
+    closeWaitingTray,
     floorDetail,
     floorOk,
     lookEval,
+    openWaitingTray,
     paintEval,
     polishWaitFor,
     reloadApp,
@@ -993,9 +995,7 @@ export const jarvisMotion = {
         `
         );
         await settle(900);
-        // the queue's rows draw only while its summary is open, and the open state outlives a scenario
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
-        await settle(600);
+        await openWaitingTray(h);
         const TALLY = `(() => {
             const per = {};
             document.querySelectorAll('[data-jarvis-brief-row]').forEach((r) => {
@@ -1033,6 +1033,7 @@ export const jarvisMotion = {
             JSON.stringify({ ...marked, waitingMarks })
         );
         await h.shot("cdp-shots/jarvis-motion-fresh.png");
+        await closeWaitingTray(h);
 
         // 3. the cap, per region. freshrows.ts suppresses the mark entirely above FRESH_MARK_CAP,
         //    because a week away that lights up every row is decoration rather than a reading aid.

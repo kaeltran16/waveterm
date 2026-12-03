@@ -12,16 +12,15 @@ import { formatAge } from "@/app/view/agents/agentsviewmodel";
 import { parseAddress, type OpenTarget } from "./address";
 import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
+    queueAction,
     queueKindLabel,
     queueOpenTarget,
     SEVEN_DAYS_MS,
-    summarizeAttentionQueue,
     type AgentRow,
     type DeltaGroup,
     type DeltaRow,
     type QueueOpenTarget,
     type QueueRow,
-    type QueueSummary,
     type RunRow,
     type ShippedRow,
 } from "./briefingmodel";
@@ -176,26 +175,14 @@ export function filterCount(matched: number, total: number, filtering: boolean):
     return filtering ? `${matched} of ${total}` : String(total);
 }
 
-// Waiting's summary card: while filtering, built from the matching rows under a title that says how many of
-// the queue they are, and still drawn when none match, so "0 of N" is said rather than the card vanishing.
-export function waitingSummary(
-    rows: QueueRow[],
-    matching: QueueRow[],
-    filtering: boolean,
-    now: number
-): QueueSummary | null {
-    if (!filtering) {
-        return summarizeAttentionQueue(rows, now);
-    }
-    if (rows.length === 0) {
-        return null;
-    }
-    const s = summarizeAttentionQueue(matching, now);
-    return {
-        title: `${filterCount(matching.length, rows.length, true)} waiting match the filter`,
-        detail: s?.detail ?? "",
-        oldestTs: s?.oldestTs ?? null,
-    };
+// Acknowledge takes a run's unverified row at the click, ahead of the server's next list. One raised after that
+// is new, so it stays.
+export const ackKey = (runId: string) => `ack:${runId}`;
+export function withoutAckedRuns(rows: QueueRow[], settled: Map<string, number>): QueueRow[] {
+    return rows.filter((r) => {
+        const at = queueAction(r).kind === "ack-run" ? settled.get(ackKey(r.runId ?? "")) : undefined;
+        return at == null || (r.ts ?? 0) > at;
+    });
 }
 
 export type EffortRef = { oref: string; title: string; chunkStages: Record<string, string>; ticket: string };

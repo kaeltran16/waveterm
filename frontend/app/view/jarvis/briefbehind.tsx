@@ -6,14 +6,13 @@
 
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
-import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { cn } from "@/util/util";
 import { atom, useSetAtom, type PrimitiveAtom } from "jotai";
-import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 import type { BehindLineModel } from "./briefbehindline";
 import { markBriefingSeen } from "./briefingstore";
 import type { HistoryRows } from "./briefnav";
-import { LegMissing, NoMatch } from "./briefprimitives";
+import { LegMissing, NoMatch, usePopoverClose } from "./briefprimitives";
 import { historyText, type BriefLine, type LineTarget } from "./briefrows";
 import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL, TONE_TEXT } from "./briefstyle";
 import { briefUndo } from "./briefundo";
@@ -50,22 +49,8 @@ export function BehindLine({
     history: ReactNode;
 }) {
     const openTray = useSetAtom(briefTrayOpenAtom);
-    const rootRef = useRef<HTMLDivElement | null>(null);
-    const triggerRef = useRef<HTMLButtonElement | null>(null);
     const close = useCallback(() => onHistory(false), [onHistory]);
-    useEscapeClose(historyOpen, close, triggerRef);
-    useEffect(() => {
-        if (!historyOpen) {
-            return;
-        }
-        const onPointer = (e: PointerEvent) => {
-            if (!rootRef.current?.contains(e.target as Node)) {
-                close();
-            }
-        };
-        document.addEventListener("pointerdown", onPointer, true);
-        return () => document.removeEventListener("pointerdown", onPointer, true);
-    }, [historyOpen, close]);
+    const { rootRef, triggerRef } = usePopoverClose(historyOpen, close);
 
     const latest = behind.latest;
     return (

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { DeltaRow, QueueRow, RunRow, ShippedRow } from "./briefingmodel";
 import { buildAttentionQueue } from "./briefingmodel";
 import {
+    ackKey,
     behindGroups,
     filterAsMenu,
     filterCount,
@@ -29,7 +30,7 @@ import {
     runKindLegs,
     shortTitle,
     sinceLabel,
-    waitingSummary,
+    withoutAckedRuns,
     workProjectCount,
     type BriefLine,
     type EffortIndex,
@@ -880,35 +881,26 @@ describe("filterCount", () => {
     });
 });
 
-describe("waitingSummary", () => {
-    const rows = buildAttentionQueue({
-        attention: Array.from({ length: 11 }, (_, i) => ({
-            kind: "ask",
-            key: "ask:" + i,
-            channelid: "c1",
-            source: "s",
-            text: "t" + i,
-            action: "Answer",
-            phaseidx: 0,
-            waitingsince: NOW - (i + 1) * MIN,
-        })),
-        efforts: [],
+describe("withoutAckedRuns", () => {
+    const item = (kind: string, runid: string, waitingsince: number): AttentionItem => ({
+        kind,
+        key: `${kind}:${runid}`,
+        channelid: "c1",
+        runid,
+        source: "s",
+        text: "t",
+        action: "Review",
+        phaseidx: 0,
+        waitingsince,
     });
-    it("summarizes the matching rows of the whole queue while filtering", () => {
-        const s = waitingSummary(rows, rows.slice(0, 2), true, NOW);
-        expect(s?.title).toBe("2 of 11 waiting match the filter");
-        expect(s?.detail).toBe("2 asks · oldest 2m");
-    });
-    it("still says 0 of N when the filter matches none", () => {
-        expect(waitingSummary(rows, [], true, NOW)).toEqual({
-            title: "0 of 11 waiting match the filter",
-            detail: "",
-            oldestTs: null,
-        });
-    });
-    it("reads as before with no filter, and as nothing with an empty queue", () => {
-        expect(waitingSummary(rows, rows, false, NOW)?.title).toBe("11 things are waiting on you");
-        expect(waitingSummary([], [], true, NOW)).toBeNull();
+    const acked = new Map([[ackKey("r1"), NOW]]);
+    it.each([
+        ["the acknowledged run's unverified row goes", item("run-unverified", "r1", NOW - MIN), 0],
+        ["another run's stays", item("run-unverified", "r2", NOW - MIN), 1],
+        ["the run's other rows stay", item("run-land-held", "r1", NOW - MIN), 1],
+        ["one raised after the acknowledgement stays", item("run-unverified", "r1", NOW + MIN), 1],
+    ])("%s", (_name, a, kept) => {
+        expect(withoutAckedRuns(buildAttentionQueue({ attention: [a], efforts: [] }), acked)).toHaveLength(kept);
     });
 });
 

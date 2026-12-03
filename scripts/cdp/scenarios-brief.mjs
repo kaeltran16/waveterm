@@ -11,6 +11,7 @@ import {
     PROFILE_MODAL,
     arrangeHeldRun,
     closeProfile,
+    closeWaitingTray,
     failRpc,
     flatText,
     floorStep,
@@ -20,6 +21,7 @@ import {
     lookPlaceholders,
     lookShot,
     openProfileOn,
+    openWaitingTray,
     placeholderStep,
     polishNap,
     polishReload,
@@ -82,9 +84,8 @@ import {
 
 // --- brief surface: the Brief is the Jarvis surface ----------------------------------------------
 // B5 retired the three-pane composition, so the Brief is the whole surface. Against the briefing fixtures
-// this walks its four regions, the compact Waiting summary and the queue rows it reveals (each opens what
-// it names and carries the design's one action), the j/k cursor, an initiative expanding in place, and
-// a blocked chunk opening its initiative's sheet.
+// this walks its two regions, the Waiting tray's queue rows (each opens what it names and carries only its
+// actions), the j/k cursor, an initiative expanding in place, and a blocked chunk landing in its initiative's plan.
 
 export const briefSurface = {
     name: "brief-surface",
@@ -124,49 +125,39 @@ export const briefSurface = {
             `[...document.querySelectorAll('[data-jarvis-brief-region]')].map((s) => s.dataset.jarvisBriefRegion)`
         );
         steps.push({
-            step: "2. the Brief renders its three regions",
-            ok: ["waiting", "initiatives", "sessions"].every((r) => regions.includes(r)),
+            step: "2. the Brief renders its two regions",
+            ok: JSON.stringify(regions) === JSON.stringify(["initiatives", "sessions"]),
             detail: JSON.stringify(regions),
         });
 
-        // the disclosure is module state, so normalize it closed before asserting the compact default.
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
         const seeded = await h.ev(`(() => {
             const m = {};
             document.querySelectorAll('[data-jarvis-brief-row]').forEach((r) => {
                 const k = r.dataset.jarvisBriefRow;
                 m[k] = (m[k] || 0) + 1;
             });
-            const summary = document.querySelector('[data-jarvis-brief-attention-summary]');
             return {
                 rows: m,
-                summary: summary != null,
-                open: summary?.getAttribute('aria-expanded') ?? null,
+                open: document.querySelector('[data-jarvis-brief-band="waiting"]')?.getAttribute('aria-expanded') ?? null,
                 queueRows: document.querySelectorAll('[data-jarvis-brief-row="queue"]').length,
             };
         })()`);
         steps.push({
-            step: "3. attention starts compact while the other seeded regions stay visible",
+            step: "3. the Waiting tray starts closed while the seeded regions are visible",
             ok:
-                seeded.summary === true &&
                 seeded.open === "false" &&
                 seeded.queueRows === 0 &&
                 ["initiative", "session"].every((kind) => (seeded.rows[kind] ?? 0) > 0),
             detail: JSON.stringify(seeded),
         });
 
-        // Review reveals the existing actionable rows; the disclosure changes presentation, not where a
-        // decision lands. A row opens what it names, and its only controls are its actions: the design's one
-        // (Approve, Open, Retry), or a blocked chunk's Unblock and Done.
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
+        // A tray row opens what it names, and its only controls are its actions: one (Approve, Open, Retry), or a
+        // blocked chunk's Unblock and Done.
+        await openWaitingTray(h);
         const q = await h.ev(`(() => {
-            const summary = document.querySelector('[data-jarvis-brief-attention-summary]');
             const rows = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')];
             const controls = (r) => r.querySelectorAll('button, a, input, select, textarea');
             return {
-                expanded: summary?.getAttribute('aria-expanded') ?? null,
                 rows: rows.length,
                 openable: rows.filter((r) => r.classList.contains('cursor-pointer')).length,
                 oneAction: rows.filter(
@@ -175,10 +166,11 @@ export const briefSurface = {
             };
         })()`);
         steps.push({
-            step: "4. Review reveals queue rows that open what they name, with only their actions as controls",
-            ok: q.expanded === "true" && q.rows > 0 && q.openable === q.rows && q.oneAction === q.rows,
+            step: "4. the Waiting tray holds queue rows that open what they name, with only their actions as controls",
+            ok: q.rows > 0 && q.openable === q.rows && q.oneAction === q.rows,
             detail: JSON.stringify(q),
         });
+        await closeWaitingTray(h);
 
         const fleet = await h.ev(
             `(document.querySelector('[data-jarvis-brief-band="fleet"]') || {}).innerText ?? null`
@@ -223,7 +215,7 @@ export const briefSurface = {
             step: "6. j/k walk the cursor down the column and back, one cursor at a time",
             ok:
                 trail.every((t) => t != null && t.n === 1) &&
-                trail[0].row === "queue" && // the cursor starts on the first row of "Waiting on you"
+                trail[0].row === "initiative" && // the cursor starts on the first row of Initiatives
                 text[0] !== text[1] &&
                 text[1] !== text[2] &&
                 text[3] === text[1], // k returns to the row j came from
@@ -282,8 +274,7 @@ export const briefSurface = {
             (await mod("app/store/jotaiStore.ts")).globalStore.set(briefingFixtureAtom, "briefSurfaceBlocked");
         `);
         await h.ev("new Promise((r) => setTimeout(r, 600))");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
+        await openWaitingTray(h);
         await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((r) => /Scenario gate clearance/.test(r.innerText || ""))?.click()`
         );
@@ -311,12 +302,12 @@ export const briefSurface = {
         `);
         await h.ev("new Promise((r) => setTimeout(r, 300))");
 
-        // F8: the row states what it is waiting on and what it belongs to, on its one line. The "attention"
-        // fixture is the one that carries wire attention items; "normal" has none, so the queue there is only
-        // blocked chunks, which carry no attribution by design. The row itself opens (step 4), so its nested
-        // controls are its actions. A one-line row has no room for cites, so it no longer draws them.
+        // F8: the row states what it is waiting on and what it belongs to. The "attention" fixture is the one that
+        // carries wire attention items; "normal" has none, so the queue there is only blocked chunks, which carry no
+        // attribution by design. The row itself opens (step 4), so its nested controls are its actions.
         await h.ev(`document.querySelector('[data-briefing-fixture="attention"]')?.click()`);
         await h.ev("new Promise((r) => setTimeout(r, 600))");
+        await openWaitingTray(h);
         const ctx = await h.ev(`(() => {
             const rows = [...document.querySelectorAll('[data-jarvis-brief-row="queue"]')];
             const txt = (e) => (e.innerText || "").replace(/\\s+/g, " ").trim();
@@ -330,7 +321,7 @@ export const briefSurface = {
             };
         })()`);
         steps.push({
-            step: "9. a queue row names its initiative and why it is waiting, on one line",
+            step: "9. a queue row names its initiative and why it is waiting",
             ok:
                 ctx.rows >= 3 &&
                 ctx.oneAction === ctx.rows &&
@@ -343,8 +334,8 @@ export const briefSurface = {
         await h.shot("cdp-shots/brief-queue-context.png");
 
         await h.shot("cdp-shots/brief-surface.png");
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="true"]')?.click()`);
         steps.push(await floorStep(h, `10. no visible text on the Brief is under ${MIN_FONT_PX}px`, `document.querySelector('[data-jarvis-region="brief"]')`));
+        await closeWaitingTray(h);
 
         // the first load's frame, through a briefing fixture made for it on the app's own fixture table
         await lookEval(h, `
@@ -365,7 +356,7 @@ export const briefSurface = {
         `);
         steps.push({
             ...placeholderStep("11. the Brief's first load holds one 48px-floor block under each region's label", first, { minHeight: 48, radius: "10px" }),
-            ok: first.length === 3 && first.every((_, i) => placeholderStep("", first, { minHeight: 48, radius: "10px" }, i).ok),
+            ok: first.length === 2 && first.every((_, i) => placeholderStep("", first, { minHeight: 48, radius: "10px" }, i).ok),
         });
         return steps;
     },
@@ -991,15 +982,15 @@ export const briefDesignParity = {
         }
         await parityNap(h, 900);
 
-        // (a) the three region labels, as rendered (uppercase comes from CSS, which innerText applies).
-        // a region's head is its first child: a button for waiting/initiatives, the button beside the kind
+        // (a) the two region labels, as rendered (uppercase comes from CSS, which innerText applies).
+        // a region's head is its first child: a button for initiatives, the button beside the kind
         // filter for runs; the label is its first span with text
         const labels = await h.ev(`[...document.querySelectorAll('section[data-jarvis-brief-region]')].map((s) =>
             [...s.querySelectorAll(':scope > :first-child span')].map((x) => x.innerText.trim()).find((t) => t !== '') ?? null)`);
         await h.shot("cdp-shots/brief-design-parity-a-regions.png");
         steps.push({
-            step: "a. the region labels read WAITING ON YOU, INITIATIVES, RUNS",
-            ok: JSON.stringify(labels) === JSON.stringify(["WAITING ON YOU", "INITIATIVES", "RUNS"]),
+            step: "a. the region labels read INITIATIVES, RUNS",
+            ok: JSON.stringify(labels) === JSON.stringify(["INITIATIVES", "RUNS"]),
             detail: JSON.stringify(labels),
         });
 

@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Brief's toolbar: the filter field, the autonomy ladder, the profile and new-initiative controls, and
-// the facts beside the title.
+// the facts beside the title, with the Waiting tray under its chip.
 
+import { PaneReveal } from "@/app/element/panereveal";
+import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { RollingCount } from "@/app/view/agents/rollingcount";
 import { SurfaceToolbar, ToolbarFact } from "@/app/view/agents/surfacescaffold";
 import { cn } from "@/util/util";
-import { Search, SlidersHorizontal, X } from "lucide-react";
+import { ChevronDown, ChevronUp, Search, SlidersHorizontal, X } from "lucide-react";
+import { useCallback, type ReactNode } from "react";
 import { AutonomyLadder } from "./autonomyladderview";
+import { usePopoverClose } from "./briefprimitives";
 import { checkJiraOpenAtom } from "./jiracheck";
 import { NewInitiativeControl } from "./newinitiativecontrol";
 
@@ -23,6 +26,9 @@ export function BriefToolbar({
     onOpenProfile,
     projectCount,
     waiting,
+    trayOpen,
+    onTray,
+    tray,
     fleetLine,
 }: {
     model: AgentsViewModel;
@@ -36,6 +42,11 @@ export function BriefToolbar({
     projectCount: number;
     // null until a snapshot lands: "all clear" over a load that has not landed is a lie
     waiting: number | null;
+    trayOpen: boolean;
+    // must keep its identity between renders
+    onTray: (open: boolean) => void;
+    // the Waiting tray's content
+    tray: ReactNode;
     fleetLine: string;
 }) {
     const filtering = query.trim() !== "";
@@ -127,31 +138,68 @@ export function BriefToolbar({
             ) : null}
             {/* the chip needs a snapshot: "all clear" over a load that has not landed is a lie */}
             {waiting != null ? (
-                <span
-                    data-jarvis-brief-band="waiting"
-                    className={cn(
-                        "flex flex-none items-center gap-[7px] rounded-[6px] px-2 py-[3px] font-mono text-[11px] font-bold transition-colors duration-[140ms]",
-                        waiting === 0 ? "bg-success/15 text-success" : "bg-asking/15 text-asking"
-                    )}
-                >
-                    <span
-                        className={cn(
-                            "h-[5px] w-[5px] flex-none rounded-full transition-colors duration-[140ms]",
-                            waiting === 0 ? "bg-success" : "pulse-dot-slow bg-asking"
-                        )}
-                    />
-                    {waiting === 0 ? (
-                        "all clear"
-                    ) : (
-                        <span className="flex items-center gap-1">
-                            <RollingCount value={waiting} /> waiting
-                        </span>
-                    )}
-                </span>
+                <WaitingChip waiting={waiting} open={trayOpen} onOpen={onTray}>
+                    {tray}
+                </WaitingChip>
             ) : null}
             <ToolbarFact>
                 <span data-jarvis-brief-band="fleet">{fleetLine}</span>
             </ToolbarFact>
         </SurfaceToolbar>
+    );
+}
+
+function WaitingChip({
+    waiting,
+    open,
+    onOpen,
+    children,
+}: {
+    waiting: number;
+    open: boolean;
+    onOpen: (open: boolean) => void;
+    children: ReactNode;
+}) {
+    const close = useCallback(() => onOpen(false), [onOpen]);
+    const { rootRef, triggerRef } = usePopoverClose(open, close);
+    const Chevron = open ? ChevronUp : ChevronDown;
+    return (
+        <div ref={rootRef} className="relative flex-none">
+            <button
+                ref={triggerRef}
+                type="button"
+                data-jarvis-brief-band="waiting"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+                title="Waiting on you"
+                onClick={() => onOpen(!open)}
+                className={cn(
+                    "flex cursor-pointer items-center gap-[7px] rounded-[6px] border border-current px-2 py-[3px] font-mono text-[11px] font-bold transition-colors duration-[140ms] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                    waiting === 0 ? "bg-success/15 text-success" : "bg-asking/15 text-asking"
+                )}
+            >
+                <span
+                    className={cn(
+                        "h-[5px] w-[5px] flex-none rounded-full transition-colors duration-[140ms]",
+                        waiting === 0 ? "bg-success" : "pulse-dot-slow bg-asking"
+                    )}
+                />
+                {waiting === 0 ? (
+                    "all clear"
+                ) : (
+                    <span className="flex items-center gap-1">
+                        <TickNumber value={waiting} /> waiting
+                    </span>
+                )}
+                <Chevron aria-hidden size={10} strokeWidth={2.4} className="flex-none" />
+            </button>
+            <PaneReveal
+                open={open}
+                // the chip sits past the title and the project count, so a narrow window caps the width
+                className="absolute left-0 top-[calc(100%+10px)] z-30 w-[760px] max-w-[calc(100vw-320px)] rounded-[10px] border border-edge-mid bg-surface-raised shadow-popover-xl"
+            >
+                {children}
+            </PaneReveal>
+        </div>
     );
 }

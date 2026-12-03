@@ -449,7 +449,7 @@ describe("revealChanges", () => {
     });
 
     it("opens the fold for a live initiative past the window, and clears another region's only", () => {
-        expect(revealChanges({ ...input, windowORefs: [], only: "waiting" })).toEqual({
+        expect(revealChanges({ ...input, windowORefs: [], only: "sessions" })).toEqual({
             ...NOTHING,
             expandInitiatives: true,
             clearOnly: true,

@@ -7,6 +7,7 @@
 import type { ListNavController } from "@/app/store/keybindings/listnav";
 import type { BehindLineModel } from "./briefbehindline";
 import { filterCount, filterLines, lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
+import { waitingTray, type WaitingTray } from "./briefwaitingtray";
 import { expandableORef, type TrackerRow } from "./inlinetracker";
 
 /**
@@ -46,6 +47,32 @@ export function historyRows(history: BehindLineModel["history"], query: string, 
     };
 }
 export type HistoryRows = ReturnType<typeof historyRows>;
+
+/**
+ * The Waiting tray under the Hub's filter. `total` is the chip's and never narrows; `count`, the stats, the groups
+ * and `drawn`, which is all j/k walks while the tray is open, are the rows the filter keeps.
+ */
+export function trayRows(input: Parameters<typeof waitingTray>[0], query: string) {
+    const linesOf = (t: WaitingTray) => t.groups.flatMap((g) => g.items.map((i) => i.line));
+    const all = waitingTray(input);
+    const kept = new Set(filterLines(linesOf(all), query).map((l) => l.id));
+    const filtering = query.trim() !== "";
+    const tray = filtering
+        ? waitingTray({
+              ...input,
+              queue: input.queue.filter((q) => kept.has("waiting:" + q.key)),
+              runs: input.runs.filter((r) => kept.has("waiting:run:" + r.oid)),
+          })
+        : all;
+    return {
+        total: all.total,
+        count: filterCount(tray.total, all.total, filtering),
+        stats: tray.stats,
+        groups: tray.groups,
+        drawn: linesOf(tray),
+    };
+}
+export type TrayRows = ReturnType<typeof trayRows>;
 
 export type RunNav = { lines: BriefLine[]; cursorId: string | undefined };
 
@@ -121,11 +148,11 @@ export function cursorAction(row: TrackerRow | null): CursorAction {
 }
 
 /**
- * The Brief's list-nav controller: j/k across every region in render order, or over History's rows alone while it
- * is open, and Enter opens the row under the cursor. Enter is left alone while a sheet is open, because the
- * sheet's own Enter (an ask's submit) is the one on screen, and on a row that opens nothing, so the key passes
- * through. With a run sheet open on the published run list, j/k walk that list instead and open each run they
- * land on.
+ * The Brief's list-nav controller: j/k across every region in render order, or over the open popover's rows
+ * alone (the Waiting tray's, History's), and Enter opens the row under the cursor. Enter is left alone while a
+ * sheet is open, because the sheet's own Enter (an ask's submit) is the one on screen, and on a row that opens
+ * nothing, so the key passes through. With a run sheet open on the published run list, j/k walk that list instead
+ * and open each run they land on.
  */
 export function briefListNav(input: {
     runNav: RunNav | null;

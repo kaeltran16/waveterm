@@ -858,7 +858,8 @@ async function surfaceHeadersAssert(h, ctx) {
                 seq.every((i, n) => i >= 0 && (n === 0 || i > seq[n - 1])) &&
                 !r.diamond &&
                 r.chipTransform === "none" &&
-                r.chipBorderTop === "0px",
+                // the chip opens the Waiting tray, so it takes a control's border
+                r.chipBorderTop === "1px",
             detail: JSON.stringify(r),
         };
     });

@@ -22,6 +22,7 @@ import {
     notesClipStub,
     openAddressExpr,
     openPalette,
+    openWaitingTray,
     paintEval,
     paletteKey,
     paletteStateWhen,
@@ -3498,11 +3499,8 @@ export const workflowScanEntry = {
         await polishWaitFor(h, `!document.querySelector('[data-workflow-lens]')`, 3000);
         await h.goto("jarvis");
         const queueRow = `[...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((r) => /workflow scan/.test(r.innerText || ''))`;
-        // the queue's rows sit behind its summary's disclosure
-        const summary = `document.querySelector('[data-jarvis-brief-attention-summary]')`;
-        await polishWaitFor(h, `/workflow scan/.test(${summary}?.innerText || '')`, WFE_ATTENTION_WAIT_MS);
-        await h.ev(`${summary}?.getAttribute('aria-expanded') === 'false' && ${summary}.click()`);
-        const listed = await polishWaitFor(h, `!!${queueRow}`, 5000);
+        await openWaitingTray(h);
+        const listed = await polishWaitFor(h, `!!${queueRow}`, WFE_ATTENTION_WAIT_MS);
         const queueText = await h.ev(`(${queueRow})?.innerText?.replace(/\\s+/g, ' ').trim() ?? null`);
         await shot("brief-row");
         await h.ev(`${queueRow}?.click()`);
