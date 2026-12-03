@@ -9,12 +9,14 @@ vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: rpc }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 import { globalStore } from "@/app/store/jotaiStore";
+import type { AgentVM } from "./agentsviewmodel";
 import type { BrainstormFile } from "./brainstormmodel";
 import {
     attachBrainstorm,
     brainstormAtom,
     brainstormOwner,
     brainstormsAtom,
+    brainstormWaitOf,
     detachBrainstorm,
     dismissBrainstorm,
     getBrainstorm,
@@ -399,5 +401,42 @@ describe("dismissBrainstorm", () => {
         await dismissBrainstorm("a1");
         expect(globalStore.get(workspaceAtom("a1")).tabs.map((t) => t.kind)).toEqual(["changes"]);
         closeWorkspaceTab("a1", "changes");
+    });
+});
+
+describe("brainstormWaitOf", () => {
+    const AGENT: AgentVM = { id: "a1", name: "loom", task: "x", state: "idle" };
+    const FILE: BrainstormFile = {
+        v: 1,
+        title: "Lag alerts",
+        spec: "",
+        question: null,
+        working: null,
+        parts: [{ id: "a", title: "A", state: "yours", body: "" }],
+        history: [],
+        done: true,
+        check: null,
+        run: null,
+    };
+    const KICKOFF_FILE: BrainstormFile = {
+        ...FILE,
+        kickoff: { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing: "branch" },
+    };
+    const waitKey = (file: BrainstormFile, autonomy: string | undefined) => {
+        attachBrainstorm("a1", LAG, 100);
+        updateBrainstorm("a1", (s) => ({ ...s, file }));
+        return brainstormWaitOf(getBrainstorm("a1"), AGENT, autonomy)?.key ?? null;
+    };
+
+    // a done kickoff with no run stays done after the hand off: only the initiative's state says it moved on
+    it.each([
+        ["a handed-off kickoff", KICKOFF_FILE, "auto", null],
+        ["a kickoff still in kickoff", KICKOFF_FILE, "kickoff", "handoff"],
+        ["a kickoff whose initiative is not known yet", KICKOFF_FILE, undefined, "handoff"],
+        ["a brainstorm in a conductor's session, state auto", FILE, "auto", "ready"],
+        ["a brainstorm in a conductor's session, state kickoff", FILE, "kickoff", "ready"],
+        ["a brainstorm with no initiative", FILE, undefined, "ready"],
+    ])("%s", (_name, file, autonomy, key) => {
+        expect(waitKey(file, autonomy)).toBe(key);
     });
 });

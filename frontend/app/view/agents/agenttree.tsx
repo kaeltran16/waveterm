@@ -57,6 +57,7 @@ import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
 import { CommitTick, useCommitMark } from "./committick";
+import { conductorsAtom } from "./conductorstore";
 import { loadRecentSessions, recentSessionsAtom } from "./recentsessionsstore";
 import { renamingRowAtom } from "./rowrenameatom";
 import { RuntimeMark } from "./runtimemark";
@@ -640,7 +641,8 @@ function ParentRow({
     const brainstorm = useAtomValue(brainstormAtom(agent.id));
     const brainstormFile = shownBrainstormFile(brainstorm);
     // the roster overlay already turned a wait the file holds into state "asking"
-    const brainstormWait = asking ? brainstormWaitOf(brainstorm, agent) : null;
+    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
+    const brainstormWait = asking ? brainstormWaitOf(brainstorm, agent, autonomy) : null;
     const mark = lead != null ? leadMark(lead.run, agent) : null;
     const tasks = useAtomValue(shellTasksByIdAtom)[agent.id] ?? [];
     const standing = isStandingBy(agent.state, tasks, allSubs);

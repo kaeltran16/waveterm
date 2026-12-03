@@ -208,11 +208,13 @@ const store = (h, ctx, body) =>
     );
 
 // the effort the page answers with and the cached detail, together, so the tab redraws on the new one; a fresh
-// updatedts so the listed summary names it as the newest
+// updatedts so the listed summary names it as the newest. The effort:update a write publishes reloads the list, so
+// the conductor's autonomy state (conductorsAtom) follows a beat behind, as it does live
 const SET_EFFORT = (e) => `window.__kickoffTab.effort = { ...${JSON.stringify(e)}, updatedts: Date.now() };
     const cache = new Map(globalStore.get(E.effortDetailAtom));
     cache.set(${JSON.stringify(`effort:${EFFORT}`)}, window.__kickoffTab.effort);
-    globalStore.set(E.effortDetailAtom, cache);`;
+    globalStore.set(E.effortDetailAtom, cache);
+    (await mod("app/store/wps.ts")).handleWaveEvent({ event: "effort:update" });`;
 const setEffort = (h, ctx, e) => store(h, ctx, `${SET_EFFORT(e)} return true;`);
 
 const patchAgent = (h, ctx, patch) =>
@@ -427,7 +429,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
         return [ok, { ...r, sent, after: { error: after.error } }];
     });
 
-    await step("kickoff-tab handed off (S4): badge autonomous, Held to folded to the done line opens to all four lines, kickoff.md opens a File tab, the running chunk's notes", async () => {
+    await step("kickoff-tab handed off (S4): badge autonomous, no waiting dot on the tab though the done kickoff file stays, Held to folded to the done line opens to all four lines, kickoff.md opens a File tab, the running chunk's notes", async () => {
         const kickoffMd = join(ctx.dir, "kickoff.md");
         writeFileSync(kickoffMd, `# ${TITLE}\n\nDone when: ${LINES.done}\n`);
         const chunks = [
@@ -437,11 +439,20 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             ]),
             ...pending([...CHUNKS.slice(1), ADDED]),
         ];
-        const auto = { state: "auto", landing: "branch", kickoff: kickoffMd, ...LINES, handoffts: now - 6 * MIN, startedts: now - 30 * MIN };
-        // a conductor handed off starts working (conductor skill), so its done brainstorm no longer reads as waiting
-        await patchAgent(h, ctx, { state: "working" });
+        const auto = {
+            state: "auto",
+            conductor: `tab:${ctx.agentId}`,
+            landing: "branch",
+            kickoff: kickoffMd,
+            ...LINES,
+            handoffts: now - 6 * MIN,
+            startedts: now - 30 * MIN,
+        };
+        // the brainstorm file stays the done kickoff (conductor skill): only the initiative's state says it moved on
+        await patchAgent(h, ctx, { state: "idle", idleSince: Date.now() });
         await setEffort(h, ctx, effort(now, chunks, auto));
         const drawn = await polishWaitFor(h, `${TAB}?.querySelector("[data-kickoff-held]") != null`, WAIT_MS);
+        const calm = await waitRead(h, (r) => !r.dot, WAIT_MS);
         await h.ev(`${TAB}?.querySelector("[data-kickoff-held-toggle]")?.click()`);
         await polishNap(SETTLE_MS);
         const f = await h.ev(`(() => {
@@ -467,6 +478,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
         await store(h, ctx, `W.closeWorkspaceTab(id, ${JSON.stringify(`file:${kickoffMd}`)}); W.activateWorkspaceTab(id, ${JSON.stringify(KEY)}); return true;`);
         const ok =
             drawn &&
+            !calm.dot &&
             f.kickoff === false &&
             f.badge === "autonomous" &&
             f.lead === LINES.done &&
@@ -475,7 +487,7 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             f.openChunk === 1 &&
             f.notes === 2 &&
             tabs.active === `file:${kickoffMd}`;
-        return [ok, { drawn, ...f, tabs }];
+        return [ok, { drawn, dot: calm.dot, ...f, tabs }];
     });
 
     await step("kickoff-tab narrow (S5): at the 360px pane the labels stack over their text, the head reads Held to, the footer wraps, nothing clipped", async () => {
