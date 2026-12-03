@@ -333,7 +333,12 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                                     No live terminal for this agent.
                                 </div>
                             ) : rendersUnder ? (
-                                <RenderedView key={agent.id} model={model} agent={agent} />
+                                <RenderedView
+                                    key={agent.id}
+                                    model={model}
+                                    agent={agent}
+                                    held={surface !== "agent"}
+                                />
                             ) : null}
                         </div>
                     </div>

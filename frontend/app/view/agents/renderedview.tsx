@@ -306,8 +306,23 @@ function useTimelineMarks(
     );
 }
 
-export function RenderedView({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
-    const entries = useAtomValue(entriesAtomFor(agent.id));
+// held: the Agent surface is off-screen but stays mounted (cockpitshell.tsx), so its feed keeps the entries it last
+// showed instead of re-rendering every streamed chunk unseen, which doubled the work while the Cockpit zoom showed the
+// same session; it catches up in one render on the way back
+export function RenderedView({
+    model,
+    agent,
+    held = false,
+}: {
+    model: AgentsViewModel;
+    agent: AgentVM;
+    held?: boolean;
+}) {
+    const live = useAtomValue(entriesAtomFor(agent.id));
+    const [entries, setEntries] = useState(live);
+    if (!held && entries !== live) {
+        setEntries(live);
+    }
     const marks = useTimelineMarks(model, agent, entries, useAtomValue(permissionLogAtom(agent.id)));
     const earlier = useAtomValue(earlierAtomFor(agent.id));
     const whole = earlier === "shown";
