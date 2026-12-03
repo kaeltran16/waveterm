@@ -297,14 +297,15 @@ async function cardSteps(h, width, compact) {
         detail: JSON.stringify(s?.send),
     });
     steps.push({
-        step: `${tag} From with Open agent: the agent's name and its answer`,
+        step: `${tag} From with Open agent: the agent's name and its answer, full width`,
         ok:
             s?.read != null &&
             s.read.text.includes("From") &&
             s.read.text.includes(FABLE.name) &&
             s.read.text.includes(ANSWER) &&
             s.read.openAgent === true &&
-            s.read.button === true,
+            s.read.button === true &&
+            Math.abs(s.read.rect.right - s.send?.rect.right) < 1,
         detail: JSON.stringify(s?.read),
     });
 
