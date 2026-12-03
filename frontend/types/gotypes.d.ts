@@ -233,6 +233,7 @@ declare global {
         taskid?: string;
         retry?: boolean;
         oref?: string;
+        askoref?: string;
         effortoid?: string;
         chunklabel?: string;
         why?: string;
@@ -1284,6 +1285,16 @@ declare global {
         effort: Effort;
     };
 
+    // wshrpc.CommandEffortRegroundData
+    type CommandEffortRegroundData = {
+        blockoref: string;
+    };
+
+    // wshrpc.CommandEffortRegroundRtnData
+    type CommandEffortRegroundRtnData = {
+        text: string;
+    };
+
     // wshrpc.CommandEventReadHistoryData
     type CommandEventReadHistoryData = {
         event: string;
@@ -2048,12 +2059,6 @@ declare global {
         streammeta: StreamMeta;
     };
 
-    // wshrpc.CommandRemoteHandData
-    type CommandRemoteHandData = {
-        tab?: string;
-        fromoref?: string;
-    };
-
     // wshrpc.CommandRemoteListEntriesData
     type CommandRemoteListEntriesData = {
         path: string;
@@ -2703,6 +2708,7 @@ declare global {
         pausedfrom?: string;
         pausedts?: number;
         conductor?: string;
+        workspace?: string;
         harness?: string;
         goal?: string;
         landing?: string;
@@ -2732,6 +2738,7 @@ declare global {
         owner?: string;
         workrefs?: ChunkWorkRef[];
         notes?: EffortNote[];
+        wakets?: number;
         updatedts: number;
     };
 
@@ -2750,6 +2757,7 @@ declare global {
         owner?: string;
         workrefs?: ChunkWorkRef[];
         blocked?: EffortChunkBlocked;
+        wakets?: number;
     };
 
     // waveobj.EffortEvent
@@ -2819,6 +2827,7 @@ declare global {
         notets?: number;
         kind?: string;
         oref?: string;
+        wakets?: number;
     };
 
     // wshrpc.EffortSummary
@@ -3672,7 +3681,6 @@ declare global {
         tunnelerror?: string;
         subscriptions: number;
         cloudflaredmissing?: boolean;
-        handed?: string[];
     };
 
     // wshrpc.ResMonGroup

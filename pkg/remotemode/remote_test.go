@@ -318,6 +318,22 @@ func TestAnswerGoneMapping(t *testing.T) {
 	}
 }
 
+// the phone drops off while the press is starting a new conductor
+func TestInitiativeActionOutlivesTheRequest(t *testing.T) {
+	prev := InitiativeHook
+	t.Cleanup(func() { InitiativeHook = prev })
+	var got string
+	InitiativeHook = func(ctx context.Context, effortOID, action string) error {
+		got = effortOID + " " + action
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := remoteInitiative(ctx, "e1", "keepgoing"); err != nil || got != "e1 keepgoing" {
+		t.Errorf("remoteInitiative = %v having called %q", err, got)
+	}
+}
+
 func TestRestore(t *testing.T) {
 	t.Run("on when stored on", func(t *testing.T) {
 		fakes, port := remoteTestEnv(t, configValidSetup())

@@ -148,8 +148,12 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
                 const added = parseTranscriptLines(chunk.lines);
                 handle.records.push(...added);
                 handle.during?.push(...added);
-                if (!handle.whole) {
+                if (!handle.whole && handle.records.length > MAX_RETAINED_LINES) {
                     handle.records = capLines(handle.records, MAX_RETAINED_LINES);
+                    // a read in flight keeps its "loading"
+                    if (handle.during == null) {
+                        setEarlier(id, "hidden");
+                    }
                 }
                 handle.publish();
             }

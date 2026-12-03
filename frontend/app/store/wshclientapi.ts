@@ -564,6 +564,12 @@ export class RpcApiType {
         return client.wshRpcCall("effortmutate", data, opts);
     }
 
+    // command "effortreground" [call]
+    EffortRegroundCommand(client: WshClient, data: CommandEffortRegroundData, opts?: RpcOpts): Promise<CommandEffortRegroundRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortreground", data, opts);
+        return client.wshRpcCall("effortreground", data, opts);
+    }
+
     // command "eventpublish" [call]
     EventPublishCommand(client: WshClient, data: WaveEvent, opts?: RpcOpts): Promise<void> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "eventpublish", data, opts);
@@ -1146,12 +1152,6 @@ export class RpcApiType {
         return client.wshRpcCall("remotefilestream", data, opts);
     }
 
-    // command "remotehand" [call]
-    RemoteHandCommand(client: WshClient, data: CommandRemoteHandData, opts?: RpcOpts): Promise<RemoteStatusData> {
-        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "remotehand", data, opts);
-        return client.wshRpcCall("remotehand", data, opts);
-    }
-
     // command "remotelistentries" [responsestream]
 	RemoteListEntriesCommand(client: WshClient, data: CommandRemoteListEntriesData, opts?: RpcOpts): AsyncGenerator<CommandRemoteListEntriesRtnData, void, boolean> {
         if (this.mockClient) return this.mockClient.mockWshRpcStream(client, "remotelistentries", data, opts);
@@ -1186,12 +1186,6 @@ export class RpcApiType {
     RemoteStatusCommand(client: WshClient, opts?: RpcOpts): Promise<RemoteStatusData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "remotestatus", null, opts);
         return client.wshRpcCall("remotestatus", null, opts);
-    }
-
-    // command "remotetakeback" [call]
-    RemoteTakeBackCommand(client: WshClient, data: CommandRemoteHandData, opts?: RpcOpts): Promise<RemoteStatusData> {
-        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "remotetakeback", data, opts);
-        return client.wshRpcCall("remotetakeback", data, opts);
     }
 
     // command "remotewritefile" [call]

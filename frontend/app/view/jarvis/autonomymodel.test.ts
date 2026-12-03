@@ -10,6 +10,7 @@ import {
     chunkWorkers,
     finishingWork,
     initiativeCard,
+    nextWake,
     runStages,
     spentSoFar,
 } from "./autonomymodel";
@@ -22,7 +23,7 @@ const RESETS_AT = new Date(2026, 11, 2, 18, 40).getTime();
 
 describe("autonomyFace", () => {
     it("is absent on an initiative outside the mode", () => {
-        expect(autonomyFace(undefined, { lastnote: NOTE, finishing: [], now: NOW })).toBeNull();
+        expect(autonomyFace(undefined, { lastnote: NOTE, finishing: [], wake: null, now: NOW })).toBeNull();
     });
 
     it.each([
@@ -45,25 +46,37 @@ describe("autonomyFace", () => {
         ],
         ["done", { summary: "landed on main" }, ["done", "ok", null], ["conductor", "2m", "landed on main"]],
     ] as const)("%s reads its state word, tone and line", (state, extra, [word, tone, mark], [who, when, text]) => {
-        const face = autonomyFace({ state, ...extra }, { lastnote: NOTE, finishing: ["run 77a0"], now: NOW });
+        const face = autonomyFace(
+            { state, ...extra },
+            { lastnote: NOTE, finishing: ["run 77a0"], wake: null, now: NOW }
+        );
         expect(face).toEqual({ state: word, tone, mark, who, when, text });
     });
 
     it("says nothing new starts alone when nothing is finishing", () => {
-        const face = autonomyFace({ state: "paused", pausedts: PAUSED_AT }, { finishing: [], now: NOW });
+        const face = autonomyFace({ state: "paused", pausedts: PAUSED_AT }, { finishing: [], wake: null, now: NOW });
         expect(face?.text).toBe("nothing new starts");
     });
 
     it("names every run and worker that is finishing", () => {
         const face = autonomyFace(
             { state: "paused", pausedts: PAUSED_AT },
-            { finishing: ["run 77a0", "worker 3f2a"], now: NOW }
+            { finishing: ["run 77a0", "worker 3f2a"], wake: null, now: NOW }
         );
         expect(face?.text).toBe("run 77a0, worker 3f2a finishing; nothing new starts");
     });
 
+    it.each([
+        [new Date(2026, 11, 5, 9, 0).getTime(), "next wake Dec 5 09:00"],
+        [null, "no wake date set"],
+    ])("waits, with its next wake, once the idle conductor's tab is closed", (wake, text) => {
+        const closed = { state: "auto", workspace: "ws-1" };
+        const face = autonomyFace(closed, { lastnote: NOTE, finishing: [], wake, now: NOW });
+        expect([face?.state, face?.mark, face?.text]).toEqual(["waiting", null, text]);
+    });
+
     it("says the kickoff is with you before the conductor has written a note", () => {
-        const face = autonomyFace({ state: "kickoff" }, { finishing: [], now: NOW });
+        const face = autonomyFace({ state: "kickoff" }, { finishing: [], wake: null, now: NOW });
         expect([face?.who, face?.when, face?.text]).toEqual(["conductor", "", "kickoff with you"]);
     });
 });
@@ -133,9 +146,22 @@ describe("initiativeCard", () => {
     });
 });
 
+describe("nextWake", () => {
+    it("is the earliest wake of a chunk still open", () => {
+        const chunks = [
+            { status: "done", wakets: 1 },
+            { status: "pending", wakets: 30 },
+            { status: "blocked", wakets: 20 },
+            { status: "pending" },
+        ];
+        expect(nextWake(chunks)).toBe(20);
+        expect(nextWake([{ status: "pending" }])).toBeNull();
+    });
+});
+
 describe("autonomyBand", () => {
     const LATEST = { text: "started Pause gate on run and worker starts", when: "2m" };
-    const base = { latest: LATEST, finishing: ["run 77a0"], total: 24, spent: null, now: NOW };
+    const base = { latest: LATEST, finishing: ["run 77a0"], wake: null, total: 24, spent: null, now: NOW };
     const CHECKED = new Date(2026, 11, 2, 14, 56).getTime();
 
     it.each([

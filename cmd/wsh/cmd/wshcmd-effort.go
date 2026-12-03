@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc/wshclient"
@@ -174,6 +176,10 @@ var effortShowCmd = &cobra.Command{
 		}
 		if isJSON(cmd) {
 			return jsonOut(rtn)
+		}
+		if brief, _ := cmd.Flags().GetBool("brief"); brief {
+			fmt.Print(formatEffortBrief(rtn.Effort))
+			return nil
 		}
 		fmt.Print(formatEffortShow(rtn.Effort))
 		return nil
@@ -431,6 +437,48 @@ var effortChunkDetachCmd = &cobra.Command{
 	},
 }
 
+var effortChunkWakeCmd = &cobra.Command{
+	Use:     "wake <effort> <chunk> --at <date|time|unix ms> | --clear",
+	Short:   "set or clear when an autonomous initiative's conductor is owed \"chunk due\" for a chunk (its date gate)",
+	Long:    "--at reads YYYY-MM-DD (local midnight), YYYY-MM-DD HH:MM (local), RFC 3339, or unix milliseconds.",
+	Args:    cobra.ExactArgs(2),
+	PreRunE: preRunSetupRpcClient,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		at := mustFlagString(cmd, "at")
+		unset, _ := cmd.Flags().GetBool("clear")
+		if (at == "") == !unset {
+			return fmt.Errorf("EC-INVALID-ARGS: pass --at <when> or --clear, not both or neither")
+		}
+		op := wshrpc.EffortOp{Op: "setChunkWake"}
+		if at != "" {
+			ts, err := parseWakeAt(at)
+			if err != nil {
+				return err
+			}
+			op.WakeTs = ts
+		}
+		chunkRef(&op, args[1])
+		return mutateOne(args[0], op, isJSON(cmd))
+	},
+}
+
+// parseWakeAt reads a wake time: unix milliseconds, RFC 3339, or a local date with or without a time of day.
+func parseWakeAt(s string) (int64, error) {
+	s = strings.TrimSpace(s)
+	if ms, err := strconv.ParseInt(s, 10, 64); err == nil && ms > 0 {
+		return ms, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UnixMilli(), nil
+	}
+	for _, layout := range []string{jarvis.WakeLayout, "2006-01-02T15:04", time.DateOnly} {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.UnixMilli(), nil
+		}
+	}
+	return 0, fmt.Errorf("EC-INVALID-WAKE: %q is not YYYY-MM-DD, YYYY-MM-DD HH:MM, RFC 3339 or unix milliseconds", s)
+}
+
 // workRefFromFlags resolves the mutually-exclusive --run/--agent pair into a kind + oref.
 func workRefFromFlags(cmd *cobra.Command) (string, string, error) {
 	run, _ := cmd.Flags().GetString("run")
@@ -489,12 +537,28 @@ func parseAt(s string) (int, error) {
 // the same rule the card renders: a header prints when the stage changes, so a stage that reappears
 // later prints again rather than the chunks being reordered to gather them.
 func formatEffortShow(e *waveobj.Effort) string {
+	return formatEffort(e, false)
+}
+
+// formatEffortBrief is the conductor's bounded re-read: the autonomy record's pointers, and only the newest
+// note of each open chunk, so it stays short however long the call log grows.
+func formatEffortBrief(e *waveobj.Effort) string {
+	return formatEffort(e, true)
+}
+
+// briefOpenStatuses are the chunks whose newest note still matters to the next call.
+var briefOpenStatuses = map[string]bool{"pending": true, "active": true, "blocked": true}
+
+func formatEffort(e *waveobj.Effort, brief bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (%s) — %d/%d\n", e.Title, e.Status, countDone(e), len(e.Chunks))
 	if e.Project != "" {
 		fmt.Fprintf(&b, "project  %s\n", e.Project)
 	}
 	b.WriteString(formatEffortTicket(e))
+	if brief {
+		b.WriteString(formatEffortAutonomy(e.Autonomy))
+	}
 	stage := ""
 	for i, c := range e.Chunks {
 		if c.Stage != stage {
@@ -503,9 +567,31 @@ func formatEffortShow(e *waveobj.Effort) string {
 				fmt.Fprintf(&b, "  -- %s --\n", stage)
 			}
 		}
-		fmt.Fprintf(&b, "  %d. [%s] %s%s\n", i+1, c.Status, c.Label, ownerSuffix(c.Owner))
-		for _, n := range c.Notes {
+		fmt.Fprintf(&b, "  %d. [%s] %s%s%s\n", i+1, c.Status, c.Label, ownerSuffix(c.Owner), wakeSuffix(c.WakeTs))
+		notes := c.Notes
+		if brief {
+			notes = nil
+			if briefOpenStatuses[c.Status] && len(c.Notes) > 0 {
+				notes = c.Notes[len(c.Notes)-1:]
+			}
+		}
+		for _, n := range notes {
 			fmt.Fprintf(&b, "      · %s: %s\n", timeStr(n.Ts), n.Text)
+		}
+	}
+	return b.String()
+}
+
+// formatEffortAutonomy is the header block that points a re-reading conductor at its state and kickoff file.
+func formatEffortAutonomy(a *waveobj.EffortAutonomy) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range [][2]string{{"autonomy", a.State}, {"landing", a.Landing}, {"branch", a.Branch},
+		{"worktree", a.Worktree}, {"kickoff", a.Kickoff}} {
+		if f[1] != "" {
+			fmt.Fprintf(&b, "%-8s %s\n", f[0], f[1])
 		}
 	}
 	return b.String()
@@ -554,6 +640,13 @@ func ownerSuffix(owner string) string {
 	return " (owner: " + owner + ")"
 }
 
+func wakeSuffix(ms int64) string {
+	if ms == 0 {
+		return ""
+	}
+	return " (wake " + time.UnixMilli(ms).Format(jarvis.WakeLayout) + ")"
+}
+
 func timeStr(ms int64) string {
 	return time.UnixMilli(ms).Format("01-02 15:04")
 }
@@ -571,6 +664,7 @@ func init() {
 	effortListCmd.Flags().Bool("archived", false, "include archived efforts")
 	effortListCmd.Flags().Bool("json", false, "JSON output")
 	effortShowCmd.Flags().Bool("json", false, "JSON output")
+	effortShowCmd.Flags().Bool("brief", false, "a bounded view: autonomy pointers, chunk statuses, and only the newest note of each open chunk")
 	effortLinkCmd.Flags().String("parent", "", "parent effort oid")
 	effortDeleteCmd.Flags().Bool("force", false, "delete without archiving first")
 	effortAdvanceCmd.Flags().String("note", "", "annotation")
@@ -584,12 +678,15 @@ func init() {
 	effortChunkAttachCmd.Flags().String("agent", "", "agent tab id")
 	effortChunkDetachCmd.Flags().String("run", "", "run oid")
 	effortChunkDetachCmd.Flags().String("agent", "", "agent tab id")
+	effortChunkWakeCmd.Flags().String("at", "", "when the chunk falls due")
+	effortChunkWakeCmd.Flags().Bool("clear", false, "clear the chunk's wake")
+	effortChunkWakeCmd.Flags().Bool("json", false, "JSON output")
 
 	effortCmd.AddCommand(effortCreateCmd, effortListCmd, effortShowCmd, effortRenameCmd,
 		effortProjectCmd, effortTicketCmd, effortStatusCmd, effortUnarchiveCmd, effortLinkCmd, effortUnlinkCmd,
 		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortChunkCmd)
 	effortChunkCmd.AddCommand(effortChunkAddCmd, effortChunkRenameCmd, effortChunkMoveCmd,
 		effortChunkRemoveCmd, effortChunkStatusCmd, effortChunkNoteCmd, effortChunkOwnerCmd,
-		effortChunkStageCmd, effortChunkAttachCmd, effortChunkDetachCmd)
+		effortChunkStageCmd, effortChunkAttachCmd, effortChunkDetachCmd, effortChunkWakeCmd)
 	rootCmd.AddCommand(effortCmd)
 }

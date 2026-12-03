@@ -106,6 +106,22 @@ func termCtxWithLogBlockId(ctx context.Context, logBlockId string) context.Conte
 	return blocklogger.ContextWithLogBlockId(ctx, logBlockId, connDebug == "debug")
 }
 
+// firstWindowWorkspace is the "current" workspace for a caller with no window: the first in the client's focus list.
+func firstWindowWorkspace(ctx context.Context) (string, error) {
+	client, err := wstore.DBGetSingleton[*waveobj.Client](ctx)
+	if err != nil {
+		return "", err
+	}
+	if len(client.WindowIds) == 0 {
+		return "", fmt.Errorf("no active window")
+	}
+	win, err := wcore.GetWindow(ctx, client.WindowIds[0])
+	if err != nil {
+		return "", err
+	}
+	return win.WorkspaceId, nil
+}
+
 // BlocksListCommand returns every block visible in the requested
 // scope (current workspace by default).
 func (ws *WshServer) BlocksListCommand(
@@ -124,19 +140,11 @@ func (ws *WshServer) BlocksListCommand(
 		}
 		workspaceIDs = []string{win.WorkspaceId}
 	} else {
-		// "current" == first workspace in client focus list
-		client, err := wstore.DBGetSingleton[*waveobj.Client](ctx)
+		workspaceId, err := firstWindowWorkspace(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if len(client.WindowIds) == 0 {
-			return nil, fmt.Errorf("no active window")
-		}
-		win, err := wcore.GetWindow(ctx, client.WindowIds[0])
-		if err != nil {
-			return nil, err
-		}
-		workspaceIDs = []string{win.WorkspaceId}
+		workspaceIDs = []string{workspaceId}
 	}
 
 	for _, wsID := range workspaceIDs {

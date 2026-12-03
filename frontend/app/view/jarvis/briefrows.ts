@@ -129,7 +129,12 @@ export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLi
     const auto =
         card.status === "archived"
             ? null
-            : autonomyFace(card.autonomy, { lastnote: card.lastnote, finishing: card.finishing ?? [], now });
+            : autonomyFace(card.autonomy, {
+                  lastnote: card.lastnote,
+                  finishing: card.finishing ?? [],
+                  wake: card.wake ?? null,
+                  now,
+              });
     // the conductor's mode first: its parked chunks are on the Waiting list. Otherwise blocked first: it is
     // the one state that is waiting on someone
     const [state, stateTone]: [string, LineTone] =

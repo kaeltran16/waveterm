@@ -8,6 +8,7 @@ import { projectFor } from "./static/projectors.js";
 import "../../../frontend/app/view/agents/remoteprojectors";
 
 const COMMITTED = new URL("./static/projectors.js", import.meta.url);
+const TASKFILE = new URL("../../../Taskfile.yml", import.meta.url);
 const L = JSON.stringify;
 
 describe("projectors bundle", () => {
@@ -15,6 +16,17 @@ describe("projectors bundle", () => {
         const out = await build({ ...projectorsBuildOptions(), write: false });
         expect(out.outputFiles).toHaveLength(1);
         expect(out.outputFiles[0].text).toBe(readFileSync(COMMITTED, "utf8"));
+    });
+
+    it("sync:remoteweb reruns on an edit to any file the bundle is built from, and none is React, a store or RPC", async () => {
+        const out = await build({ ...projectorsBuildOptions(), write: false, metafile: true });
+        const inputs = Object.keys(out.metafile.inputs);
+        const task = readFileSync(TASKFILE, "utf8").match(/\n {4}sync:remoteweb:[\s\S]*?\n {8}generates:/)[0];
+        const sources = [...task.matchAll(/^ {12}- (\S+)$/gm)].map((m) => m[1]);
+        expect(inputs.filter((f) => !sources.includes(f))).toEqual([]);
+        expect(
+            inputs.filter((f) => !/^frontend\/app\/view\/agents\/[\w/-]+\.ts$/.test(f) || f.includes("store"))
+        ).toEqual([]);
     });
 
     it("projects claude and pi lines", () => {

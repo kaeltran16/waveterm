@@ -8,9 +8,11 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
@@ -164,44 +166,59 @@ func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	}
 }
 
-func TestClosingTheConductorsTabPausesItsInitiative(t *testing.T) {
+func TestClosingTheConductorsTab(t *testing.T) {
+	const atPrompt, working, stopped = "at its prompt", "working", "stopped"
 	cases := []struct {
 		name      string
 		state     string
+		session   string
+		worker    bool // a worker of its own runs
 		replaced  bool // the initiative names a newer conductor than the closing tab
 		wantState string
+		wantOpen  bool // the initiative runs on, to open a new conductor for the next line
 	}{
-		{"working", waveobj.EffortAuto_Auto, false, waveobj.EffortAuto_Paused},
-		{"in its kickoff", waveobj.EffortAuto_Kickoff, false, waveobj.EffortAuto_Paused},
-		{"waiting on the user's check-in", waveobj.EffortAuto_CheckIn, false, waveobj.EffortAuto_CheckIn},
-		{"a stale tab of a replaced conductor", waveobj.EffortAuto_Auto, true, waveobj.EffortAuto_Auto},
+		{name: "mid-turn", state: waveobj.EffortAuto_Auto, session: working, wantState: waveobj.EffortAuto_Paused},
+		{name: "idle with a worker running", state: waveobj.EffortAuto_Auto, session: atPrompt, worker: true, wantState: waveobj.EffortAuto_Paused},
+		{name: "idle", state: waveobj.EffortAuto_Auto, session: atPrompt, wantState: waveobj.EffortAuto_Auto, wantOpen: true},
+		{name: "stopped by Arc", state: waveobj.EffortAuto_Auto, session: stopped, wantState: waveobj.EffortAuto_Auto, wantOpen: true},
+		{name: "idle at the usage limit", state: waveobj.EffortAuto_Usage, session: atPrompt, wantState: waveobj.EffortAuto_Usage, wantOpen: true},
+		{name: "in its kickoff", state: waveobj.EffortAuto_Kickoff, session: atPrompt, wantState: waveobj.EffortAuto_Paused},
+		{name: "waiting on the user's check-in", state: waveobj.EffortAuto_CheckIn, session: atPrompt, wantState: waveobj.EffortAuto_CheckIn},
+		{name: "a stale tab of a replaced conductor", state: waveobj.EffortAuto_Auto, session: atPrompt, replaced: true, wantState: waveobj.EffortAuto_Auto},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			f := fake(t)
 			ctx := context.Background()
 			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
 			if err != nil {
 				t.Fatal(err)
 			}
-			oid := uuid.NewString()
-			tabId, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
-			ws.TabIds = append(ws.TabIds, tabId)
+			s := f.conductor(t, c.session != stopped)
+			switch c.session {
+			case atPrompt:
+				s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+			case working:
+				s.status(t, baseds.AgentState_Working, "", time.Now())
+			}
+			if c.worker {
+				seedWorker(t, f, s, true)
+			}
+			ws.TabIds = append(ws.TabIds, s.tabId)
 			if err := wstore.DBUpdate(ctx, ws); err != nil {
 				t.Fatal(err)
 			}
-			conductor := "tab:" + tabId
-			if c.replaced {
-				conductor = "tab:" + uuid.NewString()
-			}
-			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x",
-				Autonomy: &waveobj.EffortAutonomy{State: c.state, Conductor: conductor}}); err != nil {
-				t.Fatal(err)
-			}
+			s.edit(t, func(a *waveobj.EffortAutonomy) {
+				a.State = c.state
+				if c.replaced {
+					a.Conductor = "tab:" + uuid.NewString()
+				}
+			})
 
-			if _, err := wcore.DeleteTab(ctx, ws.OID, tabId, false); err != nil {
+			if _, err := wcore.DeleteTab(ctx, ws.OID, s.tabId, false); err != nil {
 				t.Fatal(err)
 			}
-			e, err := effortstore.Get(ctx, oid)
+			e, err := effortstore.Get(ctx, s.oid)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -211,6 +228,64 @@ func TestClosingTheConductorsTabPausesItsInitiative(t *testing.T) {
 			if c.wantState == waveobj.EffortAuto_Paused && e.Autonomy.PausedFrom != c.state {
 				t.Fatalf("paused from %q, want %q", e.Autonomy.PausedFrom, c.state)
 			}
+			if open := e.Autonomy.Conductor == "" && e.Autonomy.Workspace == ws.OID; open != c.wantOpen {
+				t.Fatalf("conductor %q, workspace %q: open to a new conductor = %v, want %v", e.Autonomy.Conductor, e.Autonomy.Workspace, open, c.wantOpen)
+			}
+		})
+	}
+}
+
+func TestDueWakeOpensANewConductorOnceTheLastOnesTabIsClosed(t *testing.T) {
+	cases := []struct {
+		name, state, status string
+		opens               bool
+	}{
+		{"running on", waveobj.EffortAuto_Auto, effortActive, true},
+		{"paused since", waveobj.EffortAuto_Paused, effortActive, false},
+		{"archived since", waveobj.EffortAuto_Auto, "archived", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fake(t)
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("USERPROFILE", os.Getenv("HOME"))
+			dir := t.TempDir()
+			prev := projectDir
+			projectDir = func(string) string { return dir }
+			t.Cleanup(func() { projectDir = prev })
+			ctx := context.Background()
+			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oid := uuid.NewString()
+			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x", Project: "proj", Status: c.status,
+				Chunks:   []waveobj.EffortChunk{{Label: "gpu bench", Status: "pending", WakeTs: time.Now().Add(-time.Minute).UnixMilli()}},
+				Autonomy: &waveobj.EffortAutonomy{State: c.state, Workspace: ws.OID, Kickoff: "kickoff.md"}}); err != nil {
+				t.Fatal(err)
+			}
+
+			sessionTick(ctx)
+			sessionTick(ctx)
+			e, err := effortstore.Get(ctx, oid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prompts := f.startPrompts()
+			if !c.opens {
+				if len(prompts) != 0 || e.Autonomy.Conductor != "" || e.Chunks[0].WakeTs == 0 {
+					t.Fatalf("started %q with conductor %q and wake %d, want nothing started and the wake kept", prompts, e.Autonomy.Conductor, e.Chunks[0].WakeTs)
+				}
+				return
+			}
+			if len(prompts) != 1 || !strings.Contains(prompts[0], "initiative: chunk due: gpu bench") {
+				t.Fatalf("started %q, want one conductor told of the due chunk", prompts)
+			}
+			s := sessionOf(ctx, e.Autonomy.Conductor)
+			if s == nil || len(e.Autonomy.Pending) != 0 {
+				t.Fatalf("conductor %q, still owed %q; want the new tab recorded and nothing owed", e.Autonomy.Conductor, e.Autonomy.Pending)
+			}
+			t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: s.blockId}) })
 		})
 	}
 }

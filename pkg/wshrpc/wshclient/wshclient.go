@@ -558,6 +558,12 @@ func EffortMutateCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortMutateData,
 	return resp, err
 }
 
+// command "effortreground", wshserver.EffortRegroundCommand
+func EffortRegroundCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortRegroundData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortRegroundRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortRegroundRtnData](w, "effortreground", data, opts)
+	return resp, err
+}
+
 // command "eventpublish", wshserver.EventPublishCommand
 func EventPublishCommand(w *wshutil.WshRpc, data wps.WaveEvent, opts *wshrpc.RpcOpts) error {
 	_, err := sendRpcRequestCallHelper[any](w, "eventpublish", data, opts)
@@ -1140,12 +1146,6 @@ func RemoteFileStreamCommand(w *wshutil.WshRpc, data wshrpc.CommandRemoteFileStr
 	return resp, err
 }
 
-// command "remotehand", wshserver.RemoteHandCommand
-func RemoteHandCommand(w *wshutil.WshRpc, data wshrpc.CommandRemoteHandData, opts *wshrpc.RpcOpts) (*wshrpc.RemoteStatusData, error) {
-	resp, err := sendRpcRequestCallHelper[*wshrpc.RemoteStatusData](w, "remotehand", data, opts)
-	return resp, err
-}
-
 // command "remotelistentries", wshserver.RemoteListEntriesCommand
 func RemoteListEntriesCommand(w *wshutil.WshRpc, data wshrpc.CommandRemoteListEntriesData, opts *wshrpc.RpcOpts) chan wshrpc.RespOrErrorUnion[wshrpc.CommandRemoteListEntriesRtnData] {
 	return sendRpcRequestResponseStreamHelper[wshrpc.CommandRemoteListEntriesRtnData](w, "remotelistentries", data, opts)
@@ -1178,12 +1178,6 @@ func RemoteSetupCommand(w *wshutil.WshRpc, data wshrpc.CommandRemoteSetupData, o
 // command "remotestatus", wshserver.RemoteStatusCommand
 func RemoteStatusCommand(w *wshutil.WshRpc, opts *wshrpc.RpcOpts) (*wshrpc.RemoteStatusData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.RemoteStatusData](w, "remotestatus", nil, opts)
-	return resp, err
-}
-
-// command "remotetakeback", wshserver.RemoteTakeBackCommand
-func RemoteTakeBackCommand(w *wshutil.WshRpc, data wshrpc.CommandRemoteHandData, opts *wshrpc.RpcOpts) (*wshrpc.RemoteStatusData, error) {
-	resp, err := sendRpcRequestCallHelper[*wshrpc.RemoteStatusData](w, "remotetakeback", data, opts)
 	return resp, err
 }
 

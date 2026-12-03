@@ -10,8 +10,14 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget, stringToBase64 } from "@/util/util";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { closeSessionCopy } from "./closesession";
+import { closeSessionCopy, finishedWorkOf, type FinishedWork } from "./closesession";
+import { conductorsAtom } from "./conductorstore";
+import { bareEffortId } from "./initiativecards";
 import { leadRunTabIds, runFinished } from "./runlineage";
+
+// a busy store can hold a worker's close past the default 5s, and the next close must not start beside it: each one
+// rewrites the workspace's tab list
+const WORKER_CLOSE_TIMEOUT_MS = 30_000;
 
 function closeTabs(workspaceId: string, tabIds: string[]): void {
     fireAndForget(async () => {
@@ -21,13 +27,39 @@ function closeTabs(workspaceId: string, tabIds: string[]): void {
     });
 }
 
+// The conductor's tab goes last: a worker closes only for a parent that is still there. One that will not close (it
+// was resumed, or its answer is unread) or is already gone must not keep the rest open.
+function closeConductor(workspaceId: string, conductorId: string, finished: FinishedWork): void {
+    const closes = [
+        ...finished.workers.map(
+            (w) => () =>
+                RpcApi.AgentsCloseCommand(
+                    TabRpcClient,
+                    { tab: w.id, fromoref: `block:${w.parentBlockId}` },
+                    { timeout: WORKER_CLOSE_TIMEOUT_MS }
+                )
+        ),
+        ...finished.runTabIds.map((id) => () => WorkspaceService.CloseTab(workspaceId, id)),
+    ];
+    fireAndForget(async () => {
+        for (const close of closes) {
+            try {
+                await close();
+            } catch (e) {
+                console.warn("closing a conductor's finished work:", e);
+            }
+        }
+        await WorkspaceService.CloseTab(workspaceId, conductorId);
+    });
+}
+
 // Close a whole session (its id is the tabId). Shows the same confirm modal as the header Close
 // button, then CloseTab -> wcore.DeleteTab tears down the block and reassigns the active tab.
 // Takes the VM rather than loose id/name strings so the prompt can never name one session while
 // closing another — and so a plain terminal, which has no agent to stop, gets its own wording.
 // Given the model, a lead whose run still holds other tabs is offered its whole run: closing the lead
 // alone leaves those tabs under a lead-less run row, which read as a close that did nothing. A finished run's
-// last open lead says that closing it closes the run.
+// last open lead says that closing it closes the run. A conductor takes its finished runs and workers with it.
 export function confirmCloseSession(
     vm: Pick<AgentVM, "id" | "name" | "kind">,
     model?: Pick<AgentsViewModel, "lineageAtom" | "agentsAtom">
@@ -40,6 +72,10 @@ export function confirmCloseSession(
     const role = lineage?.roles[vm.id];
     const run = role?.kind === "lead" ? lineage.runs[role.runId] : undefined;
     const runTabIds = run ? leadRunTabIds(lineage, globalStore.get(model.agentsAtom), vm.id) : undefined;
+    const effort = model ? globalStore.get(conductorsAtom)[vm.id] : undefined;
+    const finished = effort
+        ? finishedWorkOf(lineage, globalStore.get(model.agentsAtom), vm.id, bareEffortId(effort.oref))
+        : undefined;
     const copy = closeSessionCopy({
         isLead: run != null,
         runFinished: run != null && runFinished(run),
@@ -48,6 +84,7 @@ export function confirmCloseSession(
         runTitle: run?.title ?? "",
         name: vm.name,
         isTerminal: vm.kind === "terminal",
+        finished,
     });
     if (runTabIds) {
         modalsModel.pushModal("ConfirmModal", {
@@ -62,7 +99,7 @@ export function confirmCloseSession(
     modalsModel.pushModal("ConfirmModal", {
         ...copy,
         destructive: true,
-        onConfirm: () => fireAndForget(() => WorkspaceService.CloseTab(ws.oid, vm.id)),
+        onConfirm: () => (finished ? closeConductor(ws.oid, vm.id, finished) : closeTabs(ws.oid, [vm.id])),
     });
 }
 

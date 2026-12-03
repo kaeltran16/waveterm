@@ -7,9 +7,11 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -46,46 +48,114 @@ func ResumeSession(ctx context.Context, tabId, prompt string) error {
 func resume(ctx context.Context, tabId, prompt string, worker bool) error {
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
-	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
+	tab, block, err := loadAgent(ctx, tabId)
 	if err != nil {
-		return fmt.Errorf("loading worker tab %s: %w", tabId, err)
+		return err
 	}
 	if worker && ParentOf(tab) == "" {
 		return fmt.Errorf("tab %s is not a worker an agent started", tabId)
 	}
-	if len(tab.BlockIds) == 0 {
-		return fmt.Errorf("worker tab %s has no block", tabId)
-	}
-	blockId := tab.BlockIds[0]
-	if rs := blockcontroller.GetBlockControllerRuntimeStatus(blockId); rs != nil && rs.ShellProcStatus == blockcontroller.Status_Running {
+	if rs := blockcontroller.GetBlockControllerRuntimeStatus(block.OID); rs != nil && rs.ShellProcStatus == blockcontroller.Status_Running {
 		return fmt.Errorf("worker %s is already running; send the message again", tabId)
-	}
-	block, err := wstore.DBMustGet[*waveobj.Block](ctx, blockId)
-	if err != nil {
-		return fmt.Errorf("loading worker block %s: %w", blockId, err)
-	}
-	cwd := block.Meta.GetString(waveobj.MetaKey_CmdCwd, "")
-	if !wavebase.SnapshotMayStart(cwd) {
-		return fmt.Errorf("snapshot store: not resuming the worker in %q, only workers inside %s", cwd, wavebase.SnapshotScratchDir())
 	}
 	args, err := resumeArgs(tab, block, prompt)
 	if err != nil {
 		return err
 	}
-	claim, err := Admit(cwd, tabId)
+	var env waveobj.MetaMapType
+	if !worker {
+		// a session started before sessions got the long cache gets it here
+		env = waveobj.MetaMapType{waveobj.MetaKey_CmdEnv: longCacheEnv(block.Meta)}
+	}
+	return admitAndStart(ctx, tabId, block, args, env)
+}
+
+// RestartSession ends the process of a session StartSession opened, if one runs, and starts a new session in the same
+// tab and block with prompt as its first message: a new session id, the first start's launch flags, through the
+// memory gate. On a refusal or a failed start the tab is left stopped.
+func RestartSession(ctx context.Context, tabId, prompt string) error {
+	resumeMu.Lock()
+	defer resumeMu.Unlock()
+	tab, block, err := loadAgent(ctx, tabId)
 	if err != nil {
 		return err
 	}
-	if err := armAndStart(ctx, tabId, blockId, args); err != nil {
+	sessionId := uuid.NewString()
+	args, err := freshArgs(tab, block, sessionId, prompt)
+	if err != nil {
+		return err
+	}
+	// held from the stop through the re-arm, so the replaced process's exit is heard only after it
+	lifeMu.Lock()
+	defer lifeMu.Unlock()
+	if shellRunning(block.OID) {
+		if err := stopLocked(ctx, tabId, false); err != nil {
+			return err
+		}
+		absorbExit[block.OID] = true
+	}
+	env := waveobj.MetaMapType{waveobj.MetaKey_CmdEnv: longCacheEnv(block.Meta)}
+	if err := admitAndStart(ctx, tabId, block, args, env); err != nil {
+		return err
+	}
+	// recorded once it runs, so a failed start leaves a resume reopening the session that exists
+	if err := setBlockMeta(ctx, block.OID, MetaSessionId, sessionId); err != nil {
+		logErr("recording the new session %s of %s (a resume would reopen the old one): %v", sessionId, tabId, err)
+	}
+	return nil
+}
+
+// loadAgent is an agent tab and its block, refused when the block may not start where it runs.
+func loadAgent(ctx context.Context, tabId string) (*waveobj.Tab, *waveobj.Block, error) {
+	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading worker tab %s: %w", tabId, err)
+	}
+	if len(tab.BlockIds) == 0 {
+		return nil, nil, fmt.Errorf("worker tab %s has no block", tabId)
+	}
+	block, err := wstore.DBMustGet[*waveobj.Block](ctx, tab.BlockIds[0])
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading worker block %s: %w", tab.BlockIds[0], err)
+	}
+	cwd := block.Meta.GetString(waveobj.MetaKey_CmdCwd, "")
+	if !wavebase.SnapshotMayStart(cwd) {
+		return nil, nil, fmt.Errorf("snapshot store: not resuming the worker in %q, only workers inside %s", cwd, wavebase.SnapshotScratchDir())
+	}
+	return tab, block, nil
+}
+
+// admitAndStart asks the memory gate for the block and starts it with args and the extra meta, releasing the claim
+// when the start fails.
+func admitAndStart(ctx context.Context, tabId string, block *waveobj.Block, args []string, extra waveobj.MetaMapType) error {
+	claim, err := Admit(block.Meta.GetString(waveobj.MetaKey_CmdCwd, ""), tabId)
+	if err != nil {
+		return err
+	}
+	if err := armAndStart(ctx, tabId, block.OID, args, extra); err != nil {
 		claim.Release()
 		return err
 	}
-	Bind(claim, blockId)
-	if err := PublishStatus(ctx, blockId, baseds.AgentState_Working, time.Now()); err != nil {
+	Bind(claim, block.OID)
+	if err := PublishStatus(ctx, block.OID, baseds.AgentState_Working, time.Now()); err != nil {
 		// the worker runs, and its own hooks report its status soon after
 		log.Printf("agentworker: publishing worker %s working: %v", tabId, err)
 	}
 	return nil
+}
+
+// freshArgs is the command line that starts the new session sessionId with the first start's launch flags.
+func freshArgs(tab *waveobj.Tab, block *waveobj.Block, sessionId, prompt string) ([]string, error) {
+	// function-scoped: the start defines the package's own name for this key
+	const metaBaseArgs = "agent:baseargs"
+	if !block.Meta.HasKey(metaBaseArgs) {
+		return nil, fmt.Errorf("session %s has no launch flags to start again with", tab.OID)
+	}
+	prompt, err := jarvis.LaunchPrompt(prompt, sessionId)
+	if err != nil {
+		return nil, err
+	}
+	return FirstStartArgs(Launch{BaseArgs: block.Meta.GetStringList(metaBaseArgs)}, sessionId, prompt), nil
 }
 
 // resumeArgs is the command line that reopens the worker's session with its first start's launch flags, so the
@@ -113,13 +183,14 @@ func resumeArgs(tab *waveobj.Tab, block *waveobj.Block, prompt string) ([]string
 	return args, nil
 }
 
-// armAndStart gives the block its controller back with the resume's command line and starts it. A failed start
-// disarms the block again. Either reaches the frontend at once, so the worker's stopped mark follows it.
-func armAndStart(ctx context.Context, tabId, blockId string, args []string) error {
+// armAndStart gives the block its controller back with the command line and the extra meta, and starts it. A failed
+// start disarms the block again. Either reaches the frontend at once, so the worker's stopped mark follows it.
+func armAndStart(ctx context.Context, tabId, blockId string, args []string, extra waveobj.MetaMapType) error {
 	ctx, flush := jarvis.CollectUpdates(ctx)
 	defer flush()
 	oref := waveobj.MakeORef(waveobj.OType_Block, blockId)
 	arm := waveobj.MetaMapType{waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd, waveobj.MetaKey_CmdArgs: args}
+	maps.Copy(arm, extra)
 	if _, err := wstore.UpdateObjectMeta(ctx, oref, arm, false); err != nil {
 		return fmt.Errorf("arming worker block %s: %w", blockId, err)
 	}

@@ -264,6 +264,32 @@ func processTree(root *process.Process) []*process.Process {
 	return tree
 }
 
+// blockShellPid is the pid of a block's shell, 0 when it has no local one. A var so tests can name a shell of their own.
+var blockShellPid = blockcontroller.GetBlockControllerPid
+
+// the processes that only hold a terminal: pi's own launcher runs in one, and Git Bash is two
+var shellNames = map[string]bool{"bash": true, "cmd": true, "conhost": true, "fish": true, "powershell": true, "pwsh": true, "sh": true, "zsh": true}
+
+// BlockRunsProgram reports whether anything but a shell runs under a block's shell. A killed agent reports no end, so
+// its status still reads live while its terminal is back at the prompt.
+func BlockRunsProgram(blockId string) bool {
+	pid := blockShellPid(blockId)
+	if pid <= 0 {
+		return false
+	}
+	root, err := process.NewProcess(int32(pid))
+	if err != nil {
+		return false
+	}
+	for _, p := range processTree(root)[1:] {
+		name, err := p.Name()
+		if err == nil && !shellNames[strings.TrimSuffix(strings.ToLower(name), ".exe")] {
+			return true
+		}
+	}
+	return false
+}
+
 // cpuSampleEvery is the least time between two CPU readings of a worker: event-driven Schedule calls land
 // seconds apart, and a delta over a few seconds says little. A var so tests that tick back to back can zero it.
 var cpuSampleEvery = 20 * time.Second

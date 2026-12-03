@@ -4,6 +4,7 @@
 package effortauto
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -84,8 +85,9 @@ func TestApplyRefusesFromOtherStates(t *testing.T) {
 			t.Run(action+" from "+state, func(t *testing.T) {
 				a := waveobj.EffortAutonomy{State: state}
 				_, err := Apply(&a, action, Facts{Chunks: 3, Landing: Landing_Main, Done: "d", Now: now})
-				if err == nil || !strings.Contains(err.Error(), state) {
-					t.Fatalf("err = %v, want a refusal naming %q", err, state)
+				want := "EC-AUTO-STATE: cannot " + action + " an initiative that is " + state
+				if !errors.Is(err, ErrState) || err.Error() != want {
+					t.Fatalf("err = %v, want ErrState reading %q", err, want)
 				}
 				if a.State != state {
 					t.Fatalf("a refused %s moved the state to %q", action, a.State)
@@ -186,6 +188,38 @@ func TestUnblockedLines(t *testing.T) {
 	got := Unblocked(before, after)
 	if want := []string{"initiative: chunk unblocked: a"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestDueWakesFireOnceInAutoOnly(t *testing.T) {
+	chunks := func() []waveobj.EffortChunk {
+		return []waveobj.EffortChunk{
+			{Label: "due", Status: "pending", WakeTs: now},
+			{Label: "later", Status: "pending", WakeTs: now + 1},
+			{Label: "finished", Status: "done", WakeTs: now - 1},
+			{Label: "none", Status: "pending"},
+		}
+	}
+	for _, state := range allStates {
+		t.Run(state, func(t *testing.T) {
+			cs := chunks()
+			got := DueWakes(&waveobj.EffortAutonomy{State: state}, cs, now)
+			if state != waveobj.EffortAuto_Auto {
+				if got != nil || !reflect.DeepEqual(cs, chunks()) {
+					t.Fatalf("a %s initiative fired %q and left %+v; its wakes must wait", state, got, cs)
+				}
+				return
+			}
+			if want := []string{"initiative: chunk due: due"}; !slices.Equal(got, want) {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if cs[0].WakeTs != 0 || cs[2].WakeTs != 0 || cs[1].WakeTs != now+1 {
+				t.Fatalf("wakes after firing %+v: the due ones clear, the later one stays", cs)
+			}
+			if again := DueWakes(&waveobj.EffortAutonomy{State: state}, cs, now); again != nil {
+				t.Fatalf("fired twice: %q", again)
+			}
+		})
 	}
 }
 

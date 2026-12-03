@@ -155,7 +155,6 @@ With a session zoomed:
 | `1`…`9` | In Rendered, with a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. While the shown Brainstorm tab asks a question, the digits of its answers pick those instead; so do they while the shown Initiative tab holds the agent's kickoff and asks one (the digit focuses that answer, `Enter` sends it) |
 | `Enter` | In Rendered, with a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
-| `p` | Hand the agent to the phone, or take it back |
 | `Esc` | Close an open shell task output peek, or an open subagent (back to the parent's Rendered view where it was scrolled, or its terminal when the subagent was opened from the Terminal view), else back to where you jumped from, else to Cockpit; exits fullscreen first |
 | `Shift`+`Esc` | Return focus to the nav (from inside the terminal) |
 | `Enter` | With focus inside an open code peek card: open the peeked file in Code, at the clicked line |

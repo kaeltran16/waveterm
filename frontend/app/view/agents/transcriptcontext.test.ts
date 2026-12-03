@@ -26,7 +26,17 @@ describe("transcriptContextFor", () => {
             channelId: "c-1",
             effortId: "e-1",
             brainstormFile: "C:/b/brainstorm.json",
+            startMissing: false,
         });
+    });
+
+    it.each([
+        ["hidden", true],
+        ["loading", true],
+        ["shown", false],
+        [undefined, false],
+    ] as const)("with its earlier turns %s, the transcript's start is missing: %s", (earlier, missing) => {
+        expect(transcriptContextFor({ agent, earlier }).startMissing).toBe(missing);
     });
 
     it("names the initiative the agent conducts, from its conductor binding", () => {

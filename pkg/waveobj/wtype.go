@@ -943,7 +943,8 @@ type EffortAutonomy struct {
 	State        string   `json:"state"`
 	PausedFrom   string   `json:"pausedfrom,omitempty"` // the state Resume returns to
 	PausedTs     int64    `json:"pausedts,omitempty"`
-	Conductor    string   `json:"conductor,omitempty"` // "tab:<id>"
+	Conductor    string   `json:"conductor,omitempty"` // "tab:<id>"; "" while its tab is closed and Workspace is set
+	Workspace    string   `json:"workspace,omitempty"` // where an idle conductor's tab was closed, and its replacement opens
 	Harness      string   `json:"harness,omitempty"`
 	Goal         string   `json:"goal,omitempty"`
 	Landing      string   `json:"landing,omitempty"` // "branch" | "main"
@@ -1024,6 +1025,7 @@ type EffortChunk struct {
 	Owner     string         `json:"owner,omitempty"`
 	WorkRefs  []ChunkWorkRef `json:"workrefs,omitempty"` // runs/agent sessions currently working this chunk (populated by Task 9+)
 	Notes     []EffortNote   `json:"notes,omitempty"`    // append-only trail
+	WakeTs    int64          `json:"wakets,omitempty"`   // when the conductor is owed "chunk due" for it (ms, 0 for none); cleared once it fires
 	UpdatedTs int64          `json:"updatedts"`
 }
 

@@ -1,4 +1,4 @@
-import { finishingWork } from "./autonomymodel";
+import { finishingWork, nextWake } from "./autonomymodel";
 
 export type ChunkTone = "done" | "active" | "blocked" | "deferred" | "skipped" | "pending";
 
@@ -63,6 +63,7 @@ export type EffortCardModel = {
     // set only while the conductor drives it, with what a pause lets finish (finishingWork)
     autonomy?: EffortAutonomy;
     finishing?: string[];
+    wake?: number | null; // when Arc next wakes the conductor for a chunk
 };
 
 // done/(total-skipped): skips shrink the denominator so a finished-by-skipping effort still reads 100%.
@@ -110,7 +111,9 @@ export function buildEffortCard(e: EffortSummary): EffortCardModel {
         shortId: e.oref.replace(/^effort:/, "").slice(0, 8),
         chunkStages: Object.fromEntries(chunks.map((c) => [c.label, c.stage ?? ""])),
         lastnote: e.lastnote,
-        ...(e.autonomy != null ? { autonomy: e.autonomy, finishing: finishingWork(chunks) } : {}),
+        ...(e.autonomy != null
+            ? { autonomy: e.autonomy, finishing: finishingWork(chunks), wake: nextWake(chunks) }
+            : {}),
     };
 }
 

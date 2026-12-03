@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command remotepreview serves the phone page on loopback with a fixture waiting list and an Access check
-// that lets everything through, for the remote-phone CDP scenario and for looking at the page by hand.
-// A dev tool only: neither wavesrv nor build:backend builds it.
+// that lets everything through, for the remote-phone and remote-chat CDP scenarios and for looking at the page by
+// hand. A dev tool only: neither wavesrv nor build:backend builds it.
 //
-// It prints "REMOTEPREVIEW <url>" once it listens, then one "REMOTEPREVIEW <what> <json>" line for each
-// answer, subscribe, off, agent input and take-back the page sends, so a driver can check what reached it.
+// It prints "REMOTEPREVIEW <url>" once it listens, then one "REMOTEPREVIEW <what> <json>" line for each answer,
+// initiative action, subscribe, off and agent input the page sends, so a driver can check what reached it.
 package main
 
 import (
@@ -29,30 +29,38 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/remotemode"
 	"github.com/wavetermdev/waveterm/pkg/remotemode/web"
 )
 
 const (
-	linePrefix   = "REMOTEPREVIEW"
-	fixtureMain  = "main"
+	linePrefix  = "REMOTEPREVIEW"
+	fixtureMain = "main" // the Prototype's board
+	// what the board has none of: rows with no chat, a finished initiative, items for the desk, and actions already gone
+	fixtureMore  = "more"
 	fixtureEmpty = "empty"
-	// one hand-over that needs input at the desk, and nothing else
-	fixtureInput = "input"
-	// the question whose Answer always reports gone, as if answered at the desk meanwhile
-	withdrawnORef = "block:fx-remote-withdrawn"
-	// the tab whose stream always reports the agent exited, so the page's exited case can be opened directly
-	exitedTab = "fx-exited"
+	// the question and the check-in answered at the desk meanwhile: the phone's answer reports gone
+	withdrawnORef  = "block:fx-withdrawn"
+	goneInitiative = "fx-ingest-split"
 )
 
-// each hand-over's recorded transcript, testdata/<agent name>.jsonl
+// the recorded transcripts a fixtureAgent names
 //
 //go:embed testdata/*.jsonl
 var testdata embed.FS
 
+// fixtureAgent is an agent and the testdata/<transcript>.jsonl its chat shows.
+type fixtureAgent struct {
+	remotemode.PhoneAgent
+	transcript string
+	// its stream says the transcript's start is cut off
+	cut bool
+}
+
 func main() {
-	fixture := flag.String("fixture", fixtureMain, "fixture to serve: main, empty or input")
+	fixture := flag.String("fixture", fixtureMain, "fixture to serve: main, more, empty or chat")
 	// a restart must keep the port: the page's origin, its service worker and its last-reached time hang on it
 	port := flag.Int("port", 0, "loopback port to listen on; 0 picks a free one")
 	flag.Parse()
@@ -73,34 +81,36 @@ func main() {
 	log.Fatal(http.Serve(ln, p.handler(origin, vapid)))
 }
 
-// preview is the fixture state behind the handler: the list shrinks as questions are answered, and a
-// taken-back agent leaves the hand-overs.
+// preview is the fixture state behind the handler: the list shrinks as what waits is answered, and exitingTab's agent
+// leaves it.
 type preview struct {
-	mu     sync.Mutex
-	list   remotemode.WaitingList
-	handed []remotemode.HandedAgent
-	// transcripts holds each handed-over tab's recorded lines
+	fixture string
+	mu      sync.Mutex
+	list    remotemode.WaitingList
+	agents  []remotemode.PhoneAgent
+	// transcripts holds each tab's recorded lines
 	transcripts map[string][]string
-	out         io.Writer
+	// cut holds the tabs whose lines are sent as a cut backlog
+	cut map[string]bool
+	// exited closes when exitingTab's agent exits
+	exited chan struct{}
+	out    io.Writer
 }
 
 func newPreview(fixture string, now time.Time, out io.Writer) (*preview, error) {
-	list, err := fixtureList(fixture, now)
+	list, agents, err := fixtureState(fixture, now)
 	if err != nil {
 		return nil, err
 	}
-	p := &preview{
-		list:        list,
-		handed:      fixtureHanded(fixture, now),
-		transcripts: map[string][]string{},
-		out:         out,
-	}
-	for _, a := range p.handed {
-		data, err := testdata.ReadFile("testdata/" + a.Name + ".jsonl")
+	p := &preview{fixture: fixture, list: list, transcripts: map[string][]string{}, cut: map[string]bool{}, exited: make(chan struct{}), out: out}
+	for _, a := range agents {
+		data, err := testdata.ReadFile("testdata/" + a.transcript + ".jsonl")
 		if err != nil {
 			return nil, fmt.Errorf("transcript of %s: %w", a.Name, err)
 		}
+		p.agents = append(p.agents, a.PhoneAgent)
 		p.transcripts[a.Tab] = transcriptLines(data)
+		p.cut[a.Tab] = a.cut
 	}
 	return p, nil
 }
@@ -131,36 +141,31 @@ func (p *preview) handler(origin, vapid string) http.Handler {
 			p.record("subscribe", sub)
 			return nil
 		},
-		Handed:   p.handedList,
-		Stream:   p.stream,
-		Act:      p.act,
-		TakeBack: p.takeBack,
+		Agents:     p.agentList,
+		Stream:     p.stream,
+		Act:        p.act,
+		Initiative: p.initiative,
 	})
 }
 
-func (p *preview) handedList(context.Context) ([]remotemode.HandedAgent, error) {
+func (p *preview) agentList(context.Context) ([]remotemode.PhoneAgent, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.handed), nil
+	return slices.Clone(p.agents), nil
 }
 
-// lookup gives the hand-over for tab, or why it is not one: a tab never handed over reads as taken, as
-// remotemode's LookupHanded has it.
-func (p *preview) lookup(tab string) (remotemode.HandedAgent, error) {
-	if tab == exitedTab {
-		return remotemode.HandedAgent{}, &remotemode.GoneError{Reason: remotemode.EndExited}
-	}
+func (p *preview) lookup(tab string) (remotemode.PhoneAgent, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, a := range p.handed {
+	for _, a := range p.agents {
 		if a.Tab == tab {
 			return a, nil
 		}
 	}
-	return remotemode.HandedAgent{}, &remotemode.GoneError{Reason: remotemode.EndTaken}
+	return remotemode.PhoneAgent{}, remotemode.ErrExited
 }
 
-// stream sends the agent and its whole transcript, then holds the stream open until the page leaves.
+// stream sends the agent and its whole transcript, then holds the stream open until the page leaves or the agent exits.
 func (p *preview) stream(ctx context.Context, tab string, sink remotemode.StreamSink) error {
 	a, err := p.lookup(tab)
 	if err != nil {
@@ -169,11 +174,19 @@ func (p *preview) stream(ctx context.Context, tab string, sink remotemode.Stream
 	if err := sink.Agent(a); err != nil {
 		return err
 	}
-	if err := sink.Lines(p.transcripts[tab]); err != nil {
+	if err := sink.Lines(p.transcripts[tab], p.cut[tab]); err != nil {
 		return err
 	}
-	<-ctx.Done()
-	return nil
+	var exited chan struct{}
+	if tab == exitingTab {
+		exited = p.exited
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-exited:
+		return remotemode.ErrExited
+	}
 }
 
 // act records what would be typed into the agent; the state check is remotemode's, not the preview's.
@@ -185,20 +198,34 @@ func (p *preview) act(_ context.Context, tab string, act remotemode.AgentAction)
 		Tab    string `json:"tab"`
 		Action string `json:"action"`
 		Text   string `json:"text"`
-	}{tab, act.Kind, act.Text})
+		PermId string `json:"permid,omitempty"`
+	}{tab, act.Kind, act.Text, act.PermId})
+	if tab == exitingTab {
+		p.mu.Lock()
+		p.agents = slices.DeleteFunc(p.agents, func(a remotemode.PhoneAgent) bool { return a.Tab == tab })
+		p.mu.Unlock()
+		close(p.exited)
+	}
+	// the chat fixture's prompts stay, since remote-chat answers one of them more than once
+	if p.fixture != fixtureChat {
+		switch act.Kind {
+		case remotemode.ActionApprove:
+			p.settle(remotemode.PhoneWorking, func(a remotemode.PhoneAgent) bool { return a.Tab == tab })
+		case remotemode.ActionDeny:
+			p.settle(remotemode.PhoneIdle, func(a remotemode.PhoneAgent) bool { return a.Tab == tab })
+		}
+	}
 	return nil
 }
 
-func (p *preview) takeBack(_ context.Context, tab string) error {
-	if _, err := p.lookup(tab); err != nil {
-		return err
-	}
+// settle leaves the agent the owner just answered in state, with nothing waiting.
+func (p *preview) settle(state string, answered func(remotemode.PhoneAgent) bool) {
 	p.mu.Lock()
-	// a new slice, so a list handedList gave out earlier is never changed under its encoder
-	p.handed = slices.DeleteFunc(slices.Clone(p.handed), func(a remotemode.HandedAgent) bool { return a.Tab == tab })
-	p.mu.Unlock()
-	p.record("takeback", map[string]string{"tab": tab})
-	return nil
+	defer p.mu.Unlock()
+	if i := slices.IndexFunc(p.agents, answered); i >= 0 {
+		a := &p.agents[i]
+		a.State, a.Since, a.Permission, a.Line = state, time.Now().UnixMilli(), nil, "Read your answer"
+	}
 }
 
 func (p *preview) waiting(context.Context) (remotemode.WaitingList, error) {
@@ -208,27 +235,35 @@ func (p *preview) waiting(context.Context) (remotemode.WaitingList, error) {
 }
 
 func (p *preview) answer(_ context.Context, oref, askID string, answers []baseds.AgentAnswerItem) error {
-	if oref == withdrawnORef {
-		return remotemode.ErrAskGone
-	}
 	p.mu.Lock()
-	idx := -1
-	for i, q := range p.list.Questions {
-		if q.ORef == oref && q.AskId == askID {
-			idx = i
-			break
-		}
-	}
-	if idx >= 0 {
-		// a new array, so a list waiting handed out earlier is never changed under its encoder
-		p.list.Questions = append(p.list.Questions[:idx:idx], p.list.Questions[idx+1:]...)
-	}
+	var took bool
+	p.list.Questions, took = without(p.list.Questions, func(q remotemode.WaitingQuestion) bool { return q.ORef == oref && q.AskId == askID })
 	p.mu.Unlock()
-	if idx < 0 {
+	if !took || oref == withdrawnORef {
 		return remotemode.ErrAskGone
 	}
+	p.settle(remotemode.PhoneWorking, func(a remotemode.PhoneAgent) bool { return a.ORef == oref })
 	p.record("answer", map[string]any{"oref": oref, "askid": askID, "answers": answers})
 	return nil
+}
+
+func (p *preview) initiative(_ context.Context, id, action string) error {
+	p.mu.Lock()
+	var took bool
+	p.list.Initiatives, took = without(p.list.Initiatives, func(ini remotemode.WaitingInitiative) bool { return ini.Id == id })
+	p.mu.Unlock()
+	if !took || id == goneInitiative {
+		return effortauto.ErrState
+	}
+	p.record("initiative", map[string]string{"id": id, "action": action})
+	return nil
+}
+
+// without is items less the ones drop picks, and whether there were any. It is a new array, so a list waiting handed out
+// earlier is never changed under its encoder.
+func without[T any](items []T, drop func(T) bool) ([]T, bool) {
+	kept := slices.DeleteFunc(slices.Clone(items), drop)
+	return kept, len(kept) < len(items)
 }
 
 func (p *preview) record(what string, v any) {
@@ -251,56 +286,125 @@ func vapidPublic() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }
 
-func fixtureList(name string, now time.Time) (remotemode.WaitingList, error) {
+func fixtureState(name string, now time.Time) (remotemode.WaitingList, []fixtureAgent, error) {
 	switch name {
-	case fixtureEmpty, fixtureInput:
-		return remotemode.WaitingList{}, nil
+	case fixtureEmpty:
+		return remotemode.WaitingList{}, nil, nil
+	case fixtureChat:
+		return remotemode.WaitingList{}, chatAgents(now), nil
 	case fixtureMain:
-		return mainFixture(now), nil
+		return mainWaiting(now), mainAgents(now), nil
+	case fixtureMore:
+		return moreWaiting(now), moreAgents(now), nil
 	}
-	return remotemode.WaitingList{}, fmt.Errorf("unknown fixture %q: want %s, %s or %s", name, fixtureMain, fixtureEmpty, fixtureInput)
+	return remotemode.WaitingList{}, nil, fmt.Errorf("unknown fixture %q: want %s, %s, %s or %s", name, fixtureMain, fixtureMore, fixtureEmpty, fixtureChat)
 }
 
-// fixtureHanded is the boards' hand-overs; each one's Name names its transcript under testdata/.
-func fixtureHanded(name string, now time.Time) []remotemode.HandedAgent {
+func mainAgents(now time.Time) []fixtureAgent {
 	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
-	switch name {
-	case fixtureMain:
-		return []remotemode.HandedAgent{
-			{
-				Tab: "fx-siem-deploy", Name: "siem-deploy", Project: "siem", Runtime: "claude",
-				State: remotemode.PhonePermission, Since: ago(4 * time.Minute),
-				Line: "Wants to run: ssh deploy@siem-236 'sudo systemctl restart ingest'",
-			},
-			{
-				Tab: "fx-phone-chat", Name: "phone-chat", Project: "waveterm", Runtime: "claude",
-				State: remotemode.PhoneWorking, Since: ago(time.Minute),
-				Line: "Running node scripts/cdp/verify.mjs remote-phone",
-			},
-			{
-				Tab: "fx-vault-sync", Name: "vault-sync", Project: "arc_vault", Runtime: "pi",
-				State: remotemode.PhoneIdle, Since: ago(6 * time.Minute),
-				Line: "Moved the 3 stale notes to archive/ and pushed. Anything else?",
-			},
-		}
-	case fixtureInput:
-		return []remotemode.HandedAgent{{
-			Tab: "fx-docs-worker", Name: "docs-worker", Project: "waveterm", Runtime: "claude",
-			State: remotemode.PhoneInput, Since: ago(3 * time.Minute),
-			Line: "Drafted the Access policy section with the one-email rule:",
-		}}
+	const generate = "python generate.py --all --out parsers/"
+	return []fixtureAgent{
+		{transcript: "vault-sync", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-fix-tree-row", Name: "fix-tree-row", Project: "waveterm", Runtime: "pi", ORef: "block:fx-fix-tree-row",
+			State: remotemode.PhoneAsking, Since: ago(4 * time.Minute), Line: "Asking a question",
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-conductor", Name: "conductor · phone-app", Project: "waveterm", Runtime: "claude",
+			State: remotemode.PhoneIdle, Since: ago(9 * time.Minute), Line: "Chunk 3 is with a worker.",
+			Initiative: &remotemode.PhoneInitiative{Id: "fx-phone-app", Title: "phone-app"},
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-chunk-3-worker", Name: "chunk-3-worker", Project: "waveterm", Runtime: "claude",
+			State: remotemode.PhoneWorking, Since: ago(2 * time.Minute), Line: "Running go test ./pkg/remotemode",
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-remote-rethink", Name: "remote-rethink", Project: "waveterm", Runtime: "claude",
+			State: remotemode.PhoneIdle, Since: ago(12 * time.Minute), Line: "Wrote the spec draft. What should the phone list first?",
+		}},
+		{transcript: "siem-deploy", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-parser-pipeline", Name: "parser-pipeline", Project: "siem", Runtime: "claude",
+			State: remotemode.PhonePermission, Since: ago(time.Minute), Line: "Wants to run: " + generate,
+			Permission: &remotemode.PermissionAsk{Id: "fx-perm-generate", Kind: "command", Tool: "Bash", Text: generate},
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-weekly-report", Name: "weekly-report", Project: "siem", Runtime: "claude",
+			State: remotemode.PhoneWorking, Since: ago(3 * time.Minute), Line: "Reading reports/2026-W48.md",
+		}},
+		{transcript: "vault-sync", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-notes-tidy", Name: "notes-tidy", Project: "obsidian/Work", Runtime: "pi",
+			State: remotemode.PhoneIdle, Since: ago(40 * time.Minute), Line: "Moved 14 notes into Archive/2026-11.",
+		}},
 	}
-	return nil
 }
 
-const portPreview = `## Default port
+const progressPreview = `phone-app            0 of 7 chunks
+[                              ]
+No runs yet`
 
-The phone listener binds 127.0.0.1:8765 while remote mode is on.
-cloudflared points the public hostname at http://localhost:8765.
+func mainWaiting(now time.Time) remotemode.WaitingList {
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	return remotemode.WaitingList{
+		Questions: []remotemode.WaitingQuestion{{
+			Key: "ask:block:fx-fix-tree-row", ORef: "block:fx-fix-tree-row", AskId: "fx-ask-progress",
+			Source: "fix-tree-row", Project: "waveterm", Runtime: "pi", WaitingSince: ago(4 * time.Minute),
+			Questions: []baseds.AgentAskQuestion{{
+				Header:   "Progress",
+				Question: "Keep the conductor row's progress bar when the initiative has no runs yet?",
+				Options: []baseds.AgentAskOption{
+					{Label: "Keep it (Recommended)", Description: "The row keeps its height when the first run starts", Preview: progressPreview},
+					{Label: "Hide it until a run starts", Description: "The row grows by one line then"},
+					{Label: "Show the chunk count instead"},
+				},
+			}},
+		}},
+		Initiatives: []remotemode.WaitingInitiative{
+			checkIn("fx-phone-app", "phone-app", "waveterm", ago(9*time.Minute), 4, 7),
+		},
+		Shown: []remotemode.WaitingShown{{
+			Key: "run-land-held:fx-run", Kind: jarvis.AttentionRunLandHeld, Title: "transcript-renderer-fixes",
+			Project: "waveterm", WaitingSince: ago(22 * time.Minute),
+		}},
+	}
+}
 
-- free on most machines
-- the guide's dashboard step already names it
-- changeable later with wsh remote setup --port`
+func checkIn(id, title, project string, since int64, from, to int) remotemode.WaitingInitiative {
+	return remotemode.WaitingInitiative{
+		Key: jarvis.AttentionInitiativeCheckIn + ":" + id, Kind: remotemode.InitiativeCheckIn, Id: id, Title: title, Project: project, WaitingSince: since,
+		Line: fmt.Sprintf("%s grew from %d to %d chunks. Keep going?", title, from, to), Note: "Nothing new starts until you answer.",
+	}
+}
+
+func moreAgents(now time.Time) []fixtureAgent {
+	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
+	const restart = "ssh deploy@siem-236 'sudo systemctl restart ingest'"
+	return []fixtureAgent{
+		{transcript: "siem-deploy", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-siem-deploy", Name: "siem-deploy", Project: "siem", Runtime: "claude",
+			State: remotemode.PhonePermission, Since: ago(4 * time.Minute), Line: "Wants to run: " + restart,
+			Permission: &remotemode.PermissionAsk{Id: "fx-perm-restart", Kind: "command", Tool: "Bash", Text: restart},
+		}},
+		{transcript: "siem-deploy", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-ingest-plan", Name: "ingest-plan", Project: "siem", Runtime: "claude",
+			State: remotemode.PhonePermission, Since: ago(3 * time.Minute), Line: "Wants its plan approved",
+			Permission: &remotemode.PermissionAsk{Id: "fx-perm-plan", Kind: "plan", Tool: "ExitPlanMode", Text: planText},
+		}},
+		// two prompts at once, which only the desk's terminal tells apart
+		{transcript: "siem-deploy", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-two-prompts", Name: "two-prompts", Project: "siem", Runtime: "claude",
+			State: remotemode.PhonePermission, Since: ago(2 * time.Minute), Line: "Wants approval · answer it at the desk",
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-ingest-conductor", Name: "Conductor: ingest-split", Project: "siem", Runtime: "claude",
+			State: remotemode.PhoneIdle, Since: ago(7 * time.Minute), Line: "Waiting for the check-in.",
+			Initiative: &remotemode.PhoneInitiative{Id: goneInitiative, Title: "ingest-split"},
+		}},
+		{transcript: "vault-sync", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-vault-conductor", Name: "Conductor: vault-tidy", Project: "arc_vault", Runtime: "pi",
+			State: remotemode.PhoneIdle, Since: ago(15 * time.Minute), Line: "Everything landed on main.",
+			Initiative: &remotemode.PhoneInitiative{Id: "fx-vault-tidy", Title: "vault-tidy"},
+		}},
+	}
+}
 
 const heldConflict = `merge wave/5d24e7b8 into main: exit status 1
 Auto-merging pkg/remotemode/handler.go
@@ -309,33 +413,13 @@ Auto-merging scripts/cdp/scenarios.mjs
 CONFLICT (content): Merge conflict in scripts/cdp/scenarios.mjs
 Automatic merge failed; fix conflicts and then commit the result.`
 
-const heldDirty = `land run 9af211aa: git merge --no-ff wave/9af211aa: exit status 1
-error: Your local changes to the following files would be overwritten by merge:
-	frontend/app/view/agents/settingssurface.tsx
-	scripts/cdp/scenarios.mjs
-Please commit your changes or stash them before you merge.
-Aborting`
-
-func mainFixture(now time.Time) remotemode.WaitingList {
+func moreWaiting(now time.Time) remotemode.WaitingList {
 	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
 	return remotemode.WaitingList{
 		Questions: []remotemode.WaitingQuestion{
 			{
-				Key: "ask:block:fx-remote-port", ORef: "block:fx-remote-port", AskId: "fx-ask-port",
-				Source: "remote-mode lead", Project: "waveterm", Runtime: "claude", WaitingSince: ago(14 * time.Minute),
-				Questions: []baseds.AgentAskQuestion{{
-					Header:   "Port",
-					Question: "Which port should the phone listener use by default? cloudflared's public hostname has to point at the same one.",
-					Options: []baseds.AgentAskOption{
-						{Label: "8765 (Recommended)", Description: "Free on most machines and already named in the guide", Preview: portPreview},
-						{Label: "8080", Description: "Common, but often taken by a local dev server"},
-						{Label: "A free port each start", Description: "Never collides, but the tunnel's hostname must change each time"},
-					},
-				}},
-			},
-			{
-				Key: "ask:block:fx-remote-checks", ORef: "block:fx-remote-checks", AskId: "fx-ask-checks",
-				Source: "push worker", Project: "waveterm", Runtime: "pi", WaitingSince: ago(6 * time.Minute),
+				Key: "ask:block:fx-push-worker", ORef: "block:fx-push-worker", AskId: "fx-ask-checks",
+				Source: "push worker", Project: "waveterm", Runtime: "pi", WaitingSince: ago(26 * time.Minute),
 				Questions: []baseds.AgentAskQuestion{
 					{
 						Header:   "Retry",
@@ -363,11 +447,18 @@ func mainFixture(now time.Time) remotemode.WaitingList {
 				Questions: []baseds.AgentAskQuestion{{
 					Header:   "Guide",
 					Question: "Should the setup guide show the Access policy step with screenshots?",
-					Options: []baseds.AgentAskOption{
-						{Label: "Text only"},
-						{Label: "Text and screenshots"},
-					},
+					Options:  []baseds.AgentAskOption{{Label: "Text only"}, {Label: "Text and screenshots"}},
 				}},
+			},
+		},
+		Initiatives: []remotemode.WaitingInitiative{
+			checkIn(goneInitiative, "ingest-split", "siem", ago(7*time.Minute), 3, 6),
+			// its conductor was stopped as idle
+			checkIn("fx-parser-rewrite", "parser-rewrite", "siem", ago(11*time.Minute), 5, 10),
+			{
+				Key: jarvis.AttentionInitiativeDone + ":fx-vault-tidy", Kind: remotemode.InitiativeDone, Id: "fx-vault-tidy", Title: "vault-tidy",
+				Project: "arc_vault", WaitingSince: ago(15 * time.Minute),
+				Line: "vault-tidy done on main, 5 chunks", Note: "Every note has a home, and the stale ones are in Archive.",
 			},
 		},
 		Shown: []remotemode.WaitingShown{
@@ -376,8 +467,12 @@ func mainFixture(now time.Time) remotemode.WaitingList {
 				Project: "waveterm", WaitingSince: ago(48 * time.Minute), Reason: heldConflict,
 			},
 			{
-				Key: "run-land-held:fx-run-dirty", Kind: jarvis.AttentionRunLandHeld, Title: "Cockpit Remote on pill",
-				Project: "waveterm", WaitingSince: ago(3*time.Hour + 5*time.Minute), Reason: heldDirty,
+				Key: "initiative-review:fx-search", Kind: jarvis.AttentionInitiativeReview, Title: "search-index",
+				Project: "waveterm", WaitingSince: ago(3*time.Hour + 5*time.Minute), Reason: "done line met. Review the branch and merge.",
+			},
+			{
+				Key: "initiative-held:fx-themes", Kind: jarvis.AttentionInitiativeHeld, Title: "theme-tokens",
+				Project: "waveterm", WaitingSince: ago(5 * time.Hour), Reason: "merge held: CONFLICT (content): Merge conflict in frontend/tailwindsetup.css",
 			},
 		},
 	}

@@ -1,36 +1,37 @@
-// The phone page's chat with one handed-over agent: streams its transcript over /api/agents/<tab>/stream,
-// draws it with the cockpit's projectors, and sends, stops, approves, denies and takes back through the
-// action routes. Every string from the server or the agent goes in as text, never as markup.
+// The phone page's chat with one agent: streams its transcript over /api/agents/<tab>/stream, draws it with
+// transcript.js, and sends, stops, approves and denies through the action routes. Every string from the server or
+// the agent goes in as text, never as markup.
 
-import { chatItems, composerFor, endedText, headerStateLabel, liveElapsed, permissionCard } from "./chatmodel.js";
-import { projectFor } from "./projectors.js";
+import { addLines, chatLayout, composerFor, headerStateLabel, liveElapsed, permissionAsk } from "./chatmodel.js";
+import { transcriptView } from "./transcript.js";
 
-const MAX_LINES = 2000;
 const HEADER_TICK_MS = 30 * 1000;
 const ELAPSED_TICK_MS = 1000;
 // a little slack so a list a pixel short of the end still follows new lines
 const STICK_PX = 48;
-const MOVED_ON = "The agent moved on; showing it as it is now.";
 const ICON_CHEVRON_LEFT = '<path d="M15 6l-6 6 6 6"></path>';
-const MARKS = { ok: "✓", fail: "✗", pending: "·" };
 
 /**
  * Draws the chat for tab into root until the returned close() is called. ui carries the page's own
- * helpers: h, icon, post, onBack (leave the chat for the list) and initial (the list's row for the tab, or
- * null), so the header shows before the stream's first agent event.
+ * helpers: h, icon, post, onBack (leave the chat for the list) and initial (the list's PhoneAgent for the tab,
+ * or null), so the header shows before the stream's first agent event.
  */
 export function openChat(root, tab, ui) {
     const { h, icon, post } = ui;
     const st = {
         agent: ui.initial ?? null,
-        lines: [],
+        shown: { lines: [], cut: false },
         notice: "",
         error: "",
         sending: false,
+        // the prompt last answered here, whose card stays until the stream sends the agent again
+        answered: "",
         closed: false,
-        live: null,
+        // the keys of the rows the reader opened
+        open: new Set(),
     };
     const base = `/api/agents/${encodeURIComponent(tab)}`;
+    const view = transcriptView(ui, st.open, toggle);
 
     const header = h("header", { class: "back-head chat-head" });
     const body = h("main", { class: "main chat-body", "aria-live": "polite", "data-chat-body": true });
@@ -63,25 +64,21 @@ export function openChat(root, tab, ui) {
     );
 
     const es = new EventSource(`${base}/stream`);
-    let opened = false;
-    es.addEventListener("open", () => {
-        // a reconnect resends the backlog, so the lines start over
-        if (opened) {
-            st.lines = [];
-        }
-        opened = true;
-    });
+    // a connection sends the backlog first, so its first lines replace what a lost one left; until they come the old ones
+    // stay drawn, and the reader keeps their place
+    let fresh = true;
+    es.addEventListener("open", () => (fresh = true));
     es.addEventListener("agent", (e) => {
         st.agent = JSON.parse(e.data);
         st.notice = "";
         draw();
     });
     es.addEventListener("lines", (e) => {
-        const { lines } = JSON.parse(e.data);
-        st.lines = st.lines.concat(lines ?? []).slice(-MAX_LINES);
+        st.shown = addLines(fresh ? null : st.shown, JSON.parse(e.data));
+        fresh = false;
         drawBody();
     });
-    es.addEventListener("ended", (e) => end(JSON.parse(e.data).reason));
+    es.addEventListener("ended", end);
     es.addEventListener("error", () => {
         // closed for good (a refused or redirected answer); the list says whether Arc is reachable
         if (es.readyState === EventSource.CLOSED && !st.closed) {
@@ -139,137 +136,30 @@ export function openChat(root, tab, ui) {
                     : null
             ),
             // in the header, away from the composer, so a thumb aiming for Send never stops the turn
-            stop,
-            h(
-                "button",
-                { type: "button", class: "take-back", "data-chat-takeback": true, onclick: takeBack },
-                "Take back"
-            )
+            stop
         );
     }
 
-    // the running call's elapsed ticks on its own, without redrawing the body
+    // the running calls' elapsed ticks on its own, without redrawing the body
     function drawElapsed() {
-        const el = body.querySelector("[data-chat-elapsed]");
-        if (el && st.live) {
-            el.textContent = liveElapsed(st.live, Date.now());
+        for (const el of body.querySelectorAll("[data-since]")) {
+            el.textContent = liveElapsed(Number(el.dataset.since), Date.now());
         }
     }
 
-    function actionRow(item, live) {
-        const verb = live && item.verb === "Ran" ? "Running" : item.verb;
-        const elapsed = live ? liveElapsed(item, Date.now()) : "";
-        const tail = elapsed
-            ? h("span", { class: "act-tail", "data-chat-elapsed": true }, elapsed)
-            : item.adds != null
-              ? h(
-                    "span",
-                    { class: "act-tail" },
-                    h("span", { class: "adds" }, `+${item.adds}`),
-                    " ",
-                    h("span", { class: "dels" }, `−${item.dels}`)
-                )
-              : item.summary
-                ? h("span", { class: "act-tail" }, item.summary)
-                : null;
+    function permissionBlock(p) {
+        const plan = p.kind === "plan";
         return h(
             "div",
-            { class: live ? "act live" : "act", "data-mark": item.mark, "data-chat-action": true },
-            h(
-                "span",
-                { class: "act-mark", "aria-hidden": "true" },
-                live ? h("span", { class: "live-dot" }) : MARKS[item.mark]
-            ),
-            h("span", { class: "act-verb" }, verb),
-            h("span", { class: "act-target" }, item.target),
-            tail
-        );
-    }
-
-    function replyBlock(tree) {
-        return h("div", { class: "reply", "data-chat-reply": true }, tree.children.map(mdNode));
-    }
-
-    // one node of a reply's tree (chatmodel.js replyTree) as an element, every value as a text node.
-    function mdNode(n) {
-        const kids = () => (n.children ?? []).flatMap(mdNode);
-        switch (n.type) {
-            case "text":
-                return n.value;
-            case "paragraph":
-                return h("p", null, kids());
-            case "heading":
-                return h(`h${n.depth}`, null, kids());
-            case "thematicBreak":
-                return h("hr");
-            case "blockquote":
-                return h("blockquote", null, kids());
-            case "list":
-                return h(n.ordered ? "ol" : "ul", { start: n.ordered && n.start !== 1 ? n.start : null }, kids());
-            case "listItem":
-                return listItem(n);
-            case "table":
-                return table(n);
-            case "code":
-                return h("pre", { class: "reply-code", "data-lang": n.lang || null }, n.value);
-            case "emphasis":
-                return h("em", null, kids());
-            case "strong":
-                return h("strong", null, kids());
-            case "delete":
-                return h("del", null, kids());
-            case "highlight":
-                return h("mark", null, kids());
-            case "inlineCode":
-                return h("code", null, n.value);
-            case "break":
-                return h("br");
-            case "link":
-                return h("a", { href: n.url, target: "_blank", rel: "noopener noreferrer" }, kids());
-            default:
-                return n.value ?? kids();
-        }
-    }
-
-    // a tight item's paragraph is its text, as the cockpit draws it; a task item leads with its box as written
-    function listItem(n) {
-        const kids = n.children.flatMap((c) =>
-            c.type === "paragraph" && !n.spread ? c.children.flatMap(mdNode) : mdNode(c)
-        );
-        const task = n.checked == null ? null : h("span", { class: "reply-task" }, n.checked ? "[x]" : "[ ]");
-        return h("li", null, task, kids);
-    }
-
-    function table(n) {
-        const row = (r, tag) =>
-            h(
-                "tr",
-                null,
-                r.children.map((c, i) => h(tag, { "data-align": n.align?.[i] }, c.children.flatMap(mdNode)))
-            );
-        const [head, ...body] = n.children;
-        const tbody = body.length
-            ? h(
-                  "tbody",
-                  null,
-                  body.map((r) => row(r, "td"))
-              )
-            : null;
-        return h("div", { class: "reply-table" }, h("table", null, h("thead", null, row(head, "th")), tbody));
-    }
-
-    function permissionBlock(entries) {
-        const card = permissionCard(entries, st.agent);
-        return h(
-            "div",
-            { class: "perm", "data-chat-permission": true },
+            { class: "perm", "data-chat-permission": p.kind },
             h(
                 "div",
                 { class: "perm-head" },
-                card.tool ? h("span", { class: "qheader perm-tool" }, card.tool) : null,
-                h("span", { class: "perm-ask" }, card.ask)
+                h("span", { class: "qheader perm-tool" }, p.tool),
+                h("span", { class: "perm-ask" }, permissionAsk(p))
             ),
-            card.target ? h("div", { class: "perm-target" }, card.target) : null,
+            p.text && plan ? view.markdown(p.text, { "data-chat-permission-text": true }) : null,
+            p.text && !plan ? h("div", { class: "perm-target", "data-chat-permission-text": true }, p.text) : null,
             h("div", { class: "perm-note" }, "The agent is paused until you choose."),
             h(
                 "div",
@@ -279,9 +169,9 @@ export function openChat(root, tab, ui) {
                     {
                         type: "button",
                         class: "btn btn-primary",
-                        disabled: st.sending,
+                        disabled: st.sending || st.answered === p.id,
                         "data-chat-approve": true,
-                        onclick: () => act("approve", {}),
+                        onclick: () => act("approve", { permid: p.id }),
                     },
                     "Approve"
                 ),
@@ -290,9 +180,9 @@ export function openChat(root, tab, ui) {
                     {
                         type: "button",
                         class: "btn",
-                        disabled: st.sending,
+                        disabled: st.sending || st.answered === p.id,
                         "data-chat-deny": true,
-                        onclick: () => act("deny", denyBody(), true),
+                        onclick: () => deny(p.id),
                     },
                     "Deny"
                 )
@@ -300,37 +190,46 @@ export function openChat(root, tab, ui) {
         );
     }
 
-    function drawBody() {
-        const stick = body.scrollHeight - body.scrollTop - body.clientHeight < STICK_PX;
-        const entries = st.agent ? projectFor(st.agent.runtime, st.lines) : [];
-        const items = chatItems(entries);
-        const state = st.agent?.state;
-        const last = items[items.length - 1];
-        const pendingLast = last?.kind === "action" && last.mark === "pending";
-        st.live = state === "working" && pendingLast ? last : null;
-        // the permission card shows the call it waits on in full
-        if (state === "permission" && pendingLast) {
-            items.pop();
-        }
-        const rows = items.map((item) => {
-            if (item.kind === "user") {
-                return h("div", { class: "bubble", "data-chat-user": true }, item.text);
-            }
-            if (item.kind === "action") {
-                return actionRow(item, item === st.live);
-            }
-            return replyBlock(item.tree);
-        });
-        if (state === "permission") {
-            rows.push(permissionBlock(entries));
+    // where each row that opens sits in the view, by its key
+    function toggleTops() {
+        const top = body.getBoundingClientRect().top;
+        const els = [...body.querySelectorAll("[data-toggle]")];
+        return new Map(els.map((el) => [el.dataset.toggle, el.getBoundingClientRect().top - top]));
+    }
+
+    // how far a redraw moved the reader's place: the shift of the nearest row above it that is still there, else of the
+    // first one below. A long transcript drops its oldest lines, which would otherwise pull the rest up.
+    function shiftSince(before) {
+        const after = toggleTops();
+        const kept = [...before].filter(([key]) => after.has(key));
+        const [key, top] = kept.filter(([, t]) => t <= 0).pop() ?? kept[0] ?? [];
+        return key == null ? 0 : after.get(key) - top;
+    }
+
+    function drawBody({ follow = true } = {}) {
+        const stick = follow && body.scrollHeight - body.scrollTop - body.clientHeight < STICK_PX;
+        const before = toggleTops();
+        const focused = body.contains(document.activeElement) ? document.activeElement.dataset.toggle : null;
+        const rows = st.agent ? view.rows(chatLayout(st.agent, st.shown.lines, st.shown.cut)) : [];
+        if (st.agent?.permission) {
+            rows.push(permissionBlock(st.agent.permission));
         }
         if (st.notice) {
             rows.push(h("div", { class: "notice", role: "status" }, st.notice));
         }
         body.replaceChildren(...rows);
-        if (stick) {
-            body.scrollTop = body.scrollHeight;
+        if (focused) {
+            body.querySelector(`[data-toggle="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
         }
+        body.scrollTop = stick ? body.scrollHeight : body.scrollTop + shiftSince(before);
+    }
+
+    // opening a row at the end of the chat must not scroll its head away
+    function toggle(key) {
+        if (!st.open.delete(key)) {
+            st.open.add(key);
+        }
+        drawBody({ follow: false });
     }
 
     function syncSend() {
@@ -370,9 +269,9 @@ export function openChat(root, tab, ui) {
         drawFooter();
     }
 
-    function denyBody() {
+    function deny(permid) {
         const text = box.value.trim();
-        return text ? { text } : {};
+        act("deny", text ? { permid, text } : { permid }, true);
     }
 
     function onSend() {
@@ -380,8 +279,8 @@ export function openChat(root, tab, ui) {
         if (!text) {
             return;
         }
-        if (st.agent?.state === "permission") {
-            act("deny", { text }, true);
+        if (st.agent?.permission) {
+            deny(st.agent.permission.id);
         } else {
             act("send", { text }, true);
         }
@@ -404,19 +303,17 @@ export function openChat(root, tab, ui) {
             return;
         }
         if (res?.ok) {
+            st.answered = payload.permid ?? "";
             if (clearsBox) {
                 box.value = "";
                 box.style.height = "";
             }
-            if (kind === "takeback") {
-                end("taken");
-                return;
-            }
         } else if (res?.status === 410) {
-            end(await goneReason(res));
+            end();
             return;
         } else if (res?.status === 409) {
-            st.notice = MOVED_ON;
+            const { error } = await res.json();
+            st.notice = `Nothing was sent: ${error}.`;
         } else {
             st.error = res
                 ? `Not sent: Arc refused it (${res.status || "login expired"}). Try again.`
@@ -425,11 +322,7 @@ export function openChat(root, tab, ui) {
         draw();
     }
 
-    function takeBack() {
-        act("takeback", {});
-    }
-
-    function end(reason) {
+    function end() {
         const who = name();
         const a = st.agent;
         close();
@@ -442,9 +335,9 @@ export function openChat(root, tab, ui) {
             ),
             h(
                 "main",
-                { class: "main main-blank", "data-chat-ended": reason || "taken" },
-                h("div", { class: "blank-title" }, "Back at the desk"),
-                h("div", { class: "blank-text" }, endedText(who, reason)),
+                { class: "main main-blank", "data-chat-ended": true },
+                h("div", { class: "blank-title" }, "This agent has exited"),
+                h("div", { class: "blank-text" }, `${who} exited or its tab closed, so it takes no more messages.`),
                 h(
                     "button",
                     { type: "button", class: "link", onclick: ui.onBack },
@@ -458,12 +351,4 @@ export function openChat(root, tab, ui) {
     root.replaceChildren(header, body, footer);
     draw();
     return close;
-}
-
-async function goneReason(res) {
-    try {
-        return (await res.json()).reason;
-    } catch {
-        return "";
-    }
 }

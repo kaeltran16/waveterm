@@ -269,7 +269,7 @@ func EffortSummaryOf(e *waveobj.Effort) wshrpc.EffortSummary {
 	}
 	for _, c := range e.Chunks {
 		cs := wshrpc.EffortChunkSummary{
-			Label: c.Label, Status: c.Status, Stage: c.Stage, Owner: c.Owner, WorkRefs: c.WorkRefs,
+			Label: c.Label, Status: c.Status, Stage: c.Stage, Owner: c.Owner, WorkRefs: c.WorkRefs, WakeTs: c.WakeTs,
 		}
 		if c.Status == "blocked" {
 			cs.Blocked = blockedOf(c)

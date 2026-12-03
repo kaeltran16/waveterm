@@ -5,7 +5,7 @@
 // into the object store, as loadDevMockRoster does at boot. Conductor tabs are named as the conductor names them
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
-// Steps: main, main-acting, main-menu, main-landed, main-fold, main-focus-seeds, main-open-beside, main-open, states,
+// Steps: main, main-acting, main-menu, main-close, main-landed, main-fold, main-focus-seeds, main-open-beside, main-open, states,
 // cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
@@ -244,6 +244,47 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 ["Rename", "Pin", "Close agent"].every((l) => menu?.labels?.includes(l)),
                 JSON.stringify(menu)
             );
+
+            // main-close: the closes are recorded, not sent, since the fixture's tabs are in no store
+            await roster(h, f, { [STARTED]: { state: "idle", stopped: true } });
+            await waitFor(h, `(rows) => rows.some((r) => r.id === ${JSON.stringify(STARTED)})`);
+            const asked = await agentPage(
+                h,
+                `const { confirmCloseSession } = await mod("app/view/agents/agentactions.ts");
+                const model = agentsModel();
+                confirmCloseSession(globalStore.get(model.agentsAtom).find((a) => a.id === "${COND}"), model);
+                const button = () => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Close conductor"));
+                return { shown: await until(() => button() != null, 2000) };`
+            );
+            await h.shot(SHOT(11, "main-close"));
+            const closing = await agentPage(
+                h,
+                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                const { WorkspaceService } = await mod("app/store/services.ts");
+                const closed = [];
+                const message = document.body.innerText.match(/End the session for.*/)?.[0] ?? null;
+                RpcApi.AgentsCloseCommand = async (_c, d) => void closed.push(d.tab);
+                WorkspaceService.CloseTab = async (_ws, id) => void closed.push(id);
+                try {
+                    [...document.querySelectorAll("button")].find((b) => b.textContent.trim().startsWith("Close conductor"))?.click();
+                    await until(() => closed.includes("${COND}"), 2000);
+                } finally {
+                    delete RpcApi.AgentsCloseCommand;
+                    delete WorkspaceService.CloseTab;
+                }
+                return { message, closed };`
+            );
+            rec(
+                "main-close: closing the conductor names its 3 finished runs and 1 finished agent, closes those and then its own tab, and leaves the live run",
+                asked?.shown &&
+                    closing?.message?.includes("3 finished runs and 1 finished agent") &&
+                    closing.closed.at(-1) === COND &&
+                    closing.closed[0] === STARTED &&
+                    LANDED_LEADS.every((id) => closing.closed.includes(id)) &&
+                    !closing.closed.includes(LIVE_LEAD),
+                JSON.stringify(closing)
+            );
+            await roster(h, f);
 
             // main-landed
             const landedDepths = (all) => LANDED_LEADS.map((id) => all.find((r) => r.id === id)?.depth ?? null);

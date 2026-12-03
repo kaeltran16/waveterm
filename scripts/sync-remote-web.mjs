@@ -3,7 +3,7 @@
 //   tokens.css  every --color-* and --font-* declaration of the @theme block in frontend/tailwindsetup.css
 //   fonts/      the Hanken Grotesk and JetBrains Mono woff2 files from public/fonts
 //   icon.png    the 256 px frame of src-tauri/icons/icon.ico
-//   projectors.js  the cockpit's claude and pi transcript projectors, bundled by esbuild (a
+//   projectors.js  the cockpit's claude and pi transcript projectors and its layout, bundled by esbuild (a
 //               transitive dependency through vite) from frontend/app/view/agents/remoteprojectors.ts
 //   markdown.js the cockpit's markdown parser (mdast-util-from-markdown with GFM, under remark-gfm),
 //               bundled the same way from frontend/app/view/agents/remotemarkdown.ts

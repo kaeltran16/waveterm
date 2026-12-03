@@ -7,6 +7,7 @@
 package effortauto
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,6 +38,9 @@ const (
 	checkInFactor = 2
 )
 
+// ErrState is an action the initiative's current state does not take.
+var ErrState = errors.New("EC-AUTO-STATE")
+
 // allowedFrom is the states each action may start from.
 var allowedFrom = map[string][]string{
 	Action_Handoff:   {waveobj.EffortAuto_Kickoff},
@@ -62,7 +66,7 @@ func Line(text string) string { return LinePrefix + text }
 // Start is the record of an initiative entering the mode, refused for one already in it.
 func Start(a *waveobj.EffortAutonomy, goal, harness string, now int64) (*waveobj.EffortAutonomy, error) {
 	if a != nil {
-		return nil, fmt.Errorf("EC-AUTO-STATE: the initiative is already autonomous (%s)", a.State)
+		return nil, fmt.Errorf("%w: the initiative is already autonomous (%s)", ErrState, a.State)
 	}
 	if harness == "" {
 		harness = defaultHarness
@@ -77,7 +81,7 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		return "", fmt.Errorf("EC-AUTO-ACTION: unknown action %q", action)
 	}
 	if !slices.Contains(from, a.State) {
-		return "", fmt.Errorf("EC-AUTO-STATE: cannot %s an initiative that is %s", action, a.State)
+		return "", fmt.Errorf("%w: cannot %s an initiative that is %s", ErrState, action, a.State)
 	}
 	switch action {
 	case Action_Handoff:
@@ -139,6 +143,27 @@ func Unblocked(before, after []waveobj.EffortChunk) []string {
 		}
 		if i := slices.IndexFunc(before, func(b waveobj.EffortChunk) bool { return b.Label == c.Label }); i >= 0 && before[i].Status == "blocked" {
 			lines = append(lines, Line("chunk unblocked: "+c.Label))
+		}
+	}
+	return lines
+}
+
+// DueWakes clears each chunk wake whose time has come and returns the lines owed for it; a chunk already done or
+// skipped is cleared and owes nothing. Only an auto initiative's wakes fire: in any other state they wait, so a
+// wake past due while paused or at the check-in fires once the initiative is back in auto.
+func DueWakes(a *waveobj.EffortAutonomy, chunks []waveobj.EffortChunk, now int64) []string {
+	if a == nil || a.State != waveobj.EffortAuto_Auto {
+		return nil
+	}
+	var lines []string
+	for i := range chunks {
+		c := &chunks[i]
+		if c.WakeTs == 0 || c.WakeTs > now {
+			continue
+		}
+		c.WakeTs = 0
+		if c.Status != "done" && c.Status != "skipped" {
+			lines = append(lines, Line("chunk due: "+c.Label))
 		}
 	}
 	return lines

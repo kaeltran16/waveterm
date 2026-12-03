@@ -6,11 +6,15 @@ package agentworker
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/consult"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
@@ -42,6 +46,7 @@ func seedStoppedWorker(t *testing.T, cwd string) (tabId, blockId string) {
 			waveobj.MetaKey_Controller: "",
 			waveobj.MetaKey_CmdCwd:     cwd,
 			waveobj.MetaKey_CmdArgs:    []string{"--session-id", "sess-1", "--model", "opus", "the task"},
+			waveobj.MetaKey_CmdEnv:     map[string]any{consult.PromptCacheTTLEnv: consult.ShortSessionCacheTTL},
 			MetaSessionId:              "sess-1",
 			"agent:baseargs":           []string{"--model", "opus"},
 		})
@@ -70,6 +75,9 @@ func TestResumeWorkerStartsItsSessionWithTheMessage(t *testing.T) {
 	wantArgs := []string{"--resume", "sess-1", "--model", "opus", "and the docs"}
 	if got := meta.GetStringList(waveobj.MetaKey_CmdArgs); !slices.Equal(got, wantArgs) {
 		t.Errorf("args = %q, want %q", got, wantArgs)
+	}
+	if env := meta.GetMap(waveobj.MetaKey_CmdEnv); env.GetString(consult.PromptCacheTTLEnv, "") != consult.ShortSessionCacheTTL {
+		t.Errorf("cmd:env %v, want a worker kept on the short cache TTL", env)
 	}
 	if n := memgate.LiveClaimsForTest(); n != 1 {
 		t.Errorf("the gate holds %d claims, want the resumed worker's one", n)
@@ -104,6 +112,77 @@ func TestResumeSessionResumesAnUnparentedSession(t *testing.T) {
 	wantArgs := []string{"--resume", "sess-2", "--permission-mode", "bypassPermissions", "initiative: resumed"}
 	if got := blockMeta(t, blockId).GetStringList(waveobj.MetaKey_CmdArgs); !slices.Equal(got, wantArgs) || len(*starts) != 1 {
 		t.Errorf("args %q after %d starts, want %q once", got, len(*starts), wantArgs)
+	}
+	// one started before sessions got the long cache gets it on its next resume
+	if env := blockMeta(t, blockId).GetMap(waveobj.MetaKey_CmdEnv); env.GetString(consult.PromptCacheTTLEnv, "") != consult.LongSessionCacheTTL {
+		t.Errorf("cmd:env %v, want the long cache TTL", env)
+	}
+}
+
+// seedSession stores a claude session StartSession opened, on the workers' short cache, running when running is set
+func seedSession(t *testing.T, f *lifeFakes, running bool) (tabId, blockId string) {
+	t.Helper()
+	controller := ""
+	if running {
+		controller = blockcontroller.BlockController_Cmd
+	}
+	tabId, blockId = seedWorker(t,
+		waveobj.MetaMapType{metaTabHarness: "claude", waveobj.MetaKey_SessionConductor: "effort:e-1"},
+		waveobj.MetaMapType{
+			waveobj.MetaKey_Controller: controller,
+			waveobj.MetaKey_CmdCwd:     t.TempDir(),
+			waveobj.MetaKey_CmdArgs:    []string{"--resume", "sess-old", "--permission-mode", "bypassPermissions", "go on"},
+			waveobj.MetaKey_CmdEnv:     map[string]any{consult.PromptCacheTTLEnv: consult.ShortSessionCacheTTL},
+			MetaSessionId:              "sess-old",
+			"agent:baseargs":           []string{"--permission-mode", "bypassPermissions"},
+		})
+	f.running[blockId] = running
+	return tabId, blockId
+}
+
+func TestRestartSessionStartsANewSessionInTheSameTab(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			isolateGate(t)
+			f := fakeLife(t)
+			starts := stubStart(t, nil)
+			tabId, blockId := seedSession(t, f, running)
+			t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId}) })
+
+			if err := RestartSession(context.Background(), tabId, "initiative: run aaaa1111 landed"); err != nil {
+				t.Fatalf("RestartSession: %v", err)
+			}
+			if want := (startCall{tabId, blockId}); len(*starts) != 1 || (*starts)[0] != want {
+				t.Fatalf("starts = %+v, want one of %+v", *starts, want)
+			}
+			meta := blockMeta(t, blockId)
+			sessionId := meta.GetString(MetaSessionId, "")
+			if sessionId == "" || sessionId == "sess-old" {
+				t.Fatalf("session id %q, want a new one", sessionId)
+			}
+			wantArgs := []string{"--permission-mode", "bypassPermissions", "--session-id", sessionId, "initiative: run aaaa1111 landed"}
+			if got := meta.GetStringList(waveobj.MetaKey_CmdArgs); !slices.Equal(got, wantArgs) {
+				t.Errorf("args %q, want %q", got, wantArgs)
+			}
+			if env := meta.GetMap(waveobj.MetaKey_CmdEnv); env.GetString(consult.PromptCacheTTLEnv, "") != consult.LongSessionCacheTTL {
+				t.Errorf("cmd:env %v, want the long cache TTL", env)
+			}
+			if n := memgate.LiveClaimsForTest(); n != 1 {
+				t.Errorf("the gate holds %d claims, want the new session's one", n)
+			}
+			f.running[blockId] = true
+			if running {
+				// the replaced process's exit, heard after the re-arm
+				jarvis.AgentExitHook(context.Background(), tabId, blockId)
+				if !armed(t, blockId) {
+					t.Fatal("the replaced process's late exit disarmed the new session")
+				}
+			}
+			jarvis.AgentExitHook(context.Background(), tabId, blockId)
+			if armed(t, blockId) {
+				t.Error("the new session's own exit left its block armed")
+			}
+		})
 	}
 }
 

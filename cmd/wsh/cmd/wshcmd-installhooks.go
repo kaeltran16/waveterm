@@ -60,6 +60,8 @@ var managedHooks = []managedHook{
 	{Event: "SessionStart", Matcher: "compact", Args: "agent-hook", Timeout: 10},
 	// a compaction drops a lead's launch prompt, so its orchestration rules come back in its place
 	{Event: "SessionStart", Matcher: "compact", Args: "jarvis dag rules --inject", Timeout: 15},
+	// and a handed-off conductor's opening: its initiative, kickoff file and the re-read due before its next call
+	{Event: "SessionStart", Matcher: "compact", Args: "effort reground --inject", Timeout: 15},
 	// /clear opens a new transcript: report it now so the cockpit follows the new file before the next prompt
 	{Event: "SessionStart", Matcher: "clear", Args: "agent-hook", Timeout: 10},
 	// a resumed session (claude --resume, or /resume) shows its history before its first prompt
@@ -118,7 +120,7 @@ func isManagedCommand(command string) bool {
 	switch strings.TrimSpace(rest) {
 	// the agent-memory-* entries name removed subcommands and stay listed so a reinstall still
 	// recognizes — and therefore strips — a hook an older Arc wrote
-	case "agent-hook", "agent-hook --skill-context", "ask", "ask --clear", "permission", "jarvis dag rules --inject",
+	case "agent-hook", "agent-hook --skill-context", "ask", "ask --clear", "permission", "jarvis dag rules --inject", "effort reground --inject",
 		"agent-memory-hook", "agent-memory-project", "agent-memory-project --inject":
 		return true
 	}

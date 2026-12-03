@@ -119,12 +119,7 @@ function AgentsSendCard({ call, action, ctx, compact }: WshRendererProps) {
     const m = sendModel(call, roster.agents, resultOf(action));
     const icon = compact ? 11 : 13;
     return (
-        <div
-            className={cn(
-                "ml-auto overflow-hidden border border-edge-mid",
-                compact ? "w-[86%] rounded-lg" : "w-[78%] rounded-xl"
-            )}
-        >
+        <div className={cn("overflow-hidden border border-edge-mid", compact ? "rounded-lg" : "rounded-xl")}>
             <CardHeader compact={compact}>
                 <Send size={icon} strokeWidth={2} className="shrink-0 text-ink-mid" aria-hidden />
                 <span className="shrink-0">Sent to</span>
@@ -153,12 +148,7 @@ function AgentsReadCard({ call, action, ctx, compact }: WshRendererProps) {
     const m = readModel(call, roster.agents, resultOf(action));
     const icon = compact ? 11 : 13;
     return (
-        <div
-            className={cn(
-                "overflow-hidden border border-edge-mid bg-surface",
-                compact ? "w-[86%] rounded-lg" : "w-[78%] rounded-xl"
-            )}
-        >
+        <div className={cn("overflow-hidden border border-edge-mid bg-surface", compact ? "rounded-lg" : "rounded-xl")}>
             <CardHeader compact={compact}>
                 <MessageSquare size={icon} strokeWidth={2} className="shrink-0 text-ink-mid" aria-hidden />
                 <span className="shrink-0">From</span>

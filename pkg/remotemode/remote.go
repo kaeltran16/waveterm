@@ -4,6 +4,7 @@
 package remotemode
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdh"
 	"crypto/rand"
@@ -23,7 +24,9 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memroots"
 	"github.com/wavetermdev/waveterm/pkg/remotemode/web"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -43,6 +46,8 @@ const (
 	remoteReadHeaderTimeout = 10 * time.Second
 	// bounds how long turning off waits on a phone request still in flight
 	remoteShutdownTimeout = 2 * time.Second
+	// an initiative's action may start a new conductor
+	remoteInitiativeTimeout = time.Minute
 )
 
 // the team becomes the host of the certs url, so anything but a bare team name could aim that fetch
@@ -198,7 +203,6 @@ func Status() *wshrpc.RemoteStatusData {
 	remoteStateMu.Lock()
 	st := &wshrpc.RemoteStatusData{On: remoteOn, Tunnel: remoteTunnelState, TunnelError: remoteTunnelErr}
 	remoteStateMu.Unlock()
-	st.Handed = handStatusTabs()
 	cfg, err := LoadConfig()
 	if err != nil {
 		st.TunnelError = err.Error()
@@ -235,13 +239,11 @@ func Off() (*wshrpc.RemoteStatusData, error) {
 	return Status(), nil
 }
 
-// remoteTurnOff is the one off path (desk, wsh, phone), so it alone ends the hand-overs; remoteStopLocked
-// leaves them, so a re-setup's restart keeps them.
+// remoteTurnOff is the one off path: desk, wsh and phone.
 func remoteTurnOff() error {
 	remoteMu.Lock()
 	defer remoteMu.Unlock()
 	remoteStopLocked()
-	handClearOff()
 	err := remoteSaveOn(false)
 	publishStatus()
 	return err
@@ -381,16 +383,23 @@ func remoteDeps(cfg Config, runCtx context.Context) Deps {
 		Subscribe: func(_ context.Context, sub PushSubscription) error {
 			return remoteSubscribe(sub)
 		},
-		Handed: remoteHanded,
+		Agents: remoteAgents,
 		Stream: func(ctx context.Context, tab string, sink StreamSink) error {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			defer context.AfterFunc(runCtx, cancel)()
 			return remoteStream(ctx, tab, sink)
 		},
-		Act:      remoteAct,
-		TakeBack: remoteTakeBack,
+		Act:        remoteAct,
+		Initiative: remoteInitiative,
 	}
+}
+
+// remoteInitiative outlives the request: a phone that drops off mid-press must not leave a conductor half started.
+func remoteInitiative(ctx context.Context, effortOID, action string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteInitiativeTimeout)
+	defer cancel()
+	return InitiativeHook(ctx, effortOID, action)
 }
 
 func remoteGatherWaiting(ctx context.Context) (WaitingList, error) {
@@ -398,33 +407,58 @@ func remoteGatherWaiting(ctx context.Context) (WaitingList, error) {
 	if err != nil {
 		return WaitingList{}, fmt.Errorf("gather what is waiting: %w", err)
 	}
-	blockInfo := func(oref string) (string, string) { return remoteBlockInfo(ctx, oref) }
-	return BuildWaiting(items, agentask.GlobalRegistry.List(), blockInfo), nil
+	asker := func(oref string) WaitingAsker { return remoteAsker(ctx, oref) }
+	initiativeProject := func(oid string) string { return remoteInitiativeProject(ctx, oid) }
+	return BuildWaiting(items, agentask.GlobalRegistry.List(), asker, initiativeProject), nil
 }
 
-// remoteBlockInfo gives an ask block's agent runtime, which its tab carries, and the folder name of its
-// cwd; each is "" when absent.
-func remoteBlockInfo(ctx context.Context, oref string) (runtime, project string) {
+func remoteAsker(ctx context.Context, oref string) WaitingAsker {
 	o, err := waveobj.ParseORef(oref)
 	if err != nil || o.OType != waveobj.OType_Block {
-		return "", ""
+		return WaitingAsker{}
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, o.OID)
 	if err != nil || block == nil {
-		return "", ""
+		return WaitingAsker{}
 	}
-	if cwd := block.Meta.GetString(waveobj.MetaKey_CmdCwd, ""); cwd != "" {
-		project = filepath.Base(cwd)
-	}
+	from := WaitingAsker{Project: remoteProjectAt(ctx, block.Meta.GetString(waveobj.MetaKey_CmdCwd, ""))}
 	tabORef, err := waveobj.ParseORef(block.ParentORef)
 	if err != nil || tabORef.OType != waveobj.OType_Tab {
-		return "", project
+		return from
 	}
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabORef.OID)
 	if err != nil || tab == nil {
-		return "", project
+		return from
 	}
-	return tab.Meta.GetString(waveobj.MetaKey_SessionAgent, ""), project
+	from.Name, from.Runtime = tab.Name, tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "")
+	return from
+}
+
+// remoteInitiativeProject is the project an initiative's conductor is listed in, its own name for it when that is no
+// registered folder.
+func remoteInitiativeProject(ctx context.Context, oid string) string {
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		log.Printf("remote mode: project of initiative %s: %v\n", oid, err)
+		return ""
+	}
+	return cmp.Or(remoteProjectAt(ctx, memroots.RegistryProjects()[e.Project]), e.Project)
+}
+
+// remoteProjectAt names a folder's project as the agent roster does: its channel, else the folder.
+func remoteProjectAt(ctx context.Context, dir string) string {
+	if dir == "" {
+		return ""
+	}
+	dir = jarvis.MainCheckout(dir)
+	chans, err := wstore.GetChannelsShared(ctx)
+	if err != nil {
+		log.Printf("remote mode: channel of %s: %v\n", dir, err)
+	}
+	if ch := wstore.MatchChannelAtPath(chans, dir); ch != nil {
+		return ch.Name
+	}
+	return filepath.Base(dir)
 }
 
 // remoteAnswer goes through the cockpit's delivery path; the ask id must match the pending ask, so an

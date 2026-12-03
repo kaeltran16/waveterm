@@ -7,6 +7,7 @@
 // Pure: no React.
 
 import { formatAge } from "@/app/view/agents/agentsviewmodel";
+import { eventTime } from "@/app/view/agents/sessionstime";
 import { bucketSpend, usd } from "@/app/view/agents/usagestats";
 import type { QueueAct } from "./briefingmodel";
 import type { LineTone } from "./briefrows";
@@ -43,10 +44,22 @@ const hhmm = (ts: number | undefined) => {
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
+// the next time Arc wakes the conductor for a chunk, null when none is set
+export function nextWake(chunks: { status: string; wakets?: number }[]): number | null {
+    const wakes = chunks.filter((c) => c.wakets && c.status !== "done" && c.status !== "skipped").map((c) => c.wakets!);
+    return wakes.length > 0 ? Math.min(...wakes) : null;
+}
+
+// an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
+const waiting = (a: EffortAutonomy) => a.state === "auto" && !a.conductor && !!a.workspace;
+
+const wakeText = (wake: number | null, now: number) =>
+    wake != null ? `next wake ${eventTime(wake, now)}` : "no wake date set";
+
 // null outside the mode, where the row offers Run autonomously instead
 export function autonomyFace(
     a: EffortAutonomy | undefined,
-    i: { lastnote?: EffortLastNote; finishing: string[]; now: number }
+    i: { lastnote?: EffortLastNote; finishing: string[]; wake: number | null; now: number }
 ): AutonomyFace | null {
     if (a == null) {
         return null;
@@ -59,6 +72,16 @@ export function autonomyFace(
     if (a.state === "usage") {
         const resets = hhmm(a.usageresetts);
         return { ...look, who: "usage limit", when: resets !== "" ? `resets ${resets}` : "", text: NOTHING_STARTS };
+    }
+    if (waiting(a)) {
+        return {
+            state: "waiting",
+            tone: "muted",
+            mark: null,
+            who: "tab closed",
+            when: "",
+            text: wakeText(i.wake, i.now),
+        };
     }
     const note = i.lastnote;
     const fallback = a.state === "kickoff" ? "kickoff with you" : "";
@@ -162,6 +185,7 @@ export function autonomyBand(
     i: {
         latest?: { text: string; when: string };
         finishing: string[];
+        wake: number | null;
         total: number;
         spent: number | null;
         now: number;
@@ -177,6 +201,10 @@ export function autonomyBand(
             case "kickoff":
                 return { tone: "live", mark: "live", ...latest("Kickoff with you"), controls: [PAUSE] };
             case "auto":
+                if (waiting(a)) {
+                    const text = `Waiting, conductor tab closed: ${wakeText(i.wake, i.now)}`;
+                    return { tone: "muted", mark: "dot", text, when: "", controls: [PAUSE] };
+                }
                 return { tone: "live", mark: "live", ...latest("Working"), controls: [PAUSE] };
             case "paused":
                 return {
@@ -241,6 +269,9 @@ export function autonomyBand(
         }
     })();
     const meta: string[] = [];
+    if (a.state === "auto" && i.wake != null && !waiting(a)) {
+        meta.push(wakeText(i.wake, i.now));
+    }
     if ((a.baseline ?? 0) > 0) {
         meta.push(`checks in past ${2 * a.baseline!} chunks`);
     }

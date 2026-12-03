@@ -16,7 +16,14 @@ import { fetchUsage } from "@/app/view/agents/usagestore";
 import { cn, fireAndForget } from "@/util/util";
 import { GitBranch, Pause, Play } from "lucide-react";
 import { useEffect, useState } from "react";
-import { autonomyBand, finishingWork, spentSoFar, type AutonomyBand, type BandControl } from "./autonomymodel";
+import {
+    autonomyBand,
+    finishingWork,
+    nextWake,
+    spentSoFar,
+    type AutonomyBand,
+    type BandControl,
+} from "./autonomymodel";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 import { openOrPeek } from "./openref";
@@ -90,6 +97,7 @@ export function AutonomyBandView({
     const band = autonomyBand(a, {
         latest,
         finishing: finishingWork(effort.chunks ?? []),
+        wake: nextWake(effort.chunks ?? []),
         total: effort.chunks?.length ?? 0,
         spent,
         now: Date.now(),

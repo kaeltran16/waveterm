@@ -19,6 +19,7 @@ type EffortCommands interface {
 	EffortDeleteCommand(ctx context.Context, data CommandEffortDeleteData) error
 	EffortAutoCommand(ctx context.Context, data CommandEffortAutoData) (*CommandEffortMutateRtnData, error)
 	EffortMergeCommand(ctx context.Context, data CommandEffortMergeData) (*waveobj.RunLand, error)
+	EffortRegroundCommand(ctx context.Context, data CommandEffortRegroundData) (*CommandEffortRegroundRtnData, error)
 }
 
 type CommandEffortCreateData struct {
@@ -55,6 +56,16 @@ type CommandEffortAutoData struct {
 
 type CommandEffortMergeData struct {
 	EffortOID string `json:"effortoid"`
+}
+
+// CommandEffortRegroundData asks for the opening a compaction dropped from a conductor's session.
+type CommandEffortRegroundData struct {
+	BlockORef string `json:"blockoref"` // "block:<id>" of the calling terminal
+}
+
+// CommandEffortRegroundRtnData is the conductor's opening, "" for any block but a handed-off claude conductor's.
+type CommandEffortRegroundRtnData struct {
+	Text string `json:"text"`
 }
 
 type CommandEffortChunkSeed struct {
@@ -109,7 +120,7 @@ type CommandEffortDeleteData struct {
 // EffortOp is one typed mutation. Op selects the behavior; the remaining fields are the op's
 // arguments (validation picks which are required per op).
 type EffortOp struct {
-	Op        string `json:"op"`                  // rename | setProject | setTicket | setStatus | unarchive | link | addChunk | removeChunk | renameChunk | moveChunk | setChunkStatus | setChunkStage | appendNote | editNote | removeNote | setOwner | advance | reopen
+	Op        string `json:"op"`                  // rename | setProject | setTicket | setStatus | unarchive | link | addChunk | removeChunk | renameChunk | moveChunk | setChunkStatus | setChunkStage | appendNote | editNote | removeNote | setOwner | setChunkWake | advance | reopen
 	Title     string `json:"title,omitempty"`     // rename
 	Project   string `json:"project,omitempty"`   // setProject ("" clears)
 	Ticket    string `json:"ticket,omitempty"`    // setTicket ("" clears)
@@ -124,6 +135,7 @@ type EffortOp struct {
 	NoteTs    int64  `json:"notets,omitempty"`    // editNote/removeNote: the note's ts, a stale guard beside At
 	Kind      string `json:"kind,omitempty"`      // attachWork: "run" | "agent"
 	ORef      string `json:"oref,omitempty"`      // attachWork/detachWork: "run:<oid>" | "agent:<tabid>"
+	WakeTs    int64  `json:"wakets,omitempty"`    // setChunkWake: when the chunk falls due (ms; 0 clears)
 }
 
 // EffortSummary is the ledger-friendly projection of an effort (no note trails).
@@ -167,6 +179,7 @@ type EffortChunkSummary struct {
 	Owner    string                 `json:"owner,omitempty"`
 	WorkRefs []waveobj.ChunkWorkRef `json:"workrefs,omitempty"`
 	Blocked  *EffortChunkBlocked    `json:"blocked,omitempty"` // set only on a blocked chunk
+	WakeTs   int64                  `json:"wakets,omitempty"`
 }
 
 // EffortChunkBlocked is what the waiting queue shows for a blocked chunk without loading its trail.

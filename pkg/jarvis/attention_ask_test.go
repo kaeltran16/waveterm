@@ -10,6 +10,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
 func askRowText(qs []baseds.AgentAskQuestion) string {
@@ -98,5 +99,23 @@ func TestAskRowFallsBackWhenThereIsNoQuestionText(t *testing.T) {
 		if got := askRowText(qs); got != askFallbackText {
 			t.Fatalf("%s: want the degraded reading %q, got %q", name, askFallbackText, got)
 		}
+	}
+}
+
+// the phone answers a question through its ask, which an escalation card's key does not name
+func TestAskItemsNameTheirAsk(t *testing.T) {
+	in := AttentionInput{
+		Channels: []AttentionChannel{{OID: "ch-1", Name: "arc", Messages: []*waveobj.ChannelMessage{escalationMsg("m1", "block:escalated", "tab:w", "Which order?", 900)}}},
+		PendingAsks: map[string]agentask.PendingAsk{
+			"block:escalated": {AskId: "1", Ts: 10, Questions: question("Which order?")},
+			"block:plain":     {AskId: "2", Ts: 20, Questions: question("Which host?")},
+		},
+	}
+	got := map[string]string{}
+	for _, it := range BuildAttention(in) {
+		got[it.Kind] = it.AskORef
+	}
+	if got[AttentionEscalation] != "block:escalated" || got[AttentionAsk] != "block:plain" || len(got) != 2 {
+		t.Fatalf("ask orefs by kind = %v", got)
 	}
 }

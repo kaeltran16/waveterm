@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -90,6 +91,15 @@ func TestPushNotes(t *testing.T) {
 	orphan := WaitingList{Shown: []WaitingShown{{Key: "worker-orphan:t1", Kind: jarvis.AttentionWorkerOrphan, Title: "fix-auth"}}}
 	if notes := pushNotes(map[string]bool{}, orphan); len(notes) != 1 || notes[0].Body != "Parent ended" {
 		t.Errorf("orphaned worker: notes = %+v, want body %q", notes, "Parent ended")
+	}
+
+	initiatives := WaitingList{
+		Initiatives: []WaitingInitiative{{Key: "c", Kind: InitiativeCheckIn, Title: "phone-app"}, {Key: "d", Kind: InitiativeDone, Title: "vault-tidy"}},
+		Shown:       []WaitingShown{{Key: "r", Kind: jarvis.AttentionInitiativeReview, Title: "parser"}, {Key: "h", Kind: jarvis.AttentionInitiativeHeld, Title: "ingest"}},
+	}
+	wantInitiatives := []PushNote{{"phone-app", "Check-in", "c"}, {"vault-tidy", "Initiative done", "d"}, {"parser", "Branch review", "r"}, {"ingest", "Merge held", "h"}}
+	if notes := pushNotes(map[string]bool{}, initiatives); !slices.Equal(notes, wantInitiatives) {
+		t.Errorf("initiatives: notes = %+v, want %+v", notes, wantInitiatives)
 	}
 
 	all := pushNotes(map[string]bool{}, second)

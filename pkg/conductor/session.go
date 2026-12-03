@@ -5,11 +5,15 @@ package conductor
 
 import (
 	"context"
+	"errors"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/consult"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
@@ -19,6 +23,7 @@ import (
 
 const (
 	lineRestarted = "initiative: restarted"
+	lineIdle      = "initiative: idle: nothing of yours is live"
 	// metaBusy is block meta: the conductor's latest turn had not ended. Kept on the block, not in memory, so a
 	// conductor found stopped after an Arc restart is known to have been cut off mid-turn.
 	metaBusy = "conductor:busy"
@@ -44,8 +49,15 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	mu.Lock()
 	defer mu.Unlock()
 	st := stateOf(blockId)
-	if data.Usage != nil {
+	if data.State == baseds.AgentState_Working && st.shareCheck == shareAwaitTurn {
+		st.shareCheck = shareInTurn
+	}
+	// a share reported while a compaction runs still measures the context it replaces
+	if data.Usage != nil && st.compactSent == 0 {
 		st.ctxPct = data.Usage.ContextPct
+		if st.shareCheck == shareInTurn {
+			st.checkShare(oid)
+		}
 	}
 	if data.State == "" {
 		return
@@ -70,7 +82,9 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	}
 }
 
-// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports.
+// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports, and
+// arms the check of its share. A resume reports its own session start first, so a compaction sent as a resume's
+// message ends only after it worked.
 func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 	if st.compactSent == 0 || data.Ts < st.compactSent {
 		return
@@ -79,8 +93,9 @@ func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 		st.compactWorked = true
 		return
 	}
-	if promptState(data.State) && (st.compactWorked || data.Hook == baseds.AgentHook_SessionStart) {
-		st.compactSent, st.compactWorked = 0, false
+	if promptState(data.State) && (st.compactWorked || (data.Hook == baseds.AgentHook_SessionStart && !st.compactResumed)) {
+		st.compactDone()
+		st.shareCheck = shareAwaitTurn
 	}
 }
 
@@ -123,7 +138,8 @@ func setBusy(ctx context.Context, st *sessionState, blockId string, busy bool) {
 	st.busy = &busy
 }
 
-// sessionTick retries refused restarts, restarts conductors owed lines after an Arc start, and stops idle ones.
+// sessionTick owes the chunk wakes that fell due, retries refused restarts, restarts conductors owed lines after an
+// Arc start, owes an idle conductor its sweep, and stops idle ones.
 func sessionTick(ctx context.Context) {
 	efforts, err := effortstore.GetAll(ctx)
 	if err != nil {
@@ -133,21 +149,56 @@ func sessionTick(ctx context.Context) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range efforts {
-		if a := e.Autonomy; a != nil && a.Conductor != "" && a.State != waveobj.EffortAuto_Done {
-			tickSession(ctx, e.OID, a.Conductor)
+		if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done {
+			oweDueWakes(ctx, e)
+			tickSession(ctx, e)
 		}
 	}
 }
 
-func tickSession(ctx context.Context, oid, conductorORef string) {
-	s := sessionOf(ctx, conductorORef)
+// oweDueWakes owes the conductor a line for each chunk whose wake fell due and clears the wake, in one write. e's
+// owed lines are brought up to date, so the idle check that follows sees them.
+func oweDueWakes(ctx context.Context, e *waveobj.Effort) {
+	now := nowMs()
+	if len(effortauto.DueWakes(e.Autonomy.Clone(), slices.Clone(e.Chunks), now)) == 0 {
+		return
+	}
+	var pending []string
+	err := effortstore.Update(ctx, e.OID, func(cur *waveobj.Effort) error {
+		if cur.Autonomy == nil {
+			return errUnchanged
+		}
+		lines := effortauto.DueWakes(cur.Autonomy, cur.Chunks, now)
+		if len(lines) == 0 {
+			return errUnchanged
+		}
+		cur.Autonomy.Pending = append(cur.Autonomy.Pending, lines...)
+		pending = slices.Clone(cur.Autonomy.Pending)
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return
+	}
+	if err != nil {
+		log.Printf("conductor: owing the chunk wakes of initiative %s: %v", e.OID, err)
+		return
+	}
+	e.Autonomy.Pending = pending
+}
+
+func tickSession(ctx context.Context, e *waveobj.Effort) {
+	oid := e.OID
+	s := sessionOf(ctx, e.Autonomy.Conductor)
 	if s == nil {
+		if replaceable(e) {
+			deliverLocked(ctx, oid)
+		}
 		return
 	}
 	st := stateOf(s.blockId)
 	if st.compactSent != 0 && nowMs()-st.compactSent >= compactTimeout.Milliseconds() {
 		log.Printf("conductor: the compaction of initiative %s's conductor never reported its end; delivering anyway", oid)
-		st.compactSent, st.compactWorked = 0, false
+		st.compactDone()
 	}
 	running := sessionRunning(s.blockId)
 	if !running && busyMarked(ctx, s.blockId) {
@@ -158,6 +209,10 @@ func tickSession(ctx context.Context, oid, conductorORef string) {
 		}
 		setBusy(ctx, st, s.blockId, false)
 	}
+	if running && e.Autonomy.State == waveobj.EffortAuto_Auto && len(e.Autonomy.Pending) == 0 {
+		// before the idle stop below: the line is delivered first, and the sweep it starts is a turn
+		oweIdle(ctx, oid, s, st)
+	}
 	if !deliverLocked(ctx, oid) || !running || !idleTooLong(ctx, s) {
 		return
 	}
@@ -167,17 +222,74 @@ func tickSession(ctx context.Context, oid, conductorORef string) {
 	}
 }
 
-// idleTooLong reports a conductor at its prompt for the workers' idle threshold with no worker of its own running and
-// no background task a stop would kill.
+// oweIdle owes a conductor at its prompt with no run and no worker of its own live the idle line, once per idle
+// stretch: something of its own seen live, or another line delivered, arms it again.
+func oweIdle(ctx context.Context, oid string, s *session, st *sessionState) {
+	if st.compactSent != 0 || !s.atPrompt() {
+		return
+	}
+	if workerRunning(ctx, s.tabId) || runLive(ctx, oid) {
+		st.idleTold = false
+		return
+	}
+	if st.idleTold {
+		return
+	}
+	if err := owe(ctx, oid, lineIdle); err != nil {
+		log.Printf("conductor: owing the idle line of initiative %s: %v", oid, err)
+		return
+	}
+	st.idleTold = true
+}
+
+// workerRunning reports a worker of the conductor's tab whose process runs.
+func workerRunning(ctx context.Context, tabId string) bool {
+	for _, w := range agentworker.WorkerTabs(ctx, tabId) {
+		if sessionRunning(w.BlockIds[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// runLive reports a run working for the initiative: planning, in plan review or executing. A held run waits on the
+// conductor and a landed or cancelled one is over, so neither keeps it busy.
+func runLive(ctx context.Context, oid string) bool {
+	runs, err := wstore.GetAllRunsShared(ctx)
+	if err != nil {
+		// read as live: a missed idle line costs less than a false one
+		log.Printf("conductor: listing runs for initiative %s: %v", oid, err)
+		return true
+	}
+	for _, r := range runs {
+		if r.EffortRef == nil || effortstore.BareOID(r.EffortRef.EffortOID) != oid {
+			continue
+		}
+		switch r.Status {
+		case jarvis.RunStatus_Planning, jarvis.RunStatus_AwaitingReview, jarvis.RunStatus_Executing:
+			return true
+		}
+	}
+	return false
+}
+
+// idleTooLong reports a running conductor at rest for its prompt cache's lifetime (the long one it runs on).
 func idleTooLong(ctx context.Context, s *session) bool {
 	status := orchestrate.LatestAgentStatus(s.blockId, s.tabId)
-	if !promptState(status.State) || time.Since(time.UnixMilli(status.Ts)) < orchestrate.WorkerCacheTTL || !s.atPrompt() {
+	return time.Since(time.UnixMilli(status.Ts)) >= consult.LongSessionCacheLife && atRest(ctx, s)
+}
+
+// atRest reports a conductor whose end cuts nothing off: at its prompt with no background task a stop would kill, or
+// stopped between turns, and no worker of its own running.
+func atRest(ctx context.Context, s *session) bool {
+	if workerRunning(ctx, s.tabId) {
 		return false
 	}
-	for _, w := range agentworker.WorkerTabs(ctx, s.tabId) {
-		if sessionRunning(w.BlockIds[0]) {
-			return false
-		}
+	if !sessionRunning(s.blockId) {
+		return !busyMarked(ctx, s.blockId)
+	}
+	if !s.atPrompt() {
+		return false
 	}
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, s.tabId)
 	if err != nil || tab == nil {

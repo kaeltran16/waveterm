@@ -77,7 +77,7 @@ func Start(ctx context.Context, effortOID, workspaceId, runtime, prompt string) 
 // and points the conductor at its skill.
 func launchPrompt(e *waveobj.Effort, extra string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "You are the conductor of the autonomous initiative %q (effort %s).\n", e.Title, e.OID)
+	fmt.Fprintln(&b, identityLine(e))
 	if goal := strings.TrimSpace(e.Autonomy.Goal); goal != "" {
 		fmt.Fprintf(&b, "What it should achieve: %s\n", goal)
 	}
@@ -105,6 +105,13 @@ func launchPrompt(e *waveobj.Effort, extra string) string {
 	return b.String()
 }
 
+// freshPrompt opens the fresh session Arc starts in a conductor's own tab once its compaction stopped freeing room: the
+// kickoff is done, the start counts as a restart, and the lines owed follow.
+func freshPrompt(e *waveobj.Effort, lines []string) string {
+	return fmt.Sprintf("%s\nIts kickoff is done (%s); Arc ended your previous session in this tab to free context. Treat this start as `%s`.\nLoad the %s skill now and follow it.\n\n%s",
+		identityLine(e), e.Autonomy.Kickoff, lineRestarted, conductorSkill, strings.Join(lines, "\n"))
+}
+
 // Gone reports a conductor whose tab was closed: the lines owed to it wait until a new conductor is started.
 func Gone(ctx context.Context, conductorORef string) bool {
 	return sessionOf(ctx, conductorORef) == nil
@@ -113,9 +120,10 @@ func Gone(ctx context.Context, conductorORef string) bool {
 // errNotPausable leaves an initiative its conductor's close cannot pause as it is
 var errNotPausable = errors.New("not pausable")
 
-// pauseClosed pauses the initiative whose conductor's tab is closing, so it reads as stopped and Resume starts a new
-// conductor. One waiting on the user (a check-in, a stop, a review) stays: their answer starts the new one.
-func pauseClosed(ctx context.Context, tabId string) {
+// tabClosed settles the initiative whose conductor's tab is closing. A conductor at rest leaves it running: the next
+// line owed opens a new one (replaceLocked). One closed at work pauses it, so it reads as stopped and Resume starts a
+// new conductor. One waiting on the user (a check-in, a stop, a review) stays: their answer starts the new one.
+func tabClosed(ctx context.Context, tabId string) {
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
 	if err != nil || tab == nil {
 		return
@@ -125,10 +133,21 @@ func pauseClosed(ctx context.Context, tabId string) {
 		return
 	}
 	ref := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+	workspaceId := ""
+	// mu is not held: a delivery that starts a conductor and is refused closes its tab, which comes here
+	if s := sessionOf(ctx, ref); s != nil && atRest(ctx, s) {
+		if workspaceId, err = wstore.DBFindWorkspaceForTabId(ctx, tabId); err != nil {
+			log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
+		}
+	}
 	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
 		// a stale tab of a conductor already replaced is not the initiative's
 		if e.Autonomy == nil || e.Autonomy.Conductor != ref {
 			return errNotPausable
+		}
+		if workspaceId != "" && (e.Autonomy.State == waveobj.EffortAuto_Auto || e.Autonomy.State == waveobj.EffortAuto_Usage) {
+			e.Autonomy.Conductor, e.Autonomy.Workspace = "", workspaceId
+			return nil
 		}
 		if _, err := effortauto.Apply(e.Autonomy, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil {
 			return errNotPausable
@@ -136,7 +155,7 @@ func pauseClosed(ctx context.Context, tabId string) {
 		return nil
 	})
 	if err != nil && !errors.Is(err, errNotPausable) {
-		log.Printf("conductor: pausing initiative %s after its conductor's tab closed: %v", oid, err)
+		log.Printf("conductor: settling initiative %s after its conductor's tab closed: %v", oid, err)
 	}
 }
 
