@@ -19,6 +19,7 @@ type EffortCommands interface {
 	EffortDeleteCommand(ctx context.Context, data CommandEffortDeleteData) error
 	EffortAutoCommand(ctx context.Context, data CommandEffortAutoData) (*CommandEffortMutateRtnData, error)
 	EffortMergeCommand(ctx context.Context, data CommandEffortMergeData) (*waveobj.RunLand, error)
+	EffortRegroundCommand(ctx context.Context, data CommandEffortRegroundData) (*CommandEffortRegroundRtnData, error)
 }
 
 type CommandEffortCreateData struct {
@@ -55,6 +56,16 @@ type CommandEffortAutoData struct {
 
 type CommandEffortMergeData struct {
 	EffortOID string `json:"effortoid"`
+}
+
+// CommandEffortRegroundData asks for the opening a compaction dropped from a conductor's session.
+type CommandEffortRegroundData struct {
+	BlockORef string `json:"blockoref"` // "block:<id>" of the calling terminal
+}
+
+// CommandEffortRegroundRtnData is the conductor's opening, "" for any block but a handed-off claude conductor's.
+type CommandEffortRegroundRtnData struct {
+	Text string `json:"text"`
 }
 
 type CommandEffortChunkSeed struct {

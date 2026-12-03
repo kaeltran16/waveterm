@@ -1282,6 +1282,16 @@ declare global {
         effort: Effort;
     };
 
+    // wshrpc.CommandEffortRegroundData
+    type CommandEffortRegroundData = {
+        blockoref: string;
+    };
+
+    // wshrpc.CommandEffortRegroundRtnData
+    type CommandEffortRegroundRtnData = {
+        text: string;
+    };
+
     // wshrpc.CommandEventReadHistoryData
     type CommandEventReadHistoryData = {
         event: string;

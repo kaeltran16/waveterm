@@ -421,3 +421,25 @@ func TestFinish(t *testing.T) {
 		})
 	}
 }
+
+// the compaction hook reads the conductor's opening through the RPC, by the calling terminal's block
+func TestEffortRegroundAnswersTheConductorsBlock(t *testing.T) {
+	ctx := context.Background()
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:pending", Kickoff: "C:/k.md"}, 1)
+	tabId, block := seedConductorTab(t, e.OID, nil)
+	if err := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+		s.Autonomy.Conductor = "tab:" + tabId
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rtn, err := (&WshServer{}).EffortRegroundCommand(ctx, wshrpc.CommandEffortRegroundData{BlockORef: block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{e.Title, e.OID, "C:/k.md"} {
+		if !strings.Contains(rtn.Text, want) {
+			t.Fatalf("reground text = %q, want the conductor's opening naming %q", rtn.Text, want)
+		}
+	}
+}

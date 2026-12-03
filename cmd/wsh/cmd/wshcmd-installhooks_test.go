@@ -705,6 +705,8 @@ func TestCompactionHooksAreManaged(t *testing.T) {
 		{Event: "PreCompact", Args: "agent-hook", Timeout: 10},
 		{Event: "SessionStart", Matcher: "compact", Args: "agent-hook", Timeout: 10},
 		{Event: "SessionStart", Matcher: "compact", Args: "jarvis dag rules --inject", Timeout: 15},
+		// a compaction drops a conductor's opening the same way
+		{Event: "SessionStart", Matcher: "compact", Args: "effort reground --inject", Timeout: 15},
 		{Event: "SessionStart", Matcher: "clear", Args: "agent-hook", Timeout: 10},
 		// a resumed session reports its transcript before its first prompt
 		{Event: "SessionStart", Matcher: "resume", Args: "agent-hook", Timeout: 10},
@@ -724,13 +726,28 @@ func TestCompactionHooksAreManaged(t *testing.T) {
 		}
 	}
 	// a command wsh does not recognize is never replaced, so every re-run would add another copy
-	if !isManagedCommand(`"C:\bin\wsh-0.14.10-windows.x64.exe" jarvis dag rules --inject`) {
-		t.Fatal("the rules hook command is not recognized as Arc-managed")
+	for _, args := range []string{"jarvis dag rules --inject", "effort reground --inject"} {
+		if !isManagedCommand(`"C:\bin\wsh-0.14.10-windows.x64.exe" ` + args) {
+			t.Fatalf("the %q hook command is not recognized as Arc-managed", args)
+		}
 	}
 	merged := mergeAgentHooks(mergeAgentHooks(map[string]any{}, testWsh), testWsh)
 	groups, _ := merged["hooks"].(map[string]any)["SessionStart"].([]any)
-	if len(groups) != 5 {
-		t.Fatalf("SessionStart groups after two merges = %d, want the compact idle, rules, clear, resume and primer hooks", len(groups))
+	if len(groups) != 6 {
+		t.Fatalf("SessionStart groups after two merges = %d, want the compact idle, rules, reground, clear, resume and primer hooks", len(groups))
+	}
+	reground := 0
+	for _, g := range groups {
+		gm, _ := g.(map[string]any)
+		hs, _ := gm["hooks"].([]any)
+		for _, h := range hs {
+			if c, _ := h.(map[string]any)["command"].(string); gm["matcher"] == "compact" && strings.HasSuffix(c, " effort reground --inject") {
+				reground++
+			}
+		}
+	}
+	if reground != 1 {
+		t.Fatalf("compact reground hooks after two merges = %d, want 1", reground)
 	}
 }
 
