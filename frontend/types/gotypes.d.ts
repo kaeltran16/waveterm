@@ -1897,6 +1897,7 @@ declare global {
     type CommandJudgeSendData = {
         blockid: string;
         id: string;
+        text?: string;
     };
 
     // wshrpc.CommandJudgeStartData
@@ -3191,6 +3192,14 @@ declare global {
         evidence: string;
     };
 
+    // wshrpc.JudgeEdit
+    type JudgeEdit = {
+        kind: string;
+        text: string;
+        note?: string;
+        claims?: JudgeClaim[];
+    };
+
     // wshrpc.JudgePick
     type JudgePick = {
         text: string;
@@ -3229,6 +3238,7 @@ declare global {
         headline: string;
         why: string;
         pick: JudgePick;
+        edits?: JudgeEdit[];
         claims: JudgeClaim[];
         alternative: JudgeAlternative;
     };

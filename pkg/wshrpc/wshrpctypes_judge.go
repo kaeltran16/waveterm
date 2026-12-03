@@ -31,6 +31,7 @@ type CommandJudgeListData struct {
 type CommandJudgeSendData struct {
 	BlockId string `json:"blockid"`
 	Id      string `json:"id"`
+	Text    string `json:"text,omitempty"` // the person's composed message, sent first with the verdict after it
 }
 
 const (
@@ -87,8 +88,25 @@ type JudgeVerdict struct {
 	Headline    string           `json:"headline"` // the chip's words
 	Why         string           `json:"why"`
 	Pick        JudgePick        `json:"pick"`
-	Claims      []JudgeClaim     `json:"claims"` // wrong, then unverified, then held
+	Edits       []JudgeEdit      `json:"edits,omitempty"` // the proposal's steps in its own order, then the judge's additions
+	Claims      []JudgeClaim     `json:"claims"`          // claims under the whole proposal: wrong, then unverified, then held
 	Alternative JudgeAlternative `json:"alternative"`
+}
+
+const (
+	JudgeEdit_Keep   = "keep"
+	JudgeEdit_Change = "change"
+	JudgeEdit_Drop   = "drop"
+	JudgeEdit_Add    = "add"
+)
+
+// JudgeEdit is one step of the proposal as the judge would have it. A claim here may have empty
+// Claim text: the step itself is the claim and only its evidence shows.
+type JudgeEdit struct {
+	Kind   string       `json:"kind"` // keep | change | drop | add
+	Text   string       `json:"text"`
+	Note   string       `json:"note,omitempty"`
+	Claims []JudgeClaim `json:"claims,omitempty"`
 }
 
 type JudgePick struct {
