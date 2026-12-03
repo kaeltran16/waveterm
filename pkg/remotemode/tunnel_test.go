@@ -245,11 +245,16 @@ func TestTunnelStopKillsChildAndRestarts(t *testing.T) {
 		}
 		return fi.Size()
 	}
-	// the heartbeat must be seen growing first, or a stalled helper would pass the check below
+	// the heartbeat must be seen growing first, or a stalled helper would pass the check below.
+	// polled rather than a fixed window: TunnelUp fires before the first beat, and a helper
+	// starved under parallel test load can miss a short window.
 	before := beatSize()
-	time.Sleep(10 * tunnelTestBeat)
-	if beatSize() == before {
-		t.Fatal("the fake cloudflared is not beating")
+	deadline := time.Now().Add(tunnelTestWait)
+	for beatSize() == before {
+		if time.Now().After(deadline) {
+			t.Fatalf("the fake cloudflared is not beating within %v", tunnelTestWait)
+		}
+		time.Sleep(tunnelTestBeat)
 	}
 
 	tun.Stop()
