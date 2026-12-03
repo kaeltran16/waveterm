@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
@@ -64,12 +65,15 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 	cases := []struct {
 		name           string
 		chunks         []waveobj.EffortChunk
-		named, unnamed []string // chunk labels the prompt names, and ones it leaves out
+		kickoff        string   // the kickoff file, set once the kickoff handed off
+		named, unnamed []string // what the prompt names, and chunk labels it leaves out
 	}{
-		{"a fresh kickoff", nil, nil, nil},
+		{"a fresh kickoff", nil, "", nil, nil},
 		{"a kickoff for what is left", []waveobj.EffortChunk{
 			{Label: "tokenizer", Status: "done"}, {Label: "grammar", Status: "pending"}, {Label: "printer", Status: "blocked"},
-		}, []string{"grammar", "printer"}, []string{"tokenizer"}},
+		}, "", []string{"grammar", "printer"}, []string{"tokenizer"}},
+		{"a conductor replacing a closed one", []waveobj.EffortChunk{{Label: "grammar", Status: "pending"}}, "/k/kickoff.md",
+			[]string{"/k/kickoff.md", effortauto.LinePrefix + "restarted"}, []string{"grammar"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -92,7 +96,7 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 			}
 			oid := uuid.NewString()
 			e := &waveobj.Effort{OID: oid, Title: "Rewrite the parser", Project: "proj", Chunks: tc.chunks,
-				Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff, Goal: "parse in one pass"}}
+				Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff, Goal: "parse in one pass", Kickoff: tc.kickoff}}
 			if err := effortstore.Create(ctx, e); err != nil {
 				t.Fatal(err)
 			}
@@ -157,5 +161,56 @@ func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 		if _, err := Start(ctx, oid, "ws", "", ""); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("Start(%s) err = %v, want one saying %s", oid, err, want)
 		}
+	}
+}
+
+func TestClosingTheConductorsTabPausesItsInitiative(t *testing.T) {
+	cases := []struct {
+		name      string
+		state     string
+		replaced  bool // the initiative names a newer conductor than the closing tab
+		wantState string
+	}{
+		{"working", waveobj.EffortAuto_Auto, false, waveobj.EffortAuto_Paused},
+		{"in its kickoff", waveobj.EffortAuto_Kickoff, false, waveobj.EffortAuto_Paused},
+		{"waiting on the user's check-in", waveobj.EffortAuto_CheckIn, false, waveobj.EffortAuto_CheckIn},
+		{"a stale tab of a replaced conductor", waveobj.EffortAuto_Auto, true, waveobj.EffortAuto_Auto},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			oid := uuid.NewString()
+			tabId, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
+			ws.TabIds = append(ws.TabIds, tabId)
+			if err := wstore.DBUpdate(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+			conductor := "tab:" + tabId
+			if c.replaced {
+				conductor = "tab:" + uuid.NewString()
+			}
+			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x",
+				Autonomy: &waveobj.EffortAutonomy{State: c.state, Conductor: conductor}}); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := wcore.DeleteTab(ctx, ws.OID, tabId, false); err != nil {
+				t.Fatal(err)
+			}
+			e, err := effortstore.Get(ctx, oid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.Autonomy.State != c.wantState {
+				t.Fatalf("state = %s, want %s", e.Autonomy.State, c.wantState)
+			}
+			if c.wantState == waveobj.EffortAuto_Paused && e.Autonomy.PausedFrom != c.state {
+				t.Fatalf("paused from %q, want %q", e.Autonomy.PausedFrom, c.state)
+			}
+		})
 	}
 }

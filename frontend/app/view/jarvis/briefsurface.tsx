@@ -240,7 +240,9 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     setChunkStatus,
     setMeta: (data) => RpcApi.SetMetaCommand(TabRpcClient, data),
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
-    effortAuto: (data) => RpcApi.EffortAutoCommand(TabRpcClient, data),
+    // the workspace lets an answer start a new conductor when the last one's tab was closed
+    effortAuto: (data) =>
+        RpcApi.EffortAutoCommand(TabRpcClient, { workspaceid: globalStore.get(atoms.workspaceId), ...data }),
     // the final Merge re-runs Check and Verify on the merged result, as a run's land does
     effortMerge: (data) => RpcApi.EffortMergeCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
 };

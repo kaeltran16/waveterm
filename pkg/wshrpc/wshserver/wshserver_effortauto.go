@@ -51,7 +51,33 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 	case effortauto.Action_Finish:
 		return finishAutonomy(ctx, data)
 	}
-	return applyAutonomy(ctx, data.EffortOID, data.Action, effortauto.Facts{}, nil)
+	return actOnAutonomy(ctx, data)
+}
+
+// actOnAutonomy applies a user's action. One that owes a conductor whose tab was closed a line first starts a new
+// conductor, which receives that line and every one owed meanwhile.
+func actOnAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil {
+		return nil, err
+	}
+	if e.Autonomy == nil || !conductor.Gone(ctx, e.Autonomy.Conductor) {
+		return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, nil)
+	}
+	line, err := effortauto.Apply(e.Autonomy.Clone(), data.Action, effortauto.Facts{Chunks: len(e.Chunks), Now: time.Now().UnixMilli()})
+	if err != nil || line == "" {
+		return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, nil)
+	}
+	if data.WorkspaceId == "" {
+		return nil, fmt.Errorf("EC-AUTO-WORKSPACE: the initiative's conductor tab was closed; workspaceid is required to start a new one")
+	}
+	tabId, err := startConductor(ctx, e.OID, data.WorkspaceId, e.Autonomy.Harness, "")
+	if err != nil {
+		return nil, fmt.Errorf("starting a new conductor: %w", err)
+	}
+	return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, func(s *waveobj.Effort) {
+		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+	})
 }
 
 // applyAutonomy applies action to the stored record, then (when given) fills the rest of the effort in the same

@@ -32,7 +32,7 @@ import {
 } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { StepSwap } from "@/app/element/stepswap";
-import { atoms } from "@/app/store/global";
+import { atoms, globalStore } from "@/app/store/global";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn, jsonDeepEqual } from "@/util/util";
@@ -222,7 +222,12 @@ const effortOid = (oref: string) => oref.replace(/^effort:/, "");
 // one autonomy action on the initiative; the tile follows the effort:update the write publishes
 async function actOnInitiative(effort: EffortSummary, action: string): Promise<void> {
     try {
-        await RpcApi.EffortAutoCommand(TabRpcClient, { effortoid: effortOid(effort.oref), action });
+        // the workspace lets Resume start a new conductor when the last one's tab was closed
+        await RpcApi.EffortAutoCommand(TabRpcClient, {
+            effortoid: effortOid(effort.oref),
+            action,
+            workspaceid: globalStore.get(atoms.workspaceId),
+        });
     } catch (e) {
         pushToast({ title: `Couldn't ${action} ${effort.title}`, message: String(e), level: "error" });
     }

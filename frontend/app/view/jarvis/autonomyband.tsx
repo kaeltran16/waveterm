@@ -7,6 +7,8 @@
 
 import { openFileInCode } from "@/app/cockpit/openfilestore";
 import { StepSwap } from "@/app/element/stepswap";
+import { atoms } from "@/app/store/global-atoms";
+import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
@@ -107,7 +109,14 @@ export function AutonomyBandView({
         });
     };
     const auto = (action: string, label: string) => () =>
-        send(label, () => RpcApi.EffortAutoCommand(TabRpcClient, { effortoid: effort.oid, action }));
+        send(label, () =>
+            // the workspace lets Resume start a new conductor when the last one's tab was closed
+            RpcApi.EffortAutoCommand(TabRpcClient, {
+                effortoid: effort.oid,
+                action,
+                workspaceid: globalStore.get(atoms.workspaceId),
+            })
+        );
     const act: Record<BandControl["kind"], () => void> = {
         pause: auto("pause", "Pause"),
         resume: auto("resume", "Resume"),

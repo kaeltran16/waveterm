@@ -75,7 +75,18 @@ func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 		t.Fatal(err)
 	}
 	cleanupEffort(t, e.OID)
-	return e
+	if a.Conductor != "" {
+		return e
+	}
+	// a live conductor, so an answer is typed to it rather than starting a new one
+	tabId, _ := seedConductorTab(t, e.OID, nil)
+	if err := effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+		s.Autonomy.Conductor = "tab:" + tabId
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return mustEffort(t, e.OID)
 }
 
 func mustEffort(t *testing.T, oid string) *waveobj.Effort {
@@ -281,6 +292,59 @@ func TestPauseAndResumeOweTheResumedLine(t *testing.T) {
 	}
 	if !slices.Equal(*posted, []string{"initiative: resumed"}) {
 		t.Fatalf("posted %q", *posted)
+	}
+}
+
+func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
+	closed := "tab:" + uuid.NewString()
+	cases := []struct {
+		name      string
+		a         waveobj.EffortAutonomy
+		action    string
+		workspace string
+		wantLine  string // "" when no new conductor starts
+		wantErr   string
+	}{
+		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", ""},
+		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", ""},
+		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", ""},
+		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			starts, posted := stubConductor(t, nil)
+			c.a.Conductor, c.a.Harness = closed, "pi"
+			e := autoEffort(t, c.a, 1)
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: c.action, WorkspaceId: c.workspace})
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err = %v, want %s", err, c.wantErr)
+				}
+				if a := mustEffort(t, e.OID).Autonomy; a.State != c.a.State || len(*starts) != 0 {
+					t.Fatalf("a refused answer left %+v and started %d conductors", a, len(*starts))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := mustEffort(t, e.OID).Autonomy
+			if c.wantLine == "" {
+				if len(*starts) != 0 || a.Conductor != closed {
+					t.Fatalf("started %d conductors, conductor %q", len(*starts), a.Conductor)
+				}
+				return
+			}
+			if len(*starts) != 1 || (*starts)[0] != (conductorStart{e.OID, "ws-1", "pi"}) {
+				t.Fatalf("starts = %+v", *starts)
+			}
+			if a.Conductor == closed || !strings.HasPrefix(a.Conductor, "tab:") {
+				t.Fatalf("conductor = %q, want the new tab", a.Conductor)
+			}
+			if !slices.Equal(*posted, []string{c.wantLine}) {
+				t.Fatalf("posted %q", *posted)
+			}
+		})
 	}
 }
 

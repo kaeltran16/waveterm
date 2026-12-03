@@ -8,13 +8,16 @@ package conductor
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wconfig"
@@ -85,6 +88,9 @@ func launchPrompt(e *waveobj.Effort, extra string) string {
 		}
 	}
 	switch {
+	case e.Autonomy.Kickoff != "":
+		// a conductor started after its predecessor's tab was closed: the kickoff is done and must not run again
+		fmt.Fprintf(&b, "Its kickoff is done (%s); the conductor before you had its tab closed. Treat this start as `%srestarted`.\n", e.Autonomy.Kickoff, effortauto.LinePrefix)
 	case len(open) > 0:
 		fmt.Fprintf(&b, "It already has a plan: run the kickoff for what is left, the chunks not done: %s.\n", strings.Join(open, ", "))
 	case len(e.Chunks) > 0:
@@ -97,6 +103,41 @@ func launchPrompt(e *waveobj.Effort, extra string) string {
 		b.WriteString("\n\n" + extra)
 	}
 	return b.String()
+}
+
+// Gone reports a conductor whose tab was closed: the lines owed to it wait until a new conductor is started.
+func Gone(ctx context.Context, conductorORef string) bool {
+	return sessionOf(ctx, conductorORef) == nil
+}
+
+// errNotPausable leaves an initiative its conductor's close cannot pause as it is
+var errNotPausable = errors.New("not pausable")
+
+// pauseClosed pauses the initiative whose conductor's tab is closing, so it reads as stopped and Resume starts a new
+// conductor. One waiting on the user (a check-in, a stop, a review) stays: their answer starts the new one.
+func pauseClosed(ctx context.Context, tabId string) {
+	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
+	if err != nil || tab == nil {
+		return
+	}
+	oid := effortstore.BareOID(tab.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
+	if oid == "" {
+		return
+	}
+	ref := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		// a stale tab of a conductor already replaced is not the initiative's
+		if e.Autonomy == nil || e.Autonomy.Conductor != ref {
+			return errNotPausable
+		}
+		if _, err := effortauto.Apply(e.Autonomy, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil {
+			return errNotPausable
+		}
+		return nil
+	})
+	if err != nil && !errors.Is(err, errNotPausable) {
+		log.Printf("conductor: pausing initiative %s after its conductor's tab closed: %v", oid, err)
+	}
 }
 
 // Post owes the conductor one line (they all begin "initiative:") and delivers it. A var so tests in other

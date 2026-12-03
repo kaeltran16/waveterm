@@ -23,9 +23,20 @@ func init() {
 // a settle in between still finds the tab, with its process ended, and would hold the notice for it.
 var goneParents = map[string]bool{}
 
+// ConductorTabClosed, when set (by pkg/conductor, which imports this package), hears a tab about to close while it
+// still holds its meta. Called outside lifeMu.
+var ConductorTabClosed func(ctx context.Context, tabId string)
+
 // onTabClose orphans the workers of a closing tab: each one idle with its notice owed or held raises its answer and
 // stops; one mid-turn raises when its turn settles.
 func onTabClose(ctx context.Context, tabId string) {
+	orphanChildren(ctx, tabId)
+	if ConductorTabClosed != nil {
+		ConductorTabClosed(ctx, tabId)
+	}
+}
+
+func orphanChildren(ctx context.Context, tabId string) {
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
 	goneParents[tabId] = true
