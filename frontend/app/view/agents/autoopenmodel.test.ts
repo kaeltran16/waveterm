@@ -71,6 +71,13 @@ describe("offers", () => {
         expect(arrivals(offers(input({ brainstorm: bs })), memory)).toEqual([]);
     });
 
+    it("offers a kickoff brainstorm's wait as its Initiative tab", () => {
+        const bs = { path: "/p/bs.json", modifiedMs: AFTER, wait: "3", run: null, kickoff: "e-7" };
+        expect(offers(input({ brainstorm: bs }))).toEqual([
+            { kind: "brainstorm", id: "/p/bs.json#3", tab: { kind: "initiative", effortId: "e-7" } },
+        ]);
+    });
+
     it("offers the canvas the last reveal named while the agent still has it", () => {
         const entries = [bash(REVEAL)];
         expect(offers(input({ entries, canvas: { topic: "auto-open", removed: false } }))).toEqual([
@@ -216,9 +223,20 @@ describe("remember and dismissed", () => {
         expect(dismissed(m, file)).toBe(m);
     });
 
-    it("never turns a kind down for a Docs or Initiative tab, which auto-open does not open", () => {
-        const m = { ...EMPTY_MEMORY, opened: ["docs", "initiative:e1"] };
+    it("never turns a kind down for a Docs tab, which auto-open does not open", () => {
+        const m = { ...EMPTY_MEMORY, opened: ["docs"] };
         expect(dismissed(m, { kind: "docs", selected: null })).toBe(m);
-        expect(dismissed(m, { kind: "initiative", effortId: "e1" })).toBe(m);
+    });
+
+    it("closing a kickoff's auto-opened Initiative tab turns the brainstorm down, and keeps the next wait closed", () => {
+        const kickoff: Arrival = {
+            kind: "brainstorm",
+            id: "/p/bs.json#3",
+            tab: { kind: "initiative", effortId: "e1" },
+        };
+        const m = dismissed(remember(EMPTY_MEMORY, [kickoff], applyArrivals(EMPTY_WORKSPACE, [kickoff])), kickoff.tab);
+        expect(m.dismissed).toEqual(["brainstorm"]);
+        expect(arrivals([{ ...kickoff, id: "/p/bs.json#4" }], m)).toEqual([]);
+        expect(dismissed(EMPTY_MEMORY, kickoff.tab)).toBe(EMPTY_MEMORY);
     });
 });

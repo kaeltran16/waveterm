@@ -190,9 +190,22 @@ describe("renderedCard", () => {
         ["the check failed", READY, FAILED],
         ["questions back, one for you", QUESTIONS_BACK, NONE],
         ["settled, the approve bar", SETTLED, NONE],
-        ["a done kickoff, its hand off", KICKOFF, NONE],
     ])("BuilderCheck/CheckStates %s draws the check card", (_what, f, check) => {
         expect(renderedCard(state(f), check)).toEqual({ kind: "check" });
+    });
+
+    // a kickoff asks, writes and hands off through its own card, never the builder check's
+    it.each([
+        ["asking", file({ kickoff: KICKOFF.kickoff, question: MAIN.question })],
+        ["writing", file({ kickoff: KICKOFF.kickoff, working: "Sizing the chunks." })],
+        ["ready", KICKOFF],
+    ])("a kickoff %s draws the kickoff card while the initiative is in its kickoff", (_what, f) => {
+        expect(renderedCard(state(f), NONE, "kickoff")).toEqual({ kind: "kickoff" });
+        expect(renderedCard(state(f), NONE)).toEqual({ kind: "kickoff" });
+    });
+
+    it("a kickoff draws no card once its initiative left the kickoff", () => {
+        expect(renderedCard(state(KICKOFF), NONE, "auto")).toEqual({ kind: "none" });
     });
 
     it("a pending check gives way to an open talk question", () => {

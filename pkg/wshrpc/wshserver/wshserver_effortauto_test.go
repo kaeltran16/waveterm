@@ -189,6 +189,9 @@ func TestHandoffOnTheBranchLanding(t *testing.T) {
 	if a.State != waveobj.EffortAuto_Auto || a.Baseline != 3 || a.Landing != effortauto.Landing_Branch || a.HandoffTs == 0 {
 		t.Fatalf("autonomy = %+v", a)
 	}
+	if a.Done != "the done line" || a.NotDoing != "no rewrite" || a.FailedIf != "it is slow" {
+		t.Fatalf("held-to lines: done %q, notdoing %q, failedif %q", a.Done, a.NotDoing, a.FailedIf)
+	}
 	if a.Branch != "wave/"+key || a.Worktree != filepath.Join(orchestrate.WorktreeRoot(), key) {
 		t.Fatalf("branch %s tree %s", a.Branch, a.Worktree)
 	}
@@ -219,7 +222,7 @@ func TestHandoffRefusalsMakeNoBranch(t *testing.T) {
 			if err == nil {
 				t.Fatal("the hand off was accepted")
 			}
-			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Kickoff != "" {
+			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Kickoff != "" || a.Done != "" {
 				t.Fatalf("a refused hand off left %+v", a)
 			}
 			if out := execGit("branch", "--list", "wave/init-*"); out != "" {

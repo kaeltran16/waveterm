@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Rendered transcript's live brainstorm card: one card at the end of the transcript, the one renderedCard picks
-// from the agent's brainstorm. A canvas with no brainstorm has its Mockup card on its reveal row instead, and a run has
-// its Started run row. Each card kind is its own slice (renderedbs*.tsx); this host picks it, measures the column for
-// the compact sizes, and fades a trade of cards. CardFrame is the shell every card draws in.
+// from the agent's brainstorm (a conductor's kickoff draws the Kickoff card, renderedkickoff.tsx). A canvas with no
+// brainstorm has its Mockup card on its reveal row instead, and a run has its Started run row. Each card kind is its own
+// slice (renderedbs*.tsx); this host picks it, measures the column for the compact sizes, and fades a trade of cards.
+// CardFrame is the shell every card draws in.
 
 import { AutoHeight } from "@/app/element/autoheight";
 import { MOTION, viewFade } from "@/app/element/motiontokens";
@@ -33,6 +34,9 @@ import { DesignCard } from "./renderedbsdesign";
 import { QuestionCard } from "./renderedbsquestion";
 import { ReviewCard } from "./renderedbsreview";
 import { GoneCard } from "./renderedbsrun";
+import { KickoffCard, useKickoffEffort } from "./renderedkickoff";
+import { tabKey, type WorkspaceState } from "./workspacemodel";
+import { workspaceAtom } from "./workspacestore";
 
 // the card arriving or trading fades as ViewSwap does; leaving while the agent works, it fades out
 const CARD_FADE: Variants = {
@@ -240,9 +244,14 @@ export function CardFrame(p: {
     );
 }
 
-// a trade of question numbers is a new card as much as a trade of kinds
+// a trade of question numbers is a new card as much as a trade of kinds, a kickoff's too
 function cardKey(card: RenderedCard, f: BrainstormFile | null): string {
-    return card.kind === "question" ? `question:${f?.question?.n ?? ""}` : card.kind;
+    return card.kind === "question" || card.kind === "kickoff" ? `${card.kind}:${f?.question?.n ?? ""}` : card.kind;
+}
+
+// the kickoff's Initiative tab shown beside the transcript: the tab holds the kickoff, so its card is one row
+function kickoffTabShown(ws: WorkspaceState, effortId: string | undefined): boolean {
+    return effortId != null && !ws.collapsed && ws.active === tabKey({ kind: "initiative", effortId });
 }
 
 // p is null while no file has been read: only the gone card draws then
@@ -252,12 +261,16 @@ function CardBody({
     agent,
     s,
     compact,
+    effort,
+    folded,
 }: {
     card: RenderedCard;
     p: CardProps | null;
     agent: AgentVM;
     s: BrainstormState;
     compact: boolean;
+    effort: Effort | null;
+    folded: boolean;
 }) {
     if (card.kind === "gone") {
         return <GoneCard agent={agent} s={s} why={card.why} compact={compact} />;
@@ -274,6 +287,8 @@ function CardBody({
             return <CheckCard {...p} />;
         case "review":
             return <ReviewCard {...p} />;
+        case "kickoff":
+            return <KickoffCard {...p} effort={effort} folded={folded} />;
         default:
             return null;
     }
@@ -284,6 +299,9 @@ export function RenderedBrainstorm({ model, agent }: { model: AgentsViewModel; a
     const [measure, , rect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const compact = rect != null && rect.width < COMPACT_CARD_PX;
     const row = usePaneShown(model, agent.id) === "brainstorm";
+    const kickoffId = s?.file?.kickoff?.effort;
+    const effort = useKickoffEffort(kickoffId);
+    const folded = kickoffTabShown(useAtomValue(workspaceAtom(agent.id)), kickoffId);
     const check =
         s != null
             ? builderCheckView(
@@ -296,7 +314,11 @@ export function RenderedBrainstorm({ model, agent }: { model: AgentsViewModel; a
                   s.checkTakenTs
               )
             : null;
-    const card: RenderedCard = s != null && check != null ? renderedCard(s, check) : { kind: "none" };
+    const card: RenderedCard =
+        s != null && check != null ? renderedCard(s, check, effort?.autonomy?.state) : { kind: "none" };
+    // the kickoff folds to its own Kickoff row for its Initiative tab; the Brainstorm tab's row is the brainstorm's
+    const isKickoff = card.kind === "kickoff";
+    const oneRow = isKickoff ? folded : row;
     const f = shownBrainstormFile(s);
     const props: CardProps | null = s != null && f != null ? { model, agent, s, f, compact } : null;
     return (
@@ -320,9 +342,17 @@ export function RenderedBrainstorm({ model, agent }: { model: AgentsViewModel; a
                         {/* a swap (the card folding to its row as the pane opens) changes its height: followed, so the
                             feed above slides with it rather than jumping the reader by the difference */}
                         <AutoHeight>
-                            <ViewSwap swapKey={`${cardKey(card, f)}${row ? ":row" : ""}`}>
-                                <CardRowContext.Provider value={row}>
-                                    <CardBody card={card} p={props} agent={agent} s={s} compact={compact} />
+                            <ViewSwap swapKey={`${cardKey(card, f)}${oneRow ? ":row" : ""}`}>
+                                <CardRowContext.Provider value={!isKickoff && row}>
+                                    <CardBody
+                                        card={card}
+                                        p={props}
+                                        agent={agent}
+                                        s={s}
+                                        compact={compact}
+                                        effort={effort}
+                                        folded={folded}
+                                    />
                                 </CardRowContext.Provider>
                             </ViewSwap>
                         </AutoHeight>

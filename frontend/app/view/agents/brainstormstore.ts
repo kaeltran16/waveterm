@@ -26,6 +26,7 @@ import {
 } from "./brainstormmodel";
 import { canvasDir, type CanvasBoard } from "./canvasmodel";
 import { attachCanvas, openCanvasWindow } from "./canvasstore";
+import { AUTONOMY_KICKOFF } from "./kickoffmodel";
 import { closeWorkspaceTab, openWorkspaceTab } from "./workspacestore";
 
 export type BrainstormState = {
@@ -80,10 +81,19 @@ export function shownPicks(s: BrainstormState): Picks {
     return { ...(s.sent?.picks ?? {}), ...s.picks };
 }
 
-// what the agent's brainstorm waits on the user for, its builder check's record included
-export function brainstormWaitOf(s: BrainstormState | null | undefined, agent: AgentVM): BrainstormWait | null {
+// what the agent's brainstorm waits on the user for, its builder check's record included. autonomy is the agent's
+// initiative state (conductorsAtom): a handed-off kickoff's file stays done, so only that state says it moved on, and
+// an unknown state keeps the file's wait
+export function brainstormWaitOf(
+    s: BrainstormState | null | undefined,
+    agent: AgentVM,
+    autonomy: string | undefined
+): BrainstormWait | null {
     const f = shownBrainstormFile(s);
     if (s == null || f == null) {
+        return null;
+    }
+    if (f.kickoff != null && autonomy != null && autonomy !== AUTONOMY_KICKOFF) {
         return null;
     }
     return brainstormWait(

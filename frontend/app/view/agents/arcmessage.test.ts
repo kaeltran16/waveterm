@@ -35,6 +35,18 @@ describe("arcMessageOf", () => {
         expect(arcMessageOf(user("Lead the run"), true, lead)).toMatchObject({ kind: "brief", role: "lead" });
     });
 
+    const conductor: TranscriptContext = { conductorOf: { effortId: "e-9", title: "Consumer lag paging" } };
+
+    it("the first user entry of an initiative's conductor is its kickoff prompt, with the initiative", () => {
+        expect(arcMessageOf(user("Run the kickoff"), true, conductor)).toEqual({
+            kind: "conductor",
+            effortId: "e-9",
+            title: "Consumer lag paging",
+            text: "Run the kickoff",
+        });
+        expect(arcMessageOf(user("keep going"), false, conductor)).toBeNull();
+    });
+
     it("a later user entry with a role is not a brief", () => {
         expect(arcMessageOf(user("keep going"), false, lead)).toBeNull();
     });

@@ -45,6 +45,7 @@ import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
 import { CommitTick } from "./committick";
+import { conductorsAtom } from "./conductorstore";
 import { DOC_REVIEW_COPY, docReviewAtom, parseDocReview } from "./docreview";
 import { isFinalStageId } from "./finalstage";
 import { canHandToPhone, isHandedOver } from "./handtophone";
@@ -176,7 +177,8 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     const canvas = useAtomValue(canvasStateAtom(agent.id));
     const brainstorm = useAtomValue(brainstormAtom(agent.id));
     // the roster overlay already turned a wait the file holds into state "asking"
-    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent) != null;
+    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
+    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
     const lineage = useRunLineage(model, agent);
     const lineageState = useAtomValue(model.lineageAtom);
     const project = agentProject(lineageState, useAtomValue(model.agentsAtom), agent);

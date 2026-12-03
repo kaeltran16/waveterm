@@ -241,10 +241,11 @@ export function runWaitAtom(runId: string): Atom<RunWait | null> {
 const brainstormItemsAtomFor = perModel<AttentionItem[]>((model) =>
     atom((get) => {
         const brainstorms = get(brainstormsAtom);
+        const conductors = get(conductorsAtom);
         const items: AttentionItem[] = [];
         for (const agent of get(model.baseRosterAtom)) {
             const b = brainstorms[agent.id];
-            const wait = brainstormWaitOf(b, agent);
+            const wait = brainstormWaitOf(b, agent, conductors[agent.id]?.autonomy?.state);
             if (wait != null && asksUser(wait, agent)) {
                 items.push(brainstormAttention({ agentId: agent.id, agentName: agent.name, topic: b.topic }, wait));
             }

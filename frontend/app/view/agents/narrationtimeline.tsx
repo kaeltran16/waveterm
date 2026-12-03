@@ -743,9 +743,11 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     // display-rate frames; a running step's spinner turns on the pulse driver's 12 fps instead (pulse.ts pulse-spin)
     still?: boolean;
 }) {
-    // ctx feeds the layout only through its role (a run brief), so a host's fresh ctx object does not relayout; a host's
-    // fresh marks array relayouts only when a mark moves, and a fresh subagent list only when which ones run changes
+    // ctx feeds the layout only through its role (a run brief) and its conductor binding (a kickoff prompt), so a host's
+    // fresh ctx object does not relayout; a host's fresh marks array relayouts only when a mark moves, and a fresh
+    // subagent list only when which ones run changes
     const role = ctx?.role;
+    const conductorOf = ctx?.conductorOf;
     const marksKey = (marks ?? []).map((m) => m.afterEntry).join(",");
     const runningKey = (subagents ?? [])
         .filter((s) => s.state === "working" && s.toolUseId)
@@ -755,12 +757,12 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         () =>
             layoutTranscript(entries, {
                 active: !!active,
-                ctx: { role },
+                ctx: { role, conductorOf },
                 thoughts,
                 marks,
                 runningSubagents: new Set(runningKey ? runningKey.split(",") : []),
             }),
-        [entries, active, role, thoughts, marksKey, runningKey]
+        [entries, active, role, conductorOf, thoughts, marksKey, runningKey]
     );
     const parentId = ctx?.agentId;
     const subagentSteps = useMemo((): SubagentSteps | null => {

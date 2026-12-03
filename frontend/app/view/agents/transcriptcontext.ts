@@ -8,6 +8,7 @@ import { useAtomValue } from "jotai";
 import { useMemo } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentActionEntry, AgentVM } from "./agentsviewmodel";
+import { conductorsAtom } from "./conductorstore";
 import { roleRunId, type RunRole } from "./runlineage";
 
 export interface TranscriptContext {
@@ -20,6 +21,8 @@ export interface TranscriptContext {
     // the Rendered view's last canvas reveal, whose row draws as the Mockup card; only that view sets it, so the
     // cockpit's narrow hosts keep the plain reveal row
     canvasReveal?: AgentActionEntry;
+    // the initiative this session conducts (its conductor binding), whose kickoff its first prompt is
+    conductorOf?: { effortId: string; title: string };
 }
 
 export function transcriptContextFor(input: {
@@ -27,7 +30,9 @@ export function transcriptContextFor(input: {
     agent?: AgentVM;
     role?: RunRole;
     channelId?: string;
+    conductor?: EffortSummary;
 }): TranscriptContext {
+    const c = input.conductor;
     return {
         model: input.model,
         agentId: input.agent?.id,
@@ -35,6 +40,7 @@ export function transcriptContextFor(input: {
         channelId: input.channelId,
         effortId: input.agent?.effortId,
         brainstormFile: input.agent?.brainstormFile,
+        conductorOf: c != null ? { effortId: c.oref.replace(/^effort:/, ""), title: c.title } : undefined,
     };
 }
 
@@ -45,9 +51,11 @@ export function useTranscriptContext(model: AgentsViewModel, agent: AgentVM): Tr
     const role = lineage.roles[agent.id];
     const channelId = role ? lineage.runs[roleRunId(role)]?.channelId : undefined;
     const roleKey = role ? JSON.stringify(role) : "";
+    // the binding is by the agent's tab, which is its id
+    const conductor = useAtomValue(conductorsAtom)[agent.id];
     // only the fields transcriptContextFor copies are deps
     return useMemo(
-        () => transcriptContextFor({ model, agent, role, channelId }),
-        [model, agent.id, agent.effortId, agent.brainstormFile, roleKey, channelId]
+        () => transcriptContextFor({ model, agent, role, channelId, conductor }),
+        [model, agent.id, agent.effortId, agent.brainstormFile, roleKey, channelId, conductor?.oref, conductor?.title]
     );
 }

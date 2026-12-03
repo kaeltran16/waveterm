@@ -152,7 +152,7 @@ With a session zoomed:
 | `f` | Toggle terminal fullscreen (in Rendered it hides the tree and keeps the workspace pane) |
 | `v` | Toggle the focused Claude Code or pi agent between Terminal and Rendered |
 | `Ctrl`+`Shift`+`B` | The same toggle, also while typing in the terminal or the composer, when the agent has no brainstorm, canvas or judge. With one, it switches to that instead, in that order: brainstorm, then canvas, then the Judge view (in Rendered, the Judge tab). While the Judge view or tab is shown, it closes it |
-| `1`…`9` | In Rendered, with a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. While the shown Brainstorm tab asks a question, the digits of its answers pick those instead |
+| `1`…`9` | In Rendered, with a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. While the shown Brainstorm tab asks a question, the digits of its answers pick those instead; so do they while the shown Initiative tab holds the agent's kickoff and asks one (the digit focuses that answer, `Enter` sends it) |
 | `Enter` | In Rendered, with a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `p` | Hand the agent to the phone, or take it back |

@@ -29,6 +29,15 @@ describe("transcriptContextFor", () => {
         });
     });
 
+    it("names the initiative the agent conducts, from its conductor binding", () => {
+        const conductor = { oref: "effort:e-9", title: "Consumer lag paging" } as EffortSummary;
+        expect(transcriptContextFor({ agent, conductor }).conductorOf).toEqual({
+            effortId: "e-9",
+            title: "Consumer lag paging",
+        });
+        expect(transcriptContextFor({ agent }).conductorOf).toBeUndefined();
+    });
+
     it("without an agent carries no agent fields", () => {
         const ctx = transcriptContextFor({ channelId: "c-1" });
         expect(ctx.agentId).toBeUndefined();

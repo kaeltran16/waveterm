@@ -144,6 +144,7 @@ describe("tabNeeds", () => {
         runAsks: { r: Array.from({ length: asks }, () => ({ owner: "user" })) },
         brainstormAsking: false,
         failedFinals: [],
+        kickoffEffort: null,
     });
     it.each<[string, RunWait | null, number, number]>([
         ["a wait the conductor holds counts nothing, though the run has asks", wait({}), 2, 0],
@@ -152,6 +153,12 @@ describe("tabNeeds", () => {
         ["no wait counts the asks, as today", null, 2, 2],
     ])("%s", (_, w, asks, want) => {
         expect(tabNeeds(runTab, w, input(asks))).toBe(want);
+    });
+
+    it("counts an asking kickoff once, on its initiative's tab", () => {
+        const kickoff = { runAsks: {}, brainstormAsking: true, failedFinals: [], kickoffEffort: "e1" };
+        expect(tabNeeds({ kind: "initiative", effortId: "e1" }, null, kickoff)).toBe(1);
+        expect(tabNeeds({ kind: "brainstorm" }, null, kickoff)).toBe(0);
     });
 });
 

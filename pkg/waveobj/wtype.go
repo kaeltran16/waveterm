@@ -945,7 +945,10 @@ type EffortAutonomy struct {
 	Branch       string   `json:"branch,omitempty"`
 	Worktree     string   `json:"worktree,omitempty"`
 	Kickoff      string   `json:"kickoff,omitempty"` // absolute path
-	Report       string   `json:"report,omitempty"`  // absolute path
+	Done         string   `json:"done,omitempty"`    // done/notdoing/failedif: the handed-off lines, so surfaces skip parsing the kickoff file
+	NotDoing     string   `json:"notdoing,omitempty"`
+	FailedIf     string   `json:"failedif,omitempty"`
+	Report       string   `json:"report,omitempty"` // absolute path
 	Summary      string   `json:"summary,omitempty"`
 	HandoffTs    int64    `json:"handoffts,omitempty"`
 	Baseline     int      `json:"baseline,omitempty"`

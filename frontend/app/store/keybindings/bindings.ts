@@ -102,6 +102,7 @@ import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
+import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
 import { tabKey } from "@/app/view/agents/workspacemodel";
 import { graphEscapeKey, toLanes } from "@/app/view/agents/workspacerungraphmodel";
 import {
@@ -140,6 +141,7 @@ import {
 } from "@/app/view/code/codestore";
 import { treeKeyAction, type TreeKey } from "@/app/view/code/codetreekeys";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
+import { effortDetailAtom } from "@/app/view/jarvis/effortstore";
 import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
 import {
     briefPeekRecordAtom,
@@ -1214,6 +1216,19 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         const ws = globalStore.get(workspaceAtom(id));
         return ws.active === "changes" && !ws.collapsed ? id : null;
     };
+    // the asked kickoff question's answers a digit picks, while the open pane's shown Initiative tab holds the
+    // focused agent's kickoff
+    const kickoffOptions = (): number => {
+        const id = focusId();
+        if (id == null || !rendered()) {
+            return 0;
+        }
+        const ws = globalStore.get(workspaceAtom(id));
+        const tab = ws.collapsed ? undefined : ws.tabs.find((t) => tabKey(t) === ws.active);
+        const effort =
+            tab?.kind === "initiative" ? globalStore.get(effortDetailAtom).get(`effort:${tab.effortId}`) : null;
+        return effort == null ? 0 : kickoffPickable(shownBrainstormFile(brainstorm()), effort);
+    };
     // strict: a bare Shift+letter typed in a field is text, and the Terminal view's xterm is editable
     const onChanges = (ctx: KeyContext) => agentNavStrict(ctx) && changesShown() != null;
     const stepChanges = (dir: "next" | "previous") => (): boolean | void => {
@@ -1576,8 +1591,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                // a shown Brainstorm tab's answer row claims its digit
-                when: (ctx) => nav(ctx) && !ctx.editable && !(inBrainstorm(ctx) && pickable() > i),
+                // a shown Brainstorm tab's answer row claims its digit, as a shown kickoff's answer does
+                when: (ctx) =>
+                    nav(ctx) && !ctx.editable && !(inBrainstorm(ctx) && pickable() > i) && !(kickoffOptions() > i),
                 run: () => {
                     const button = document.querySelector<HTMLButtonElement>(
                         `[data-permission-band] [data-permission-choice="${i}"]`
@@ -1774,6 +1790,24 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                     const row = document.querySelector<HTMLElement>(
                         `[data-brainstorm-pane] [data-brainstorm-option="${i}"]`
                     );
+                    if (row == null) {
+                        return false;
+                    }
+                    row.focus();
+                },
+            })
+        ),
+        // the kickoff in the Initiative tab picks the same way
+        ...OPTION_KEYS.map(
+            (key, i): Binding => ({
+                id: `agent:kickoff-option-${key}`,
+                keys: key,
+                group: "Agent",
+                label: `Pick answer ${optionNumber(i)} of the kickoff's question`,
+                paletteHidden: true,
+                when: (ctx) => agentNav(ctx) && !ctx.editable && kickoffOptions() > i,
+                run: () => {
+                    const row = document.querySelector<HTMLElement>(`[data-kickoff-tab] [data-kickoff-option="${i}"]`);
                     if (row == null) {
                         return false;
                     }

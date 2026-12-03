@@ -52,6 +52,7 @@ import { childAsksAtom } from "./childaskstore";
 import type { RunWait } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { runTabDot, tabNeeds, type TabDot } from "./cockpitzoommodel";
+import { conductorsAtom } from "./conductorstore";
 import { JudgePane } from "./judgepane";
 import { useRunInfo } from "./runlineagestore";
 import { useRunAsks } from "./runrailsections";
@@ -248,11 +249,12 @@ function useWaitInput(model: AgentsViewModel, agent: AgentVM): WaitInput {
     const brainstorm = useAtomValue(brainstormAtom(agent.id));
     const runs = useAtomValue(model.lineageAtom).runs;
     // the header's rule: the brainstorm asks while the agent waits on a question or press its file holds
-    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent) != null;
+    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
+    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
     const failedFinals = Object.values(runs)
         .filter((r) => r.dag?.final?.state === "failed")
         .map((r) => r.runId);
-    return { runAsks, brainstormAsking, failedFinals };
+    return { runAsks, brainstormAsking, failedFinals, kickoffEffort: brainstorm?.file?.kickoff?.effort ?? null };
 }
 
 function ResizeHandle({

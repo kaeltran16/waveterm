@@ -27,6 +27,7 @@ import { withBrainstorm } from "./brainstormmodel";
 import { brainstormsAtom, brainstormWaitOf } from "./brainstormstore";
 import { claudeApiKeyActiveAtom } from "./claudeapikeystore";
 import { CockpitSurface } from "./cockpitsurface";
+import { conductorsAtom } from "./conductorstore";
 import { cockpitRosterAtom, loadDevMockRoster } from "./devmock";
 import { diffScopeAtom } from "./diffscopeatom";
 import type { SessionStatusFilter } from "./sessionsarchivestore";
@@ -186,6 +187,7 @@ export class AgentsViewModel implements ViewModel {
         this.agentsAtom = atom((get) => {
             const now = Date.now();
             const brainstorms = get(brainstormsAtom);
+            const conductors = get(conductorsAtom);
             const runOf = (id: string) => get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
             const pending = get(pendingAtom);
             const tabMeta: PendingTabMeta = {};
@@ -196,7 +198,11 @@ export class AgentsViewModel implements ViewModel {
             return mergePendingLaunches(get(base), pending, now, tabMeta).map((agent) => {
                 const started = agent.blockId ? withStartError(agent, get(getStartErrorAtom(agent.blockId))) : agent;
                 return withRunDone(
-                    withBrainstorm(started, brainstormWaitOf(brainstorms[agent.id], started), now),
+                    withBrainstorm(
+                        started,
+                        brainstormWaitOf(brainstorms[agent.id], started, conductors[agent.id]?.autonomy?.state),
+                        now
+                    ),
                     agent.runId ? runOf(agent.runId) : undefined
                 );
             });

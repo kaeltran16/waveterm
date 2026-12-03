@@ -13,6 +13,7 @@ import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import { arrivals, dismissed, EMPTY_MEMORY, offers, remember, type AutoOpenMemory } from "./autoopenmodel";
 import { brainstormAtom, brainstormWaitOf } from "./brainstormstore";
 import { canvasStateAtom } from "./canvasstore";
+import { conductorsAtom } from "./conductorstore";
 import { NO_BLOCK, useCheckoutFacts, useRailGit } from "./railgit";
 import { focusSubagentAtom } from "./subagentsstore";
 import { tabKey, type WorkspaceTab } from "./workspacemodel";
@@ -45,7 +46,8 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
     const role = useAtomValue(model.lineageAtom).roles[agent.id];
     const leadRun = role?.kind === "lead" ? role.runId : null;
     const lastEditMs = block?.meta?.["agent:lasteditts"] ?? null;
-    const wait = brainstormWaitOf(bs, agent)?.key ?? null;
+    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
+    const wait = brainstormWaitOf(bs, agent, autonomy)?.key ?? null;
     const working = agent.state === "working";
     const offered = useMemo(
         () =>
@@ -53,7 +55,15 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
                 since: SESSION_START,
                 entries,
                 brainstorm:
-                    bs != null ? { path: bs.path, modifiedMs: bs.modifiedMs, wait, run: bs.file?.run ?? null } : null,
+                    bs != null
+                        ? {
+                              path: bs.path,
+                              modifiedMs: bs.modifiedMs,
+                              wait,
+                              run: bs.file?.run ?? null,
+                              kickoff: bs.file?.kickoff?.effort ?? null,
+                          }
+                        : null,
                 // a brainstorm agent's canvas has its own tab in Rendered; only Terminal keeps it behind the brainstorm
                 canvas: canvas != null ? { topic: canvas.topic, removed: canvas.status === "removed" } : null,
                 lastEditMs,

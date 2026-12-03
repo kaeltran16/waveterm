@@ -27,9 +27,12 @@ owed while it is stopped. Do not sleep, poll or `wsh agents wait` on a long run.
 
 ## The kickoff
 
-While the state is `kickoff`, run a short brainstorm with the user in the brainstorm pane, as `arc:brainstorm`
-describes (the file, the questions, the lines Arc sends), with these differences:
+While the state is `kickoff`, run a short brainstorm with the user, as `arc:brainstorm` describes (the file, the
+questions, the lines Arc sends), with these differences. The user answers in the Initiative tab, which shows the
+kickoff record's four lines with your open question under its line (the brainstorm pane in Terminal view):
 
+- **Each question's `part` is the line it settles:** `done`, `notdoing`, `failedif` or `landing`. Arc opens the
+  question under that line; any other part id puts it under the first line not yet settled.
 - **It settles intent, not a design.** Three things: what done looks like (the done line), what the initiative
   is not doing, and what would make it a failure even if it works. A few questions, each built on the goal and
   what you read in the code; never more than the three need. No approach questions, no judge, no spec and no

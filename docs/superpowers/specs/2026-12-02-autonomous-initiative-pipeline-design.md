@@ -100,8 +100,9 @@ check-in, a parked chunk, and the end.
    and the action is Create initiative; with Autonomous it is the title and what the initiative should achieve, which
    the kickoff starts from, and the action is Start kickoff. Why: the three New windows should read as one family.
 
-7. **The kickoff hands off and is saved.** The conductor runs the kickoff as a short brainstorm in the brainstorm
-   pane. It ends with the landing (below), asked as the pane's last question like any other: the conductor's reason
+7. **The kickoff hands off and is saved.** The conductor runs the kickoff as a short brainstorm, shown in the
+   workspace pane's Initiative tab in the Rendered view and in the brainstorm pane in the Terminal view. It
+   ends with the landing (below), asked as the pane's last question like any other: the conductor's reason
    is the question's why, its recommendation is the pick, and the human answers. On a kickoff session the approve
    bar reads **Approve and hand off to the conductor**, names the project and the landing, and its primary button,
    **Hand off**, hands off instead of opening the New run window.

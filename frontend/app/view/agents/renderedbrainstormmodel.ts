@@ -12,7 +12,6 @@ import {
     checkMain,
     checkReview,
     confirmableGuesses,
-    kickoffReady,
     mainView,
     progressView,
     shownFile,
@@ -20,6 +19,7 @@ import {
     type BuilderCheckView,
 } from "./brainstormmodel";
 import type { BrainstormState } from "./brainstormstore";
+import { AUTONOMY_KICKOFF } from "./kickoffmodel";
 
 // under this column width a card takes the timeline's compact sizes and its side-by-side rows stack: where the option
 // rows' chips start to squeeze the label on the boards
@@ -31,6 +31,7 @@ export type RenderedCard =
     | { kind: "design" }
     | { kind: "check" }
     | { kind: "review" }
+    | { kind: "kickoff" }
     | { kind: "gone"; why: "unreadable" | "removed" };
 
 export type CardProps = {
@@ -63,11 +64,7 @@ function checkCard(f: BrainstormFile, linePending: boolean): RenderedCard {
     }
 }
 
-// a done kickoff's approve card is the check card's, with Hand off
 function talkCard(f: BrainstormFile, linePending: boolean): RenderedCard {
-    if (kickoffReady(f) && f.working == null) {
-        return { kind: "check" };
-    }
     switch (mainView(f, false, linePending)) {
         case "working":
             return NONE;
@@ -80,8 +77,13 @@ function talkCard(f: BrainstormFile, linePending: boolean): RenderedCard {
     }
 }
 
-// "working" is the pane's working view, not the agent's process state: the judge's wait keeps its card
-export function renderedCard(s: BrainstormState | null, check: BuilderCheckView): RenderedCard {
+// "working" is the pane's working view, not the agent's process state: the judge's wait keeps its card. autonomy is a
+// kickoff's initiative's autonomy state, unknown until its initiative loads
+export function renderedCard(
+    s: BrainstormState | null,
+    check: BuilderCheckView,
+    autonomy?: string | null
+): RenderedCard {
     if (s == null) {
         return NONE;
     }
@@ -93,6 +95,10 @@ export function renderedCard(s: BrainstormState | null, check: BuilderCheckView)
     }
     const f = shownFile(s.file, s.sent);
     const linePending = s.sent != null;
+    // a kickoff is one card through every phase, until the hand off moves its initiative on
+    if (f.kickoff != null) {
+        return autonomy != null && autonomy !== AUTONOMY_KICKOFF ? NONE : { kind: "kickoff" };
+    }
     // a run has no card: its line is a row, and the workspace pane's Brainstorm tab shows where it stands
     if (f.run != null) {
         return NONE;
