@@ -51,7 +51,8 @@ const sessionContextText = "You are running inside Arc, the user's agent cockpit
 	"- What the user is looking at and has selected: `wsh ui state`.\n" +
 	"- Work too big for this session, or the user says \"run it\": `wsh runs start` (arc:runs).\n" +
 	"- Multi-part work across sessions: `wsh effort list|show|create` (arc:initiatives).\n" +
-	"- Other live agents: `wsh agents list`; message one with `wsh agents send <tab> \"<msg>\"`, read its answer with `wsh agents wait <tab>`; start a worker agent in its own tab with `wsh agents start \"<task>\"`, which prints its tab id.\n" +
+	"- Workers: `wsh agents start \"<task>\"` starts one, an agent in its own tab nested under yours in the Agent tree, where the user sees and steers it; it prints the tab id. In Arc, \"worker\" (dispatch, start or spawn workers) means this, not your harness's in-process subagent tool.\n" +
+	"- Other live agents, workers included: `wsh agents list`; message one with `wsh agents send <tab> \"<msg>\"`, read its answer with `wsh agents wait <tab>`.\n" +
 	"- What is waiting on the user: `wsh runs attention`.\n" +
 	"- A Jira key: `wsh jira show <KEY>`.\n" +
 	"- The user asks to put or show something on a board or whiteboard: `wsh board draw` (arc:cockpit), not an arc:design mockup.\n" +
