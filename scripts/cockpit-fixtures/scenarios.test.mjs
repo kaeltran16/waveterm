@@ -94,7 +94,7 @@ describe("SCENARIOS", () => {
         const leadRuns = runs.filter((r) => dagOf(r)?.runid === r.oid);
         const runsOf = (conductorId) => {
             const effort = efforts.find((e) => e.autonomy.conductor === `tab:${conductorId}`);
-            return leadRuns.filter((r) => r.autonomous && bare(r.effortref?.effortoid) === bare(effort.oref));
+            return leadRuns.filter((r) => r.conductoreffort === bare(effort.oref));
         };
         const landed = (run) => run.status === "done" && run.land?.state === "landed" && dagOf(run).status === "done";
 

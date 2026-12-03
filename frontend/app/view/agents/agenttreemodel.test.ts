@@ -1565,8 +1565,7 @@ describe("buildAgentTree with a conductor", () => {
         channelId: "ch",
         title: runId,
         project: "waveterm",
-        autonomous: true,
-        effortOid: "e-1",
+        conductorEffort: "e-1",
         dag: dag(runId, [task("t-1", "running"), task("t-2", "running")], "running"),
         ...extra,
     });
@@ -1629,17 +1628,14 @@ describe("buildAgentTree with a conductor", () => {
         agent("ulead"),
         agent("uw"),
     ];
-    const LINEAGE = lineage(
-        [live("run-1"), landed("run-2"), live("run-3", { autonomous: undefined, effortOid: undefined })],
-        {
-            lead1: { kind: "lead", runId: "run-1" },
-            w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
-            w2: { kind: "worker", leadRunId: "run-1", taskId: "t-2" },
-            lead2: { kind: "lead", runId: "run-2" },
-            ulead: { kind: "lead", runId: "run-3" },
-            uw: { kind: "worker", leadRunId: "run-3", taskId: "t-1" },
-        }
-    );
+    const LINEAGE = lineage([live("run-1"), landed("run-2"), live("run-3", { conductorEffort: undefined })], {
+        lead1: { kind: "lead", runId: "run-1" },
+        w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
+        w2: { kind: "worker", leadRunId: "run-1", taskId: "t-2" },
+        lead2: { kind: "lead", runId: "run-2" },
+        ulead: { kind: "lead", runId: "run-3" },
+        uw: { kind: "worker", leadRunId: "run-3", taskId: "t-1" },
+    });
 
     it("nests its live runs, then the agents it started, then a landed fold", () => {
         expect(shape(buildAgentTree(ROSTER(), LINEAGE, folds(), undefined, CONDUCTORS))).toEqual([
@@ -1728,8 +1724,8 @@ describe("buildAgentTree with a conductor", () => {
         expect(shape(rows)).toEqual(["group:waveterm:2:0", "conductor:cond:1r:0a:0:idle:open", "landed:cond:1:closed"]);
     });
 
-    it("leaves a non-autonomous run on its initiative at the top", () => {
-        const human = live("run-4", { autonomous: false, dag: dag("run-4", [], "running") });
+    it("leaves a run the conductor did not start at the top", () => {
+        const human = live("run-4", { conductorEffort: undefined, dag: dag("run-4", [], "running") });
         const rows = buildAgentTree(
             [agent("cond", "idle"), agent("hlead")],
             lineage([human], { hlead: { kind: "lead", runId: "run-4" } }),

@@ -365,6 +365,7 @@ func (ws *WshServer) CreateRunCommand(ctx context.Context, data wshrpc.CommandCr
 func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRunData, scan *waveobj.WorkflowScan) (*wshrpc.CommandCreateRunRtnData, error) {
 	// an autonomous initiative's conductor, or its worker: gated on the initiative's state, and shaped to the mode
 	// before anything below reads the effort, mode or worktree
+	var conductorEffort string
 	if data.OriginBlockId != "" {
 		effortOID, autonomy, err := conductorInitiative(ctx, waveobj.MakeORef(waveobj.OType_Block, data.OriginBlockId).String())
 		if err != nil {
@@ -372,6 +373,9 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if err := effortauto.GateRun(effortOID, autonomy, &data); err != nil {
 			return nil, err
+		}
+		if autonomy != nil {
+			conductorEffort = effortOID
 		}
 	}
 	// a plan start is refused before anything persists: a plan that will not parse, or a shape that cannot
@@ -524,6 +528,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		run.BaseBranch, _ = gitinfo.CurrentBranch(ctx, projectPath)
 	}
 	run.EffortRef = effortRef
+	run.ConductorEffort = conductorEffort
 	run.WorkflowScan = scan
 	if data.OriginBlockId != "" {
 		transcript, terr := readBlockTranscriptMeta(ctx, data.OriginBlockId)

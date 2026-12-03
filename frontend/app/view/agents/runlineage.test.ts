@@ -678,12 +678,10 @@ describe("runInfoOf", () => {
         expect(runInfoOf("r-2", undefined, undefined, undefined).workerRoute).toBeUndefined();
     });
 
-    it("carries the run's initiative by its bare oid and whether it was launched autonomous", () => {
-        const lead = { oid: "r-5", autonomous: true, effortref: { effortoid: "effort:e-1", chunklabel: "c" } } as Run;
-        expect(runInfoOf("r-5", lead, undefined, undefined)).toMatchObject({ effortOid: "e-1", autonomous: true });
-        const bare = { oid: "r-6", effortref: { effortoid: "e-2", chunklabel: "c" } } as Run;
-        expect(runInfoOf("r-6", bare, undefined, undefined).effortOid).toBe("e-2");
-        expect(runInfoOf("r-7", { oid: "r-7" } as Run, undefined, undefined).effortOid).toBeUndefined();
+    it("carries the initiative whose conductor started the run", () => {
+        const lead = { oid: "r-5", conductoreffort: "e-1" } as Run;
+        expect(runInfoOf("r-5", lead, undefined, undefined).conductorEffort).toBe("e-1");
+        expect(runInfoOf("r-7", { oid: "r-7" } as Run, undefined, undefined).conductorEffort).toBeUndefined();
     });
 
     it("reads a run it has not loaded as an untitled run with no base", () => {

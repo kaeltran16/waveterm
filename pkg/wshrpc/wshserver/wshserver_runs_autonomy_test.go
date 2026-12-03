@@ -101,6 +101,9 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 		if run.EffortRef == nil || run.EffortRef.EffortOID != oid || run.EffortRef.ChunkLabel != "c1" {
 			t.Errorf("effortref = %+v, want %s / c1", run.EffortRef, oid)
 		}
+		if run.ConductorEffort != oid {
+			t.Errorf("conductoreffort = %q, want the initiative %s", run.ConductorEffort, oid)
+		}
 		if a, aerr := os.Stat(run.ProjectPath); aerr != nil || !os.SameFile(a, mustStat(t, tree)) {
 			t.Errorf("projectpath = %q, want the initiative's tree %s", run.ProjectPath, tree)
 		}

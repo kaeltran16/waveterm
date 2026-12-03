@@ -9,7 +9,6 @@ import { modelLabel } from "@/app/view/agents/session-models/sessionviewmodel";
 import { formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalStageId, finalStageView } from "./finalstage";
-import { bareEffortId } from "./initiativecards";
 import { sessionIdFromTranscript } from "./launch";
 import { planReviewLensTitle } from "./runtimeline";
 
@@ -40,10 +39,8 @@ export interface RunInfo {
     workerRoute?: RoutePin;
     // whether title is the plan's (the dag has loaded, or the run took its title at submit) rather than the goal's
     planTitled?: boolean;
-    // the initiative the run works (run.effortref, which survives the evidence seal), by its bare oid
-    effortOid?: string;
-    // whether the run launched with Autonomous approvals
-    autonomous?: boolean;
+    // the autonomous initiative whose conductor (or a worker of it) started the run, by its bare oid
+    conductorEffort?: string;
     dag?: TaskGroup;
     digest?: DagStatusDigest;
 }
@@ -86,8 +83,7 @@ export function runInfoOf(
         land: leadRun?.land,
         workerRoute: leadRun?.workerroute,
         planTitled: dag != null || runPlanTitle(leadRun, undefined) !== "",
-        effortOid: leadRun?.effortref?.effortoid ? bareEffortId(leadRun.effortref.effortoid) : undefined,
-        autonomous: leadRun?.autonomous,
+        conductorEffort: leadRun?.conductoreffort || undefined,
         dag,
         digest,
     };

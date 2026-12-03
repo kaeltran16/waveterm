@@ -408,8 +408,8 @@ function conductors(now) {
 }
 
 // the runs the conductors started, and a user's own run beside them: Run and TaskGroup WaveObjs for the object store,
-// and the roster tabs that work them. A conductor's run is autonomous with an effortref naming its initiative, which is
-// how the Agent tree nests it under the conductor. Ids are uuid-shaped: an oref's oid must parse as one.
+// and the roster tabs that work them. A conductor's run is autonomous with an effortref naming its initiative, and its
+// conductoreffort is how the Agent tree nests it under the conductor. Ids are uuid-shaped: an oref's oid must parse as one.
 function conductorRuns(now, efforts, transcriptOf, agent) {
     const MIN = 60_000;
     const CHANNEL = "c0d0c4a0-1a2b-4c3d-8e4f-5a6b7c8d9e00";
@@ -449,6 +449,7 @@ function conductorRuns(now, efforts, transcriptOf, agent) {
             ...(conductor
                 ? {
                       autonomous: true,
+                      conductoreffort: effortOid(conductor),
                       effortref: { effortoid: effortOid(conductor), chunklabel: title },
                       origintranscript: transcriptOf(conductor),
                   }

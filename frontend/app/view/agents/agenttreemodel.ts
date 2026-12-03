@@ -517,8 +517,8 @@ export function buildAgentTree(
         }
     }
 
-    // a conductor's autonomous runs on its initiative nest under it, by the initiative the run names: a run's
-    // effortref survives the seal that detaches its chunk, so a landed run stays linked
+    // the runs a conductor (or its worker) started nest under it, by the initiative they were stamped with at
+    // creation, so a run a human starts on the same initiative stays at the top
     const conductorOf = new Map<string, AgentVM>(); // by the initiative's bare oid
     for (const a of agents) {
         const effort = conductors[a.id];
@@ -530,7 +530,7 @@ export function buildAgentTree(
     const conductorIds = new Set([...conductorOf.values()].map((a) => a.id));
     const nestedRuns = new Map<string, RunItem[]>(); // by the conductor's id, in roster order
     const placeRun = (item: RunItem) => {
-        const c = item.run.autonomous && item.run.effortOid ? conductorOf.get(bareEffortId(item.run.effortOid)) : null;
+        const c = item.run.conductorEffort ? conductorOf.get(item.run.conductorEffort) : null;
         if (c == null) {
             push(item);
             return;

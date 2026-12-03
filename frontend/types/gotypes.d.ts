@@ -3786,6 +3786,7 @@ declare global {
         parentleadoref?: string;
         origintranscript?: string;
         effortref?: RunEffortRef;
+        conductoreffort?: string;
         dagoref?: string;
         title?: string;
         sessionid?: string;
