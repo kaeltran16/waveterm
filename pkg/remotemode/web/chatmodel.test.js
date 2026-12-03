@@ -4,14 +4,15 @@ import { describe, expect, it } from "vitest";
 import { layoutTranscript } from "../../../frontend/app/view/agents/transcriptlayout";
 import { projectTranscript } from "../../../frontend/app/view/agents/transcriptprojection";
 import {
+    addLines,
     chatLayout,
     chatTab,
     composerFor,
     headerStateLabel,
     liveElapsed,
+    MAX_LINES,
     permissionAsk,
     replyTree,
-    rowStateLabel,
     stepRow,
     webHref,
 } from "./static/chatmodel.js";
@@ -221,6 +222,30 @@ describe("chatLayout", () => {
         expect(tail.length).toBeGreaterThan(5);
         expect(tail).toEqual(whole.slice(-tail.length));
     });
+
+    it("draws a lead's oldest prompt as its own once the transcript's start is cut", () => {
+        const oldest = (cut) => chatLayout(agent("working", { lead: true }), lines, cut).items[0].kind;
+        expect(oldest(false)).toBe("arc");
+        expect(oldest(true)).toBe("user");
+    });
+});
+
+describe("addLines", () => {
+    const some = (n) => Array(n).fill("{}");
+
+    it("is cut once the window drops its oldest line", () => {
+        const full = addLines(addLines(null, { lines: some(1) }), { lines: some(MAX_LINES - 1) });
+        expect(full.cut).toBe(false);
+        const over = addLines(full, { lines: ["{1}"] });
+        expect(over.cut).toBe(true);
+        expect(over.lines).toEqual([...some(MAX_LINES - 1), "{1}"]);
+    });
+
+    it("stays cut after a cut backlog, until a reconnect's backlog replaces it", () => {
+        const cut = addLines(addLines(null, { lines: some(2), cut: true }), { lines: some(1) });
+        expect(cut).toEqual({ lines: some(3), cut: true });
+        expect(addLines(null, { lines: some(2) })).toEqual({ lines: some(2), cut: false });
+    });
 });
 
 describe("stepRow", () => {
@@ -398,19 +423,17 @@ describe("composerFor", () => {
 
 describe("state labels", () => {
     const cases = [
-        ["working", NOW - 1 * MIN, "working 1m", "working 1m"],
-        ["idle", NOW - 6 * MIN, "idle 6m", "idle · replied 6m ago"],
-        ["permission", NOW - 4 * MIN, "needs approval", "needs approval · 4m"],
-        ["input", NOW - 4 * MIN, "needs input", "needs input · 4m"],
-        ["asking", NOW - 3 * MIN, "asking you", "asking you · 3m"],
+        ["working", NOW - 1 * MIN, "working 1m"],
+        ["idle", NOW - 6 * MIN, "idle · replied 6m ago"],
+        ["permission", NOW - 4 * MIN, "needs approval · 4m"],
+        ["input", NOW - 4 * MIN, "needs input · 4m"],
+        ["asking", NOW - 3 * MIN, "asking you · 3m"],
     ];
-    it.each(cases)("labels %s", (state, since, row, header) => {
-        expect(rowStateLabel(agent(state, { since }), NOW)).toBe(row);
+    it.each(cases)("labels %s", (state, since, header) => {
         expect(headerStateLabel(agent(state, { since }), NOW)).toBe(header);
     });
 
     it("leaves the age out when since is unknown", () => {
-        expect(rowStateLabel(agent("working", { since: 0 }), NOW)).toBe("working");
         expect(headerStateLabel(agent("idle", { since: 0 }), NOW)).toBe("idle");
     });
 });

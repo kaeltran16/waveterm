@@ -14,6 +14,8 @@ import {
     stepTitle,
 } from "./projectors.js";
 
+// the lines of a transcript the page keeps
+export const MAX_LINES = 2000;
 const SECOND = 1000;
 // a quicker step's time is noise on its row
 const STEP_DURATION_MIN_MS = SECOND;
@@ -174,11 +176,23 @@ function entryKeys(entries) {
 }
 
 /**
+ * The transcript window after a "lines" event: its last MAX_LINES lines, and cut once the transcript's start is not
+ * among them. shown is the window before it, null for a connection's backlog, which replaces it.
+ */
+export function addLines(shown, event) {
+    const lines = (shown?.lines ?? []).concat(event.lines ?? []);
+    return {
+        lines: lines.slice(-MAX_LINES),
+        cut: event.cut === true || shown?.cut === true || lines.length > MAX_LINES,
+    };
+}
+
+/**
  * An agent's transcript as the desk's Rendered view lays it out (transcriptlayout.ts), from the options that view
  * passes: items, the key of each entry they name by index, its subagent spawns by call id, and the messages queued
- * behind the turn.
+ * behind the turn. cut says the lines do not reach the transcript's start.
  */
-export function chatLayout(agent, lines) {
+export function chatLayout(agent, lines, cut = false) {
     const entries = projectFor(agent.runtime, lines);
     const last = entries[entries.length - 1];
     // the permission card shows the call it waits on in full
@@ -193,6 +207,7 @@ export function chatLayout(agent, lines) {
         ctx: {
             role: lead ? { kind: "lead" } : undefined,
             conductorOf: initiative ? { effortId: initiative.id, title: initiative.title } : undefined,
+            startMissing: cut,
         },
         // a foreground subagent runs as its pending call does; only a background one outlives its call's result
         runningSubagents: new Set(spawns.filter((s) => s.background && !s.done).map((s) => s.toolUseId)),
@@ -325,20 +340,6 @@ function ageOf(agent, now) {
 }
 
 const withAge = (word, age, sep = " ") => (age ? `${word}${sep}${age}` : word);
-
-/** An agent row's state chip. */
-export function rowStateLabel(agent, now) {
-    switch (agent.state) {
-        case "permission":
-            return "needs approval";
-        case "input":
-            return "needs input";
-        case "asking":
-            return "asking you";
-        default:
-            return withAge(agent.state, ageOf(agent, now));
-    }
-}
 
 /** The chat header's state line. */
 export function headerStateLabel(agent, now) {

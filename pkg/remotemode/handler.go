@@ -152,11 +152,14 @@ type sseSink struct {
 
 func (s *sseSink) Agent(a PhoneAgent) error { return s.event("agent", a) }
 
-func (s *sseSink) Lines(lines []string) error {
+func (s *sseSink) Lines(lines []string, cut bool) error {
 	if lines == nil {
 		lines = []string{}
 	}
-	return s.event("lines", map[string][]string{"lines": lines})
+	return s.event("lines", struct {
+		Lines []string `json:"lines"`
+		Cut   bool     `json:"cut,omitempty"`
+	}{lines, cut})
 }
 
 // event's data is one line: json.Marshal escapes every newline

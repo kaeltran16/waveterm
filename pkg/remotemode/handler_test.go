@@ -417,7 +417,10 @@ func TestStreamFramesAgentLinesAndEnded(t *testing.T) {
 		if err := sink.Agent(PhoneAgent{Tab: tab, Name: "phone-chat", State: PhoneWorking}); err != nil {
 			return err
 		}
-		if err := sink.Lines([]string{`{"type":"user"}`, `{"type":"assistant"}`}); err != nil {
+		if err := sink.Lines([]string{`{"type":"user"}`, `{"type":"assistant"}`}, true); err != nil {
+			return err
+		}
+		if err := sink.Lines(nil, false); err != nil {
 			return err
 		}
 		return ErrExited
@@ -433,7 +436,8 @@ func TestStreamFramesAgentLinesAndEnded(t *testing.T) {
 	}
 	want := []handlerSSEEvent{
 		{name: "agent", data: `{"tab":"tab-a","name":"phone-chat","project":"","runtime":"","state":"working","since":0,"line":""}`},
-		{name: "lines", data: `{"lines":["{\"type\":\"user\"}","{\"type\":\"assistant\"}"]}`},
+		{name: "lines", data: `{"lines":["{\"type\":\"user\"}","{\"type\":\"assistant\"}"],"cut":true}`},
+		{name: "lines", data: `{"lines":[]}`},
 		{name: "ended", data: `{"reason":"exited"}`},
 	}
 	for i, w := range want {

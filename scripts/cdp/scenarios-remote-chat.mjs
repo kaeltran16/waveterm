@@ -68,7 +68,7 @@ const PHONE_CHAT_DRAWN = `document.querySelector("[data-chat-user]") != null`;
 const PHONE_CHAT_ENDED = `document.querySelector("[data-chat-ended]") != null`;
 const phoneEndedText = (name) => `${name} exited or its tab closed, so it takes no more messages.`;
 
-// chat.js keeps this many of a transcript's lines
+// chatmodel.js keeps this many of a transcript's lines
 const MAX_LINES = 2000;
 const KINDS_LINES = readFileSync(new URL("../../cmd/remotepreview/testdata/transcript-kinds.jsonl", import.meta.url), "utf8").trim().split("\n").length;
 
@@ -247,12 +247,12 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
     await shot("7-exited");
     const ended = await read();
     await page.ev(phoneClickButton("Back to the list"));
-    await waitFor(`document.querySelectorAll("[data-agent-row]").length === 7`);
+    await waitFor(`document.querySelectorAll("[data-agent-row]").length === 8`);
     await shot("7-list");
     const rows = await page.ev(`[...document.querySelectorAll("[data-agent-row]")].map((r) => r.dataset.agentRow)`);
     rec(
         "7. The agent exits while its chat is open (leaving): the chat says so, and Back to the list leads to a list without it",
-        ended.endedTitle === "This agent has exited" && ended.endedText === phoneEndedText("leaving") && rows.length === 7 && !rows.includes("fx-leaving"),
+        ended.endedTitle === "This agent has exited" && ended.endedText === phoneEndedText("leaving") && rows.length === 8 &&!rows.includes("fx-leaving"),
         JSON.stringify({ ended, rows })
     );
 
@@ -402,5 +402,19 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
         "14. New lines arrive: the opened fold and step stay open and the reader's place holds, also once the oldest lines drop out",
         arrived === "A new reply." && before.open === "true" && before.fold === "true" && before.brief && same(after, before) && same(cut, { ...before, brief: false }),
         JSON.stringify({ arrived, before, after, cut })
+    );
+
+    // 15. a lead whose transcript's start is cut off
+    await openChat("fx-long-lead", "long-lead");
+    await page.ev(`(document.querySelector("[data-chat-body]").scrollTop = 0, true)`);
+    await shot("15-cut-start");
+    const long = await read();
+    const firstRow = await page.ev(`document.querySelector("[data-chat-body]").firstElementChild.textContent`);
+    const briefs = await page.ev(`document.querySelectorAll("[data-chat-arc]").length`);
+    const typed = "the stream route drops after 100s behind cloudflared, can you add a heartbeat?";
+    rec(
+        "15. A lead's chat with its start cut (long-lead): the oldest prompt is the person's own message, with no Run brief from Arc row",
+        firstRow === typed && long.users[0] === typed && briefs === 0,
+        JSON.stringify({ firstRow, users: long.users, briefs })
     );
 });

@@ -25,6 +25,7 @@ type previewSink struct {
 	mu     sync.Mutex
 	agents []remotemode.PhoneAgent
 	lines  []string
+	cut    bool
 	sent   chan struct{}
 }
 
@@ -37,10 +38,11 @@ func (s *previewSink) Agent(a remotemode.PhoneAgent) error {
 	return nil
 }
 
-func (s *previewSink) Lines(lines []string) error {
+func (s *previewSink) Lines(lines []string, cut bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lines = append(s.lines, lines...)
+	s.cut = cut
 	s.sent <- struct{}{}
 	return nil
 }
@@ -101,6 +103,9 @@ func TestPreviewStreamsItsTranscripts(t *testing.T) {
 			}
 			if want := previewLines(t, "testdata/"+a.transcript+".jsonl"); !slices.Equal(sink.lines, want) {
 				t.Fatalf("stream %s: want the %d transcript lines, got %d", a.Tab, len(want), len(sink.lines))
+			}
+			if sink.cut != a.cut {
+				t.Fatalf("stream %s: cut = %v, want %v", a.Tab, sink.cut, a.cut)
 			}
 		}
 	}

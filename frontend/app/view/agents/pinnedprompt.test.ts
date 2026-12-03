@@ -92,6 +92,8 @@ describe("lastPrompt", () => {
             text: "and this",
             row: null,
         });
+        const cut = { ...ctx, startMissing: true };
+        expect(lastPrompt([user("keep going"), msg("ok")], cut)).toEqual({ index: 0, text: "keep going", row: null });
         expect(lastPrompt([user("a plain prompt")])).toEqual({ index: 0, text: "a plain prompt", row: null });
     });
 });

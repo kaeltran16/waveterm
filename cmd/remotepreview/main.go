@@ -55,6 +55,8 @@ var testdata embed.FS
 type fixtureAgent struct {
 	remotemode.PhoneAgent
 	transcript string
+	// its stream says the transcript's start is cut off
+	cut bool
 }
 
 func main() {
@@ -88,6 +90,8 @@ type preview struct {
 	agents  []remotemode.PhoneAgent
 	// transcripts holds each tab's recorded lines
 	transcripts map[string][]string
+	// cut holds the tabs whose lines are sent as a cut backlog
+	cut map[string]bool
 	// exited closes when exitingTab's agent exits
 	exited chan struct{}
 	out    io.Writer
@@ -98,7 +102,7 @@ func newPreview(fixture string, now time.Time, out io.Writer) (*preview, error) 
 	if err != nil {
 		return nil, err
 	}
-	p := &preview{fixture: fixture, list: list, transcripts: map[string][]string{}, exited: make(chan struct{}), out: out}
+	p := &preview{fixture: fixture, list: list, transcripts: map[string][]string{}, cut: map[string]bool{}, exited: make(chan struct{}), out: out}
 	for _, a := range agents {
 		data, err := testdata.ReadFile("testdata/" + a.transcript + ".jsonl")
 		if err != nil {
@@ -106,6 +110,7 @@ func newPreview(fixture string, now time.Time, out io.Writer) (*preview, error) 
 		}
 		p.agents = append(p.agents, a.PhoneAgent)
 		p.transcripts[a.Tab] = transcriptLines(data)
+		p.cut[a.Tab] = a.cut
 	}
 	return p, nil
 }
@@ -169,7 +174,7 @@ func (p *preview) stream(ctx context.Context, tab string, sink remotemode.Stream
 	if err := sink.Agent(a); err != nil {
 		return err
 	}
-	if err := sink.Lines(p.transcripts[tab]); err != nil {
+	if err := sink.Lines(p.transcripts[tab], p.cut[tab]); err != nil {
 		return err
 	}
 	var exited chan struct{}

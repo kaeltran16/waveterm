@@ -2,10 +2,9 @@
 // transcript.js, and sends, stops, approves and denies through the action routes. Every string from the server or
 // the agent goes in as text, never as markup.
 
-import { chatLayout, composerFor, headerStateLabel, liveElapsed, permissionAsk } from "./chatmodel.js";
+import { addLines, chatLayout, composerFor, headerStateLabel, liveElapsed, permissionAsk } from "./chatmodel.js";
 import { transcriptView } from "./transcript.js";
 
-const MAX_LINES = 2000;
 const HEADER_TICK_MS = 30 * 1000;
 const ELAPSED_TICK_MS = 1000;
 // a little slack so a list a pixel short of the end still follows new lines
@@ -21,7 +20,7 @@ export function openChat(root, tab, ui) {
     const { h, icon, post } = ui;
     const st = {
         agent: ui.initial ?? null,
-        lines: [],
+        shown: { lines: [], cut: false },
         notice: "",
         error: "",
         sending: false,
@@ -75,8 +74,7 @@ export function openChat(root, tab, ui) {
         draw();
     });
     es.addEventListener("lines", (e) => {
-        const { lines } = JSON.parse(e.data);
-        st.lines = (fresh ? [] : st.lines).concat(lines ?? []).slice(-MAX_LINES);
+        st.shown = addLines(fresh ? null : st.shown, JSON.parse(e.data));
         fresh = false;
         drawBody();
     });
@@ -212,7 +210,7 @@ export function openChat(root, tab, ui) {
         const stick = follow && body.scrollHeight - body.scrollTop - body.clientHeight < STICK_PX;
         const before = toggleTops();
         const focused = body.contains(document.activeElement) ? document.activeElement.dataset.toggle : null;
-        const rows = st.agent ? view.rows(chatLayout(st.agent, st.lines)) : [];
+        const rows = st.agent ? view.rows(chatLayout(st.agent, st.shown.lines, st.shown.cut)) : [];
         if (st.agent?.permission) {
             rows.push(permissionBlock(st.agent.permission));
         }

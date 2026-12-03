@@ -5,7 +5,8 @@
 // error tone. E5: "You interrupted", "You approved the design" and "You skipped the questions" share one look. E7: the
 // engine's "… N more characters: <cmd>" cut is not shown. Decision 2: a bubble renders markdown and stays clamped
 // until Show more. G1: a JSON bubble reads as code, a slash command sets only its name mono. Decision 4: compact
-// draws a wake's body flush with its head; rendered keeps the indent.
+// draws a wake's body flush with its head; rendered keeps the indent. Cut start: a lead's oldest prompt is its run brief
+// only when the entries reach the transcript's start.
 
 import { clearTranscript, HOSTS, prose, ROOT, showAt, user, waitSeam } from "./transcript-fixture.mjs";
 
@@ -286,6 +287,13 @@ const INDENT = probe(`
     };
 `);
 
+const OLDEST_PROMPT = probe(`
+    return {
+        briefs: root.querySelectorAll('[data-arc-message="brief"]').length,
+        bubbles: [...root.querySelectorAll('[data-user-bubble]')].map((b) => b.innerText.trim()),
+    };
+`);
+
 async function showWake(h, host, text) {
     await showAt(h, host, [user(text, T0), prose("Writing the fix plan.", T0 + 30 * S)]);
 }
@@ -443,6 +451,25 @@ export const transcriptCensusRows = {
                     indent != null &&
                     (compact ? indent.body === indent.head : indent.body - indent.head >= RENDERED_INDENT_MIN_PX),
                 detail: JSON.stringify(indent),
+            });
+
+            const typed = "also check the docs";
+            const role = { kind: "lead", runId: "run-census-cut" };
+            const long = [user(typed, T0), prose("Reading the docs.", T0 + 5 * S)];
+            await showAt(h, host, long, { ctx: { role } });
+            const whole = await h.ev(OLDEST_PROMPT);
+            await showAt(h, host, long, { ctx: { role, startMissing: true } });
+            const cut = await h.ev(OLDEST_PROMPT);
+            await h.shot(`cdp-shots/transcript-census-rows-start-${name}.png`);
+            steps.push({
+                step: `Cut start ${name}: a lead's oldest prompt is the person's own bubble, and its run brief only with the start present`,
+                ok:
+                    whole?.briefs === 1 &&
+                    whole.bubbles.length === 0 &&
+                    cut?.briefs === 0 &&
+                    cut.bubbles.length === 1 &&
+                    cut.bubbles[0] === typed,
+                detail: JSON.stringify({ whole, cut }),
             });
         }
         return steps;

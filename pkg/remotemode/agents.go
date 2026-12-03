@@ -88,7 +88,8 @@ var ErrWrongState = errors.New("the agent moved on")
 // and the state poll send from their own goroutines.
 type StreamSink interface {
 	Agent(PhoneAgent) error
-	Lines([]string) error
+	// Lines sends transcript lines. cut says they are a backlog that may not reach the transcript's start
+	Lines(lines []string, cut bool) error
 }
 
 // the keystrokes typed into the agent's terminal
@@ -350,7 +351,13 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 			tailing = true
 			tailed = a.TranscriptPath
 			path := tailed
-			go func() { tailDone <- TranscriptHook(ctx, path, 0, sink.Lines) }()
+			backlog := true
+			send := func(lines []string) error {
+				cut := backlog && len(lines) >= transcriptTailLines
+				backlog = false
+				return sink.Lines(lines, cut)
+			}
+			go func() { tailDone <- TranscriptHook(ctx, path, transcriptTailLines, send) }()
 		}
 		select {
 		case <-ctx.Done():
@@ -365,7 +372,7 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 			if err != nil {
 				log.Printf("remote mode: tail the transcript of tab %s: %v\n", tab, err)
 			}
-			if err := sink.Lines(nil); err != nil {
+			if err := sink.Lines(nil, false); err != nil {
 				return err
 			}
 		case <-poll.C:

@@ -58,6 +58,9 @@ const (
 	notificationPermissionPrompt = "permission_prompt"
 	// claude raises a permission request for its question dialog too, where Yes would pick the first answer
 	toolAskQuestion = "AskUserQuestion"
+
+	// how many of a transcript's last lines a chat opens with
+	transcriptTailLines = 200
 )
 
 // liveAwayGraceMs is how long an agent may fail the check before it is off the phone. A live claude session was once

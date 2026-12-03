@@ -63,5 +63,10 @@ func chatAgents(now time.Time) []fixtureAgent {
 			Tab: "fx-kinds", Name: "kinds", Project: "waveterm", Runtime: "claude", Lead: true,
 			State: remotemode.PhoneWorking, Since: ago(time.Minute), Line: "Running List the batches",
 		}},
+		// a run's lead whose chat opens past its brief, on a message the person typed
+		{transcript: "phone-chat", cut: true, PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-long-lead", Name: "long-lead", Project: "waveterm", Runtime: "claude", Lead: true,
+			State: remotemode.PhoneWorking, Since: ago(time.Minute), Line: "Running node scripts/cdp/verify.mjs remote-phone",
+		}},
 	}
 }

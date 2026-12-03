@@ -341,14 +341,19 @@ func TestPhoneAgentLine(t *testing.T) {
 type agentsTestSink struct {
 	agents chan PhoneAgent
 	lines  chan []string
+	cuts   chan bool
 }
 
 func agentsTestNewSink() *agentsTestSink {
-	return &agentsTestSink{agents: make(chan PhoneAgent, 16), lines: make(chan []string, 16)}
+	return &agentsTestSink{agents: make(chan PhoneAgent, 16), lines: make(chan []string, 16), cuts: make(chan bool, 16)}
 }
 
 func (s *agentsTestSink) Agent(a PhoneAgent) error { s.agents <- a; return nil }
-func (s *agentsTestSink) Lines(l []string) error   { s.lines <- l; return nil }
+func (s *agentsTestSink) Lines(l []string, cut bool) error {
+	s.lines <- l
+	s.cuts <- cut
+	return nil
+}
 
 func agentsTestRecv[T any](t *testing.T, ch <-chan T, what string) T {
 	t.Helper()
@@ -406,6 +411,45 @@ func TestStreamSendsAgentLinesAndChanges(t *testing.T) {
 		t.Errorf("a cancelled stream = %v, want nil", err)
 	}
 	agentsTestRecv(t, tail.exited, "tail exit")
+}
+
+// a backlog as long as the tail asked for may have left the transcript's start out; what is appended later has not
+func TestStreamSaysWhenItsBacklogIsCut(t *testing.T) {
+	a := liveTestClaude("tab-a")
+	a.TranscriptPath = "C:/t/session.jsonl"
+	liveTestScript(t, a)
+	prev := TranscriptHook
+	t.Cleanup(func() { TranscriptHook = prev })
+	for _, tc := range []struct {
+		name  string
+		short int
+		want  bool
+	}{{"as long as the tail", 0, true}, {"shorter", 1, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			TranscriptHook = func(ctx context.Context, _ string, tail int, send func([]string) error) error {
+				if tail < 2 {
+					t.Errorf("tailed %d lines, want a bounded tail", tail)
+					return nil
+				}
+				send(make([]string, tail-tc.short))
+				send(make([]string, tail))
+				<-ctx.Done()
+				return nil
+			}
+			sink := agentsTestNewSink()
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- remoteStream(ctx, "tab-a", sink) }()
+			if got := agentsTestRecv(t, sink.cuts, "backlog"); got != tc.want {
+				t.Errorf("the backlog's cut = %v, want %v", got, tc.want)
+			}
+			if agentsTestRecv(t, sink.cuts, "appended lines") {
+				t.Error("appended lines were called cut")
+			}
+			cancel()
+			agentsTestRecv(t, done, "stream end")
+		})
+	}
 }
 
 func TestStreamWithoutTranscriptWaits(t *testing.T) {
