@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // What the Judge tab, the Terminal Judge view and the transcript cards draw of a /judge record (pkg/minijudge): its
-// steps, which view it shows, the verdict's claims and chip, what a fresh list of the session's records opens, and
-// where and how each card sits in the transcript. Pure.
+// steps, which view it shows, the verdict's claims, chip, edits and folded pick, what a fresh list of the session's
+// records opens, and where and how each card sits in the transcript. Pure.
 
 import type { AgentEntry } from "./agentsviewmodel";
 import { anchorMarks, entryTime } from "./permissionmodel";
@@ -76,6 +76,65 @@ export function claimCountLabel(claims: JudgeClaim[]): string {
     return parts.length > 0 ? parts.join(" · ") : "none";
 }
 
+export const EDIT_KEEP = "keep";
+export const NO_EDITS = "no edits";
+
+// the counted kinds, in the stat's order; a keep is no edit
+const STAT_SIGNS = [
+    ["add", "+"],
+    ["drop", "−"],
+    ["change", "~"],
+] as const;
+
+export type DiffStat = { parts: { kind: (typeof STAT_SIGNS)[number][0]; text: string }[]; label: string };
+
+// "+3 −1 ~2" over the edits box, zeros left out; "no edits" when nothing is added, dropped or changed
+export function diffStat(edits: JudgeEdit[]): DiffStat {
+    const parts = STAT_SIGNS.map(([kind, sign]) => ({ kind, sign, n: edits.filter((e) => e.kind === kind).length }))
+        .filter((p) => p.n > 0)
+        .map((p) => ({ kind: p.kind, text: `${p.sign}${p.n}` }));
+    return { parts, label: parts.length > 0 ? parts.map((p) => p.text).join(" ") : NO_EDITS };
+}
+
+// a row opens at first when a claim under it is not held: doubts are what the user acts on
+export function editsOpenAtFirst(edits: JudgeEdit[]): boolean[] {
+    return edits.map((e) => (e.claims ?? []).some((c) => c.status !== "held"));
+}
+
+// every step kept: the rows carry no action and the box says so. A verdict stored before edits has none, which is not
+// a judge that kept everything
+export function allKept(edits: JudgeEdit[]): boolean {
+    return edits.length > 0 && edits.every((e) => e.kind === EDIT_KEEP);
+}
+
+const HEADING_LINE = /^\s*#{1,6}\s.*$/;
+const LEAD_BOLD = /^(\*\*|__)(.+?)\1/;
+const FIRST_SENTENCE = /^(.+?[.!?])(?=\s|$)/;
+
+const plainMarkdown = (s: string) =>
+    s
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        .replace(/\*\*|__|[*`]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+// what the folded pick shows: the first paragraph's leading bold span when it opens with one, else its first sentence,
+// a leading heading line skipped
+export function pickLead(text: string): string {
+    const lines = text.trim().split("\n");
+    while (lines.length > 0 && (HEADING_LINE.test(lines[0]) || lines[0].trim() === "")) {
+        lines.shift();
+    }
+    const blank = lines.findIndex((l) => l.trim() === "");
+    const para = (blank < 0 ? lines : lines.slice(0, blank)).join(" ").trim();
+    const bold = LEAD_BOLD.exec(para);
+    if (bold != null) {
+        return plainMarkdown(bold[2]);
+    }
+    const plain = plainMarkdown(para);
+    return FIRST_SENTENCE.exec(plain)?.[1] ?? plain;
+}
+
 export type JudgeTone = "success" | "warning" | "error";
 
 const STANCE_TONE: Record<string, JudgeTone> = { agrees: "success", partly: "warning", disagrees: "error" };
@@ -102,6 +161,36 @@ export function judgeArrival(prev: JudgeRecord[] | null, next: JudgeRecord[]): J
         return "start";
     }
     return next.some((r) => isJudgeWorking(before.get(r.id)!) && !isJudgeWorking(r)) ? "land" : null;
+}
+
+export type JudgeSendState = "unsent" | "staged" | "sent";
+
+// the action row's state. Staged means the verdict rides with the composer's next message, so a view with no composer
+// (Terminal) reads it as unsent
+export function judgeSendState(r: JudgeRecord, stagedId: string | null, hasComposer: boolean): JudgeSendState {
+    if (r.sentts != null) {
+        return "sent";
+    }
+    return hasComposer && stagedId === r.id ? "staged" : "unsent";
+}
+
+// the agent's staged verdict after a fresh list: the newest verdict landing unsent while the agent shows Rendered is
+// staged; a newer judge starting, or the staged record sent or gone, clears it
+export function stagedAfterList(
+    staged: string | null,
+    arrival: JudgeArrival,
+    records: JudgeRecord[],
+    renders: boolean
+): string | null {
+    if (arrival === "start") {
+        return null;
+    }
+    const newest = shownJudge(records);
+    if (arrival === "land" && renders && newest != null && judgeView(newest) === "verdict" && newest.sentts == null) {
+        return newest.id;
+    }
+    const kept = records.find((r) => r.id === staged);
+    return kept != null && kept.sentts == null ? kept.id : null;
 }
 
 const JUDGE_TAB = { kind: "judge" } as const;
