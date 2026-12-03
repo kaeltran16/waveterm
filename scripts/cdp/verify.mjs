@@ -1,12 +1,16 @@
 // One-command verification runner. Attaches to the running dev app over CDP, runs each scenario
 // (arrange -> goto -> shot -> assert -> teardown), prints a PASS/FAIL table, writes a contact sheet,
-// and exits nonzero on any failure. Usage: node scripts/cdp/verify.mjs [name...]
+// and exits nonzero on any failure. Usage: node scripts/cdp/verify.mjs [--same-page] [name...]
+//
+// --same-page runs every scenario in the page the first one started on, with no reload between them, to check that
+// a scenario's teardown leaves nothing the next one's arrange trips on.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { attach } from "./attach.mjs";
 import { contactSheetHtml, exitCode, formatResults, shotsManifest, shotsUnder } from "./report.mjs";
 import { SCENARIOS } from "./scenarios.mjs";
 
 const only = process.argv.slice(2).filter((a) => !a.startsWith("-"));
+const samePage = process.argv.includes("--same-page");
 const chosen = only.length ? SCENARIOS.filter((s) => only.includes(s.name)) : SCENARIOS;
 if (!chosen.length) {
     console.error(`no scenarios matched ${JSON.stringify(only)}. available: ${SCENARIOS.map((s) => s.name).join(", ")}`);
@@ -49,7 +53,7 @@ for (const [i, scenario] of chosen.entries()) {
     try {
         // each scenario after the first starts on a fresh page: front-end state an earlier one left made a step
         // fail in Final's order that passed alone (rendered-bs-mockup, 14 of 14 alone)
-        if (i > 0) await h.reload();
+        if (i > 0 && !samePage) await h.reload();
         ctx = await scenario.arrange(h);
         await h.goto(scenario.surface);
         await h.shot(`cdp-shots/${scenario.name}.png`);

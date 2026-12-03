@@ -70,6 +70,8 @@ export const R = {
 const HUB_LIVE = 5;
 const HUB_WAITS = 2;
 
+const blockId = (k) => `cthumbs-blk-${k}`;
+
 const KEY = { ft: `${NAME}:ft-final`, rf: `${NAME}:rf-ask`, av: `${NAME}:av-plan`, kf: `${NAME}:kf-land` };
 
 function fixture(now) {
@@ -80,7 +82,7 @@ function fixture(now) {
         project: S[k].project,
         agent: "claude",
         transcriptPath: tx(k),
-        blockId: `cthumbs-blk-${k}`,
+        blockId: blockId(k),
         ...over,
     });
     const roster = [
@@ -1131,7 +1133,12 @@ export const cockpitThumbs = {
                 const A = await mod("app/view/agents/attentionstore.ts");
                 const T = await mod("app/view/agents/shelltasksstore.ts");
                 const L = await mod("app/view/agents/cockpitlayoutstore.ts");
+                const K = await mod("app/view/agents/agentcontrollerstore.ts");
                 L.resetLayout(6, false);
+                // Enter onto the Agent surface mounts a terminal whose controller start wavesrv refuses for a fixture
+                // block; the refusal outlives the roster and reads the session idle (withStartError), so the next
+                // arrange's first sight dismisses a Working session into the Idle line
+                for (const b of ${JSON.stringify(Object.keys(S).map(blockId))}) globalStore.set(K.getStartErrorAtom(b), undefined);
                 localStorage.removeItem(${JSON.stringify(DEV_ITEMS_KEY)});
                 globalStore.set(C.cockpitZoomAtom, null);
                 globalStore.set(C.cockpitRunsAtom, (prev) => {

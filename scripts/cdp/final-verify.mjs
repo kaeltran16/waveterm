@@ -6,7 +6,9 @@
 // Exit 0 passes, verify.mjs's nonzero code fails, and EXIT_UNVERIFIED with the reason as the last stdout line means
 // the UI could not be checked at all.
 //
-//   ARC_FINAL_OUT=<dir> node scripts/cdp/final-verify.mjs [--isolate-claude-config] [scenario...]
+//   ARC_FINAL_OUT=<dir> node scripts/cdp/final-verify.mjs [--isolate-claude-config] [--same-page] [scenario...]
+//
+// --same-page passes on to verify.mjs, which then runs the scenarios in one page with no reload between them.
 //
 // --isolate-claude-config gives the dev app CLAUDE_CONFIG_DIR=<store>/claude, so a scenario that switches claude's
 // credential writes there and never into the user's real ~/.claude. Without it the env passes through unchanged.
