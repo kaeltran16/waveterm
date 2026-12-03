@@ -58,11 +58,16 @@ function inject(scenarioName) {
         console.error(`unknown scenario "${scenarioName}". options: ${Object.keys(SCENARIOS).join(", ")}`);
         process.exit(1);
     }
-    const roster = build(Date.now());
-    const { ok, errors } = validateScenario(roster);
+    const data = build(Date.now());
+    const { ok, errors } = validateScenario(data);
     if (!ok) {
         console.error(`scenario invalid:\n  ${errors.join("\n  ")}`);
         process.exit(1);
+    }
+    // only the roster has a live path: efforts, runs and dags reach the cockpit through the fixture path alone
+    const roster = Array.isArray(data) ? data : data.agents;
+    if (!Array.isArray(data)) {
+        console.log(`note: "${scenarioName}" injects its agents only; for its efforts, runs and dags use npm run cockpit:fixtures`);
     }
     const tdir = mkdtempSync(join(tmpdir(), "wave-fake-"));
     const created = [];
