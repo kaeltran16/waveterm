@@ -209,7 +209,13 @@ export class AgentsViewModel implements ViewModel {
         });
         this.lineageAtom = lineageAtomFor(this.agentsAtom);
         this.treeRowsAtom = atom((get) =>
-            buildAgentTree(get(this.agentsAtom), get(this.lineageAtom), get(treeFoldsAtom), get(this.focusIdAtom))
+            buildAgentTree(
+                get(this.agentsAtom),
+                get(this.lineageAtom),
+                get(treeFoldsAtom),
+                get(this.focusIdAtom),
+                get(conductorsAtom)
+            )
         );
         this.focusOrderAtom = atom((get) => treeFocusOrder(get(this.treeRowsAtom), get(this.terminalsAtom)));
         this.endedWorkerAtom = endedWorkerAtomFor(this.focusIdAtom, this.lineageAtom);
