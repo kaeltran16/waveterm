@@ -135,16 +135,25 @@ export function rendersNow(model: AgentsViewModel, agentId: string): boolean {
     return transcriptLook(agentId, rendered);
 }
 
-// the finished rows whose pane was seeded this session: a closed tab stays closed, so the app never forgets one
+// the rows whose pane was seeded this session: a closed tab stays closed, so the app never forgets one
 const seededRows = new Set<string>();
 
 // a finished row's first focus opens its tabs (finishedRowTabs) into an empty workspace, the first one active and
 // Changes behind it unseen. A row the lineage has not placed yet is tried again on a later call
 export function seedFinishedRow(agentId: string, lineage: Lineage): void {
+    seedRow(agentId, finishedRowTabs(agentId, lineage));
+}
+
+// a conductor's first focus opens its initiative, the work it conducts, as a finished row's opens its record
+export function seedConductorRow(agentId: string, effortId: string): void {
+    seedRow(agentId, [{ kind: "initiative", effortId }]);
+}
+
+function seedRow(agentId: string, tabs: WorkspaceTab[]): void {
     if (seededRows.has(agentId)) {
         return;
     }
-    const [first, ...rest] = finishedRowTabs(agentId, lineage);
+    const [first, ...rest] = tabs;
     if (first == null) {
         return;
     }

@@ -701,7 +701,22 @@ async function treeGateToneSteps(h, ctx) {
             const selected = globalStore.get(S.selectedTaskIdAtom);
             M.closeDagModal();
             await until(() => !document.querySelector("[data-dag-modal-kind]"), 4000);
-            return { modal, selected };`);
+            // with the lead in Rendered, the same click opens the task's tab beside the lead's transcript instead
+            const R = await mod("app/view/agents/renderedmode.ts");
+            const W = await mod("app/view/agents/workspacestore.ts");
+            const model = ${LIVE_MODEL};
+            const lead = ${JSON.stringify(LIVE_IDS.leadA)};
+            const key = "task:" + ${JSON.stringify(ctx.live.A.runId)} + ":" + ${JSON.stringify(NO_SESSION_TASK)};
+            const prevView = globalStore.get(R.viewModeAtom(lead));
+            globalStore.set(R.viewModeAtom(lead), "rendered");
+            globalStore.set(model.surfaceAtom, "agent");
+            await until(() => treeRow(${JSON.stringify(taskLabel(NO_SESSION_TASK))}), 8000);
+            treeRow(${JSON.stringify(taskLabel(NO_SESSION_TASK))})?.click();
+            const tabbed = await until(() => globalStore.get(W.workspaceAtom(lead)).active === key, 8000);
+            const beside = { tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), modal: !!document.querySelector("[data-dag-modal-kind]") };
+            W.closeWorkspaceTab(lead, key);
+            globalStore.set(R.viewModeAtom(lead), prevView);
+            return { modal, selected, beside };`);
         await h.goto("agent");
         return { ...read, click };
     };
@@ -711,17 +726,21 @@ async function treeGateToneSteps(h, ctx) {
         r.t5?.sub === r.error &&
         r.noSession?.dot === r.error &&
         r.click?.modal === true &&
-        r.click?.selected === NO_SESSION_TASK;
+        r.click?.selected === NO_SESSION_TASK &&
+        r.click?.beside?.tabbed === true &&
+        r.click.beside.focus === LIVE_IDS.leadA &&
+        r.click.beside.surface === "agent" &&
+        r.click.beside.modal === false;
     const wide = ctx.seededNoSession ? await failedRows() : { seedError: ctx.seedError };
     await h.shot("cdp-shots/agent-tree-rail-p3-failed-rows.png");
-    rec("9d. at 1600, t-5 and t-7 draw the error dot, and a failed row with no session opens the DAG modal at it (D18)", failedOk(wide), wide);
+    rec("9d. at 1600, t-5 and t-7 draw the error dot, and a failed row with no session opens the DAG modal at it, or with its lead in Rendered its Task tab beside the lead (D18)", failedOk(wide), wide);
     await h.cdp("Emulation.setDeviceMetricsOverride", LIVE_NARROW);
     await polishNap(800);
     const narrow = ctx.seededNoSession ? await failedRows() : { seedError: ctx.seedError };
     await h.shot("cdp-shots/agent-tree-rail-p3-failed-rows-1000.png");
     await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
     await polishNap(500);
-    rec("9e. at 1000x700, the same: error dots, and the no-session row opens the DAG modal at it (D18)", failedOk(narrow), narrow);
+    rec("9e. at 1000x700, the same: error dots, and the no-session row opens the DAG modal at it, or its Task tab beside a Rendered lead (D18)", failedOk(narrow), narrow);
     if (ctx.seededNoSession) {
         await seedNoSessionFailed(h, ctx, false);
         ctx.seededNoSession = false;

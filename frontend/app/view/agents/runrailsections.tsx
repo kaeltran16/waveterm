@@ -134,23 +134,25 @@ export function openRunDag(model: AgentsViewModel, run: RunInfo, taskId?: string
 
 // openRunBeside opens a run's link: in the Rendered view, its Run tab beside the transcript of the agent the link
 // sits in (a new tab on view, an open one as it was); anywhere else, or with Ctrl held, the run as it opened before.
-// A quick run opens its own agent instead: its transcript is the run, and the tree already gives it a row.
+// A quick run opens its own agent instead: its transcript is the run, and the tree already gives it a row. True when
+// the Run tab opened beside.
 export function openRunBeside(
     model: AgentsViewModel,
     agentId: string | undefined,
     runId: string,
     event?: React.MouseEvent,
     view: RunView = "tasks"
-): void {
+): boolean {
     const own = runAgentOf(globalStore.get(model.lineageAtom), globalStore.get(model.agentsAtom), runId);
     if (own != null) {
         void openOrPeek(model, { kind: "agent", tabId: own.id }, event);
-        return;
+        return false;
     }
     if (agentId && openBeside(model, agentId, { kind: "run", runId, view }, event)) {
-        return;
+        return true;
     }
     void openOrPeek(model, { kind: "run", runId }, event);
+    return false;
 }
 
 // useRunAsks is the open questions on a run, yours first. A rail with no run gets none.

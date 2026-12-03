@@ -209,6 +209,27 @@ export default (kit) => {
                     return [ok, { auto, clicked, opened, back, ...r }];
                 });
 
+                await step("the tree row's run link opens the same Run tab beside the transcript, staying on the Agent surface", async () => {
+                    const clicked = await h.ev(`(() => {
+                        const b = document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.agentId}"] [data-brainstorm-tree-line] button');
+                        if (!b) return false;
+                        b.click();
+                        return true;
+                    })()`);
+                    const opened = await polishWaitFor(h, `document.querySelector('[data-workspace-run="${RUN_ID}"]') != null`, WAIT_MS);
+                    const r = await agentPage(
+                        h,
+                        `const W = await mod("app/view/agents/workspacestore.ts");
+                        const model = agentsModel();
+                        const out = { active: globalStore.get(W.workspaceAtom(${JSON.stringify(ctx.agentId)})).active, surface: globalStore.get(model.surfaceAtom) };
+                        W.closeWorkspaceTab(${JSON.stringify(ctx.agentId)}, "run:${RUN_ID}");
+                        return out;`
+                    );
+                    await h.shot(SHOT("2b", "tree-link"));
+                    const ok = clicked && opened && r.active === `run:${RUN_ID}` && r.surface === "agent";
+                    return [ok, { clicked, opened, ...r }];
+                });
+
                 await step("a removed brainstorm with no close record is the gone card on the Brainstorm header, the run worktree's line and the path in the body, and the header draws no Brainstorm switch in Rendered", async () => {
                     // the run's start left the Brainstorm tab open, which folds the card to its row
                     await brainstormTab(h, ctx, false);

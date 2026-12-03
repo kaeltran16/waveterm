@@ -80,6 +80,7 @@ import { useFinalStageView } from "./finalstageviews";
 import { LEAD_MARK_CLASS, leadMark } from "./leadcardmodel";
 import {
     isEndedWorkerId,
+    leadAgentOf,
     leadDisplayName,
     runAgentsOf,
     runProgress,
@@ -103,7 +104,8 @@ import {
     useRunInfo,
 } from "./runlineagestore";
 import { dagProgressLabel, finishedRunLabel, runComplete, runStatusView } from "./runmodel";
-import { openRunDag } from "./runrailsections";
+import { openRunBeside, openRunDag } from "./runrailsections";
+import { openBeside } from "./workspacestore";
 import { FINAL_FILL, finalSlot, SEG_FILL, taskStrip, treeStripLabel } from "./runstrip";
 import {
     getSubagentExpandAtom,
@@ -357,13 +359,16 @@ function PaneChip({
 }
 
 // replaces a row's branch text while the agent brainstorms (its brainstorm chip names it); a finished one links to
-// the run it started
+// the run it started, opened as the Run tab beside the agent's transcript, the click then reaching the row so the
+// agent takes focus
 function BrainstormTreeLine({
     model,
+    agentId,
     f,
     wait,
 }: {
     model: AgentsViewModel;
+    agentId: string;
     f: BrainstormFile;
     wait: BrainstormWait | null;
 }) {
@@ -377,8 +382,9 @@ function BrainstormTreeLine({
                 <button
                     type="button"
                     onClick={(e) => {
-                        e.stopPropagation();
-                        fireAndForget(() => openTarget(model, { kind: "run", runId: line.runId! }));
+                        if (!openRunBeside(model, agentId, line.runId!, e)) {
+                            e.stopPropagation();
+                        }
                     }}
                     title="Open the run"
                     className="min-w-0 cursor-pointer truncate text-left text-ink-mid hover:underline"
@@ -894,6 +900,7 @@ function ParentRow({
                             {brainstormFile != null ? (
                                 <BrainstormTreeLine
                                     model={model}
+                                    agentId={agent.id}
                                     f={brainstormFile}
                                     wait={brainstormWait}
                                 />
@@ -1084,12 +1091,24 @@ function WorkerRow({
     });
     const title = nested ? agent?.name || task.id : task.label || task.id;
 
-    // a row with no session to open, such as a task that failed before one existed, opens the run's DAG at it
+    // a row with no session to open, such as a task that failed before one existed, opens its Task tab beside the run
+    // lead's transcript and focuses the lead; with no lead pane to show it (no lead tab, Terminal view, Ctrl held), the
+    // run's DAG at it
     const opens = focusKey != null || !nested;
-    const select = () => {
+    const openTask = (e: React.MouseEvent) => {
+        const lineage = globalStore.get(model.lineageAtom);
+        const lead = leadAgentOf(lineage, globalStore.get(model.agentsAtom), run.runId);
+        if (lead != null && openBeside(model, lead.id, { kind: "task", runId: run.runId, taskId: task.id }, e)) {
+            globalStore.set(model.focusIdAtom, lead.id);
+            globalStore.set(model.focusReplyAtom, false);
+            return;
+        }
+        openRunDag(model, run, task.id, e);
+    };
+    const select = (e: React.MouseEvent) => {
         if (focusKey == null) {
             if (!nested) {
-                openRunDag(model, run, task.id);
+                openTask(e);
             }
             return;
         }

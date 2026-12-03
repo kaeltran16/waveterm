@@ -19,6 +19,7 @@ import {
     openWorkspaceTab,
     pushWorkspaceTab,
     rendersNow,
+    seedConductorRow,
     seedFinishedRow,
     setWorkspaceCollapsed,
     toggleWorkspaceCollapsed,
@@ -281,5 +282,13 @@ describe("seedFinishedRow", () => {
         const placed = { ...lineage, roles: { [id]: { kind: "worker", leadRunId: "r", taskId: "t-4" } } } as Lineage;
         seedFinishedRow(id, placed);
         expect(globalStore.get(workspaceAtom(id)).tabs.map((t) => t.kind)).toEqual(["task", "changes"]);
+    });
+
+    it("a conductor's first focus opens its initiative active", () => {
+        const id = freshId("cond");
+        seedConductorRow(id, "e-1");
+        const ws = globalStore.get(workspaceAtom(id));
+        expect(ws.tabs).toEqual([{ kind: "initiative", effortId: "e-1" }]);
+        expect(ws.active).toBe("initiative:e-1");
     });
 });
