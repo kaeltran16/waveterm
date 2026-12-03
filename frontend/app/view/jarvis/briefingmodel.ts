@@ -548,7 +548,7 @@ export function ackableRuns(rows: QueueRow[]): { channelId: string; runId: strin
         .map((r) => ({ channelId: r.channelId, runId: r.runId! }));
 }
 
-const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
+export const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     ask: "asks",
     failed: "failed",
     blocked: "blocked",
