@@ -34,6 +34,8 @@ import { AgentHeader } from "./agentheader";
 import { AgentLaunchHero } from "./agentlaunchhero";
 import { AgentTree } from "./agenttree";
 import { compactedSummary } from "./brainstormmodel";
+import { conductorsAtom } from "./conductorstore";
+import { bareEffortId } from "./initiativecards";
 import { BrainstormPane } from "./brainstormpane";
 import { brainstormAtom } from "./brainstormstore";
 import { CanvasPane } from "./canvaspane";
@@ -55,7 +57,7 @@ import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { paneShape } from "./workspacemodel";
 import { WorkspacePane } from "./workspacepane";
-import { seedFinishedRow, workspaceAtom } from "./workspacestore";
+import { seedConductorRow, seedFinishedRow, workspaceAtom } from "./workspacestore";
 
 export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: string }) {
     const focusId = useAtomValue(model.focusIdAtom);
@@ -125,13 +127,20 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
         }
     }, [agent?.id, focusId, model]);
 
-    // a finished row's first focus this session opens its tabs, once its lineage places it
+    // a row's first focus this session opens its tabs: a finished row's once its lineage places it, a conductor's
+    // initiative once the efforts load
     const lineage = useAtomValue(model.lineageAtom);
+    const conductorEffort = useAtomValue(conductorsAtom)[agent?.id ?? ""]?.oref;
     useEffect(() => {
-        if (agent != null) {
+        if (agent == null) {
+            return;
+        }
+        if (conductorEffort != null) {
+            seedConductorRow(agent.id, bareEffortId(conductorEffort));
+        } else {
             seedFinishedRow(agent.id, lineage);
         }
-    }, [agent?.id, lineage]);
+    }, [agent?.id, lineage, conductorEffort]);
 
     // the stage's row becomes its verifier's session once that is in the roster, and the focus goes with the row
     const stageFocusId = stage ? finalRowFocusId(stage.run, agents) : undefined;

@@ -23,7 +23,7 @@ const acting = { state: "working" as AgentVM["state"], acting: true };
 const asking = { state: "asking" as AgentVM["state"], acting: false };
 
 const muted = { tone: "muted", pulse: false } as const;
-const chunks = { text: "3/9 chunks · Pause gate", tone: "muted", done: false } as const;
+const chunks = { text: "3/9 chunks", tone: "muted", done: false, detail: "Pause gate" } as const;
 
 describe("conductorRow", () => {
     it.each<[string, Partial<EffortAutonomy>, Partial<EffortSummary>, ConductorRowView]>([
@@ -45,30 +45,10 @@ describe("conductorRow", () => {
                 tint: true,
             },
         ],
-        [
-            "paused",
-            { state: "paused" },
-            {},
-            { mark: muted, word: { text: "paused", tone: "muted" }, line: chunks, tint: false },
-        ],
-        [
-            "usage",
-            { state: "usage" },
-            {},
-            { mark: muted, word: { text: "usage limit", tone: "muted" }, line: chunks, tint: false },
-        ],
-        [
-            "stopped",
-            { state: "stopped" },
-            {},
-            { mark: muted, word: { text: "stopping", tone: "muted" }, line: chunks, tint: false },
-        ],
-        [
-            "review",
-            { state: "review" },
-            {},
-            { mark: muted, word: { text: "review", tone: "muted" }, line: chunks, tint: false },
-        ],
+        ["paused", { state: "paused" }, {}, { mark: muted, line: chunks, tint: false }],
+        ["usage", { state: "usage" }, {}, { mark: muted, line: chunks, tint: false }],
+        ["stopped", { state: "stopped" }, {}, { mark: muted, line: chunks, tint: false }],
+        ["review", { state: "review" }, {}, { mark: muted, line: chunks, tint: false }],
         [
             "done",
             { state: "done" },
@@ -102,10 +82,7 @@ describe("conductorRow", () => {
         expect(conductorRow(effort({ state }), session, runsLive).mark).toEqual(want);
     });
 
-    it.each(["paused", "usage", "stopped", "review", "checkin"])(
-        "an asking session gives no autonomy word (%s)",
-        (state) => {
-            expect(conductorRow(effort({ state, baseline: 6 }), asking, false).word).toBeUndefined();
-        }
-    );
+    it("an asking session gives no check-in word", () => {
+        expect(conductorRow(effort({ state: "checkin", baseline: 6 }), asking, false).word).toBeUndefined();
+    });
 });

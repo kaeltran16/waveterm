@@ -489,6 +489,40 @@ func TestApplyOpsSetChunkStageUnknownChunk(t *testing.T) {
 	expectErrCode(t, err, "EC-UNKNOWN-CHUNK")
 }
 
+func TestApplyOpsSetChunkWake(t *testing.T) {
+	cases := []struct {
+		name    string
+		chunk   string
+		wake    int64
+		errCode string
+	}{
+		{"sets it", "Phase 3", effortNow + 1000, ""},
+		{"0 clears it", "Phase 3", 0, ""},
+		{"a negative time is refused", "Phase 3", -1, "EC-INVALID-WAKE"},
+		{"an unknown chunk is refused", "nope", effortNow, "EC-UNKNOWN-CHUNK"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := mkEffort()
+			e.Chunks[2].WakeTs = 5
+			err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "setChunkWake", Chunk: tc.chunk, WakeTs: tc.wake}}, "", effortNow)
+			if tc.errCode != "" {
+				expectErrCode(t, err, tc.errCode)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.Chunks[2].WakeTs != tc.wake || len(e.Chunks[2].Notes) != 1 {
+				t.Fatalf("chunk = %+v, want wake %d and one trail note", e.Chunks[2], tc.wake)
+			}
+			if len(e.Events) != 0 {
+				t.Fatalf("a wake is trail-only, got events %+v", e.Events)
+			}
+		})
+	}
+}
+
 func TestApplyOpsAddChunkWithStage(t *testing.T) {
 	e := mkEffort()
 	err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "addChunk", Label: "Phase 4", Stage: " Rollout "}}, "", effortNow)

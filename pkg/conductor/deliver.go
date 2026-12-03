@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -75,6 +76,8 @@ type sessionState struct {
 	// freshDue owes a fresh session at the next delivery of lines; freshHeld marks one started since a compaction last
 	// brought the share under compactAtBoundaryPct, so no other follows it
 	freshDue, freshHeld bool
+	// idleTold is the idle line owed in this idle stretch; kept in memory, since a restarted Arc owes it again
+	idleTold bool
 }
 
 // shareCheck tracks the first share reported in the turn after a compaction ended, the one that tells whether it
@@ -249,7 +252,7 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		return true
 	}
 	sendLine(s.blockId, strings.Join(lines, "\n"))
-	drop(ctx, effortOID, len(lines))
+	delivered(ctx, effortOID, s, lines)
 	return false
 }
 
@@ -279,7 +282,7 @@ func resumeLocked(ctx context.Context, e *waveobj.Effort, s *session, lines []st
 	}
 	// a compaction its stopped process left unfinished is not coming
 	st.compactDone()
-	drop(ctx, effortOID, len(lines))
+	delivered(ctx, effortOID, s, lines)
 }
 
 // freshDue reports a fresh session owed to a handed-off claude conductor whose last compaction freed too little.
@@ -297,7 +300,7 @@ func freshLocked(ctx context.Context, e *waveobj.Effort, s *session, st *session
 	log.Printf("conductor: started a fresh session for the conductor of initiative %s: its compaction stopped freeing room", e.OID)
 	st.compactDone()
 	st.ctxPct, st.shareCheck, st.freshDue, st.freshHeld = 0, shareUnchecked, false, true
-	drop(ctx, e.OID, len(lines))
+	delivered(ctx, e.OID, s, lines)
 }
 
 // compactDue reports a compaction owed before the lines: only a handed-off claude conductor's, at a chunk boundary
@@ -307,6 +310,14 @@ func compactDue(a *waveobj.EffortAutonomy, st *sessionState, lines []string) boo
 		return false
 	}
 	return st.ctxPct >= compactAnyPct || (st.ctxPct >= compactAtBoundaryPct && hasBoundary(lines))
+}
+
+// delivered clears the lines just handed over; any but the idle line starts a new idle stretch.
+func delivered(ctx context.Context, effortOID string, s *session, lines []string) {
+	drop(ctx, effortOID, len(lines))
+	if slices.ContainsFunc(lines, func(l string) bool { return l != lineIdle }) {
+		stateOf(s.blockId).idleTold = false
+	}
 }
 
 func hasBoundary(lines []string) bool {

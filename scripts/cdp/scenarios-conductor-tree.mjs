@@ -5,8 +5,8 @@
 // into the object store, as loadDevMockRoster does at boot. Conductor tabs are named as the conductor names them
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
-// Steps: main, main-acting, main-menu, main-landed, main-fold, main-open-beside, main-open, states, cases-asking, cases-long,
-// cases-leadless, gone.
+// Steps: main, main-acting, main-menu, main-landed, main-fold, main-focus-seeds, main-open-beside, main-open, states,
+// cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -53,14 +53,15 @@ const ROWS = `(() => {
     });
 })()`;
 
-// a conductor row as it draws: its mark, title, word or badge, fold chip and line
+// a conductor row as it draws: its mark, title, word or badge, fold chips, pane tag and line
 const COND_ROW = (id) => `(() => {
     const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
     const tone = (el) => el?.getAttribute("class")?.match(/\\btext-(muted|warning|success|accent|error)\\b/)?.[1] ?? null;
     const row = document.querySelector('[data-agent-tree] [data-tree-row="conductor"] > [data-tree-agent="${id}"]');
     if (row == null) return null;
     const mark = row.querySelector("svg[data-tree-mark]");
-    const chip = [...row.querySelectorAll("button[aria-label]")].find((b) => /^(Hide|Show) runs$/.test(b.getAttribute("aria-label")));
+    const folds = [...row.querySelectorAll("button[aria-label]")].filter((b) => /^(Hide|Show) /.test(b.getAttribute("aria-label")));
+    const chip = folds.find((b) => /^(Hide|Show) runs$/.test(b.getAttribute("aria-label")));
     const line = row.querySelector("[data-conductor-line]");
     const word = row.querySelector("[data-conductor-word]");
     const badge = [...row.querySelectorAll("span")].find((s) => /^\\d+ asking$/.test(flat(s)));
@@ -72,7 +73,9 @@ const COND_ROW = (id) => `(() => {
         word: word ? { text: flat(word), tone: tone(word) } : null,
         badge: badge ? flat(badge) : null,
         chip: chip ? { text: flat(chip), aria: chip.getAttribute("aria-label") } : null,
-        line: line ? { text: flat(line), tone: tone(line), check: line.querySelector("svg") != null } : null,
+        otherFolds: folds.filter((b) => b !== chip).map(flat),
+        pane: row.querySelector("button[aria-pressed]") != null,
+        line: line ? { text: flat(line), tone: tone(line), check: line.querySelector("svg") != null, title: line.getAttribute("title") } : null,
         tint: (row.getAttribute("class") ?? "").includes("bg-warning/[0.06]"),
     };
 })()`;
@@ -175,7 +178,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             }
             const { f } = ctx;
             const e = f.effort;
-            const chunks = `${e.done}/${e.total} chunks · ${e.activechunk}`;
+            const chunks = `${e.done}/${e.total} chunks`;
             const condTitle = `Conductor: ${e.title}`;
 
             // main
@@ -189,7 +192,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             const startedAt = at((r) => r.id === STARTED);
             const landedAt = at((r) => r.kind === "landed");
             rec(
-                "main: cond-work standing by with its live run reads an accent, still compass, `Conductor: <title>`, chip `4 runs` open and `{done}/{total} chunks · {activechunk}`; under it the live run (depth 1), its two workers (depth 2), the started agent (depth 1), `3 runs landed` (depth 1), in that order; the user's run and agent at depth 0",
+                "main: cond-work standing by with its live run reads an accent, still compass, `Conductor: <title>`, chip `4 runs` open and `{done}/{total} chunks` whose tooltip names the active chunk; under it the live run (depth 1), its two workers (depth 2), the started agent (depth 1), `3 runs landed` (depth 1), in that order; the user's run and agent at depth 0",
                 main.cond?.compass &&
                     main.cond.mark === "accent" &&
                     main.cond.pulse === false &&
@@ -198,6 +201,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                     main.cond.chip.aria === "Hide runs" &&
                     main.cond.line?.text === chunks &&
                     main.cond.line.tone === "muted" &&
+                    main.cond.line.title?.startsWith(e.activechunk) &&
                     leadAt >= 0 &&
                     nested[leadAt].depth === 1 &&
                     workersAt.every((i) => i > leadAt && nested[i].depth === 2) &&
@@ -321,18 +325,31 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 globalStore.set(agentsModel().surfaceAtom, "agent");
                 return true;`
             );
-            // main-open-beside: in Rendered view the line opens the Initiative tab beside the conductor's transcript
+            // main-focus-seeds: in Rendered view the conductor's first focus opens its Initiative tab; closed, the tab
+            // stays closed on the next focus. main-open-beside: then the line opens it again beside the transcript
             const beside = await agentPage(
                 h,
                 `const R = await mod("app/view/agents/renderedmode.ts");
                 const W = await mod("app/view/agents/workspacestore.ts");
                 const model = agentsModel();
-                globalStore.set(R.viewModeAtom(${JSON.stringify(COND)}), "rendered");
-                document.querySelector('[data-agent-tree] [data-tree-agent="${COND}"] [data-conductor-line]')?.click();
+                const cond = ${JSON.stringify(COND)};
                 const key = ${JSON.stringify(`initiative:${oid}`)};
-                const tabbed = await until(() => globalStore.get(W.workspaceAtom(${JSON.stringify(COND)})).active === key, ${WAIT_MS});
+                const active = () => globalStore.get(W.workspaceAtom(cond)).active;
+                W.forgetFinishedRows([cond]);
+                W.closeWorkspaceTab(cond, key);
+                globalStore.set(R.viewModeAtom(cond), "rendered");
+                document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
+                const seeded = await until(() => active() === key, ${WAIT_MS});
+                W.closeWorkspaceTab(cond, key);
+                globalStore.set(model.focusIdAtom, ${JSON.stringify(FOCUS)});
+                await nap(300);
+                document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
+                await nap(600);
+                const reseeded = active() === key;
+                document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"] [data-conductor-line]')?.click();
+                const tabbed = await until(() => active() === key, ${WAIT_MS});
                 await nap(400);
-                return { tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
+                return { seeded, reseeded, tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
             );
             await h.shot(SHOT(5, "main-open-beside"));
             await agentPage(
@@ -347,6 +364,11 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             await focusAgent(h, FOCUS);
             await clearStartErrors(h, f);
             rec(
+                "main-focus-seeds: in Rendered view the conductor's first focus opens its Initiative tab, and once closed a later focus leaves it closed",
+                beside?.seeded === true && beside.reseeded === false,
+                JSON.stringify(beside)
+            );
+            rec(
                 "main-open-beside: in Rendered view clicking the chunk line focuses the conductor and opens its Initiative tab beside the transcript, staying on the Agent surface",
                 beside?.tabbed === true && beside.tabShown && beside.focus === COND && beside.surface === "agent",
                 JSON.stringify(beside)
@@ -359,6 +381,37 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                     open.before === FOCUS &&
                     open.after === FOCUS,
                 JSON.stringify(open)
+            );
+
+            // lean: a shell task of the conductor's own nests under it but puts no chip on its row, nor does a pane tag
+            await agentPage(
+                h,
+                `const T = await mod("app/view/agents/shelltasksstore.ts");
+                globalStore.set(T.shellTasksByIdAtom, (prev) => ({ ...prev,
+                    [${JSON.stringify(COND)}]: [{ id: "ct1", kind: "shell", description: "wsh agents wait 8d46a073" }] }));
+                return true;`
+            );
+            const taskShown = await agentPage(
+                h,
+                `return until(() => document.querySelector('[data-agent-tree] [data-shell-task="ct1"]') != null, ${WAIT_MS});`
+            );
+            await agentPage(h, `await nap(300); return true;`);
+            const lean = { cond: await condRow(h), taskShown };
+            await h.shot(SHOT(6, "lean"));
+            await agentPage(
+                h,
+                `const T = await mod("app/view/agents/shelltasksstore.ts");
+                globalStore.set(T.shellTasksByIdAtom, (prev) => { const { [${JSON.stringify(COND)}]: _, ...rest } = prev; return rest; });
+                return true;`
+            );
+            rec(
+                "lean: with a shell task of its own, the conductor row shows its full title, the `4 runs` chip and no other fold chip or pane tag, while the task still lists under it",
+                lean.cond?.title === condTitle &&
+                    lean.cond.chip?.text === "4 runs" &&
+                    lean.cond.otherFolds.length === 0 &&
+                    lean.cond.pane === false &&
+                    lean.taskShown === true,
+                JSON.stringify(lean)
             );
 
             // states: each autonomy state's mark, word, line and tint, cond-work standing by with its live run
@@ -379,10 +432,10 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                         tint: true,
                     },
                 ],
-                ["paused", {}, {}, { mark: "muted", word: { text: "paused", tone: "muted" }, line: chunks, lineTone: "muted" }],
-                ["usage", {}, {}, { mark: "muted", word: { text: "usage limit", tone: "muted" }, line: chunks, lineTone: "muted" }],
-                ["stopped", {}, {}, { mark: "muted", word: { text: "stopping", tone: "muted" }, line: chunks, lineTone: "muted" }],
-                ["review", {}, {}, { mark: "muted", word: { text: "review", tone: "muted" }, line: chunks, lineTone: "muted" }],
+                ["paused", {}, {}, { mark: "muted", word: null, line: chunks, lineTone: "muted" }],
+                ["usage", {}, {}, { mark: "muted", word: null, line: chunks, lineTone: "muted" }],
+                ["stopped", {}, {}, { mark: "muted", word: null, line: chunks, lineTone: "muted" }],
+                ["review", {}, {}, { mark: "muted", word: null, line: chunks, lineTone: "muted" }],
                 [
                     "done",
                     {},
@@ -409,7 +462,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             }
             await setEfforts(h, f.efforts);
             rec(
-                "states: kickoff, auto, checkin, paused, usage, stopped, review, done each show the States board's mark tone, word and line (check-in tinted; done green with its check)",
+                "states: kickoff, auto, checkin, paused, usage, stopped, review, done each show the States board's mark tone and line, a word only at check-in (tinted; done green with its check)",
                 seen.every((s) => s.ok),
                 JSON.stringify(seen)
             );

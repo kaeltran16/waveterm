@@ -189,6 +189,38 @@ func TestUnblockedLines(t *testing.T) {
 	}
 }
 
+func TestDueWakesFireOnceInAutoOnly(t *testing.T) {
+	chunks := func() []waveobj.EffortChunk {
+		return []waveobj.EffortChunk{
+			{Label: "due", Status: "pending", WakeTs: now},
+			{Label: "later", Status: "pending", WakeTs: now + 1},
+			{Label: "finished", Status: "done", WakeTs: now - 1},
+			{Label: "none", Status: "pending"},
+		}
+	}
+	for _, state := range allStates {
+		t.Run(state, func(t *testing.T) {
+			cs := chunks()
+			got := DueWakes(&waveobj.EffortAutonomy{State: state}, cs, now)
+			if state != waveobj.EffortAuto_Auto {
+				if got != nil || !reflect.DeepEqual(cs, chunks()) {
+					t.Fatalf("a %s initiative fired %q and left %+v; its wakes must wait", state, got, cs)
+				}
+				return
+			}
+			if want := []string{"initiative: chunk due: due"}; !slices.Equal(got, want) {
+				t.Fatalf("got %q, want %q", got, want)
+			}
+			if cs[0].WakeTs != 0 || cs[2].WakeTs != 0 || cs[1].WakeTs != now+1 {
+				t.Fatalf("wakes after firing %+v: the due ones clear, the later one stays", cs)
+			}
+			if again := DueWakes(&waveobj.EffortAutonomy{State: state}, cs, now); again != nil {
+				t.Fatalf("fired twice: %q", again)
+			}
+		})
+	}
+}
+
 func TestKickoffFileHasEverySection(t *testing.T) {
 	got := KickoffFile("Ship it", Kickoff{Done: "the done line", NotDoing: "no rewrite", FailedIf: "it is slow", Landing: Landing_Branch})
 	for _, want := range []string{"the done line", "no rewrite", "it is slow", Landing_Branch, "Ship it"} {
