@@ -45,6 +45,7 @@ import {
     type CSSProperties,
     type PointerEvent,
     type ReactNode,
+    type RefObject,
 } from "react";
 import { openTarget } from "../jarvis/openref";
 import { entriesToShow } from "./agentrowmodel";
@@ -55,7 +56,7 @@ import { tileNudgesAtom } from "./cockpitlayoutstore";
 import { LeadFooter } from "./cockpitleadfooter";
 import { askSummary, fillEntries, inTurn, type CockpitSession, type SessionState } from "./cockpitsessionmodel";
 import { steppedModel } from "./cockpitsessionstore";
-import { ambientSlideOf, INSTANT, own, ThumbFooter } from "./cockpittilefooter";
+import { ambientSlideOf, INSTANT, NARROW_TILE_PX, own, ThumbFooter } from "./cockpittilefooter";
 import { conductorTile, type ConductorCard, type ConductorControl } from "./conductortile";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
@@ -420,6 +421,13 @@ function useFillRows(area: HTMLElement | null, hold: boolean): number | null {
     return rows;
 }
 
+// whether the tile is under NARROW_TILE_PX wide, so its footer takes its shorter texts
+function useNarrow(face: RefObject<HTMLDivElement>): boolean {
+    const [narrow, setNarrow] = useState(false);
+    useResizeObserver(face, (e) => setNarrow((e.target as HTMLElement).offsetWidth < NARROW_TILE_PX));
+    return narrow;
+}
+
 // plays errorNudge (moment 13) each time the slot's nudge count rises; a tile that only changed slot stays still
 function useTileNudge(slot: number) {
     const count = useAtomValue(tileNudgesAtom)[slot] ?? 0;
@@ -550,6 +558,7 @@ function CockpitThumbnailInner({
     // shrinking only clips it: sized to the tile, a long transcript rewrapped on every frame. The face's border and
     // header around it are the same at any tile size, so they are measured once, before paint
     const faceRef = useRef<HTMLDivElement>(null);
+    const narrow = useNarrow(faceRef);
     const areaRef = useRef<HTMLDivElement>(null);
     const [chrome, setChrome] = useState<{ w: number; h: number } | null>(null);
     useLayoutEffect(() => {
@@ -717,9 +726,9 @@ function CockpitThumbnailInner({
                                     </PaneReveal>
                                 </div>
                                 {initiative != null ? (
-                                    <ConductorFooter session={session} now={now} openTab={openTab} />
+                                    <ConductorFooter session={session} now={now} openTab={openTab} narrow={narrow} />
                                 ) : session.lead != null ? (
-                                    <LeadFooter session={session} now={now} openTab={openTab} />
+                                    <LeadFooter session={session} now={now} openTab={openTab} narrow={narrow} />
                                 ) : (
                                     <ThumbFooter runs={runs} now={now} preview={selected} />
                                 )}

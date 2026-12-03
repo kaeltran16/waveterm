@@ -16,6 +16,15 @@
 // words (an idle conductor as Working, Watching and Your turn), lead (a lead's tile, gone when its approvals turn
 // autonomous), open-tab (a click on the bar of a lead's tile zooms with its Run tab showing), dismiss (d on an idle
 // conductor).
+//
+// The conductor's footer (Task 4) gives the working initiative board Main's 40 chunks, three in progress (one by its
+// run, whose dag and digest are seeded, one by the agent it started, one not yet worked), the paused one none in
+// progress and the check-in one only chunks that wake later. Its steps: main (Now and Next at a wide tile beside a
+// lead's and an ordinary one), paused (Nothing in progress, no working part), wake (Next with its wake), narrow (the
+// short counts, no stage or wake, long names cut on one line), selected (the footer unchanged), open-initiative (a
+// click on the chunk count zooms with the initiative tab), waits-on-you and flash (the run's wait turning yours, the
+// footer washing once), chunk-lands (the next chunk slides up into Now as the count rolls and the bar eases),
+// reduced-motion (the same changes land at once, and no wash).
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -39,8 +48,42 @@ const DEV_ITEMS_KEY = "wave:dev-attention-items";
 const WAIT_KEY = `${NAME}:work-wait`;
 // the Narrow board: eight sessions in a 1440px window
 const VIEW_NARROW_BOARD = { ...VIEW_WIDE, width: 1440, height: 900 };
-// past STRIP_MAX (runstrip.ts)
-const LONG_CHUNKS = { done: 12, active: 2, total: 30 };
+// board Main's initiative, past STRIP_MAX (runstrip.ts): the chunks from its first in progress are named
+const LONG_CHUNKS = { done: 16, active: 3, total: 40 };
+const CHUNK = {
+    bench: "Switchover bench on DEV",
+    restore: "Restore lost detection",
+    alerts: "Alerts merge per entity",
+    firstSeen: "First-seen events fire",
+    history: "Alert history in the portal",
+    thresholds: "Thresholds for each tenant",
+};
+const WORK_NAMED = [CHUNK.bench, CHUNK.restore, CHUNK.alerts, CHUNK.firstSeen, CHUNK.history];
+// the agent the working conductor started (cockpit-fixtures conductors)
+const WORK_AGENT = "cond-work-agent";
+// the working conductor's run's dag: its sixth of nine tasks with two running, which with its agent makes 3 workers
+const WORK_DAG = "8e1f0a2b-1a2b-4c3d-8e4f-5a6b7c8d9e05";
+const WORK_TASKS = ["done", "done", "done", "done", "done", "running", "running", "pending", "pending"];
+const WORK_DIGEST = {
+    dagversion: 1,
+    health: "ok",
+    counts: { total: 9, done: 5, running: 2, stalled: 0, dependencywaiting: 2, attention: 0, recoveredretry: 0, mergeready: 0 },
+    next: {},
+    tasks: [],
+    durations: {},
+    report: {},
+};
+// the Narrow board's long chunk names
+const LONG_NAME = {
+    bench: "Switchover bench on DEV: the new detector passes against today's on every tenant",
+    firstSeen: "First-seen events fire for every entity type the old path covered",
+};
+// a footer at about 55px: a 1px border, the 3px bar and two 20px lines in their padding
+const FOOTER_PX = [53, 57];
+const LINE_PX = 20;
+// board Main's tiles are wider than the narrow line (NARROW_TILE_PX, cockpittilefooter.tsx)
+const VIEW_MAIN = { ...VIEW_WIDE, width: 2200 };
+const NARROW_TILE_PX = 400;
 const LEAD_TASKS = ["done", "done", "done", "running", "running", "running", "pending", "pending"];
 
 function fixture(now) {
@@ -60,17 +103,60 @@ function fixture(now) {
         status: "running",
         createdts: now - 10 * MIN,
         origintranscript: txOf(ID[k]),
+        ...(k === "work" ? { dagoref: WORK_DAG } : {}),
     });
+    const workDag = {
+        otype: "dag",
+        oid: WORK_DAG,
+        id: WORK_DAG,
+        version: 1,
+        runid: RUN.work,
+        channelid: CHANNEL,
+        parallelism: 2,
+        status: "running",
+        failures: 0,
+        createdts: now - 10 * MIN,
+        updatedts: now - MIN,
+        autonomous: true,
+        tasks: WORK_TASKS.map((state, i) => ({
+            id: `w-${i + 1}`,
+            label: `Bench task ${i + 1}`,
+            state,
+            ...(state === "done" ? { merged: true } : {}),
+        })),
+    };
     const chunks = (done, active, total) =>
         Array.from({ length: total }, (_, i) => ({
             label: `Chunk ${i + 1}`,
             status: i < done ? "done" : i < done + active ? "active" : "pending",
         }));
-    const withChunks = efforts.map((e) =>
-        e.autonomy.conductor === `tab:${ID.work}`
-            ? { ...e, chunks: chunks(LONG_CHUNKS.done, LONG_CHUNKS.active, LONG_CHUNKS.total) }
-            : { ...e, chunks: chunks(e.done, 1, e.total) }
-    );
+    // the first in progress is its run's, the second its agent's
+    const workChunks = chunks(LONG_CHUNKS.done, LONG_CHUNKS.active, LONG_CHUNKS.total).map((c, i) => {
+        const n = i - LONG_CHUNKS.done;
+        const refs = [
+            [{ kind: "run", oref: `run:${RUN.work}`, ts: now - 10 * MIN }],
+            [{ kind: "agent", oref: `agent:${WORK_AGENT}`, ts: now - 5 * MIN }],
+        ];
+        return { ...c, label: WORK_NAMED[n] ?? c.label, ...(refs[n] ? { workrefs: refs[n] } : {}) };
+    });
+    // every chunk left wakes later, the thresholds first
+    const wakeChunks = (e) =>
+        chunks(e.done, 0, e.total).map((c, i) =>
+            c.status === "done"
+                ? c
+                : i === e.done + 1
+                  ? { ...c, label: CHUNK.thresholds, wakets: now + 30 * MIN }
+                  : { ...c, wakets: now + 90 * MIN }
+        );
+    const withChunks = efforts.map((e) => {
+        switch (e.autonomy.conductor) {
+            case `tab:${ID.work}`:
+                return { ...e, done: LONG_CHUNKS.done, total: LONG_CHUNKS.total, activechunk: CHUNK.bench, chunks: workChunks };
+            case `tab:${ID.paused}`:
+                return { ...e, chunks: chunks(e.done, 0, e.total) };
+        }
+        return { ...e, chunks: wakeChunks(e) };
+    });
     const plain = (id, name, project) => ({
         id,
         name,
@@ -138,6 +224,7 @@ function fixture(now) {
         runs: [run("work", "Lane merge flake"), run("paused", "Attention cards")],
         leadRun,
         leadDag,
+        workDag,
         // the working conductor's last turn: a prompt, then steps
         entries: [
             { kind: "user", text: "pick up the next chunk" },
@@ -183,6 +270,30 @@ const READ = `(() => {
                 acts: [...card.querySelectorAll("[data-conductor-act]")].map((b) => flat(b)),
             } : null,
             footer: flat(t.querySelector("[data-thumb-footer]")),
+            footerH: t.querySelector("[data-thumb-footer]")?.getBoundingClientRect().height ?? 0,
+            cf: (() => {
+                const f = t.querySelector("[data-conductor-footer]");
+                if (f == null) return null;
+                const line = (slot) => {
+                    const l = f.querySelector('[data-footer-line="' + slot + '"]');
+                    const chunk = l?.querySelector("[data-footer-chunk]");
+                    return l == null ? null : {
+                        label: flat(chunk ?? l),
+                        meta: l.querySelector("[data-footer-meta]") ? flat(l.querySelector("[data-footer-meta]")) : null,
+                        tone: l.querySelector("[data-footer-stage]")?.dataset.footerStage ?? null,
+                        color: l.querySelector("[data-footer-stage]") ? getComputedStyle(l.querySelector("[data-footer-stage]")).color : null,
+                        h: l.getBoundingClientRect().height,
+                        cut: cut(chunk),
+                    };
+                };
+                return {
+                    now: line("now"),
+                    next: line("next"),
+                    count: flat(f.querySelector("[data-footer-chunk-count]")),
+                    work: flat(f.querySelector("[data-footer-work]")),
+                    flash: (f.querySelector("[data-footer-body]")?.className ?? "").includes("changeFlash"),
+                };
+            })(),
             scan: t.querySelector("[data-thumb-scan]") != null,
             breathe: t.querySelector("[data-thumb-breathe]") != null,
         }];
@@ -207,6 +318,101 @@ const clock = (ts) => {
     return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
+// the waiting color (--color-warning) as computed
+const WARNING_RGB = "rgb(230, 180, 80)";
+// past a count's roll (tickRoll, micro)
+const COUNT_ROLL_MS = 500;
+// past the wash's 1.2s (CHANGE_FLASH_MS)
+const FLASH_SETTLE_MS = 1600;
+// a landing's slide, roll and bar ease all finish well inside this
+const LANDS_SAMPLE_MS = 600;
+// where a footer line can stand: leaving above, Now, Next, entering below
+const SLOT_YS = [-LINE_PX, 0, LINE_PX, 2 * LINE_PX];
+const WORK_FOOTER = `[data-cockpit-thumb="${ID.work}"] [data-conductor-footer]`;
+
+// window.__autoTileFlash counts, each frame, the times the working conductor's footer starts its wash
+const WATCH_FLASH = `const w = (window.__autoTileFlash = { starts: 0, on: false, run: true });
+    const tick = () => {
+        const on = (document.querySelector('${WORK_FOOTER} [data-footer-body]')?.className ?? "").includes("changeFlash");
+        if (on && !w.on) w.starts++;
+        w.on = on;
+        if (w.run) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    return true;`;
+const STOP_FLASH = `const w = window.__autoTileFlash;
+    if (w == null) return null;
+    w.run = false;
+    delete window.__autoTileFlash;
+    return { starts: w.starts, on: w.on };`;
+
+// the working conductor's chunk `from` lands and it gives `to` its run, then each frame's footer for ms: its lines
+// (key, slot, y), the count's rolling spans and text (flat: the page helper's), and the plain bar's merged share
+const landChunk = (from, to, ms) => `const D = await mod("app/view/agents/devmock.ts");
+    globalStore.set(D.devMockEffortsAtom, (prev) => prev.map((e) => e.autonomy?.conductor !== "tab:${ID.work}" ? e : {
+        ...e,
+        done: e.done + 1,
+        chunks: e.chunks.map((c) => c.label === ${JSON.stringify(from)} ? { ...c, status: "done" }
+            : c.label === ${JSON.stringify(to)} ? { ...c, status: "active", workrefs: [{ kind: "run", oref: "run:${RUN.work}", ts: Date.now() }] }
+            : c),
+    }));
+    const frames = [];
+    const t0 = performance.now();
+    while (performance.now() - t0 < ${ms}) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const f = document.querySelector('${WORK_FOOTER}');
+        if (f == null) continue;
+        const bar = f.querySelector('[data-tile-bar="plain"]');
+        const merged = bar?.querySelector('[data-bar-part="merged"]');
+        frames.push({
+            lines: [...f.querySelectorAll("[data-footer-line]")].map((l) => ({ key: l.dataset.footerKey, slot: l.dataset.footerLine,
+                y: Math.round(new DOMMatrix(getComputedStyle(l).transform).m42 * 10) / 10 })),
+            rolls: f.querySelectorAll("[data-footer-chunk-count] span span").length,
+            count: flat(f.querySelector("[data-footer-chunk-count]")),
+            merged: bar && merged ? merged.getBoundingClientRect().width / bar.getBoundingClientRect().width : null,
+        });
+    }
+    return { frames };`;
+
+// window:reducedmotion set page-side over the loaded config, or (on false) the config as it was put back
+const setReducedMotion = (h, on) =>
+    agentPage(
+        h,
+        `const { atoms } = await mod("app/store/global-atoms.ts");
+        if (${JSON.stringify(on)}) {
+            window.__autoTileCfg ??= globalStore.get(atoms.fullConfigAtom);
+            const cfg = window.__autoTileCfg;
+            globalStore.set(atoms.fullConfigAtom, { ...cfg, settings: { ...cfg.settings, "window:reducedmotion": true } });
+        } else if (window.__autoTileCfg !== undefined) {
+            globalStore.set(atoms.fullConfigAtom, window.__autoTileCfg);
+            delete window.__autoTileCfg;
+        }
+        return globalStore.get(atoms.prefersReducedMotionAtom);`
+    );
+
+// the working conductor's run's wait: gone, or back and past its 5 minutes, so yours; returns whose it is
+const setWait = (h, on) =>
+    agentPage(
+        h,
+        `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+        const M = await mod("app/view/agents/cockpitsessionmodel.ts");
+        const A = await mod("app/view/agents/attentionstore.ts");
+        const model = agentsModel();
+        const key = ${JSON.stringify(WAIT_KEY)};
+        localStorage.setItem(${JSON.stringify(DEV_ITEMS_KEY)}, JSON.stringify(${JSON.stringify(on)} ? [{ key,
+            kind: "dag-blocked", channelid: ${JSON.stringify(CHANNEL)}, runid: ${JSON.stringify(RUN.work)},
+            source: "Lane merge flake", text: "The final stage failed on step 2", action: "Review", phaseidx: 0,
+            waitingsince: Date.now() - ${MIN} }] : []));
+        await A.loadAttention();
+        C.stepCockpit(model);
+        if (${JSON.stringify(on)}) {
+            globalStore.set(C.escalationStateAtom, (prev) => ({ ...prev, [key]: { ...prev[key], watchedMs: M.WAIT_TIMER_MS } }));
+            C.stepCockpit(model);
+        }
+        await nap(300);
+        return globalStore.get(C.runWaitAtom(${JSON.stringify(RUN.work)}))?.owner ?? null;`
+    );
+
 export const AUTO_TILE_SCENARIOS = [
     {
         name: NAME,
@@ -220,7 +426,9 @@ export const AUTO_TILE_SCENARIOS = [
                 // before the roster, so the lineage reads the lead's run and dag from its first frame
                 await agentPage(
                     h,
-                    `for (const o of ${JSON.stringify([f.leadDag, f.leadRun])}) WOS.updateWaveObject({ updatetype: "update", otype: o.otype, oid: o.oid, obj: o });
+                    `for (const o of ${JSON.stringify([f.leadDag, f.leadRun, f.workDag])}) WOS.updateWaveObject({ updatetype: "update", otype: o.otype, oid: o.oid, obj: o });
+                    const G = await mod("app/view/agents/runlineagestore.ts");
+                    globalStore.set(G.runDigestsAtom, (prev) => ({ ...prev, ${JSON.stringify(RUN.work)}: ${JSON.stringify(WORK_DIGEST)} }));
                     const L = await mod("app/view/agents/livetranscriptatoms.ts");
                     globalStore.set(L.liveEntriesByIdAtom, (prev) => ({ ...prev, ${JSON.stringify(ID.work)}: ${JSON.stringify(f.entries)} }));
                     return true;`
@@ -275,7 +483,7 @@ export const AUTO_TILE_SCENARIOS = [
             const work = b[ID.work];
             const we = eff(ID.work);
             rec(
-                "working: the initiative's title and project, the Working chip with its scan line, Pause in the header, no card, and the footer naming the active chunk with its run",
+                "working: the initiative's title and project, the Working chip with its scan line, Pause in the header, no card",
                 work?.conductor === "auto" &&
                     work.name === we.title &&
                     work.project === we.project &&
@@ -283,17 +491,54 @@ export const AUTO_TILE_SCENARIOS = [
                     work.scan &&
                     work.control?.kind === "pause" &&
                     work.control.text === "Pause" &&
-                    work.card == null &&
-                    work.footer.startsWith(we.activechunk) &&
-                    work.footer.includes("1 run"),
+                    work.card == null,
                 JSON.stringify(work)
+            );
+
+            // main: board Main's tiles are wide: the conductor's footer beside a lead's and an ordinary tile
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_MAIN);
+            const wide = await waitTiles(
+                h,
+                `(b) => b[${JSON.stringify(ID.work)}]?.w >= ${NARROW_TILE_PX} && b[${JSON.stringify(ID.work)}].cf?.count === "${LONG_CHUNKS.done}/${LONG_CHUNKS.total} chunks"`
+            );
+            const mb = await read(h);
+            await h.shot(SHOT(10, "main"));
+            const mf = mb[ID.work]?.cf;
+            const onLine = (t) => t.cf.now.h === LINE_PX && t.cf.next.h === LINE_PX;
+            const footerSized = (t) => t.footerH >= FOOTER_PX[0] && t.footerH <= FOOTER_PX[1];
+            rec(
+                "main: a wide conductor's footer is the initiative's plain bar and two lines of about 55px: Now 'Switchover bench on DEV' with 'Task 6 of 9, 2 more chunks' and '16/40 chunks'; Next 'First-seen events fire' with '1 run · 3 workers' (its run's two running tasks and the agent it started); beside a lead's tile and an ordinary one",
+                wide &&
+                    mf?.now?.label === CHUNK.bench &&
+                    mf.now.meta === "Task 6 of 9, 2 more chunks" &&
+                    mf.count === `${LONG_CHUNKS.done}/${LONG_CHUNKS.total} chunks` &&
+                    mf.next?.label === CHUNK.firstSeen &&
+                    mf.next.meta == null &&
+                    mf.work === "1 run · 3 workers" &&
+                    onLine(mb[ID.work]) &&
+                    footerSized(mb[ID.work]) &&
+                    mb[ID.work].bar?.kind === "plain" &&
+                    mb[LEAD.id]?.bar?.kind === "segments" &&
+                    mb[PLAIN.a] != null &&
+                    mb[PLAIN.a].cf == null &&
+                    mb[PLAIN.a].bar == null,
+                JSON.stringify({ work: mb[ID.work], lead: mb[LEAD.id]?.footer, plain: mb[PLAIN.a]?.footer })
             );
 
             const paused = b[ID.paused];
             const pe = eff(ID.paused);
+            const pf = mb[ID.paused]?.cf;
             rec(
-                "paused: the Paused chip with its age, Resume in the header, and the card 'Paused by you at <time>' naming the live run that finishes",
-                paused?.conductor === "paused" &&
+                "paused: the Paused chip with its age, Resume in the header, and the card 'Paused by you at <time>' naming the live run that finishes; with no chunk in progress its footer reads 'Nothing in progress', '3/8 chunks', its next chunk and '1 run', and its bar has no working part",
+                pf?.now?.label === "Nothing in progress" &&
+                    pf.now.meta == null &&
+                    pf.count === `${pe.done}/${pe.total} chunks` &&
+                    pf.next?.label === `Chunk ${pe.done + 1}` &&
+                    pf.work === "1 run" &&
+                    footerSized(mb[ID.paused]) &&
+                    mb[ID.paused].bar?.parts.length === pe.total &&
+                    !mb[ID.paused].bar.parts.some((p) => p.dot === "working") &&
+                    paused?.conductor === "paused" &&
                     paused.chip === "Paused" &&
                     /^1[78]m$/.test(paused.age) &&
                     !paused.scan &&
@@ -302,7 +547,7 @@ export const AUTO_TILE_SCENARIOS = [
                     paused.card?.kind === "paused" &&
                     paused.card.title === `Paused by you at ${clock(pe.autonomy.pausedts)}` &&
                     paused.card.detail === `Run ${RUN.paused.slice(0, 8)} finishes; nothing new starts until you resume.`,
-                JSON.stringify(paused)
+                JSON.stringify({ paused, pf })
             );
 
             const checkin = b[ID.checkin];
@@ -318,6 +563,80 @@ export const AUTO_TILE_SCENARIOS = [
                     checkin.card.title === `The plan grew from ${ce.autonomy.baseline} to ${ce.total} chunks. Keep going?` &&
                     JSON.stringify(checkin.card.acts) === JSON.stringify(["What it added", "Stop", "Keep going"]),
                 JSON.stringify(checkin)
+            );
+
+            // wake: every chunk left wakes later; Next is the one that wakes first
+            const cf = mb[ID.checkin]?.cf;
+            const wakets = ce.chunks.find((c) => c.label === CHUNK.thresholds).wakets;
+            rec(
+                "wake: with nothing in progress and every chunk left waiting on a wake, Now reads 'Nothing in progress' and Next the chunk that wakes first, 'wakes at <time>'",
+                cf?.now?.label === "Nothing in progress" &&
+                    cf.next?.label === CHUNK.thresholds &&
+                    cf.next.meta === `wakes at ${clock(wakets)}` &&
+                    cf.count === `${ce.done}/${ce.total} chunks` &&
+                    footerSized(mb[ID.checkin]),
+                JSON.stringify(cf)
+            );
+
+            // selected: selecting the conductor's tile leaves its footer as it was
+            const sel = await agentPage(
+                h,
+                `const prev = globalStore.get(agentsModel().cursorIdAtom);
+                globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(ID.work)});
+                const ok = await until(() => document.querySelector('[data-cockpit-thumb="${ID.work}"][data-thumb-selected]') != null, ${WAIT_MS});
+                await nap(400);
+                return { ok, prev };`
+            );
+            const sb = await read(h);
+            await h.shot(SHOT(11, "selected"));
+            await agentPage(h, `globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(sel?.prev ?? null)}); await nap(300); return true;`);
+            rec(
+                "selected: the selected conductor's footer keeps its two lines, its texts and its height",
+                sel?.ok === true &&
+                    JSON.stringify(sb[ID.work]?.cf) === JSON.stringify(mf) &&
+                    sb[ID.work].footerH === mb[ID.work].footerH,
+                JSON.stringify({ selected: sb[ID.work]?.cf, h: sb[ID.work]?.footerH, before: mb[ID.work]?.footerH })
+            );
+
+            // open-initiative: a real click on the chunk count zooms the conductor with its initiative tab showing
+            const countAt = await agentPage(
+                h,
+                `globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(ID.paused)});
+                await nap(200);
+                const r = document.querySelector('[data-cockpit-thumb="${ID.work}"] [data-footer-chunk-count]').getBoundingClientRect();
+                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };`
+            );
+            for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+                await h.cdp("Input.dispatchMouseEvent", { type, x: countAt.x, y: countAt.y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+            }
+            const initiativeTab = `initiative:${we.oref.replace(/^effort:/, "")}`;
+            const openedInit = await agentPage(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                const activeTab = () => {
+                    const z = document.querySelector("[data-cockpit-zoom]");
+                    return [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[data-workspace-tab-indicator]"))?.dataset.workspaceTab ?? null;
+                };
+                const ok = await until(() => activeTab() === ${JSON.stringify(initiativeTab)}, ${WAIT_MS});
+                return { ok, zoom: globalStore.get(C.cockpitZoomAtom), active: activeTab(),
+                    cursor: globalStore.get(agentsModel().cursorIdAtom), lifted: document.querySelector("[data-tile-lifted]") != null };`
+            );
+            await h.shot(SHOT(12, "open-initiative"));
+            await agentPage(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                globalStore.set(C.cockpitZoomAtom, null);
+                await nap(500);
+                return true;`
+            );
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
+            rec(
+                "open-initiative: a click on the conductor's chunk count zooms it with its initiative tab active, without selecting or lifting the tile",
+                openedInit?.ok === true &&
+                    openedInit.zoom === ID.work &&
+                    openedInit.cursor === ID.paused &&
+                    openedInit.lifted === false,
+                JSON.stringify({ countAt, openedInit })
             );
 
             // Pause with the write held: the payload is the initiative's oid and "pause", and the button holds
@@ -380,6 +699,46 @@ export const AUTO_TILE_SCENARIOS = [
                 JSON.stringify({ plainBar, segs })
             );
 
+            // narrow: board Narrow at 1440px with long chunk names: the short counts, no stage or wake, names cut
+            const setEffort = (id, fn) =>
+                agentPage(
+                    h,
+                    `const D = await mod("app/view/agents/devmock.ts");
+                    globalStore.set(D.devMockEffortsAtom, (prev) => prev.map((e) => (e.autonomy?.conductor === "tab:${id}" ? (${fn})(e) : e)));
+                    return true;`
+                );
+            const relabel = (map) =>
+                setEffort(ID.work, `(e) => ({ ...e, chunks: e.chunks.map((c) => ({ ...c, label: (${JSON.stringify(map)})[c.label] ?? c.label })) })`);
+            await relabel({ [CHUNK.bench]: LONG_NAME.bench, [CHUNK.firstSeen]: LONG_NAME.firstSeen });
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_NARROW_BOARD);
+            const narrowed2 = await waitTiles(
+                h,
+                `(b) => b[${JSON.stringify(ID.work)}]?.w < ${NARROW_TILE_PX} && b[${JSON.stringify(ID.work)}].cf?.count === "${LONG_CHUNKS.done}/${LONG_CHUNKS.total}" && b[${JSON.stringify(ID.work)}].cf.now?.label === ${JSON.stringify(LONG_NAME.bench)}`
+            );
+            const nw = await read(h);
+            await h.shot(SHOT(13, "narrow"));
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
+            await relabel({ [LONG_NAME.bench]: CHUNK.bench, [LONG_NAME.firstSeen]: CHUNK.firstSeen });
+            const nf = nw[ID.work]?.cf;
+            const nc = nw[ID.checkin]?.cf;
+            rec(
+                "narrow: on a tile under 400px the counts read '16/40' and '3 workers', the stage and the wake give way to the names, and long names are cut on one line in a footer of the same height",
+                narrowed2 &&
+                    nf.work === "3 workers" &&
+                    nf.now.meta == null &&
+                    nf.now.cut &&
+                    nf.next?.label === LONG_NAME.firstSeen &&
+                    nf.next.cut &&
+                    onLine(nw[ID.work]) &&
+                    footerSized(nw[ID.work]) &&
+                    nc?.next?.label === CHUNK.thresholds &&
+                    nc.next.meta == null &&
+                    nc.count === `${ce.done}/${ce.total}`,
+                JSON.stringify({ work: nw[ID.work], checkin: nc })
+            );
+
+            // wide tiles from here to reduced-motion, so the footer's stage shows
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_MAIN);
             // words: the working conductor ends its turn; its live run and the agent it started still work
             const patch = (id, over) =>
                 agentPage(
@@ -408,7 +767,9 @@ export const AUTO_TILE_SCENARIOS = [
             const asWatching = (await read(h))[ID.work];
             const turnWatching = (await readBoard(h)).turn;
             await h.shot(SHOT(5, "words-watching"));
-            // a run of its waits on it, and its 5 minutes run out: the wait is yours
+            // a run of its waits on it, and its 5 minutes run out: the wait is yours. Each frame from here counts the
+            // times the conductor's footer starts its wash
+            await agentPage(h, WATCH_FLASH);
             const yours = await agentPage(
                 h,
                 `const C = await mod("app/view/agents/cockpitsessionstore.ts");
@@ -432,6 +793,8 @@ export const AUTO_TILE_SCENARIOS = [
             );
             const yourTurn = await workTile(`(t) => t?.chip === "Your turn" && t.state === "turn"`);
             const asYours = (await read(h))[ID.work];
+            // the header's count rolls (TickNumber): mid-roll it reads both numbers
+            await agentPage(h, `await nap(${COUNT_ROLL_MS}); return true;`);
             const turnYours = (await readBoard(h)).turn;
             await h.shot(SHOT(6, "words-your-turn"));
             rec(
@@ -450,6 +813,79 @@ export const AUTO_TILE_SCENARIOS = [
                     /^\d+ on your turn$/.test(turnYours) &&
                     Number(turnYours.split(" ")[0]) === Number(turnWorking.split(" ")[0] || 0) + 1,
                 JSON.stringify({ asWorking, turnWorking, asWatching, turnWatching, yours, asYours, turnYours })
+            );
+
+            // waits-on-you: the run's wait is yours: Now names its chunk and says so in the waiting color
+            const yf = asYours?.cf;
+            rec(
+                "waits-on-you: when the conductor's run waits on you, Now names its chunk with 'Final failed · waits on you' in the waiting color",
+                yf?.now?.label === CHUNK.bench &&
+                    yf.now.meta?.startsWith("Final failed · waits on you") &&
+                    yf.now.tone === "yours" &&
+                    yf.now.color === WARNING_RGB,
+                JSON.stringify(yf)
+            );
+
+            // flash: past the wash's length, it played once
+            await agentPage(h, `await nap(${FLASH_SETTLE_MS}); return true;`);
+            const flash = await agentPage(h, STOP_FLASH);
+            rec(
+                "flash: the conductor's footer washes once as its run's wait turns yours, and the wash ends",
+                flash?.starts === 1 && flash.on === false,
+                JSON.stringify(flash)
+            );
+
+            // chunk-lands: its chunk lands and the conductor gives First-seen events (Next) the run: First-seen slides
+            // up into Now as the old Now leaves upward, the count rolls and the bar's merged part eases
+            const landed = await agentPage(h, landChunk(CHUNK.bench, CHUNK.firstSeen, LANDS_SAMPLE_MS));
+            const lastOf = (fr) => fr?.[fr.length - 1];
+            const shareOf = (n) => n / LONG_CHUNKS.total;
+            const between = (x, a, b) => x > a + 0.002 && x < b - 0.002;
+            const lf = landed?.frames ?? [];
+            const lEnd = lastOf(lf);
+            const keyOf = (label) => `chunk:${label}`;
+            const at = (fr, label) => fr.lines.find((l) => l.key === keyOf(label));
+            await h.shot(SHOT(14, "chunk-lands"));
+            rec(
+                "chunk-lands: as a chunk lands, the next one slides up into Now and the landed one leaves upward, the chunk count rolls to 17 and the bar's merged part eases to its new width; then Now is First-seen events fire and Next the chunk after it",
+                lf.some((fr) => { const l = at(fr, CHUNK.firstSeen); return l?.slot === "now" && l.y > 0 && l.y < LINE_PX; }) &&
+                    lf.some((fr) => { const l = at(fr, CHUNK.bench); return l != null && l.y < 0; }) &&
+                    lf.some((fr) => fr.rolls >= 2) &&
+                    lf.some((fr) => between(fr.merged, shareOf(LONG_CHUNKS.done), shareOf(LONG_CHUNKS.done + 1))) &&
+                    lEnd?.lines.length === 2 &&
+                    at(lEnd, CHUNK.firstSeen)?.y === 0 &&
+                    at(lEnd, CHUNK.history)?.y === LINE_PX &&
+                    lEnd.count === `${LONG_CHUNKS.done + 1}/${LONG_CHUNKS.total} chunks` &&
+                    Math.abs(lEnd.merged - shareOf(LONG_CHUNKS.done + 1)) < 0.005,
+                JSON.stringify({ frames: lf.length, end: lEnd, sample: lf.filter((_, i) => i % 3 === 0) })
+            );
+
+            // reduced-motion: under the window:reducedmotion setting the next landing and wait land at once
+            const reduced = await setReducedMotion(h, true);
+            const off = await setWait(h, false);
+            await agentPage(h, WATCH_FLASH);
+            const on = await setWait(h, true);
+            const rl = await agentPage(h, landChunk(CHUNK.firstSeen, CHUNK.history, LANDS_SAMPLE_MS));
+            await agentPage(h, `await nap(${FLASH_SETTLE_MS}); return true;`);
+            const rFlash = await agentPage(h, STOP_FLASH);
+            await h.shot(SHOT(15, "reduced-motion"));
+            await setReducedMotion(h, false);
+            await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
+            const rf = rl?.frames ?? [];
+            const rEnd = lastOf(rf);
+            rec(
+                "reduced-motion: under reduced motion a landing chunk's lines never stand between their places, the count does not roll, the bar's merged part jumps, and a wait turning yours does not wash the footer",
+                reduced === true &&
+                    off === null &&
+                    on === "you" &&
+                    rFlash?.starts === 0 &&
+                    rf.length > 0 &&
+                    rf.every((fr) => fr.lines.every((l) => SLOT_YS.includes(l.y))) &&
+                    rf.every((fr) => fr.rolls === 0) &&
+                    rf.every((fr) => !between(fr.merged, shareOf(LONG_CHUNKS.done + 1), shareOf(LONG_CHUNKS.done + 2))) &&
+                    at(rEnd, CHUNK.history)?.y === 0 &&
+                    rEnd.count === `${LONG_CHUNKS.done + 2}/${LONG_CHUNKS.total} chunks`,
+                JSON.stringify({ reduced, off, on, rFlash, end: rEnd, frames: rf.slice(0, 4) })
             );
 
             // lead: idle at first sight, its run not autonomous: on the board, Watching while its workers run
@@ -570,11 +1006,16 @@ export const AUTO_TILE_SCENARIOS = [
                     await A.loadAttention();
                     const L = await mod("app/view/agents/livetranscriptatoms.ts");
                     globalStore.set(L.liveEntriesByIdAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== ${JSON.stringify(ID.work)})));
-                    for (const [otype, oid] of [["run", ${JSON.stringify(LEAD.run)}], ["dag", ${JSON.stringify(LEAD.dag)}]]) {
+                    for (const [otype, oid] of [["run", ${JSON.stringify(LEAD.run)}], ["dag", ${JSON.stringify(LEAD.dag)}], ["dag", ${JSON.stringify(WORK_DAG)}]]) {
                         WOS.updateWaveObject({ updatetype: "delete", otype, oid });
                     }
+                    const G = await mod("app/view/agents/runlineagestore.ts");
+                    globalStore.set(G.runDigestsAtom, (prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== ${JSON.stringify(RUN.work)})));
+                    if (window.__autoTileFlash) window.__autoTileFlash.run = false;
+                    delete window.__autoTileFlash;
                     return true;`
                 );
+                await setReducedMotion(h, false);
             } catch (e) {
                 console.error(`${NAME}: clearing the fixture state failed: ${e?.message ?? e}`);
             }

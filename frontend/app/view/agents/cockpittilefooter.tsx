@@ -28,11 +28,16 @@ import { STRIP_MAX } from "./runstrip";
 import type { WorkspaceTab } from "./workspacemodel";
 import { STRIP_FILL, type RowDot } from "./workspaceruntabmodel";
 
-// a lead's or a conductor's footer; openTab zooms the tile with that workspace tab showing
+// a tile narrower than this takes the shorter footer texts
+export const NARROW_TILE_PX = 400;
+
+// a lead's or a conductor's footer; openTab zooms the tile with that workspace tab showing; narrow: the tile is under
+// NARROW_TILE_PX wide
 export interface TileFooterProps {
     session: CockpitSession;
     now: number;
     openTab: (tab: WorkspaceTab) => void;
+    narrow: boolean;
 }
 
 // reduced motion: Ambient's changes land at once
@@ -44,7 +49,7 @@ export const ambientSlideOf = (reduce: boolean): Transition => (reduce ? INSTANT
 export const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
 export const own = { onDoubleClick: stop, onPointerDown: stop };
 
-const TONE_TEXT: Record<RunLineTone, string> = {
+export const TONE_TEXT: Record<RunLineTone, string> = {
     yours: "font-semibold text-warning",
     conductor: "text-muted",
     live: "text-ink-mid",
@@ -61,9 +66,9 @@ const footerLine: Variants = {
     animate: (first: boolean) => ({ height: FOOTER_LINE_PX, marginTop: first ? 0 : FOOTER_GAP_PX, opacity: 1 }),
     exit: (first: boolean) => ({ height: 0, marginTop: 0, opacity: 0, ...(first ? { transition: INSTANT } : {}) }),
 };
-// a footer run line: the run's title (a conductor's first line: its initiative's active chunk) and its stage or what
-// its wait needs and whose; given count, how many runs the session lists, at the right
-function FooterRunLine({ run, count, now, label }: { run: Run; count?: number; now: number; label?: string }) {
+// a footer run line: the run's title and its stage or what its wait needs and whose; given count, how many runs the
+// session lists, at the right
+function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: number }) {
     const wait = useAtomValue(runWaitAtom(run.id));
     const digest = useAtomValue(runDigestsAtom)[run.id];
     const face = runLineFace(run, runStage(run, digest, now), wait);
@@ -81,7 +86,7 @@ function FooterRunLine({ run, count, now, label }: { run: Run; count?: number; n
                 settling && settleClass
             )}
         >
-            <span className="min-w-0 truncate text-ink-mid">{label ?? runTitle(run, undefined)}</span>
+            <span className="min-w-0 truncate text-ink-mid">{runTitle(run, undefined)}</span>
             <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
                 <span data-run-line-text>{face.text}</span>
             </CrossFade>
@@ -94,19 +99,8 @@ function FooterRunLine({ run, count, now, label }: { run: Run; count?: number; n
     );
 }
 
-// one line naming the run a zoom shows first (for a conductor, under its active chunk); selected with 2+ runs, the
-// Preview: every run a line, up to the cap
-export function ThumbFooter({
-    runs,
-    now,
-    preview,
-    chunk,
-}: {
-    runs: Run[];
-    now: number;
-    preview: boolean;
-    chunk?: string;
-}) {
+// one line naming the run a zoom shows first; selected with 2+ runs, the Preview: every run a line, up to the cap
+export function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; preview: boolean }) {
     const runsKey = runs.map((r) => r.id).join(",");
     const waitsAtom = useMemo(
         () => atom((get) => Object.fromEntries(runs.map((r) => [r.id, get(runWaitAtom(r.id))]))),
@@ -140,16 +134,7 @@ export function ThumbFooter({
         >
             <AnimatePresence initial={false}>
                 {lines.map((r, i) =>
-                    grown(
-                        r.id,
-                        i === 0,
-                        <FooterRunLine
-                            run={r}
-                            count={listing ? undefined : runs.length}
-                            now={now}
-                            label={i === 0 && !listing ? chunk : undefined}
-                        />
-                    )
+                    grown(r.id, i === 0, <FooterRunLine run={r} count={listing ? undefined : runs.length} now={now} />)
                 )}
                 {more > 0
                     ? grown(
@@ -162,11 +147,8 @@ export function ThumbFooter({
                     : null}
             </AnimatePresence>
             {run == null ? (
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-                    {chunk ? <span className="min-w-0 truncate text-ink-mid">{chunk}</span> : null}
-                    <span data-thumb-no-runs className="block truncate">
-                        No runs today
-                    </span>
+                <span data-thumb-no-runs className="block truncate whitespace-nowrap">
+                    No runs today
                 </span>
             ) : null}
         </div>
@@ -191,6 +173,8 @@ export function TileBar({
 }) {
     const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const eased = !reduce && "transition-[background-color,width,height] motion-reduce:transition-none";
+    // the timing alone would ease every property (transition-property defaults to all), so it goes with the class
+    const timing = reduce ? undefined : tileSettle;
     if (parts.length === 0) {
         return null;
     }
@@ -202,7 +186,7 @@ export function TileBar({
                     <span
                         key={dot}
                         data-bar-part={dot}
-                        style={{ ...tileSettle, width: share(dot) }}
+                        style={{ ...timing, width: share(dot) }}
                         className={cn(eased, STRIP_FILL[dot])}
                     />
                 ))}
@@ -232,7 +216,7 @@ export function TileBar({
                     className={cn("flex min-w-0 flex-1 items-center pr-0.5 last:pr-0", onPick && "cursor-pointer")}
                 >
                     <span
-                        style={{ ...tileSettle, height: i === hot ? BAR_HOT_PX : BAR_PX }}
+                        style={{ ...timing, height: i === hot ? BAR_HOT_PX : BAR_PX }}
                         className={cn("w-full", eased, STRIP_FILL[dot])}
                     />
                 </span>
