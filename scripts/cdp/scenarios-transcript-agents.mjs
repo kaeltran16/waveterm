@@ -271,6 +271,9 @@ async function listSteps(h) {
     return steps;
 }
 
+// a card fills the column but for its side padding, which is 6% of the compact one
+const FULL_WIDTH_RATIO = 0.9;
+
 async function cardSteps(h, width, compact) {
     const tag = compact ? `[${width} compact]` : `[${width}]`;
     const steps = [];
@@ -280,7 +283,7 @@ async function cardSteps(h, width, compact) {
     const ratio = (c) => (c ? c.rect.width / s.colWidth : 0);
 
     steps.push({
-        step: `${tag} Sent to with its text: the target's name, the text, inside its turn's fold but no step box, with the call's duration and Show the command`,
+        step: `${tag} Sent to with its text: the target's name, the text, inside its turn's fold but no step box, full width, with the call's duration and Show the command`,
         ok:
             s?.send != null &&
             s.send.text.includes("Sent to") &&
@@ -291,8 +294,7 @@ async function cardSteps(h, width, compact) {
             !s.send.text.includes(JOINED) &&
             s.send.button === true &&
             s.send.duration === true &&
-            ratio(s.send) > 0.7 &&
-            ratio(s.send) < 0.95 &&
+            ratio(s.send) > FULL_WIDTH_RATIO &&
             s.overflow === false,
         detail: JSON.stringify(s?.send),
     });
@@ -305,7 +307,7 @@ async function cardSteps(h, width, compact) {
             s.read.text.includes(ANSWER) &&
             s.read.openAgent === true &&
             s.read.button === true &&
-            Math.abs(s.read.rect.right - s.send?.rect.right) < 1,
+            ratio(s.read) > FULL_WIDTH_RATIO,
         detail: JSON.stringify(s?.read),
     });
 
