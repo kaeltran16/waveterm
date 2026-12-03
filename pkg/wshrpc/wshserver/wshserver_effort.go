@@ -82,7 +82,7 @@ func (ws *WshServer) EffortCreateCommand(ctx context.Context, data wshrpc.Comman
 		return nil, err
 	}
 	if e.Autonomy != nil {
-		if _, err := launchConductor(ctx, e, data.WorkspaceId); err != nil {
+		if _, err := launchConductor(ctx, e.OID, data.WorkspaceId); err != nil {
 			return nil, err
 		}
 	}

@@ -4,25 +4,18 @@
 package remotemode
 
 import (
-	"sort"
-	"strings"
-
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
-// waitingAskPrefix is how jarvis keys an ask item: "ask:" + the block oref.
-const waitingAskPrefix = jarvis.AttentionAsk + ":"
-
-// WaitingList is what GET /api/waiting returns. The handler fills VapidPublic.
+// WaitingList is what the cockpit's attention list says waits on the owner: what the phone answers, and what it only
+// shows. An agent's permission prompt is not in it.
 type WaitingList struct {
-	VapidPublic string            `json:"vapidpublic"`
-	Questions   []WaitingQuestion `json:"questions"`
-	Shown       []WaitingShown    `json:"shown"`
-	// Handed is filled by the handler from Deps.Handed
-	Handed []HandedAgent `json:"handed"`
+	Questions   []WaitingQuestion
+	Initiatives []WaitingInitiative
+	Shown       []WaitingShown
 }
 
 // WaitingQuestion is an agent question the phone can answer.
@@ -38,6 +31,25 @@ type WaitingQuestion struct {
 	Questions    []baseds.AgentAskQuestion `json:"questions"`
 }
 
+// WaitingInitiative is an autonomous initiative stopped on an action the phone offers.
+type WaitingInitiative struct {
+	Key          string `json:"key"`
+	Kind         string `json:"kind"` // Initiative* constants
+	Id           string `json:"id"`
+	Title        string `json:"title"`
+	Project      string `json:"project"`
+	WaitingSince int64  `json:"waitingsince"`
+	Line         string `json:"line"`
+	Note         string `json:"note"`
+}
+
+const (
+	InitiativeCheckIn = "check-in" // keep going, or stop
+	InitiativeDone    = "done"     // acknowledge
+
+	checkInNote = "Nothing new starts until you answer."
+)
+
 // WaitingShown is a waiting item the phone shows but cannot act on.
 type WaitingShown struct {
 	Key          string `json:"key"`
@@ -48,54 +60,75 @@ type WaitingShown struct {
 	Reason       string `json:"reason"`
 }
 
-// BuildWaiting joins the attention list with the pending asks. An ask item whose ask is no longer
-// pending is dropped: the phone could not answer it. blockInfo gives a block's agent runtime and project,
-// the project being the fallback for a standalone agent that has no channel.
-func BuildWaiting(items []wshrpc.AttentionItem, asks map[string]agentask.PendingAsk, blockInfo func(oref string) (runtime, project string)) WaitingList {
-	list := WaitingList{Questions: []WaitingQuestion{}, Shown: []WaitingShown{}}
+// WaitingAsker is the agent a question came from, as its tab and folder name it; each field is "" when unknown.
+type WaitingAsker struct {
+	Name, Runtime, Project string
+}
+
+// BuildWaiting joins the attention list with the pending asks. A question whose ask is no longer pending is dropped: the
+// phone could not answer it.
+func BuildWaiting(items []wshrpc.AttentionItem, asks map[string]agentask.PendingAsk, asker func(oref string) WaitingAsker, initiativeProject func(oid string) string) WaitingList {
+	var list WaitingList
 	for _, it := range items {
-		if it.Kind != jarvis.AttentionAsk {
-			list.Shown = append(list.Shown, waitingShownFrom(it))
-			continue
+		switch it.Kind {
+		case jarvis.AttentionAsk, jarvis.AttentionEscalation:
+			if p, ok := asks[it.AskORef]; ok {
+				list.Questions = append(list.Questions, waitingQuestion(it, p, asker(it.AskORef)))
+			}
+		case jarvis.AttentionInitiativeCheckIn:
+			list.Initiatives = append(list.Initiatives, waitingInitiative(it, InitiativeCheckIn, checkInNote, initiativeProject))
+		case jarvis.AttentionInitiativeDone:
+			list.Initiatives = append(list.Initiatives, waitingInitiative(it, InitiativeDone, it.Why, initiativeProject))
+		default:
+			list.Shown = append(list.Shown, waitingShown(it, initiativeProject))
 		}
-		oref := strings.TrimPrefix(it.Key, waitingAskPrefix)
-		p, ok := asks[oref]
-		if !ok {
-			continue
-		}
-		runtime, project := blockInfo(oref)
-		if it.ChannelName != "" {
-			project = it.ChannelName
-		}
-		list.Questions = append(list.Questions, WaitingQuestion{
-			Key:          it.Key,
-			ORef:         oref,
-			AskId:        p.AskId,
-			Source:       it.Source,
-			Project:      project,
-			Runtime:      runtime,
-			WaitingSince: p.Ts,
-			Prose:        p.Prose,
-			Questions:    p.Questions,
-		})
 	}
-	sort.SliceStable(list.Questions, func(i, j int) bool {
-		return list.Questions[i].WaitingSince < list.Questions[j].WaitingSince
-	})
 	return list
 }
 
-func waitingShownFrom(it wshrpc.AttentionItem) WaitingShown {
-	reason := it.Reason
-	if reason == "" {
-		reason = it.Text
-	}
-	return WaitingShown{
-		Key:          it.Key,
-		Kind:         it.Kind,
-		Title:        it.Source,
+func waitingQuestion(it wshrpc.AttentionItem, p agentask.PendingAsk, from WaitingAsker) WaitingQuestion {
+	q := WaitingQuestion{
+		// not the item's own key: an ask keeps this one once it is escalated, so the phone is pushed it once
+		Key:          jarvis.AttentionAsk + ":" + it.AskORef,
+		ORef:         it.AskORef,
+		AskId:        p.AskId,
+		Source:       it.Source,
 		Project:      it.ChannelName,
-		WaitingSince: it.WaitingSince,
-		Reason:       reason,
+		Runtime:      from.Runtime,
+		WaitingSince: p.Ts,
+		Prose:        p.Prose,
+		Questions:    p.Questions,
 	}
+	if it.ChannelName == "" {
+		// a standalone agent, which the attention list does not name
+		q.Project = from.Project
+		if from.Name != "" {
+			q.Source = from.Name
+		}
+	}
+	return q
+}
+
+func waitingInitiative(it wshrpc.AttentionItem, kind, note string, project func(oid string) string) WaitingInitiative {
+	return WaitingInitiative{
+		Key:          it.Key,
+		Kind:         kind,
+		Id:           it.EffortOID,
+		Title:        it.Source,
+		Project:      project(it.EffortOID),
+		WaitingSince: it.WaitingSince,
+		Line:         it.Source + " " + it.Text,
+		Note:         note,
+	}
+}
+
+func waitingShown(it wshrpc.AttentionItem, initiativeProject func(oid string) string) WaitingShown {
+	s := WaitingShown{Key: it.Key, Kind: it.Kind, Title: it.Source, Project: it.ChannelName, WaitingSince: it.WaitingSince, Reason: it.Text}
+	if it.Kind == jarvis.AttentionRunLandHeld && it.Reason != "" {
+		s.Reason = it.Reason
+	}
+	if it.ChannelName == "" && it.EffortOID != "" {
+		s.Project = initiativeProject(it.EffortOID)
+	}
+	return s
 }

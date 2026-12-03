@@ -50,10 +50,11 @@ export function arcMessageOf(entry: AgentEntry, isFirstUser: boolean, ctx?: Tran
         const [, name, on, turnId, question] = board;
         return { kind: "board", board: name, ...(on ? { on } : {}), turnId, text: question.trim() };
     }
-    if (isFirstUser && ctx?.conductorOf) {
+    const isFirstPrompt = isFirstUser && !ctx?.startMissing;
+    if (isFirstPrompt && ctx?.conductorOf) {
         return { kind: "conductor", ...ctx.conductorOf, text };
     }
-    if (isFirstUser && ctx?.role) {
+    if (isFirstPrompt && ctx?.role) {
         return { kind: "brief", role: ctx.role.kind, text };
     }
     return null;

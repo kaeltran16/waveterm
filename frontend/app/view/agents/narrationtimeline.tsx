@@ -29,6 +29,7 @@ import { conversationText, formatTokens, type AgentEntry } from "./agentsviewmod
 import { ArcMessageRow, BoardChip, HumanActionRow } from "./arcmessagerow";
 import { ClampedText } from "./clampedtext";
 import { MarkdownMessage } from "./markdownmessage";
+import { noticeHead, type NotificationSource } from "./noticehead";
 import { placeMarks, type TimelineMark } from "./permissionmodel";
 import { ImageThumbs } from "./imagethumbs";
 import { fmtDuration } from "./runcompletion";
@@ -284,28 +285,11 @@ function InterruptedDivider({ compact }: { compact: boolean }) {
     );
 }
 
-type NotificationSource = Extract<AgentEntry, { kind: "notification" }>["source"];
-
-// each source's label and icon, and the leading words of its summary the label already says (Claude Code writes
-// "Background command "x" completed", "Monitor event: "x"", "Agent "x" finished")
-const NOTIFICATION_LABELS: Record<NonNullable<NotificationSource>, { label: string; lead: RegExp; icon: LucideIcon }> = {
-    command: { label: "Background command", lead: /^Background command\b:?\s*/, icon: SquareTerminal },
-    monitor: { label: "Monitor", lead: /^Monitor(?: event)?\b:?\s*/, icon: Activity },
-    subagent: { label: "Subagent", lead: /^(?:Sub)?agent\b:?\s*/i, icon: GitBranch },
+const NOTIFICATION_ICONS: Record<NotificationSource, LucideIcon> = {
+    command: SquareTerminal,
+    monitor: Activity,
+    subagent: GitBranch,
 };
-
-// a notification's label and icon by its source (fallback when unknown) and its summary without the words the label
-// repeats
-function notificationHead(
-    source: NotificationSource,
-    summary: string,
-    fallback: string
-): { label: string; text: string; icon: LucideIcon } {
-    const known = source != null ? NOTIFICATION_LABELS[source] : undefined;
-    return known
-        ? { label: known.label, text: summary.replace(known.lead, ""), icon: known.icon }
-        : { label: fallback, text: summary, icon: Info };
-}
 
 const NOTIFICATION_COMPLETED = "completed";
 const NOTIFICATION_FAILED = "failed";
@@ -319,12 +303,6 @@ function statusTone(status: string): string {
         : status === NOTIFICATION_COMPLETED
           ? "text-success"
           : "text-warning";
-}
-
-// the status word after the summary, unless the summary already says it ("… failed with exit code 2")
-function statusWordOf(summary: string, status: string | undefined): string | undefined {
-    if (status == null) return undefined;
-    return new RegExp(`\\b${status.replace(/\W/g, "")}\\b`, "i").test(summary) ? undefined : status;
 }
 
 // A finished background task (<task-notification> as its own record): "<label> · summary · status", opening to its
@@ -341,15 +319,15 @@ function TaskNotificationRow({
     summary: string;
     status?: string;
     result?: string;
-    source: NotificationSource;
+    source?: NotificationSource;
     compact: boolean;
     onOpen?: () => void;
 }) {
     const [open, setOpen] = useState(false);
     const canExpand = !!result;
     const tone = statusTone(status ?? NOTIFICATION_COMPLETED);
-    const head = notificationHead(source, summary, "Background task");
-    const word = statusWordOf(head.text, status);
+    const { label, text, word } = noticeHead({ source, summary, status });
+    const Icon = source != null ? NOTIFICATION_ICONS[source] : Info;
     const gap = compact ? "gap-2" : "gap-2.5";
     return (
         <div data-task-notification data-notification-source={source} className={compact ? "my-3" : "my-5"}>
@@ -374,9 +352,9 @@ function TaskNotificationRow({
                         canExpand ? "cursor-pointer" : "cursor-default"
                     )}
                 >
-                    <head.icon size={14} strokeWidth={2.2} className={cn("shrink-0", tone)} aria-hidden />
-                    <span className="shrink-0 text-secondary">{head.label}</span>
-                    {head.text ? <span className="min-w-0 truncate">{head.text}</span> : null}
+                    <Icon size={14} strokeWidth={2.2} className={cn("shrink-0", tone)} aria-hidden />
+                    <span className="shrink-0 text-secondary">{label}</span>
+                    {text ? <span className="min-w-0 truncate">{text}</span> : null}
                     <span className="min-w-[6px] flex-1" />
                     {word ? <span className={cn("shrink-0 text-[12px]", tone)}>{word}</span> : null}
                     {canExpand && onOpen == null ? (
@@ -415,15 +393,14 @@ function NoticeRow({
     summary: string;
     status?: string;
     result?: string;
-    source: NotificationSource;
+    source?: NotificationSource;
     compact: boolean;
     onOpen?: () => void;
 }) {
     const [open, setOpen] = useState(false);
     const canExpand = summary.includes("\n") || !!result;
     const size = compact ? "text-[12.5px]" : "text-[13.5px]";
-    const head = notificationHead(source, summary.split("\n")[0], status ? "Background task" : "Notice");
-    const word = statusWordOf(head.text, status);
+    const { label, text, word } = noticeHead({ source, summary, status, notice: true });
     return (
         <div data-notice data-notification-source={source} className={compact ? "my-2" : "my-3"}>
             <div className="flex min-w-0 items-center gap-2">
@@ -451,8 +428,8 @@ function NoticeRow({
                         )}
                         aria-hidden
                     />
-                    <span className="shrink-0 text-ink-mid">{head.label}</span>
-                    <span className="min-w-0 truncate">{head.text}</span>
+                    <span className="shrink-0 text-ink-mid">{label}</span>
+                    <span className="min-w-0 truncate">{text}</span>
                     {word ? (
                         <span className={cn("shrink-0", word !== NOTIFICATION_COMPLETED && statusTone(word))}>
                             · {word}
@@ -743,11 +720,12 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     // display-rate frames; a running step's spinner turns on the pulse driver's 12 fps instead (pulse.ts pulse-spin)
     still?: boolean;
 }) {
-    // ctx feeds the layout only through its role (a run brief) and its conductor binding (a kickoff prompt), so a host's
-    // fresh ctx object does not relayout; a host's fresh marks array relayouts only when a mark moves, and a fresh
-    // subagent list only when which ones run changes
+    // ctx feeds the layout only through its role (a run brief), its conductor binding (a kickoff prompt) and whether the
+    // transcript's start is missing, so a host's fresh ctx object does not relayout; a host's fresh marks array relayouts
+    // only when a mark moves, and a fresh subagent list only when which ones run changes
     const role = ctx?.role;
     const conductorOf = ctx?.conductorOf;
+    const startMissing = ctx?.startMissing;
     const marksKey = (marks ?? []).map((m) => m.afterEntry).join(",");
     const runningKey = (subagents ?? [])
         .filter((s) => s.state === "working" && s.toolUseId)
@@ -757,12 +735,12 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         () =>
             layoutTranscript(entries, {
                 active: !!active,
-                ctx: { role, conductorOf },
+                ctx: { role, conductorOf, startMissing },
                 thoughts,
                 marks,
                 runningSubagents: new Set(runningKey ? runningKey.split(",") : []),
             }),
-        [entries, active, role, conductorOf, thoughts, marksKey, runningKey]
+        [entries, active, role, conductorOf, startMissing, thoughts, marksKey, runningKey]
     );
     const parentId = ctx?.agentId;
     const subagentSteps = useMemo((): SubagentSteps | null => {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 )
 
 const (
@@ -35,11 +36,14 @@ type handlerFake struct {
 	answered   []handlerAnswerBody
 	subscribed []PushSubscription
 	offCalls   chan struct{}
-	handed     []HandedAgent
+	agents     []PhoneAgent
 	stream     func(ctx context.Context, tab string, sink StreamSink) error
 	actErr     error
 	acted      []handlerActCall
-	takenBack  []string
+	waiting    WaitingList
+	// initiatives is each press as "<id> <action>"
+	initiatives   []string
+	initiativeErr error
 }
 
 type handlerActCall struct {
@@ -63,7 +67,7 @@ func (f *handlerFake) handler() http.Handler {
 		Origin:      handlerTestOrigin,
 		VapidPublic: handlerTestVapid,
 		Waiting: func(context.Context) (WaitingList, error) {
-			return WaitingList{Questions: []WaitingQuestion{{Key: "ask:b", ORef: "b", AskId: "a1"}}}, nil
+			return f.waiting, nil
 		},
 		Answer: func(_ context.Context, oref, askID string, answers []baseds.AgentAnswerItem) error {
 			f.mu.Lock()
@@ -81,7 +85,7 @@ func (f *handlerFake) handler() http.Handler {
 			f.subscribed = append(f.subscribed, sub)
 			return nil
 		},
-		Handed: func(context.Context) ([]HandedAgent, error) { return f.handed, nil },
+		Agents: func(context.Context) ([]PhoneAgent, error) { return f.agents, nil },
 		Stream: func(ctx context.Context, tab string, sink StreamSink) error {
 			return f.stream(ctx, tab, sink)
 		},
@@ -91,11 +95,11 @@ func (f *handlerFake) handler() http.Handler {
 			f.acted = append(f.acted, handlerActCall{tab, act})
 			return f.actErr
 		},
-		TakeBack: func(_ context.Context, tab string) error {
+		Initiative: func(_ context.Context, effortOID, action string) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			f.takenBack = append(f.takenBack, tab)
-			return f.actErr
+			f.initiatives = append(f.initiatives, effortOID+" "+action)
+			return f.initiativeErr
 		},
 	})
 }
@@ -133,6 +137,7 @@ func TestHandlerRefusesEveryRouteWithoutAccess(t *testing.T) {
 		{http.MethodPost, "/api/answer", handlerTestAnswer},
 		{http.MethodPost, "/api/off", "{}"},
 		{http.MethodPost, "/api/subscribe", handlerTestSub},
+		{http.MethodPost, "/api/initiatives/e1/keepgoing", "{}"},
 	} {
 		rec := handlerDo(t, h, rt.method, rt.path, rt.body, map[string]string{"Content-Type": "application/json", "Origin": handlerTestOrigin})
 		if rec.Code != http.StatusForbidden {
@@ -142,7 +147,7 @@ func TestHandlerRefusesEveryRouteWithoutAccess(t *testing.T) {
 			t.Errorf("%s %s: 403 body should be bare, got %q", rt.method, rt.path, rec.Body.String())
 		}
 	}
-	if len(f.answered) != 0 || len(f.subscribed) != 0 || len(f.offCalls) != 0 {
+	if len(f.answered) != 0 || len(f.subscribed) != 0 || len(f.offCalls) != 0 || len(f.initiatives) != 0 {
 		t.Fatalf("a refused request reached a dep: %+v", f)
 	}
 }
@@ -261,11 +266,10 @@ func TestHandlerWaiting(t *testing.T) {
 	if string(got["vapidpublic"]) != `"`+handlerTestVapid+`"` {
 		t.Errorf("vapidpublic %s", got["vapidpublic"])
 	}
-	if string(got["shown"]) != "[]" {
-		t.Errorf("shown should be [] when the list has none, got %s", got["shown"])
-	}
-	if !strings.Contains(string(got["questions"]), `"askid":"a1"`) {
-		t.Errorf("questions %s", got["questions"])
+	for _, part := range []string{"projects", "shown"} {
+		if string(got[part]) != "[]" {
+			t.Errorf("%s should be [] when the list has none, got %s", part, got[part])
+		}
 	}
 }
 
@@ -315,24 +319,57 @@ func TestHandlerSubscribe(t *testing.T) {
 	}
 }
 
-func TestWaitingIncludesHanded(t *testing.T) {
+func TestWaitingIsTheListByProject(t *testing.T) {
+	f := handlerNewFake()
+	f.agents = []PhoneAgent{{
+		Tab: "tab-a", Name: "siem-deploy", Project: "siem", Runtime: "claude", State: PhonePermission, Since: 5, Line: "Wants to run: ssh", Lead: true,
+		Initiative: &PhoneInitiative{Id: "e1", Title: "Deploys"},
+		Permission: &PermissionAsk{Id: "p1", Kind: "command", Tool: "Bash", Text: "ssh"},
+	}}
+	f.waiting.Initiatives = []WaitingInitiative{{Key: "k", Kind: InitiativeCheckIn, Id: "e1", Title: "Deploys", Project: "siem", WaitingSince: 4, Line: "Keep going?", Note: "n"}}
+	rec := handlerDo(t, f.handler(), http.MethodGet, "/api/waiting", "", nil)
+	var got map[string]json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("GET /api/waiting = %d %s", rec.Code, rec.Body.String())
+	}
+	want := `[{"name":"siem","rows":[{"name":"siem-deploy","runtime":"claude","state":"permission","since":5,"waiting":true,` +
+		`"agent":{"tab":"tab-a","name":"siem-deploy","project":"siem","runtime":"claude","state":"permission","since":5,"line":"Wants to run: ssh",` +
+		`"lead":true,"initiative":{"id":"e1","title":"Deploys"},"permission":{"id":"p1","kind":"command","tool":"Bash","text":"ssh"}},` +
+		`"initiative":{"key":"k","kind":"check-in","id":"e1","title":"Deploys","project":"siem","waitingsince":4,"line":"Keep going?","note":"n"}}]}]`
+	if string(got["projects"]) != want {
+		t.Errorf("projects = %s\nwant %s", got["projects"], want)
+	}
+}
+
+func TestInitiativeActions(t *testing.T) {
 	f := handlerNewFake()
 	h := f.handler()
-	decode := func() map[string]json.RawMessage {
-		rec := handlerDo(t, h, http.MethodGet, "/api/waiting", "", nil)
-		var got map[string]json.RawMessage
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
-			t.Fatalf("GET /api/waiting = %d %s", rec.Code, rec.Body.String())
+	for _, action := range []string{"keepgoing", "stop", "ack"} {
+		path := "/api/initiatives/e1/" + action
+		if rec := handlerPostJSON(t, h, path, "{}"); rec.Code != http.StatusOK {
+			t.Errorf("POST %s: got %d %s", path, rec.Code, rec.Body.String())
 		}
-		return got
+		if rec := handlerDo(t, h, http.MethodPost, path, "{}", map[string]string{"Content-Type": "application/json"}); rec.Code != http.StatusForbidden {
+			t.Errorf("POST %s without Origin: got %d, want 403", path, rec.Code)
+		}
+		if rec := handlerDo(t, h, http.MethodPost, path, "a=b", map[string]string{"Content-Type": "text/plain", "Origin": handlerTestOrigin}); rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("POST %s as text: got %d, want 415", path, rec.Code)
+		}
 	}
-	if got := decode(); string(got["handed"]) != "[]" {
-		t.Errorf("handed should be [] when none is handed over, got %s", got["handed"])
+	for _, action := range []string{"pause", "resume", "start", "handoff", "finish", "merge", ""} {
+		handlerPostJSON(t, h, "/api/initiatives/e1/"+action, "{}")
 	}
-	f.handed = []HandedAgent{{Tab: "tab-a", Name: "siem-deploy", Runtime: "claude", State: PhonePermission, Since: 5, Line: "Wants to run: ssh"}}
-	want := `[{"tab":"tab-a","name":"siem-deploy","project":"","runtime":"claude","state":"permission","since":5,"line":"Wants to run: ssh"}]`
-	if got := decode(); string(got["handed"]) != want {
-		t.Errorf("handed = %s, want %s", got["handed"], want)
+	if want := []string{"e1 keepgoing", "e1 stop", "e1 ack"}; !slices.Equal(f.initiatives, want) {
+		t.Fatalf("Initiative got %q, want %q", f.initiatives, want)
+	}
+	for err, want := range map[error]int{
+		fmt.Errorf("%w: cannot stop an initiative that is auto", effortauto.ErrState): http.StatusConflict,
+		errors.New("starting a new conductor: no window"):                             http.StatusInternalServerError,
+	} {
+		f.initiativeErr = err
+		if rec := handlerPostJSON(t, h, "/api/initiatives/e1/stop", "{}"); rec.Code != want {
+			t.Errorf("%v: got %d, want %d", err, rec.Code, want)
+		}
 	}
 }
 
@@ -377,13 +414,16 @@ func TestStreamFramesAgentLinesAndEnded(t *testing.T) {
 	var gotTab string
 	f.stream = func(_ context.Context, tab string, sink StreamSink) error {
 		gotTab = tab
-		if err := sink.Agent(HandedAgent{Tab: tab, Name: "phone-chat", State: PhoneWorking}); err != nil {
+		if err := sink.Agent(PhoneAgent{Tab: tab, Name: "phone-chat", State: PhoneWorking}); err != nil {
 			return err
 		}
-		if err := sink.Lines([]string{`{"type":"user"}`, `{"type":"assistant"}`}); err != nil {
+		if err := sink.Lines([]string{`{"type":"user"}`, `{"type":"assistant"}`}, true); err != nil {
 			return err
 		}
-		return &GoneError{Reason: EndExited}
+		if err := sink.Lines(nil, false); err != nil {
+			return err
+		}
+		return ErrExited
 	}
 	resp, br := handlerOpenStream(t, f.handler(), "tab-a")
 	if resp.StatusCode != http.StatusOK {
@@ -396,7 +436,8 @@ func TestStreamFramesAgentLinesAndEnded(t *testing.T) {
 	}
 	want := []handlerSSEEvent{
 		{name: "agent", data: `{"tab":"tab-a","name":"phone-chat","project":"","runtime":"","state":"working","since":0,"line":""}`},
-		{name: "lines", data: `{"lines":["{\"type\":\"user\"}","{\"type\":\"assistant\"}"]}`},
+		{name: "lines", data: `{"lines":["{\"type\":\"user\"}","{\"type\":\"assistant\"}"],"cut":true}`},
+		{name: "lines", data: `{"lines":[]}`},
 		{name: "ended", data: `{"reason":"exited"}`},
 	}
 	for i, w := range want {
@@ -439,14 +480,14 @@ func TestStreamHeartbeat(t *testing.T) {
 
 func TestStreamGoneIsOneEndedEvent(t *testing.T) {
 	f := handlerNewFake()
-	f.stream = func(context.Context, string, StreamSink) error { return &GoneError{Reason: EndTaken} }
+	f.stream = func(context.Context, string, StreamSink) error { return ErrExited }
 	resp, br := handlerOpenStream(t, f.handler(), "tab-a")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("a gone tab must still answer 200 so EventSource can read why, got %d", resp.StatusCode)
 	}
 	ev, err := handlerReadEvent(br)
-	if err != nil || ev != (handlerSSEEvent{name: "ended", data: `{"reason":"taken"}`}) {
-		t.Fatalf("event = %+v (err %v), want one ended taken", ev, err)
+	if err != nil || ev != (handlerSSEEvent{name: "ended", data: `{"reason":"exited"}`}) {
+		t.Fatalf("event = %+v (err %v), want one ended exited", ev, err)
 	}
 	if _, err := handlerReadEvent(br); !errors.Is(err, io.EOF) {
 		t.Errorf("want EOF after the one ended event, got %v", err)
@@ -458,7 +499,6 @@ var handlerAgentPosts = []string{
 	"/api/agents/tab-a/stop",
 	"/api/agents/tab-a/approve",
 	"/api/agents/tab-a/deny",
-	"/api/agents/tab-a/takeback",
 }
 
 func TestAgentPostsNeedOriginAndJSON(t *testing.T) {
@@ -474,8 +514,8 @@ func TestAgentPostsNeedOriginAndJSON(t *testing.T) {
 			t.Errorf("POST %s as a form: got %d, want 415", path, rec.Code)
 		}
 	}
-	if len(f.acted) != 0 || len(f.takenBack) != 0 {
-		t.Fatalf("a refused post reached a dep: acted %+v, taken back %v", f.acted, f.takenBack)
+	if len(f.acted) != 0 {
+		t.Fatalf("a refused post reached Act: %+v", f.acted)
 	}
 }
 
@@ -487,13 +527,13 @@ func TestActStatusCodes(t *testing.T) {
 		t.Fatalf("ok send: got %d %s", rec.Code, rec.Body.String())
 	}
 	handlerPostJSON(t, h, "/api/agents/tab-a/stop", `{}`)
-	handlerPostJSON(t, h, "/api/agents/tab-a/approve", `{}`)
-	handlerPostJSON(t, h, "/api/agents/tab-a/deny", `{"text":"use staging"}`)
+	handlerPostJSON(t, h, "/api/agents/tab-a/approve", `{"permid":"p1"}`)
+	handlerPostJSON(t, h, "/api/agents/tab-a/deny", `{"permid":"p1","text":"use staging"}`)
 	want := []handlerActCall{
 		{"tab-a", AgentAction{Kind: ActionSend, Text: "run the tests"}},
 		{"tab-a", AgentAction{Kind: ActionStop}},
-		{"tab-a", AgentAction{Kind: ActionApprove}},
-		{"tab-a", AgentAction{Kind: ActionDeny, Text: "use staging"}},
+		{"tab-a", AgentAction{Kind: ActionApprove, PermId: "p1"}},
+		{"tab-a", AgentAction{Kind: ActionDeny, PermId: "p1", Text: "use staging"}},
 	}
 	if !reflect.DeepEqual(f.acted, want) {
 		t.Fatalf("Act got %+v, want %+v", f.acted, want)
@@ -504,28 +544,25 @@ func TestActStatusCodes(t *testing.T) {
 			t.Errorf("send %s: got %d, want 400", body, rec.Code)
 		}
 	}
+	for _, kind := range []string{ActionApprove, ActionDeny} {
+		if rec := handlerPostJSON(t, h, "/api/agents/tab-a/"+kind, `{"text":"no"}`); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s that names no prompt: got %d, want 400", kind, rec.Code)
+		}
+	}
 	if len(f.acted) != len(want) {
-		t.Fatalf("a refused send reached Act: %+v", f.acted[len(want):])
+		t.Fatalf("a refused post reached Act: %+v", f.acted[len(want):])
 	}
 
 	f.actErr = fmt.Errorf("%w: it is working", ErrWrongState)
-	if rec := handlerPostJSON(t, h, "/api/agents/tab-a/approve", `{}`); rec.Code != http.StatusConflict {
+	if rec := handlerPostJSON(t, h, "/api/agents/tab-a/approve", `{"permid":"p1"}`); rec.Code != http.StatusConflict {
 		t.Errorf("wrong state: got %d %s, want 409", rec.Code, rec.Body.String())
 	}
 
-	f.actErr = &GoneError{Reason: EndExited}
+	f.actErr = ErrExited
 	for _, path := range handlerAgentPosts {
-		rec := handlerPostJSON(t, h, path, `{"text":"hi"}`)
+		rec := handlerPostJSON(t, h, path, `{"text":"hi","permid":"p1"}`)
 		if rec.Code != http.StatusGone || strings.TrimSpace(rec.Body.String()) != `{"error":"gone","reason":"exited"}` {
 			t.Errorf("POST %s gone: got %d %s, want 410 with the reason", path, rec.Code, rec.Body.String())
 		}
-	}
-
-	f.actErr = nil
-	if rec := handlerPostJSON(t, h, "/api/agents/tab-a/takeback", `{}`); rec.Code != http.StatusOK {
-		t.Errorf("ok takeback: got %d %s", rec.Code, rec.Body.String())
-	}
-	if !slices.Contains(f.takenBack, "tab-a") {
-		t.Errorf("TakeBack got %v", f.takenBack)
 	}
 }

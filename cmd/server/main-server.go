@@ -472,6 +472,8 @@ func main() {
 	}
 	remotemode.AgentsHook = wshserver.RemoteAgents // wshserver imports remotemode, so remotemode reads the roster and transcripts through these; before Restore
 	remotemode.TranscriptHook = wshserver.RemoteTranscript
+	remotemode.InitiativeHook = wshserver.RemoteInitiative
+	wps.Broker.AddListener(wps.Event_AgentStatus, remotemode.NoteStatus)
 	if !snapshot {
 		go func() {
 			defer func() {

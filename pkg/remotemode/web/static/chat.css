@@ -1,0 +1,670 @@
+/* The chat with one agent (chat.js), on top of phone.css. Colors and fonts come from tokens.css there too. */
+
+.chat-head {
+    gap: 4px;
+}
+.icon-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: none;
+    color: var(--color-accent);
+    cursor: pointer;
+}
+.chat-who {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.chat-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 12px;
+}
+.chat-name {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-body {
+    gap: 12px;
+    padding: 14px 16px 18px;
+    /* chat.js keeps the reader's place itself, since each redraw replaces the rows the browser would anchor on */
+    overflow-anchor: none;
+}
+.chat-body > * {
+    flex: none;
+}
+.bubble {
+    align-self: flex-end;
+    max-width: 85%;
+    padding: 10px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: var(--color-surface-selected);
+    border: 1px solid var(--color-edge-mid);
+    font-size: 14px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: var(--color-success);
+}
+.adds {
+    color: var(--color-diff-added);
+}
+.dels {
+    color: var(--color-diff-removed);
+}
+.reply {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--color-ink-hi);
+}
+/* a reply's markdown (transcript.js mdNode), sized like the cockpit's .agent-md: 14px text, 12px mono */
+.reply :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, hr) {
+    margin: 0;
+}
+.reply :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.reply :is(h1, h2, h3, h4) {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-primary);
+}
+.reply :is(h5, h6) {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-secondary);
+}
+.reply :is(ul, ol) {
+    padding-left: 20px;
+}
+.reply li > :is(ul, ol),
+.reply li + li,
+.reply :is(li, blockquote) > * + * {
+    margin-top: 4px;
+}
+.reply code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--color-pill);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--color-secondary);
+}
+.reply a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.reply mark {
+    padding: 0 2px;
+    border-radius: 2px;
+    background: var(--color-accentbg);
+    color: inherit;
+}
+.reply blockquote {
+    padding-left: 12px;
+    border-left: 3px solid var(--color-edge-strong);
+    color: var(--color-secondary);
+}
+.reply hr {
+    border: none;
+    border-top: 1px solid var(--color-edge-mid);
+}
+.reply-task {
+    margin-right: 6px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--color-ink-mid);
+}
+.reply-table {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+}
+.reply-table table {
+    border-collapse: collapse;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.reply-table th {
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: 600;
+    background: var(--color-pill);
+    border-bottom: 1px solid var(--color-edge-strong);
+}
+.reply-table td {
+    padding: 5px 10px;
+    border-top: 1px solid var(--color-border);
+}
+.reply-table tr:first-child td {
+    border-top: none;
+}
+.reply-table [data-align="center"] {
+    text-align: center;
+}
+.reply-table [data-align="right"] {
+    text-align: right;
+}
+.reply-code {
+    margin: 0;
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--color-surface-code);
+    border: 1px solid var(--color-border);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-secondary);
+    white-space: pre;
+    overflow-x: auto;
+    tab-size: 4;
+}
+
+/* the transcript's other rows (transcript.js), after the desk's Rendered view */
+/* :where, so a row's own class decides its border, padding and size whether or not it opens */
+:where(.opens, .more-lines) {
+    border: none;
+    background: none;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.opens {
+    width: 100%;
+    min-height: 44px;
+}
+.chev {
+    display: inline-flex;
+    flex: none;
+    color: var(--color-muted);
+}
+[aria-expanded="true"] > .chev {
+    transform: rotate(180deg);
+}
+.thought {
+    font-size: 13px;
+    color: var(--color-ink-mid);
+}
+.panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-edge-mid);
+    background: var(--color-surface-code);
+}
+.panel,
+.panel .reply {
+    font-size: 13px;
+    color: var(--color-secondary);
+}
+
+/* a phone's width holds little of the summary on one line, so it wraps */
+.turn-head {
+    padding: 0;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--color-muted);
+}
+.turn-head > * + * {
+    margin-left: 6px;
+}
+.turn-head > .chev {
+    vertical-align: middle;
+}
+.turn-time {
+    color: var(--color-secondary);
+}
+.turn-failed {
+    white-space: nowrap;
+    color: var(--color-error);
+}
+.turn-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 4px;
+}
+.turn-head :is(.adds, .dels),
+.step-head :is(.adds, .dels) {
+    flex: none;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+
+.steps {
+    border: 1px solid var(--color-edge-mid);
+    border-radius: 10px;
+}
+.step + .step {
+    border-top: 1px solid var(--color-edge-faint);
+}
+.step > .thought {
+    padding: 10px 12px;
+}
+.step-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 10px 12px;
+    font-size: 13px;
+    color: var(--color-secondary);
+}
+/* a title gives way only once the command beside it has; any less shrink takes a part of a pixel off the title, which
+   is enough for an ellipsis */
+.step-title,
+.step-mono {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.step-mono {
+    flex-shrink: 100000;
+    font-family: var(--font-mono);
+    font-size: 12px;
+}
+.step-title + .step-mono {
+    color: var(--color-muted);
+}
+.step-head .live-dot {
+    flex: none;
+}
+.step-tag {
+    flex: none;
+    padding: 0 5px;
+    border: 1px solid var(--color-edge-mid);
+    border-radius: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--color-muted);
+}
+.step-note {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    color: var(--color-muted);
+}
+/* a question and its answer open to nothing more, so they show whole */
+[data-chat-step="asked"] .step-head {
+    flex-wrap: wrap;
+}
+[data-chat-step="asked"] :is(.step-title, .step-note) {
+    white-space: normal;
+}
+.step-fact {
+    flex: none;
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--color-muted);
+}
+.step[data-status="fail"] .step-fact {
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--color-error) 15%, transparent);
+    color: var(--color-error);
+}
+.step[data-status="stopped"] .step-fact {
+    color: var(--color-warning);
+}
+.step-body {
+    padding: 0 12px 10px;
+    font-size: 12.5px;
+}
+.chat-body pre:not(.reply-code) {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.step-command {
+    padding-bottom: 6px;
+    color: var(--color-foreground);
+}
+.step-output {
+    color: var(--color-ink-mid);
+}
+.step-error {
+    color: var(--color-error);
+}
+.step-none {
+    font-size: 12px;
+    color: var(--color-muted);
+}
+.more-lines {
+    min-height: 44px;
+    padding: 0;
+    font-size: 12.5px;
+    color: var(--color-accent-soft);
+}
+.sub-line {
+    overflow-wrap: anywhere;
+    color: var(--color-secondary);
+}
+.sub-outcome {
+    margin-top: 4px;
+    color: var(--color-ink-mid);
+}
+.sub-outcome[data-outcome="failed"] {
+    color: var(--color-error);
+}
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+[data-chat-user] + .chips {
+    margin-top: 8px;
+}
+.file-chip {
+    max-width: 100%;
+    padding: 3px 8px;
+    border: 1px solid var(--color-edge-mid);
+    border-radius: 7px;
+    background: var(--color-surface);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--color-secondary);
+}
+.cmd {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+    align-self: flex-end;
+    max-width: 88%;
+}
+.cmd-chip {
+    padding: 6px 12px;
+    border-radius: 12px;
+    background: var(--color-surface-hover);
+    overflow-wrap: anywhere;
+    font-size: 13px;
+    color: var(--color-ink-mid);
+}
+.cmd-chip > * + * {
+    margin-left: 8px;
+}
+.cmd-name {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--color-accent-soft);
+}
+.cmd-skill,
+[data-chat-command="skill"] .cmd-name {
+    color: var(--color-skill-soft);
+}
+.cmd-output {
+    padding: 0 12px;
+    text-align: right;
+    color: var(--color-ink-mid);
+}
+.queued-line {
+    align-self: flex-end;
+    margin-top: -4px;
+    font-size: 12px;
+    color: var(--color-muted);
+}
+
+/* a compaction or an interrupt, centred on a rule */
+.event {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    padding: 0;
+    font-size: 12.5px;
+    color: var(--color-muted);
+}
+.event::before,
+.event::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--color-edge-mid);
+}
+
+/* a notice, or a message Arc typed */
+.row-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--color-edge-mid);
+    border-radius: 10px;
+    font-size: 13px;
+    color: var(--color-ink-mid);
+}
+.row-label {
+    flex: none;
+    color: var(--color-secondary);
+}
+.row-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* a notice opens to its result, never to this line */
+[data-chat-notice] .row-text {
+    white-space: normal;
+}
+.row-word {
+    flex: none;
+    margin-left: auto;
+    font-size: 12px;
+}
+:is(.step-head, .row-head) > .chev {
+    margin-left: auto;
+}
+:is(.step-fact, .row-word) + .chev {
+    margin-left: 0;
+}
+.note-row[data-status="completed"] .row-word {
+    color: var(--color-success);
+}
+.note-row[data-status="failed"] :is(.row-label, .row-word) {
+    color: var(--color-error);
+}
+.quiet .row-head {
+    padding: 0;
+    border: none;
+}
+
+.shell {
+    border: 1px solid var(--color-edge-mid);
+    border-radius: 8px;
+    background: var(--color-surface-code);
+}
+.shell-head {
+    display: flex;
+    gap: 8px;
+    padding: 8px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.6;
+}
+.shell-bang {
+    color: var(--color-accent);
+}
+.shell-command {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.shell-mark {
+    flex: none;
+    color: var(--color-muted);
+}
+.shell-mark[data-mark="exit"] {
+    color: var(--color-error);
+}
+.shell-out {
+    padding: 8px 12px;
+    border-top: 1px solid var(--color-edge-faint);
+}
+
+/* a permission wait */
+.perm {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+    background: var(--color-askingbg);
+}
+.perm-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.perm-tool {
+    border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+}
+.perm-ask {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+.perm-target {
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--color-surface-code);
+    border: 1px solid var(--color-border);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-secondary);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.perm-note {
+    font-size: 12.5px;
+    color: var(--color-ink-mid);
+}
+.perm .btn {
+    flex: 1;
+    min-height: 48px;
+    font-size: 15px;
+}
+.perm .btn:disabled {
+    color: var(--color-muted);
+}
+
+/* the composer */
+.chat-foot {
+    padding: 10px 12px calc(env(safe-area-inset-bottom) + 18px);
+}
+.chat-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: 13px;
+    color: var(--color-warning);
+}
+.chat-note .link {
+    padding: 0;
+}
+.composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+.composer textarea {
+    flex: 1;
+    min-height: 46px;
+    max-height: 140px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-border);
+    background: var(--color-background);
+    font-family: inherit;
+    font-size: 16px; /* under 16px, ios zooms the page on focus */
+    line-height: 1.35;
+    color: inherit;
+    resize: none;
+    outline: none;
+}
+.composer textarea::placeholder {
+    color: var(--color-muted);
+}
+.composer textarea:focus {
+    border-color: var(--color-accent);
+}
+.composer textarea:disabled {
+    opacity: 0.6;
+}
+.chat-send {
+    flex: none;
+    min-width: 72px;
+    min-height: 46px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--color-accent);
+    color: var(--color-background);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.chat-send:disabled {
+    background: var(--color-surface-raised);
+    border-color: var(--color-edge-mid);
+    color: var(--color-muted);
+    cursor: default;
+}
+.stop {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+}
+.stop-mark {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: currentColor;
+}

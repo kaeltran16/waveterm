@@ -7,6 +7,7 @@
 package effortauto
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -37,6 +38,9 @@ const (
 	checkInFactor = 2
 )
 
+// ErrState is an action the initiative's current state does not take.
+var ErrState = errors.New("EC-AUTO-STATE")
+
 // allowedFrom is the states each action may start from.
 var allowedFrom = map[string][]string{
 	Action_Handoff:   {waveobj.EffortAuto_Kickoff},
@@ -62,7 +66,7 @@ func Line(text string) string { return LinePrefix + text }
 // Start is the record of an initiative entering the mode, refused for one already in it.
 func Start(a *waveobj.EffortAutonomy, goal, harness string, now int64) (*waveobj.EffortAutonomy, error) {
 	if a != nil {
-		return nil, fmt.Errorf("EC-AUTO-STATE: the initiative is already autonomous (%s)", a.State)
+		return nil, fmt.Errorf("%w: the initiative is already autonomous (%s)", ErrState, a.State)
 	}
 	if harness == "" {
 		harness = defaultHarness
@@ -77,7 +81,7 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		return "", fmt.Errorf("EC-AUTO-ACTION: unknown action %q", action)
 	}
 	if !slices.Contains(from, a.State) {
-		return "", fmt.Errorf("EC-AUTO-STATE: cannot %s an initiative that is %s", action, a.State)
+		return "", fmt.Errorf("%w: cannot %s an initiative that is %s", ErrState, action, a.State)
 	}
 	switch action {
 	case Action_Handoff:

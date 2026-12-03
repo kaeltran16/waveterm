@@ -4,6 +4,7 @@
 package effortauto
 
 import (
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -84,8 +85,9 @@ func TestApplyRefusesFromOtherStates(t *testing.T) {
 			t.Run(action+" from "+state, func(t *testing.T) {
 				a := waveobj.EffortAutonomy{State: state}
 				_, err := Apply(&a, action, Facts{Chunks: 3, Landing: Landing_Main, Done: "d", Now: now})
-				if err == nil || !strings.Contains(err.Error(), state) {
-					t.Fatalf("err = %v, want a refusal naming %q", err, state)
+				want := "EC-AUTO-STATE: cannot " + action + " an initiative that is " + state
+				if !errors.Is(err, ErrState) || err.Error() != want {
+					t.Fatalf("err = %v, want ErrState reading %q", err, want)
 				}
 				if a.State != state {
 					t.Fatalf("a refused %s moved the state to %q", action, a.State)

@@ -31,16 +31,22 @@ var (
 
 // the kind of wait a shown row's push names, never its reason
 var pusherKindWords = map[string]string{
-	jarvis.AttentionRunLandHeld:   "Run held",
-	jarvis.AttentionDagBlocked:    "Run blocked",
-	jarvis.AttentionEscalation:    "Escalated",
-	jarvis.AttentionRunUnverified: "Run unverified",
-	jarvis.AttentionWorkflowScan:  "Workflow scan",
-	jarvis.AttentionWorkerOrphan:  "Parent ended",
+	jarvis.AttentionRunLandHeld:      "Run held",
+	jarvis.AttentionDagBlocked:       "Run blocked",
+	jarvis.AttentionRunUnverified:    "Run unverified",
+	jarvis.AttentionWorkflowScan:     "Workflow scan",
+	jarvis.AttentionWorkerOrphan:     "Parent ended",
+	jarvis.AttentionInitiativeReview: "Branch review",
+	jarvis.AttentionInitiativeHeld:   "Merge held",
 }
 
-// PushNote is the encrypted body of one push: the agent or run name, the question's header or the kind
-// of wait, and the waiting item's key.
+var pusherInitiativeWords = map[string]string{
+	InitiativeCheckIn: "Check-in",
+	InitiativeDone:    "Initiative done",
+}
+
+// PushNote is the encrypted body of one push: the agent, run or initiative's name, the question's header or the
+// kind of wait, and the waiting item's key.
 type PushNote struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -52,7 +58,7 @@ type PushNote struct {
 // key; an item that leaves the list and comes back, a run held again, is new.
 func pushNotes(seen map[string]bool, list WaitingList) []PushNote {
 	var notes []PushNote
-	current := make(map[string]bool, len(list.Questions)+len(list.Shown))
+	current := map[string]bool{}
 	visit := func(id string, note PushNote) {
 		current[id] = true
 		if !seen[id] {
@@ -61,6 +67,9 @@ func pushNotes(seen map[string]bool, list WaitingList) []PushNote {
 	}
 	for _, q := range list.Questions {
 		visit(q.Key+"\x00"+q.AskId, PushNote{Title: q.Source, Body: pusherQuestionBody(q), Key: q.Key})
+	}
+	for _, ini := range list.Initiatives {
+		visit(ini.Key, PushNote{Title: ini.Title, Body: pusherInitiativeWords[ini.Kind], Key: ini.Key})
 	}
 	for _, s := range list.Shown {
 		visit(s.Key, PushNote{Title: s.Title, Body: pusherKindWord(s.Kind), Key: s.Key})

@@ -231,6 +231,7 @@ declare global {
         taskid?: string;
         retry?: boolean;
         oref?: string;
+        askoref?: string;
         effortoid?: string;
         chunklabel?: string;
         why?: string;
@@ -2056,12 +2057,6 @@ declare global {
         streammeta: StreamMeta;
     };
 
-    // wshrpc.CommandRemoteHandData
-    type CommandRemoteHandData = {
-        tab?: string;
-        fromoref?: string;
-    };
-
     // wshrpc.CommandRemoteListEntriesData
     type CommandRemoteListEntriesData = {
         path: string;
@@ -3684,7 +3679,6 @@ declare global {
         tunnelerror?: string;
         subscriptions: number;
         cloudflaredmissing?: boolean;
-        handed?: string[];
     };
 
     // wshrpc.ResMonGroup

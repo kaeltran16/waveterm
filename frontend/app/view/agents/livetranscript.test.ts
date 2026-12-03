@@ -439,6 +439,21 @@ describe("earlier turns", () => {
         stopTranscriptStream("early-short");
     });
 
+    it("marks a stream that held the whole file once retention drops its first line", async () => {
+        const feed = makeFeedGen();
+        genFactory = () => feed.gen;
+        const { startTranscriptStream, stopTranscriptStream } = await import("./livetranscript");
+        startTranscriptStream("early-drop", "/p/early-drop.jsonl", "claude");
+        feed.push(uuidLines(0, 10));
+        feed.push(uuidLines(10, 4000));
+        await settle();
+        expect("early-drop" in (await earlier())).toBe(false);
+        feed.push([uuidLine(4000)]);
+        await settle();
+        expect((await earlier())["early-drop"]).toBe("hidden");
+        stopTranscriptStream("early-drop");
+    });
+
     it("does not mark a pi session, which reads the whole file", async () => {
         const feed = makeFeedGen();
         genFactory = () => feed.gen;

@@ -35,7 +35,7 @@ func (ws *WshServer) AgentPermissionCommand(ctx context.Context, data wshrpc.Com
 		Ts:        time.Now().UnixMilli(),
 	}
 	agentask.GlobalPermissions.Raise(data.ORef, p)
-	publishAgentPermission(baseds.AgentPermissionData{
+	agentask.PublishPermission(baseds.AgentPermissionData{
 		ORef:      data.ORef,
 		PermId:    p.PermId,
 		ToolName:  p.ToolName,
@@ -50,11 +50,7 @@ func (ws *WshServer) AnswerAgentPermissionCommand(ctx context.Context, data wshr
 	if data.ORef == "" || data.PermId == "" {
 		return fmt.Errorf("oref and permid are required")
 	}
-	if err := agentask.DeliverPermission(data.ORef, data.PermId, data.Choice); err != nil {
-		return err
-	}
-	publishAgentPermission(baseds.AgentPermissionData{ORef: data.ORef, PermId: data.PermId, Cleared: true})
-	return nil
+	return agentask.DeliverPermission(data.ORef, data.PermId, data.Choice)
 }
 
 func (ws *WshServer) AgentPermissionListCommand(ctx context.Context) ([]baseds.AgentPermissionData, error) {
@@ -97,16 +93,6 @@ func retirePermissions(ev *wps.WaveEvent) {
 		retired = agentask.GlobalPermissions.RetireUpTo(data.ORef, data.Ts)
 	}
 	for _, p := range retired {
-		publishAgentPermission(baseds.AgentPermissionData{ORef: data.ORef, PermId: p.PermId, Cleared: true})
+		agentask.PublishPermission(baseds.AgentPermissionData{ORef: data.ORef, PermId: p.PermId, Cleared: true})
 	}
-}
-
-// publishAgentPermission is not persisted: a queue per block does not replay from the last events, so a
-// reloaded frontend reads the open requests from AgentPermissionListCommand instead.
-func publishAgentPermission(data baseds.AgentPermissionData) {
-	wps.Broker.Publish(wps.WaveEvent{
-		Event:  wps.Event_AgentPermission,
-		Scopes: []string{data.ORef},
-		Data:   data,
-	})
 }

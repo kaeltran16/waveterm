@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/remotemode"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
@@ -91,6 +92,55 @@ func TestRemoteAgentsMarksRunWorkers(t *testing.T) {
 	}
 	if w.TranscriptPath != "/tmp/wait.jsonl" || w.BlockId != blockPrefix+"9" || w.Harness != "claude" {
 		t.Errorf("waiting agent = %+v", w)
+	}
+}
+
+func TestRemoteAgentsSayWhatEachIs(t *testing.T) {
+	const tabLead, tabQuick, tabWorker, tabConductor, tabReplaced = "r-lead", "r-quick", "r-worker", "r-conductor", "r-replaced"
+	effort := &waveobj.Effort{Title: "Phone app", Autonomy: &waveobj.EffortAutonomy{Conductor: "tab:" + tabConductor}}
+	if err := effortstore.Create(context.Background(), effort); err != nil {
+		t.Fatal(err)
+	}
+	tabs := []agentTabFacts{}
+	for _, tab := range []string{tabLead, tabQuick, tabWorker, tabConductor, tabReplaced} {
+		tabs = append(tabs, agentFacts(tab, tab, "blk-"+tab, "claude", baseds.AgentState_Idle))
+	}
+	worker, conductor, replaced := &tabs[2], &tabs[3], &tabs[4]
+	worker.ParentTab, worker.ShellRunning = tabConductor, false
+	for _, tf := range []*agentTabFacts{conductor, replaced} {
+		tf.Tab.Meta = waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + effort.OID}
+	}
+	scriptAgents(t, &agentRosterFacts{
+		Tabs: tabs,
+		Runs: []*waveobj.Run{
+			workerRun("run-lead", tabLead, func(r *waveobj.Run) { r.Mode = "orchestrator" }),
+			workerRun("run-quick", tabQuick, func(r *waveobj.Run) { r.Mode = "quick" }),
+		},
+	})
+	agents, err := RemoteAgents(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	type facts struct {
+		lead, stopped bool
+		initiative    remotemode.PhoneInitiative
+	}
+	got := map[string]facts{}
+	for _, a := range agents {
+		f := facts{lead: a.Lead, stopped: a.Stopped}
+		if a.Initiative != nil {
+			f.initiative = *a.Initiative
+		}
+		got[a.TabId] = f
+	}
+	want := map[string]facts{
+		tabLead: {lead: true}, tabQuick: {}, tabWorker: {stopped: true},
+		tabConductor: {initiative: remotemode.PhoneInitiative{Id: effort.OID, Title: "Phone app"}},
+		// the initiative has a new conductor since
+		tabReplaced: {},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }
 

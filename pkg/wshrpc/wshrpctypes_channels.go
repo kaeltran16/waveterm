@@ -112,6 +112,8 @@ type AttentionItem struct {
 	// one on a workflow-scan item (workflowscan:<runid>) and on a channel-less ask from an agent tab
 	// (tab:<id>); the frontend's own brainstorm item carries one too, and the popup target reads it.
 	ORef string `json:"oref,omitempty"`
+	// AskORef is the block whose pending ask this item is: set on ask and escalation items only.
+	AskORef string `json:"askoref,omitempty"`
 
 	// EffortOID/ChunkLabel are the initiative this waiting thing belongs to, read off the owning run's
 	// EffortRef. Only the oid travels: the effort's title is already on the Brief, so joining it here

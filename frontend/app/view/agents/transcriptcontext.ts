@@ -9,6 +9,7 @@ import { useMemo } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentActionEntry, AgentVM } from "./agentsviewmodel";
 import { conductorsAtom } from "./conductorstore";
+import { earlierAtomFor, type EarlierTurns } from "./livetranscriptatoms";
 import { roleRunId, type RunRole } from "./runlineage";
 
 export interface TranscriptContext {
@@ -23,6 +24,8 @@ export interface TranscriptContext {
     canvasReveal?: AgentActionEntry;
     // the initiative this session conducts (its conductor binding), whose kickoff its first prompt is
     conductorOf?: { effortId: string; title: string };
+    // the entries do not reach the transcript's start, so the oldest prompt among them is not the session's first
+    startMissing?: boolean;
 }
 
 export function transcriptContextFor(input: {
@@ -31,6 +34,7 @@ export function transcriptContextFor(input: {
     role?: RunRole;
     channelId?: string;
     conductor?: EffortSummary;
+    earlier?: EarlierTurns;
 }): TranscriptContext {
     const c = input.conductor;
     return {
@@ -41,6 +45,7 @@ export function transcriptContextFor(input: {
         effortId: input.agent?.effortId,
         brainstormFile: input.agent?.brainstormFile,
         conductorOf: c != null ? { effortId: c.oref.replace(/^effort:/, ""), title: c.title } : undefined,
+        startMissing: input.earlier === "hidden" || input.earlier === "loading",
     };
 }
 
@@ -53,9 +58,20 @@ export function useTranscriptContext(model: AgentsViewModel, agent: AgentVM): Tr
     const roleKey = role ? JSON.stringify(role) : "";
     // the binding is by the agent's tab, which is its id
     const conductor = useAtomValue(conductorsAtom)[agent.id];
+    const earlier = useAtomValue(earlierAtomFor(agent.id));
     // only the fields transcriptContextFor copies are deps
     return useMemo(
-        () => transcriptContextFor({ model, agent, role, channelId, conductor }),
-        [model, agent.id, agent.effortId, agent.brainstormFile, roleKey, channelId, conductor?.oref, conductor?.title]
+        () => transcriptContextFor({ model, agent, role, channelId, conductor, earlier }),
+        [
+            model,
+            agent.id,
+            agent.effortId,
+            agent.brainstormFile,
+            roleKey,
+            channelId,
+            conductor?.oref,
+            conductor?.title,
+            earlier,
+        ]
     );
 }

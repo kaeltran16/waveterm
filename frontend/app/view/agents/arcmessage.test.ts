@@ -72,6 +72,17 @@ describe("arcMessageOf", () => {
         expect(arcMessageOf(user(envelope + "hi"), true, worker)?.kind).toBe("agent");
     });
 
+    it.each([
+        ["lead", lead],
+        ["worker", worker],
+        ["conductor", conductor],
+    ])("with the transcript's start missing, a %s's oldest prompt is a plain one", (_name, ctx) => {
+        const cut = { ...ctx, startMissing: true };
+        expect(arcMessageOf(user("also check the docs"), true, cut)).toBeNull();
+        expect(arcMessageOf(user("wake: run finished"), true, cut)?.kind).toBe("wake");
+        expect(arcMessageOf(user(envelope + "hi"), true, cut)?.kind).toBe("agent");
+    });
+
     it("a text that only quotes an envelope is not an agent message", () => {
         expect(
             arcMessageOf(user('he said [Message from agent "x" (tab 1), sent with wsh agents send.]\nhi'), false)

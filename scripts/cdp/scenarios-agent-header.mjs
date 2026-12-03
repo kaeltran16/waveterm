@@ -38,6 +38,7 @@ const headerState = `(() => {
         pill: pill ? flat(pill) : null,
         pillWarning: pill != null && getComputedStyle(pill).color === warning,
         closeTitle: hd.querySelector('button[title^="Close"]')?.getAttribute("title") ?? null,
+        buttons: [...hd.querySelectorAll("button")].map((b) => [b.title, b.getAttribute("aria-label"), flat(b)].filter(Boolean).join(" / ")),
         fullscreenTitle: hd.querySelector("button[aria-pressed][title*='ullscreen']")?.getAttribute("title") ?? null,
     };
 })()`;
@@ -241,6 +242,12 @@ export default function (_kit) {
                             wide.titleWidth >= TITLE_FLOOR_PX &&
                             wide.underButtons.length === 0,
                         JSON.stringify(wide)
+                    );
+                    const { buttons } = await h.ev(headerState);
+                    rec(
+                        "7. a live claude agent's header has its window controls and no phone button",
+                        buttons.some((b) => /fullscreen/i.test(b)) && !buttons.some((b) => /phone/i.test(b)),
+                        JSON.stringify(buttons)
                     );
                 } finally {
                     await h.cdp("Emulation.clearDeviceMetricsOverride").catch(() => {});

@@ -4,13 +4,14 @@ const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-const HELD_KIND = "run-land-held";
 const SHOWN_WORDS = {
-    "run-land-held": "Held",
+    "run-land-held": "Land held",
     "dag-blocked": "Blocked",
-    escalation: "Escalated",
     "run-unverified": "Unverified",
     "workflow-scan": "Workflow scan",
+    "worker-orphan": "Parent ended",
+    "initiative-review": "Branch review",
+    "initiative-held": "Merge held",
 };
 
 // claude code has no separate "recommended" flag: by convention it appends this marker to the label
@@ -23,33 +24,45 @@ export function viewState(list, error) {
     if (error) {
         return "unreachable";
     }
-    const empty =
-        !list ||
-        ((list.questions ?? []).length === 0 && (list.handed ?? []).length === 0 && (list.shown ?? []).length === 0);
-    return empty ? "empty" : "main";
+    return list.projects.length || list.shown.length ? "main" : "empty";
 }
 
-/** The header's counts, e.g. "2 questions to answer · 3 agents handed over · 2 runs held · 1 other". */
-export function countsLine(list) {
-    const questions = (list?.questions ?? []).length;
-    const handed = (list?.handed ?? []).length;
-    const shown = list?.shown ?? [];
-    const held = shown.filter((s) => s.kind === HELD_KIND).length;
-    const other = shown.length - held;
+/** The header's counts, e.g. "3 waiting on you · 7 live agents in 3 projects". */
+export function countsLine({ projects }) {
+    const rows = projects.flatMap((p) => p.rows);
+    const waiting = rows.filter((r) => r.waiting).length;
+    const agents = rows.filter((r) => r.agent).length;
+    const agentProjects = projects.filter((p) => p.rows.some((r) => r.agent)).length;
     const parts = [];
-    if (questions) {
-        parts.push(plural(questions, "question to answer", "questions to answer"));
+    if (waiting) {
+        parts.push(`${waiting} waiting on you`);
     }
-    if (handed) {
-        parts.push(plural(handed, "agent handed over", "agents handed over"));
+    if (agents) {
+        const where = plural(agentProjects, "project", "projects");
+        parts.push(`${plural(agents, "live agent", "live agents")} in ${where}`);
     }
-    if (held) {
-        parts.push(plural(held, "run held", "runs held"));
+    return parts.length ? parts.join(" · ") : "No live agents";
+}
+
+/** A row's state chip, e.g. "asking · 4m". A working agent's turn has no age worth reading. */
+export function rowStateLabel(row, now) {
+    return row.state === "working" || !(row.since > 0) ? row.state : `${row.state} · ${formatAge(now - row.since)}`;
+}
+
+/** What a press in the list that Arc did not take says; status is null when Arc did not answer at all. */
+export function refusalNotice(status, error) {
+    switch (status) {
+        case null:
+            return "Nothing was sent: Arc is not reachable.";
+        case 0:
+            return "Nothing was sent: the login expired.";
+        case 409:
+            return `Nothing was sent: ${error}.`;
+        case 410:
+            return "Nothing was sent: the agent has exited.";
+        default:
+            return `Arc could not do it: ${error || status}.`;
     }
-    if (other) {
-        parts.push(`${other} other`);
-    }
-    return parts.length ? parts.join(" · ") : "Nothing waiting";
 }
 
 /** A wait as "12m", "2h 14m" or "3d". */

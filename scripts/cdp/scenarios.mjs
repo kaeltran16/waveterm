@@ -111,7 +111,6 @@ import {
     canvasMark,
     canvasSwap,
     canvasTabsScenario,
-    remoteHand,
     resmonFooter,
     resmonMain,
     resmonStates,
@@ -127,7 +126,6 @@ import {
     workflowScanEntry,
 } from "./scenarios-usage.mjs";
 import {
-    remotePhone,
     remoteSwitchScenario,
     settingsClaudeAccount,
     settingsClaudeApiKey,
@@ -138,6 +136,8 @@ import {
     setupMemory,
 } from "./scenarios-settings.mjs";
 import { setupInstructions } from "./scenarios-setup-instructions.mjs";
+import { remoteChat } from "./scenarios-remote-chat.mjs";
+import { remotePhone } from "./scenarios-remote-phone.mjs";
 import { setupSkills } from "./scenarios-setup-skills.mjs";
 import {
     briefComposerSteerOnly,
@@ -295,7 +295,7 @@ export const SCENARIOS = [
     settingsStorage,
     remoteSwitchScenario,
     remotePhone,
-    remoteHand,
+    remoteChat,
     jarvisMotion,
     // before brief-inline-tracker, which leaves a briefing fixture on over the seeded data
     briefDesignParity,

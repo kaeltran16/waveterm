@@ -25,7 +25,6 @@ import {
     Maximize2,
     Minimize2,
     PanelRight,
-    Smartphone,
     SquareTerminal,
     Workflow,
     X,
@@ -48,12 +47,10 @@ import { CommitTick } from "./committick";
 import { conductorsAtom } from "./conductorstore";
 import { DOC_REVIEW_COPY, docReviewAtom, parseDocReview } from "./docreview";
 import { isFinalStageId } from "./finalstage";
-import { canHandToPhone, isHandedOver } from "./handtophone";
 import { HeaderControls } from "./headercontrols";
 import { judgeRecordsAtom } from "./judgestore";
 import { useCheckoutFacts, useRailGit } from "./railgit";
 import { railVisibleAtom, terminalFullscreenAtom } from "./railstore";
-import { remoteStatusAtom, toggleHandToPhone } from "./remotestore";
 import {
     canRender,
     effectiveViewMode,
@@ -182,7 +179,6 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     const lineage = useRunLineage(model, agent);
     const lineageState = useAtomValue(model.lineageAtom);
     const project = agentProject(lineageState, useAtomValue(model.agentsAtom), agent);
-    const handed = isHandedOver(useAtomValue(remoteStatusAtom), agent.id);
     const name =
         lineage?.kind === "worker" && lineage.task
             ? `${lineage.task.id} · ${lineage.task.label || lineage.task.id}`
@@ -584,33 +580,6 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                                     <SquareTerminal size={16} strokeWidth={1.8} aria-hidden />
                                 ) : (
                                     <FileText size={16} strokeWidth={1.8} aria-hidden />
-                                )}
-                            </button>
-                        ) : null}
-                        {canHandToPhone(agent, lineageState.roles[agent.id]) ? (
-                            <button
-                                type="button"
-                                data-hand-to-phone
-                                onClick={() => toggleHandToPhone(agent.id)}
-                                title={
-                                    handed ? "Take back from the phone (p)" : "Hand to phone: turns remote mode on (p)"
-                                }
-                                aria-label={handed ? undefined : "Hand to phone"}
-                                aria-pressed={handed}
-                                className={
-                                    // idle it is one of the window controls; the label only earns its width while handed
-                                    handed
-                                        ? "flex cursor-pointer items-center gap-[7px] whitespace-nowrap rounded-[7px] border border-accent bg-accentbg px-[11px] py-[6px] font-mono text-[11px] font-semibold text-accent"
-                                        : cn(ICON_BTN, "hover:border-edge-strong")
-                                }
-                            >
-                                {handed ? (
-                                    <>
-                                        <Smartphone size={13} strokeWidth={1.9} aria-hidden />
-                                        On phone · Take back
-                                    </>
-                                ) : (
-                                    <Smartphone size={16} strokeWidth={1.8} aria-hidden />
                                 )}
                             </button>
                         ) : null}
