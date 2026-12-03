@@ -26,6 +26,7 @@ import {
     goneChunks,
     heldTo,
     initiativeChunkRows,
+    initiativeGone,
     kickoffFooter,
     openChunk,
     showsKickoff,
@@ -77,7 +78,7 @@ export function InitiativeTab({
 
     const rows = useMemo(() => (effort != null ? initiativeChunkRows(effort) : []), [effort]);
     const key = tabKey(tab);
-    if (failed || (effort == null && shown.current)) {
+    if (initiativeGone(effort, failed, shown.current)) {
         return (
             <div data-workspace-initiative={tab.effortId} className="flex min-h-0 flex-1 flex-col">
                 {/* the S1-States board's quiet notice, entering as an item does (moment 1) */}

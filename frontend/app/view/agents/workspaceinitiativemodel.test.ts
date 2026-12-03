@@ -9,6 +9,7 @@ import {
     goneChunks,
     heldTo,
     initiativeChunkRows,
+    initiativeGone,
     kickoffFooter,
     kickoffPickable,
     openChunk,
@@ -165,8 +166,26 @@ describe("kickoffPickable", () => {
         },
         { name: "none past the kickoff", f: asked(3), e: autonomous("auto"), want: 0 },
         { name: "none with no brainstorm", f: null, e: autonomous("kickoff"), want: 0 },
+        {
+            name: "none for a question the tab draws on no line",
+            f: bsFile({}, { question: { n: 5, text: "q", part: "scope", options: options(3) } }),
+            e: autonomous("kickoff"),
+            want: 0,
+        },
     ])("$name", ({ f, e, want }) => {
         expect(kickoffPickable(f, e)).toBe(want);
+    });
+});
+
+describe("initiativeGone", () => {
+    it.each([
+        { name: "loading, never drawn", e: undefined, failed: false, shown: false, want: false },
+        { name: "a failed load", e: undefined, failed: true, shown: false, want: true },
+        { name: "an entry dropped after the tab drew it", e: undefined, failed: false, shown: true, want: true },
+        { name: "a failed load the cache then fills", e: autonomous("auto"), failed: true, shown: false, want: false },
+        { name: "drawn", e: autonomous("auto"), failed: false, shown: true, want: false },
+    ])("$name: $want", ({ e, failed, shown, want }) => {
+        expect(initiativeGone(e, failed, shown)).toBe(want);
     });
 });
 

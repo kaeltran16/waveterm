@@ -63,9 +63,16 @@ export function showsKickoff(file: BrainstormFile | null, effort: Effort): boole
     return file?.kickoff?.effort === effort.oid && effort.autonomy?.state === AUTONOMY_KICKOFF;
 }
 
+// the gone notice shows only while the effort is absent: after a failed load, or once the sync drops an entry the tab
+// drew (a deletion); a failed load the cache later fills draws the tab
+export function initiativeGone(effort: Effort | undefined, failed: boolean, shown: boolean): boolean {
+    return effort == null && (failed || shown);
+}
+
 // how many of the asked question's answers a digit picks while the tab holds the kickoff
 export function kickoffPickable(file: BrainstormFile | null, effort: Effort): number {
-    if (file == null || !showsKickoff(file, effort) || kickoffView(file)?.phase !== "asking") {
+    // digits claim only a question the tab draws on a line
+    if (file == null || !showsKickoff(file, effort) || kickoffView(file)?.asked == null) {
         return 0;
     }
     return Math.min(file.question?.options?.length ?? 0, OPTION_KEYS.length);
