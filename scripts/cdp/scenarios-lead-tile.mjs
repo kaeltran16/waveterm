@@ -11,7 +11,7 @@
 // eases to its new color and the count rolls), reduced-motion (both at once), long-plan (one plain bar, the footer as
 // tall), narrow (board Narrow: eight sessions at 1440px take the narrow texts, cut, never wrapped).
 
-import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
 
 const NAME = "lead-tile";
@@ -221,8 +221,6 @@ const READ = `(() => {
     }));
 })()`;
 
-const READ_TURN = `(document.querySelector("[data-cockpit-turn-count]")?.textContent ?? "").replace(/\\s+/g, " ").trim()`;
-
 const read = (h) => h.ev(READ);
 const waitTiles = (h, test) => agentPage(h, `return until(() => { const b = ${READ}; return (${test})(b); }, ${WAIT_MS});`);
 const tileOf = (h, id, test) => waitTiles(h, `(b) => (${test})(b[${JSON.stringify(id)}])`);
@@ -340,7 +338,7 @@ export const LEAD_TILE_SCENARIOS = [
             );
 
             // your-turn: the final failure waits on you
-            const turnBefore = await h.ev(READ_TURN);
+            const turnBefore = await settledTurnCount(h, WAIT_MS);
             const held = await agentPage(
                 h,
                 `const C = await mod("app/view/agents/cockpitsessionstore.ts");
@@ -354,10 +352,8 @@ export const LEAD_TILE_SCENARIOS = [
                 return globalStore.get(C.runWaitAtom(${JSON.stringify(LEAD.turn.run)}));`
             );
             const turnOk = await tileOf(h, LEAD.turn.id, `(t) => t?.chip === "Your turn" && t.yours`);
-            // the header's count rolls too: read it once it has settled
-            await h.ev(`new Promise((r) => setTimeout(r, ${SETTLE_MS}))`);
+            const turnAfter = await settledTurnCount(h, WAIT_MS);
             const b2 = await read(h);
-            const turnAfter = await h.ev(READ_TURN);
             await h.shot(SHOT(2, "your-turn"));
             const turn = b2[LEAD.turn.id];
             rec(
@@ -371,7 +367,9 @@ export const LEAD_TILE_SCENARIOS = [
                     turn.countWhole &&
                     turn.bar?.parts.every((p) => p === "merged") &&
                     turn.footerH === plainH(b2) &&
-                    Number(turnAfter.split(" ")[0]) === Number(turnBefore.split(" ")[0] || 0) + 1,
+                    turnBefore.settled &&
+                    turnAfter.settled &&
+                    Number(turnAfter.text.split(" ")[0]) === Number(turnBefore.text.split(" ")[0] || 0) + 1,
                 JSON.stringify({ held, turn, turnBefore, turnAfter })
             );
 

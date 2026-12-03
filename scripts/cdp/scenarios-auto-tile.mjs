@@ -27,7 +27,7 @@
 // reduced-motion (the same changes land at once, and no wash).
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
-import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
 import { releaseRpc } from "./scenarios-shared.mjs";
 
@@ -320,8 +320,6 @@ const clock = (ts) => {
 
 // the waiting color (--color-warning) as computed
 const WARNING_RGB = "rgb(230, 180, 80)";
-// past a count's roll (tickRoll, micro)
-const COUNT_ROLL_MS = 500;
 // past the wash's 1.2s (CHANGE_FLASH_MS)
 const FLASH_SETTLE_MS = 1600;
 // a landing's slide, roll and bar ease all finish well inside this
@@ -751,7 +749,7 @@ export const AUTO_TILE_SCENARIOS = [
             await patch(ID.work, { state: "idle", idleSince: Date.now() - MIN, activeMs: undefined });
             const idleWorking = await workTile(`(t) => t?.chip === "Working" && t.foldedTurn`);
             const asWorking = (await read(h))[ID.work];
-            const turnWorking = (await readBoard(h)).turn;
+            const turnWorking = await settledTurnCount(h, WAIT_MS);
             await h.shot(SHOT(4, "words-working"));
             // its run lands and the agent it started stops: it only waits for its next wake
             await agentPage(
@@ -765,7 +763,7 @@ export const AUTO_TILE_SCENARIOS = [
             await patch("cond-work-agent", { state: "idle", idleSince: Date.now() });
             const watching = await workTile(`(t) => t?.chip === "Watching" && t.state === "watching"`);
             const asWatching = (await read(h))[ID.work];
-            const turnWatching = (await readBoard(h)).turn;
+            const turnWatching = await settledTurnCount(h, WAIT_MS);
             await h.shot(SHOT(5, "words-watching"));
             // a run of its waits on it, and its 5 minutes run out: the wait is yours. Each frame from here counts the
             // times the conductor's footer starts its wash
@@ -793,9 +791,7 @@ export const AUTO_TILE_SCENARIOS = [
             );
             const yourTurn = await workTile(`(t) => t?.chip === "Your turn" && t.state === "turn"`);
             const asYours = (await read(h))[ID.work];
-            // the header's count rolls (TickNumber): mid-roll it reads both numbers
-            await agentPage(h, `await nap(${COUNT_ROLL_MS}); return true;`);
-            const turnYours = (await readBoard(h)).turn;
+            const turnYours = await settledTurnCount(h, WAIT_MS);
             await h.shot(SHOT(6, "words-your-turn"));
             rec(
                 "words: an idle auto conductor reads Working while its run and its agent work, its last turn drawn finished; Watching once both are done; neither counts in the header; a run of its held on it for its 5 minutes, then on you, reads Your turn and counts in 'on your turn'",
@@ -803,15 +799,18 @@ export const AUTO_TILE_SCENARIOS = [
                     asWorking.state === "working" &&
                     !asWorking.liveTurn &&
                     watching &&
-                    turnWatching === turnWorking &&
+                    turnWorking.settled &&
+                    turnWatching.settled &&
+                    turnWatching.text === turnWorking.text &&
                     asWatching.scan === false &&
                     yours?.held?.owner === "conductor" &&
                     yours.held.minutesLeft != null &&
                     yours.after?.owner === "you" &&
                     yourTurn &&
                     asYours.control?.kind === "pause" &&
-                    /^\d+ on your turn$/.test(turnYours) &&
-                    Number(turnYours.split(" ")[0]) === Number(turnWorking.split(" ")[0] || 0) + 1,
+                    turnYours.settled &&
+                    /^\d+ on your turn$/.test(turnYours.text) &&
+                    Number(turnYours.text.split(" ")[0]) === Number(turnWorking.text.split(" ")[0] || 0) + 1,
                 JSON.stringify({ asWorking, turnWorking, asWatching, turnWatching, yours, asYours, turnYours })
             );
 
