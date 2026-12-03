@@ -22,14 +22,14 @@ import {
     RotateCw,
 } from "lucide-react";
 import { motion, type Transition } from "motion/react";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { openAgentDiff } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { DIFF_NOTES, DiffHunks } from "./diffhunks";
 import { ignoreWsAtom } from "./diffoptions";
 import { lineCountsShown, statusColor, type GitChange } from "./gitstatus";
-import { useRailGit } from "./railgit";
+import { OnScreenContext, useRailGit } from "./railgit";
 import { loadRailForAgent } from "./railstore";
 import { roleRunId } from "./runlineage";
 import { SurfaceEmptyState } from "./surfacescaffold";
@@ -102,7 +102,7 @@ export function ChangesTab({
     const rail = useRailGit(agent);
     const lineage = useAtomValue(model.lineageAtom);
     // the Agent surface stays mounted under the others; off it, the tab does not read
-    const onScreen = useAtomValue(model.surfaceAtom) === "agent";
+    const onScreen = useContext(OnScreenContext);
     const ignoreWs = useAtomValue(ignoreWsAtom);
     const patch = useAtomValue(changesPatchAtom);
     const openState = useAtomValue(changesOpenAtom(agent.id));

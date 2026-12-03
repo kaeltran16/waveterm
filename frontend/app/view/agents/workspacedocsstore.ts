@@ -16,7 +16,7 @@ import { resolveCwd } from "./agentcwdresolve";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import type { WorkspaceTab } from "./workspacemodel";
-import { openBeside, rendersNow } from "./workspacestore";
+import { openBeside, paneShown } from "./workspacestore";
 
 // loaded: a read has landed; failure: the last read's error, cleared by the next good one
 export type DocsRead = { loaded: boolean; cwd: string | null; failure: string | null };
@@ -93,7 +93,7 @@ export function openFileBeside(
     file: { path: string; line: number | null },
     event?: { ctrlKey: boolean }
 ): boolean {
-    if (event?.ctrlKey || globalStore.get(model.surfaceAtom) !== "agent" || !rendersNow(model, agent.id)) {
+    if (event?.ctrlKey || !paneShown(model, agent.id)) {
         return false;
     }
     fireAndForget(async () => {

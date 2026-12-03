@@ -918,6 +918,53 @@ export const workspaceChanges = {
             return [f.empty === "clean" && title === "No changes", { empty: f.empty, title }];
         });
         await h.shot("cdp-shots/workspace-changes-clean.png");
+
+        // the zoom draws the same pane off the Agent surface, which stays mounted with B focused: A's diff must still
+        // be read, the rail must stay A's, and an open beside must land in the zoom's pane
+        await step("the Cockpit zoom on A, with B focused, reads A's diff into its Changes tab and opens a file beside it", async () => {
+            await h.goto("cockpit");
+            const zt = `document.querySelector("[data-cockpit-zoom-body] [data-workspace-changes]")`;
+            // the fixture agents are idle chips: a zoom on one undismisses it first, as the chip's click does
+            await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                const S = await mod("app/view/agents/workspacechangesstore.ts");
+                S.clearChangesPatch();
+                C.undismissSession(${A});
+                globalStore.set(C.cockpitZoomAtom, ${A});
+                W.activateWorkspaceTab(${A}, "changes");
+                return true;`
+            );
+            await waitPage(h, `${zt}?.querySelector("[data-changes-toggle]") != null`, GIT_WAIT_MS);
+            await page(h, `${zt}?.querySelector('[data-changes-file="${README}"] [data-changes-toggle]')?.click(); return true;`);
+            await waitPage(h, `${zt}?.querySelector("[data-changes-hunk]") != null`, GIT_WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const r = await page(
+                h,
+                `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                const z = ${zt};
+                const seen = {
+                    zoom: globalStore.get(C.cockpitZoomAtom),
+                    files: z?.querySelectorAll("[data-changes-file]").length ?? 0,
+                    hunks: z?.querySelectorAll("[data-changes-hunk]").length ?? 0,
+                    loading: z?.querySelectorAll("[data-changes-loading]").length ?? 0,
+                    line: flat(z?.querySelector("[data-workspace-changes-line]")),
+                };
+                const beside = W.openBeside(agentsModel(), ${A}, { kind: "file", path: ${q(README)}, line: null });
+                return { ...seen, beside, active: ws(${A}).active };`
+            );
+            const ok =
+                r.zoom === ctx.aId &&
+                r.files === EVERY.length &&
+                r.line.startsWith(`${EVERY.length} files`) &&
+                r.hunks > 0 &&
+                r.loading === 0 &&
+                r.beside &&
+                r.active === `file:${README}`;
+            return [ok, r];
+        });
+        await h.shot("cdp-shots/workspace-changes-zoom.png");
+        await page(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null); return true;`);
         return steps;
     },
     async teardown(h, ctx) {
@@ -929,6 +976,9 @@ export const workspaceChanges = {
             }
         };
         await step("restore the patch read", () => page(h, `unstubPatch(); return true;`));
+        await step("unzoom", () =>
+            page(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null); return true;`)
+        );
         await step("close the workspace tabs", () =>
             page(
                 h,

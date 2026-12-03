@@ -7,7 +7,7 @@
 import * as WOS from "@/app/store/wos";
 import { fireAndForget } from "@/util/util";
 import { atom, useAtomValue, type Atom } from "jotai";
-import { useEffect } from "react";
+import { createContext, useContext, useEffect } from "react";
 import { checkoutFacts, railReloadKey, type CheckoutFacts } from "./agentrailmodel";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
@@ -21,6 +21,11 @@ import { leadRunAtom, runInfoAtom, type LeadRun, type RunInfoRead } from "./runl
 export const NO_BLOCK: Atom<Block | undefined> = atom(undefined as Block | undefined);
 const NO_LEAD: Atom<LeadRun | undefined> = atom(undefined as LeadRun | undefined);
 const NO_RUN: Atom<RunInfoRead> = atom<RunInfoRead>({ run: undefined, loaded: true });
+
+// false under the Agent surface while another surface shows (it stays mounted, cockpitshell.tsx): its readers stop
+// holding the one shared read, so the Cockpit zoom's agent keeps it rather than flipping back on the focused agent's
+// next edit
+export const OnScreenContext = createContext(true);
 
 let holders = 0;
 let loadedKey = "";
@@ -60,7 +65,8 @@ export function useRailGit(agent: AgentVM): RailGitState | null {
     const final = useAtomValue(finishedRunId ? runInfoAtom(finishedRunId) : NO_RUN).run?.dag?.final;
     const finalKey = finishedRunId ? `${final?.round ?? ""}|${final?.commit ?? ""}` : "";
     const key = `${railReloadKey(agent, block?.meta?.["agent:lasteditts"])}|${runKey}|${finalKey}`;
-    useEffect(() => holdRailGit(agent, key), [key]);
+    const onScreen = useContext(OnScreenContext);
+    useEffect(() => (onScreen ? holdRailGit(agent, key) : undefined), [key, onScreen]);
     return useAtomValue(railStateAtom);
 }
 

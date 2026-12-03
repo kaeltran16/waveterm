@@ -9,6 +9,7 @@ import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
 import type { AgentsViewModel } from "./agents";
 import { applyArrivals, type Arrival } from "./autoopenmodel";
+import { cockpitZoomAtom } from "./cockpitsessionstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
 import type { Lineage } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
@@ -161,15 +162,28 @@ export function forgetFinishedRows(agentIds: string[]): void {
     }
 }
 
-// opens the tab beside the transcript when the agent shows Rendered on the Agent surface and Ctrl is not held;
-// false otherwise, and the caller keeps its own open or peek
+// whether the agent's pane is on screen: beside its Rendered view on the Agent surface, or in its Cockpit zoom, which
+// draws the pane whatever the agent's view
+export function paneShown(model: AgentsViewModel, agentId: string): boolean {
+    switch (globalStore.get(model.surfaceAtom)) {
+        case "agent":
+            return rendersNow(model, agentId);
+        case "cockpit":
+            return globalStore.get(cockpitZoomAtom) === agentId;
+        default:
+            return false;
+    }
+}
+
+// opens the tab beside the transcript when the agent's pane is on screen and Ctrl is not held; false otherwise, and
+// the caller keeps its own open or peek
 export function openBeside(
     model: AgentsViewModel,
     agentId: string,
     tab: WorkspaceTab,
     event?: { ctrlKey: boolean }
 ): boolean {
-    if (event?.ctrlKey || globalStore.get(model.surfaceAtom) !== "agent" || !rendersNow(model, agentId)) {
+    if (event?.ctrlKey || !paneShown(model, agentId)) {
         return false;
     }
     openWorkspaceTab(agentId, tab);

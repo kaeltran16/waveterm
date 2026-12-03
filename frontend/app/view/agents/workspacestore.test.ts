@@ -6,6 +6,7 @@ import { atom } from "jotai";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import { cockpitZoomAtom } from "./cockpitsessionstore";
 import { finalStageId } from "./finalstage";
 import { pickerFlipAtom, viewModeAtom } from "./renderedmode";
 import { endedWorkerId, type Lineage } from "./runlineage";
@@ -186,6 +187,19 @@ describe("openBeside", () => {
         globalStore.set(viewModeAtom(id), "terminal");
         expect(openBeside(fakeModel([claude(id)]), id, RUN)).toBe(false);
         expect(globalStore.get(workspaceAtom(id))).toBe(EMPTY_WORKSPACE);
+    });
+
+    // the zoom draws the pane whatever the agent's view, so the Terminal view does not decline there
+    it.each([
+        { name: "opens in the Cockpit zoom on the agent, in either view", zoomed: true, opens: true },
+        { name: "declines on the Cockpit for an agent not zoomed", zoomed: false, opens: false },
+    ])("$name", ({ zoomed, opens }) => {
+        const id = freshId("c");
+        globalStore.set(viewModeAtom(id), "terminal");
+        globalStore.set(cockpitZoomAtom, zoomed ? id : freshId("other"));
+        expect(openBeside(fakeModel([claude(id)], "cockpit"), id, RUN)).toBe(opens);
+        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual(opens ? [RUN] : []);
+        globalStore.set(cockpitZoomAtom, null);
     });
 });
 

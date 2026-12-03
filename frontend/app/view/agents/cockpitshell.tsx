@@ -22,6 +22,7 @@ import { FilesSurface } from "./filessurface";
 import { initHarnessPreference, loadHarnesses } from "./harnessstore";
 import { setupRosterSeededLatch } from "./liveagents";
 import { NavRail } from "./navrail";
+import { OnScreenContext } from "./railgit";
 import { loadedTabIdsAtom, watchFocusJoins } from "./session-models/loadedtabsstore";
 import { SessionsSurface } from "./sessionssurface";
 import { SettingsSurface } from "./settingssurface";
@@ -165,7 +166,9 @@ export function CockpitShell({ model, tabId }: { model: AgentsViewModel; tabId: 
                     (destroy+remount re-fits xterm at a stale size and mangles the TUI). Hidden via
                     display:none when off-surface; the termwrap resize guard skips the 0-size fit. */}
                 <div className={cn("absolute inset-0", surface === "agent" ? "" : "hidden")}>
-                    <AgentSurface model={model} tabId={tabId} />
+                    <OnScreenContext.Provider value={surface === "agent"}>
+                        <AgentSurface model={model} tabId={tabId} />
+                    </OnScreenContext.Provider>
                 </div>
                 {surface !== "agent" ? (
                     <div className="absolute inset-0">
