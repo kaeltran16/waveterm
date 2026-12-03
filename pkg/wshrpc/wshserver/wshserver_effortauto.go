@@ -51,33 +51,47 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 	case effortauto.Action_Finish:
 		return finishAutonomy(ctx, data)
 	}
-	return actOnAutonomy(ctx, data)
+	return actOnAutonomy(ctx, data.EffortOID, data.Action, func(context.Context) (string, error) {
+		if data.WorkspaceId == "" {
+			return "", fmt.Errorf("EC-AUTO-WORKSPACE: the initiative's conductor tab was closed; workspaceid is required to start a new one")
+		}
+		return data.WorkspaceId, nil
+	})
 }
 
 // actOnAutonomy applies a user's action. One that owes a conductor whose tab was closed a line first starts a new
-// conductor, which receives that line and every one owed meanwhile.
-func actOnAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
-	e, err := effortstore.Get(ctx, data.EffortOID)
+// conductor in workspace, which receives that line and every one owed meanwhile.
+func actOnAutonomy(ctx context.Context, oid, action string, workspace func(context.Context) (string, error)) (*wshrpc.CommandEffortMutateRtnData, error) {
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	if e.Autonomy == nil || !conductor.Gone(ctx, e.Autonomy.Conductor) {
+		return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, nil)
+	}
+	line, err := effortauto.Apply(e.Autonomy.Clone(), action, effortauto.Facts{Chunks: len(e.Chunks), Now: time.Now().UnixMilli()})
+	if err != nil || line == "" {
+		return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, nil)
+	}
+	workspaceId, err := workspace(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if e.Autonomy == nil || !conductor.Gone(ctx, e.Autonomy.Conductor) {
-		return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, nil)
-	}
-	line, err := effortauto.Apply(e.Autonomy.Clone(), data.Action, effortauto.Facts{Chunks: len(e.Chunks), Now: time.Now().UnixMilli()})
-	if err != nil || line == "" {
-		return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, nil)
-	}
-	if data.WorkspaceId == "" {
-		return nil, fmt.Errorf("EC-AUTO-WORKSPACE: the initiative's conductor tab was closed; workspaceid is required to start a new one")
-	}
-	tabId, err := startConductor(ctx, e.OID, data.WorkspaceId, e.Autonomy.Harness, "")
+	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
 	if err != nil {
 		return nil, fmt.Errorf("starting a new conductor: %w", err)
 	}
-	return applyAutonomy(ctx, e.OID, data.Action, effortauto.Facts{}, func(s *waveobj.Effort) {
+	return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) {
 		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
 	})
+}
+
+// goneAsState makes the store's error for a deleted initiative an ErrState too: it takes no action any more.
+func goneAsState(err error) error {
+	if errors.Is(err, wstore.ErrNotFound) {
+		return fmt.Errorf("%w: %w", effortauto.ErrState, err)
+	}
+	return err
 }
 
 // applyAutonomy applies action to the stored record, then (when given) fills the rest of the effort in the same
@@ -87,7 +101,7 @@ func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, 
 	var updated *waveobj.Effort
 	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
 		if e.Autonomy == nil {
-			return fmt.Errorf("EC-AUTO-STATE: the initiative is not autonomous")
+			return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
 		}
 		f.Chunks, f.Now = len(e.Chunks), time.Now().UnixMilli()
 		line, err := effortauto.Apply(e.Autonomy, action, f)
@@ -101,7 +115,7 @@ func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, 
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, goneAsState(err)
 	}
 	// after the write: Post records the line on the same effort, and the store's lock is not reentrant
 	if owe != "" {
@@ -113,7 +127,7 @@ func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, 
 // checkAutonomy refuses action on e before anything outside the record (a branch, a file) is made for it.
 func checkAutonomy(e *waveobj.Effort, action string, f effortauto.Facts) error {
 	if e.Autonomy == nil {
-		return fmt.Errorf("EC-AUTO-STATE: the initiative is not autonomous")
+		return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
 	}
 	f.Chunks = len(e.Chunks)
 	_, err := effortauto.Apply(e.Autonomy.Clone(), action, f)
@@ -156,7 +170,7 @@ func launchConductor(ctx context.Context, e *waveobj.Effort, workspaceId string)
 	var updated *waveobj.Effort
 	err = effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
 		if s.Autonomy == nil {
-			return fmt.Errorf("EC-AUTO-STATE: the initiative left the mode while its conductor started (tab %s)", tabId)
+			return fmt.Errorf("%w: the initiative left the mode while its conductor started (tab %s)", effortauto.ErrState, tabId)
 		}
 		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
 		updated = s
