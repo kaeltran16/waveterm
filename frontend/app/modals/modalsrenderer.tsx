@@ -10,7 +10,7 @@ import { NarrationFeedFixtureModal } from "@/app/view/agents/narrationfeedfixtur
 import { AgentToolDetailModal } from "@/app/view/agents/tooldetailmodal";
 import { modalsModel } from "@/app/store/modalmodel";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, MotionConfig } from "motion/react";
+import { AnimatePresence } from "motion/react";
 import type { ComponentType } from "react";
 import { ConfirmModal } from "./confirmmodal";
 import { MessageModal } from "./messagemodal";
@@ -26,13 +26,11 @@ const REGISTRY: Record<string, ComponentType<any>> = {
 export function ModalsRenderer() {
     const modals = useAtomValue(modalsModel.modalsAtom);
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence initial={false}>
-                {modals.map((m, i) => {
-                    const Comp = REGISTRY[m.displayName];
-                    return Comp ? <Comp key={`${m.displayName}-${i}`} {...m.props} /> : null;
-                })}
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence initial={false}>
+            {modals.map((m, i) => {
+                const Comp = REGISTRY[m.displayName];
+                return Comp ? <Comp key={`${m.displayName}-${i}`} {...m.props} /> : null;
+            })}
+        </AnimatePresence>
     );
 }

@@ -4,8 +4,9 @@
 // The one progress bar primitive: a clamped pct fill inside a hairline track.
 
 import { widthTween } from "@/app/element/meter";
+import { atoms } from "@/app/store/global";
 import { cn } from "@/util/util";
-import { useReducedMotion } from "motion/react";
+import { useAtomValue } from "jotai";
 
 const FILL = {
     accent: "bg-gradient-to-r from-accent-600 to-accent",
@@ -22,7 +23,7 @@ export function ProgressBar({
     tone?: keyof typeof FILL;
     className?: string;
 }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     return (
         <div className={cn("h-[5px] overflow-hidden rounded-full bg-border", className)}>
             <div

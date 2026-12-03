@@ -9,7 +9,7 @@
 import { atoms } from "@/app/store/global";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { tickRoll } from "./motiontokens";
 import { reservedWidth, tickDirection, type TickDir } from "./ticknumbermodel";
@@ -43,30 +43,28 @@ export function TickNumber({ value, format = String, className }: TickNumberProp
         return <span className={cn("tabular-nums", className)}>{text}</span>;
     }
     return (
-        <MotionConfig reducedMotion="user">
-            <span
-                className={cn("relative inline-flex tabular-nums", className)}
-                style={roll.widthCh > 0 ? { minWidth: `${roll.widthCh}ch` } : undefined}
+        <span
+            className={cn("relative inline-flex tabular-nums", className)}
+            style={roll.widthCh > 0 ? { minWidth: `${roll.widthCh}ch` } : undefined}
+        >
+            <AnimatePresence
+                initial={false}
+                mode="popLayout"
+                custom={roll.dir}
+                onExitComplete={() => setRoll((r) => ({ ...r, widthCh: 0 }))}
             >
-                <AnimatePresence
-                    initial={false}
-                    mode="popLayout"
+                <motion.span
+                    key={text}
                     custom={roll.dir}
-                    onExitComplete={() => setRoll((r) => ({ ...r, widthCh: 0 }))}
+                    variants={tickRoll}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="inline-block"
                 >
-                    <motion.span
-                        key={text}
-                        custom={roll.dir}
-                        variants={tickRoll}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className="inline-block"
-                    >
-                        {text}
-                    </motion.span>
-                </AnimatePresence>
-            </span>
-        </MotionConfig>
+                    {text}
+                </motion.span>
+            </AnimatePresence>
+        </span>
     );
 }

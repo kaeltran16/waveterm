@@ -6,7 +6,7 @@
 import { cardVariants, MOTION } from "@/app/element/motiontokens";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { cn } from "@/util/util";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
     BriefRunRow,
     couldNotRead,
@@ -91,34 +91,32 @@ export function RunsRegion({
             <div className="flex flex-col">
                 {missing ? <LegMissing what="runs" /> : null}
                 {filtering && lines.length === 0 ? <NoMatch /> : null}
-                <MotionConfig reducedMotion="user">
-                    <AnimatePresence initial={false}>
-                        {lines.map((l) => (
-                            <motion.div
-                                key={l.id}
-                                layout
-                                variants={cardVariants}
-                                initial={entering.has(keyOf(l)) ? "initial" : false}
-                                animate="animate"
-                                exit="exit"
-                                transition={{
-                                    duration: MOTION.durMacro,
-                                    ease: MOTION.easeFluid,
-                                }}
-                            >
-                                <BriefRunRow
-                                    model={model}
-                                    line={l}
-                                    focused={cursor === l.id}
-                                    fresh={fresh.has(keyOf(l))}
-                                    selected={sheetOpen && stageRunId === l.runOid}
-                                    onOpenSheet={l.target != null ? (e) => openLine(l.target, e) : undefined}
-                                    onOpenChunk={onOpenChunk}
-                                />
-                            </motion.div>
-                        ))}
-                    </AnimatePresence>
-                </MotionConfig>
+                <AnimatePresence initial={false}>
+                    {lines.map((l) => (
+                        <motion.div
+                            key={l.id}
+                            layout
+                            variants={cardVariants}
+                            initial={entering.has(keyOf(l)) ? "initial" : false}
+                            animate="animate"
+                            exit="exit"
+                            transition={{
+                                duration: MOTION.durMacro,
+                                ease: MOTION.easeFluid,
+                            }}
+                        >
+                            <BriefRunRow
+                                model={model}
+                                line={l}
+                                focused={cursor === l.id}
+                                fresh={fresh.has(keyOf(l))}
+                                selected={sheetOpen && stageRunId === l.runOid}
+                                onOpenSheet={l.target != null ? (e) => openLine(l.target, e) : undefined}
+                                onOpenChunk={onOpenChunk}
+                            />
+                        </motion.div>
+                    ))}
+                </AnimatePresence>
                 {/* runs the lead marked executing and then never touched again: they are
                                             real rows, but a week of silence reads as dead, so they fold */}
                 {staleCount > 0 && !filtering ? (

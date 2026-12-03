@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { atom, Atom, PrimitiveAtom } from "jotai";
+import { MotionGlobalConfig } from "motion/react";
 import { globalStore } from "./jotaiStore";
 import { setWaveWindowType } from "./windowtype";
 import * as WOS from "./wos";
@@ -79,6 +80,13 @@ function initGlobalAtoms(initOpts: GlobalInitOptions) {
         reducedMotionQuery?.addEventListener("change", () => {
             globalStore.set(reducedMotionSystemPreferenceAtom, reducedMotionQuery.matches);
         });
+        // motion's own reducedMotion reads only the OS query, keeps opacity tweens and is fixed per element at mount;
+        // its global skip is read at every animation start, so the setting lands every motion value at once, live
+        const applyReducedMotion = () => {
+            MotionGlobalConfig.skipAnimations = globalStore.get(prefersReducedMotionAtom);
+        };
+        applyReducedMotion();
+        globalStore.sub(prefersReducedMotionAtom, applyReducedMotion);
     }
 
     const documentHasFocusAtom = atom(true) as PrimitiveAtom<boolean>;

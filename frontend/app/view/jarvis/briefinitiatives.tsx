@@ -9,7 +9,7 @@ import { getSettingsKeyAtom } from "@/app/store/global";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, motion, MotionConfig, type Variants } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import type { RunMutation } from "./briefmutations";
 import { couldNotRead, filterSlot, keyOf, LegMissing, MoreControl, NoMatch, Region, REGIONS } from "./briefprimitives";
 import type { BriefLine, LineTarget } from "./briefrows";
@@ -169,121 +169,119 @@ export function InitiativesRegion({
                         </span>
                     )
                 ) : null}
-                <MotionConfig reducedMotion="user">
-                    <AnimatePresence initial={false}>
-                        {lines.map((l) => (
-                            <motion.div
-                                key={l.id}
-                                // position, not full layout: the pane below owns its own height
-                                // animation, and a size-animating parent would re-project that
-                                // growth as a scale — stretching the rows it just revealed.
-                                layout="position"
-                                variants={cardVariants}
-                                initial={entering.has(keyOf(l)) ? "initial" : false}
-                                animate="animate"
-                                exit="exit"
-                                transition={{
-                                    duration: MOTION.durMacro,
-                                    ease: MOTION.easeFluid,
-                                }}
-                                // each row's layout transform is its own stacking context, so a
-                                // plan menu hanging past the card would paint under the rows
-                                // after it; the open card is lifted above them
-                                className={l.id === openInitiative ? "relative z-10" : undefined}
-                            >
-                                <InitiativeRow
-                                    line={l}
-                                    focused={cursor === l.id}
-                                    fresh={fresh.has(keyOf(l))}
-                                    expanded={l.id === openInitiative}
-                                    resume={resumeOf(l)}
-                                    onWork={() => onWork(l)}
-                                    onRunAutonomously={resumeOf(l) != null ? () => onRunAutonomously(l) : undefined}
-                                    onContextMenu={(ev) => onContextMenu(l, ev)}
-                                    onOpen={() => onOpen(l)}
-                                    titleSlot={
-                                        l.id === openInitiative && rename != null ? (
-                                            <input
-                                                autoFocus
-                                                data-jarvis-rename-input
-                                                value={rename.title}
-                                                onChange={(e) => rename.onChange(e.target.value)}
-                                                onBlur={rename.onCommit}
-                                                onKeyDown={(e) => {
-                                                    if (e.key === "Enter") {
-                                                        e.currentTarget.blur();
-                                                    } else if (e.key === "Escape") {
-                                                        e.stopPropagation();
-                                                        rename.onCancel();
-                                                    }
-                                                }}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="min-w-0 flex-1 rounded-[6px] border border-accent/60 bg-background px-[7px] py-0.5 text-[13px] text-ink-hi outline-none"
-                                            />
-                                        ) : undefined
-                                    }
-                                />
-                                {/* the plan reveal: height+opacity on the macro duration, and NOT a
-                                                                layout node, so the reveal and the list's reflow don't fight. */}
-                                <AnimatePresence initial={false}>
-                                    {l.id === openInitiative ? (
-                                        <motion.div
-                                            key="detail"
-                                            variants={planReveal}
-                                            initial="initial"
-                                            animate="animate"
-                                            exit="exit"
-                                        >
-                                            {edits != null ? (
-                                                <>
-                                                    {l.target != null && "oref" in l.target ? (
-                                                        <TicketBar oref={l.target.oref} />
-                                                    ) : null}
-                                                    <InitiativeDetail
-                                                        model={model}
-                                                        latest={conductorMove(l)}
-                                                        rows={detail}
-                                                        cursor={cursor}
-                                                        edits={edits}
-                                                        onSelectChunk={onSelectChunk}
-                                                        onToggleStage={onToggleStage}
-                                                    />
-                                                </>
-                                            ) : loadError != null ? (
-                                                <p
-                                                    data-jarvis-initiative-detail="error"
-                                                    className="flex items-baseline gap-2 px-3 py-2 text-[12px] text-error"
+                <AnimatePresence initial={false}>
+                    {lines.map((l) => (
+                        <motion.div
+                            key={l.id}
+                            // position, not full layout: the pane below owns its own height
+                            // animation, and a size-animating parent would re-project that
+                            // growth as a scale — stretching the rows it just revealed.
+                            layout="position"
+                            variants={cardVariants}
+                            initial={entering.has(keyOf(l)) ? "initial" : false}
+                            animate="animate"
+                            exit="exit"
+                            transition={{
+                                duration: MOTION.durMacro,
+                                ease: MOTION.easeFluid,
+                            }}
+                            // each row's layout transform is its own stacking context, so a
+                            // plan menu hanging past the card would paint under the rows
+                            // after it; the open card is lifted above them
+                            className={l.id === openInitiative ? "relative z-10" : undefined}
+                        >
+                            <InitiativeRow
+                                line={l}
+                                focused={cursor === l.id}
+                                fresh={fresh.has(keyOf(l))}
+                                expanded={l.id === openInitiative}
+                                resume={resumeOf(l)}
+                                onWork={() => onWork(l)}
+                                onRunAutonomously={resumeOf(l) != null ? () => onRunAutonomously(l) : undefined}
+                                onContextMenu={(ev) => onContextMenu(l, ev)}
+                                onOpen={() => onOpen(l)}
+                                titleSlot={
+                                    l.id === openInitiative && rename != null ? (
+                                        <input
+                                            autoFocus
+                                            data-jarvis-rename-input
+                                            value={rename.title}
+                                            onChange={(e) => rename.onChange(e.target.value)}
+                                            onBlur={rename.onCommit}
+                                            onKeyDown={(e) => {
+                                                if (e.key === "Enter") {
+                                                    e.currentTarget.blur();
+                                                } else if (e.key === "Escape") {
+                                                    e.stopPropagation();
+                                                    rename.onCancel();
+                                                }
+                                            }}
+                                            onClick={(e) => e.stopPropagation()}
+                                            className="min-w-0 flex-1 rounded-[6px] border border-accent/60 bg-background px-[7px] py-0.5 text-[13px] text-ink-hi outline-none"
+                                        />
+                                    ) : undefined
+                                }
+                            />
+                            {/* the plan reveal: height+opacity on the macro duration, and NOT a
+                                                            layout node, so the reveal and the list's reflow don't fight. */}
+                            <AnimatePresence initial={false}>
+                                {l.id === openInitiative ? (
+                                    <motion.div
+                                        key="detail"
+                                        variants={planReveal}
+                                        initial="initial"
+                                        animate="animate"
+                                        exit="exit"
+                                    >
+                                        {edits != null ? (
+                                            <>
+                                                {l.target != null && "oref" in l.target ? (
+                                                    <TicketBar oref={l.target.oref} />
+                                                ) : null}
+                                                <InitiativeDetail
+                                                    model={model}
+                                                    latest={conductorMove(l)}
+                                                    rows={detail}
+                                                    cursor={cursor}
+                                                    edits={edits}
+                                                    onSelectChunk={onSelectChunk}
+                                                    onToggleStage={onToggleStage}
+                                                />
+                                            </>
+                                        ) : loadError != null ? (
+                                            <p
+                                                data-jarvis-initiative-detail="error"
+                                                className="flex items-baseline gap-2 px-3 py-2 text-[12px] text-error"
+                                            >
+                                                <span className="min-w-0">
+                                                    Couldn't load this initiative's plan: {loadError}
+                                                </span>
+                                                <button
+                                                    type="button"
+                                                    data-jarvis-plan-retry
+                                                    onClick={onRetryLoad}
+                                                    className={LINK_BTN}
                                                 >
-                                                    <span className="min-w-0">
-                                                        Couldn't load this initiative's plan: {loadError}
-                                                    </span>
-                                                    <button
-                                                        type="button"
-                                                        data-jarvis-plan-retry
-                                                        onClick={onRetryLoad}
-                                                        className={LINK_BTN}
-                                                    >
-                                                        Retry
-                                                    </button>
-                                                </p>
-                                            ) : (
-                                                <p
-                                                    data-jarvis-initiative-detail="loading"
-                                                    className="px-3 py-2 text-[12px] text-muted"
-                                                >
-                                                    {detail[0]?.kind === "pending" ? detail[0].message : ""}
-                                                </p>
-                                            )}
-                                            {mutateError != null && !sidebarOpen ? (
-                                                <p className="px-3 pb-2 text-[11px] text-error">{mutateError}</p>
-                                            ) : null}
-                                        </motion.div>
-                                    ) : null}
-                                </AnimatePresence>
-                            </motion.div>
-                        ))}
-                    </AnimatePresence>
-                </MotionConfig>
+                                                    Retry
+                                                </button>
+                                            </p>
+                                        ) : (
+                                            <p
+                                                data-jarvis-initiative-detail="loading"
+                                                className="px-3 py-2 text-[12px] text-muted"
+                                            >
+                                                {detail[0]?.kind === "pending" ? detail[0].message : ""}
+                                            </p>
+                                        )}
+                                        {mutateError != null && !sidebarOpen ? (
+                                            <p className="px-3 pb-2 text-[11px] text-error">{mutateError}</p>
+                                        ) : null}
+                                    </motion.div>
+                                ) : null}
+                            </AnimatePresence>
+                        </motion.div>
+                    ))}
+                </AnimatePresence>
                 <MoreControl n={more} expanded={expanded} onToggle={onToggleMore} />
                 {archived > 0 ? (
                     <button

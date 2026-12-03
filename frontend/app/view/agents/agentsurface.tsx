@@ -24,7 +24,7 @@ import { focusClaimed, isEditableTarget } from "@/app/store/keybindings/dispatch
 import { useKeybindings } from "@/app/store/keybindings/store";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { CodePeekContext } from "../code/codepeekhost";
 import type { AgentsViewModel } from "./agents";
@@ -254,113 +254,109 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     }
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div ref={wrapRef} tabIndex={0} data-cockpit-surface-wrap className="flex h-full w-full bg-background outline-none">
-                {/* the tree stays in canvas and brainstorm modes: hiding it made reaching another agent a round trip
-                    through the terminal */}
-                {!fullscreen ? <AgentTree model={model} /> : null}
-                <div ref={rowRef} className="relative flex min-w-0 flex-1">
-                    {/* expanded, the pane fills the row over the center, which stays laid out so the focused terminal
-                        keeps its size (terminalClass) */}
-                    <div
-                        ref={centerRef}
-                        data-agent-center
-                        className={cn(
-                            "flex min-w-0 flex-col",
-                            shape === "expanded" ? "invisible absolute inset-0" : "flex-1"
-                        )}
-                    >
-                        {/* the parent's stack stays mounted and laid out (invisible) while a subagent is shown, so
-                            returning never remounts/replays the live TUI (frame-stacking) and Rendered keeps its scroll */}
-                        <div className={cn("flex min-h-0 flex-1 flex-col", showSub && "invisible absolute inset-0")}>
-                            <AgentHeader model={model} agent={agent} />
-                            {showCompacted ? (
-                                <div
-                                    data-brainstorm-compacted
-                                    className="mx-[16px] mt-[12px] flex flex-none items-center gap-[10px] rounded-[8px] border border-edge-mid bg-surface-raised px-[12px] py-[10px]"
-                                >
-                                    <span className="h-[7px] w-[7px] flex-none rounded-full bg-accent" aria-hidden />
-                                    <span className="flex-1 text-[13px] leading-[1.45] text-secondary">
-                                        {compactedSummary(brainstorm!.file!)}
-                                    </span>
-                                </div>
-                            ) : null}
-                            <div className="relative flex min-h-0 flex-1 flex-col">
-                                {mountable
-                                    .filter((a) => a.blockId != null)
-                                    .map((a) => (
-                                        <div
-                                            key={a.id}
-                                            data-agent-terminal={a.id}
-                                            className={cn(
-                                                "min-h-0 flex-1",
-                                                terminalClass(a.id === agent.id, paneMode, rendersUnder)
-                                            )}
-                                        >
-                                            <CodePeekContext.Provider
-                                                value={{ model, transcriptPath: a.transcriptPath }}
-                                            >
-                                                <CockpitFocusPane blockId={a.blockId!} tabId={tabId} />
-                                            </CodePeekContext.Provider>
-                                        </div>
-                                    ))}
-                                {isEndedWorkerId(agent.id) ? (
-                                    <EndedTranscript model={model} agent={agent} />
-                                ) : stage != null && agent.id === stage.agent.id ? (
-                                    <FinalStagePane model={model} run={stage.run} />
-                                ) : centerPane === "brainstorm" ? (
-                                    <BrainstormPane model={model} agent={agent} />
-                                ) : centerPane === "canvas" ? (
-                                    // keyed like the brainstorm pane, so opening the canvas or another agent's fades in
-                                    <motion.div
-                                        key={agent.id}
-                                        variants={viewFade}
-                                        initial="initial"
-                                        animate="animate"
-                                        className="flex min-h-0 flex-1 flex-col"
-                                    >
-                                        <CanvasPane model={model} agent={agent} />
-                                    </motion.div>
-                                ) : centerPane === "judge" ? (
-                                    <motion.div
-                                        key={agent.id}
-                                        variants={viewFade}
-                                        initial="initial"
-                                        animate="animate"
-                                        className="flex min-h-0 flex-1 flex-col"
-                                    >
-                                        <JudgePane agent={agent} />
-                                    </motion.div>
-                                ) : agent.blockId == null ? (
-                                    <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
-                                        No live terminal for this agent.
-                                    </div>
-                                ) : rendersUnder ? (
-                                    <RenderedView key={agent.id} model={model} agent={agent} />
-                                ) : null}
+        <div ref={wrapRef} tabIndex={0} data-cockpit-surface-wrap className="flex h-full w-full bg-background outline-none">
+            {/* the tree stays in canvas and brainstorm modes: hiding it made reaching another agent a round trip
+                through the terminal */}
+            {!fullscreen ? <AgentTree model={model} /> : null}
+            <div ref={rowRef} className="relative flex min-w-0 flex-1">
+                {/* expanded, the pane fills the row over the center, which stays laid out so the focused terminal
+                    keeps its size (terminalClass) */}
+                <div
+                    ref={centerRef}
+                    data-agent-center
+                    className={cn(
+                        "flex min-w-0 flex-col",
+                        shape === "expanded" ? "invisible absolute inset-0" : "flex-1"
+                    )}
+                >
+                    {/* the parent's stack stays mounted and laid out (invisible) while a subagent is shown, so
+                        returning never remounts/replays the live TUI (frame-stacking) and Rendered keeps its scroll */}
+                    <div className={cn("flex min-h-0 flex-1 flex-col", showSub && "invisible absolute inset-0")}>
+                        <AgentHeader model={model} agent={agent} />
+                        {showCompacted ? (
+                            <div
+                                data-brainstorm-compacted
+                                className="mx-[16px] mt-[12px] flex flex-none items-center gap-[10px] rounded-[8px] border border-edge-mid bg-surface-raised px-[12px] py-[10px]"
+                            >
+                                <span className="h-[7px] w-[7px] flex-none rounded-full bg-accent" aria-hidden />
+                                <span className="flex-1 text-[13px] leading-[1.45] text-secondary">
+                                    {compactedSummary(brainstorm!.file!)}
+                                </span>
                             </div>
-                        </div>
-                        {showSub ? <SubagentView model={model} focus={focusSub!} parentName={agent.name} /> : null}
-                    </div>
-                    {/* fullscreen hides the tree, not the pane: the pane holds what you opened */}
-                    <AnimatePresence>
-                        {shape !== "none" ? (
-                            <WorkspacePane
-                                key={`workspace-${paneOpens.n}`}
-                                model={model}
-                                agent={agent}
-                                ws={ws}
-                                availablePx={rowRect?.width ?? null}
-                            />
                         ) : null}
-                    </AnimatePresence>
+                        <div className="relative flex min-h-0 flex-1 flex-col">
+                            {mountable
+                                .filter((a) => a.blockId != null)
+                                .map((a) => (
+                                    <div
+                                        key={a.id}
+                                        data-agent-terminal={a.id}
+                                        className={cn(
+                                            "min-h-0 flex-1",
+                                            terminalClass(a.id === agent.id, paneMode, rendersUnder)
+                                        )}
+                                    >
+                                        <CodePeekContext.Provider value={{ model, transcriptPath: a.transcriptPath }}>
+                                            <CockpitFocusPane blockId={a.blockId!} tabId={tabId} />
+                                        </CodePeekContext.Provider>
+                                    </div>
+                                ))}
+                            {isEndedWorkerId(agent.id) ? (
+                                <EndedTranscript model={model} agent={agent} />
+                            ) : stage != null && agent.id === stage.agent.id ? (
+                                <FinalStagePane model={model} run={stage.run} />
+                            ) : centerPane === "brainstorm" ? (
+                                <BrainstormPane model={model} agent={agent} />
+                            ) : centerPane === "canvas" ? (
+                                // keyed like the brainstorm pane, so opening the canvas or another agent's fades in
+                                <motion.div
+                                    key={agent.id}
+                                    variants={viewFade}
+                                    initial="initial"
+                                    animate="animate"
+                                    className="flex min-h-0 flex-1 flex-col"
+                                >
+                                    <CanvasPane model={model} agent={agent} />
+                                </motion.div>
+                            ) : centerPane === "judge" ? (
+                                <motion.div
+                                    key={agent.id}
+                                    variants={viewFade}
+                                    initial="initial"
+                                    animate="animate"
+                                    className="flex min-h-0 flex-1 flex-col"
+                                >
+                                    <JudgePane agent={agent} />
+                                </motion.div>
+                            ) : agent.blockId == null ? (
+                                <div className="flex flex-1 items-center justify-center text-[13px] text-muted">
+                                    No live terminal for this agent.
+                                </div>
+                            ) : rendersUnder ? (
+                                <RenderedView key={agent.id} model={model} agent={agent} />
+                            ) : null}
+                        </div>
+                    </div>
+                    {showSub ? <SubagentView model={model} focus={focusSub!} parentName={agent.name} /> : null}
                 </div>
-                {!fullscreen && !paneMode && !paneSide && agent.kind !== "terminal" ? (
-                    <AgentDetailsRail model={model} agent={agent} />
-                ) : null}
-                <CanvasWindow model={model} />
+                {/* fullscreen hides the tree, not the pane: the pane holds what you opened */}
+                <AnimatePresence>
+                    {shape !== "none" ? (
+                        <WorkspacePane
+                            key={`workspace-${paneOpens.n}`}
+                            model={model}
+                            agent={agent}
+                            ws={ws}
+                            availablePx={rowRect?.width ?? null}
+                        />
+                    ) : null}
+                </AnimatePresence>
             </div>
-        </MotionConfig>
+            {!fullscreen && !paneMode && !paneSide && agent.kind !== "terminal" ? (
+                <AgentDetailsRail model={model} agent={agent} />
+            ) : null}
+            <CanvasWindow model={model} />
+        </div>
     );
 }
 

@@ -11,12 +11,14 @@
 
 import { MOTION, cardVariants } from "@/app/element/motiontokens";
 import { Segmented } from "@/app/element/segmented";
+import { atoms } from "@/app/store/global";
 import useResizeObserver from "@react-hook/resize-observer";
 import { AxisBottom, AxisLeft } from "@visx/axis";
 import { Brush } from "@visx/brush";
 import { scaleBand, scaleLinear } from "@visx/scale";
 import { useTooltip, useTooltipInPortal } from "@visx/tooltip";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useAtomValue } from "jotai";
+import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useState } from "react";
 import {
     barPath,
@@ -55,7 +57,7 @@ export function DailyChart({
     onMetric: (m: UsageMetric) => void;
     legend: LegendGroup[];
 }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     // the host as state, not a ref: it mounts late whenever the chart first shows "No activity"
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const [size, setSize] = useState({ width: 0, height: 0 });
@@ -276,7 +278,7 @@ export function DailyChart({
                                                     const hPx = plotH - y(v);
                                                     const yPx = y(offsets[i] + v);
                                                     const d = barPath(cx, yPx, bandW, hPx, top?.index === i ? 4 : 0);
-                                                    // reducedMotion="user" stops transforms but not a d tween
+                                                    // motion's reducedMotion stops transforms but not a d tween
                                                     if (reduce) {
                                                         return <path key={m.key} d={d} fill={m.fill} />;
                                                     }

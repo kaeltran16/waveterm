@@ -10,7 +10,7 @@ import { atoms } from "@/app/store/global-atoms";
 import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { MotionConfig, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -175,104 +175,93 @@ function ZoomStage({ image, onClose }: { image: ZoomImage; onClose: () => void }
     };
 
     const name = image.alt || image.src.slice(image.src.lastIndexOf("/") + 1);
-    // portaled to the body, so no surface's MotionConfig reaches it
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex size-full flex-col" data-image-zoom="">
-                <div className="flex h-11 flex-none items-center gap-2 border-b border-edge-mid pl-4 pr-2.5">
-                    <span className="min-w-0 truncate text-[13px] text-foreground">{name}</span>
-                    {img != null && (
-                        <span className="flex-none text-xs text-ink-mid">
-                            {img.width} × {img.height}
-                        </span>
-                    )}
-                    <span className="ml-auto flex-none text-[11.5px] text-ink-mid">
-                        scroll or + − zoom · drag pan · 0 fit · esc close
+        <div className="flex size-full flex-col" data-image-zoom="">
+            <div className="flex h-11 flex-none items-center gap-2 border-b border-edge-mid pl-4 pr-2.5">
+                <span className="min-w-0 truncate text-[13px] text-foreground">{name}</span>
+                {img != null && (
+                    <span className="flex-none text-xs text-ink-mid">
+                        {img.width} × {img.height}
                     </span>
-                    <button
-                        type="button"
-                        aria-label="Zoom out"
-                        onClick={() => zoom(1 / ZOOM_STEP)}
-                        className={HEADER_BUTTON}
-                    >
-                        −
-                    </button>
-                    <span
-                        className="w-11 flex-none text-center font-mono text-xs text-foreground"
-                        data-image-zoom-readout=""
-                    >
-                        {shown != null ? `${zoomPercent(shown)}%` : ""}
-                    </span>
-                    <button
-                        type="button"
-                        aria-label="Zoom in"
-                        onClick={() => zoom(ZOOM_STEP)}
-                        className={HEADER_BUTTON}
-                    >
-                        +
-                    </button>
-                    <button type="button" onClick={fit} className={HEADER_BUTTON}>
-                        Fit
-                    </button>
-                    <button type="button" aria-label="Close" onClick={onClose} className={HEADER_BUTTON}>
-                        <i className="fa-solid fa-xmark" aria-hidden="true" />
-                    </button>
-                </div>
-                <div
-                    ref={stageRef}
-                    data-image-zoom-stage=""
-                    onPointerDown={onPointerDown}
-                    onPointerMove={onPointerMove}
-                    onPointerUp={onPointerUp}
-                    onPointerCancel={() => {
-                        drag.current = null;
-                        setDragging(false);
-                    }}
-                    className={cn(
-                        "relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-background",
-                        pannable && (dragging ? "cursor-grabbing" : "cursor-grab")
-                    )}
+                )}
+                <span className="ml-auto flex-none text-[11.5px] text-ink-mid">
+                    scroll or + − zoom · drag pan · 0 fit · esc close
+                </span>
+                <button
+                    type="button"
+                    aria-label="Zoom out"
+                    onClick={() => zoom(1 / ZOOM_STEP)}
+                    className={HEADER_BUTTON}
                 >
-                    {failed ? (
-                        // only ever after mount (the image's error), so it always fades in over the blank stage
-                        <motion.div
-                            variants={viewFade}
-                            initial={reduce ? false : "initial"}
-                            animate="animate"
-                            className="flex size-full items-center justify-center text-xs text-ink-mid"
-                        >
-                            Cannot load the image
-                        </motion.div>
-                    ) : (
-                        <img
-                            src={image.src}
-                            alt={image.alt ?? ""}
-                            draggable={false}
-                            data-image-zoom-img=""
-                            onLoad={(e) =>
-                                setImg({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })
-                            }
-                            onError={() => setFailed(true)}
-                            className={cn(
-                                "absolute left-0 top-0 max-w-none origin-top-left",
-                                shown == null && "invisible"
-                            )}
-                            style={
-                                shown == null
-                                    ? undefined
-                                    : {
-                                          width: img.width,
-                                          height: img.height,
-                                          transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.scale})`,
-                                          // the transform is already inline, so the morph rides it as a CSS transition
-                                          transition: eased && !reduce ? MORPH_CSS : undefined,
-                                          imageRendering: shown.scale >= PIXELATED_FROM_SCALE ? "pixelated" : "auto",
-                                      }
-                            }
-                        />
-                    )}
-                </div>
+                    −
+                </button>
+                <span
+                    className="w-11 flex-none text-center font-mono text-xs text-foreground"
+                    data-image-zoom-readout=""
+                >
+                    {shown != null ? `${zoomPercent(shown)}%` : ""}
+                </span>
+                <button type="button" aria-label="Zoom in" onClick={() => zoom(ZOOM_STEP)} className={HEADER_BUTTON}>
+                    +
+                </button>
+                <button type="button" onClick={fit} className={HEADER_BUTTON}>
+                    Fit
+                </button>
+                <button type="button" aria-label="Close" onClick={onClose} className={HEADER_BUTTON}>
+                    <i className="fa-solid fa-xmark" aria-hidden="true" />
+                </button>
             </div>
-        </MotionConfig>
+            <div
+                ref={stageRef}
+                data-image-zoom-stage=""
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={onPointerUp}
+                onPointerCancel={() => {
+                    drag.current = null;
+                    setDragging(false);
+                }}
+                className={cn(
+                    "relative min-h-0 flex-1 touch-none select-none overflow-hidden bg-background",
+                    pannable && (dragging ? "cursor-grabbing" : "cursor-grab")
+                )}
+            >
+                {failed ? (
+                    // only ever after mount (the image's error), so it always fades in over the blank stage
+                    <motion.div
+                        variants={viewFade}
+                        initial={reduce ? false : "initial"}
+                        animate="animate"
+                        className="flex size-full items-center justify-center text-xs text-ink-mid"
+                    >
+                        Cannot load the image
+                    </motion.div>
+                ) : (
+                    <img
+                        src={image.src}
+                        alt={image.alt ?? ""}
+                        draggable={false}
+                        data-image-zoom-img=""
+                        onLoad={(e) =>
+                            setImg({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })
+                        }
+                        onError={() => setFailed(true)}
+                        className={cn("absolute left-0 top-0 max-w-none origin-top-left", shown == null && "invisible")}
+                        style={
+                            shown == null
+                                ? undefined
+                                : {
+                                      width: img.width,
+                                      height: img.height,
+                                      transform: `translate(${shown.x}px, ${shown.y}px) scale(${shown.scale})`,
+                                      // the transform is already inline, so the morph rides it as a CSS transition
+                                      transition: eased && !reduce ? MORPH_CSS : undefined,
+                                      imageRendering: shown.scale >= PIXELATED_FROM_SCALE ? "pixelated" : "auto",
+                                  }
+                        }
+                    />
+                )}
+            </div>
+        </div>
     );
 }

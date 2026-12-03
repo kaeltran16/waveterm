@@ -19,7 +19,7 @@ import {
 } from "@floating-ui/react";
 import { useAtomValue } from "jotai";
 import { Radio, Terminal, X } from "lucide-react";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import {
@@ -312,49 +312,44 @@ export function ShellTaskPeek({
     return (
         <FloatingPortal>
             {/* the portal leaves the surface's tree, so the peek carries its own reduced-motion config */}
-            <MotionConfig reducedMotion="user">
-                <div
-                    ref={refs.setFloating}
-                    style={floatingStyles}
-                    {...getFloatingProps()}
-                    data-shell-task-peek={task.id}
-                    className="z-[60] w-[560px] overflow-hidden rounded-[9px] border border-edge-strong bg-surface-raised shadow-popover-lg"
-                >
-                    <div className="flex items-center gap-[8px] px-[10px] py-[8px]">
-                        <Mark
-                            size={12}
-                            aria-hidden
-                            data-peek-mark={monitor ? "monitor" : "shell"}
-                            className="flex-none text-accent"
-                        />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium text-secondary">
-                            {task.description}
-                        </span>
-                        <span
-                            data-shell-task-state
-                            className="flex-none font-mono text-[10.5px] font-semibold text-accent"
-                        >
-                            {monitor ? "watching" : "running"}
-                        </span>
-                        <button
-                            type="button"
-                            onClick={close}
-                            aria-label="Close output"
-                            className="flex h-[20px] w-[20px] flex-none cursor-pointer items-center justify-center text-muted hover:text-secondary"
-                        >
-                            <X size={13} aria-hidden />
-                        </button>
-                    </div>
-                    {monitor ? (
-                        <MonitorPeekBody task={task} now={now} />
-                    ) : (
-                        <>
-                            <OutputBody path={task.outputPath} />
-                            <OutputFooter path={task.outputPath} />
-                        </>
-                    )}
+            <div
+                ref={refs.setFloating}
+                style={floatingStyles}
+                {...getFloatingProps()}
+                data-shell-task-peek={task.id}
+                className="z-[60] w-[560px] overflow-hidden rounded-[9px] border border-edge-strong bg-surface-raised shadow-popover-lg"
+            >
+                <div className="flex items-center gap-[8px] px-[10px] py-[8px]">
+                    <Mark
+                        size={12}
+                        aria-hidden
+                        data-peek-mark={monitor ? "monitor" : "shell"}
+                        className="flex-none text-accent"
+                    />
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] font-medium text-secondary">
+                        {task.description}
+                    </span>
+                    <span data-shell-task-state className="flex-none font-mono text-[10.5px] font-semibold text-accent">
+                        {monitor ? "watching" : "running"}
+                    </span>
+                    <button
+                        type="button"
+                        onClick={close}
+                        aria-label="Close output"
+                        className="flex h-[20px] w-[20px] flex-none cursor-pointer items-center justify-center text-muted hover:text-secondary"
+                    >
+                        <X size={13} aria-hidden />
+                    </button>
                 </div>
-            </MotionConfig>
+                {monitor ? (
+                    <MonitorPeekBody task={task} now={now} />
+                ) : (
+                    <>
+                        <OutputBody path={task.outputPath} />
+                        <OutputFooter path={task.outputPath} />
+                    </>
+                )}
+            </div>
         </FloatingPortal>
     );
 }

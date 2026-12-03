@@ -6,7 +6,7 @@
 // the leaving copy out of flow, so the box takes the new content's size at once instead of holding both.
 
 import { cn } from "@/util/util";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { microFade } from "./motiontokens";
 
@@ -20,20 +20,18 @@ export function CrossFade({
     children: ReactNode;
 }) {
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence initial={false} mode="popLayout">
-                <motion.span
-                    key={swapKey}
-                    data-crossfade={swapKey}
-                    variants={microFade}
-                    initial="initial"
-                    animate="animate"
-                    exit="exit"
-                    className={cn("inline-flex items-center", className)}
-                >
-                    {children}
-                </motion.span>
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence initial={false} mode="popLayout">
+            <motion.span
+                key={swapKey}
+                data-crossfade={swapKey}
+                variants={microFade}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className={cn("inline-flex items-center", className)}
+            >
+                {children}
+            </motion.span>
+        </AnimatePresence>
     );
 }

@@ -8,7 +8,7 @@
 // tall (a banner); the paneReveal default suits a pane several hundred.
 
 import { cn } from "@/util/util";
-import { AnimatePresence, MotionConfig, motion, type Variants } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useMemo, useRef, type ReactNode, type RefObject } from "react";
 import { paneReveal } from "./motiontokens";
 
@@ -39,21 +39,19 @@ export function PaneReveal({ open, variants = paneReveal, className, children }:
     const pane = useRef<HTMLDivElement>(null);
     const resolved = useMemo(() => exitFromPx(variants, pane), [variants]);
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence initial={false}>
-                {open && (
-                    <motion.div
-                        ref={pane}
-                        variants={resolved}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className={cn("overflow-hidden", className)}
-                    >
-                        {children}
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence initial={false}>
+            {open && (
+                <motion.div
+                    ref={pane}
+                    variants={resolved}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className={cn("overflow-hidden", className)}
+                >
+                    {children}
+                </motion.div>
+            )}
+        </AnimatePresence>
     );
 }

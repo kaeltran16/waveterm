@@ -9,7 +9,7 @@
 import { atoms } from "@/app/store/global";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { MotionConfig, motion, type Transition } from "motion/react";
+import { motion, type Transition } from "motion/react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { autoHeightTransition } from "./motiontokens";
 
@@ -40,17 +40,15 @@ export function AutoHeight({ className, children }: AutoHeightProps) {
         return () => ro.disconnect();
     }, []);
     return (
-        <MotionConfig reducedMotion="user">
-            <motion.div
-                initial={false}
-                animate={{ height: box.height }}
-                transition={box.animate && !reduce ? autoHeightTransition : SNAP}
-                onAnimationStart={() => setMoving(true)}
-                onAnimationComplete={() => setMoving(false)}
-                className={cn(moving && "overflow-hidden", className)}
-            >
-                <div ref={content}>{children}</div>
-            </motion.div>
-        </MotionConfig>
+        <motion.div
+            initial={false}
+            animate={{ height: box.height }}
+            transition={box.animate && !reduce ? autoHeightTransition : SNAP}
+            onAnimationStart={() => setMoving(true)}
+            onAnimationComplete={() => setMoving(false)}
+            className={cn(moving && "overflow-hidden", className)}
+        >
+            <div ref={content}>{children}</div>
+        </motion.div>
     );
 }

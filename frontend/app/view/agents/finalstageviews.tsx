@@ -19,7 +19,7 @@ import { getWebServerEndpoint } from "@/util/endpoints";
 import { fetch } from "@/util/fetchutil";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue, type Atom } from "jotai";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { dockButtonClass, EndFinalForm } from "./endfinalform";
 import {
@@ -394,21 +394,19 @@ export function FinalShotsLink({ group }: { group: TaskGroup | undefined }) {
 // failed, here". initial={false}, so one already showing when the view mounts stays still.
 function ActionError({ error }: { error: string | null }) {
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence initial={false}>
-                {error != null && (
-                    <motion.span
-                        key="error"
-                        variants={errorNudge}
-                        initial="initial"
-                        animate="animate"
-                        className="text-[11px] text-error"
-                    >
-                        {error}
-                    </motion.span>
-                )}
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence initial={false}>
+            {error != null && (
+                <motion.span
+                    key="error"
+                    variants={errorNudge}
+                    initial="initial"
+                    animate="animate"
+                    className="text-[11px] text-error"
+                >
+                    {error}
+                </motion.span>
+            )}
+        </AnimatePresence>
     );
 }
 

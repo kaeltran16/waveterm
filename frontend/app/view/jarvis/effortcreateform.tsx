@@ -20,7 +20,7 @@ import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, X } from "lucide-react";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
     Fragment,
     useEffect,
@@ -464,54 +464,48 @@ function JiraLookupLine({
     onConnect: () => void;
 }) {
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence mode="wait" initial={false}>
-                {lookup.kind === "idle" ? null : (
-                    <motion.div
-                        key={lookup.kind}
-                        data-jira-lookup={lookup.kind}
-                        variants={microFade}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className="-mt-1"
-                    >
-                        {lookup.kind === "found" ? (
-                            <div className="flex items-center gap-[9px] rounded-[7px] bg-surface px-[11px] py-[9px]">
-                                <Check
-                                    className="h-[13px] w-[13px] flex-none text-success"
-                                    strokeWidth={2.4}
-                                    aria-hidden
-                                />
-                                <span className="min-w-0 flex-1 truncate text-[12.5px] text-secondary">
-                                    {lookup.summary}
-                                </span>
-                                <span className="flex-none text-[11.5px] text-muted">
-                                    {lookup.type} · {lookup.status}
-                                </span>
-                            </div>
-                        ) : line != null ? (
-                            <span className={cn("text-[12px] leading-normal", LINE_TONE[line.tone])}>
-                                {line.text}
-                                {line.connect ? (
-                                    <>
-                                        {" "}
-                                        <button
-                                            type="button"
-                                            data-jira-connect
-                                            onClick={onConnect}
-                                            className="cursor-pointer text-accent-soft hover:text-accent"
-                                        >
-                                            Connect Jira
-                                        </button>
-                                    </>
-                                ) : null}
+        <AnimatePresence mode="wait" initial={false}>
+            {lookup.kind === "idle" ? null : (
+                <motion.div
+                    key={lookup.kind}
+                    data-jira-lookup={lookup.kind}
+                    variants={microFade}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className="-mt-1"
+                >
+                    {lookup.kind === "found" ? (
+                        <div className="flex items-center gap-[9px] rounded-[7px] bg-surface px-[11px] py-[9px]">
+                            <Check className="h-[13px] w-[13px] flex-none text-success" strokeWidth={2.4} aria-hidden />
+                            <span className="min-w-0 flex-1 truncate text-[12.5px] text-secondary">
+                                {lookup.summary}
                             </span>
-                        ) : null}
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </MotionConfig>
+                            <span className="flex-none text-[11.5px] text-muted">
+                                {lookup.type} · {lookup.status}
+                            </span>
+                        </div>
+                    ) : line != null ? (
+                        <span className={cn("text-[12px] leading-normal", LINE_TONE[line.tone])}>
+                            {line.text}
+                            {line.connect ? (
+                                <>
+                                    {" "}
+                                    <button
+                                        type="button"
+                                        data-jira-connect
+                                        onClick={onConnect}
+                                        className="cursor-pointer text-accent-soft hover:text-accent"
+                                    >
+                                        Connect Jira
+                                    </button>
+                                </>
+                            ) : null}
+                        </span>
+                    ) : null}
+                </motion.div>
+            )}
+        </AnimatePresence>
     );
 }
 

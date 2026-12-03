@@ -21,7 +21,7 @@ import { ProjectPicker } from "@/app/view/jarvis/projectpickerview";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue, useSetAtom, type Atom, type PrimitiveAtom } from "jotai";
 import { Check } from "lucide-react";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { openRunDiff } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
@@ -950,95 +950,93 @@ export function WorkflowLens({ model, lensSwitch }: { model: AgentsViewModel; le
     const scanDisabled = !button.enabled || start.busy;
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div
-                data-workflow-lens={loading ? "loading" : view.kind}
-                className="flex h-full min-h-0 flex-col bg-background"
-            >
-                <SurfaceToolbar
-                    title="Usage"
-                    actions={
-                        <>
-                            <AnimatePresence initial={false}>
-                                {start.error != null && view.kind !== "idle" ? (
-                                    <motion.span
-                                        data-workflow-start-error
-                                        title={start.error}
-                                        variants={errorNudge}
-                                        initial="initial"
-                                        animate="animate"
-                                        className="min-w-0 truncate text-[12px] text-error"
-                                    >
-                                        {start.error}
-                                    </motion.span>
-                                ) : null}
-                            </AnimatePresence>
-                            <div data-workflow-project className={PICKER_SLOT}>
-                                <div className="absolute inset-x-0 top-0 z-20">
-                                    <ProjectPicker
-                                        projects={scannable}
-                                        recent={recentProjects}
-                                        picked={homeName}
-                                        onPick={setPickedProject}
-                                        onRegister={() => setNewProjectOpen(true)}
-                                    />
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                data-workflow-scan-button
-                                disabled={scanDisabled}
-                                title={button.title}
-                                onClick={scan}
-                                className={cn(
-                                    CANVAS_BTN,
-                                    scanDisabled &&
-                                        "cursor-default text-ink-faint hover:border-edge-mid hover:bg-surface-raised"
-                                )}
-                            >
-                                <CrossFade swapKey={start.busy ? "busy" : "idle"}>
-                                    {start.busy ? "Starting…" : "Scan workflow"}
-                                </CrossFade>
-                            </button>
-                        </>
-                    }
-                >
-                    {lensSwitch}
-                </SurfaceToolbar>
-                {loadError != null ? (
-                    <div data-workflow-load-error className="px-7 pt-3 text-[12px] text-error">
-                        Couldn’t read the last scan: {loadError}
-                    </div>
-                ) : null}
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                    <div
-                        className="flex flex-col gap-4 px-7 pt-[18px]"
-                        style={{ paddingBottom: footer != null ? 20 : AVATAR_SURFACE_REACH_PX + 20 }}
-                    >
-                        {loading ? null : (
-                            <ViewSwap swapKey={view.kind} className="flex flex-col gap-4">
-                                <Body
-                                    model={model}
-                                    run={run}
-                                    view={view}
-                                    drafts={drafts}
-                                    setDrafts={setDrafts}
-                                    idle={
-                                        <Idle
-                                            last={view.kind === "idle" ? view.last : undefined}
-                                            button={button}
-                                            onScan={scan}
-                                            busy={start.busy}
-                                            error={start.error}
-                                        />
-                                    }
+        <div
+            data-workflow-lens={loading ? "loading" : view.kind}
+            className="flex h-full min-h-0 flex-col bg-background"
+        >
+            <SurfaceToolbar
+                title="Usage"
+                actions={
+                    <>
+                        <AnimatePresence initial={false}>
+                            {start.error != null && view.kind !== "idle" ? (
+                                <motion.span
+                                    data-workflow-start-error
+                                    title={start.error}
+                                    variants={errorNudge}
+                                    initial="initial"
+                                    animate="animate"
+                                    className="min-w-0 truncate text-[12px] text-error"
+                                >
+                                    {start.error}
+                                </motion.span>
+                            ) : null}
+                        </AnimatePresence>
+                        <div data-workflow-project className={PICKER_SLOT}>
+                            <div className="absolute inset-x-0 top-0 z-20">
+                                <ProjectPicker
+                                    projects={scannable}
+                                    recent={recentProjects}
+                                    picked={homeName}
+                                    onPick={setPickedProject}
+                                    onRegister={() => setNewProjectOpen(true)}
                                 />
-                            </ViewSwap>
-                        )}
-                    </div>
+                            </div>
+                        </div>
+                        <button
+                            type="button"
+                            data-workflow-scan-button
+                            disabled={scanDisabled}
+                            title={button.title}
+                            onClick={scan}
+                            className={cn(
+                                CANVAS_BTN,
+                                scanDisabled &&
+                                    "cursor-default text-ink-faint hover:border-edge-mid hover:bg-surface-raised"
+                            )}
+                        >
+                            <CrossFade swapKey={start.busy ? "busy" : "idle"}>
+                                {start.busy ? "Starting…" : "Scan workflow"}
+                            </CrossFade>
+                        </button>
+                    </>
+                }
+            >
+                {lensSwitch}
+            </SurfaceToolbar>
+            {loadError != null ? (
+                <div data-workflow-load-error className="px-7 pt-3 text-[12px] text-error">
+                    Couldn’t read the last scan: {loadError}
                 </div>
-                {footer}
+            ) : null}
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <div
+                    className="flex flex-col gap-4 px-7 pt-[18px]"
+                    style={{ paddingBottom: footer != null ? 20 : AVATAR_SURFACE_REACH_PX + 20 }}
+                >
+                    {loading ? null : (
+                        <ViewSwap swapKey={view.kind} className="flex flex-col gap-4">
+                            <Body
+                                model={model}
+                                run={run}
+                                view={view}
+                                drafts={drafts}
+                                setDrafts={setDrafts}
+                                idle={
+                                    <Idle
+                                        last={view.kind === "idle" ? view.last : undefined}
+                                        button={button}
+                                        onScan={scan}
+                                        busy={start.busy}
+                                        error={start.error}
+                                    />
+                                }
+                            />
+                        </ViewSwap>
+                    )}
+                </div>
             </div>
-        </MotionConfig>
+            {footer}
+        </div>
     );
 }
