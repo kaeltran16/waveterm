@@ -209,6 +209,7 @@ export function Region({
     gap,
     only,
     onOnly,
+    tools,
     filter,
     children,
 }: {
@@ -220,6 +221,7 @@ export function Region({
     gap: string;
     only: boolean;
     onOnly: () => void;
+    tools?: ReactNode;
     filter?: FilterSlot;
     children: ReactNode;
 }) {
@@ -227,11 +229,12 @@ export function Region({
     const head = <RegionHead label={region.label} meta={meta} count={count} only={only} onOnly={onOnly} />;
     return (
         <section data-jarvis-brief-region={id} className={cn("flex flex-col", gap)}>
-            {filter?.menu ? (
+            {tools != null || filter?.menu ? (
                 // a control cannot nest inside the head, which is itself a button
                 <div className="flex items-center gap-2.5">
                     {head}
-                    {filter.node}
+                    {tools}
+                    {filter?.menu ? filter.node : null}
                 </div>
             ) : (
                 head
