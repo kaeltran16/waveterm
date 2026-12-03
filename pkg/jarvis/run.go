@@ -6,6 +6,7 @@ package jarvis
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -135,36 +136,47 @@ func NewRun(goal, workspaceId, projectPath string, principles waveobj.PrincipleL
 		Status:      RunStatus_Planning,
 		Phases:      phases,
 		CreatedTs:   ts,
+		StatusTs:    ts,
 	}
-	recomputeStatus(&r)
+	recomputeStatus(&r, ts)
 	return r
 }
 
-// recomputeStatus derives run.Status from phase states. Single source of truth: never set Status
-// directly outside this function (except CancelRun, a terminal override).
-func recomputeStatus(r *waveobj.Run) {
+// SetRunStatus is the only way to write a stored run's Status, so StatusTs cannot drift from it. Writing the
+// status a run already has keeps the time it entered it.
+func SetRunStatus(r *waveobj.Run, status string, ts int64) {
+	if r.Status == status {
+		return
+	}
+	r.Status, r.StatusTs = status, ts
+}
+
+// recomputeStatus applies the status the phases imply. Outside it, a status is set only where the phases cannot
+// say it: CancelRun, and a run waiting on a plan or a design.
+func recomputeStatus(r *waveobj.Run, ts int64) {
+	SetRunStatus(r, phaseStatus(r.Phases), ts)
+}
+
+func phaseStatus(phases []waveobj.RunPhase) string {
 	firstOpen := -1
-	for i, p := range r.Phases {
+	for i, p := range phases {
 		if p.State != PhaseState_Done && p.State != PhaseState_Skipped {
 			firstOpen = i
 			break
 		}
 	}
 	if firstOpen == -1 {
-		r.Status = RunStatus_Done
-		return
+		return RunStatus_Done
 	}
-	cur := r.Phases[firstOpen]
+	cur := phases[firstOpen]
 	if cur.State == PhaseState_Blocked || cur.State == PhaseState_Failed {
-		r.Status = RunStatus_Blocked
-		return
+		return RunStatus_Blocked
 	}
 	// orchestrate is a single phase: a running lead is actively working = executing.
 	if cur.Kind == PhaseKind_Execute || cur.Kind == PhaseKind_Orchestrate {
-		r.Status = RunStatus_Executing
-		return
+		return RunStatus_Executing
 	}
-	r.Status = RunStatus_Planning
+	return RunStatus_Planning
 }
 
 // CompletePhase marks phaseIdx done, records the reported artifacts, and starts its successor. A stored
@@ -185,7 +197,7 @@ func CompletePhase(run waveobj.Run, phaseIdx int, artifacts []string, ts int64) 
 		run.Phases[phaseIdx+1].State = PhaseState_Running
 		run.Phases[phaseIdx+1].StartedTs = ts
 	}
-	recomputeStatus(&run)
+	recomputeStatus(&run, ts)
 	return run, nil
 }
 
@@ -222,7 +234,7 @@ func FailPhase(run waveobj.Run, phaseIdx int, ts int64) (waveobj.Run, error) {
 	}
 	run.Phases[phaseIdx].State = PhaseState_Failed
 	run.Phases[phaseIdx].DoneTs = ts
-	recomputeStatus(&run)
+	recomputeStatus(&run, ts)
 	return run, nil
 }
 
@@ -236,7 +248,7 @@ func ResumePhase(run waveobj.Run, phaseIdx int) (waveobj.Run, error) {
 	}
 	run.Phases[phaseIdx].State = PhaseState_Running
 	run.Phases[phaseIdx].DoneTs = 0
-	recomputeStatus(&run)
+	recomputeStatus(&run, time.Now().UnixMilli())
 	return run, nil
 }
 
@@ -257,7 +269,7 @@ func CancelRun(run waveobj.Run) waveobj.Run {
 			run.Phases[i].State = PhaseState_Skipped
 		}
 	}
-	run.Status = RunStatus_Cancelled
+	SetRunStatus(&run, RunStatus_Cancelled, time.Now().UnixMilli())
 	return run
 }
 

@@ -6,6 +6,7 @@ package jarvis
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
@@ -101,12 +102,51 @@ func TestCompletePhaseRejectsNonRunning(t *testing.T) {
 	}
 }
 
+// ResumePhase and CancelRun take no timestamp, so their stamp is bounded by the clock around the call
+func assertStampedNow(t *testing.T, r waveobj.Run, before int64) {
+	t.Helper()
+	if after := time.Now().UnixMilli(); r.StatusTs < before || r.StatusTs > after {
+		t.Errorf("%s: StatusTs = %d, want the transition time in [%d, %d]", r.Status, r.StatusTs, before, after)
+	}
+}
+
+func TestStatusTsMovesOnlyWhenStatusChanges(t *testing.T) {
+	r := NewRun("g", "ws", "/r", nil, RunMode_Pipeline, storedPipeline(), 1000)
+	at := func(status string, ts int64) {
+		t.Helper()
+		if r.Status != status || r.StatusTs != ts {
+			t.Fatalf("status %q since %d, want %q since %d", r.Status, r.StatusTs, status, ts)
+		}
+	}
+	at(RunStatus_Planning, 1000)
+	r, _ = CompletePhase(r, 0, nil, 2000) // brainstorm to plan: still planning
+	at(RunStatus_Planning, 1000)
+	r, _ = CompletePhase(r, 1, nil, 3000)
+	at(RunStatus_Executing, 3000)
+	r, _ = FailPhase(r, 2, 4000)
+	at(RunStatus_Blocked, 4000)
+	before := time.Now().UnixMilli()
+	r, _ = ResumePhase(r, 2)
+	if r.Status != RunStatus_Executing {
+		t.Fatalf("want executing, got %q", r.Status)
+	}
+	assertStampedNow(t, r, before)
+	r, _ = CompletePhase(r, 2, nil, 6000)
+	at(RunStatus_Done, 6000)
+}
+
 func TestCancelRunSkipsOpenPhases(t *testing.T) {
 	r := NewRun("g", "ws", "/r", nil, RunMode_Pipeline, storedPipeline(), 1)
 	r, _ = CompletePhase(r, 0, nil, 0)
+	before := time.Now().UnixMilli()
 	r = CancelRun(r)
 	if r.Status != RunStatus_Cancelled {
 		t.Errorf("want cancelled, got %q", r.Status)
+	}
+	assertStampedNow(t, r, before)
+	r.StatusTs = 7
+	if again := CancelRun(r); again.StatusTs != 7 {
+		t.Errorf("cancelling a cancelled run moved StatusTs to %d", again.StatusTs)
 	}
 	if r.Phases[0].State != PhaseState_Done {
 		t.Errorf("completed phase should stay done, got %q", r.Phases[0].State)
@@ -157,6 +197,9 @@ func TestNewRunQuick(t *testing.T) {
 	}
 	if r.Status == RunStatus_AwaitingReview {
 		t.Errorf("quick run must not await review")
+	}
+	if r.StatusTs != r.CreatedTs {
+		t.Errorf("StatusTs = %d, want the creation time %d", r.StatusTs, r.CreatedTs)
 	}
 }
 

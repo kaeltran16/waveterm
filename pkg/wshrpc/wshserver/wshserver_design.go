@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -120,14 +121,16 @@ func startDesignSession(ctx context.Context, channelId string, run *waveobj.Run,
 		return "", fmt.Errorf("starting the design session: %w", err)
 	}
 	design := &waveobj.RunDesign{Kind: kind, BlockId: blockId}
+	now := time.Now().UnixMilli()
 	if err := wstore.UpdateRun(ctx, channelId, run.ID, func(r *waveobj.Run) error {
 		r.Design = design
-		r.Status = jarvis.RunStatus_Planning
+		jarvis.SetRunStatus(r, jarvis.RunStatus_Planning, now)
 		return nil
 	}); err != nil {
 		return "", fmt.Errorf("recording the design session: %w", err)
 	}
-	run.Design, run.Status = design, jarvis.RunStatus_Planning
+	run.Design = design
+	jarvis.SetRunStatus(run, jarvis.RunStatus_Planning, now)
 	appendRunEvent(ctx, channelId, run.ID, waveobj.RunEventKindDesignStarted, nil, map[string]any{"kind": kind, "blockid": blockId})
 	publishRunUpdate(channelId, run.ID)
 	return blockId, nil
@@ -242,7 +245,7 @@ func (ws *WshServer) RunDesignAttachCommand(ctx context.Context, data wshrpc.Com
 		}
 		r.DesignSession, r.Design = data.BlockId, nil
 		// its lead starts now, which is what an executing orchestrator run is
-		r.Status = jarvis.RunStatus_Executing
+		jarvis.SetRunStatus(r, jarvis.RunStatus_Executing, time.Now().UnixMilli())
 		return nil
 	}); err != nil {
 		restoreSpec()
@@ -261,7 +264,7 @@ func (ws *WshServer) RunDesignAttachCommand(ctx context.Context, data wshrpc.Com
 				return nil
 			}
 			r.Design, r.DesignSession, r.Spec, r.Prototype = design, "", spec, prototype
-			r.Status = jarvis.RunStatus_Planning
+			jarvis.SetRunStatus(r, jarvis.RunStatus_Planning, time.Now().UnixMilli())
 			return nil
 		}); rerr != nil {
 			log.Printf("RunDesignAttach: returning run %s to its design: %v", runId, rerr)

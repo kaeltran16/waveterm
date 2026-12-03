@@ -184,6 +184,11 @@ func TestDagSubmitDeferredRun(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	// deferring overrides the playbook's executing with planning, still at creation
+	if rtn.Run.StatusTs != rtn.Run.CreatedTs {
+		t.Fatalf("created run's StatusTs = %d, want CreatedTs %d", rtn.Run.StatusTs, rtn.Run.CreatedTs)
+	}
+	before := backdateStatus(t, ch.OID, rtn.Run.ID)
 
 	g, err := ws.DagSubmitCommand(ctx, wshrpc.CommandDagSubmitData{
 		ChannelId: ch.OID, RunId: rtn.Run.ID, Title: "g", Parallelism: 1,
@@ -198,6 +203,9 @@ func TestDagSubmitDeferredRun(t *testing.T) {
 	}
 	if got.Status != "executing" {
 		t.Fatalf("want executing, got %s", got.Status)
+	}
+	if got.StatusTs < before {
+		t.Fatalf("submitted run's StatusTs = %d, want the submit (>= %d)", got.StatusTs, before)
 	}
 	if got.DagORef != g.OID {
 		t.Fatalf("dagoref not linked")
