@@ -98,6 +98,19 @@ func TestApplyOpsRemoveLastChunkGuard(t *testing.T) {
 	expectErrCode(t, err, "EC-LAST-CHUNK")
 }
 
+// the note names the removed chunk by its label however the op referred to it
+func TestApplyOpsRemoveChunkNotesLabel(t *testing.T) {
+	for _, ref := range []string{"Phase 2", "2"} {
+		e := mkEffort()
+		if err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "removeChunk", Chunk: ref}}, "", effortNow); err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Notes) != 1 || e.Notes[0].Text != "chunk removed: Phase 2" {
+			t.Fatalf("ref %q: notes %+v", ref, e.Notes)
+		}
+	}
+}
+
 func TestApplyOpsResolveChunkRefs(t *testing.T) {
 	e := mkEffort()
 	// label ref

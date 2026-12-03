@@ -313,8 +313,9 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			effortEvent(e, "chunk-added", op.Label, "", now)
 		case "removeChunk":
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
+			label := e.Chunks[idx].Label
 			e.Chunks = append(e.Chunks[:idx], e.Chunks[idx+1:]...)
-			effortNote(e, "chunk removed: "+op.Chunk+noteSuffix(cmdNote), now)
+			effortNote(e, "chunk removed: "+label+noteSuffix(cmdNote), now)
 		case "renameChunk":
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
 			old := e.Chunks[idx].Label

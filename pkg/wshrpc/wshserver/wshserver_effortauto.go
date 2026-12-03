@@ -178,6 +178,7 @@ func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*w
 	}
 	rtn, err := applyAutonomy(ctx, e.OID, effortauto.Action_Handoff, facts, func(s *waveobj.Effort) {
 		s.Autonomy.Kickoff, s.Autonomy.Branch, s.Autonomy.Worktree = path, branch, tree
+		s.Autonomy.Done, s.Autonomy.NotDoing, s.Autonomy.FailedIf = data.Done, data.NotDoing, data.FailedIf
 	})
 	if err != nil {
 		undoBranch()

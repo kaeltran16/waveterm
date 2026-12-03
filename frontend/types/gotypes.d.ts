@@ -2700,6 +2700,9 @@ declare global {
         branch?: string;
         worktree?: string;
         kickoff?: string;
+        done?: string;
+        notdoing?: string;
+        failedif?: string;
         report?: string;
         summary?: string;
         handoffts?: number;
