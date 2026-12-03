@@ -5,11 +5,12 @@
 // What each part says comes from conductorRow (conductorrowmodel.ts).
 
 import { DrawCheck } from "@/app/element/drawcheck";
-import { openTarget } from "@/app/view/jarvis/openref";
+import { openOrPeek } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import type { AgentsViewModel } from "./agents";
 import type { ConductorRowView } from "./conductorrowmodel";
 import { bareEffortId } from "./initiativecards";
+import { openBeside } from "./workspacestore";
 
 const TONE_INK: Record<ConductorRowView["line"]["tone"], string> = {
     muted: "text-muted",
@@ -39,23 +40,31 @@ export function ConductorWord({ word }: { word: NonNullable<ConductorRowView["wo
     );
 }
 
-// the second line, which opens the initiative; the click must not reach the row, which would focus the conductor
+// the second line, which opens the initiative: as the Initiative tab beside the conductor's transcript, the click then
+// reaching the row so the conductor takes focus; when that pane cannot show (Terminal view, Ctrl held) on the Brief,
+// leaving the focused agent as it was
 export function ConductorLine({
     model,
+    agentId,
     effort,
     line,
 }: {
     model: AgentsViewModel;
+    agentId: string;
     effort: EffortSummary;
     line: ConductorRowView["line"];
 }) {
+    const effortId = bareEffortId(effort.oref);
     return (
         <button
             type="button"
             data-conductor-line
             onClick={(e) => {
+                if (openBeside(model, agentId, { kind: "initiative", effortId }, e)) {
+                    return;
+                }
                 e.stopPropagation();
-                fireAndForget(() => openTarget(model, { kind: "effort", effortId: bareEffortId(effort.oref) }));
+                fireAndForget(() => openOrPeek(model, { kind: "effort", effortId }, e));
             }}
             title="Open the initiative"
             className={cn(

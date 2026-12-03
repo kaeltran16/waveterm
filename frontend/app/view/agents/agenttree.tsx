@@ -885,7 +885,7 @@ function ParentRow({
                                     turn
                                 />
                             ) : null}
-                            <ConductorLine model={model} effort={conductor.effort} line={cview.line} />
+                            <ConductorLine model={model} agentId={agent.id} effort={conductor.effort} line={cview.line} />
                         </div>
                     ) : (
                         <div className="mt-[3px] flex min-w-0 items-center gap-[6px]">

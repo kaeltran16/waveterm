@@ -5,7 +5,7 @@
 // into the object store, as loadDevMockRoster does at boot. Conductor tabs are named as the conductor names them
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
-// Steps: main, main-acting, main-menu, main-landed, main-fold, main-open, states, cases-asking, cases-long,
+// Steps: main, main-acting, main-menu, main-landed, main-fold, main-open-beside, main-open, states, cases-asking, cases-long,
 // cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
@@ -293,6 +293,10 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const cache = new Map(globalStore.get(E.effortDetailAtom));
                 cache.set(oref, { otype: "effort", oid: ${JSON.stringify(oid)}, version: 1, title: ${JSON.stringify(e.title)}, project: "waveterm", status: "active", chunks: [], createdts: Date.now(), updatedts: Date.now() });
                 globalStore.set(E.effortDetailAtom, cache);
+                // in Terminal view the conductor has no pane to open the tab beside, so the line opens the Brief
+                const R = await mod("app/view/agents/renderedmode.ts");
+                window.__condTreeViewPrev = globalStore.get(R.viewModeAtom(${JSON.stringify(COND)}));
+                globalStore.set(R.viewModeAtom(${JSON.stringify(COND)}), "terminal");
                 const before = globalStore.get(model.focusIdAtom);
                 document.querySelector('[data-agent-tree] [data-tree-agent="${COND}"] [data-conductor-line]')?.click();
                 const opened = await until(() => globalStore.get(model.surfaceAtom) === "jarvis", ${WAIT_MS});
@@ -317,8 +321,38 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 globalStore.set(agentsModel().surfaceAtom, "agent");
                 return true;`
             );
+            // main-open-beside: in Rendered view the line opens the Initiative tab beside the conductor's transcript
+            const beside = await agentPage(
+                h,
+                `const R = await mod("app/view/agents/renderedmode.ts");
+                const W = await mod("app/view/agents/workspacestore.ts");
+                const model = agentsModel();
+                globalStore.set(R.viewModeAtom(${JSON.stringify(COND)}), "rendered");
+                document.querySelector('[data-agent-tree] [data-tree-agent="${COND}"] [data-conductor-line]')?.click();
+                const key = ${JSON.stringify(`initiative:${oid}`)};
+                const tabbed = await until(() => globalStore.get(W.workspaceAtom(${JSON.stringify(COND)})).active === key, ${WAIT_MS});
+                await nap(400);
+                return { tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
+            );
+            await h.shot(SHOT(5, "main-open-beside"));
+            await agentPage(
+                h,
+                `const R = await mod("app/view/agents/renderedmode.ts");
+                const W = await mod("app/view/agents/workspacestore.ts");
+                W.closeWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(`initiative:${oid}`)});
+                globalStore.set(R.viewModeAtom(${JSON.stringify(COND)}), window.__condTreeViewPrev);
+                delete window.__condTreeViewPrev;
+                return true;`
+            );
+            await focusAgent(h, FOCUS);
+            await clearStartErrors(h, f);
             rec(
-                "main-open: clicking the chunk line opens the initiative and leaves the focused agent unchanged",
+                "main-open-beside: in Rendered view clicking the chunk line focuses the conductor and opens its Initiative tab beside the transcript, staying on the Agent surface",
+                beside?.tabbed === true && beside.tabShown && beside.focus === COND && beside.surface === "agent",
+                JSON.stringify(beside)
+            );
+            rec(
+                "main-open: in Terminal view clicking the chunk line opens the initiative on the Brief and leaves the focused agent unchanged",
                 open?.opened === true &&
                     open.subject?.kind === "effort" &&
                     open.subject.id === oid &&
