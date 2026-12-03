@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -245,7 +246,8 @@ func (ws *WshServer) JudgeListCommand(ctx context.Context, data wshrpc.CommandJu
 	return minijudge.List(tgt.session)
 }
 
-// JudgeSendCommand types the verdict into the agent's session as the user's message, and stamps it sent.
+// JudgeSendCommand types the verdict into the agent's session as the user's message, and stamps it sent. With text,
+// the person's composed message goes first in the same message, so the verdict's wording stays here.
 func (ws *WshServer) JudgeSendCommand(ctx context.Context, data wshrpc.CommandJudgeSendData) error {
 	tgt, err := resolveJudgeTarget(ctx, data.BlockId)
 	if err != nil {
@@ -265,7 +267,11 @@ func (ws *WshServer) JudgeSendCommand(ctx context.Context, data wshrpc.CommandJu
 	if err := unreachablePrompt(pb, data.BlockId); err != nil {
 		return err
 	}
-	typeAgentMessage(data.BlockId, minijudge.AgentMessage(rec))
+	msg := minijudge.AgentMessage(rec)
+	if text := strings.TrimSpace(data.Text); text != "" {
+		msg = text + "\n\n" + msg
+	}
+	typeAgentMessage(data.BlockId, msg)
 	unlock := minijudge.Lock(tgt.session)
 	defer unlock()
 	rec, err = minijudge.Get(tgt.session, data.Id)
