@@ -198,7 +198,6 @@ func Status() *wshrpc.RemoteStatusData {
 	remoteStateMu.Lock()
 	st := &wshrpc.RemoteStatusData{On: remoteOn, Tunnel: remoteTunnelState, TunnelError: remoteTunnelErr}
 	remoteStateMu.Unlock()
-	st.Handed = handStatusTabs()
 	cfg, err := LoadConfig()
 	if err != nil {
 		st.TunnelError = err.Error()
@@ -235,13 +234,11 @@ func Off() (*wshrpc.RemoteStatusData, error) {
 	return Status(), nil
 }
 
-// remoteTurnOff is the one off path (desk, wsh, phone), so it alone ends the hand-overs; remoteStopLocked
-// leaves them, so a re-setup's restart keeps them.
+// remoteTurnOff is the one off path: desk, wsh and phone.
 func remoteTurnOff() error {
 	remoteMu.Lock()
 	defer remoteMu.Unlock()
 	remoteStopLocked()
-	handClearOff()
 	err := remoteSaveOn(false)
 	publishStatus()
 	return err
@@ -381,15 +378,14 @@ func remoteDeps(cfg Config, runCtx context.Context) Deps {
 		Subscribe: func(_ context.Context, sub PushSubscription) error {
 			return remoteSubscribe(sub)
 		},
-		Handed: remoteHanded,
+		Agents: remoteAgents,
 		Stream: func(ctx context.Context, tab string, sink StreamSink) error {
 			ctx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			defer context.AfterFunc(runCtx, cancel)()
 			return remoteStream(ctx, tab, sink)
 		},
-		Act:      remoteAct,
-		TakeBack: remoteTakeBack,
+		Act: remoteAct,
 	}
 }
 

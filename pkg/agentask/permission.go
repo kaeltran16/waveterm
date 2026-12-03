@@ -9,6 +9,9 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/wps"
 )
 
 // ErrNoPendingPermission is DeliverPermission's refusal when the named request is not waiting: it was
@@ -25,10 +28,13 @@ const (
 	permChoiceEditsAll   = "Yes, allow edits this session"
 	permChoiceBashAll    = "Yes, don't ask again for this command"
 	permChoiceSessionAll = "Yes, don't ask again this session"
+	permChoicePlanAuto   = "Yes, and use auto mode"
+	permChoicePlanManual = "Yes, manually approve edits"
+	permChoicePlanNo     = "No, keep planning"
 	toolExitPlanMode     = "ExitPlanMode"
 )
 
-var planApprovalChoices = []string{"Yes, and use auto mode", "Yes, manually approve edits", "No, keep planning"}
+var planApprovalChoices = []string{permChoicePlanAuto, permChoicePlanManual, permChoicePlanNo}
 
 // escape rejects Claude's permission prompt, as its last "No" option does
 var escape = []byte{0x1b}
@@ -68,15 +74,34 @@ type PendingPermission struct {
 	Ts int64
 }
 
+// AllowOnceChoice is the option that allows this one call and no more. A plan's first option is auto mode, which
+// gives the agent more freedom than the plan asks for.
+func (p PendingPermission) AllowOnceChoice() int {
+	return max(0, slices.Index(p.Choices, permChoicePlanManual))
+}
+
+// RejectChoice is the option that refuses the call, always the last.
+func (p PendingPermission) RejectChoice() int {
+	return len(p.Choices) - 1
+}
+
+// PermissionAnswer is the last answer Arc typed into a block's permission prompt. The agent reports nothing until the
+// allowed call ends, and nothing at all after a rejection, so its status alone keeps reading as waiting.
+type PermissionAnswer struct {
+	Ts       int64 // UnixMilli, 0 for none
+	Rejected bool
+}
+
 // PermissionRegistry holds a FIFO queue of pending permission requests per block oref: parallel subagents
 // can raise prompts at once, and the TUI answers them in turn.
 type PermissionRegistry struct {
 	lock    sync.Mutex
 	pending map[string][]PendingPermission
+	answers map[string]PermissionAnswer
 }
 
 func MakePermissionRegistry() *PermissionRegistry {
-	return &PermissionRegistry{pending: make(map[string][]PendingPermission)}
+	return &PermissionRegistry{pending: make(map[string][]PendingPermission), answers: make(map[string]PermissionAnswer)}
 }
 
 // GlobalPermissions is the process-wide instance used by the wsh server handlers.
@@ -104,6 +129,19 @@ func (r *PermissionRegistry) All() map[string][]PendingPermission {
 		all[oref] = slices.Clone(queue)
 	}
 	return all
+}
+
+// LastAnswer is the last answer Arc typed for oref, zero when there is none.
+func (r *PermissionRegistry) LastAnswer(oref string) PermissionAnswer {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	return r.answers[oref]
+}
+
+func (r *PermissionRegistry) forgetAnswer(oref string) {
+	r.lock.Lock()
+	defer r.lock.Unlock()
+	delete(r.answers, oref)
 }
 
 // RetireKey removes the requests for oref whose tool call ran (its PostToolUse carried toolKey) at or
@@ -162,13 +200,15 @@ func (r *PermissionRegistry) claim(oref, permid string, choice int) (PendingPerm
 		return PendingPermission{}, fmt.Errorf("choice %d out of range: the prompt has %d options", choice, len(p.Choices))
 	}
 	delete(r.pending, oref)
+	// with the removal, so no reader finds the prompt neither waiting nor answered
+	r.answers[oref] = PermissionAnswer{Ts: time.Now().UnixMilli(), Rejected: choice == p.RejectChoice()}
 	return p, nil
 }
 
 // DeliverPermission answers the request permid on oref by typing its 0-based choice into Claude's prompt,
 // one key per write with KeystrokeDelay between each. The request is claimed before the first key, so
 // concurrent deliveries type once; a mid-inject failure leaves it dropped, since a partial prefix was
-// typed and a retry would double-send (injectAnswer's rule).
+// typed and a retry would double-send (injectAnswer's rule). A delivered answer clears the desk's permission band.
 func DeliverPermission(oref, permid string, choice int) error {
 	p, err := GlobalPermissions.claim(oref, permid, choice)
 	if err != nil {
@@ -177,7 +217,7 @@ func DeliverPermission(oref, permid string, choice int) error {
 	keys := singleSelectKeys(choice)
 	// the prompt can show options the hook does not report (Bash adds "switch to auto mode" before No), so No
 	// is typed as Escape, which rejects at any option count, never by its position
-	if choice == len(p.Choices)-1 {
+	if choice == p.RejectChoice() {
 		keys = [][]byte{escape}
 	}
 	for i, k := range keys {
@@ -185,8 +225,20 @@ func DeliverPermission(oref, permid string, choice int) error {
 			time.Sleep(KeystrokeDelay)
 		}
 		if err := sendInput(p.BlockId, k); err != nil {
+			GlobalPermissions.forgetAnswer(oref)
 			return fmt.Errorf("typing permission choice into %s: %w", oref, err)
 		}
 	}
+	PublishPermission(baseds.AgentPermissionData{ORef: oref, PermId: permid, Cleared: true})
 	return nil
+}
+
+// PublishPermission is not persisted: a queue per block does not replay from the last events, so a reloaded
+// frontend reads the open requests from AgentPermissionListCommand instead.
+func PublishPermission(data baseds.AgentPermissionData) {
+	wps.Broker.Publish(wps.WaveEvent{
+		Event:  wps.Event_AgentPermission,
+		Scopes: []string{data.ORef},
+		Data:   data,
+	})
 }

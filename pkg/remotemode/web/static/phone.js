@@ -1,5 +1,5 @@
 // The phone page: draws what waits on the owner from /api/waiting, answers questions, opens the chat with
-// a handed-over agent (#agent/<tab>), turns remote mode off and subscribes to pushes. Every string from
+// any live agent (#agent/<tab>), turns remote mode off and subscribes to pushes. Every string from
 // the server goes in as text, never as markup.
 
 import { openChat } from "./chat.js";
@@ -265,13 +265,13 @@ function metaRow(q) {
     );
 }
 
-function handedRow(a) {
+function agentRow(a) {
     return h(
         "button",
         {
             type: "button",
             class: "agent-row",
-            "data-handed-row": a.tab,
+            "data-agent-row": a.tab,
             onclick: () => {
                 location.hash = `#agent/${encodeURIComponent(a.tab)}`;
             },
@@ -380,11 +380,7 @@ function offFooter(end = false) {
         "footer",
         { class: end ? "foot foot-end" : "foot" },
         controls,
-        h(
-            "div",
-            { class: "foot-text" },
-            "This page goes offline, every handed-over agent goes back to the desk, and the PC may sleep again."
-        )
+        h("div", { class: "foot-text" }, "This page goes offline, and the PC may sleep again.")
     );
 }
 
@@ -411,7 +407,7 @@ async function turnOff() {
 
 function mainView() {
     const questions = state.list.questions ?? [];
-    const handed = state.list.handed ?? [];
+    const agents = state.list.agents ?? [];
     const shown = state.list.shown ?? [];
     const allHeld = shown.every((s) => s.kind === HELD_KIND);
     return [
@@ -429,12 +425,12 @@ function mainView() {
                       questions.map(questionCard)
                   )
                 : null,
-            handed.length
+            agents.length
                 ? h(
                       "section",
-                      { class: "section", "aria-label": "Handed over" },
-                      h("h2", null, "Handed over"),
-                      handed.map(handedRow)
+                      { class: "section", "aria-label": "Agents" },
+                      h("h2", null, "Agents"),
+                      agents.map(agentRow)
                   )
                 : null,
             shown.length
@@ -708,7 +704,7 @@ function render() {
     hideNeedlessToggles();
 }
 
-// the chat lives in the hash, so a reload or a push tap keeps it
+// the chat lives in the hash, so a reload keeps it
 function route() {
     const tab = chatTab(location.hash);
     if ((state.chat?.tab ?? null) === tab) {
@@ -717,23 +713,31 @@ function route() {
     state.chat?.close();
     state.chat = null;
     if (tab) {
-        const initial = (state.list?.handed ?? []).find((a) => a.tab === tab) ?? null;
-        state.chat = { tab, close: openChat(app, tab, { h, icon, post, initial, onBack: leaveChat }) };
+        const initial = (state.list?.agents ?? []).find((a) => a.tab === tab) ?? null;
+        state.chat = { tab, close: openChat(app, tab, { h, icon, post, initial, onBack: openList }) };
         return;
     }
     render();
     refresh();
 }
 
-function leaveChat() {
+function openList() {
     history.replaceState(null, "", location.pathname + location.search);
-    route();
+    state.chat?.close();
+    state.chat = null;
+    backToList();
 }
 
 if ("serviceWorker" in navigator) {
     navigator.serviceWorker
         .register("sw.js")
         .catch((e) => console.warn("arc remote: service worker not registered", e));
+    // the owner tapped a push (sw.js)
+    navigator.serviceWorker.addEventListener("message", (e) => {
+        if (e.data?.open === "list") {
+            openList();
+        }
+    });
 }
 document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {

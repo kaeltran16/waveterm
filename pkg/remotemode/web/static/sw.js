@@ -6,6 +6,7 @@ const SHELL = [
     "/",
     "/tokens.css",
     "/phone.css",
+    "/chat.css",
     "/phone.js",
     "/model.js",
     "/chat.js",
@@ -83,12 +84,17 @@ self.addEventListener("push", (event) => {
     );
 });
 
+// a push opens the list, where what waits is on top; an open page may be on a chat, so it is told to go there
 self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     event.waitUntil(
         self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
             const open = wins.find((w) => new URL(w.url).origin === self.location.origin);
-            return open ? open.focus() : self.clients.openWindow("/");
+            if (!open) {
+                return self.clients.openWindow("/");
+            }
+            open.postMessage({ open: "list" });
+            return open.focus();
         })
     );
 });

@@ -36,8 +36,8 @@ describe("viewState", () => {
         expect(viewState({ questions: [], shown: [held("h")] }, null)).toBe("main");
     });
 
-    it("is main with only hand-overs", () => {
-        expect(viewState({ questions: [], handed: [{ tab: "t" }], shown: [] }, null)).toBe("main");
+    it("is main with only live agents", () => {
+        expect(viewState({ questions: [], agents: [{ tab: "t" }], shown: [] }, null)).toBe("main");
     });
 });
 
@@ -56,13 +56,13 @@ describe("countsLine", () => {
         expect(countsLine(list)).toBe("1 run held · 2 other");
     });
 
-    it("puts hand-overs between questions and held runs", () => {
-        const list = { questions: [{}], handed: [{}, {}, {}], shown: [held("a")] };
-        expect(countsLine(list)).toBe("1 question to answer · 3 agents handed over · 1 run held");
+    it("puts live agents between questions and held runs", () => {
+        const list = { questions: [{}], agents: [{}, {}, {}], shown: [held("a")] };
+        expect(countsLine(list)).toBe("1 question to answer · 3 live agents · 1 run held");
     });
 
-    it("counts one hand-over in the singular", () => {
-        expect(countsLine({ questions: [], handed: [{}], shown: [] })).toBe("1 agent handed over");
+    it("counts one live agent in the singular", () => {
+        expect(countsLine({ questions: [], agents: [{}], shown: [] })).toBe("1 live agent");
     });
 
     it("says nothing is waiting for an empty list", () => {

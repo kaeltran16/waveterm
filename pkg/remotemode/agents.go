@@ -4,7 +4,9 @@
 package remotemode
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -17,24 +19,57 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
-	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 )
 
-// HandedAgent is one handed-over agent as the phone page draws it.
-type HandedAgent struct {
-	Tab     string `json:"tab"`
-	Name    string `json:"name"`
-	Project string `json:"project"`
-	Runtime string `json:"runtime"` // claude | pi
-	State   string `json:"state"`   // Phone* constants
-	Since   int64  `json:"since"`   // unix ms
-	Line    string `json:"line"`
+// PhoneAgent is one live agent as the phone page draws it.
+type PhoneAgent struct {
+	Tab        string           `json:"tab"`
+	Name       string           `json:"name"`
+	Project    string           `json:"project"`
+	Runtime    string           `json:"runtime"` // claude | pi
+	State      string           `json:"state"`   // Phone* constants
+	Since      int64            `json:"since"`   // unix ms, when it entered State
+	Line       string           `json:"line"`
+	Lead       bool             `json:"lead,omitempty"` // an orchestrator run's lead
+	Initiative *PhoneInitiative `json:"initiative,omitempty"`
+	// Permission is the prompt the phone can answer. A PhonePermission agent without one is answered at the desk
+	Permission *PermissionAsk `json:"permission,omitempty"`
 }
 
-// AgentAction is what the phone asks of a handed-over agent.
+// PhoneInitiative is the initiative an agent conducts.
+type PhoneInitiative struct {
+	Id    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// PermissionAsk is a permission prompt as the phone shows it. Text is the command, the plan, a tool's arguments, or
+// only the path for an edit, which keeps file contents off the phone.
+type PermissionAsk struct {
+	Id   string `json:"id"`
+	Kind string `json:"kind"` // permission* constants
+	Tool string `json:"tool"`
+	Text string `json:"text"`
+}
+
+const (
+	permissionCommand = "command"
+	permissionEdit    = "edit"
+	permissionPlan    = "plan"
+	permissionTool    = "tool"
+)
+
+var permissionKinds = map[string]string{
+	"Bash": permissionCommand, "PowerShell": permissionCommand,
+	"Edit": permissionEdit, "Write": permissionEdit, "MultiEdit": permissionEdit, "NotebookEdit": permissionEdit,
+	"ExitPlanMode": permissionPlan,
+}
+
+// AgentAction is what the phone asks of an agent. PermId names the prompt an approve or a deny answers.
 type AgentAction struct {
-	Kind string // Action* constants
-	Text string
+	Kind   string // Action* constants
+	Text   string
+	PermId string
 }
 
 const (
@@ -44,35 +79,34 @@ const (
 	ActionDeny    = "deny"
 )
 
-// ErrWrongState is an action the agent's current phone state does not take; it is wrapped with the state.
-var ErrWrongState = errors.New("the agent is not in a state that takes this")
+// ErrWrongState is an action the agent does not take as it is now. It is wrapped with why, and the phone shows the whole.
+var ErrWrongState = errors.New("the agent moved on")
 
 // StreamSink receives a stream's events; it must be safe for concurrent use, since the transcript tail
 // and the state poll send from their own goroutines.
 type StreamSink interface {
-	Agent(HandedAgent) error
+	Agent(PhoneAgent) error
 	Lines([]string) error
 }
 
-// the keystrokes typed into the agent's terminal (decision 8 of the plan)
+// the keystrokes typed into the agent's terminal
 const (
 	keyEsc        = "\x1b"
 	keyEnter      = "\r"
 	keyPasteStart = "\x1b[200~"
 	keyPasteEnd   = "\x1b[201~"
-	// picks Claude Code's first permission option, "Yes", wherever the menu's cursor sits
-	keyApprove = "1"
 )
 
 const (
-	linePermissionCmdPrefix = "running "
-	lineAsking              = "Asking you a question"
+	lineAsking       = "Asking you a question"
+	lineAnswerAtDesk = "Wants approval · answer it at the desk"
 )
 
-// package vars so tests can record the keystrokes and shorten the poll
+// package vars so tests can record the keystrokes, script the process read and shorten the poll
 var (
-	remoteSendInput  = blockcontroller.SendInput
-	remoteStreamPoll = 2 * time.Second
+	remoteSendInput   = blockcontroller.SendInput
+	remoteRunsProgram = orchestrate.BlockRunsProgram
+	remoteStreamPoll  = 2 * time.Second
 )
 
 // the actions each phone state takes
@@ -83,32 +117,75 @@ var actionStates = map[string][]string{
 	ActionDeny:    {PhonePermission},
 }
 
-func handedAgent(a Agent, since int64) HandedAgent {
-	state := PhoneState(a)
-	return HandedAgent{
-		Tab:     a.TabId,
-		Name:    a.Name,
-		Project: a.Project,
-		Runtime: a.Harness,
-		State:   state,
-		Since:   since,
-		Line:    handedLine(a, state),
+func phoneAgent(a Agent) PhoneAgent {
+	st := statusOf(a)
+	pa := PhoneAgent{
+		Tab:        a.TabId,
+		Name:       a.Name,
+		Project:    a.Project,
+		Runtime:    a.Harness,
+		State:      st.state,
+		Since:      st.since,
+		Lead:       a.Lead,
+		Initiative: a.Initiative,
 	}
+	if st.request != nil {
+		pa.Permission = permissionAsk(*st.request, a.Status.Cwd)
+	}
+	pa.Line = phoneLine(a, pa)
+	return pa
 }
 
-func handedLine(a Agent, state string) string {
-	detail := a.Status.Detail
-	switch state {
+func permissionAsk(p agentask.PendingPermission, cwd string) *PermissionAsk {
+	var in struct {
+		Command      string `json:"command"`
+		FilePath     string `json:"file_path"`
+		NotebookPath string `json:"notebook_path"`
+		Plan         string `json:"plan"`
+	}
+	// input that does not parse leaves the text empty; the tool's name still shows
+	json.Unmarshal([]byte(p.ToolInput), &in)
+	ask := &PermissionAsk{Id: p.PermId, Kind: permissionKinds[p.ToolName], Tool: p.ToolName}
+	switch ask.Kind {
+	case permissionCommand:
+		ask.Text = in.Command
+	case permissionEdit:
+		ask.Text = relativeTo(cwd, cmp.Or(in.FilePath, in.NotebookPath))
+	case permissionPlan:
+		ask.Text = in.Plan
+	default:
+		ask.Kind, ask.Text = permissionTool, p.ToolInput
+	}
+	return ask
+}
+
+// relativeTo is path under dir with forward slashes, or path as it is outside it. Windows paths differ in case.
+func relativeTo(dir, path string) string {
+	base := strings.TrimRight(strings.ReplaceAll(dir, "\\", "/"), "/") + "/"
+	p := strings.ReplaceAll(path, "\\", "/")
+	if dir != "" && len(p) > len(base) && strings.EqualFold(p[:len(base)], base) {
+		return p[len(base):]
+	}
+	return path
+}
+
+func phoneLine(a Agent, pa PhoneAgent) string {
+	switch pa.State {
 	case PhoneWorking:
-		return capitalize(detail)
+		return capitalize(a.Status.Detail)
 	case PhonePermission:
-		if cmd, ok := strings.CutPrefix(detail, linePermissionCmdPrefix); ok {
-			return "Wants to run: " + cmd
+		if pa.Permission == nil {
+			return lineAnswerAtDesk
 		}
-		if detail == "" {
-			return "Wants approval"
+		switch pa.Permission.Kind {
+		case permissionCommand:
+			return "Wants to run: " + pa.Permission.Text
+		case permissionEdit:
+			return "Wants to edit: " + pa.Permission.Text
+		case permissionPlan:
+			return "Wants its plan approved"
 		}
-		return "Wants approval: " + detail
+		return "Wants to use " + pa.Permission.Tool
 	case PhoneAsking:
 		return lineAsking
 	}
@@ -132,22 +209,22 @@ func capitalize(s string) string {
 	return string(unicode.ToUpper(r)) + s[n:]
 }
 
-func remoteHanded(ctx context.Context) ([]HandedAgent, error) {
-	agents, sinces, err := ListHanded(ctx)
+func remoteAgents(ctx context.Context) ([]PhoneAgent, error) {
+	live, err := listLive(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]HandedAgent, len(agents))
-	for i, a := range agents {
-		out[i] = handedAgent(a, sinces[i])
+	out := make([]PhoneAgent, len(live))
+	for i, l := range live {
+		out[i] = phoneAgent(l.agent)
 	}
 	return out, nil
 }
 
-// remoteAct re-reads the agent's state at request time, so a press made stale by the desk is refused
-// before anything is typed.
+// remoteAct checks the agent again at request time, so a press made stale by the desk, or on an agent that exited to
+// its shell, is refused before anything is typed.
 func remoteAct(ctx context.Context, tab string, act AgentAction) error {
-	a, _, err := LookupHanded(ctx, tab)
+	live, err := lookupLive(ctx, tab)
 	if err != nil {
 		return err
 	}
@@ -155,22 +232,42 @@ func remoteAct(ctx context.Context, tab string, act AgentAction) error {
 	if !ok {
 		return fmt.Errorf("unknown action %q", act.Kind)
 	}
-	if state := PhoneState(a); !slices.Contains(allowed, state) {
-		return fmt.Errorf("%w: it is %s", ErrWrongState, state)
+	a := live.agent
+	st := statusOf(a)
+	if !slices.Contains(allowed, st.state) {
+		return fmt.Errorf("%w: it is %s now", ErrWrongState, st.state)
 	}
-	if handAway(tab) {
+	if live.awaySince != 0 {
 		return fmt.Errorf("%w: it is not answering Arc right now", ErrWrongState)
+	}
+	if a.Harness == harnessPi && !remoteRunsProgram(a.BlockId) {
+		return fmt.Errorf("%w: it has exited to its shell", ErrWrongState)
 	}
 	switch act.Kind {
 	case ActionSend:
 		return typeMessage(a.BlockId, act.Text)
 	case ActionStop:
 		return typeKeys(a.BlockId, keyEsc)
-	case ActionApprove:
-		return typeKeys(a.BlockId, keyApprove)
 	}
-	// deny: Esc picks the menu's "No, and tell Claude what to do differently"
-	if err := typeKeys(a.BlockId, keyEsc); err != nil || act.Text == "" {
+	return answerPermission(a, st.request, act)
+}
+
+// answerPermission answers the request the phone shows, and only that one.
+func answerPermission(a Agent, request *agentask.PendingPermission, act AgentAction) error {
+	if request == nil {
+		return fmt.Errorf("%w: answer this one at the desk", ErrWrongState)
+	}
+	choice := request.AllowOnceChoice()
+	if act.Kind == ActionDeny {
+		choice = request.RejectChoice()
+	}
+	err := agentask.DeliverPermission(blockORef(a), act.PermId, choice)
+	switch {
+	case errors.Is(err, agentask.ErrNoPendingPermission):
+		return fmt.Errorf("%w: that prompt was already answered", ErrWrongState)
+	case errors.Is(err, agentask.ErrPermissionQueued):
+		return fmt.Errorf("%w: answer this one at the desk", ErrWrongState)
+	case err != nil || act.Text == "":
 		return err
 	}
 	time.Sleep(agentask.KeystrokeDelay)
@@ -193,40 +290,45 @@ func typeKeys(blockId, keys string) error {
 	return nil
 }
 
-func remoteTakeBack(ctx context.Context, tab string) error {
-	// TakeBack's own errors are plain; the phone needs the gone reason for a tab already off its list
-	if _, _, err := LookupHanded(ctx, tab); err != nil {
-		return err
-	}
-	_, err := TakeBack(ctx, wshrpc.CommandRemoteHandData{Tab: tab})
-	return err
-}
-
-// streamKey is what a HandedAgent is built from, so the poll re-reads the last answer only when a new
+// streamKey is what a PhoneAgent is built from, so the poll re-reads the last answer only when a new
 // status report arrived rather than on every tick.
 type streamKey struct {
-	name, project, state, detail, path string
-	since, ts                          int64
+	name, project, state, detail, path, permid string
+	since, ts                                  int64
+	lead                                       bool
+	initiative                                 PhoneInitiative
 }
 
-func streamKeyOf(a Agent, since int64) streamKey {
-	return streamKey{a.Name, a.Project, PhoneState(a), a.Status.Detail, a.TranscriptPath, since, a.Status.Ts}
+func streamKeyOf(a Agent) streamKey {
+	st := statusOf(a)
+	key := streamKey{
+		name: a.Name, project: a.Project, state: st.state, detail: a.Status.Detail, path: a.TranscriptPath,
+		since: st.since, ts: a.Status.Ts, lead: a.Lead,
+	}
+	if st.request != nil {
+		key.permid = st.request.PermId
+	}
+	if a.Initiative != nil {
+		key.initiative = *a.Initiative
+	}
+	return key
 }
 
 // remoteStream sends the agent, then its transcript backlog and appends beside a state poll that sends the
-// agent on each change. It returns a *GoneError when the agent stops being handed over, and nil when ctx
-// ends; it never returns while the tail is still running. A tail that ends on its own leaves the stream open.
+// agent on each change. It returns ErrExited when the agent is gone, and nil when ctx ends; it never returns
+// while the tail is still running. A tail that ends on its own leaves the stream open.
 func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
-	a, since, err := LookupHanded(ctx, tab)
+	live, err := lookupLive(ctx, tab)
 	if err != nil {
 		return err
 	}
+	a := live.agent
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := sink.Agent(handedAgent(a, since)); err != nil {
+	key := streamKeyOf(a)
+	if err := sink.Agent(phoneAgent(a)); err != nil {
 		return err
 	}
-	key := streamKeyOf(a, since)
 	tailDone := make(chan error, 1)
 	tailing := false
 	// the path the last tail read: one that ended is not started again on it, since it would end the same way
@@ -240,7 +342,7 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 	poll := time.NewTicker(remoteStreamPoll)
 	defer poll.Stop()
 	for {
-		// a path that appears after the hand-over (a session not yet written), or a new session's, starts the tail then
+		// a path that appears later (a session not yet written), or a new session's, starts the tail then
 		if !tailing && a.TranscriptPath != "" && a.TranscriptPath != tailed && TranscriptHook != nil {
 			tailing = true
 			tailed = a.TranscriptPath
@@ -264,9 +366,8 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 				return err
 			}
 		case <-poll.C:
-			next, nextSince, err := LookupHanded(ctx, tab)
-			var gone *GoneError
-			if errors.As(err, &gone) {
+			next, err := lookupLive(ctx, tab)
+			if errors.Is(err, ErrExited) {
 				return err
 			}
 			if ctx.Err() != nil {
@@ -276,10 +377,10 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 				log.Printf("remote mode: stream of tab %s: %v\n", tab, err)
 				continue
 			}
-			a = next
-			if k := streamKeyOf(a, nextSince); k != key {
+			a = next.agent
+			if k := streamKeyOf(a); k != key {
 				key = k
-				if err := sink.Agent(handedAgent(a, nextSince)); err != nil {
+				if err := sink.Agent(phoneAgent(a)); err != nil {
 					return err
 				}
 			}

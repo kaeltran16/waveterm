@@ -1,0 +1,349 @@
+/* The chat with one agent (chat.js), on top of phone.css. Colors and fonts come from tokens.css there too. */
+
+.chat-head {
+    gap: 4px;
+}
+.icon-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: none;
+    color: var(--color-accent);
+    cursor: pointer;
+}
+.chat-who {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.chat-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 12px;
+}
+.chat-name {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.chat-body {
+    gap: 12px;
+    padding: 14px 16px 18px;
+}
+.bubble {
+    align-self: flex-end;
+    max-width: 85%;
+    padding: 10px 12px;
+    border-radius: 12px 12px 4px 12px;
+    background: var(--color-surface-selected);
+    border: 1px solid var(--color-edge-mid);
+    font-size: 14px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.act {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+}
+.act + .act {
+    margin-top: -6px;
+}
+.act-mark {
+    display: inline-flex;
+    flex: none;
+    justify-content: center;
+    width: 14px;
+    color: var(--color-muted);
+}
+.act[data-mark="ok"] .act-mark {
+    color: var(--color-success);
+}
+.act[data-mark="fail"] .act-mark {
+    color: var(--color-error);
+}
+.live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 9999px;
+    background: var(--color-success);
+}
+.act-verb {
+    flex: none;
+    color: var(--color-ink-mid);
+}
+.act.live .act-verb {
+    color: var(--color-success);
+}
+.act-target {
+    min-width: 0;
+    color: var(--color-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.act-tail {
+    margin-left: auto;
+    flex: none;
+    color: var(--color-muted);
+}
+.adds {
+    color: var(--color-diff-added);
+}
+.dels {
+    color: var(--color-diff-removed);
+}
+.reply {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--color-ink-hi);
+}
+/* a reply's markdown (chat.js mdNode), sized like the cockpit's .agent-md: 14px text, 12px mono */
+.reply :is(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, hr) {
+    margin: 0;
+}
+.reply :is(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.reply :is(h1, h2, h3, h4) {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-primary);
+}
+.reply :is(h5, h6) {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--color-secondary);
+}
+.reply :is(ul, ol) {
+    padding-left: 20px;
+}
+.reply li > :is(ul, ol),
+.reply li + li,
+.reply :is(li, blockquote) > * + * {
+    margin-top: 4px;
+}
+.reply code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--color-pill);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--color-secondary);
+}
+.reply a {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+.reply mark {
+    padding: 0 2px;
+    border-radius: 2px;
+    background: var(--color-accentbg);
+    color: inherit;
+}
+.reply blockquote {
+    padding-left: 12px;
+    border-left: 3px solid var(--color-edge-strong);
+    color: var(--color-secondary);
+}
+.reply hr {
+    border: none;
+    border-top: 1px solid var(--color-edge-mid);
+}
+.reply-task {
+    margin-right: 6px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--color-ink-mid);
+}
+.reply-table {
+    overflow-x: auto;
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+}
+.reply-table table {
+    border-collapse: collapse;
+    font-size: 13px;
+    white-space: nowrap;
+}
+.reply-table th {
+    padding: 6px 10px;
+    text-align: left;
+    font-weight: 600;
+    background: var(--color-pill);
+    border-bottom: 1px solid var(--color-edge-strong);
+}
+.reply-table td {
+    padding: 5px 10px;
+    border-top: 1px solid var(--color-border);
+}
+.reply-table tr:first-child td {
+    border-top: none;
+}
+.reply-table [data-align="center"] {
+    text-align: center;
+}
+.reply-table [data-align="right"] {
+    text-align: right;
+}
+.reply-code {
+    margin: 0;
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--color-surface-code);
+    border: 1px solid var(--color-border);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-secondary);
+    white-space: pre;
+    overflow-x: auto;
+    tab-size: 4;
+}
+
+/* a permission wait */
+.perm {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+    background: var(--color-askingbg);
+}
+.perm-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.perm-tool {
+    border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+}
+.perm-ask {
+    font-size: 13.5px;
+    font-weight: 600;
+}
+.perm-target {
+    padding: 10px;
+    border-radius: 6px;
+    background: var(--color-surface-code);
+    border: 1px solid var(--color-border);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--color-secondary);
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+.perm-note {
+    font-size: 12.5px;
+    color: var(--color-ink-mid);
+}
+.perm .btn {
+    flex: 1;
+    min-height: 48px;
+    font-size: 15px;
+}
+.perm .btn:disabled {
+    color: var(--color-muted);
+}
+
+/* the composer */
+.chat-foot {
+    padding: 10px 12px calc(env(safe-area-inset-bottom) + 18px);
+}
+.chat-note {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    font-size: 13px;
+    color: var(--color-warning);
+}
+.chat-note .link {
+    padding: 0;
+}
+.composer {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+.composer textarea {
+    flex: 1;
+    min-height: 46px;
+    max-height: 140px;
+    padding: 12px;
+    border-radius: 8px;
+    border: 1px solid var(--color-border);
+    background: var(--color-background);
+    font-family: inherit;
+    font-size: 16px; /* under 16px, ios zooms the page on focus */
+    line-height: 1.35;
+    color: inherit;
+    resize: none;
+    outline: none;
+}
+.composer textarea::placeholder {
+    color: var(--color-muted);
+}
+.composer textarea:focus {
+    border-color: var(--color-accent);
+}
+.composer textarea:disabled {
+    opacity: 0.6;
+}
+.chat-send {
+    flex: none;
+    min-width: 72px;
+    min-height: 46px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: var(--color-accent);
+    color: var(--color-background);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.chat-send:disabled {
+    background: var(--color-surface-raised);
+    border-color: var(--color-edge-mid);
+    color: var(--color-muted);
+    cursor: default;
+}
+.stop {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: auto;
+    min-height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+}
+.stop-mark {
+    width: 10px;
+    height: 10px;
+    border-radius: 2px;
+    background: currentColor;
+}

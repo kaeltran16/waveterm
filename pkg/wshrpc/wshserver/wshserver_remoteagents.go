@@ -7,17 +7,22 @@ import (
 	"context"
 	"log"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/remotemode"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
-// RemoteAgents is remotemode.AgentsHook: one Agent per roster row. It reads the roster only, never
-// remotemode, since remotemode calls it from inside Status.
+// RemoteAgents is remotemode.AgentsHook: one Agent per roster row.
 func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 	facts, err := loadAgentRosterFacts(ctx)
 	if err != nil {
 		return nil, err
+	}
+	conductors := map[string]string{}
+	for _, tf := range facts.Tabs {
+		conductors[tf.Tab.OID] = tf.Tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "")
 	}
 	rows := buildAgentRoster(facts)
 	agents := make([]remotemode.Agent, 0, len(rows))
@@ -28,6 +33,8 @@ func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 			log.Printf("remote agents: transcript path for tab %s: %v\n", row.TabId, err)
 			tpath = ""
 		}
+		run := ownerRun(facts.Runs, row.TabId)
+		worker := isRunWorker(run)
 		agents = append(agents, remotemode.Agent{
 			TabId:          row.TabId,
 			BlockId:        row.blockId,
@@ -38,15 +45,35 @@ func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 			Status:         row.status,
 			OpenAsk:        row.openAsk,
 			HasStream:      row.hasStream,
-			RunWorker:      isRunWorker(ownerRun(facts.Runs, row.TabId)),
+			RunWorker:      worker,
+			Stopped:        row.State == wshrpc.AgentsState_Stopped,
+			Lead:           run != nil && run.Mode == jarvis.RunMode_Orchestrator && !worker,
+			Initiative:     conductedBy(ctx, conductors[row.TabId], row.TabId),
 		})
 	}
 	return agents, nil
 }
 
+// conductedBy is the initiative effortRef names while tabId is its conductor; a tab keeps the name after another
+// conductor replaced it.
+func conductedBy(ctx context.Context, effortRef, tabId string) *remotemode.PhoneInitiative {
+	if effortRef == "" {
+		return nil
+	}
+	e, err := effortstore.Get(ctx, effortRef)
+	if err != nil {
+		log.Printf("remote agents: initiative of tab %s: %v\n", tabId, err)
+		return nil
+	}
+	if e.Autonomy == nil || e.Autonomy.Conductor != waveobj.OType_Tab+":"+tabId {
+		return nil
+	}
+	return &remotemode.PhoneInitiative{Id: e.OID, Title: e.Title}
+}
+
 // isRunWorker is true for the sessions the engine or a lead started: task workers, task reviewers, stage
 // sessions and `wsh jarvis run` children. An orchestrator lead's own run has none of the four, nor does a
-// Quick run's agent, so both can be handed over.
+// Quick run's agent, so the phone can drive both.
 func isRunWorker(run *waveobj.Run) bool {
 	return run != nil && (run.TaskId != "" || run.Review || run.StageRole != "" || run.ParentLeadORef != "")
 }

@@ -197,3 +197,54 @@ func TestRetirePermissionIgnoresEarlierStatus(t *testing.T) {
 		t.Fatalf("queue = %v, want only p2", got)
 	}
 }
+
+func TestPermissionPhoneChoices(t *testing.T) {
+	cases := []struct {
+		tool            string
+		suggestions     bool
+		allow, rejected string
+	}{
+		{"Bash", true, "Yes", "No, tell Claude what to do"},
+		{"Edit", false, "Yes", "No, tell Claude what to do"},
+		// its first option is auto mode, more than the owner was asked about
+		{"ExitPlanMode", false, "Yes, manually approve edits", "No, keep planning"},
+	}
+	for _, c := range cases {
+		p := PendingPermission{ToolName: c.tool, Choices: PermissionChoices(c.tool, c.suggestions)}
+		if got := p.Choices[p.AllowOnceChoice()]; got != c.allow {
+			t.Errorf("%s: AllowOnceChoice picks %q, want %q", c.tool, got, c.allow)
+		}
+		if got := p.Choices[p.RejectChoice()]; got != c.rejected {
+			t.Errorf("%s: RejectChoice picks %q, want %q", c.tool, got, c.rejected)
+		}
+	}
+}
+
+func TestDeliverPermissionRecordsItsAnswer(t *testing.T) {
+	capturePermKeys(t)
+	const oref = "block:b1"
+	if got := GlobalPermissions.LastAnswer(oref); got.Ts != 0 {
+		t.Fatalf("no answer yet, got %+v", got)
+	}
+	for _, c := range []struct {
+		choice   int
+		rejected bool
+	}{{0, false}, {2, true}} {
+		GlobalPermissions.Raise(oref, editPermission("p1", 100))
+		if err := DeliverPermission(oref, "p1", c.choice); err != nil {
+			t.Fatalf("deliver: %v", err)
+		}
+		if got := GlobalPermissions.LastAnswer(oref); got.Ts == 0 || got.Rejected != c.rejected {
+			t.Errorf("choice %d: LastAnswer = %+v, want a time and rejected %v", c.choice, got, c.rejected)
+		}
+	}
+	restore := SetSendInputForTest(func(string, []byte) error { return errors.New("pty gone") })
+	defer restore()
+	GlobalPermissions.Raise(oref, editPermission("p2", 200))
+	if err := DeliverPermission(oref, "p2", 0); err == nil {
+		t.Fatal("want the send error")
+	}
+	if got := GlobalPermissions.LastAnswer(oref); got.Ts != 0 {
+		t.Errorf("an answer that was not typed must not count, got %+v", got)
+	}
+}

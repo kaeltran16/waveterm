@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command remotepreview serves the phone page on loopback with a fixture waiting list and an Access check
-// that lets everything through, for the remote-phone CDP scenario and for looking at the page by hand.
-// A dev tool only: neither wavesrv nor build:backend builds it.
+// that lets everything through, for the remote-phone and remote-chat CDP scenarios and for looking at the page by
+// hand. A dev tool only: neither wavesrv nor build:backend builds it.
 //
 // It prints "REMOTEPREVIEW <url>" once it listens, then one "REMOTEPREVIEW <what> <json>" line for each
-// answer, subscribe, off, agent input and take-back the page sends, so a driver can check what reached it.
+// answer, subscribe, off and agent input the page sends, so a driver can check what reached it.
 package main
 
 import (
@@ -38,21 +38,23 @@ const (
 	linePrefix   = "REMOTEPREVIEW"
 	fixtureMain  = "main"
 	fixtureEmpty = "empty"
-	// one hand-over that needs input at the desk, and nothing else
-	fixtureInput = "input"
 	// the question whose Answer always reports gone, as if answered at the desk meanwhile
 	withdrawnORef = "block:fx-remote-withdrawn"
-	// the tab whose stream always reports the agent exited, so the page's exited case can be opened directly
-	exitedTab = "fx-exited"
 )
 
-// each hand-over's recorded transcript, testdata/<agent name>.jsonl
+// the recorded transcripts a fixtureAgent names
 //
 //go:embed testdata/*.jsonl
 var testdata embed.FS
 
+// fixtureAgent is an agent and the testdata/<transcript>.jsonl its chat shows.
+type fixtureAgent struct {
+	remotemode.PhoneAgent
+	transcript string
+}
+
 func main() {
-	fixture := flag.String("fixture", fixtureMain, "fixture to serve: main, empty or input")
+	fixture := flag.String("fixture", fixtureMain, "fixture to serve: main, empty or chat")
 	// a restart must keep the port: the page's origin, its service worker and its last-reached time hang on it
 	port := flag.Int("port", 0, "loopback port to listen on; 0 picks a free one")
 	flag.Parse()
@@ -73,33 +75,31 @@ func main() {
 	log.Fatal(http.Serve(ln, p.handler(origin, vapid)))
 }
 
-// preview is the fixture state behind the handler: the list shrinks as questions are answered, and a
-// taken-back agent leaves the hand-overs.
+// preview is the fixture state behind the handler: the list shrinks as questions are answered, and exitingTab's agent
+// leaves it.
 type preview struct {
 	mu     sync.Mutex
 	list   remotemode.WaitingList
-	handed []remotemode.HandedAgent
-	// transcripts holds each handed-over tab's recorded lines
+	agents []remotemode.PhoneAgent
+	// transcripts holds each tab's recorded lines
 	transcripts map[string][]string
-	out         io.Writer
+	// exited closes when exitingTab's agent exits
+	exited chan struct{}
+	out    io.Writer
 }
 
 func newPreview(fixture string, now time.Time, out io.Writer) (*preview, error) {
-	list, err := fixtureList(fixture, now)
+	list, agents, err := fixtureState(fixture, now)
 	if err != nil {
 		return nil, err
 	}
-	p := &preview{
-		list:        list,
-		handed:      fixtureHanded(fixture, now),
-		transcripts: map[string][]string{},
-		out:         out,
-	}
-	for _, a := range p.handed {
-		data, err := testdata.ReadFile("testdata/" + a.Name + ".jsonl")
+	p := &preview{list: list, transcripts: map[string][]string{}, exited: make(chan struct{}), out: out}
+	for _, a := range agents {
+		data, err := testdata.ReadFile("testdata/" + a.transcript + ".jsonl")
 		if err != nil {
 			return nil, fmt.Errorf("transcript of %s: %w", a.Name, err)
 		}
+		p.agents = append(p.agents, a.PhoneAgent)
 		p.transcripts[a.Tab] = transcriptLines(data)
 	}
 	return p, nil
@@ -131,36 +131,30 @@ func (p *preview) handler(origin, vapid string) http.Handler {
 			p.record("subscribe", sub)
 			return nil
 		},
-		Handed:   p.handedList,
-		Stream:   p.stream,
-		Act:      p.act,
-		TakeBack: p.takeBack,
+		Agents: p.agentList,
+		Stream: p.stream,
+		Act:    p.act,
 	})
 }
 
-func (p *preview) handedList(context.Context) ([]remotemode.HandedAgent, error) {
+func (p *preview) agentList(context.Context) ([]remotemode.PhoneAgent, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return slices.Clone(p.handed), nil
+	return slices.Clone(p.agents), nil
 }
 
-// lookup gives the hand-over for tab, or why it is not one: a tab never handed over reads as taken, as
-// remotemode's LookupHanded has it.
-func (p *preview) lookup(tab string) (remotemode.HandedAgent, error) {
-	if tab == exitedTab {
-		return remotemode.HandedAgent{}, &remotemode.GoneError{Reason: remotemode.EndExited}
-	}
+func (p *preview) lookup(tab string) (remotemode.PhoneAgent, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	for _, a := range p.handed {
+	for _, a := range p.agents {
 		if a.Tab == tab {
 			return a, nil
 		}
 	}
-	return remotemode.HandedAgent{}, &remotemode.GoneError{Reason: remotemode.EndTaken}
+	return remotemode.PhoneAgent{}, remotemode.ErrExited
 }
 
-// stream sends the agent and its whole transcript, then holds the stream open until the page leaves.
+// stream sends the agent and its whole transcript, then holds the stream open until the page leaves or the agent exits.
 func (p *preview) stream(ctx context.Context, tab string, sink remotemode.StreamSink) error {
 	a, err := p.lookup(tab)
 	if err != nil {
@@ -172,8 +166,16 @@ func (p *preview) stream(ctx context.Context, tab string, sink remotemode.Stream
 	if err := sink.Lines(p.transcripts[tab]); err != nil {
 		return err
 	}
-	<-ctx.Done()
-	return nil
+	var exited chan struct{}
+	if tab == exitingTab {
+		exited = p.exited
+	}
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-exited:
+		return remotemode.ErrExited
+	}
 }
 
 // act records what would be typed into the agent; the state check is remotemode's, not the preview's.
@@ -185,19 +187,14 @@ func (p *preview) act(_ context.Context, tab string, act remotemode.AgentAction)
 		Tab    string `json:"tab"`
 		Action string `json:"action"`
 		Text   string `json:"text"`
-	}{tab, act.Kind, act.Text})
-	return nil
-}
-
-func (p *preview) takeBack(_ context.Context, tab string) error {
-	if _, err := p.lookup(tab); err != nil {
-		return err
+		PermId string `json:"permid,omitempty"`
+	}{tab, act.Kind, act.Text, act.PermId})
+	if tab == exitingTab {
+		p.mu.Lock()
+		p.agents = slices.DeleteFunc(p.agents, func(a remotemode.PhoneAgent) bool { return a.Tab == tab })
+		p.mu.Unlock()
+		close(p.exited)
 	}
-	p.mu.Lock()
-	// a new slice, so a list handedList gave out earlier is never changed under its encoder
-	p.handed = slices.DeleteFunc(slices.Clone(p.handed), func(a remotemode.HandedAgent) bool { return a.Tab == tab })
-	p.mu.Unlock()
-	p.record("takeback", map[string]string{"tab": tab})
 	return nil
 }
 
@@ -251,46 +248,36 @@ func vapidPublic() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }
 
-func fixtureList(name string, now time.Time) (remotemode.WaitingList, error) {
+func fixtureState(name string, now time.Time) (remotemode.WaitingList, []fixtureAgent, error) {
 	switch name {
-	case fixtureEmpty, fixtureInput:
-		return remotemode.WaitingList{}, nil
+	case fixtureEmpty:
+		return remotemode.WaitingList{}, nil, nil
+	case fixtureChat:
+		return remotemode.WaitingList{}, chatAgents(now), nil
 	case fixtureMain:
-		return mainFixture(now), nil
+		return mainFixture(now), mainAgents(now), nil
 	}
-	return remotemode.WaitingList{}, fmt.Errorf("unknown fixture %q: want %s, %s or %s", name, fixtureMain, fixtureEmpty, fixtureInput)
+	return remotemode.WaitingList{}, nil, fmt.Errorf("unknown fixture %q: want %s, %s or %s", name, fixtureMain, fixtureEmpty, fixtureChat)
 }
 
-// fixtureHanded is the boards' hand-overs; each one's Name names its transcript under testdata/.
-func fixtureHanded(name string, now time.Time) []remotemode.HandedAgent {
+func mainAgents(now time.Time) []fixtureAgent {
 	ago := func(d time.Duration) int64 { return now.Add(-d).UnixMilli() }
-	switch name {
-	case fixtureMain:
-		return []remotemode.HandedAgent{
-			{
-				Tab: "fx-siem-deploy", Name: "siem-deploy", Project: "siem", Runtime: "claude",
-				State: remotemode.PhonePermission, Since: ago(4 * time.Minute),
-				Line: "Wants to run: ssh deploy@siem-236 'sudo systemctl restart ingest'",
-			},
-			{
-				Tab: "fx-phone-chat", Name: "phone-chat", Project: "waveterm", Runtime: "claude",
-				State: remotemode.PhoneWorking, Since: ago(time.Minute),
-				Line: "Running node scripts/cdp/verify.mjs remote-phone",
-			},
-			{
-				Tab: "fx-vault-sync", Name: "vault-sync", Project: "arc_vault", Runtime: "pi",
-				State: remotemode.PhoneIdle, Since: ago(6 * time.Minute),
-				Line: "Moved the 3 stale notes to archive/ and pushed. Anything else?",
-			},
-		}
-	case fixtureInput:
-		return []remotemode.HandedAgent{{
-			Tab: "fx-docs-worker", Name: "docs-worker", Project: "waveterm", Runtime: "claude",
-			State: remotemode.PhoneInput, Since: ago(3 * time.Minute),
-			Line: "Drafted the Access policy section with the one-email rule:",
-		}}
+	const restart = "ssh deploy@siem-236 'sudo systemctl restart ingest'"
+	return []fixtureAgent{
+		{transcript: "siem-deploy", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-siem-deploy", Name: "siem-deploy", Project: "siem", Runtime: "claude",
+			State: remotemode.PhonePermission, Since: ago(4 * time.Minute), Line: "Wants to run: " + restart,
+			Permission: &remotemode.PermissionAsk{Id: "fx-perm-restart", Kind: "command", Tool: "Bash", Text: restart},
+		}},
+		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-phone-chat", Name: "phone-chat", Project: "waveterm", Runtime: "claude",
+			State: remotemode.PhoneWorking, Since: ago(time.Minute), Line: "Running node scripts/cdp/verify.mjs remote-phone",
+		}},
+		{transcript: "vault-sync", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-vault-sync", Name: "vault-sync", Project: "arc_vault", Runtime: "pi",
+			State: remotemode.PhoneIdle, Since: ago(6 * time.Minute), Line: "Moved the 3 stale notes to archive/ and pushed. Anything else?",
+		}},
 	}
-	return nil
 }
 
 const portPreview = `## Default port

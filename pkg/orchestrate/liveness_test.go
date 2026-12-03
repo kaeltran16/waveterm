@@ -5,14 +5,18 @@ package orchestrate
 
 import (
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shirou/gopsutil/v4/process"
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentobserve"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
@@ -717,5 +721,50 @@ func TestStalledTaskWhoseControllerIsGoneStaysStalled(t *testing.T) {
 	}
 	if got := wakeLines(f); len(got) != 1 {
 		t.Fatalf("no second wake for a task that never ran again, got %q", got)
+	}
+}
+
+// a killed pi leaves its terminal's shell at its prompt, where typed text would run as a command
+func TestBlockRunsProgram(t *testing.T) {
+	shell, program := "sh", "sleep 30\n"
+	if runtime.GOOS == "windows" {
+		shell, program = "cmd.exe", "ping -n 30 127.0.0.1\r\n"
+	}
+	cmd := exec.Command(shell)
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	root, err := process.NewProcess(int32(cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, p := range processTree(root) {
+			p.Kill()
+		}
+		cmd.Wait()
+	})
+	prev := blockShellPid
+	t.Cleanup(func() { blockShellPid = prev })
+	blockShellPid = func(string) int { return cmd.Process.Pid }
+
+	if BlockRunsProgram("b1") {
+		t.Fatal("a shell at its prompt runs no program")
+	}
+	if _, err := io.WriteString(stdin, program); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); !BlockRunsProgram("b1"); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the program the shell runs was never seen")
+		}
+	}
+	blockShellPid = func(string) int { return 0 }
+	if BlockRunsProgram("b1") {
+		t.Fatal("a block with no local shell runs no program")
 	}
 }

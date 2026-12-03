@@ -1,11 +1,13 @@
 # Answer Arc from your phone
 
 Remote mode puts what waits on you (an agent's question, a lead's approval, a held or blocked run)
-on an installed iPhone web app, and lets you answer agent questions from it. Agents you hand over can
-also be driven from it (see Hand an agent to the phone below). It runs only while you turn it on: off
-means the tunnel and the phone listener are both stopped. Designs:
-`docs/superpowers/specs/2026-10-27-answer-arc-from-phone-design.md` and
-`docs/superpowers/specs/2026-11-03-arc-pwa-more-design.md`.
+on an installed iPhone web app, and lets you answer agent questions from it. Every live agent can
+also be driven from it (see Drive an agent below). It runs only while you turn it on: off means the
+tunnel and the phone listener are both stopped. Designs:
+`docs/superpowers/specs/2026-10-27-answer-arc-from-phone-design.md`,
+`docs/superpowers/specs/2026-11-03-arc-pwa-more-design.md` and
+`docs/superpowers/specs/2026-12-03-remote-mode-rethink-design.md`, which replaces the hand-over of the
+second.
 
 The phone reaches Arc through a Cloudflare named tunnel behind Cloudflare Access. Arc never holds a
 Cloudflare API token; it holds only the tunnel token, in its secret store.
@@ -69,34 +71,27 @@ If the login cannot be completed inside the installed app, report what you saw i
 loosening anything. The Access check on every request and the owner-email lock stay as they are;
 nothing is bypassed to make the login work.
 
-## Hand an agent to the phone
+## Drive an agent
 
-A handed-over claude or pi agent shows on the phone page under **Handed over**. There you read its
-transcript, send the next prompt, stop a turn, and approve or deny a Claude Code permission prompt.
-What you type reaches the session as your own input.
+With remote mode on, the phone page lists every live claude or pi session in a terminal: orchestrator
+leads, conductors and the workers an agent started included. Left out are a run's own workers (task
+workers, reviewers, stage sessions and lead-started children), codex sessions, stopped workers, and
+sessions that exited back to their shell.
 
-- **From the cockpit:** the phone icon (**Hand to phone**) beside the fullscreen button in the agent's
-  header, or `p` with the agent focused. Handing an agent over turns remote mode on if it is off.
-  **On phone · Take back** (or `p` again) returns it.
-- **From a terminal:** `wsh remote hand [tab]` and `wsh remote take-back [tab]`. The tab is an id or a
-  unique prefix. With no tab, `wsh` acts on the agent in the terminal it runs in, so an agent can hand
-  itself over.
+Tap an agent to open its chat. There you read its transcript, send the next prompt, stop a turn, and
+approve or deny a Claude Code permission prompt. What you type reaches the session as your own input.
 
-Only a live claude or pi session in a terminal can be handed over: a run's task worker, reviewer,
-stage session or lead-started child cannot, nor can a codex session, a closed tab, or a session that
-has exited back to its shell. A refused hand-over says why and does not turn remote mode on.
+- **Approve** allows that one call. On a plan it picks "Yes, manually approve edits", so a tap on the
+  phone never puts an agent in auto mode.
+- **Deny** rejects it, and what you typed in the box goes to the agent as the reason.
+- A prompt Arc has no record of, or several at once, shows "answer it at the desk".
 
-A hand-over ends when:
+Every press checks the agent again first, so nothing lands in a bare shell. When the agent exits or its
+tab closes, its chat says so about 15 seconds later. An agent that drops out for less (seen once on a
+live claude session) stays listed, and presses on it are refused until it is back. wavesrv logs each
+drop-out with its reason (`remote mode: the agent in tab ...` in `waveapp.log`).
 
-- you take the agent back (`taken`);
-- its session exits, or its tab closes (`exited`): the phone shows "Back at the desk". This lands about
-  15 seconds later: an agent that drops out for less (seen once on a live claude session) keeps its
-  hand-over, and the phone's sends and presses are refused until it is back. wavesrv logs each drop-out
-  with its reason (`remote mode: hand-over of tab ...` in `waveapp.log`);
-- remote mode turns off (`off`): the phone page goes offline, and every hand-over is cleared.
-
-Hand-overs live in memory only. An Arc restart ends them all, even when remote mode itself comes back
-on at start. Re-running `wsh remote setup` restarts the listener but keeps them.
+Tapping a push opens the list.
 
 ## Turning it off
 

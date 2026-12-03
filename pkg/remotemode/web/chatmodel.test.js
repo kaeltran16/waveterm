@@ -3,10 +3,9 @@ import {
     chatItems,
     chatTab,
     composerFor,
-    endedText,
     headerStateLabel,
     liveElapsed,
-    permissionCard,
+    permissionAsk,
     replyTree,
     rowStateLabel,
     webHref,
@@ -228,47 +227,16 @@ describe("liveElapsed", () => {
     });
 });
 
-describe("permissionCard", () => {
-    it("shows the whole pending Bash command", () => {
-        const cmd = "ssh deploy@siem-236 'sudo systemctl restart ingest && journalctl -u ingest -n 50 --no-pager'";
-        const entries = [
-            { kind: "action", verb: "ran", target: "docker push", outcome: "ok" },
-            { kind: "message", text: "Restarting next." },
-            { kind: "action", verb: "ran", target: cmd },
-        ];
-        expect(permissionCard(entries, agent("permission"))).toEqual({
-            tool: "Bash",
-            ask: "Wants to run a command",
-            target: cmd,
-        });
-    });
+const PERMISSION = { id: "p1", kind: "command", tool: "Bash", text: "git push" };
 
-    it("shows a pending edit", () => {
-        const entries = [{ kind: "action", verb: "edited", target: "handler.go" }];
-        expect(permissionCard(entries, agent("permission"))).toEqual({
-            tool: "Edit",
-            ask: "Wants to edit a file",
-            target: "handler.go",
-        });
-    });
-
-    it("names another tool by its verb", () => {
-        const entries = [{ kind: "action", verb: "webfetch", target: "https://example.test" }];
-        expect(permissionCard(entries, agent("permission"))).toEqual({
-            tool: "webfetch",
-            ask: "Wants to use a tool",
-            target: "https://example.test",
-        });
-    });
-
-    it("falls back to the row's line when no action is pending", () => {
-        const entries = [{ kind: "action", verb: "ran", target: "docker push", outcome: "ok" }];
-        expect(permissionCard(entries, agent("permission"))).toEqual({
-            tool: "",
-            ask: "Wants your approval",
-            target: "Wants to run: ssh deploy@siem-236",
-        });
-        expect(permissionCard([], agent("permission")).ask).toBe("Wants your approval");
+describe("permissionAsk", () => {
+    it.each([
+        ["command", "Wants to run a command"],
+        ["edit", "Wants to edit a file"],
+        ["plan", "Wants its plan approved"],
+        ["tool", "Wants to use a tool"],
+    ])("says what a %s asks for", (kind, ask) => {
+        expect(permissionAsk({ ...PERMISSION, kind })).toBe(ask);
     });
 });
 
@@ -294,12 +262,23 @@ describe("composerFor", () => {
     });
 
     it("denies with a reason during a permission wait", () => {
-        expect(composerFor(agent("permission"))).toEqual({
+        expect(composerFor(agent("permission", { permission: PERMISSION }))).toEqual({
             label: "Deny and tell phone-chat why",
             placeholder: "Deny and say what to do instead",
             disabled: false,
             stop: false,
             permission: true,
+        });
+    });
+
+    it("sends a prompt the phone cannot answer to the desk with the box disabled", () => {
+        expect(composerFor(agent("permission"))).toEqual({
+            label: "Message phone-chat",
+            placeholder: "Message phone-chat",
+            disabled: true,
+            note: "Needs approval · answer it at the desk",
+            stop: false,
+            permission: false,
         });
     });
 
@@ -342,19 +321,6 @@ describe("state labels", () => {
     it("leaves the age out when since is unknown", () => {
         expect(rowStateLabel(agent("working", { since: 0 }), NOW)).toBe("working");
         expect(headerStateLabel(agent("idle", { since: 0 }), NOW)).toBe("idle");
-    });
-});
-
-describe("endedText", () => {
-    it("says why the agent is back at the desk", () => {
-        expect(endedText("phone-chat", "taken")).toBe(
-            "phone-chat was taken back, here or at the desk, so it no longer takes messages from the phone. Hand it over again from the Agent surface."
-        );
-        expect(endedText("phone-chat", "exited")).toBe("phone-chat exited, so it is off the phone.");
-    });
-
-    it("reads an unknown reason as taken", () => {
-        expect(endedText("x", "off")).toBe(endedText("x", "taken"));
     });
 });
 

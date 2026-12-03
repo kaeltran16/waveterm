@@ -25,14 +25,14 @@ export function viewState(list, error) {
     }
     const empty =
         !list ||
-        ((list.questions ?? []).length === 0 && (list.handed ?? []).length === 0 && (list.shown ?? []).length === 0);
+        ((list.questions ?? []).length === 0 && (list.agents ?? []).length === 0 && (list.shown ?? []).length === 0);
     return empty ? "empty" : "main";
 }
 
-/** The header's counts, e.g. "2 questions to answer · 3 agents handed over · 2 runs held · 1 other". */
+/** The header's counts, e.g. "2 questions to answer · 3 live agents · 2 runs held · 1 other". */
 export function countsLine(list) {
     const questions = (list?.questions ?? []).length;
-    const handed = (list?.handed ?? []).length;
+    const agents = (list?.agents ?? []).length;
     const shown = list?.shown ?? [];
     const held = shown.filter((s) => s.kind === HELD_KIND).length;
     const other = shown.length - held;
@@ -40,8 +40,8 @@ export function countsLine(list) {
     if (questions) {
         parts.push(plural(questions, "question to answer", "questions to answer"));
     }
-    if (handed) {
-        parts.push(plural(handed, "agent handed over", "agents handed over"));
+    if (agents) {
+        parts.push(plural(agents, "live agent", "live agents"));
     }
     if (held) {
         parts.push(plural(held, "run held", "runs held"));

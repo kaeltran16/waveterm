@@ -1,8 +1,8 @@
-// The phone page's chat with one handed-over agent: streams its transcript over /api/agents/<tab>/stream,
-// draws it with the cockpit's projectors, and sends, stops, approves, denies and takes back through the
-// action routes. Every string from the server or the agent goes in as text, never as markup.
+// The phone page's chat with one agent: streams its transcript over /api/agents/<tab>/stream, draws it with the
+// cockpit's projectors, and sends, stops, approves and denies through the action routes. Every string from the
+// server or the agent goes in as text, never as markup.
 
-import { chatItems, composerFor, endedText, headerStateLabel, liveElapsed, permissionCard } from "./chatmodel.js";
+import { chatItems, composerFor, headerStateLabel, liveElapsed, permissionAsk, replyTree } from "./chatmodel.js";
 import { projectFor } from "./projectors.js";
 
 const MAX_LINES = 2000;
@@ -10,14 +10,13 @@ const HEADER_TICK_MS = 30 * 1000;
 const ELAPSED_TICK_MS = 1000;
 // a little slack so a list a pixel short of the end still follows new lines
 const STICK_PX = 48;
-const MOVED_ON = "The agent moved on; showing it as it is now.";
 const ICON_CHEVRON_LEFT = '<path d="M15 6l-6 6 6 6"></path>';
 const MARKS = { ok: "✓", fail: "✗", pending: "·" };
 
 /**
  * Draws the chat for tab into root until the returned close() is called. ui carries the page's own
- * helpers: h, icon, post, onBack (leave the chat for the list) and initial (the list's row for the tab, or
- * null), so the header shows before the stream's first agent event.
+ * helpers: h, icon, post, onBack (leave the chat for the list) and initial (the list's PhoneAgent for the tab,
+ * or null), so the header shows before the stream's first agent event.
  */
 export function openChat(root, tab, ui) {
     const { h, icon, post } = ui;
@@ -27,6 +26,8 @@ export function openChat(root, tab, ui) {
         notice: "",
         error: "",
         sending: false,
+        // the prompt last answered here, whose card stays until the stream sends the agent again
+        answered: "",
         closed: false,
         live: null,
     };
@@ -81,7 +82,7 @@ export function openChat(root, tab, ui) {
         st.lines = st.lines.concat(lines ?? []).slice(-MAX_LINES);
         drawBody();
     });
-    es.addEventListener("ended", (e) => end(JSON.parse(e.data).reason));
+    es.addEventListener("ended", end);
     es.addEventListener("error", () => {
         // closed for good (a refused or redirected answer); the list says whether Arc is reachable
         if (es.readyState === EventSource.CLOSED && !st.closed) {
@@ -139,12 +140,7 @@ export function openChat(root, tab, ui) {
                     : null
             ),
             // in the header, away from the composer, so a thumb aiming for Send never stops the turn
-            stop,
-            h(
-                "button",
-                { type: "button", class: "take-back", "data-chat-takeback": true, onclick: takeBack },
-                "Take back"
-            )
+            stop
         );
     }
 
@@ -258,18 +254,24 @@ export function openChat(root, tab, ui) {
         return h("div", { class: "reply-table" }, h("table", null, h("thead", null, row(head, "th")), tbody));
     }
 
-    function permissionBlock(entries) {
-        const card = permissionCard(entries, st.agent);
+    function permissionBlock(p) {
+        const plan = p.kind === "plan";
         return h(
             "div",
-            { class: "perm", "data-chat-permission": true },
+            { class: "perm", "data-chat-permission": p.kind },
             h(
                 "div",
                 { class: "perm-head" },
-                card.tool ? h("span", { class: "qheader perm-tool" }, card.tool) : null,
-                h("span", { class: "perm-ask" }, card.ask)
+                h("span", { class: "qheader perm-tool" }, p.tool),
+                h("span", { class: "perm-ask" }, permissionAsk(p))
             ),
-            card.target ? h("div", { class: "perm-target" }, card.target) : null,
+            p.text
+                ? h(
+                      "div",
+                      { class: plan ? "reply" : "perm-target", "data-chat-permission-text": true },
+                      plan ? replyTree(p.text).children.map(mdNode) : p.text
+                  )
+                : null,
             h("div", { class: "perm-note" }, "The agent is paused until you choose."),
             h(
                 "div",
@@ -279,9 +281,9 @@ export function openChat(root, tab, ui) {
                     {
                         type: "button",
                         class: "btn btn-primary",
-                        disabled: st.sending,
+                        disabled: st.sending || st.answered === p.id,
                         "data-chat-approve": true,
-                        onclick: () => act("approve", {}),
+                        onclick: () => act("approve", { permid: p.id }),
                     },
                     "Approve"
                 ),
@@ -290,9 +292,9 @@ export function openChat(root, tab, ui) {
                     {
                         type: "button",
                         class: "btn",
-                        disabled: st.sending,
+                        disabled: st.sending || st.answered === p.id,
                         "data-chat-deny": true,
-                        onclick: () => act("deny", denyBody(), true),
+                        onclick: () => deny(p.id),
                     },
                     "Deny"
                 )
@@ -304,12 +306,12 @@ export function openChat(root, tab, ui) {
         const stick = body.scrollHeight - body.scrollTop - body.clientHeight < STICK_PX;
         const entries = st.agent ? projectFor(st.agent.runtime, st.lines) : [];
         const items = chatItems(entries);
-        const state = st.agent?.state;
+        const permission = st.agent?.permission;
         const last = items[items.length - 1];
         const pendingLast = last?.kind === "action" && last.mark === "pending";
-        st.live = state === "working" && pendingLast ? last : null;
+        st.live = st.agent?.state === "working" && pendingLast ? last : null;
         // the permission card shows the call it waits on in full
-        if (state === "permission" && pendingLast) {
+        if (permission && pendingLast) {
             items.pop();
         }
         const rows = items.map((item) => {
@@ -321,8 +323,8 @@ export function openChat(root, tab, ui) {
             }
             return replyBlock(item.tree);
         });
-        if (state === "permission") {
-            rows.push(permissionBlock(entries));
+        if (permission) {
+            rows.push(permissionBlock(permission));
         }
         if (st.notice) {
             rows.push(h("div", { class: "notice", role: "status" }, st.notice));
@@ -370,9 +372,9 @@ export function openChat(root, tab, ui) {
         drawFooter();
     }
 
-    function denyBody() {
+    function deny(permid) {
         const text = box.value.trim();
-        return text ? { text } : {};
+        act("deny", text ? { permid, text } : { permid }, true);
     }
 
     function onSend() {
@@ -380,8 +382,8 @@ export function openChat(root, tab, ui) {
         if (!text) {
             return;
         }
-        if (st.agent?.state === "permission") {
-            act("deny", { text }, true);
+        if (st.agent?.permission) {
+            deny(st.agent.permission.id);
         } else {
             act("send", { text }, true);
         }
@@ -404,19 +406,17 @@ export function openChat(root, tab, ui) {
             return;
         }
         if (res?.ok) {
+            st.answered = payload.permid ?? "";
             if (clearsBox) {
                 box.value = "";
                 box.style.height = "";
             }
-            if (kind === "takeback") {
-                end("taken");
-                return;
-            }
         } else if (res?.status === 410) {
-            end(await goneReason(res));
+            end();
             return;
         } else if (res?.status === 409) {
-            st.notice = MOVED_ON;
+            const { error } = await res.json();
+            st.notice = `Nothing was sent: ${error}.`;
         } else {
             st.error = res
                 ? `Not sent: Arc refused it (${res.status || "login expired"}). Try again.`
@@ -425,11 +425,7 @@ export function openChat(root, tab, ui) {
         draw();
     }
 
-    function takeBack() {
-        act("takeback", {});
-    }
-
-    function end(reason) {
+    function end() {
         const who = name();
         const a = st.agent;
         close();
@@ -442,9 +438,9 @@ export function openChat(root, tab, ui) {
             ),
             h(
                 "main",
-                { class: "main main-blank", "data-chat-ended": reason || "taken" },
-                h("div", { class: "blank-title" }, "Back at the desk"),
-                h("div", { class: "blank-text" }, endedText(who, reason)),
+                { class: "main main-blank", "data-chat-ended": true },
+                h("div", { class: "blank-title" }, "This agent has exited"),
+                h("div", { class: "blank-text" }, `${who} exited or its tab closed, so it takes no more messages.`),
                 h(
                     "button",
                     { type: "button", class: "link", onclick: ui.onBack },
@@ -458,12 +454,4 @@ export function openChat(root, tab, ui) {
     root.replaceChildren(header, body, footer);
     draw();
     return close;
-}
-
-async function goneReason(res) {
-    try {
-        return (await res.json()).reason;
-    } catch {
-        return "";
-    }
 }

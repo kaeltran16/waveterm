@@ -1,17 +1,17 @@
-// Pure logic of the phone page's chat with a handed-over agent, with no DOM, so chatmodel.test.js can cover
+// Pure logic of the phone page's chat with an agent, with no DOM, so chatmodel.test.js can cover
 // it; chat.js draws from it. Entries are the cockpit projectors' AgentEntry values (projectors.js).
 
 import { parseMarkdown } from "./markdown.js";
 import { formatAge } from "./model.js";
 
-const EDIT_VERBS = new Set(["edited", "wrote"]);
 const SECOND = 1000;
 const HOUR_S = 3600;
 
-const ENDED = {
-    taken: (name) =>
-        `${name} was taken back, here or at the desk, so it no longer takes messages from the phone. Hand it over again from the Agent surface.`,
-    exited: (name) => `${name} exited, so it is off the phone.`,
+const PERMISSION_ASKS = {
+    command: "Wants to run a command",
+    edit: "Wants to edit a file",
+    plan: "Wants its plan approved",
+    tool: "Wants to use a tool",
 };
 
 const capitalize = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
@@ -202,24 +202,9 @@ export function chatItems(entries) {
     return items;
 }
 
-/**
- * What a permission wait asks: the tool call the menu waits on is the transcript's last action, still
- * without an outcome. Its whole command or path shows, since the hook's detail is cut short. With no such
- * call the card asks for approval over the row's line.
- */
-export function permissionCard(entries, agent) {
-    const last = (entries ?? []).findLast((e) => e.kind === "action");
-    if (!last || last.outcome) {
-        return { tool: "", ask: "Wants your approval", target: agent?.line ?? "" };
-    }
-    const verb = (last.verb ?? "").toLowerCase();
-    if (verb === "ran") {
-        return { tool: "Bash", ask: "Wants to run a command", target: last.target };
-    }
-    if (EDIT_VERBS.has(verb) || last.detail?.kind === "edit") {
-        return { tool: "Edit", ask: "Wants to edit a file", target: last.target };
-    }
-    return { tool: last.verb, ask: "Wants to use a tool", target: last.target };
+/** What a permission prompt asks of the owner. */
+export function permissionAsk(permission) {
+    return PERMISSION_ASKS[permission.kind];
 }
 
 /** The message box for the agent's state, with Stop and the permission card when they apply. */
@@ -230,6 +215,9 @@ export function composerFor(agent) {
         case "working":
             return { ...base, label: "Add to this turn", placeholder: "Add to this turn", stop: true };
         case "permission":
+            if (!agent.permission) {
+                return { ...base, disabled: true, note: "Needs approval · answer it at the desk" };
+            }
             return {
                 ...base,
                 label: `Deny and tell ${agent.name} why`,
@@ -251,7 +239,7 @@ function ageOf(agent, now) {
 
 const withAge = (word, age, sep = " ") => (age ? `${word}${sep}${age}` : word);
 
-/** A Handed over row's state chip. */
+/** An agent row's state chip. */
 export function rowStateLabel(agent, now) {
     switch (agent.state) {
         case "permission":
@@ -282,12 +270,7 @@ export function headerStateLabel(agent, now) {
     }
 }
 
-/** Why a chat ended, for the Back at the desk page. */
-export function endedText(name, reason) {
-    return (ENDED[reason] ?? ENDED.taken)(name);
-}
-
-/** The handed-over tab a "#agent/<tab>" hash opens, else null. */
+/** The tab a "#agent/<tab>" hash opens, else null. */
 export function chatTab(hash) {
     const m = /^#agent\/(.+)$/.exec(hash ?? "");
     if (!m) {

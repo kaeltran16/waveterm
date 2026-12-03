@@ -49,19 +49,22 @@ type Deps struct {
 	Answer      func(ctx context.Context, oref, askID string, answers []baseds.AgentAnswerItem) error
 	Off         func(context.Context) error
 	Subscribe   func(context.Context, PushSubscription) error
-	Handed      func(context.Context) ([]HandedAgent, error)
-	// Stream returns a *GoneError when it ends for a reason, and nil when ctx ends
+	Agents      func(context.Context) ([]PhoneAgent, error)
+	// Stream returns ErrExited when the agent is gone, and nil when ctx ends
 	Stream func(ctx context.Context, tab string, sink StreamSink) error
-	// Act and TakeBack return a *GoneError for a tab not handed over; Act wraps ErrWrongState
-	Act      func(ctx context.Context, tab string, act AgentAction) error
-	TakeBack func(ctx context.Context, tab string) error
+	// Act returns ErrExited for a tab with no live agent, and wraps ErrWrongState
+	Act func(ctx context.Context, tab string, act AgentAction) error
 }
 
 // keeps an open stream under cloudflared's 100 s idle cut; a var so tests can shorten it
 var remoteStreamHeartbeat = 25 * time.Second
 
-type handlerTextBody struct {
-	Text string `json:"text"`
+// why a chat ends; turning remote mode off closes the page instead
+const handlerExited = "exited"
+
+type handlerActBody struct {
+	Text   string `json:"text"`
+	PermId string `json:"permid"`
 }
 
 type handlerAnswerBody struct {
@@ -83,7 +86,6 @@ func NewHandler(d Deps) http.Handler {
 	for _, kind := range []string{ActionSend, ActionStop, ActionApprove, ActionDeny} {
 		mux.Handle("POST /api/agents/{tab}/"+kind, d.handlerPost(d.handleAct(kind)))
 	}
-	mux.Handle("POST /api/agents/{tab}/takeback", d.handlerPost(d.handleTakeBack))
 	static := http.FileServerFS(d.Static)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if ct, ok := handlerStaticTypes[path.Ext(r.URL.Path)]; ok {
@@ -131,15 +133,15 @@ func (d Deps) handleWaiting(w http.ResponseWriter, r *http.Request) {
 	if list.Shown == nil {
 		list.Shown = []WaitingShown{}
 	}
-	if d.Handed != nil {
-		if list.Handed, err = d.Handed(r.Context()); err != nil {
-			log.Printf("remote mode: handed-over list: %v\n", err)
+	if d.Agents != nil {
+		if list.Agents, err = d.Agents(r.Context()); err != nil {
+			log.Printf("remote mode: agent list: %v\n", err)
 			handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
 	}
-	if list.Handed == nil {
-		list.Handed = []HandedAgent{}
+	if list.Agents == nil {
+		list.Agents = []PhoneAgent{}
 	}
 	handlerWriteJSON(w, http.StatusOK, list)
 }
@@ -151,7 +153,7 @@ type sseSink struct {
 	rc *http.ResponseController
 }
 
-func (s *sseSink) Agent(a HandedAgent) error { return s.event("agent", a) }
+func (s *sseSink) Agent(a PhoneAgent) error { return s.event("agent", a) }
 
 func (s *sseSink) Lines(lines []string) error {
 	if lines == nil {
@@ -178,7 +180,7 @@ func (s *sseSink) write(frame string) error {
 	return s.rc.Flush()
 }
 
-// handleStream answers 200 even for a tab not handed over, with one ended event, since EventSource cannot
+// handleStream answers 200 even for a tab with no live agent, with one ended event, since EventSource cannot
 // read a 4xx body. A stream that ends without a reason (the phone left, or remote mode stopped) closes
 // without an ended event, so the page's EventSource reconnects. It returns only once Stream has, so no
 // write reaches the sink after the response is done.
@@ -202,10 +204,9 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case err := <-done:
-			var gone *GoneError
 			switch {
-			case errors.As(err, &gone):
-				sink.event("ended", map[string]string{"reason": gone.Reason})
+			case errors.Is(err, ErrExited):
+				sink.event("ended", map[string]string{"reason": handlerExited})
 			case err != nil && ctx.Err() == nil:
 				log.Printf("remote mode: stream of tab %s: %v\n", tab, err)
 			}
@@ -222,35 +223,38 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 
 func (d Deps) handleAct(kind string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var body handlerTextBody
+		var body handlerActBody
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			handlerBadRequest(w, "malformed body")
 			return
 		}
 		act := AgentAction{Kind: kind}
 		switch kind {
-		case ActionSend, ActionDeny:
+		case ActionSend:
 			act.Text = strings.TrimSpace(body.Text)
+		case ActionApprove:
+			act.PermId = body.PermId
+		case ActionDeny:
+			act.PermId, act.Text = body.PermId, strings.TrimSpace(body.Text)
 		}
 		if kind == ActionSend && act.Text == "" {
 			handlerBadRequest(w, "text is required")
+			return
+		}
+		if (kind == ActionApprove || kind == ActionDeny) && act.PermId == "" {
+			handlerBadRequest(w, "permid is required")
 			return
 		}
 		handlerAgentResult(w, r, d.Act(r.Context(), r.PathValue("tab"), act))
 	}
 }
 
-func (d Deps) handleTakeBack(w http.ResponseWriter, r *http.Request) {
-	handlerAgentResult(w, r, d.TakeBack(r.Context(), r.PathValue("tab")))
-}
-
 func handlerAgentResult(w http.ResponseWriter, r *http.Request, err error) {
-	var gone *GoneError
 	switch {
 	case err == nil:
 		handlerOK(w)
-	case errors.As(err, &gone):
-		handlerWriteJSON(w, http.StatusGone, map[string]string{"error": "gone", "reason": gone.Reason})
+	case errors.Is(err, ErrExited):
+		handlerWriteJSON(w, http.StatusGone, map[string]string{"error": "gone", "reason": handlerExited})
 	case errors.Is(err, ErrWrongState):
 		handlerWriteJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 	default:
