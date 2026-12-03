@@ -19,6 +19,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
@@ -76,6 +77,9 @@ var blockTranscriptMeta = readBlockTranscriptMeta
 // resumeWorker starts a stopped worker with a message as its turn's prompt. A var so tests need no process.
 var resumeWorker = agentworker.ResumeWorker
 
+// messageConductor offers a conductor a message typing could lose. A var so tests need no process.
+var messageConductor = conductor.Message
+
 // setNoticeOwed records that a worker owes its parent a notice. A var so tests need no store.
 var setNoticeOwed = agentworker.SetNoticeOwed
 
@@ -89,6 +93,7 @@ type promptBlock struct {
 	ShellRunning bool
 	HasStream    bool
 	WorkerTab    string // the block's tab, when it is a worker an agent started
+	ConductorTab string // the block's tab, when it is an initiative's conductor
 }
 
 // readPromptBlock reads a block's promptBlock facts. A var so tests need no store or controller.
@@ -108,7 +113,7 @@ func loadPromptBlock(ctx context.Context, blockId string) (promptBlock, error) {
 		ShellRunning: rs != nil && rs.ShellProcStatus == blockcontroller.Status_Running,
 		HasStream:    agentctl.Has(blockId),
 	}
-	// a worker's agent block sits directly in its tab
+	// a worker's or conductor's agent block sits directly in its tab
 	parent, err := waveobj.ParseORef(block.ParentORef)
 	if err != nil || parent.OType != waveobj.OType_Tab {
 		return pb, nil
@@ -119,6 +124,9 @@ func loadPromptBlock(ctx context.Context, blockId string) (promptBlock, error) {
 	}
 	if agentworker.ParentOf(tab) != "" {
 		pb.WorkerTab = parent.OID
+	}
+	if tab != nil && tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "") != "" {
+		pb.ConductorTab = parent.OID
 	}
 	return pb, nil
 }
@@ -483,6 +491,17 @@ func (ws *WshServer) AgentPromptCommand(ctx context.Context, data wshrpc.Command
 			return fmt.Errorf("resuming worker %s: %w: nothing was sent", pb.WorkerTab, err)
 		}
 		return nil
+	}
+	if pb.ConductorTab != "" {
+		taken, err := messageConductor(ctx, pb.ConductorTab, text)
+		if err != nil {
+			return fmt.Errorf("messaging conductor %s: %w: nothing was sent", pb.ConductorTab, err)
+		}
+		if taken {
+			return nil
+		}
+		// a line may have started it since pb was read
+		pb.ShellRunning = true
 	}
 	if err := unreachablePrompt(pb, data.BlockId); err != nil {
 		return err

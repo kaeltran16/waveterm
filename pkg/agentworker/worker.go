@@ -138,6 +138,17 @@ func lastTranscriptWrite(block *waveobj.Block) (time.Time, bool) {
 	return info.ModTime(), true
 }
 
+// PublishStopped publishes the block's agent idle as of its transcript's last write, for a stopped agent whose status
+// events a restart lost.
+func PublishStopped(ctx context.Context, block *waveobj.Block) error {
+	idleAt, ok := lastTranscriptWrite(block)
+	if !ok {
+		// it never wrote a transcript, so nothing says when it stopped
+		idleAt = time.Now()
+	}
+	return PublishStatus(ctx, block.OID, baseds.AgentState_Idle, idleAt)
+}
+
 // PublishStatus publishes the retained agent:status the roster keys off, as of at, with the block's harness (its tab's
 // session:agent), cwd and transcript path as stored. A stopped worker publishes idle so the roster still lists it; a
 // working one marks a turn start.

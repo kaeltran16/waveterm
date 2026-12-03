@@ -79,6 +79,9 @@ func scriptAgents(t *testing.T, facts *agentRosterFacts) *[]agentsDelivery {
 				if tf.ParentTab != "" {
 					pb.WorkerTab = tf.Tab.OID
 				}
+				if tf.Tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "") != "" {
+					pb.ConductorTab = tf.Tab.OID
+				}
 				return pb, nil
 			}
 		}
@@ -434,6 +437,17 @@ func TestLoadPromptBlockReadsTheStore(t *testing.T) {
 	}
 	if pb, err := loadPromptBlock(ctx, "d0000000-0000-4000-8000-000000000005"); err != nil || pb.Stored {
 		t.Errorf("missing block: %+v, %v; want not stored", pb, err)
+	}
+	tabId, blockId := uuid.NewString(), uuid.NewString()
+	tab := &waveobj.Tab{OID: tabId, BlockIds: []string{blockId}, Meta: waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:eff-1"}}
+	if err := wstore.DBInsert(ctx, tab); err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.DBInsert(ctx, &waveobj.Block{OID: blockId, ParentORef: "tab:" + tabId}); err != nil {
+		t.Fatal(err)
+	}
+	if pb, err := loadPromptBlock(ctx, blockId); err != nil || pb != (promptBlock{Stored: true, ConductorTab: tabId}) {
+		t.Errorf("conductor's block: %+v, %v; want its tab %s named", pb, err, tabId)
 	}
 }
 
@@ -904,6 +918,48 @@ func TestAgentPromptResumesAStoppedWorker(t *testing.T) {
 	scriptWorkers(t, errors.New("memory is short"))
 	if err := ws.AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockB, Text: "go"}); err == nil || !strings.Contains(err.Error(), "memory is short") {
 		t.Errorf("err = %v, want the resume's refusal", err)
+	}
+}
+
+// a conductor takes the text itself while stopped or booting; one at its prompt has it delivered as any session
+func TestAgentPromptToAConductor(t *testing.T) {
+	refused := errors.New("memory is short")
+	cases := []struct {
+		name      string
+		taken     bool
+		err       error
+		delivered []agentsDelivery
+	}{
+		{name: "stopped or booting", taken: true},
+		{name: "refused start", err: refused},
+		// its process started between the read that found it stopped and the conductor's answer
+		{name: "running", delivered: []agentsDelivery{{agentsBlockB, "and the docs"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			facts := threeAgents()
+			facts.Tabs[1].Tab.Meta = waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:eff-1"}
+			facts.Tabs[1].ShellRunning = false
+			sent := scriptAgents(t, facts)
+			old := messageConductor
+			t.Cleanup(func() { messageConductor = old })
+			var got []agentsDelivery
+			messageConductor = func(_ context.Context, tabId, text string) (bool, error) {
+				got = append(got, agentsDelivery{tabId, text})
+				return c.taken, c.err
+			}
+
+			err := (&WshServer{}).AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockB, Text: " and the docs\n"})
+			if !errors.Is(err, c.err) {
+				t.Errorf("err = %v, want %v", err, c.err)
+			}
+			if want := []agentsDelivery{{agentsTabB, "and the docs"}}; !slices.Equal(got, want) {
+				t.Errorf("offered the conductor %+v, want %+v", got, want)
+			}
+			if !slices.Equal(*sent, c.delivered) {
+				t.Errorf("delivered %+v, want %+v", *sent, c.delivered)
+			}
+		})
 	}
 }
 

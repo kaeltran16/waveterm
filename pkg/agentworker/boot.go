@@ -5,9 +5,7 @@ package agentworker
 
 import (
 	"context"
-	"time"
 
-	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -56,12 +54,7 @@ func resumeAtBoot(ctx context.Context, tab *waveobj.Tab) {
 	if block.Meta.GetBool(MetaNoticeOwed, false) {
 		raiseStoppedOrphan(ctx, tab, block)
 	}
-	idleAt, ok := lastTranscriptWrite(block)
-	if !ok {
-		// it never wrote a transcript, so nothing says when it stopped
-		idleAt = time.Now()
-	}
-	if err := PublishStatus(ctx, blockId, baseds.AgentState_Idle, idleAt); err != nil {
+	if err := PublishStopped(ctx, block); err != nil {
 		logErr("boot: publishing stopped worker %s: %v", tab.OID, err)
 	}
 }

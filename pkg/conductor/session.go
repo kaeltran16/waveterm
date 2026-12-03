@@ -63,15 +63,13 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 		return
 	}
 	noteCompaction(st, data)
+	// its prompt opens a turn; a resume's own session start reports idle before that
+	if data.State == baseds.AgentState_Working || data.Hook == baseds.AgentHook_Stop {
+		st.booting = false
+	}
 	switch {
 	case data.Ended:
-		if busyMarked(ctx, blockId) {
-			if err := owe(ctx, oid, lineRestarted); err != nil {
-				log.Printf("conductor: owing the restart of initiative %s: %v", oid, err)
-				return
-			}
-		}
-		setBusy(ctx, st, blockId, false)
+		oweRestart(ctx, oid, blockId)
 		return
 	case data.State == baseds.AgentState_Working:
 		setBusy(ctx, st, blockId, true)
@@ -138,6 +136,20 @@ func setBusy(ctx context.Context, st *sessionState, blockId string, busy bool) {
 	st.busy = &busy
 }
 
+// oweRestart owes a conductor with no process the restart line when it exited, or Arc restarted, mid-turn. False when
+// the line could not be recorded: the busy mark stays, so the next call owes it.
+func oweRestart(ctx context.Context, oid, blockId string) bool {
+	if !busyMarked(ctx, blockId) {
+		return true
+	}
+	if err := owe(ctx, oid, lineRestarted); err != nil {
+		log.Printf("conductor: owing the restart of initiative %s: %v", oid, err)
+		return false
+	}
+	setBusy(ctx, stateOf(blockId), blockId, false)
+	return true
+}
+
 // sessionTick owes the chunk wakes that fell due, retries refused restarts, restarts conductors owed lines after an
 // Arc start, owes an idle conductor its sweep, and stops idle ones.
 func sessionTick(ctx context.Context) {
@@ -201,13 +213,8 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 		st.compactDone()
 	}
 	running := sessionRunning(s.blockId)
-	if !running && busyMarked(ctx, s.blockId) {
-		// it exited, or Arc restarted, mid-turn
-		if err := owe(ctx, oid, lineRestarted); err != nil {
-			log.Printf("conductor: owing the restart of initiative %s: %v", oid, err)
-			return
-		}
-		setBusy(ctx, st, s.blockId, false)
+	if !running && !oweRestart(ctx, oid, s.blockId) {
+		return
 	}
 	if running && e.Autonomy.State == waveobj.EffortAuto_Auto && len(e.Autonomy.Pending) == 0 {
 		// before the idle stop below: the line is delivered first, and the sweep it starts is a turn
@@ -302,14 +309,17 @@ func atRest(ctx context.Context, s *session) bool {
 	return !agentworker.BackgroundTasksRunning(tab, block)
 }
 
-// disarmAtBoot disarms every conductor's block: no process survived the restart, and an armed block replays its last
-// command line on the frontend's first resync. Its busy mark stays, so the first tick owes it the restart.
-func disarmAtBoot(ctx context.Context) {
+// settleAtBoot disarms every conductor's block: no process survived the restart, and an armed block replays its last
+// command line on the frontend's first resync. One whose initiative is not done is owed the restart when it was cut off
+// mid-turn, before a line or a message can resume it, and is listed again, idle: its status events did not survive.
+func settleAtBoot(ctx context.Context) {
 	efforts, err := effortstore.GetAll(ctx)
 	if err != nil {
 		log.Printf("conductor: boot: loading initiatives: %v", err)
 		return
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, e := range efforts {
 		a := e.Autonomy
 		if a == nil || a.Conductor == "" {
@@ -318,5 +328,19 @@ func disarmAtBoot(ctx context.Context) {
 		if err := jarvis.StopRunWorker(ctx, a.Conductor); err != nil {
 			log.Printf("conductor: boot: disarming the conductor of initiative %s: %v", e.OID, err)
 		}
+		if s := sessionOf(ctx, a.Conductor); s != nil && a.State != waveobj.EffortAuto_Done {
+			oweRestart(ctx, e.OID, s.blockId)
+			publishStopped(ctx, e.OID, s.blockId)
+		}
+	}
+}
+
+func publishStopped(ctx context.Context, oid, blockId string) {
+	block, err := wstore.DBMustGet[*waveobj.Block](ctx, blockId)
+	if err == nil {
+		err = agentworker.PublishStopped(ctx, block)
+	}
+	if err != nil {
+		log.Printf("conductor: boot: listing the stopped conductor of initiative %s: %v", oid, err)
 	}
 }

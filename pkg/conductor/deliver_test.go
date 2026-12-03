@@ -490,3 +490,85 @@ func TestFreshSessionHeldBackUntilACompactionFreesRoom(t *testing.T) {
 	Post(ctx, c.oid, "initiative: chunk unblocked: emitter")
 	c.freshStarted(t, f, 2, "initiative: chunk unblocked: emitter")
 }
+
+func TestMessageToAStoppedConductorResumesItsSession(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, false)
+	ctx := context.Background()
+	// an empty book always admits, so another claim holds the memory
+	held, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{RunId: "run-1", TaskId: "t-1", Role: memgate.RoleWorker}})
+	if !ok {
+		t.Fatal("an empty book must admit")
+	}
+	t.Cleanup(held.Release)
+	free := uint64(0)
+	t.Cleanup(memgate.SetFreeForTest(func() (uint64, error) { return free, nil }))
+
+	if _, err := Message(ctx, c.tabId, "try the other parser"); err == nil || !strings.Contains(err.Error(), "memory is short") {
+		t.Fatalf("err = %v, want the refused start's", err)
+	}
+	if got := c.pending(t); len(got) != 0 || len(f.startPrompts()) != 0 {
+		t.Fatalf("a refused message left %q owed and started %q, want nothing sent", got, f.startPrompts())
+	}
+
+	free = ^uint64(0)
+	if taken, err := Message(ctx, c.tabId, "try the other parser"); err != nil || !taken {
+		t.Fatalf("taken %v, %v; want the message resumed with", taken, err)
+	}
+	if got := f.startPrompts(); !slices.Equal(got, []string{"try the other parser"}) {
+		t.Fatalf("resumed with %q, want the text alone", got)
+	}
+	if got := blockMeta(t, c.blockId).GetStringList(waveobj.MetaKey_CmdArgs); got[0] != "--resume" || got[1] != "sess-"+c.oid[:8] {
+		t.Errorf("args %q, want its own session resumed", got)
+	}
+}
+
+// a line that resumed the conductor first leaves it booting: the message waits for the prompt after that turn
+func TestMessageToAConductorALineResumedWaitsForItsPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, startHook string // pi names no hook on its session start
+	}{{"claude", baseds.AgentHook_SessionStart}, {"pi", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, false)
+			ctx := context.Background()
+			Post(ctx, c.oid, unblockedLine)
+
+			if taken, err := Message(ctx, c.tabId, "try the other parser"); err != nil || !taken {
+				t.Fatalf("taken %v, %v; want the message owed", taken, err)
+			}
+			c.status(t, baseds.AgentState_Idle, tc.startHook, time.Now())
+			sessionTick(ctx)
+			if got := f.typedLines(); len(got) != 0 {
+				t.Fatalf("typed %q into a session still booting", got)
+			}
+			c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now().Add(time.Millisecond))
+			if taken, err := Message(ctx, c.tabId, "and the docs"); err != nil || taken {
+				t.Fatalf("taken %v, %v; want a message to a session at work left to the caller", taken, err)
+			}
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(2*time.Millisecond))
+			c.status(t, baseds.AgentState_Waiting, baseds.AgentHook_Notification, time.Now().Add(3*time.Millisecond))
+			if got := f.startPrompts(); !slices.Equal(got, []string{unblockedLine}) {
+				t.Errorf("started %q, want the session started once, for the line", got)
+			}
+			if got := f.typedLines(); !slices.Equal(got, []string{"try the other parser"}) {
+				t.Errorf("typed %q, want the message once", got)
+			}
+		})
+	}
+}
+
+// a message that resumes a conductor cut off mid-turn does not swallow the restart it is owed
+func TestMessageToAConductorCutOffMidTurnKeepsItsRestartOwed(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
+	f.setRunning(c.blockId, false)
+
+	if _, err := Message(context.Background(), c.tabId, "try the other parser"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.pending(t); !slices.Equal(got, []string{lineRestarted}) {
+		t.Fatalf("owed %q, want its restart", got)
+	}
+}

@@ -28,10 +28,18 @@ const SHELL_TASK_ID = "bstreams01";
 const NARRATION = "Streams fixture: reading the config before the edit.";
 const WAIT_MS = 10_000;
 const STREAM_OPEN_MS = 1_500;
+const IDLE_MS = 3_600_000;
+const IDLE_BLOCK = "fx-streams-idle-blk";
 
 const TREE_ROW = (id) => `document.querySelector('[data-agent-tree] [data-tree-agent="${id}"]')`;
 const RAIL = `document.querySelector('aside[aria-label="Agent details"]')`;
 const COCKPIT_THUMB = (id) => `document.querySelector('[data-cockpit-surface] [data-cockpit-thumb="${id}"]')`;
+const ZOOM_BODY = (id) => `document.querySelector('[data-cockpit-zoom="${id}"] [data-cockpit-zoom-body]')`;
+const setZoom = (h, id) =>
+    agentPage(
+        h,
+        `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(id)}); return true;`
+    );
 
 // the tree row's chips and the rail's Tools used verbs, as the page shows them
 const seen = (id) => `(() => {
@@ -193,6 +201,51 @@ export default function (_kit) {
                     lateCard && missingAtOpen && rendered,
                     JSON.stringify({ lateCard, missingAtOpen, rendered, thumb: await h.ev(lateText) })
                 );
+
+                // idle since an hour before its first sight, it is in the Idle line and was never streamed; its tile
+                // alone starts its stream
+                const idleId = `${ctx.id}-idle`;
+                const lastTurn = "Idle tile fixture: the migration is done.";
+                const idlePath = writeTranscript(ctx.dir, `idle-${ctx.id}`, [
+                    userText("Run the migration."),
+                    assistantText(lastTurn),
+                ]);
+                await setRoster(h, [
+                    ...ctx.roster,
+                    {
+                        id: idleId,
+                        name: `${ctx.roster[0].name}-idle`,
+                        project: PROJECT,
+                        task: "",
+                        state: "idle",
+                        agent: "claude",
+                        model: "opus",
+                        idleSince: Date.now() - IDLE_MS,
+                        // the zoomed view renders only a session with a block
+                        blockId: IDLE_BLOCK,
+                        transcriptPath: idlePath,
+                    },
+                ]);
+                await agentPage(
+                    h,
+                    `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                    await until(() => globalStore.get(C.sessionSightAtom)[${JSON.stringify(idleId)}] != null, ${WAIT_MS});
+                    C.undismissSession(${JSON.stringify(idleId)});
+                    return true;`
+                );
+                const shows = (root) =>
+                    polishWaitFor(h, `(${root}?.textContent ?? "").includes(${JSON.stringify(lastTurn)})`, WAIT_MS);
+                const onTile = await shows(COCKPIT_THUMB(idleId));
+                await h.shot("cdp-shots/agent-streams-5-idle-tile.png");
+                await setZoom(h, idleId);
+                const onZoom = await shows(ZOOM_BODY(idleId));
+                await h.shot("cdp-shots/agent-streams-5-idle-zoom.png");
+                await setZoom(h, null);
+                rec(
+                    "idle-tile: a session idle for an hour shows its last turn on its tile and in its zoomed view",
+                    onTile && onZoom,
+                    JSON.stringify({ onTile, onZoom })
+                );
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest
@@ -204,6 +257,15 @@ export default function (_kit) {
                         console.error(`${NAME} teardown: ${what} failed: ${e?.message ?? e}`);
                     }
                 };
+                await step("close the zoom", () => setZoom(h, null));
+                await step("clear the idle fixture's start error", () =>
+                    agentPage(
+                        h,
+                        `const K = await mod("app/view/agents/agentcontrollerstore.ts");
+                        globalStore.set(K.getStartErrorAtom(${JSON.stringify(IDLE_BLOCK)}), undefined);
+                        return true;`
+                    )
+                );
                 await step("restore the default view", () => restoreDefaultView(h));
                 await step("restore the roster", () => restoreRoster(h));
                 await step("drop the focus", () =>

@@ -229,11 +229,11 @@ func EffortOf(ctx context.Context, blockORef string) (string, bool) {
 
 var registerOnce sync.Once
 
-// StartLoops disarms the conductors the previous wavesrv left, registers the conductor's event handlers once and
+// StartLoops settles the conductors the previous wavesrv left, registers the conductor's event handlers once and
 // ticks its session and usage upkeep each minute.
 func StartLoops(ctx context.Context) {
 	// before any terminal resync, which StartLoops precedes at server start
-	disarmAtBoot(ctx)
+	settleAtBoot(ctx)
 	registerOnce.Do(registerEvents)
 	go func() {
 		t := time.NewTicker(tickEvery)
