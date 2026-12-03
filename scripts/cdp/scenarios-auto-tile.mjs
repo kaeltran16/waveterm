@@ -5,7 +5,7 @@
 // conductor a footer run and the paused card what finishes. The sessions are seen as prompted first, so none starts in
 // the Idle line. No conductor starts: Pause is pressed with EffortAutoCommand held, and the payload is read.
 //
-// The idle conductors and leads plan (docs/superpowers/plans/2026-12-03-idle-conductor-tiles.md) adds a run lead whose
+// The idle conductors and leads design (docs/superpowers/specs/2026-12-03-idle-conductor-tiles-design.md) adds a run lead whose
 // run and dag are seeded in the object store, the initiatives' chunks, and three plain sessions, one with a long
 // project, so the board holds eight. The lead is given no sight, so it is seen idle at first sight.
 //

@@ -1,4 +1,4 @@
-// lead-tile: a scenario of the idle conductors and leads plan (docs/superpowers/plans/2026-12-03-idle-conductor-tiles.md).
+// lead-tile: a scenario of the idle conductors and leads design (docs/superpowers/specs/2026-12-03-idle-conductor-tiles-design.md).
 // A run lead's Cockpit footer (boards LeadStates, Interactions and Narrow): the bar and one line saying where its run
 // stands. Four leads of live runs that ask you, their runs and dags seeded in the object store, beside one plain
 // session whose footer is the ordinary height: watch (twelve tasks, three merged, seven running), turn (every task
