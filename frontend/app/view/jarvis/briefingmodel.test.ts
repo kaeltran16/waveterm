@@ -454,6 +454,8 @@ describe("briefing projection fields", () => {
                 workerorefs: ["tab:a"],
                 mode: "orchestrator",
                 ts: T0 - HOUR,
+                statusts: T0 - 10 * 60_000,
+                channeloid: "ch-1",
             }),
             runItem({
                 title: "bare",
@@ -475,6 +477,8 @@ describe("briefing projection fields", () => {
                 workerOrefs: ["tab:a"],
                 mode: "orchestrator",
                 ts: T0 - HOUR,
+                statusTs: T0 - 10 * 60_000,
+                channelId: "ch-1",
             },
             {
                 oref: "run:",
@@ -485,6 +489,9 @@ describe("briefing projection fields", () => {
                 workerOrefs: [],
                 mode: "",
                 ts: T0 - 2 * HOUR,
+                // a run stored before statusts: the creation time stands in
+                statusTs: T0 - 2 * HOUR,
+                channelId: "",
             },
             {
                 // only a leading run: is the type prefix; the same text inside an id is part of it
@@ -496,8 +503,15 @@ describe("briefing projection fields", () => {
                 workerOrefs: [],
                 mode: "",
                 ts: T0 - 3 * HOUR,
+                statusTs: T0 - 3 * HOUR,
+                channelId: "",
             },
         ]);
+    });
+
+    it("falls back to the creation time when statusts is 0", () => {
+        const m = onlyActive([runItem({ ts: T0 - HOUR, statusts: 0 })]);
+        expect(m.activeRuns[0].statusTs).toBe(T0 - HOUR);
     });
 
     it("orders runs of one status newest first, then by oref, whatever order they arrive in", () => {

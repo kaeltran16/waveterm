@@ -353,6 +353,8 @@ type ActiveWorkItem struct {
 	NavTarget   string   `json:"navtarget,omitempty"`   // "run:<oid>" | "task:<id>"
 	WorkerORefs []string `json:"workerorefs,omitempty"` // run rows only: sorted deduped phase worker orefs ("tab:<id>")
 	Mode        string   `json:"mode,omitempty"`        // run rows only: the Run's mode (quick | pipeline | orchestrator)
+	StatusTs    int64    `json:"statusts,omitempty"`    // run rows only: when the run entered its current status (ms)
+	ChannelOID  string   `json:"channeloid,omitempty"`  // run rows only: the run's parent channel
 }
 
 // ShippedItem is one completed, evidence-sealed run within the window.

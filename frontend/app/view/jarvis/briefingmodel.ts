@@ -70,6 +70,9 @@ export interface RunRow {
     workerOrefs: string[];
     mode: string;
     ts: number;
+    // optional so a RunRow literal built outside projectBriefing still compiles; projectBriefing always fills both
+    statusTs?: number; // when the run entered its current status; ts for a run stored before the field
+    channelId?: string; // the run's parent channel, which its open asks are loaded under
 }
 export interface BlockerRow {
     oref: string;
@@ -769,6 +772,8 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             workerOrefs: a.workerorefs ?? [],
             mode: a.mode ?? "",
             ts: a.ts,
+            statusTs: a.statusts || a.ts,
+            channelId: a.channeloid ?? "",
         })),
         (r) => (r.status === "blocked" ? 0 : 1),
         (r) => r.ts,

@@ -15,6 +15,8 @@ declare global {
         navtarget?: string;
         workerorefs?: string[];
         mode?: string;
+        statusts?: number;
+        channeloid?: string;
     };
 
     // baseds.AgentAnswerItem
@@ -3785,6 +3787,7 @@ declare global {
         status: string;
         phases: RunPhase[];
         createdts: number;
+        statusts?: number;
         completedts?: number;
         evidence?: RunEvidence;
         land?: RunLand;
