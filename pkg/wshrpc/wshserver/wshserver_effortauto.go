@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/conductor"
@@ -31,6 +32,9 @@ const (
 
 // startConductor opens an initiative's conductor tab; a var so tests start no session.
 var startConductor = conductor.Start
+
+// restartLock makes one press at a time replace a closed conductor, from reading it gone to recording the new one.
+var restartLock sync.Mutex
 
 // initiativeProjectPath is the folder of an initiative's project; a var so tests point it at a temp repository.
 var initiativeProjectPath = func(name string) (string, error) {
@@ -63,10 +67,16 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 // conductor in workspace, which receives that line and every one owed meanwhile.
 func actOnAutonomy(ctx context.Context, oid, action string, workspace func(context.Context) (string, error)) (*wshrpc.CommandEffortMutateRtnData, error) {
 	e, err := effortstore.Get(ctx, oid)
+	if err == nil && conductorClosed(ctx, e) {
+		restartLock.Lock()
+		defer restartLock.Unlock()
+		// the press this one waited for may have answered the initiative
+		e, err = effortstore.Get(ctx, oid)
+	}
 	if err != nil {
 		return nil, goneAsState(err)
 	}
-	if e.Autonomy == nil || !conductor.Gone(ctx, e.Autonomy.Conductor) {
+	if !conductorClosed(ctx, e) {
 		return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, nil)
 	}
 	line, err := effortauto.Apply(e.Autonomy.Clone(), action, effortauto.Facts{Chunks: len(e.Chunks), Now: time.Now().UnixMilli()})
@@ -84,6 +94,11 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 	return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) {
 		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
 	})
+}
+
+// conductorClosed reports an autonomous initiative whose conductor's tab was closed.
+func conductorClosed(ctx context.Context, e *waveobj.Effort) bool {
+	return e.Autonomy != nil && conductor.Gone(ctx, e.Autonomy.Conductor)
 }
 
 // goneAsState makes the store's error for a deleted initiative an ErrState too: it takes no action any more.

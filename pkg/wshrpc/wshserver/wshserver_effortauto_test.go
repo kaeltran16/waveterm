@@ -11,7 +11,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
@@ -345,6 +347,68 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 				t.Fatalf("conductor = %q, want the new tab", a.Conductor)
 			}
 			if !slices.Equal(*posted, []string{c.wantLine}) {
+				t.Fatalf("posted %q", *posted)
+			}
+		})
+	}
+}
+
+// the phone and the desk answer one check-in while its conductor's tab is closed
+func TestTwoPressesStartOneConductor(t *testing.T) {
+	// how long the first start stays open for a second press that does not wait for it
+	const overlapWindow = 300 * time.Millisecond
+	noMemory := errors.New("no memory")
+	cases := []struct {
+		name                  string
+		firstStart            error
+		wantFirst, wantSecond error
+		wantStarts            int32
+	}{
+		{"the first start works", nil, nil, effortauto.ErrState, 1},
+		{"the first start fails", noMemory, noMemory, nil, 2},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, posted := stubConductor(t, nil)
+			seedWindows(t, "ws-1")
+			closed := "tab:" + uuid.NewString()
+			e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Conductor: closed}, 1)
+			tabs := []string{uuid.NewString(), uuid.NewString()}
+			firstOpen, secondOpen := make(chan struct{}), make(chan struct{})
+			var starts atomic.Int32
+			startConductor = func(ctx context.Context, oid, _, _, _ string) (string, error) {
+				if starts.Add(1) == 1 {
+					close(firstOpen)
+					select {
+					case <-secondOpen:
+						t.Error("a second conductor started while the first was starting")
+					case <-time.After(overlapWindow):
+					}
+					return tabs[0], c.firstStart
+				}
+				close(secondOpen)
+				if s, err := effortstore.Get(ctx, oid); err != nil || s.Autonomy.State != waveobj.EffortAuto_CheckIn || s.Autonomy.Conductor != closed {
+					t.Errorf("the first press left %+v, %v", s, err)
+				}
+				return tabs[1], nil
+			}
+			phone := make(chan error, 1)
+			go func() { phone <- RemoteInitiative(context.Background(), e.OID, effortauto.Action_KeepGoing) }()
+			select {
+			case <-firstOpen:
+			case err := <-phone:
+				t.Fatalf("the first press started no conductor: %v", err)
+			}
+			second := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_KeepGoing, WorkspaceId: "ws-1"})
+			first := <-phone
+			if !errors.Is(first, c.wantFirst) || !errors.Is(second, c.wantSecond) {
+				t.Fatalf("first press %v, second press %v", first, second)
+			}
+			a := mustEffort(t, e.OID).Autonomy
+			if want := "tab:" + tabs[c.wantStarts-1]; starts.Load() != c.wantStarts || a.Conductor != want || a.State != waveobj.EffortAuto_Auto {
+				t.Fatalf("%d starts left %+v, want conductor %s", starts.Load(), a, want)
+			}
+			if !slices.Equal(*posted, []string{"initiative: check-in: keep going"}) {
 				t.Fatalf("posted %q", *posted)
 			}
 		})
