@@ -122,7 +122,12 @@ export function queueLine(q: QueueRow, now: number): BriefLine {
 
 export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLine {
     const blocked = card.blockedChunks.length;
-    const auto = autonomyFace(card.autonomy, { lastnote: card.lastnote, finishing: card.finishing ?? [], now });
+    const auto = autonomyFace(card.autonomy, {
+        lastnote: card.lastnote,
+        finishing: card.finishing ?? [],
+        wake: card.wake ?? null,
+        now,
+    });
     // the conductor's mode first: its parked chunks are on the Waiting list. Otherwise blocked first: it is
     // the one state that is waiting on someone
     const [state, stateTone]: [string, LineTone] =

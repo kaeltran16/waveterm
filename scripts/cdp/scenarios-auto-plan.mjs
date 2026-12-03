@@ -68,6 +68,24 @@ const openPlan = (h, title) =>
         };
     `);
 
+// closes the conductor of the initiative's fixture (or puts it back), with a wake on its last chunk, and redraws
+async function closeConductor(h, oid, closed) {
+    await seedPlans(h, false);
+    await setFixture(h, null);
+    await lookEval(h, `
+        const { AUTONOMY_PLANS, BRIEFING_FIXTURES } = ${FIXTURES};
+        const plan = AUTONOMY_PLANS.find((e) => e.oid === ${JSON.stringify(oid)});
+        const summary = BRIEFING_FIXTURES.autonomy.load.snapshot.state.efforts.find((e) => e.oref === "effort:" + plan.oid);
+        const wakets = ${closed} ? new Date(2099, 0, 5, 9, 0).getTime() : undefined;
+        for (const e of [plan, summary]) {
+            e.autonomy = { ...e.autonomy, conductor: ${closed} ? undefined : "tab:fixture-conductor", workspace: ${closed} ? "fixture-ws" : undefined };
+            e.chunks.at(-1).wakets = wakets;
+        }
+    `);
+    await setFixture(h, "autonomy");
+    await seedPlans(h, true);
+}
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export const autoPlan = {
@@ -205,8 +223,27 @@ export const autoPlan = {
         await releaseRpc(h, "EffortAutoCommand");
         steps.push({
             step: "6. Pause sends EffortAutoCommand with the initiative and action pause",
-            ok: sent.length === 1 && same(sent[0], { effortoid: fx.plan.oid, action: "pause" }),
+            ok: sent.length === 1 && sent[0].effortoid === fx.plan.oid && sent[0].action === "pause",
             detail: JSON.stringify(sent),
+        });
+
+        // 7. the auto initiative once its idle conductor's tab is closed: its row and band say when it next wakes
+        await closeConductor(h, fx.plan.oid, true);
+        const waiting = await openPlan(h, fx.auto);
+        const row = await lookEval(h, `
+            return flat([...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(${JSON.stringify(fx.auto)})));
+        `);
+        await h.shot("cdp-shots/auto-plan-7-waiting.png");
+        await closeConductor(h, fx.plan.oid, false);
+        steps.push({
+            step: "7. with its idle conductor's tab closed, the row and band read waiting and the next wake, with Pause and no Go to it",
+            ok:
+                /next wake \w{3} \d+ \d{4} 09:00$/.test(waiting?.text ?? "") &&
+                same(waiting.controls, ["pause"]) &&
+                !waiting.go &&
+                row.includes("waiting") &&
+                row.includes("next wake"),
+            detail: JSON.stringify({ text: waiting?.text, controls: waiting?.controls, go: waiting?.go, row }),
         });
         return steps;
     },

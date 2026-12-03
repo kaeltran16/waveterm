@@ -179,6 +179,7 @@ type EffortChunkSummary struct {
 	Owner    string                 `json:"owner,omitempty"`
 	WorkRefs []waveobj.ChunkWorkRef `json:"workrefs,omitempty"`
 	Blocked  *EffortChunkBlocked    `json:"blocked,omitempty"` // set only on a blocked chunk
+	WakeTs   int64                  `json:"wakets,omitempty"`
 }
 
 // EffortChunkBlocked is what the waiting queue shows for a blocked chunk without loading its trail.

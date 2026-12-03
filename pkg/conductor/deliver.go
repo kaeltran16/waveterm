@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -32,6 +33,8 @@ const (
 	// ran: the chunk plan, chunk states and calls are on the initiative, and the re-grounding has it re-read them.
 	compactInstructions = "Keep only: the initiative you conduct, the kickoff file's path, the runs and workers in flight (their ids and chunks), and the turn in progress. Drop: the chunk plan, the chunk states and the calls you made (the initiative stores them; you re-read it), tool output, code bodies, and reports you already acted on."
 	compactCommand      = "/compact " + compactInstructions
+	// effortActive is the status of an initiative neither paused, done nor archived by the user
+	effortActive = "active"
 )
 
 // boundaryLine is a line owed at a chunk boundary, the moment decision 7 compacts at.
@@ -50,7 +53,7 @@ var (
 func init() {
 	Post = post
 	agentworker.StoppedParentNotice = takeNotice
-	agentworker.ConductorTabClosed = pauseClosed
+	agentworker.ConductorTabClosed = tabClosed
 	agentworker.WorkFinished = workFinished
 }
 
@@ -218,6 +221,10 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	}
 	s := sessionOf(ctx, a.Conductor)
 	if s == nil {
+		if len(a.Pending) > 0 && replaceable(e) {
+			replaceLocked(ctx, e)
+			return false
+		}
 		if len(a.Pending) > 0 {
 			log.Printf("conductor: initiative %s owes %d lines but its conductor %q is gone", effortOID, len(a.Pending), a.Conductor)
 		}
@@ -254,6 +261,42 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	sendLine(s.blockId, strings.Join(lines, "\n"))
 	delivered(ctx, effortOID, s, lines)
 	return false
+}
+
+// replaceable reports an initiative that runs on without a conductor, its tab closed at rest: the next line owed
+// opens a new one.
+func replaceable(e *waveobj.Effort) bool {
+	a := e.Autonomy
+	return a.Conductor == "" && a.Workspace != "" && a.State == waveobj.EffortAuto_Auto && e.Status == effortActive
+}
+
+// replaceLocked opens a new conductor carrying the lines owed, which then leave Pending. On a refusal they stay owed
+// and the next tick tries again.
+func replaceLocked(ctx context.Context, e *waveobj.Effort) {
+	lines := e.Autonomy.Pending
+	tabId, err := Start(ctx, e.OID, e.Autonomy.Workspace, e.Autonomy.Harness, strings.Join(lines, "\n"))
+	if err != nil {
+		log.Printf("conductor: replacing the closed conductor of initiative %s: %v", e.OID, err)
+		return
+	}
+	// it runs now, so it is recorded even when the caller's time is up
+	ctx = context.WithoutCancel(ctx)
+	err = effortstore.Update(ctx, e.OID, func(cur *waveobj.Effort) error {
+		if cur.Autonomy == nil || cur.Autonomy.Conductor != "" {
+			return fmt.Errorf("the initiative left the mode or got another conductor meanwhile")
+		}
+		cur.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		return nil
+	})
+	if err != nil {
+		log.Printf("conductor: recording the new conductor of initiative %s, closing it: %v", e.OID, err)
+		// unrecorded, every tick would open one more
+		if _, err := wcore.DeleteTab(ctx, e.Autonomy.Workspace, tabId, false); err != nil {
+			log.Printf("conductor: closing the unrecorded conductor %s: %v", tabId, err)
+		}
+		return
+	}
+	drop(ctx, e.OID, len(lines))
 }
 
 // resumeLocked restarts a stopped conductor's own session: into a compaction when one is due, since a resume past the

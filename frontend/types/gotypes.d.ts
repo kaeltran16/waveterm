@@ -2711,6 +2711,7 @@ declare global {
         pausedfrom?: string;
         pausedts?: number;
         conductor?: string;
+        workspace?: string;
         harness?: string;
         goal?: string;
         landing?: string;
@@ -2759,6 +2760,7 @@ declare global {
         owner?: string;
         workrefs?: ChunkWorkRef[];
         blocked?: EffortChunkBlocked;
+        wakets?: number;
     };
 
     // waveobj.EffortEvent

@@ -149,7 +149,7 @@ func sessionTick(ctx context.Context) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range efforts {
-		if a := e.Autonomy; a != nil && a.Conductor != "" && a.State != waveobj.EffortAuto_Done {
+		if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done {
 			oweDueWakes(ctx, e)
 			tickSession(ctx, e)
 		}
@@ -190,6 +190,9 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 	oid := e.OID
 	s := sessionOf(ctx, e.Autonomy.Conductor)
 	if s == nil {
+		if replaceable(e) {
+			deliverLocked(ctx, oid)
+		}
 		return
 	}
 	st := stateOf(s.blockId)
@@ -270,14 +273,22 @@ func runLive(ctx context.Context, oid string) bool {
 	return false
 }
 
-// idleTooLong reports a conductor at its prompt for its prompt cache's lifetime (the long one it runs on) with no worker
-// of its own running and no background task a stop would kill.
+// idleTooLong reports a running conductor at rest for its prompt cache's lifetime (the long one it runs on).
 func idleTooLong(ctx context.Context, s *session) bool {
 	status := orchestrate.LatestAgentStatus(s.blockId, s.tabId)
-	if !promptState(status.State) || time.Since(time.UnixMilli(status.Ts)) < consult.LongSessionCacheLife || !s.atPrompt() {
+	return time.Since(time.UnixMilli(status.Ts)) >= consult.LongSessionCacheLife && atRest(ctx, s)
+}
+
+// atRest reports a conductor whose end cuts nothing off: at its prompt with no background task a stop would kill, or
+// stopped between turns, and no worker of its own running.
+func atRest(ctx context.Context, s *session) bool {
+	if workerRunning(ctx, s.tabId) {
 		return false
 	}
-	if workerRunning(ctx, s.tabId) {
+	if !sessionRunning(s.blockId) {
+		return !busyMarked(ctx, s.blockId)
+	}
+	if !s.atPrompt() {
 		return false
 	}
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, s.tabId)
