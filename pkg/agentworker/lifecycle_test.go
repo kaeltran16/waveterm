@@ -487,6 +487,7 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		child     bool
 		active    bool
 		finished  bool // its parent settled the work it was started for
+		byParent  bool // its parent closes it with CloseWorker instead of waiting for the sweep
 		closed    bool
 	}{
 		{name: "stopped an hour", age: stoppedTabTTL, closed: true},
@@ -499,6 +500,13 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "the active tab", age: stoppedTabTTL, active: true},
 		{name: "work finished, stopped a minute", age: time.Minute, finished: true, closed: true},
 		{name: "work finished, notice owed", age: time.Minute, finished: true, blockMeta: waveobj.MetaMapType{MetaNoticeOwed: true}},
+		{name: "closed by its parent, stopped a minute", age: time.Minute, byParent: true, closed: true},
+		{name: "closed by its parent, armed", age: time.Minute, byParent: true, blockMeta: waveobj.MetaMapType{waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd}},
+		{name: "closed by its parent, notice owed", age: time.Minute, byParent: true, blockMeta: waveobj.MetaMapType{MetaNoticeOwed: true}},
+		{name: "closed by its parent, notice held", age: time.Minute, byParent: true, blockMeta: waveobj.MetaMapType{MetaNoticeHeld: true}},
+		{name: "closed by its parent, orphan answer unread", age: time.Minute, byParent: true, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
+		{name: "closed by its parent, has a worker of its own", age: time.Minute, byParent: true, child: true},
+		{name: "closed by its parent, the active tab", age: time.Minute, byParent: true, active: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -534,7 +542,13 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 				t.Fatal(err)
 			}
 
-			sweepStopped(ctx)
+			if tc.byParent {
+				if err := CloseWorker(ctx, tabId); (err == nil) != tc.closed {
+					t.Errorf("CloseWorker err = %v, want closed %v", err, tc.closed)
+				}
+			} else {
+				sweepStopped(ctx)
+			}
 
 			if got := !tabExists(t, tabId); got != tc.closed {
 				t.Errorf("closed = %v, want %v", got, tc.closed)

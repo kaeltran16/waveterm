@@ -41,3 +41,27 @@ func (ws *WshServer) AgentsStartCommand(ctx context.Context, data wshrpc.Command
 	}
 	return agentworker.Start(ctx, data)
 }
+
+// closeWorker closes a worker's tab. A var so tests need no store.
+var closeWorker = agentworker.CloseWorker
+
+// AgentsCloseCommand closes a worker's tab for the agent that started it, which is finished with it, without waiting
+// for the stopped sweep. Another agent's worker is refused, as is one that still runs or has anything left to deliver.
+func (ws *WshServer) AgentsCloseCommand(ctx context.Context, data wshrpc.CommandAgentsCloseData) error {
+	facts, err := loadAgentRosterFacts(ctx)
+	if err != nil {
+		return err
+	}
+	_, caller, err := senderTab(facts, data.FromORef)
+	if err != nil {
+		return err
+	}
+	target, err := resolveFactsTab(facts.Tabs, data.Tab)
+	if err != nil {
+		return err
+	}
+	if target.ParentTab != caller.OID {
+		return fmt.Errorf("tab %s is not a worker you started; only the agent that started a worker closes it", target.Tab.OID)
+	}
+	return closeWorker(ctx, target.Tab.OID)
+}

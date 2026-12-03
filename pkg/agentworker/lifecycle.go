@@ -5,6 +5,7 @@ package agentworker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
@@ -384,35 +385,70 @@ func closeIfExpired(ctx context.Context, tabId string) {
 	if !expired {
 		return
 	}
-	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
-	if err != nil {
-		logErr("stopped sweep: finding the workspace of worker %s: %v", tabId, err)
-		return
-	}
-	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, workspaceId)
-	if err != nil || ws == nil {
-		logErr("stopped sweep: loading workspace %s: %v", workspaceId, err)
-		return
-	}
-	// the user is looking at it; the boot sweep keeps the active tab too
-	if ws.ActiveTabId == tabId {
-		return
-	}
-	if _, err := wcore.DeleteTab(ctx, workspaceId, tabId, false); err != nil {
-		logErr("stopped sweep: closing worker %s: %v", tabId, err)
+	if err := deleteWorkerTab(ctx, tabId); err != nil && !errors.Is(err, errTabViewed) {
+		logErr("stopped sweep: %v", err)
 	}
 }
 
-// closable reports whether a worker is disarmed, has no notice owed or held, no unacknowledged orphan answer and
-// no worker tab of its own (each of those still needs its tab), and either its work is finished or it last wrote its
-// transcript stoppedTabTTL ago.
-func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
-	if tab.Meta.HasKey(jarvis.MetaWorkerOrphaned) {
-		return false
+// CloseWorker closes a worker's tab for its parent, which is finished with it: the stopped sweep's checks without
+// its wait. The error says why the tab stays.
+func CloseWorker(ctx context.Context, tabId string) error {
+	resumeMu.Lock()
+	defer resumeMu.Unlock()
+	lifeMu.Lock()
+	why := closeWorkerBlocker(ctx, tabId)
+	lifeMu.Unlock()
+	if why != "" {
+		return fmt.Errorf("worker %s stays open: %s", tabId, why)
+	}
+	return deleteWorkerTab(ctx, tabId)
+}
+
+func closeWorkerBlocker(ctx context.Context, tabId string) string {
+	tab, blockId := loadTab(ctx, tabId)
+	if tab == nil {
+		return "its tab is gone"
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
-	if err != nil || block == nil || block.Meta.GetString(waveobj.MetaKey_Controller, "") != "" ||
-		block.Meta.GetBool(MetaNoticeOwed, false) || block.Meta.GetBool(MetaNoticeHeld, false) {
+	if err != nil || block == nil {
+		return fmt.Sprintf("its block %s cannot be read: %v", blockId, err)
+	}
+	if why := closeBlocker(tab, block); why != "" {
+		return why
+	}
+	if len(childTabs(ctx, tabId)) > 0 {
+		return "it has worker tabs of its own; close those first"
+	}
+	return ""
+}
+
+var errTabViewed = errors.New("the user is viewing its tab")
+
+// deleteWorkerTab closes a worker's tab, unless the user is looking at it (the boot sweep keeps the active tab too).
+// Called under resumeMu and outside lifeMu, which the tab close hook takes.
+func deleteWorkerTab(ctx context.Context, tabId string) error {
+	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
+	if err != nil {
+		return fmt.Errorf("finding the workspace of worker %s: %w", tabId, err)
+	}
+	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, workspaceId)
+	if err != nil || ws == nil {
+		return fmt.Errorf("loading workspace %s of worker %s: %v", workspaceId, tabId, err)
+	}
+	if ws.ActiveTabId == tabId {
+		return fmt.Errorf("worker %s stays open: %w", tabId, errTabViewed)
+	}
+	if _, err := wcore.DeleteTab(ctx, workspaceId, tabId, false); err != nil {
+		return fmt.Errorf("closing worker %s: %w", tabId, err)
+	}
+	return nil
+}
+
+// closable reports whether nothing keeps a worker's tab (closeBlocker), no worker tab of its own needs it, and
+// either its work is finished or it last wrote its transcript stoppedTabTTL ago.
+func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
+	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
+	if err != nil || block == nil || closeBlocker(tab, block) != "" {
 		return false
 	}
 	if WorkFinished == nil || !WorkFinished(ctx, tab) {
@@ -422,6 +458,23 @@ func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
 		}
 	}
 	return len(childTabs(ctx, tab.OID)) == 0
+}
+
+// closeBlocker is why a worker's tab must stay, "" when nothing in its own state keeps it: it still runs (a stop
+// also ends its background tasks), or its notice is owed or held, or its orphan answer is unacknowledged. Its worker
+// tabs are left to the caller, since finding them is a query.
+func closeBlocker(tab *waveobj.Tab, block *waveobj.Block) string {
+	switch {
+	case tab.Meta.HasKey(jarvis.MetaWorkerOrphaned):
+		return "its answer was raised as an orphan and is not acknowledged"
+	case block.Meta.GetString(waveobj.MetaKey_Controller, "") != "":
+		return "it is still running; it stops once its notice reaches you"
+	case block.Meta.GetBool(MetaNoticeOwed, false):
+		return "its notice to you is still owed"
+	case block.Meta.GetBool(MetaNoticeHeld, false):
+		return "its notice to you is held for delivery"
+	}
+	return ""
 }
 
 // backgroundTasksRunning reports whether the worker's transcript shows a background shell task or monitor it started

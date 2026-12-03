@@ -104,6 +104,18 @@ var agentsReadCmd = &cobra.Command{
 	RunE:    agentsReadRun,
 }
 
+var agentsCloseCmd = &cobra.Command{
+	Use:   "close <tab>",
+	Short: "close the tab of a worker you started, once you are finished with it",
+	Long: `Close the tab of a worker you started with 'wsh agents start', once you have read its answer and are
+finished with it, instead of leaving it for Arc to close later. Only the agent that started a worker closes
+it, and only once it has stopped with nothing left to deliver: no notice owed or held, no unacknowledged
+orphan answer and no worker tab of its own. The error says what keeps it open.`,
+	Args:    cobra.ExactArgs(1),
+	PreRunE: preRunSetupRpcClient,
+	RunE:    agentsCloseRun,
+}
+
 func init() {
 	agentsListCmd.Flags().Bool("all", false, "every project, not just this one")
 	agentsListCmd.Flags().Bool("json", false, "JSON output")
@@ -126,7 +138,7 @@ func init() {
 	agentsWaitCmd.Flags().Duration("timeout", agentsWaitDefault, "how long to wait")
 	agentsReadCmd.Flags().Bool("json", false, "JSON output")
 	agentsExplainCmd.Flags().Bool("json", false, "JSON output")
-	agentsCmd.AddCommand(agentsListCmd, agentsSendCmd, agentsStartCmd, agentsWaitCmd, agentsReadCmd, agentsExplainCmd)
+	agentsCmd.AddCommand(agentsListCmd, agentsSendCmd, agentsStartCmd, agentsWaitCmd, agentsReadCmd, agentsExplainCmd, agentsCloseCmd)
 	rootCmd.AddCommand(agentsCmd)
 }
 
@@ -246,6 +258,15 @@ func agentsTitle(title string) string {
 
 func agentsShort(id string) string {
 	return id[:min(agentsShortIdLen, len(id))]
+}
+
+func agentsCloseRun(cmd *cobra.Command, args []string) error {
+	from, err := resolveBlockArg()
+	if err != nil {
+		return err
+	}
+	return wshclient.AgentsCloseCommand(RpcClient, wshrpc.CommandAgentsCloseData{Tab: args[0], FromORef: from.String()},
+		&wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
 }
 
 func agentsSendRun(cmd *cobra.Command, args []string) error {

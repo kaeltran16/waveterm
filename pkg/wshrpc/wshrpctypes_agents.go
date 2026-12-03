@@ -32,6 +32,7 @@ type AgentCommands interface {
 	AgentsReadCommand(ctx context.Context, data CommandAgentsReadData) (*CommandAgentsReadRtnData, error)                                 // a live agent's state and last answer
 	AgentsExplainCommand(ctx context.Context, data CommandAgentsExplainData) (*CommandAgentsExplainRtnData, error)                        // what the roster reads about a tab and why it does or does not list it as live
 	AgentsStartCommand(ctx context.Context, data CommandAgentsStartData) (*CommandAgentsStartRtnData, error)                              // start a worker agent in its own tab under the calling agent
+	AgentsCloseCommand(ctx context.Context, data CommandAgentsCloseData) error                                                            // close a stopped worker's tab for the agent that started it
 	LaunchAgentTabCommand(ctx context.Context, data CommandLaunchAgentTabData) (*CommandLaunchAgentTabRtnData, error)                     // open an agent tab with the given meta and, when asked, start it
 	AgentPromptCommand(ctx context.Context, data CommandAgentPromptData) error                                                            // the cockpit's own prompt to a block's agent session: its mod runs it, or it is typed
 	AgentBashCommand(ctx context.Context, data CommandAgentBashData) error                                                                // type a `!` shell command into a block's Claude session, as a person would
@@ -110,6 +111,12 @@ type CommandAgentsStartData struct {
 	Tools              string `json:"tools,omitempty"`
 	PermissionMode     string `json:"permissionmode,omitempty"`
 	Worktree           string `json:"worktree,omitempty"` // a new branch the worker works on, in its own worktree
+}
+
+// CommandAgentsCloseData closes a worker that the agent at FromORef started.
+type CommandAgentsCloseData struct {
+	Tab      string `json:"tab"`      // a tab id or a unique prefix of one
+	FromORef string `json:"fromoref"` // the calling agent's block oref
 }
 
 type CommandAgentsStartRtnData struct {

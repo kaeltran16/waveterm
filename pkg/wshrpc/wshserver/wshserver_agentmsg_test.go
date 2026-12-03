@@ -906,3 +906,35 @@ func TestAgentPromptResumesAStoppedWorker(t *testing.T) {
 		t.Errorf("err = %v, want the resume's refusal", err)
 	}
 }
+
+func TestAgentsCloseOnlyTheCallersOwnWorker(t *testing.T) {
+	cases := []struct {
+		name   string
+		from   string
+		tab    string
+		closed bool
+	}{
+		{name: "its parent", from: agentsBlockA, tab: agentsTabB, closed: true},
+		{name: "another agent", from: agentsBlockC, tab: agentsTabB},
+		{name: "a tab that is no worker", from: agentsBlockA, tab: agentsTabC},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			scriptAgents(t, workerOfA(false))
+			var closed []string
+			oldClose := closeWorker
+			closeWorker = func(_ context.Context, tabId string) error { closed = append(closed, tabId); return nil }
+			t.Cleanup(func() { closeWorker = oldClose })
+			err := (&WshServer{}).AgentsCloseCommand(context.Background(), wshrpc.CommandAgentsCloseData{Tab: c.tab, FromORef: blockORef(c.from)})
+			if c.closed {
+				if err != nil || !slices.Equal(closed, []string{c.tab}) {
+					t.Fatalf("err = %v, closed %v, want %s closed", err, closed, c.tab)
+				}
+				return
+			}
+			if err == nil || len(closed) != 0 {
+				t.Fatalf("err = %v, closed %v, want a refusal", err, closed)
+			}
+		})
+	}
+}

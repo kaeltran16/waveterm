@@ -73,6 +73,12 @@ func AgentPromptCommand(w *wshutil.WshRpc, data wshrpc.CommandAgentPromptData, o
 	return err
 }
 
+// command "agentsclose", wshserver.AgentsCloseCommand
+func AgentsCloseCommand(w *wshutil.WshRpc, data wshrpc.CommandAgentsCloseData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "agentsclose", data, opts)
+	return err
+}
+
 // command "agentsexplain", wshserver.AgentsExplainCommand
 func AgentsExplainCommand(w *wshutil.WshRpc, data wshrpc.CommandAgentsExplainData, opts *wshrpc.RpcOpts) (*wshrpc.CommandAgentsExplainRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandAgentsExplainRtnData](w, "agentsexplain", data, opts)
