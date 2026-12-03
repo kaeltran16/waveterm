@@ -1,9 +1,10 @@
 // Scenario `kickoff-tab`: the kickoff in the workspace pane's Initiative tab (Task 3 of
 // docs/superpowers/plans/2026-12-03-kickoff-pane.md; the boards R1 and S1-S6 of its prototype). RBS_KIT's fixture claude
 // agent in the Rendered view is the conductor: its brainstorm.json carries the kickoff record for a fixture initiative.
-// No initiative is made: the page answers `effortget` for the fixture's id with the step's effort, and a step that
-// changes the effort sets the cached detail too. Every line typed to the agent is recorded and answered in the page,
-// and `effortauto` (Hand off) is held, so no conductor or initiative is touched.
+// No initiative is made: the page answers `effortget` for the fixture's id with the step's effort and lists its summary
+// in `effortlist`, so the effort sync keeps it, and a step that changes the effort sets the cached detail too. Every
+// line typed to the agent is recorded and answered in the page, and `effortauto` (Hand off) is held, so no conductor or
+// initiative is touched.
 //
 // Steps: asking (R1), answer (a click sends its label, `2` focuses the second answer), writing (S1), landing (S2),
 // ready (S3, with a held and refused Hand off), handed off (S4), narrow (S5, at the 360px pane), what's left (S6, with
@@ -127,8 +128,9 @@ const effort = (now, chunks, autonomy, notes = []) => ({
 const kickoff = (now, agentId) => ({ state: "kickoff", conductor: `tab:${agentId}`, startedts: now - 30 * MIN });
 const pending = (labels) => labels.map((l) => chunk(l, "pending"));
 
-// answers effortget for the fixture with window.__kickoffTab.effort, records each line typed to the agent and answers
-// it, and holds each effortauto; idempotent
+// answers effortget for the fixture with window.__kickoffTab.effort and lists its summary after the real efforts (the
+// effort sync drops a cached effort the list doesn't name), records each line typed to the agent and answers it, and
+// holds each effortauto; idempotent
 const HOOK_INSTALL = `(() => {
     const c = window.TabRpcClient;
     if (!c) return false;
@@ -137,9 +139,33 @@ const HOOK_INSTALL = `(() => {
     const call = c.wshRpcCall.bind(c);
     window.__kickoffTab ??= { effort: null };
     Object.assign(window.__kickoffTab, { typed: [], auto: [], release: null });
+    const summary = (e) => {
+        const chunks = e.chunks.map((k) => ({ label: k.label, status: k.status }));
+        const active = e.chunks.find((k) => k.status === "active") ?? e.chunks.find((k) => k.status !== "done" && k.status !== "skipped");
+        return {
+            oref: "effort:" + e.oid,
+            title: e.title,
+            project: e.project,
+            status: "active",
+            chunks,
+            done: chunks.filter((k) => k.status === "done").length,
+            total: chunks.length,
+            ...(active ? { activechunk: active.label } : {}),
+            updatedts: e.updatedts,
+            ...(e.autonomy ? { autonomy: e.autonomy } : {}),
+        };
+    };
     c.wshRpcCall = (command, data, opts) => {
         if (command === "effortget" && data?.effortoid === ${JSON.stringify(EFFORT)}) {
             return Promise.resolve({ effort: window.__kickoffTab.effort });
+        }
+        if (command === "effortlist") {
+            return call(command, data, opts).then((rtn) => {
+                const e = window.__kickoffTab?.effort;
+                if (e == null) return rtn;
+                const efforts = (rtn?.efforts ?? []).filter((s) => s.oref !== "effort:" + e.oid);
+                return { ...rtn, efforts: [...efforts, summary(e)] };
+            });
         }
         if (command === "agentprompt") {
             window.__kickoffTab.typed.push(data?.text ?? null);
@@ -181,8 +207,9 @@ const store = (h, ctx, body) =>
         ${body}`
     );
 
-// the effort the page answers with and the cached detail, together, so the tab redraws on the new one
-const SET_EFFORT = (e) => `window.__kickoffTab.effort = ${JSON.stringify(e)};
+// the effort the page answers with and the cached detail, together, so the tab redraws on the new one; a fresh
+// updatedts so the listed summary names it as the newest
+const SET_EFFORT = (e) => `window.__kickoffTab.effort = { ...${JSON.stringify(e)}, updatedts: Date.now() };
     const cache = new Map(globalStore.get(E.effortDetailAtom));
     cache.set(${JSON.stringify(`effort:${EFFORT}`)}, window.__kickoffTab.effort);
     globalStore.set(E.effortDetailAtom, cache);`;
@@ -411,6 +438,8 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             ...pending([...CHUNKS.slice(1), ADDED]),
         ];
         const auto = { state: "auto", landing: "branch", kickoff: kickoffMd, ...LINES, handoffts: now - 6 * MIN, startedts: now - 30 * MIN };
+        // a conductor handed off starts working (conductor skill), so its done brainstorm no longer reads as waiting
+        await patchAgent(h, ctx, { state: "working" });
         await setEffort(h, ctx, effort(now, chunks, auto));
         const drawn = await polishWaitFor(h, `${TAB}?.querySelector("[data-kickoff-held]") != null`, WAIT_MS);
         await h.ev(`${TAB}?.querySelector("[data-kickoff-held-toggle]")?.click()`);
@@ -538,11 +567,14 @@ export const kickoffTab = {
     ...base,
     async arrange(h) {
         await h.cdp("Emulation.setDeviceMetricsOverride", VIEWPORT);
+        // before the agent exists: auto-open offers the Initiative tab as soon as the poller reads the kickoff, and that
+        // tab's first load must already meet the fixture (the conductor is filled in once the agent has an id)
+        const hooked = await h.ev(`${HOOK_INSTALL} && (window.__kickoffTab.effort = ${JSON.stringify(effort(Date.now(), pending(CHUNKS), kickoff(Date.now(), "")))}, true)`);
         const ctx = await base.arrange(h);
         if (ctx.arrangeError != null) return ctx;
         try {
             const now = Date.now();
-            if (!(await h.ev(HOOK_INSTALL))) throw new Error("no TabRpcClient to hold the RPCs on");
+            if (!hooked) throw new Error("no TabRpcClient to hold the RPCs on");
             ctx.prevWidth = await store(
                 h,
                 ctx,
@@ -557,7 +589,18 @@ export const kickoffTab = {
                 W.openWorkspaceTab(id, { kind: "initiative", effortId: ${JSON.stringify(EFFORT)} });
                 return true;`
             );
-            if (!(await polishWaitFor(h, `${KO} != null`, WAIT_MS))) throw new Error("the Initiative tab never drew the kickoff");
+            if (!(await polishWaitFor(h, `${KO} != null`, WAIT_MS))) {
+                const diag = await store(
+                    h,
+                    ctx,
+                    `const B = await mod("app/view/agents/brainstormstore.ts");
+                    const e = globalStore.get(E.effortDetailAtom).get(${JSON.stringify(`effort:${EFFORT}`)});
+                    const s = B.getBrainstorm(id);
+                    const ws = globalStore.get(W.workspaceAtom(id));
+                    return JSON.stringify({ effort: e ? e.autonomy : "none", bs: s ? { path: s.path, kickoff: s.file?.kickoff ?? null, err: s.error } : null, tabs: ws.tabs.map((t) => t.kind), active: ws.active, dom: (${TAB}?.innerText ?? "no tab").slice(0, 200) });`
+                );
+                throw new Error(`the Initiative tab never drew the kickoff: ${diag}`);
+            }
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }

@@ -15,7 +15,7 @@ import {
     type BrainstormFile,
     type KickoffLanding,
 } from "./brainstormmodel";
-import { checkInAt, kickoffView, removedChunks, whatsLeft, type KickoffView } from "./kickoffmodel";
+import { AUTONOMY_KICKOFF, checkInAt, kickoffView, removedChunks, whatsLeft, type KickoffView } from "./kickoffmodel";
 
 // an open chunk shows this many of its newest notes; the rest stay in Hub
 export const NOTES_SHOWN = 3;
@@ -56,7 +56,6 @@ export function openChunk(rows: InitiativeChunkRow[], open: number | null | unde
     return rows.find((r) => r.n === n)?.openable ? n : null;
 }
 
-const AUTONOMY_KICKOFF = "kickoff";
 const LANDINGS: readonly string[] = ["branch", "main"] satisfies KickoffLanding[];
 
 // the tab holds the kickoff only in the conductor's own session, and only while the initiative is in it
