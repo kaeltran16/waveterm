@@ -5,8 +5,10 @@ package jarvis
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -26,6 +28,8 @@ func TestMain(m *testing.M) {
 	if err := wstore.InitWStore(); err != nil {
 		panic(err)
 	}
+	// the attention gather lists every effort in the vault, so the user's real one must not leak in
+	effortstore.UseRootForTest(filepath.Join(dir, "vault"))
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
