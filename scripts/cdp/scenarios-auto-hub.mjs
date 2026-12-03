@@ -142,11 +142,14 @@ export const autoHub = {
         `);
         await h.shot("cdp-shots/auto-hub-3-keep-going.png");
         await releaseRpc(h, "EffortAutoCommand");
+        // the workspace is whichever the app runs in, so only its presence is fixed
+        const { workspaceid, ...request } = sent.sent[0] ?? {};
         steps.push({
-            step: "3. Keep going sends EffortAutoCommand with the initiative and action keepgoing",
+            step: "3. Keep going sends EffortAutoCommand with the initiative, action keepgoing and the workspace",
             ok:
                 sent.sent.length === 1 &&
-                JSON.stringify(sent.sent[0]) === JSON.stringify({ effortoid: sent.oid, action: "keepgoing" }),
+                !!workspaceid &&
+                JSON.stringify(request) === JSON.stringify({ effortoid: sent.oid, action: "keepgoing" }),
             detail: JSON.stringify(sent),
         });
 

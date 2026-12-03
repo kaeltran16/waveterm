@@ -11,8 +11,7 @@ import { SHIPPED_CAP } from "./briefingmodel";
 import { markBriefingSeen } from "./briefingstore";
 import { LegMissing, MoreControl, NoMatch, RegionHead, REGIONS, runKindFilter } from "./briefprimitives";
 import { SHIPPED_LABEL, type BriefLine, type LineGroup, type LineTarget, type RunKindFilter } from "./briefrows";
-import { DeltaRowView, ShippedRowView } from "./briefrowviews";
-import { MONO_FAINT } from "./briefstyle";
+import { CURSOR_RING, cursorAttrs, MONO_FAINT, ROW_BORDER, TONE_TEXT, TYPE_BADGE } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 
 export function BehindRegion({
@@ -168,5 +167,130 @@ export function BehindRegion({
                 ) : null}
             </div>
         </section>
+    );
+}
+
+export function DeltaRowView({
+    line,
+    focused,
+    onOpen,
+}: {
+    line: BriefLine;
+    focused: boolean;
+    onOpen?: (e: React.MouseEvent) => void;
+}) {
+    return (
+        <div
+            data-jarvis-brief-row="delta"
+            data-peek={onOpen != null ? "" : undefined}
+            {...cursorAttrs(focused)}
+            onClick={onOpen}
+            className={cn(
+                "flex gap-[13px] py-[7px]",
+                line.note ? "items-start" : "items-center",
+                ROW_BORDER,
+                onOpen != null && "cursor-pointer hover:bg-surface-hover",
+                focused && CURSOR_RING
+            )}
+        >
+            <span
+                className={cn(
+                    "w-28 flex-none truncate font-mono text-[10.5px] font-semibold",
+                    line.note && "pt-0.5",
+                    TONE_TEXT[line.kindTone]
+                )}
+            >
+                {line.kind}
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span title={line.title} className="truncate text-[13px] text-ink-hi">
+                    {line.title}
+                </span>
+                {line.note ? (
+                    <span title={line.note} className="line-clamp-2 text-[12px] leading-4 text-ink-mid">
+                        {line.note}
+                    </span>
+                ) : null}
+                {line.detail ? <span className={cn("truncate", MONO_FAINT)}>{line.detail}</span> : null}
+            </div>
+            <span
+                className={cn(
+                    "min-w-12 flex-none whitespace-nowrap text-right font-mono text-[11px] text-ink-mid",
+                    line.note && "pt-0.5"
+                )}
+            >
+                {line.state}
+            </span>
+        </div>
+    );
+}
+
+export function ShippedRowView({
+    line,
+    focused,
+    selected,
+    onOpen,
+}: {
+    line: BriefLine;
+    focused: boolean;
+    selected: boolean;
+    onOpen?: (e: React.MouseEvent) => void;
+}) {
+    return (
+        <div
+            data-jarvis-brief-row="shipped"
+            data-peek={onOpen != null ? "" : undefined}
+            {...cursorAttrs(focused)}
+            onClick={onOpen}
+            className={cn(
+                "flex items-start gap-3 py-[7px] hover:bg-surface-hover",
+                ROW_BORDER,
+                onOpen != null ? "cursor-pointer" : "cursor-default",
+                selected && "bg-surface-selected",
+                focused && CURSOR_RING
+            )}
+        >
+            <span className="mt-1.5 h-[7px] w-[7px] flex-none rounded-full bg-success/45" />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <div className="flex min-w-0 items-start gap-2">
+                    {line.runType ? (
+                        <span
+                            className={cn(
+                                "flex-none rounded-[5px] border px-1.5 font-mono text-[10.5px] leading-[17px]",
+                                TYPE_BADGE[line.runType]
+                            )}
+                        >
+                            {line.runType}
+                        </span>
+                    ) : null}
+                    <span title={line.title} className="line-clamp-2 min-w-0 text-[13px] leading-[18px] text-ink-hi">
+                        {line.title}
+                    </span>
+                    {line.fresh ? (
+                        <span className="flex-none rounded-[5px] border border-accent/40 px-1.5 font-mono text-[10.5px] leading-4 text-accent-soft">
+                            new
+                        </span>
+                    ) : null}
+                </div>
+                {line.initiative ? (
+                    <span className="truncate font-mono text-[10.5px] text-ink-mid">
+                        {line.initiative.title}
+                        {line.initiative.chunk ? (
+                            <>
+                                <span className="text-ink-faint"> · </span>
+                                <span className="text-muted">{line.initiative.chunk}</span>
+                            </>
+                        ) : null}
+                    </span>
+                ) : null}
+                {line.detail ? <span className={cn("truncate", MONO_FAINT)}>{line.detail}</span> : null}
+            </div>
+            {line.hasReport ? (
+                <span className="flex-none pt-px font-mono text-[10.5px] text-ink-mid">report</span>
+            ) : null}
+            <span className="min-w-12 flex-none whitespace-nowrap pt-px text-right font-mono text-[11px] text-ink-mid">
+                {line.state}
+            </span>
+        </div>
     );
 }

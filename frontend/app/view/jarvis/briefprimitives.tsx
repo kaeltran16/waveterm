@@ -2,19 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Brief's region primitives: the head, the filter, the frame with its written absence, the overflow
-// control, the queue summary, the initiative context menu and the live Runs row. briefsurface.tsx and its
-// region components compose these; nothing here reads the briefing itself.
+// control and the initiative context menu. briefsurface.tsx and its region components compose these;
+// nothing here reads the briefing itself.
 
 import { contextMenuAtom, ContextMenuModel } from "@/app/store/contextmenu";
 import { globalStore } from "@/app/store/jotaiStore";
-import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
-import { runAtom } from "@/app/view/agents/channelsstore";
-import { projectsAtom } from "@/app/view/agents/projectsstore";
-import { confirmCancelRun } from "@/app/view/agents/runactions";
-import { leadAsker, leadWorker, liveWorkers } from "@/app/view/agents/runmodel";
 import { cn } from "@/util/util";
-import { atom, useAtomValue, type Atom } from "jotai";
+import { useAtomValue } from "jotai";
 import {
     Archive,
     ArchiveRestore,
@@ -29,20 +23,9 @@ import {
     Trash2,
 } from "lucide-react";
 import { useRef, type ReactNode } from "react";
-import { type QueueSummary } from "./briefingmodel";
 import type { EffortOps } from "./briefmutations";
-import {
-    filterAsMenu,
-    projectName,
-    RUN_KIND_FILTERS,
-    runRowFace,
-    type BriefLine,
-    type RunKindFilter,
-} from "./briefrows";
-import { RunRowView } from "./briefrowviews";
+import { filterAsMenu, RUN_KIND_FILTERS, type BriefLine, type RunKindFilter } from "./briefrows";
 import { LINK_BTN, MONO_FAINT, REGION_LABEL } from "./briefstyle";
-import { briefUndo } from "./briefundo";
-import { briefEffortIndexAtom } from "./jarvisstore";
 
 export const REGIONS = {
     waiting: {
@@ -294,47 +277,6 @@ export function MoreControl({ n, expanded, onToggle }: { n: number; expanded: bo
     );
 }
 
-export function QueueSummaryView({
-    summary,
-    count,
-    expanded,
-    error,
-    onToggle,
-}: {
-    summary: QueueSummary;
-    count: number;
-    expanded: boolean;
-    error: boolean;
-    onToggle: () => void;
-}) {
-    return (
-        <div className="grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-border bg-surface py-[9px] pl-3 pr-[11px]">
-            <span className={cn("self-stretch rounded-[2px]", error ? "bg-error" : "bg-asking")} />
-            <span className="min-w-0">
-                <span data-jarvis-brief-summary-title className="block truncate text-[13px] font-semibold text-ink-hi">
-                    {summary.title}
-                </span>
-                <span
-                    data-jarvis-brief-summary-detail
-                    className="mt-0.5 block truncate font-mono text-[10.5px] text-ink-mid"
-                >
-                    {summary.detail}
-                </span>
-            </span>
-            <button
-                type="button"
-                aria-expanded={expanded}
-                aria-controls="jarvis-attention-details"
-                onClick={onToggle}
-                data-jarvis-brief-attention-summary
-                className="flex-none cursor-pointer rounded-[7px] border border-edge-mid bg-surface-raised px-2.5 py-1 font-mono text-[10.5px] font-semibold text-ink-mid hover:border-edge-strong hover:bg-surface-hover hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-                {expanded ? "Hide" : `Review ${count}`}
-            </button>
-        </div>
-    );
-}
-
 // the key the fresh and entrance sets are built with: a line's id minus its region prefix
 export const keyOf = (line: BriefLine) => line.id.slice(line.id.indexOf(":") + 1);
 
@@ -428,69 +370,4 @@ export function showInitiativeMenu(line: BriefLine, ev: React.MouseEvent, acts: 
         }
     }
     ContextMenuModel.getInstance().showContextMenu(items, ev);
-}
-
-// A Runs row reads its live run and the roster, and hooks cannot run inside the region's map, so the row
-// is its own component.
-const NO_RUN = atom<Run | undefined>(undefined);
-export function BriefRunRow({
-    model,
-    line,
-    focused,
-    fresh,
-    selected,
-    onOpenSheet,
-    onOpenChunk,
-}: {
-    model: AgentsViewModel;
-    line: BriefLine;
-    focused: boolean;
-    fresh: boolean;
-    selected: boolean;
-    onOpenSheet?: (e?: React.MouseEvent) => void; // the answer button opens the sheet with no gesture
-    onOpenChunk: (effortOref: string, chunk: string) => void;
-}) {
-    const run = useAtomValue((line.runOid ? runAtom(line.runOid) : NO_RUN) as Atom<Run | undefined>);
-    const agents = useAtomValue(model.agentsAtom);
-    const projects = useAtomValue(projectsAtom);
-    const index = useAtomValue(briefEffortIndexAtom);
-    const asking = run != null ? leadAsker(run, agents) != null : line.state === "asking";
-    const face = runRowFace({
-        line,
-        run,
-        asking,
-        project: projectName(run?.projectpath ?? "", projects),
-        effort: run?.effortref != null ? index.get(run.effortref.effortoid) : undefined,
-    });
-    return (
-        <RunRowView
-            line={line}
-            face={face}
-            focused={focused}
-            fresh={fresh}
-            selected={selected}
-            onOpenSheet={onOpenSheet}
-            onOpenChunk={() => onOpenChunk(face.effortOref, face.chunk)}
-            onAnswer={() => {
-                if (face.answer === "agent" && line.agentId != null) {
-                    jumpToAgent(model, line.agentId);
-                } else if (face.answer === "sheet") {
-                    onOpenSheet?.();
-                }
-            }}
-            onOpenAgent={() => {
-                const worker = run != null ? leadWorker(run, agents) : undefined;
-                const id = worker?.id ?? line.agentId;
-                if (id == null) {
-                    briefUndo.notify("No live session to open.");
-                    return;
-                }
-                jumpToAgent(model, id);
-            }}
-            onStop={() =>
-                run != null &&
-                confirmCancelRun(run.channeloid ?? "", run.id, liveWorkers(run, agents).length, briefUndo.error)
-            }
-        />
-    );
 }

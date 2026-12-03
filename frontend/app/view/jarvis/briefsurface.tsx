@@ -104,13 +104,10 @@ import {
     kindFilterShown,
     kindLabels,
     lineKindCounts,
-    liveRunKindCounts,
     projectCountLabels,
     queueLine,
     runKindCounts,
     runKindLegs,
-    sessionLine,
-    sessionWindow,
     SHIPPED_LABEL,
     sinceLabel,
     waitingSummary,
@@ -119,6 +116,7 @@ import {
     type LineTarget,
     type RunKindFilter,
 } from "./briefrows";
+import { liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
 import { RunsRegion } from "./briefruns";
 import { BriefSheet } from "./briefsheet";
 import { REGION_LABEL } from "./briefstyle";

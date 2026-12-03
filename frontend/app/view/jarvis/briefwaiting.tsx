@@ -8,10 +8,9 @@ import { cn } from "@/util/util";
 import { AnimatePresence, motion } from "motion/react";
 import { INITIATIVE_CHECKIN_KIND } from "./autonomymodel";
 import { queueActions, type QueueAct, type QueueRow, type QueueSummary } from "./briefingmodel";
-import { keyOf, NoMatch, QueueSummaryView, Region } from "./briefprimitives";
+import { keyOf, NoMatch, Region } from "./briefprimitives";
 import type { BriefLine } from "./briefrows";
-import { WaitingRow } from "./briefrowviews";
-import { SMALL_BTN } from "./briefstyle";
+import { CURSOR_RING, cursorAttrs, ROW_BORDER, SMALL_BTN, TONE_TEXT } from "./briefstyle";
 
 export function WaitingRegion({
     queue,
@@ -127,5 +126,145 @@ export function WaitingRegion({
                 </div>
             ) : null}
         </Region>
+    );
+}
+
+export function WaitingRow({
+    line,
+    focused,
+    fresh,
+    acts,
+    pulse,
+    onOpen,
+    onAct,
+}: {
+    line: BriefLine;
+    focused: boolean;
+    fresh: boolean;
+    acts: QueueAct[];
+    // the attention glow on the kind word, until the row is answered (an initiative's check-in)
+    pulse?: boolean;
+    onOpen?: (e: React.MouseEvent) => void;
+    onAct: (act: QueueAct) => void;
+}) {
+    return (
+        <div
+            data-jarvis-brief-row="queue"
+            data-peek={onOpen != null ? "" : undefined}
+            {...cursorAttrs(focused)}
+            onClick={onOpen}
+            className={cn(
+                "flex items-center gap-[13px] py-1.5 hover:bg-surface-hover",
+                ROW_BORDER,
+                onOpen != null && "cursor-pointer",
+                focused && CURSOR_RING,
+                fresh && "fresh-mark"
+            )}
+        >
+            <span className="w-[92px] flex-none truncate">
+                <span
+                    data-jarvis-queue-kind
+                    className={cn(
+                        "font-mono text-[10.5px] font-semibold tracking-[.02em]",
+                        TONE_TEXT[line.kindTone],
+                        pulse && "pulse-glow"
+                    )}
+                >
+                    {line.kind}
+                </span>
+            </span>
+            <span className="flex min-w-0 flex-1 flex-col">
+                <span
+                    title={line.why ? `${line.title} — ${line.why}` : line.title}
+                    className="truncate text-[13px] text-ink-hi"
+                >
+                    {line.title}
+                    {line.why ? <span className="text-ink-mid"> — {line.why}</span> : null}
+                </span>
+                {line.detail ? (
+                    <span
+                        data-jarvis-queue-latest
+                        title={line.detail}
+                        className="truncate font-mono text-[11px] text-muted"
+                    >
+                        {line.detail}
+                    </span>
+                ) : null}
+            </span>
+            <span className="w-[200px] flex-none truncate text-right font-mono text-[11px] text-ink-mid">
+                {line.meta}
+            </span>
+            {/* one width for every row, the width of "just now" at 11px mono, so the column stays aligned */}
+            <span
+                data-jarvis-queue-age
+                className={cn(
+                    "w-[58px] flex-none whitespace-nowrap text-right font-mono text-[11px] font-semibold",
+                    TONE_TEXT[line.kindTone]
+                )}
+            >
+                {line.age}
+            </span>
+            {acts.map((act) => (
+                <button
+                    key={act.kind}
+                    type="button"
+                    data-jarvis-queue-act={act.kind}
+                    data-primary={act.primary ? "" : undefined}
+                    onClick={(e) => {
+                        e.stopPropagation();
+                        onAct(act);
+                    }}
+                    className={cn(
+                        "min-w-[66px] flex-none cursor-pointer whitespace-nowrap rounded-[6px] border px-1.5 py-[3px] font-mono text-[10.5px] font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                        act.primary
+                            ? "border-accent bg-accent font-bold text-background hover:border-accent-300 hover:bg-accent-300"
+                            : "border-edge-mid text-secondary hover:border-edge-strong hover:text-ink-hi"
+                    )}
+                >
+                    {act.label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+export function QueueSummaryView({
+    summary,
+    count,
+    expanded,
+    error,
+    onToggle,
+}: {
+    summary: QueueSummary;
+    count: number;
+    expanded: boolean;
+    error: boolean;
+    onToggle: () => void;
+}) {
+    return (
+        <div className="grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-border bg-surface py-[9px] pl-3 pr-[11px]">
+            <span className={cn("self-stretch rounded-[2px]", error ? "bg-error" : "bg-asking")} />
+            <span className="min-w-0">
+                <span data-jarvis-brief-summary-title className="block truncate text-[13px] font-semibold text-ink-hi">
+                    {summary.title}
+                </span>
+                <span
+                    data-jarvis-brief-summary-detail
+                    className="mt-0.5 block truncate font-mono text-[10.5px] text-ink-mid"
+                >
+                    {summary.detail}
+                </span>
+            </span>
+            <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls="jarvis-attention-details"
+                onClick={onToggle}
+                data-jarvis-brief-attention-summary
+                className="flex-none cursor-pointer rounded-[7px] border border-edge-mid bg-surface-raised px-2.5 py-1 font-mono text-[10.5px] font-semibold text-ink-mid hover:border-edge-strong hover:bg-surface-hover hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            >
+                {expanded ? "Hide" : `Review ${count}`}
+            </button>
+        </div>
     );
 }

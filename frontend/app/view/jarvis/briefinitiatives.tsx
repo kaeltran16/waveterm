@@ -4,17 +4,20 @@
 // Initiatives: one row per initiative, the open one revealing its plan inline (with the rename field in
 // its title), plus the chunk sidebar that the plan's selected chunk opens beside the regions.
 
-import { cardVariants, MOTION, paneReveal } from "@/app/element/motiontokens";
+import { useChangeFlash } from "@/app/element/motionhooks";
+import { cardVariants, changeFlashClass, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { getSettingsKeyAtom } from "@/app/store/global";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
+import { ChevronDown, ChevronRight, Pause } from "lucide-react";
 import { AnimatePresence, motion, type Variants } from "motion/react";
+import type { ReactNode } from "react";
+import type { AutonomyFace } from "./autonomymodel";
 import type { RunMutation } from "./briefmutations";
 import { couldNotRead, filterSlot, keyOf, LegMissing, MoreControl, NoMatch, Region, REGIONS } from "./briefprimitives";
 import type { BriefLine, LineTarget } from "./briefrows";
-import { InitiativeRow } from "./briefrowviews";
-import { LINK_BTN } from "./briefstyle";
+import { CURSOR_RING, cursorAttrs, LINK_BTN, MONO_FAINT, SMALL_BTN, TONE_TEXT } from "./briefstyle";
 import { briefUndo, noteKey } from "./briefundo";
 import { ChunkSidebar } from "./chunksidebar";
 import type { FeedEntry } from "./effortfeed";
@@ -24,7 +27,8 @@ import { isFlatPlan, type DetailRow, type TrackerRow } from "./inlinetracker";
 import { InitiativeDetail, type TrackerEdits } from "./inlinetrackerview";
 import { ticketUrl } from "./jiraticket";
 import { openOrPeek, openOrPeekAddress } from "./openref";
-import { TicketBar } from "./ticketbarview";
+import { ProgressBar } from "./progressbar";
+import { TicketBar, TicketKeyLink } from "./ticketbarview";
 
 // The plan reveal clips only while its height animates: left clipped, it cut off the chunk and stage menus
 // that drop below the card's edge.
@@ -397,5 +401,233 @@ export function BriefChunkPane({
                 />
             ) : null}
         </AnimatePresence>
+    );
+}
+
+// Work on / Go to it. In flow at a fixed width and shown by opacity, so the row never reflows under the
+// cursor, and a hidden button can still be tabbed to.
+function WorkOnButton({ resume, focused, onWork }: { resume: InitiativeResume; focused: boolean; onWork: () => void }) {
+    const go = resume.kind === "go";
+    return (
+        <button
+            type="button"
+            data-jarvis-work-on={resume.kind}
+            title={go ? "Go to the agent open on this initiative (w)" : "Work on this in a new agent (w)"}
+            onClick={(e) => {
+                e.stopPropagation();
+                onWork();
+            }}
+            className={cn(
+                "flex w-[84px] flex-none cursor-pointer items-center justify-center gap-1.5 rounded-[6px] border py-[3px] font-mono text-[10.5px] font-semibold opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                go
+                    ? "border-success/45 bg-success/12 text-success"
+                    : "border-accent/45 bg-accentbg text-accent-soft hover:text-accent-50",
+                focused && "opacity-100"
+            )}
+        >
+            {go ? "Go to it" : "Work on"}
+            <span className="rounded-[4px] border border-current/35 px-1 text-[10.5px] leading-[15px]">w</span>
+        </button>
+    );
+}
+
+// Run autonomously's column: every live row holds it, so the meta and state columns line up row to row
+const RUN_AUTO_SLOT = "w-[124px] flex-none";
+
+// Run autonomously, on a row the conductor does not drive. Shown like Work on: by hover or the cursor.
+function RunAutonomouslyButton({ focused, onRun }: { focused: boolean; onRun: () => void }) {
+    return (
+        <button
+            type="button"
+            data-jarvis-run-autonomously
+            title="Start a kickoff; then the conductor works it alone"
+            onClick={(e) => {
+                e.stopPropagation();
+                onRun();
+            }}
+            className={cn(
+                SMALL_BTN,
+                RUN_AUTO_SLOT,
+                "whitespace-nowrap font-mono opacity-0 group-hover:opacity-100 focus-visible:opacity-100",
+                focused && "opacity-100"
+            )}
+        >
+            Run autonomously
+        </button>
+    );
+}
+
+// the state word of an initiative the conductor drives: a live dot while it works, pause bars while it waits
+function AutonomyMark({ mark }: { mark: AutonomyFace["mark"] }) {
+    if (mark === "live") {
+        return <span className="h-1.5 w-1.5 flex-none rounded-full bg-accent ring-[3px] ring-accent/20" />;
+    }
+    if (mark === "paused") {
+        return <Pause size={9} aria-hidden className="flex-none" />;
+    }
+    return null;
+}
+
+// the line under an autonomous initiative's title: the conductor's latest move, or who paused it and when
+function AutonomyLine({ face }: { face: AutonomyFace }) {
+    return (
+        <div
+            data-jarvis-autonomy-line
+            className={cn("flex min-w-0 items-baseline gap-2 pl-[105px] pr-[110px]", MONO_FAINT)}
+        >
+            <span className={cn("flex-none", face.who === "conductor" ? "text-accent-soft" : "text-ink-mid")}>
+                {face.who}
+            </span>
+            {face.when !== "" ? <span className="flex-none text-ink-mid">{face.when}</span> : null}
+            <span title={face.text} className="min-w-0 truncate">
+                {face.text}
+            </span>
+        </div>
+    );
+}
+
+export function InitiativeRow({
+    line,
+    focused,
+    fresh,
+    expanded,
+    titleSlot,
+    resume,
+    onOpen,
+    onWork,
+    onRunAutonomously,
+    onContextMenu,
+}: {
+    line: BriefLine;
+    focused: boolean;
+    fresh: boolean;
+    expanded: boolean;
+    // the rename input replaces the title in place, keeping the progress, meta and state columns
+    titleSlot?: ReactNode;
+    // where the initiative was left and what Work on does; absent on an archived initiative
+    resume?: InitiativeResume;
+    onOpen: () => void;
+    onWork?: () => void;
+    // offered on a live initiative the conductor does not drive
+    onRunAutonomously?: () => void;
+    onContextMenu?: (e: React.MouseEvent) => void;
+}) {
+    const p = line.progress ?? { done: 0, total: 0, pct: 0 };
+    const site = useAtomValue(getSettingsKeyAtom("jira:site"));
+    const ticket = line.ticket ?? "";
+    const auto = line.autonomy;
+    // the conductor moving the initiative to another state washes the word once
+    const stateFlash = useChangeFlash(auto?.state);
+    return (
+        <div
+            role="button"
+            tabIndex={-1}
+            aria-expanded={expanded}
+            aria-label={expanded ? `Collapse ${line.title}` : `Open ${line.title}`}
+            data-jarvis-brief-row="initiative"
+            {...cursorAttrs(focused)}
+            onClick={onOpen}
+            onContextMenu={onContextMenu}
+            className={cn(
+                "group relative flex cursor-pointer flex-col gap-[3px] border px-[11px] py-[7px]",
+                expanded
+                    ? "rounded-t-[10px] border-border bg-surface-selected"
+                    : "rounded-[9px] border-transparent border-b-edge-faint hover:bg-surface-hover",
+                focused && CURSOR_RING,
+                fresh && "fresh-mark"
+            )}
+        >
+            <div className="flex min-w-0 items-center gap-[13px]">
+                <span className="flex w-[92px] flex-none items-center gap-[7px]">
+                    <ProgressBar
+                        pct={p.pct}
+                        tone={line.stateTone === "asking" ? "asking" : "success"}
+                        className="h-1 min-w-0 flex-1 rounded-[2px]"
+                    />
+                    <span className="flex-none font-mono text-[10.5px] text-ink-mid">
+                        {p.done}/{p.total}
+                    </span>
+                </span>
+                {titleSlot ?? (
+                    <span
+                        title={line.note ? `${line.title} — ${line.note}` : line.title}
+                        className="min-w-0 flex-1 truncate text-[13px] text-ink-hi"
+                    >
+                        {line.title}
+                        {line.note ? <span className="text-ink-mid"> — {line.note}</span> : null}
+                    </span>
+                )}
+                <span
+                    data-jarvis-brief-meta
+                    className="w-[190px] flex-none truncate text-right font-mono text-[11px] text-ink-mid"
+                >
+                    {ticket !== "" && line.meta.startsWith(ticket) ? (
+                        <>
+                            <TicketKeyLink ticketKey={ticket} url={ticketUrl(site, ticket)} />
+                            {line.meta.slice(ticket.length)}
+                        </>
+                    ) : (
+                        line.meta
+                    )}
+                </span>
+                <span
+                    data-jarvis-initiative-state={auto != null ? auto.state : undefined}
+                    className={cn(
+                        "flex w-[76px] flex-none items-center justify-end gap-1.5 truncate text-right font-mono text-[11px] font-semibold",
+                        TONE_TEXT[line.stateTone],
+                        stateFlash && changeFlashClass
+                    )}
+                >
+                    {auto != null ? <AutonomyMark mark={auto.mark} /> : null}
+                    {line.state}
+                </span>
+                {auto == null && onRunAutonomously != null ? (
+                    <RunAutonomouslyButton focused={focused} onRun={onRunAutonomously} />
+                ) : null}
+                {auto != null ? (
+                    // the conductor works it, so there is nothing to start or Work on; the columns keep their width
+                    <>
+                        <span className={RUN_AUTO_SLOT} />
+                        <span className="w-[84px] flex-none" />
+                    </>
+                ) : resume != null && onWork != null ? (
+                    <WorkOnButton resume={resume} focused={focused} onWork={onWork} />
+                ) : null}
+                {expanded ? (
+                    <ChevronDown size={12} aria-hidden className="flex-none text-muted" />
+                ) : (
+                    <ChevronRight size={12} aria-hidden className="flex-none text-muted" />
+                )}
+            </div>
+            {auto != null ? (
+                <AutonomyLine face={auto} />
+            ) : resume != null ? (
+                // lined up under the title, past the progress column
+                <div className={cn("flex min-w-0 items-baseline gap-2 pl-[105px] pr-[110px]", MONO_FAINT)}>
+                    <span
+                        className={cn(
+                            "flex flex-none items-center gap-[5px]",
+                            resume.kind === "go" ? "text-success" : "text-ink-mid"
+                        )}
+                    >
+                        <span
+                            className={cn(
+                                "h-1.5 w-1.5 rounded-full",
+                                resume.kind === "go" ? "bg-success" : "bg-ink-faint"
+                            )}
+                        />
+                        {resume.status}
+                    </span>
+                    {resume.kind === "work" && resume.when !== "" ? (
+                        <>
+                            <span className="flex-none text-ink-mid">{resume.when}</span>
+                            <span title={resume.note} className="min-w-0 truncate">
+                                {resume.note}
+                            </span>
+                        </>
+                    ) : null}
+                </div>
+            ) : null}
+        </div>
     );
 }

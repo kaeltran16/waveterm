@@ -39,3 +39,17 @@ export const CURSOR_RING = "ring-1 ring-inset ring-accent/70";
 export function cursorAttrs(focused: boolean) {
     return { "data-jarvis-brief-cursor": focused ? "true" : undefined };
 }
+
+// a run's state dot, live and asking pulse
+export const RUN_DOT = {
+    live: "bg-success pulse-dot-slow",
+    asking: "bg-asking pulse-dot-slow",
+    done: "bg-success/45",
+    idle: "bg-feed-glyph",
+};
+// the run kind badge, on a Runs row and a Shipped row
+export const TYPE_BADGE = {
+    orchestrator: "border-accent-soft/35 text-accent-soft",
+    agent: "border-edge-mid text-ink-mid",
+    "quick run": "border-edge-mid text-secondary",
+};
