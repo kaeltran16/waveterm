@@ -3,7 +3,11 @@
 // question marks the conductor's pick, and the done kickoff skips the builder check for an approve bar whose Hand off
 // sends the record to the initiative. The effortauto RPC is held, so no conductor or initiative is touched.
 
+import { appendFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { assistantText, userText } from "./agent-page-fixtures.mjs";
 import { BS_KIT } from "./scenarios-brainstorm.mjs";
+import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
 import { NEW_RUN } from "./scenarios-shared.mjs";
 
 const TOPIC = "auto-kickoff";
@@ -227,4 +231,329 @@ scenario.teardown = async (h, ctx) => {
     return teardown(h, ctx);
 };
 
-export const AUTO_KICKOFF_SCENARIOS = [scenario];
+// --- kickoff-card: the Rendered transcript's Kickoff card (docs/superpowers/plans/2026-12-03-kickoff-pane.md task 4,
+// boards R1, R1b and S7). A fixture roster agent in Rendered conducts a real initiative made over RPC (its conductor
+// binding through devmock's devMockEffortsAtom); its brainstorm.json is the kickoff. The arrival opens the Initiative
+// tab, which folds the card to its row; collapsing the pane opens it. A picked answer is recorded in the page and never
+// reaches an agent. The hand off is played by writing the done file, the approved line and the initiative's autonomy
+// record into the detail cache, since no conductor runs here.
+const CARD_NAME = "kickoff-card";
+const CARD_TITLE = "Consumer lag paging";
+const CARD_CHUNKS = ["Map consumer groups to owners", "Lag rate rule", "Planned-pause silence", "Owner routing", "Drop the old alert"];
+const CARD_RECORD = {
+    done: "Every consumer group pages its owning team before it drops data.",
+    notdoing: "No new dashboards; no change to the platform on-call rota.",
+    failedif: "A planned pause pages anyone.",
+};
+const CARD_Q = {
+    n: 3,
+    part: "failedif",
+    text: "What would make this a failure even if it works?",
+    why: "Paging through planned consumer pauses is what got the last attempt turned off.",
+    options: [
+        { label: "A planned pause pages anyone", pick: true },
+        { label: "A page reaches the wrong team" },
+        { label: "Lag checks slow the brokers down" },
+    ],
+};
+const CARD_PROMPT = "You are the conductor for the initiative Consumer lag paging. Run its kickoff with the user.";
+const cardParts = (yours) =>
+    [
+        ["done", "Done when"],
+        ["notdoing", "Not doing"],
+        ["failedif", "Failed if"],
+        ["landing", "Where it lands"],
+    ].map(([id, title]) => ({ id, title, state: yours.includes(id) ? "yours" : "open", body: CARD_RECORD[id] ?? "" }));
+const cardFile = (effort, over) => ({
+    v: 1,
+    title: CARD_TITLE,
+    spec: "",
+    question: null,
+    working: null,
+    parts: cardParts(["done", "notdoing"]),
+    history: [],
+    done: false,
+    check: null,
+    run: null,
+    ...over,
+    kickoff: { effort, done: CARD_RECORD.done, notdoing: CARD_RECORD.notdoing, failedif: "", landing: null, ...over.kickoff },
+});
+const CARD_ASKING = (e) => cardFile(e, { question: CARD_Q });
+const CARD_WRITING = (e) =>
+    cardFile(e, {
+        working: "Sizing the chunks.",
+        parts: cardParts(["done", "notdoing", "failedif"]),
+        kickoff: { failedif: CARD_RECORD.failedif },
+    });
+const CARD_READY = (e) =>
+    cardFile(e, {
+        done: true,
+        parts: cardParts(["done", "notdoing", "failedif", "landing"]),
+        kickoff: { failedif: CARD_RECORD.failedif, landing: "branch" },
+    });
+const CARD_ROWS = [
+    ["Done when", CARD_RECORD.done],
+    ["Not doing", CARD_RECORD.notdoing],
+    ["Failed if", CARD_RECORD.failedif],
+    ["Lands on", "The initiative branch, merged once at the end."],
+];
+const cardShot = (n, what) => `cdp-shots/${CARD_NAME}-${n}-${what}.png`;
+// longer than the card's AutoHeight grow and its ViewSwap, so a shot shows the card settled
+const CARD_SETTLE_MS = 900;
+
+const { writeFile: rbsWrite, recordSends, waitSent, agentPage, polishWaitFor, HOST, RV, WAIT_MS } = RBS_KIT;
+const KICKOFF = `${HOST}?.querySelector("[data-rendered-kickoff]")`;
+const HANDED_OFF = `${RV}?.querySelector("[data-kickoff-handed-off]")`;
+const PILL = `${RV}?.querySelector('[data-arc-message="conductor"]')`;
+const FLAT_FN = `const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();`;
+
+// the Kickoff card as drawn: folded or its phase, its head, its lines, the asked question and the ready controls
+const readCard = (h) =>
+    h.ev(`(() => {
+        ${FLAT_FN}
+        const card = ${KICKOFF};
+        const btn = (sel) => {
+            const b = card?.querySelector(sel);
+            return b ? { disabled: b.disabled } : null;
+        };
+        return {
+            host: ${HOST}?.getAttribute("data-rendered-bs-card") ?? null,
+            shape: card?.getAttribute("data-rendered-kickoff") ?? null,
+            head: flat(card?.querySelector("[data-rendered-bs-head]")),
+            chip: flat(card?.querySelector("[data-rendered-bs-chip]")),
+            status: flat(card?.querySelector("[data-rendered-bs-status]")),
+            open: card?.querySelector("[data-rendered-kickoff-open]") != null,
+            body: card?.querySelector("[data-rendered-bs-body]") != null,
+            warning: card?.querySelector("[data-rendered-bs-frame]")?.className.includes("border-warning") ?? false,
+            lines: [...(card?.querySelectorAll("[data-rendered-kickoff-line]") ?? [])].map((l) => [flat(l.firstElementChild), flat(l.lastElementChild)]),
+            asked: flat(card?.querySelector("[data-rendered-kickoff-asked] > span")),
+            question: flat(card?.querySelector("[data-rendered-bs-q-text]")),
+            why: flat(card?.querySelector("[data-rendered-bs-q-why]")),
+            options: [...(card?.querySelectorAll("[data-rendered-bs-option-row]") ?? [])].map(flat),
+            hint: flat(card?.querySelector("[data-rendered-kickoff-hint]")),
+            working: flat(card?.querySelector("[data-rendered-kickoff-working]")),
+            keepTalking: btn("[data-rendered-bs-keep-talking]"),
+            handoff: btn("[data-rendered-bs-handoff]"),
+        };
+    })()`);
+
+// the agent's workspace pane: its tab keys, the active one, and whether it is collapsed
+const workspace = (h, ctx) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        const M = await mod("app/view/agents/workspacemodel.ts");
+        const ws = globalStore.get(W.workspaceAtom(${JSON.stringify(ctx.agentId)}));
+        return { tabs: ws.tabs.map(M.tabKey), active: ws.active, collapsed: ws.collapsed };`
+    );
+const setCollapsed = (h, ctx, on) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        W.setWorkspaceCollapsed(${JSON.stringify(ctx.agentId)}, ${on});
+        return true;`
+    );
+
+// polls `read` until want holds; the last read either way
+async function until(read, want) {
+    let r = await read();
+    for (const start = Date.now(); !want(r) && Date.now() - start < WAIT_MS; ) {
+        await polishNap(250);
+        r = await read();
+    }
+    return r;
+}
+
+const cardOpts = {};
+const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) => {
+    const effortId = ctx.effortId;
+    const tabKey = `initiative:${effortId}`;
+    await agentPage(
+        h,
+        `const D = await mod("app/view/agents/devmock.ts");
+        if (!("__kickoffCardEffortsPrev" in window)) window.__kickoffCardEffortsPrev = globalStore.get(D.devMockEffortsAtom);
+        globalStore.set(D.devMockEffortsAtom, [{
+            oref: ${JSON.stringify(`effort:${effortId}`)},
+            title: ${JSON.stringify(CARD_TITLE)},
+            status: "active",
+            done: 0,
+            total: ${CARD_CHUNKS.length},
+            updatedts: Date.now(),
+            autonomy: { state: "kickoff", conductor: ${JSON.stringify(`tab:${ctx.agentId}`)} },
+        }]);
+        return true;`
+    );
+
+    await step("1. a kickoff's arrival opens the Initiative tab, not the Brainstorm tab", async () => {
+        const ws = await until(() => workspace(h, ctx), (w) => w.active === tabKey);
+        await h.shot(cardShot(1, "arrival"));
+        return [ws.active === tabKey && !ws.tabs.includes("brainstorm") && !ws.collapsed, ws];
+    });
+
+    await step("2. while that tab shows, the card is its row: Kickoff, the initiative, Needs your input, “Failed if · 2 of 4 settled”, Open initiative", async () => {
+        const c = await until(() => readCard(h), (c) => c.shape === "row" && c.status !== "" && c.head.includes(CARD_TITLE));
+        await h.shot(cardShot(2, "row-asking"));
+        const ok =
+            c.host === "kickoff" &&
+            c.shape === "row" &&
+            !c.body &&
+            c.warning &&
+            c.head.startsWith(`Kickoff ${CARD_TITLE}`) &&
+            c.chip === "Needs your input" &&
+            c.status === "Failed if · 2 of 4 settled" &&
+            c.open;
+        return [ok, c];
+    });
+
+    await step("3. the pane collapsed opens the card: the settled lines, Failed if's question with why, three answers with the conductor's pick, “Or answer in the message box below.”", async () => {
+        await setCollapsed(h, ctx, true);
+        const c = await until(() => readCard(h), (c) => c.shape === "asking" && c.options.length === 3);
+        await polishNap(CARD_SETTLE_MS);
+        await h.ev(`${KICKOFF}?.scrollIntoView({ block: "end" })`);
+        await h.shot(cardShot(3, "open-asking"));
+        const ok =
+            JSON.stringify(c.lines) === JSON.stringify(CARD_ROWS.slice(0, 2)) &&
+            c.asked === "Failed if" &&
+            c.question === CARD_Q.text &&
+            c.why === CARD_Q.why &&
+            c.options[0]?.includes(CARD_Q.options[0].label) &&
+            c.options[0]?.includes("Conductor’s pick") &&
+            !c.options[1]?.includes("pick") &&
+            c.hint === "Or answer in the message box below.";
+        return [ok, c];
+    });
+
+    await step("4. an answer click sends that answer to the conductor (recorded, never delivered)", async () => {
+        await recordSends(h);
+        const clicked = await h.ev(`(() => {
+            const b = ${KICKOFF}?.querySelector('[data-rendered-bs-option="0"]');
+            if (!b || b.disabled) return false;
+            b.click();
+            return true;
+        })()`);
+        const line = await waitSent(h, 0);
+        return [clicked && line === CARD_Q.options[0].label, { clicked, line }];
+    });
+
+    await step("5. writing (S7): the row reads the conductor's step with the settled count, and no chip", async () => {
+        await setCollapsed(h, ctx, false);
+        rbsWrite(ctx, CARD_WRITING(effortId));
+        const c = await until(() => readCard(h), (c) => c.shape === "row" && c.status.startsWith("Sizing"));
+        await h.shot(cardShot(5, "row-writing"));
+        return [c.status === "Sizing the chunks · 3 of 4 settled" && c.chip === "" && !c.warning, c];
+    });
+
+    await step("6. ready (S7): the row reads Ready to hand off, “All 4 settled · 5 chunks”; opened, the four lines, Keep talking and Hand off", async () => {
+        rbsWrite(ctx, CARD_READY(effortId));
+        const row = await until(() => readCard(h), (c) => c.shape === "row" && c.chip === "Ready to hand off");
+        await h.shot(cardShot(6, "row-ready"));
+        await setCollapsed(h, ctx, true);
+        const open = await until(() => readCard(h), (c) => c.shape === "ready" && c.handoff != null);
+        await polishNap(CARD_SETTLE_MS);
+        await h.ev(`${KICKOFF}?.scrollIntoView({ block: "end" })`);
+        await h.shot(cardShot(6, "open-ready"));
+        await setCollapsed(h, ctx, false);
+        const ok =
+            row.status === `All 4 settled · ${CARD_CHUNKS.length} chunks` &&
+            row.warning &&
+            JSON.stringify(open.lines) === JSON.stringify(CARD_ROWS) &&
+            open.keepTalking?.disabled === false &&
+            open.handoff?.disabled === false;
+        return [ok, { row, open }];
+    });
+
+    await step("7. handed off: the approved line reads “Kickoff handed off” with the chunks, the landing and kickoff.md, which opens in a File tab; the live card is gone", async () => {
+        const kickoffMd = join(ctx.dir, "kickoff.md");
+        writeFileSync(kickoffMd, `# ${CARD_TITLE}\n`);
+        appendFileSync(ctx.transcript, `${userText("brainstorm: approved")}\n${assistantText("Handed off; starting chunk 1.")}\n`);
+        const seeded = await agentPage(
+            h,
+            `const E = await mod("app/view/jarvis/effortstore.ts");
+            const oref = ${JSON.stringify(`effort:${effortId}`)};
+            const next = new Map(globalStore.get(E.effortDetailAtom));
+            const cur = next.get(oref);
+            if (cur == null) return false;
+            next.set(oref, { ...cur, autonomy: { state: "auto", conductor: ${JSON.stringify(`tab:${ctx.agentId}`)}, landing: "branch", kickoff: ${JSON.stringify(kickoffMd)}, baseline: ${CARD_CHUNKS.length} } });
+            globalStore.set(E.effortDetailAtom, next);
+            return true;`
+        );
+        const drawn = await polishWaitFor(h, `(${HANDED_OFF}?.innerText ?? "").includes("lands on")`, WAIT_MS);
+        const gone = await polishWaitFor(h, `${KICKOFF} == null`, WAIT_MS);
+        const row = await h.ev(`(() => {
+            ${FLAT_FN}
+            const r = ${HANDED_OFF};
+            r?.scrollIntoView({ block: "center" });
+            return { text: flat(r), line: flat(r?.querySelector("[data-kickoff-handed-off-line]")), file: flat(r?.querySelector("[data-kickoff-handed-off-file]")) };
+        })()`);
+        await h.shot(cardShot(7, "handed-off"));
+        await h.ev(`${HANDED_OFF}?.querySelector("[data-kickoff-handed-off-file]")?.click()`);
+        const ws = await until(() => workspace(h, ctx), (w) => w.active === `file:${kickoffMd}`);
+        const ok =
+            seeded &&
+            drawn &&
+            gone &&
+            row.text.startsWith(`Kickoff handed off ${CARD_TITLE}`) &&
+            row.line === `${CARD_CHUNKS.length} chunks · lands on the initiative branch` &&
+            row.file === "kickoff.md" &&
+            ws.active === `file:${kickoffMd}`;
+        return [ok, { seeded, drawn, gone, row, ws }];
+    });
+
+    await step("8. the conductor's first prompt reads as the “Arc · kickoff for <initiative>” pill, opening to the prompt", async () => {
+        const drawn = await polishWaitFor(h, `${PILL} != null`, WAIT_MS);
+        const label = await h.ev(`(() => {
+            ${FLAT_FN}
+            const p = ${PILL};
+            p?.scrollIntoView({ block: "center" });
+            const b = p?.querySelector("button");
+            const label = flat(b);
+            b?.click();
+            return label;
+        })()`);
+        const opened = await polishWaitFor(h, `(${PILL}?.querySelector("[data-conductor-text]")?.innerText ?? "").includes("Run its kickoff")`, WAIT_MS);
+        await h.shot(cardShot(8, "launch-pill"));
+        return [drawn && label === `Arc · kickoff for ${CARD_TITLE}` && opened, { drawn, label, opened }];
+    });
+});
+
+// the initiative is made before the shared arrange, whose brainstorm.json names it
+const kickoffCardArrange = kickoffCard.arrange;
+kickoffCard.arrange = async (h) => {
+    let effortId;
+    try {
+        effortId = (await h.rpc("effortcreate", { title: CARD_TITLE, project: "verify", chunks: CARD_CHUNKS.map((label) => ({ label })) })).effortoid;
+    } catch (e) {
+        return { name: CARD_NAME, arrangeError: `creating the initiative failed: ${e?.message ?? e}` };
+    }
+    cardOpts.file = CARD_ASKING(effortId);
+    cardOpts.transcript = [userText(CARD_PROMPT), assistantText("I read the consumer groups and the alert history. Done when is settled.")];
+    const ctx = await kickoffCardArrange(h);
+    ctx.effortId = effortId;
+    return ctx;
+};
+const kickoffCardTeardown = kickoffCard.teardown;
+kickoffCard.teardown = async (h, ctx) => {
+    const step = async (what, fn) => {
+        try {
+            await fn();
+        } catch (e) {
+            console.error(`${CARD_NAME} teardown: ${what} failed: ${e?.message ?? e}`);
+        }
+    };
+    await step("restore the conductor efforts", () =>
+        agentPage(
+            h,
+            `const D = await mod("app/view/agents/devmock.ts");
+            if ("__kickoffCardEffortsPrev" in window) {
+                globalStore.set(D.devMockEffortsAtom, window.__kickoffCardEffortsPrev);
+                delete window.__kickoffCardEffortsPrev;
+            }
+            return true;`
+        )
+    );
+    if (ctx.effortId) await step("delete the initiative", () => h.rpc("effortdelete", { effortoid: ctx.effortId }));
+    if (ctx.dir) await kickoffCardTeardown(h, ctx);
+};
+
+export const AUTO_KICKOFF_SCENARIOS = [scenario, kickoffCard];
+

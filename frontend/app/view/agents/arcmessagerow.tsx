@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // One message Arc typed into an agent's transcript, drawn as an event: a wake (one row per line it holds, with the
-// Waited fold and a passed plan review before it), a brief (folded, opening to its text), a brainstorm line (the
-// judge's result, the builder check, a pane action), or another agent's message (who sent it, then its body).
+// Waited fold and a passed plan review before it), a brief (folded, opening to its text), a conductor's kickoff (a pill
+// opening to its text), a brainstorm line (the judge's result, the builder check, a pane action, a kickoff's hand off),
+// or another agent's message (who sent it, then its body).
 // arcmessagemodel.ts reads the text; this words and draws it.
 
 import * as WOS from "@/app/store/wos";
@@ -51,6 +52,7 @@ import { parseBrainstorm, parseBrainstormPath, type BrainstormFile } from "./bra
 import { tauriBrainstormIO } from "./brainstormpoller";
 import { ClampedText } from "./clampedtext";
 import { MarkdownMessage } from "./markdownmessage";
+import { KickoffHandedOffRow } from "./renderedkickoff";
 import { fmtDuration } from "./runcompletion";
 import { ensureRunEvents, runEventsAtom } from "./runeventstore";
 import { roleRunId, stageLabel } from "./runlineage";
@@ -775,10 +777,26 @@ export function HumanActionRow({
     );
 }
 
+// a kickoff's approved line is its hand off, which stays where it happened as the Kickoff handed off row
+function ApprovedRow({ action, ctx, compact }: { action: PaneAction; ctx: TranscriptContext; compact: boolean }) {
+    const kickoff = useBrainstormFile(ctx.brainstormFile).data?.kickoff;
+    if (kickoff != null) {
+        return <KickoffHandedOffRow model={ctx.model} agentId={ctx.agentId} kickoff={kickoff} compact={compact} />;
+    }
+    return <PaneActionRow action={action} compact={compact} />;
+}
+
 function PaneRow({ action, ctx, compact }: { action: PaneAction; ctx: TranscriptContext; compact: boolean }) {
     if (action.kind === "run") {
         return <RunStartedRow runId={action.text ?? ""} ctx={ctx} compact={compact} />;
     }
+    if (action.kind === "approved" && ctx.brainstormFile) {
+        return <ApprovedRow action={action} ctx={ctx} compact={compact} />;
+    }
+    return <PaneActionRow action={action} compact={compact} />;
+}
+
+function PaneActionRow({ action, compact }: { action: PaneAction; compact: boolean }) {
     const { phrase, meta } = paneWords(action);
     const approved = action.kind === "approved";
     const Icon = approved ? Check : Lightbulb;
@@ -992,6 +1010,37 @@ function BrainstormRow({ message, ctx, compact }: ArcMessageRowProps) {
     );
 }
 
+// Arc's kickoff prompt to an initiative's conductor: one pill naming the initiative, opening to the prompt
+function ConductorRow({ message, compact }: { message: Extract<ArcMessage, { kind: "conductor" }>; compact: boolean }) {
+    const [open, setOpen] = useState(false);
+    return (
+        <div
+            data-arc-message="conductor"
+            className={cn("flex flex-col items-center", compact ? "mb-3 gap-2" : "mb-5 gap-2.5")}
+        >
+            <button
+                type="button"
+                aria-expanded={open}
+                onClick={() => setOpen(!open)}
+                className="max-w-full cursor-pointer truncate rounded-full border-0 bg-pill px-3 py-1 font-sans text-[12px] text-muted hover:text-ink-mid"
+            >
+                Arc · kickoff for {message.title}
+            </button>
+            {open ? (
+                <div
+                    data-conductor-text
+                    className={cn(
+                        "w-full rounded-[8px] border border-edge-faint bg-surface font-sans text-secondary",
+                        compact ? "px-2.5 py-2 text-[12px] leading-[1.5]" : "px-3.5 py-3 text-[13px] leading-[1.55]"
+                    )}
+                >
+                    <MarkdownMessage text={message.text} />
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
 // another agent's message, sent with wsh agents send: who sent it, then what it says
 function AgentMessageRow({ message, compact }: { message: Extract<ArcMessage, { kind: "agent" }>; compact: boolean }) {
     return (
@@ -1042,6 +1091,8 @@ export function ArcMessageRow(props: ArcMessageRowProps) {
             return <WakeRow {...props} />;
         case "brief":
             return <BriefRow {...props} message={message} />;
+        case "conductor":
+            return <ConductorRow message={message} compact={props.compact} />;
         case "brainstorm":
             return <BrainstormRow {...props} />;
         case "agent":

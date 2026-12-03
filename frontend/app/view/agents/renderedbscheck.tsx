@@ -24,17 +24,13 @@ import {
     checkAsk,
     checkSpan,
     handoffView,
-    kickoffLine,
-    kickoffReady,
-    kickoffRows,
     runPrefill,
     type BrainstormAction,
     type BrainstormFile,
     type BuilderCheckView,
-    type Kickoff,
 } from "./brainstormmodel";
 import { NO_RUN, useCheckTimes } from "./brainstormpane";
-import { approveAndOpenRun, handOffKickoff, sendBrainstorm } from "./brainstormsend";
+import { approveAndOpenRun, sendBrainstorm } from "./brainstormsend";
 import { openBrainstormAt, type BrainstormState } from "./brainstormstore";
 import { CHIP, ErrorLine, SMALL_DOT, useAction } from "./brainstormui";
 import { CANVAS_BTN, CANVAS_PRIMARY_BTN } from "./canvaspane";
@@ -53,7 +49,7 @@ import {
 } from "./renderedbscheckmodel";
 import { OptionRows, PicksHint } from "./renderedbsquestion";
 
-const OPEN_LINK =
+export const OPEN_LINK =
     "inline-flex flex-none cursor-pointer items-center gap-1 whitespace-nowrap border-0 bg-transparent p-0 text-[12px] text-accent-soft hover:underline";
 const SPIN = "flex-none animate-spin motion-reduce:animate-none";
 // the boards draw the spinner a size under the other header icons
@@ -477,75 +473,6 @@ function ApproveCard({
     );
 }
 
-const KICKOFF_TITLE = "Approve and hand off to the conductor";
-
-// a done kickoff: no builder check, its record and Hand off, which gives the initiative to its conductor
-function KickoffCard({ agent, s, f, kickoff, compact }: Omit<CardProps, "model"> & { kickoff: Kickoff }) {
-    const act = useAction();
-    const blocker = approveBlocker(f);
-    const buttons = compact ? "w-full justify-center" : "flex-none";
-    return (
-        <CardFrame
-            agent={agent}
-            s={s}
-            f={f}
-            asking={true}
-            chip="Ready to hand off"
-            status="Kickoff"
-            title={KICKOFF_TITLE}
-            compact={compact}
-            attr="data-rendered-bs-kickoff"
-        >
-            <div className={cn("flex gap-4", compact ? "flex-col" : "items-center")}>
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <span className={cn("font-semibold text-primary", compact ? "text-[14px]" : "text-[15px]")}>
-                        {KICKOFF_TITLE}
-                    </span>
-                    {kickoffRows(kickoff).map((r) => (
-                        <span key={r.label} className="text-[12.5px] leading-[1.5] text-ink-mid">
-                            <span className="font-semibold text-secondary">{r.label}</span> {r.text}
-                        </span>
-                    ))}
-                    <span className="break-words font-mono text-[11px] text-muted">
-                        {kickoffLine(projectOf(agent), kickoff.landing)}
-                    </span>
-                    <PaneReveal open={blocker != null} variants={composerReveal}>
-                        <span data-rendered-bs-approve-reason className="block text-[12px] leading-[1.45] text-warning">
-                            {blocker}
-                        </span>
-                    </PaneReveal>
-                    <ErrorLine error={act.error} attrs={{ "data-rendered-bs-error": "" }} />
-                </div>
-                <div className={cn("flex gap-[10px]", compact ? "flex-col" : "flex-none items-center")}>
-                    <button
-                        type="button"
-                        data-rendered-bs-keep-talking
-                        disabled={act.busy}
-                        onClick={() =>
-                            void act.run(() =>
-                                sendBrainstorm(agent, { kind: "keep-talking" }, undefined, undefined, "transcript")
-                            )
-                        }
-                        className={cn(CANVAS_BTN, buttons, "disabled:cursor-default disabled:opacity-50")}
-                    >
-                        Keep talking
-                    </button>
-                    <button
-                        type="button"
-                        data-rendered-bs-handoff
-                        disabled={blocker != null || act.busy}
-                        title={blocker ?? undefined}
-                        onClick={() => void act.run(() => handOffKickoff(agent, s))}
-                        className={cn(CANVAS_PRIMARY_BTN, buttons)}
-                    >
-                        Hand off
-                    </button>
-                </div>
-            </div>
-        </CardFrame>
-    );
-}
-
 export function CheckCard({ model, agent, s, f, compact }: CardProps): JSX.Element | null {
     const check = builderCheckView(
         agent.builderCheck,
@@ -557,9 +484,6 @@ export function CheckCard({ model, agent, s, f, compact }: CardProps): JSX.Eleme
         s.checkTakenTs
     );
     const row = useCardRow();
-    if (f.kickoff != null && kickoffReady(f)) {
-        return <KickoffCard agent={agent} s={s} f={f} kickoff={f.kickoff} compact={compact} />;
-    }
     const state = checkCardState(f, check, s.sent != null);
     if (row) {
         return (

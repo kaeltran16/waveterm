@@ -35,8 +35,15 @@ export const EMPTY_MEMORY: AutoOpenMemory = { handled: {}, opened: [], dismissed
 export type OfferInput = {
     since: number;
     entries: AgentEntry[];
-    // the brainstorm's wait key while it asks the user, and the run it started, with its file's path and last write
-    brainstorm: { path: string; modifiedMs: number | null; wait: string | null; run: string | null } | null;
+    // the brainstorm's wait key while it asks the user, and the run it started, with its file's path and last write;
+    // kickoff is the initiative a conductor's kickoff brainstorm drafts, whose Initiative tab shows it
+    brainstorm: {
+        path: string;
+        modifiedMs: number | null;
+        wait: string | null;
+        run: string | null;
+        kickoff?: string | null;
+    } | null;
     // the canvas attached to the agent, a brainstorm agent's too: its Canvas tab joins the Rendered pane
     canvas: { topic: string; removed: boolean } | null;
     // the agent's last file edit (agent:lasteditts) and whether its checkout has changes
@@ -49,10 +56,12 @@ export type OfferInput = {
 export function offers(input: OfferInput): Arrival[] {
     const out: Arrival[] = [];
     const bs = input.brainstorm;
-    // the Brainstorm tab shows both: the question, and once the user built it, the run's step
+    // the Brainstorm tab shows both: the question, and once the user built it, the run's step. A kickoff's questions
+    // are its Initiative tab's
     const bsAt = bs?.wait != null ? `#${bs.wait}` : bs?.run != null ? `#run:${bs.run}` : null;
     if (bsAt != null && (bs.modifiedMs ?? 0) > input.since) {
-        out.push({ kind: "brainstorm", id: `${bs.path}${bsAt}`, tab: { kind: "brainstorm" } });
+        const tab: WorkspaceTab = bs.kickoff ? { kind: "initiative", effortId: bs.kickoff } : { kind: "brainstorm" };
+        out.push({ kind: "brainstorm", id: `${bs.path}${bsAt}`, tab });
     }
     const reveal = lastCanvasReveal(input.entries);
     const topic = reveal != null && (reveal.ts ?? 0) > input.since ? revealedCanvas(callArg(reveal))?.topic : null;
@@ -116,11 +125,14 @@ export function dismissed(memory: AutoOpenMemory, tab: WorkspaceTab): AutoOpenMe
     return { ...memory, dismissed: [...memory.dismissed, kind] };
 }
 
+// an Initiative tab is in memory.opened only as a kickoff's brainstorm arrival
 function autoOpenKind(tab: WorkspaceTab): AutoOpenKind | null {
+    if (tab.kind === "initiative") {
+        return "brainstorm";
+    }
     return tab.kind === "file" ||
         tab.kind === "board" ||
         tab.kind === "docs" ||
-        tab.kind === "initiative" ||
         tab.kind === "task" ||
         tab.kind === "final" ||
         tab.kind === "session" ||

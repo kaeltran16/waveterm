@@ -3,7 +3,7 @@
 //
 // Pure: which user entries Arc typed rather than the human. The engine sends text, not kinds, so a wake and a
 // brainstorm line are told by their prefix, another agent's message by its envelope, and a brief by being the first prompt of a run's agent (its role comes
-// from the run lineage, never from the text).
+// from the run lineage, never from the text), as a conductor's kickoff is the first prompt of a session bound to an initiative.
 
 import type { AgentEntry } from "./agentsviewmodel";
 import type { RunRole } from "./runlineage";
@@ -14,6 +14,8 @@ import type { TranscriptContext } from "./transcriptcontext";
 export type ArcMessage =
     | { kind: "wake"; text: string }
     | { kind: "brief"; role: RunRole["kind"]; text: string }
+    // the first prompt of an initiative's conductor: Arc's kickoff for it
+    | { kind: "conductor"; effortId: string; title: string; text: string }
     | { kind: "brainstorm"; text: string }
     | { kind: "agent"; sender: string; tabId: string; text: string }
     // a board's question typed into its agent: the board, the labels it was about (none when nothing was selected),
@@ -47,6 +49,9 @@ export function arcMessageOf(entry: AgentEntry, isFirstUser: boolean, ctx?: Tran
     if (board != null) {
         const [, name, on, turnId, question] = board;
         return { kind: "board", board: name, ...(on ? { on } : {}), turnId, text: question.trim() };
+    }
+    if (isFirstUser && ctx?.conductorOf) {
+        return { kind: "conductor", ...ctx.conductorOf, text };
     }
     if (isFirstUser && ctx?.role) {
         return { kind: "brief", role: ctx.role.kind, text };

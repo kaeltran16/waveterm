@@ -53,7 +53,15 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
                 since: SESSION_START,
                 entries,
                 brainstorm:
-                    bs != null ? { path: bs.path, modifiedMs: bs.modifiedMs, wait, run: bs.file?.run ?? null } : null,
+                    bs != null
+                        ? {
+                              path: bs.path,
+                              modifiedMs: bs.modifiedMs,
+                              wait,
+                              run: bs.file?.run ?? null,
+                              kickoff: bs.file?.kickoff?.effort ?? null,
+                          }
+                        : null,
                 // a brainstorm agent's canvas has its own tab in Rendered; only Terminal keeps it behind the brainstorm
                 canvas: canvas != null ? { topic: canvas.topic, removed: canvas.status === "removed" } : null,
                 lastEditMs,

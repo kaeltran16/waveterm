@@ -34,7 +34,8 @@ const LINE_KEYS: readonly KickoffLineKey[] = ["done", "notdoing", "failedif", "l
 const ASKED_NEXT = "Asked next";
 const ASKED_LAST = "Asked last";
 const NOT_ASKED = "Not asked yet";
-const AUTONOMY_KICKOFF = "kickoff";
+// EffortAutonomy.state while the conductor drafts the kickoff with you
+export const AUTONOMY_KICKOFF = "kickoff";
 const REMOVED_PREFIX = "chunk removed: ";
 // effortops' noteSuffix: the batch note a chunk op folds into its trail note
 const NOTE_SUFFIX = " · ";
