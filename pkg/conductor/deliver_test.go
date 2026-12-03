@@ -6,6 +6,7 @@ package conductor
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -384,4 +385,108 @@ func TestWorkerNoticeForAStoppedConductorResumesIt(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the conductor was not resumed for the notice")
 	}
+}
+
+// compactedTo runs a running conductor through a chunk boundary at 35%, Arc's compaction there, and the turn after it,
+// whose status line reports pct
+func (s seeded) compactedTo(t *testing.T, pct float64) {
+	t.Helper()
+	s.contextAt(35)
+	Post(context.Background(), s.oid, landedLine)
+	s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
+	// the compaction's own turn, which ends with the landed line typed
+	s.status(t, baseds.AgentState_Working, "", time.Now().Add(time.Millisecond))
+	s.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(2*time.Millisecond))
+	// the turn the landed line opened
+	s.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now().Add(3*time.Millisecond))
+	s.contextAt(pct)
+	s.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(4*time.Millisecond))
+}
+
+// freshStarted reports a fresh session started in the conductor's tab with the line: a new session id, not a resume
+func (s seeded) freshStarted(t *testing.T, f *fakes, n int, line string) {
+	t.Helper()
+	got := f.startPrompts()
+	if len(got) != n {
+		t.Fatalf("started %d processes (%q), want %d", len(got), got, n)
+	}
+	prompt := got[n-1]
+	for _, want := range []string{s.oid, "kickoff.md", lineRestarted, line} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("fresh session's prompt %q does not name %q", prompt, want)
+		}
+	}
+	m := blockMeta(t, s.blockId)
+	if id := m.GetString(agentworker.MetaSessionId, ""); id == "" || id == "sess-"+s.oid[:8] {
+		t.Errorf("session id %q, want a new session", id)
+	}
+	if args := m.GetStringList(waveobj.MetaKey_CmdArgs); slices.Contains(args, "--resume") {
+		t.Errorf("args %q resume the old session", args)
+	}
+	if p := s.pending(t); len(p) != 0 {
+		t.Errorf("pending %q, want the lines the fresh session carried dropped", p)
+	}
+}
+
+func TestFreshSessionWhenACompactionLeavesTheShareHigh(t *testing.T) {
+	cases := []struct {
+		name    string
+		edit    func(a *waveobj.EffortAutonomy)
+		pct     float64
+		stopped bool // Arc stops it before the next line
+		fresh   bool
+	}{
+		{"still at 30% at its prompt", nil, 30, false, true},
+		{"still at 30% once stopped", nil, 30, true, true},
+		{"under 30%", nil, 29, false, false},
+		{"in the kickoff at 90%", inKickoff, 90, false, false},
+		{"a pi conductor at 90%", onPi, 90, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, true)
+			c.edit(t, tc.edit)
+			c.compactedTo(t, tc.pct)
+			if tc.stopped {
+				f.mu.Lock()
+				f.running[c.blockId] = false
+				f.mu.Unlock()
+			}
+
+			Post(context.Background(), c.oid, unblockedLine)
+			switch {
+			case tc.fresh:
+				c.freshStarted(t, f, 1, unblockedLine)
+			case len(f.startPrompts()) != 0:
+				t.Fatalf("started %q, want the line typed into its session", f.startPrompts())
+			case f.typedLines()[len(f.typedLines())-1] != unblockedLine:
+				t.Fatalf("typed %q, want the line last", f.typedLines())
+			}
+		})
+	}
+}
+
+// one fresh session in a row: the next starts only after a compaction brought the share under 30%
+func TestFreshSessionHeldBackUntilACompactionFreesRoom(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	ctx := context.Background()
+	c.compactedTo(t, 35)
+	Post(ctx, c.oid, unblockedLine)
+	c.freshStarted(t, f, 1, unblockedLine)
+
+	c.compactedTo(t, 35)
+	Post(ctx, c.oid, "initiative: chunk unblocked: printer")
+	if got := f.startPrompts(); len(got) != 1 {
+		t.Fatalf("started %q: a second fresh session in a row", got)
+	}
+	if got := f.typedLines(); got[len(got)-1] != "initiative: chunk unblocked: printer" {
+		t.Fatalf("typed %q, want the held-back line typed", got)
+	}
+
+	c.compactedTo(t, 20)
+	c.compactedTo(t, 35)
+	Post(ctx, c.oid, "initiative: chunk unblocked: emitter")
+	c.freshStarted(t, f, 2, "initiative: chunk unblocked: emitter")
 }

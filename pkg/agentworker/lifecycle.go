@@ -57,6 +57,9 @@ var (
 	// running. The task's finish opens the turn that answers, and that turn may report no working status of its own,
 	// so the worker's next idle ends a turn too.
 	standingBy = map[string]int64{}
+	// absorbExit marks a block whose process RestartSession replaced: the replaced process's exit, heard after the new
+	// session is armed, must not disarm it. Taken by that one exit.
+	absorbExit = map[string]bool{}
 )
 
 // seams for tests, which run no processes
@@ -289,6 +292,10 @@ func recheckParentLocked(ctx context.Context, childTabId string) {
 func onAgentExit(ctx context.Context, tabId, blockId string) {
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
+	if absorbExit[blockId] {
+		delete(absorbExit, blockId)
+		return
+	}
 	// its tasks died with it
 	delete(standingBy, blockId)
 	tab, _ := loadTab(ctx, tabId)

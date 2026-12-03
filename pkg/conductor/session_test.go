@@ -12,22 +12,24 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/consult"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 func TestIdleConductorIsStoppedOnlyWithNothingLeftToWaitOn(t *testing.T) {
-	pastThreshold := -orchestrate.WorkerCacheTTL - time.Minute
+	// a conductor runs on the long prompt cache, so the workers' short one is no reason to stop it
+	pastThreshold := -consult.LongSessionCacheLife - time.Minute
 	cases := []struct {
 		name          string
 		idleFor       time.Duration
 		runningWorker bool
 		stopped       bool
 	}{
-		{"idle past the threshold", pastThreshold, false, true},
-		{"idle past the threshold with a running worker", pastThreshold, true, false},
-		{"idle under the threshold", -time.Minute, false, false},
+		{"idle past the long cache", pastThreshold, false, true},
+		{"idle past the long cache with a running worker", pastThreshold, true, false},
+		{"idle past the workers' cache, under the long one", -orchestrate.WorkerCacheTTL - time.Minute, false, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

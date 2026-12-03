@@ -10,6 +10,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/consult"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
@@ -44,9 +45,15 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	mu.Lock()
 	defer mu.Unlock()
 	st := stateOf(blockId)
+	if data.State == baseds.AgentState_Working && st.shareCheck == shareAwaitTurn {
+		st.shareCheck = shareInTurn
+	}
 	// a share reported while a compaction runs still measures the context it replaces
 	if data.Usage != nil && st.compactSent == 0 {
 		st.ctxPct = data.Usage.ContextPct
+		if st.shareCheck == shareInTurn {
+			st.checkShare(oid)
+		}
 	}
 	if data.State == "" {
 		return
@@ -71,8 +78,9 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	}
 }
 
-// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports. A
-// resume reports its own session start first, so a compaction sent as a resume's message ends only after it worked.
+// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports, and
+// arms the check of its share. A resume reports its own session start first, so a compaction sent as a resume's
+// message ends only after it worked.
 func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 	if st.compactSent == 0 || data.Ts < st.compactSent {
 		return
@@ -83,6 +91,7 @@ func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 	}
 	if promptState(data.State) && (st.compactWorked || (data.Hook == baseds.AgentHook_SessionStart && !st.compactResumed)) {
 		st.compactDone()
+		st.shareCheck = shareAwaitTurn
 	}
 }
 
@@ -169,11 +178,11 @@ func tickSession(ctx context.Context, oid, conductorORef string) {
 	}
 }
 
-// idleTooLong reports a conductor at its prompt for the workers' idle threshold with no worker of its own running and
-// no background task a stop would kill.
+// idleTooLong reports a conductor at its prompt for its prompt cache's lifetime (the long one it runs on) with no worker
+// of its own running and no background task a stop would kill.
 func idleTooLong(ctx context.Context, s *session) bool {
 	status := orchestrate.LatestAgentStatus(s.blockId, s.tabId)
-	if !promptState(status.State) || time.Since(time.UnixMilli(status.Ts)) < orchestrate.WorkerCacheTTL || !s.atPrompt() {
+	if !promptState(status.State) || time.Since(time.UnixMilli(status.Ts)) < consult.LongSessionCacheLife || !s.atPrompt() {
 		return false
 	}
 	for _, w := range agentworker.WorkerTabs(ctx, s.tabId) {
