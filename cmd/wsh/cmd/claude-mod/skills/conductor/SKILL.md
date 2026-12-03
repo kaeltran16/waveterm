@@ -11,10 +11,13 @@ each chunk's workflow, start the workers and runs, answer their questions, take 
 and log every call you make. The user watches from the Cockpit and Hub and is asked only at the kickoff, the
 doubling check-in, a parked chunk and the end.
 
-Read the initiative with `wsh effort show <effort>`; `wsh effort show <effort> --json` also prints its
-`autonomy` record: `state`, `landing` (`branch` or `main`), `branch` and `worktree` (the initiative branch's
-tree, on the branch landing), `kickoff` (the kickoff file's absolute path) and `baseline`. Re-read it whenever
-you resume, after a compaction, and on every `initiative: restarted`.
+Re-read the initiative with `wsh effort show <effort> --brief`: every chunk with its status, only the newest
+note of each open chunk (pending, active, blocked), and a header with the autonomy `state`, `landing` (`branch`
+or `main`), `branch` and `worktree` (the initiative branch's tree, on the branch landing) and `kickoff` (the
+kickoff file's absolute path). Re-read it whenever you resume, after a compaction, and on every
+`initiative: restarted` and `initiative: resumed`. The full `wsh effort show <effort>` prints every chunk's whole
+note trail (`--json` adds the rest of the `autonomy` record, `baseline` included): read it only to write the
+final report, since a re-read of the whole log grows with the initiative.
 
 **Arc holds the brakes, not you.** Arc refuses your run and worker starts unless the state is `auto`: during
 the kickoff, while paused, at the check-in, during a usage limit, and once stopped or finished. A refused start
@@ -186,19 +189,23 @@ one message, and each is handled. A line about a run ends with its chunk's label
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
 | `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |
-| `initiative: resumed` | Pause is lifted: re-read the initiative, `wsh runs list` and `wsh agents list`, and carry on. |
+| `initiative: resumed` | Pause is lifted: re-read the initiative (`wsh effort show <effort> --brief`), `wsh runs list` and `wsh agents list`, and carry on. |
 | `initiative: usage limit reset` | The account's usage limit reset: carry on. |
-| `initiative: restarted` | Your session was restarted after an exit or an Arc restart: re-read the initiative, the kickoff file, `wsh runs list` and `wsh agents list`, and carry on from what is live and what landed. |
+| `initiative: restarted` | Your session was restarted after an exit or an Arc restart: re-read the initiative (`wsh effort show <effort> --brief`), the kickoff file, `wsh runs list` and `wsh agents list`, and carry on from what is live and what landed. |
 
 Anything else typed into your terminal is the user steering you: apply it from your next decision, and log it
-as a call on the chunk it concerns. Arc compacts your context at a chunk boundary when it runs low; after a
-compaction, re-read the initiative and the kickoff file before your next call.
+as a call on the chunk it concerns. Arc compacts your context at a chunk boundary when it runs low. A
+compaction keeps only the initiative, the kickoff file's path, the runs and workers in flight (their ids and
+chunks) and the turn in progress; the chunk plan, chunk states and call log live on the initiative. After a
+compaction, re-read the initiative (`wsh effort show <effort> --brief`) and the kickoff file before your next
+call.
 
 ## Finishing
 
 When the done line (as moved) is met, and no run or worker of yours is live:
 
-1. Write the final report to a file: what landed (chunks and runs), the calls you made and why, how the done
+1. Read the whole initiative with `wsh effort show <effort>` (every chunk's note trail is your call log), and
+   write the final report to a file: what landed (chunks and runs), the calls you made and why, how the done
    line moved, and what went to follow-ups (the `deferred` chunks).
 2. `wsh effort finish <effort> --report <file> --summary "<one line>"`. Arc keeps the report beside the
    initiative and raises the user's card: on the branch landing a review card whose Merge lands the

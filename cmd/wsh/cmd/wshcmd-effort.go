@@ -175,6 +175,10 @@ var effortShowCmd = &cobra.Command{
 		if isJSON(cmd) {
 			return jsonOut(rtn)
 		}
+		if brief, _ := cmd.Flags().GetBool("brief"); brief {
+			fmt.Print(formatEffortBrief(rtn.Effort))
+			return nil
+		}
 		fmt.Print(formatEffortShow(rtn.Effort))
 		return nil
 	},
@@ -489,12 +493,28 @@ func parseAt(s string) (int, error) {
 // the same rule the card renders: a header prints when the stage changes, so a stage that reappears
 // later prints again rather than the chunks being reordered to gather them.
 func formatEffortShow(e *waveobj.Effort) string {
+	return formatEffort(e, false)
+}
+
+// formatEffortBrief is the conductor's bounded re-read: the autonomy record's pointers, and only the newest
+// note of each open chunk, so it stays short however long the call log grows.
+func formatEffortBrief(e *waveobj.Effort) string {
+	return formatEffort(e, true)
+}
+
+// briefOpenStatuses are the chunks whose newest note still matters to the next call.
+var briefOpenStatuses = map[string]bool{"pending": true, "active": true, "blocked": true}
+
+func formatEffort(e *waveobj.Effort, brief bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (%s) — %d/%d\n", e.Title, e.Status, countDone(e), len(e.Chunks))
 	if e.Project != "" {
 		fmt.Fprintf(&b, "project  %s\n", e.Project)
 	}
 	b.WriteString(formatEffortTicket(e))
+	if brief {
+		b.WriteString(formatEffortAutonomy(e.Autonomy))
+	}
 	stage := ""
 	for i, c := range e.Chunks {
 		if c.Stage != stage {
@@ -504,8 +524,30 @@ func formatEffortShow(e *waveobj.Effort) string {
 			}
 		}
 		fmt.Fprintf(&b, "  %d. [%s] %s%s\n", i+1, c.Status, c.Label, ownerSuffix(c.Owner))
-		for _, n := range c.Notes {
+		notes := c.Notes
+		if brief {
+			notes = nil
+			if briefOpenStatuses[c.Status] && len(c.Notes) > 0 {
+				notes = c.Notes[len(c.Notes)-1:]
+			}
+		}
+		for _, n := range notes {
 			fmt.Fprintf(&b, "      · %s: %s\n", timeStr(n.Ts), n.Text)
+		}
+	}
+	return b.String()
+}
+
+// formatEffortAutonomy is the header block that points a re-reading conductor at its state and kickoff file.
+func formatEffortAutonomy(a *waveobj.EffortAutonomy) string {
+	if a == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, f := range [][2]string{{"autonomy", a.State}, {"landing", a.Landing}, {"branch", a.Branch},
+		{"worktree", a.Worktree}, {"kickoff", a.Kickoff}} {
+		if f[1] != "" {
+			fmt.Fprintf(&b, "%-8s %s\n", f[0], f[1])
 		}
 	}
 	return b.String()
@@ -571,6 +613,7 @@ func init() {
 	effortListCmd.Flags().Bool("archived", false, "include archived efforts")
 	effortListCmd.Flags().Bool("json", false, "JSON output")
 	effortShowCmd.Flags().Bool("json", false, "JSON output")
+	effortShowCmd.Flags().Bool("brief", false, "a bounded view: autonomy pointers, chunk statuses, and only the newest note of each open chunk")
 	effortLinkCmd.Flags().String("parent", "", "parent effort oid")
 	effortDeleteCmd.Flags().Bool("force", false, "delete without archiving first")
 	effortAdvanceCmd.Flags().String("note", "", "annotation")

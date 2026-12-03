@@ -185,3 +185,76 @@ func TestEffortFinishData(t *testing.T) {
 		}
 	}
 }
+
+func TestEffortShowBriefFlag(t *testing.T) {
+	if effortShowCmd.Flags().Lookup("brief") == nil {
+		t.Fatal("missing --brief flag on `effort show`")
+	}
+}
+
+func TestFormatEffortBrief(t *testing.T) {
+	note := func(min int, text string) waveobj.EffortNote {
+		return waveobj.EffortNote{Ts: time.Date(2026, 12, 3, 9, min, 0, 0, time.Local).UnixMilli(), Text: text}
+	}
+	trail := []waveobj.EffortNote{note(1, "first"), note(2, "second")}
+	e := &waveobj.Effort{Title: "T", Status: "active", Chunks: []waveobj.EffortChunk{
+		{Label: "a", Status: "done", Notes: trail},
+		{Label: "b", Status: "skipped", Notes: trail},
+		{Label: "c", Status: "deferred", Notes: trail},
+		{Label: "d", Status: "active", Stage: "Rollout", Notes: trail},
+		{Label: "e", Status: "blocked", Stage: "Rollout", Notes: trail},
+		{Label: "f", Status: "pending", Owner: "tab:1", Notes: trail},
+		{Label: "g", Status: "pending"},
+	}}
+	body := "  1. [done] a\n" +
+		"  2. [skipped] b\n" +
+		"  3. [deferred] c\n" +
+		"  -- Rollout --\n" +
+		"  4. [active] d\n" +
+		"      · 12-03 09:02: second\n" +
+		"  5. [blocked] e\n" +
+		"      · 12-03 09:02: second\n" +
+		"  6. [pending] f (owner: tab:1)\n" +
+		"      · 12-03 09:02: second\n" +
+		"  7. [pending] g\n"
+	if got, want := formatEffortBrief(e), "# T (active) — 1/7\n"+body; got != want {
+		t.Fatalf("no autonomy: got:\n%s\nwant:\n%s", got, want)
+	}
+	e.Project = "payments-api"
+	e.Autonomy = &waveobj.EffortAutonomy{State: "auto", Landing: "branch", Branch: "arc/retry",
+		Worktree: "/wt/retry", Kickoff: "/vault/kickoff.md"}
+	want := "# T (active) — 1/7\n" +
+		"project  payments-api\n" +
+		"autonomy auto\n" +
+		"landing  branch\n" +
+		"branch   arc/retry\n" +
+		"worktree /wt/retry\n" +
+		"kickoff  /vault/kickoff.md\n" + body
+	if got := formatEffortBrief(e); got != want {
+		t.Fatalf("autonomy: got:\n%s\nwant:\n%s", got, want)
+	}
+	// main landing: no branch or worktree to print
+	e.Autonomy = &waveobj.EffortAutonomy{State: "paused", Landing: "main", Kickoff: "/vault/kickoff.md"}
+	want = "# T (active) — 1/7\n" +
+		"project  payments-api\n" +
+		"autonomy paused\n" +
+		"landing  main\n" +
+		"kickoff  /vault/kickoff.md\n" + body
+	if got := formatEffortBrief(e); got != want {
+		t.Fatalf("main landing: got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestFormatEffortShowKeepsEveryNote(t *testing.T) {
+	ts := time.Date(2026, 12, 3, 9, 1, 0, 0, time.Local).UnixMilli()
+	e := &waveobj.Effort{Title: "T", Status: "active",
+		Autonomy: &waveobj.EffortAutonomy{State: "auto", Kickoff: "/k.md"},
+		Chunks:   []waveobj.EffortChunk{{Label: "a", Status: "done", Notes: []waveobj.EffortNote{{Ts: ts, Text: "x"}, {Ts: ts, Text: "y"}}}}}
+	want := "# T (active) — 1/1\n" +
+		"  1. [done] a\n" +
+		"      · 12-03 09:01: x\n" +
+		"      · 12-03 09:01: y\n"
+	if got := formatEffortShow(e); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
