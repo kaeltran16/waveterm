@@ -1023,6 +1023,7 @@ type EffortChunk struct {
 	Owner     string         `json:"owner,omitempty"`
 	WorkRefs  []ChunkWorkRef `json:"workrefs,omitempty"` // runs/agent sessions currently working this chunk (populated by Task 9+)
 	Notes     []EffortNote   `json:"notes,omitempty"`    // append-only trail
+	WakeTs    int64          `json:"wakets,omitempty"`   // when the conductor is owed "chunk due" for it (ms, 0 for none); cleared once it fires
 	UpdatedTs int64          `json:"updatedts"`
 }
 

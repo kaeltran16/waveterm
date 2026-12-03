@@ -21,9 +21,17 @@ the kickoff, while paused, at the check-in, during a usage limit, and once stopp
 is not an error to work around: stop starting things, end your turn and wait for Arc's next line. Never retry
 it in a loop, and never start the work another way.
 
-**Never hold a process to wait.** When nothing is left to do until a run lands or a worker answers, end your
-turn. Arc types a line into your terminal for every event you are owed, and restarts your session when one is
-owed while it is stopped. Do not sleep, poll or `wsh agents wait` on a long run.
+**Never hold a process to wait.** When nothing is left to do until a run lands, a worker answers or a date
+comes, end your turn (after the idle sweep below). Arc types a line into your terminal for every event you are
+owed, and restarts your session when one is owed while it is stopped. Do not sleep, poll or `wsh agents wait`
+on a long run.
+
+**A date gate is a chunk wake, never a cron.** For a chunk that waits on a date (a deploy window, data that
+accrues until a day, a review due back), set a wake on it:
+`wsh effort chunk wake <effort> "<label>" --at <YYYY-MM-DD | "YYYY-MM-DD HH:MM">` (`--clear` removes it;
+`wsh effort show` prints it). At that time Arc owes you `initiative: chunk due: <label>`, restarting your
+session if Arc stopped it. Never use CronCreate, `/loop`, a scheduled task or a background loop for a date:
+Arc stops an idle conductor, and its session crons die with it, so the check silently never runs.
 
 ## The kickoff
 
@@ -75,10 +83,17 @@ it, so nothing drifts.
 
 ## Working each chunk
 
-Pick the chunks whose prerequisites have landed. Chunks that do not depend on each other run side by side
-(Arc's memory admission decides how many agents fit; a start it holds waits its turn). A chunk that needs
-another's result waits for that run to land, and is designed from what landed. Size each chunk and give it
-the workflow that fits:
+Pick the chunks whose gates have passed. A gate is what a chunk waits on: another chunk's run landing, a date,
+or a result from outside (a deploy, a measurement, data that has to accrue). Chunks that do not depend on each
+other run side by side (Arc's memory admission decides how many agents fit; a start it holds waits its turn). A
+chunk that needs another's result waits for that run to land, and is designed from what landed.
+
+**Split a gated chunk when part of it does not need the gate.** Most gated work has a now-part: build the
+check or the tooling the gated part will run, dry-run it on the partial data there is to forecast when the
+gate will pass, stage the change behind the gate. Add the now-part as its own chunk (`--at` before the gated
+one), note the split on both, and start it; the gated part shrinks to what truly needs the gate.
+
+Size each chunk and give it the workflow that fits:
 
 | Chunk | Workflow |
 |---|---|
@@ -156,6 +171,27 @@ Everything you dispatch closes once it is finished, so attach every worker to it
 - **Keep working** every chunk that does not depend on a parked one. A parked chunk is the user's: it comes
   back as `initiative: chunk unblocked: <label>`.
 
+## The idle sweep
+
+Before you end a turn with no run and no worker of yours live, walk every open chunk (not `done` or
+`skipped`) and ask of each:
+
+- **Is its gate still real?** Re-check it against now, not against what you wrote when you set it: a date
+  that has come, a run that has landed, a deferral or plan-review hold whose reason ("until X is deployed",
+  "after the bench") no longer holds. Read the chunk's notes for the reason and check the fact itself
+  (`wsh runs show`, the repo, the environment).
+- **Can a now-part be split off** that shortens or de-risks the gated part (above)?
+- **Is a date gate's wake set?** A chunk waiting on a date with no wake is never woken.
+
+Start what you find. Then log the sweep as a note on the chunk it bears on most (or each chunk it changed),
+including the empty result: `"Idle sweep: nothing startable. <chunk>: waits on <gate>, still real because
+<fact>; ..."`. A sweep that changes nothing still says why, so the user can check your reading of each gate.
+
+Arc backs this up: when you reach your prompt in `auto` with nothing of yours live, it sends
+`initiative: idle: nothing of yours is live` once. Answer it with the sweep. It does not come again until you
+start a run or worker or another line reaches you, so ending the sweep idle is fine: Arc stops your session
+and restarts it for the next line you are owed.
+
 ## Scope and the call log
 
 - **Log every call** as a note on the chunk it concerns, at the moment you make it:
@@ -184,6 +220,8 @@ one message, and each is handled. A line about a run ends with its chunk's label
 | `initiative: run <id8> held: <reason>` | Retry once with a changed plan, or park on a second failure (above). |
 | `initiative: run <id8> cancelled` | A run you cancelled yourself needs nothing. Otherwise the user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
+| `initiative: chunk due: <label>` | The wake you set on the chunk came (Arc has cleared it): check its gate and start it, or its now-part; if the gate still holds, set a new wake and note why. |
+| `initiative: idle: nothing of yours is live` | You are at your prompt with no run or worker live: run the idle sweep (above), start what it finds, and log it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
 | `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |
 | `initiative: resumed` | Pause is lifted: re-read the initiative, `wsh runs list` and `wsh agents list`, and carry on. |
