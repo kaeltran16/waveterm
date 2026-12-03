@@ -90,8 +90,8 @@ type seeded struct {
 	oid, tabId, blockId string
 }
 
-// conductor seeds an auto initiative and its conductor's tab, stored as a start leaves it, running when running is
-// set.
+// conductor seeds an auto initiative past its kickoff and its conductor's tab, stored as a start leaves it, running
+// when running is set.
 func (f *fakes) conductor(t *testing.T, running bool) seeded {
 	t.Helper()
 	ctx := context.Background()
@@ -110,7 +110,7 @@ func (f *fakes) conductor(t *testing.T, running bool) seeded {
 	if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, blockId), meta, false); err != nil {
 		t.Fatal(err)
 	}
-	e := &waveobj.Effort{OID: oid, Title: "parser", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + tabId}}
+	e := &waveobj.Effort{OID: oid, Title: "parser", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + tabId, Kickoff: "kickoff.md"}}
 	if err := effortstore.Create(ctx, e); err != nil {
 		t.Fatal(err)
 	}
@@ -237,24 +237,52 @@ func TestLinePostedToAStoppedConductorResumesItAfterAdmission(t *testing.T) {
 	}
 }
 
+const (
+	landedLine    = "initiative: run aaaa1111 landed (chunk parser)"
+	unblockedLine = "initiative: chunk unblocked: lexer"
+)
+
+// inKickoff and onPi edit a seeded conductor into one Arc never compacts
+func inKickoff(a *waveobj.EffortAutonomy) { a.Kickoff = "" }
+func onPi(a *waveobj.EffortAutonomy)      { a.Harness = "pi" }
+
+// edit changes the seeded initiative's autonomy; nil leaves it handed off on claude
+func (s seeded) edit(t *testing.T, fn func(a *waveobj.EffortAutonomy)) {
+	t.Helper()
+	if fn == nil {
+		return
+	}
+	err := effortstore.Update(context.Background(), s.oid, func(e *waveobj.Effort) error {
+		fn(e.Autonomy)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCompactionBeforeALineAtAChunkBoundary(t *testing.T) {
-	landed := "initiative: run aaaa1111 landed (chunk parser)"
 	cases := []struct {
 		name string
+		edit func(a *waveobj.EffortAutonomy)
 		pct  float64
 		line string // "" posts nothing
 		want []string
 	}{
-		{"landed at 60%", 60, landed, []string{typedCompact, landed}},
-		{"held at 70%", 70, "initiative: run aaaa1111 held: Final failed", []string{typedCompact, "initiative: run aaaa1111 held: Final failed"}},
-		{"landed under 60%", 59, landed, []string{landed}},
-		{"not a chunk boundary at 70%", 70, "initiative: chunk unblocked: lexer", []string{"initiative: chunk unblocked: lexer"}},
-		{"any prompt at 85%", 85, "", []string{typedCompact}},
+		{"landed at 30%", nil, 30, landedLine, []string{typedCompact, landedLine}},
+		{"held at 35%", nil, 35, "initiative: run aaaa1111 held: Final failed", []string{typedCompact, "initiative: run aaaa1111 held: Final failed"}},
+		{"landed under 30%", nil, 29, landedLine, []string{landedLine}},
+		{"not a chunk boundary under 40%", nil, 39, unblockedLine, []string{unblockedLine}},
+		{"not a chunk boundary at 40%", nil, 40, unblockedLine, []string{typedCompact, unblockedLine}},
+		{"any prompt at 40%", nil, 40, "", []string{typedCompact}},
+		{"in the kickoff at 90%", inKickoff, 90, landedLine, []string{landedLine}},
+		{"a pi conductor at 90%", onPi, 90, landedLine, []string{landedLine}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fake(t)
 			c := f.conductor(t, true)
+			c.edit(t, tc.edit)
 			ctx := context.Background()
 			c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now())
 			c.contextAt(tc.pct)
@@ -268,6 +296,55 @@ func TestCompactionBeforeALineAtAChunkBoundary(t *testing.T) {
 			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(2*time.Millisecond))
 			if got := f.typedLines(); !slices.Equal(got, tc.want) {
 				t.Fatalf("typed %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// a stopped conductor is resumed into its compaction, and its lines follow once the compaction ends
+func TestStoppedConductorResumesIntoACompaction(t *testing.T) {
+	cases := []struct {
+		name        string
+		edit        func(a *waveobj.EffortAutonomy)
+		pct         float64
+		line        string
+		wantResumed string
+		wantTyped   []string
+	}{
+		{"landed at 30%", nil, 30, landedLine, compactCommand, []string{landedLine}},
+		{"not a chunk boundary at 40%", nil, 40, unblockedLine, compactCommand, []string{unblockedLine}},
+		{"landed under 30%", nil, 29, landedLine, landedLine, nil},
+		{"not a chunk boundary under 40%", nil, 39, unblockedLine, unblockedLine, nil},
+		{"in the kickoff at 90%", inKickoff, 90, landedLine, landedLine, nil},
+		{"a pi conductor at 90%", onPi, 90, landedLine, landedLine, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, false)
+			c.edit(t, tc.edit)
+			ctx := context.Background()
+			// the share its session last reported before Arc stopped it
+			c.contextAt(tc.pct)
+
+			Post(ctx, c.oid, tc.line)
+			if got := f.startPrompts(); !slices.Equal(got, []string{tc.wantResumed}) {
+				t.Fatalf("resumed with %q, want %q", got, tc.wantResumed)
+			}
+			// the resume's own reports: its session start at the prompt, and its status line still at the old share
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now())
+			c.contextAt(tc.pct)
+			if got := f.typedLines(); len(got) != 0 {
+				t.Fatalf("typed %q before the compaction ended", got)
+			}
+			// the compaction's own turn
+			c.status(t, baseds.AgentState_Working, "", time.Now().Add(time.Millisecond))
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(2*time.Millisecond))
+			if got := f.typedLines(); !slices.Equal(got, tc.wantTyped) {
+				t.Fatalf("typed %q after the compaction, want %q", got, tc.wantTyped)
+			}
+			if got := c.pending(t); len(got) != 0 {
+				t.Errorf("pending %q, want every line delivered", got)
 			}
 		})
 	}

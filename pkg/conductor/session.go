@@ -44,7 +44,8 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	mu.Lock()
 	defer mu.Unlock()
 	st := stateOf(blockId)
-	if data.Usage != nil {
+	// a share reported while a compaction runs still measures the context it replaces
+	if data.Usage != nil && st.compactSent == 0 {
 		st.ctxPct = data.Usage.ContextPct
 	}
 	if data.State == "" {
@@ -70,7 +71,8 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	}
 }
 
-// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports.
+// noteCompaction ends an outstanding compaction at its turn's end, or at the session start a compaction reports. A
+// resume reports its own session start first, so a compaction sent as a resume's message ends only after it worked.
 func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 	if st.compactSent == 0 || data.Ts < st.compactSent {
 		return
@@ -79,8 +81,8 @@ func noteCompaction(st *sessionState, data *baseds.AgentStatusData) {
 		st.compactWorked = true
 		return
 	}
-	if promptState(data.State) && (st.compactWorked || data.Hook == baseds.AgentHook_SessionStart) {
-		st.compactSent, st.compactWorked = 0, false
+	if promptState(data.State) && (st.compactWorked || (data.Hook == baseds.AgentHook_SessionStart && !st.compactResumed)) {
+		st.compactDone()
 	}
 }
 
@@ -147,7 +149,7 @@ func tickSession(ctx context.Context, oid, conductorORef string) {
 	st := stateOf(s.blockId)
 	if st.compactSent != 0 && nowMs()-st.compactSent >= compactTimeout.Milliseconds() {
 		log.Printf("conductor: the compaction of initiative %s's conductor never reported its end; delivering anyway", oid)
-		st.compactSent, st.compactWorked = 0, false
+		st.compactDone()
 	}
 	running := sessionRunning(s.blockId)
 	if !running && busyMarked(ctx, s.blockId) {

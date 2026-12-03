@@ -23,11 +23,13 @@ import (
 )
 
 const (
-	// a chunk boundary (a run landed or held) compacts from this context share, any prompt from compactAnyPct
-	compactAtBoundaryPct = 60
-	compactAnyPct        = 85
-	// compactInstructions is what a conductor's compaction keeps: it must stay bound to its initiative and its calls.
-	compactInstructions = "Keep: the kickoff's done line, non-goals and failure criteria, the chunk plan and each chunk's state, the runs and workers in flight, and the calls you made and why. Drop: tool output, code bodies, reports you already acted on."
+	// a handed-off claude conductor compacts at a chunk boundary (a run landed or held) from this context share, at
+	// any prompt from compactAnyPct
+	compactAtBoundaryPct = 30
+	compactAnyPct        = 40
+	// compactInstructions keeps only what Arc does not store, so the summary stays the same size however many chunks
+	// ran: the chunk plan, chunk states and calls are on the initiative, and the re-grounding has it re-read them.
+	compactInstructions = "Keep only: the initiative you conduct, the kickoff file's path, the runs and workers in flight (their ids and chunks), and the turn in progress. Drop: the chunk plan, the chunk states and the calls you made (the initiative stores them; you re-read it), tool output, code bodies, and reports you already acted on."
 	compactCommand      = "/compact " + compactInstructions
 )
 
@@ -64,8 +66,21 @@ type sessionState struct {
 	// compactSent is when a compaction was sent, 0 when none is outstanding; compactWorked that its turn began
 	compactSent   int64
 	compactWorked bool
+	// compactResumed marks a compaction sent as a resume's message, whose session start is the resume's, not its end
+	compactResumed bool
 	// busy is the busy mark last written to the block, nil before this process wrote one
 	busy *bool
+}
+
+// compacting marks a compaction sent. The share is unknown until the status line reports again after it, so a stale
+// one cannot compact twice.
+func (st *sessionState) compacting(resumed bool) {
+	st.compactSent, st.compactWorked, st.compactResumed, st.ctxPct = nowMs(), false, resumed, 0
+}
+
+// compactDone clears an outstanding compaction.
+func (st *sessionState) compactDone() {
+	st.compactSent, st.compactWorked, st.compactResumed = 0, false, false
 }
 
 func stateOf(blockId string) *sessionState {
@@ -154,9 +169,9 @@ func promptState(state string) bool {
 }
 
 // deliverLocked hands the conductor what it is owed: the lines joined into one message when it is at its prompt, a
-// resume of its own session with them when its process is stopped, nothing while it works. A compaction goes first at
-// a chunk boundary past compactAtBoundaryPct, or at any prompt past compactAnyPct, and the lines wait for it to
-// finish. Lines leave Pending only once handed over. It reports whether it found nothing to do.
+// resume of its own session with them when its process is stopped, nothing while it works. When compactDue, a
+// compaction goes first, typed or as the resume's message, and the lines wait for it to finish. Lines leave Pending
+// only once handed over. It reports whether it found nothing to do.
 func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	e, err := effortstore.Get(ctx, effortOID)
 	if err != nil {
@@ -179,22 +194,16 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		if len(lines) == 0 {
 			return true
 		}
-		if err := agentworker.ResumeSession(ctx, s.tabId, strings.Join(lines, "\n")); err != nil {
-			// still owed: the next tick retries
-			log.Printf("conductor: resuming the conductor of initiative %s: %v", effortOID, err)
-			return false
-		}
-		drop(ctx, effortOID, len(lines))
+		resumeLocked(ctx, effortOID, s, a, lines)
 		return false
 	}
 	st := stateOf(s.blockId)
 	if st.compactSent != 0 || !s.atPrompt() {
 		return len(lines) == 0 && st.compactSent == 0
 	}
-	if st.ctxPct >= compactAnyPct || (st.ctxPct >= compactAtBoundaryPct && hasBoundary(lines)) {
+	if compactDue(a, st, lines) {
 		sendCompact(s.blockId)
-		// unknown until the status line reports again, so a stale share cannot compact twice
-		st.compactSent, st.compactWorked, st.ctxPct = nowMs(), false, 0
+		st.compacting(false)
 		return false
 	}
 	if len(lines) == 0 {
@@ -203,6 +212,39 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	sendLine(s.blockId, strings.Join(lines, "\n"))
 	drop(ctx, effortOID, len(lines))
 	return false
+}
+
+// resumeLocked restarts a stopped conductor's own session: into a compaction when one is due, since a resume past the
+// prompt cache already pays an uncached read of the whole context and every later turn then reads the small one, or
+// else with its lines, which then leave Pending.
+func resumeLocked(ctx context.Context, effortOID string, s *session, a *waveobj.EffortAutonomy, lines []string) {
+	st := stateOf(s.blockId)
+	compact := compactDue(a, st, lines)
+	prompt := strings.Join(lines, "\n")
+	if compact {
+		prompt = compactCommand
+	}
+	if err := agentworker.ResumeSession(ctx, s.tabId, prompt); err != nil {
+		// still owed: the next tick retries
+		log.Printf("conductor: resuming the conductor of initiative %s: %v", effortOID, err)
+		return
+	}
+	if compact {
+		st.compacting(true)
+		return
+	}
+	// a compaction its stopped process left unfinished is not coming
+	st.compactDone()
+	drop(ctx, effortOID, len(lines))
+}
+
+// compactDue reports a compaction owed before the lines: only a handed-off claude conductor's, at a chunk boundary
+// from compactAtBoundaryPct or at any prompt from compactAnyPct.
+func compactDue(a *waveobj.EffortAutonomy, st *sessionState, lines []string) bool {
+	if !handedOffClaude(a) {
+		return false
+	}
+	return st.ctxPct >= compactAnyPct || (st.ctxPct >= compactAtBoundaryPct && hasBoundary(lines))
 }
 
 func hasBoundary(lines []string) bool {
