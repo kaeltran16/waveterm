@@ -81,6 +81,7 @@ async function polishedStep(h) {
         return {
             chips: [...(kinds?.querySelectorAll("button") ?? [])].map((b) => [...b.childNodes].map((n) => n.textContent).join(" ").trim()),
             chipsOnHead: head != null && box != null && box.left >= head.right && box.top < head.bottom && box.bottom > head.top,
+            chipTops: [...new Set([...(kinds?.querySelectorAll("button") ?? [])].map((b) => Math.round(b.getBoundingClientRect().top)))],
             width: Math.round(region()?.getBoundingClientRect().width ?? 0),
             column: Math.round(line?.getBoundingClientRect().width ?? 0),
             room: document.querySelector("[data-jarvis-brief-scroll]")?.clientWidth ?? 0,
@@ -100,6 +101,8 @@ async function polishedStep(h) {
             got.width === got.column &&
             got.room - got.width < 60 &&
             got.chipsOnHead &&
+            // one line: the head's rule gives up the width, never the chips
+            got.chipTops.length === 1 &&
             got.chips.join() === "all,orchestrator 3,quick 0" &&
             got.rows.length === LIVE_ROWS &&
             got.rows.filter((r) => r.link != null).length === 1 &&

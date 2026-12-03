@@ -17,7 +17,6 @@ import {
     queueActions,
     queueKindLabel,
     queueOpenTarget,
-    SHIPPED_CAP,
     withoutSettledChunks,
     type AgentRow,
     type BlockerRow,
@@ -427,7 +426,6 @@ describe("briefing projection", () => {
         expect(m.counts.runs).toBe(10);
         expect(m.counts.shipped).toBe(10);
         expect(capRegion(m.activeRuns, ACTIVE_CAP, false)).toMatchObject({ more: 2 });
-        expect(capRegion(m.shipped, SHIPPED_CAP, false)).toMatchObject({ more: 7 });
     });
 });
 

@@ -238,7 +238,8 @@ export function Region({
                 // a control cannot nest inside the head, which is itself a button
                 <div className="flex items-center gap-2.5">
                     {head}
-                    {tools}
+                    {/* the tools keep their width; the head's rule gives it up */}
+                    {tools != null ? <div className="flex-none">{tools}</div> : null}
                     {filter?.menu ? filter.node : null}
                 </div>
             ) : (

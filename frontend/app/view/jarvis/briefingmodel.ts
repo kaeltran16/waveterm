@@ -17,7 +17,6 @@ export const chunkKey = (oref: string, label: string) => `chunk:${oref}:${label}
 // the Brief shows before its regions are expanded, so the hidden rows stay addressable rather than
 // being discarded here. capRegion applies them.
 export const ACTIVE_CAP = 8;
-export const SHIPPED_CAP = 3;
 // a run item with no navtarget: its row has no id of its own
 const KEYLESS_RUN_OREF = "run:";
 

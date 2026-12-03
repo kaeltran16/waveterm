@@ -7,7 +7,7 @@
 // out of production builds (only reachable through the briefingFixtureAtom seam, which import.meta.env.DEV
 // gates).
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { missingLegs, SHIPPED_CAP } from "./briefingmodel";
+import { missingLegs } from "./briefingmodel";
 import type { BriefingLoadState } from "./briefingstore";
 
 export type BriefingFixtureName =
@@ -495,8 +495,8 @@ const reviewState: WorkState = {
                     completedts: NOW - 3 * HOUR,
                     mode: "quick",
                 },
-                // past Shipped's cap, for the run sheet to step into its fold (F16)
-                ...Array.from({ length: SHIPPED_CAP + 1 }, (_, i) => ({
+                // more shipped runs for the run sheet to step through as History lists them (F16)
+                ...Array.from({ length: 4 }, (_, i) => ({
                     project: REVIEW_PROJECT,
                     runoid: `r-review-shipped-${i + 1}`,
                     goal: `Review shipped run ${i + 1}`,
