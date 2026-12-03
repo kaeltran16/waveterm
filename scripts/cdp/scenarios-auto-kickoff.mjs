@@ -432,6 +432,7 @@ const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) =
             return true;
         })()`);
         const line = await waitSent(h, 0);
+        await h.shot(cardShot(4, "answer-sent"));
         return [clicked && line === CARD_Q.options[0].label, { clicked, line }];
     });
 
