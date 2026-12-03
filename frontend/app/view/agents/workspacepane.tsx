@@ -252,7 +252,7 @@ function useWaitInput(model: AgentsViewModel, agent: AgentVM): WaitInput {
     const failedFinals = Object.values(runs)
         .filter((r) => r.dag?.final?.state === "failed")
         .map((r) => r.runId);
-    return { runAsks, brainstormAsking, failedFinals };
+    return { runAsks, brainstormAsking, failedFinals, kickoffEffort: brainstorm?.file?.kickoff?.effort ?? null };
 }
 
 function ResizeHandle({

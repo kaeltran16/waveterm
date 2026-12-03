@@ -274,14 +274,17 @@ export type WaitInput = {
     brainstormAsking: boolean;
     // the runs whose current Final round failed
     failedFinals: string[];
+    // the initiative the agent's brainstorm is the kickoff of, whose tab holds the kickoff and its wait
+    kickoffEffort: string | null;
 };
 
 function userAsks(input: WaitInput, runId: string): number {
     return (input.runAsks[runId] ?? []).filter((a) => a.owner === ASK_OWNER_USER).length;
 }
 
-// what a tab holds that waits on you: a Run tab's user-owned asks, one for an asking Brainstorm tab, and one for a
-// Final tab whose current round failed while its run asks you something
+// what a tab holds that waits on you: a Run tab's user-owned asks, one for an asking Brainstorm tab (on the initiative's
+// tab instead when the brainstorm is its kickoff), and one for a Final tab whose current round failed while its run asks
+// you something
 export function tabWaiting(tab: WorkspaceTab, input: WaitInput): number {
     switch (tab.kind) {
         case "run":
@@ -289,7 +292,9 @@ export function tabWaiting(tab: WorkspaceTab, input: WaitInput): number {
         case "final":
             return input.failedFinals.includes(tab.runId) && userAsks(input, tab.runId) > 0 ? 1 : 0;
         case "brainstorm":
-            return input.brainstormAsking ? 1 : 0;
+            return input.brainstormAsking && input.kickoffEffort == null ? 1 : 0;
+        case "initiative":
+            return input.brainstormAsking && input.kickoffEffort === tab.effortId ? 1 : 0;
         default:
             return 0;
     }
