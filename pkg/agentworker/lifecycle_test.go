@@ -486,6 +486,7 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		tabMeta   waveobj.MetaMapType
 		child     bool
 		active    bool
+		finished  bool // its parent settled the work it was started for
 		closed    bool
 	}{
 		{name: "stopped an hour", age: stoppedTabTTL, closed: true},
@@ -496,10 +497,15 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "orphan answer unread", age: stoppedTabTTL, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
 		{name: "has a worker of its own", age: stoppedTabTTL, child: true},
 		{name: "the active tab", age: stoppedTabTTL, active: true},
+		{name: "work finished, stopped a minute", age: time.Minute, finished: true, closed: true},
+		{name: "work finished, notice owed", age: time.Minute, finished: true, blockMeta: waveobj.MetaMapType{MetaNoticeOwed: true}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fakeLife(t)
+			prevFinished := WorkFinished
+			WorkFinished = func(context.Context, *waveobj.Tab) bool { return tc.finished }
+			t.Cleanup(func() { WorkFinished = prevFinished })
 			ctx := context.Background()
 			parentTab, _ := f.agent(t, "", false)
 			tabMeta := waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: parentTab}

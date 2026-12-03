@@ -48,6 +48,7 @@ func init() {
 	Post = post
 	agentworker.StoppedParentNotice = takeNotice
 	agentworker.ConductorTabClosed = pauseClosed
+	agentworker.WorkFinished = workFinished
 }
 
 var (

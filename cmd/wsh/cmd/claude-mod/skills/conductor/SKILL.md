@@ -127,6 +127,16 @@ can answer in the brainstorm pane instead of you; take their answer as given.
 The runs you start use Autonomous approvals, so their leads settle their own asks; one that still reaches you
 is settled as any conductor settles a run's ask (`wsh runs show`, `wsh runs answer`).
 
+## Your tabs
+
+Everything you dispatch closes once it is finished, so attach every worker to its chunk.
+
+- **A worker's tab** closes once it has stopped and its chunk is `done`, `skipped` or `deferred`, or the
+  initiative is finished. Arc closes it; a worker on no chunk lingers for an hour.
+- **A run's tabs** close when it lands or is cancelled. A run you leave behind unfinished (you retried the
+  chunk, skipped it, or ticked it done another way) keeps its tabs open until you cancel it:
+  `wsh runs cancel <id> --yes`. A run you parked a chunk on stays for the user.
+
 ## When things go wrong
 
 - **A held run or a failed worker gets one retry.** Read its report (`wsh runs show <id>`), change the plan or
@@ -165,7 +175,7 @@ one message, and each is handled. A line about a run ends with its chunk's label
 |---|---|
 | `initiative: run <id8> landed` | Read the report (`wsh runs show`), tick the chunk, re-plan the chunks that depended on it from what landed and what it left open, start what is now ready. |
 | `initiative: run <id8> held: <reason>` | Retry once with a changed plan, or park on a second failure (above). |
-| `initiative: run <id8> cancelled` | The user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
+| `initiative: run <id8> cancelled` | A run you cancelled yourself needs nothing. Otherwise the user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
 | `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |

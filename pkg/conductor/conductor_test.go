@@ -214,3 +214,58 @@ func TestClosingTheConductorsTabPausesItsInitiative(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
+	cases := []struct {
+		name         string
+		state        string // the initiative's
+		chunkStatus  string // "" when the worker is attached to no chunk
+		shortRef     bool   // attached by the short id `wsh agents list` prints
+		notConductor bool   // its parent is an ordinary agent
+		want         bool
+	}{
+		{name: "its chunk done", state: waveobj.EffortAuto_Auto, chunkStatus: "done", want: true},
+		{name: "its chunk skipped", state: waveobj.EffortAuto_Auto, chunkStatus: "skipped", want: true},
+		{name: "its chunk deferred", state: waveobj.EffortAuto_Auto, chunkStatus: "deferred", want: true},
+		{name: "its chunk still active", state: waveobj.EffortAuto_Auto, chunkStatus: "active"},
+		{name: "its chunk parked", state: waveobj.EffortAuto_Auto, chunkStatus: "blocked"},
+		{name: "attached by its short id", state: waveobj.EffortAuto_Auto, chunkStatus: "done", shortRef: true, want: true},
+		{name: "on no chunk while the initiative works", state: waveobj.EffortAuto_Auto},
+		{name: "on no chunk once the initiative is in review", state: waveobj.EffortAuto_Review, want: true},
+		{name: "on no chunk once the initiative is done", state: waveobj.EffortAuto_Done, want: true},
+		{name: "a worker of an ordinary agent", state: waveobj.EffortAuto_Done, notConductor: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			oid := uuid.NewString()
+			parentMeta := waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid}
+			if c.notConductor {
+				parentMeta = waveobj.MetaMapType{}
+			}
+			parentTab, _ := seedTab(t, parentMeta)
+			workerTab, _ := seedTab(t, waveobj.MetaMapType{agentworker.MetaParentTab: parentTab})
+			e := &waveobj.Effort{OID: oid, Title: "x", Autonomy: &waveobj.EffortAutonomy{State: c.state, Conductor: "tab:" + parentTab}}
+			if c.chunkStatus != "" {
+				ref := workerTab
+				if c.shortRef {
+					ref = workerTab[:runIdLen]
+				}
+				e.Chunks = []waveobj.EffortChunk{
+					{Label: "other", Status: "done"},
+					{Label: "design", Status: c.chunkStatus, WorkRefs: []waveobj.ChunkWorkRef{{Kind: "agent", ORef: "agent:" + ref}}},
+				}
+			}
+			if err := effortstore.Create(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, workerTab)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := workFinished(ctx, tab); got != c.want {
+				t.Fatalf("workFinished = %v, want %v", got, c.want)
+			}
+		})
+	}
+}

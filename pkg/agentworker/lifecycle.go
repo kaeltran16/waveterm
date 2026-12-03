@@ -75,6 +75,10 @@ var (
 // lifeMu, so it must not resume the parent itself.
 var StoppedParentNotice func(ctx context.Context, parentTabId, notice string) bool
 
+// WorkFinished, when set (by pkg/conductor), reports a worker whose parent has settled the work it was started for,
+// so the stopped sweep closes its tab without waiting out stoppedTabTTL. Called under lifeMu.
+var WorkFinished func(ctx context.Context, tab *waveobj.Tab) bool
+
 // NoteStatus applies an agent's status report to the workers: a worker idle after its parent's turn notifies the
 // parent and stops once its answer is written, and a parent whose agent runs receives the notices held for it.
 func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
@@ -352,7 +356,8 @@ func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {
 	return !hasRunningChild(ctx, tab.OID)
 }
 
-// sweepStopped closes the tab of each worker stopped for stoppedTabTTL with nothing left to deliver or read. Each
+// sweepStopped closes the tab of each stopped worker whose work is finished, or that stopped stoppedTabTTL ago, with
+// nothing left to deliver or read. Each
 // close runs under resumeMu, so a message resuming the worker cannot race it, and outside lifeMu, which the tab close
 // hook takes.
 func sweepStopped(ctx context.Context) {
@@ -374,7 +379,7 @@ func closeIfExpired(ctx context.Context, tabId string) {
 	defer resumeMu.Unlock()
 	lifeMu.Lock()
 	tab, blockId := loadTab(ctx, tabId)
-	expired := tab != nil && stoppedTooLong(ctx, tab, blockId)
+	expired := tab != nil && closable(ctx, tab, blockId)
 	lifeMu.Unlock()
 	if !expired {
 		return
@@ -398,9 +403,10 @@ func closeIfExpired(ctx context.Context, tabId string) {
 	}
 }
 
-// stoppedTooLong reports whether a worker is disarmed, last wrote its transcript stoppedTabTTL ago, and has no notice
-// owed or held, no unacknowledged orphan answer and no worker tab of its own: each of those still needs its tab.
-func stoppedTooLong(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
+// closable reports whether a worker is disarmed, has no notice owed or held, no unacknowledged orphan answer and
+// no worker tab of its own (each of those still needs its tab), and either its work is finished or it last wrote its
+// transcript stoppedTabTTL ago.
+func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
 	if tab.Meta.HasKey(jarvis.MetaWorkerOrphaned) {
 		return false
 	}
@@ -409,9 +415,11 @@ func stoppedTooLong(ctx context.Context, tab *waveobj.Tab, blockId string) bool 
 		block.Meta.GetBool(MetaNoticeOwed, false) || block.Meta.GetBool(MetaNoticeHeld, false) {
 		return false
 	}
-	written, ok := lastTranscriptWrite(block)
-	if !ok || now().Sub(written) < stoppedTabTTL {
-		return false
+	if WorkFinished == nil || !WorkFinished(ctx, tab) {
+		written, ok := lastTranscriptWrite(block)
+		if !ok || now().Sub(written) < stoppedTabTTL {
+			return false
+		}
 	}
 	return len(childTabs(ctx, tab.OID)) == 0
 }

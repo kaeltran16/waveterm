@@ -140,6 +140,39 @@ func pauseClosed(ctx context.Context, tabId string) {
 	}
 }
 
+// workFinished reports a conductor's worker whose work is settled: its initiative is finished, or the chunk it is
+// attached to is done, skipped or deferred. A worker on no chunk keeps the stopped sweep's timeout.
+func workFinished(ctx context.Context, tab *waveobj.Tab) bool {
+	parent, err := wstore.DBGet[*waveobj.Tab](ctx, agentworker.ParentOf(tab))
+	if err != nil || parent == nil {
+		return false
+	}
+	oid := effortstore.BareOID(parent.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
+	if oid == "" {
+		return false
+	}
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil || e.Autonomy == nil {
+		return false
+	}
+	if e.Autonomy.State == waveobj.EffortAuto_Review || e.Autonomy.State == waveobj.EffortAuto_Done {
+		return true
+	}
+	for _, c := range e.Chunks {
+		for _, w := range c.WorkRefs {
+			if w.Kind == "agent" && sameTab(strings.TrimPrefix(w.ORef, "agent:"), tab.OID) {
+				return c.Status == "done" || c.Status == "skipped" || c.Status == "deferred"
+			}
+		}
+	}
+	return false
+}
+
+// sameTab matches an attached tab id, full or the short form `wsh agents list` prints, to a tab's id.
+func sameTab(attached, tabId string) bool {
+	return len(attached) >= runIdLen && strings.HasPrefix(tabId, attached)
+}
+
 // Post owes the conductor one line (they all begin "initiative:") and delivers it. A var so tests in other
 // packages replace it.
 var Post = func(ctx context.Context, effortOID, line string) {}
