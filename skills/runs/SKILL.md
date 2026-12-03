@@ -1,6 +1,6 @@
 ---
 name: runs
-description: Use when you need to start an Arc run (quick, or orchestrator from a goal or a plan file), check on or cancel a run, or see what is waiting on the user — via `wsh runs`; or message a live agent tab or start a worker agent in its own tab, and read its answer — via `wsh agents`; or clean up what runs left on disk (run trees, wave/* branches, Final outputs) — via `wsh storage`.
+description: Use when you need to start an Arc run (quick, or orchestrator from a goal or a plan file), check on or cancel a run, or see what is waiting on the user — via `wsh runs`; or start a worker (what "worker" means in Arc: an agent in its own tab, nested under yours in the Agent tree) or message a live agent tab, and read its answer — via `wsh agents`; or clean up what runs left on disk (run trees, wave/* branches, Final outputs) — via `wsh storage`.
 ---
 
 # Arc runs from the command line
