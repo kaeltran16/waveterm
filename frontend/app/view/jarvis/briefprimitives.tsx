@@ -2,19 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Brief's region primitives: the head, the filter, the frame with its written absence, the overflow
-// control, the queue summary, the initiative context menu and the live Runs row. briefsurface.tsx and its
-// region components compose these; nothing here reads the briefing itself.
+// control and the initiative context menu. briefsurface.tsx and its region components compose these;
+// nothing here reads the briefing itself.
 
+import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { contextMenuAtom, ContextMenuModel } from "@/app/store/contextmenu";
 import { globalStore } from "@/app/store/jotaiStore";
-import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
-import { runAtom } from "@/app/view/agents/channelsstore";
-import { projectsAtom } from "@/app/view/agents/projectsstore";
-import { confirmCancelRun } from "@/app/view/agents/runactions";
-import { leadAsker, leadWorker, liveWorkers } from "@/app/view/agents/runmodel";
 import { cn } from "@/util/util";
-import { atom, useAtomValue, type Atom } from "jotai";
+import { useAtomValue } from "jotai";
 import {
     Archive,
     ArchiveRestore,
@@ -28,52 +23,51 @@ import {
     SlidersHorizontal,
     Trash2,
 } from "lucide-react";
-import { useRef, type ReactNode } from "react";
-import { type QueueSummary } from "./briefingmodel";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { EffortOps } from "./briefmutations";
-import {
-    filterAsMenu,
-    projectName,
-    RUN_KIND_FILTERS,
-    runRowFace,
-    type BriefLine,
-    type RunKindFilter,
-} from "./briefrows";
-import { RunRowView } from "./briefrowviews";
+import { filterAsMenu, RUN_KIND_FILTERS, type BriefLine, type RunKindFilter } from "./briefrows";
 import { LINK_BTN, MONO_FAINT, REGION_LABEL } from "./briefstyle";
-import { briefUndo } from "./briefundo";
-import { briefEffortIndexAtom } from "./jarvisstore";
 
 export const REGIONS = {
-    waiting: {
-        label: "Waiting on you",
-        absent: "Nothing is waiting on you. The next gate or ask arrives here.",
-        ok: true,
-    },
-    initiatives: { label: "Initiatives", absent: "No initiative is active.", ok: false },
-    sessions: { label: "Runs", absent: "Nothing is running on its own.", ok: false },
-    behind: { label: "Behind you", absent: "Nothing has landed since you last looked.", ok: false },
+    initiatives: { label: "Initiatives", absent: "No initiative is active." },
+    sessions: { label: "Runs", absent: "Nothing is running on its own." },
 } as const;
 export type RegionId = keyof typeof REGIONS;
+
+// A popover under its button: Escape, which hands focus back to the button, and a press outside both close it.
+// `close` must keep its identity between renders.
+export function usePopoverClose(open: boolean, close: () => void) {
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    useEscapeClose(open, close, triggerRef);
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+        const onPointer = (e: PointerEvent) => {
+            if (!rootRef.current?.contains(e.target as Node)) {
+                close();
+            }
+        };
+        document.addEventListener("pointerdown", onPointer, true);
+        return () => document.removeEventListener("pointerdown", onPointer, true);
+    }, [open, close]);
+    return { rootRef, triggerRef };
+}
 
 // A heading is also how one region is read alone: pressing it hides the other regions, pressing it again
 // brings them back. The count is a plain label inside it, because a bordered pill inside a button would
 // read as a second control.
 export function RegionHead({
-    id,
     label,
     meta,
     count,
-    alert,
     only,
     onOnly,
 }: {
-    id: RegionId;
     label: string;
-    meta: string;
-    // a number, or a label such as "N of M" while a filter is active
-    count?: number | string;
-    alert?: boolean;
+    meta: ReactNode;
+    count?: number;
     only: boolean;
     onOnly: () => void;
 }) {
@@ -85,15 +79,7 @@ export function RegionHead({
             onClick={onOnly}
             className="flex w-full cursor-pointer items-center gap-[9px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
-            {alert ? <span className="h-1.5 w-1.5 flex-none pulse-soft rounded-full bg-asking" /> : null}
-            <span
-                className={cn(
-                    REGION_LABEL,
-                    alert ? "text-asking" : id === "waiting" ? "text-feed-label" : "text-ink-mid"
-                )}
-            >
-                {label}
-            </span>
+            <span className={cn(REGION_LABEL, "text-ink-mid")}>{label}</span>
             {count != null ? (
                 <span
                     data-jarvis-brief-region-count
@@ -108,7 +94,7 @@ export function RegionHead({
     );
 }
 
-// A region's filter: which kind of run Runs or Shipped show, which project Initiatives does. The first
+// A region's filter: which kind of run Runs shows, which project Initiatives does. The first
 // option is always all.
 type FilterSpec<T> = {
     label: string;
@@ -149,7 +135,7 @@ function FilterLine<T>({ label, tag, options, value, onChange }: FilterSpec<T>) 
                     )}
                 >
                     {o.label}
-                    {o.count != null ? (
+                    {o.count ? (
                         <span className={cn("tabular-nums", value === o.value ? "text-ink-mid" : "text-muted")}>
                             {o.count}
                         </span>
@@ -165,6 +151,8 @@ function FilterMenu<T>({ label, noun, tag, options, value, onChange }: FilterSpe
     const shown = useRef<ContextMenuItem[] | null>(null);
     const open = useAtomValue(contextMenuAtom)?.items === shown.current && shown.current != null;
     const picked = options.find((o) => o.value === value) ?? options[0];
+    // the first option is always all, so any other one narrows the region
+    const on = picked !== options[0];
     // opened at the face rather than the pointer, so Enter on the face drops it in the same place
     const show = (e: React.MouseEvent<HTMLButtonElement>) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -190,11 +178,14 @@ function FilterMenu<T>({ label, noun, tag, options, value, onChange }: FilterSpe
             aria-label={label}
             {...{ [tag]: "" }}
             onClick={show}
-            className="flex flex-none cursor-pointer items-center gap-1.5 rounded-[5px] border border-edge-strong px-[7px] py-px font-mono text-[10.5px] text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className={cn(
+                "flex flex-none cursor-pointer items-center gap-1.5 rounded-[6px] border px-2 py-0.5 font-mono text-[10.5px] text-ink-mid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                on ? "border-accent/45 bg-accentbg" : "border-border"
+            )}
         >
-            <span className="text-muted">{noun}</span>
-            {picked.label}
-            <ChevronDown size={10} aria-hidden className="text-muted" />
+            {noun}
+            <span className="text-ink-hi">{picked.label}</span>
+            <ChevronDown size={10} aria-hidden />
         </button>
     );
 }
@@ -218,7 +209,6 @@ export function Region({
     id,
     meta,
     count,
-    alert,
     empty,
     absent,
     gap,
@@ -229,9 +219,8 @@ export function Region({
     children,
 }: {
     id: RegionId;
-    meta: string;
-    count?: number | string;
-    alert?: boolean;
+    meta: ReactNode;
+    count?: number;
     empty: boolean;
     absent?: string;
     gap: string;
@@ -242,16 +231,15 @@ export function Region({
     children: ReactNode;
 }) {
     const region = REGIONS[id];
-    const head = (
-        <RegionHead id={id} label={region.label} meta={meta} count={count} alert={alert} only={only} onOnly={onOnly} />
-    );
+    const head = <RegionHead label={region.label} meta={meta} count={count} only={only} onOnly={onOnly} />;
     return (
         <section data-jarvis-brief-region={id} className={cn("flex flex-col", gap)}>
             {tools != null || filter?.menu ? (
                 // a control cannot nest inside the head, which is itself a button
                 <div className="flex items-center gap-2.5">
                     {head}
-                    {tools}
+                    {/* the tools keep their width; the head's rule gives it up */}
+                    {tools != null ? <div className="flex-none">{tools}</div> : null}
                     {filter?.menu ? filter.node : null}
                 </div>
             ) : (
@@ -260,11 +248,6 @@ export function Region({
             {filter != null && !filter.menu ? filter.node : null}
             {empty ? (
                 <div className="flex items-center gap-[11px] rounded-[10px] border border-dashed border-edge-strong bg-surface px-4 py-3">
-                    {region.ok ? (
-                        <span aria-hidden className="flex-none font-mono text-[12px] font-bold text-success">
-                            ✓
-                        </span>
-                    ) : null}
                     <span className="text-[13px] text-secondary">{absent ?? region.absent}</span>
                 </div>
             ) : (
@@ -291,47 +274,6 @@ export function MoreControl({ n, expanded, onToggle }: { n: number; expanded: bo
         >
             {expanded ? "Show less" : `+${n} more`}
         </button>
-    );
-}
-
-export function QueueSummaryView({
-    summary,
-    count,
-    expanded,
-    error,
-    onToggle,
-}: {
-    summary: QueueSummary;
-    count: number;
-    expanded: boolean;
-    error: boolean;
-    onToggle: () => void;
-}) {
-    return (
-        <div className="grid w-full grid-cols-[3px_minmax(0,1fr)_auto] items-center gap-3 rounded-[10px] border border-border bg-surface py-[9px] pl-3 pr-[11px]">
-            <span className={cn("self-stretch rounded-[2px]", error ? "bg-error" : "bg-asking")} />
-            <span className="min-w-0">
-                <span data-jarvis-brief-summary-title className="block truncate text-[13px] font-semibold text-ink-hi">
-                    {summary.title}
-                </span>
-                <span
-                    data-jarvis-brief-summary-detail
-                    className="mt-0.5 block truncate font-mono text-[10.5px] text-ink-mid"
-                >
-                    {summary.detail}
-                </span>
-            </span>
-            <button
-                type="button"
-                aria-expanded={expanded}
-                aria-controls="jarvis-attention-details"
-                onClick={onToggle}
-                data-jarvis-brief-attention-summary
-                className="flex-none cursor-pointer rounded-[7px] border border-edge-mid bg-surface-raised px-2.5 py-1 font-mono text-[10.5px] font-semibold text-ink-mid hover:border-edge-strong hover:bg-surface-hover hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-            >
-                {expanded ? "Hide" : `Review ${count}`}
-            </button>
-        </div>
     );
 }
 
@@ -428,69 +370,4 @@ export function showInitiativeMenu(line: BriefLine, ev: React.MouseEvent, acts: 
         }
     }
     ContextMenuModel.getInstance().showContextMenu(items, ev);
-}
-
-// A Runs row reads its live run and the roster, and hooks cannot run inside the region's map, so the row
-// is its own component.
-const NO_RUN = atom<Run | undefined>(undefined);
-export function BriefRunRow({
-    model,
-    line,
-    focused,
-    fresh,
-    selected,
-    onOpenSheet,
-    onOpenChunk,
-}: {
-    model: AgentsViewModel;
-    line: BriefLine;
-    focused: boolean;
-    fresh: boolean;
-    selected: boolean;
-    onOpenSheet?: (e?: React.MouseEvent) => void; // the answer button opens the sheet with no gesture
-    onOpenChunk: (effortOref: string, chunk: string) => void;
-}) {
-    const run = useAtomValue((line.runOid ? runAtom(line.runOid) : NO_RUN) as Atom<Run | undefined>);
-    const agents = useAtomValue(model.agentsAtom);
-    const projects = useAtomValue(projectsAtom);
-    const index = useAtomValue(briefEffortIndexAtom);
-    const asking = run != null ? leadAsker(run, agents) != null : line.state === "asking";
-    const face = runRowFace({
-        line,
-        run,
-        asking,
-        project: projectName(run?.projectpath ?? "", projects),
-        effort: run?.effortref != null ? index.get(run.effortref.effortoid) : undefined,
-    });
-    return (
-        <RunRowView
-            line={line}
-            face={face}
-            focused={focused}
-            fresh={fresh}
-            selected={selected}
-            onOpenSheet={onOpenSheet}
-            onOpenChunk={() => onOpenChunk(face.effortOref, face.chunk)}
-            onAnswer={() => {
-                if (face.answer === "agent" && line.agentId != null) {
-                    jumpToAgent(model, line.agentId);
-                } else if (face.answer === "sheet") {
-                    onOpenSheet?.();
-                }
-            }}
-            onOpenAgent={() => {
-                const worker = run != null ? leadWorker(run, agents) : undefined;
-                const id = worker?.id ?? line.agentId;
-                if (id == null) {
-                    briefUndo.notify("No live session to open.");
-                    return;
-                }
-                jumpToAgent(model, id);
-            }}
-            onStop={() =>
-                run != null &&
-                confirmCancelRun(run.channeloid ?? "", run.id, liveWorkers(run, agents).length, briefUndo.error)
-            }
-        />
-    );
 }

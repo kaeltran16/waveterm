@@ -28,6 +28,16 @@ export const TONE_TEXT: Record<Tone, string> = {
     muted: "text-ink-mid",
     faint: "text-muted",
 };
+// the state pill of an initiative the conductor drives
+const PILL_PLAIN = "border-edge-strong text-ink-mid";
+export const TONE_PILL: Record<Tone, string> = {
+    ok: "border-success/45 bg-success/12 text-success",
+    active: "border-accent/45 bg-accentbg text-accent-soft",
+    asking: "border-asking/45 bg-asking/12 text-asking",
+    error: "border-error/45 bg-error/12 text-error",
+    muted: PILL_PLAIN,
+    faint: PILL_PLAIN,
+};
 
 // The j/k cursor. A ring rather than a fill: the cursor says "the keys are here", not "this is
 // selected", and the rows carry their own tone (a waiting row is already asking-coloured) which a
@@ -39,3 +49,17 @@ export const CURSOR_RING = "ring-1 ring-inset ring-accent/70";
 export function cursorAttrs(focused: boolean) {
     return { "data-jarvis-brief-cursor": focused ? "true" : undefined };
 }
+
+// a run's state dot, live and asking pulse
+export const RUN_DOT = {
+    live: "bg-accent pulse-dot-slow",
+    asking: "bg-asking pulse-dot-slow",
+    done: "bg-success/45",
+    idle: "bg-feed-glyph",
+};
+// the run kind badge, on a Runs row and a Shipped row
+export const TYPE_BADGE = {
+    orchestrator: "border-accent-soft/35 text-accent-soft",
+    agent: "border-edge-mid text-ink-mid",
+    "quick run": "border-edge-mid text-secondary",
+};

@@ -247,6 +247,7 @@ type Run struct {
 	Status      string        `json:"status"`               // planning | awaiting-review | executing | blocked | done | cancelled
 	Phases      []RunPhase    `json:"phases"`
 	CreatedTs   int64         `json:"createdts"`
+	StatusTs    int64         `json:"statusts,omitempty"`    // when Status last changed, ms; zero on a run stored before the field
 	CompletedTs int64         `json:"completedts,omitempty"` // set at seal, when Status becomes done
 	Evidence    *RunEvidence  `json:"evidence,omitempty"`    // sealed once at completion; immutable
 	// Land is the merge of a branch-landed run's wave/<runId> back into BaseBranch, which runs after the seal.

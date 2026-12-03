@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Brief: the queue-first Jarvis surface that replaces the Subjects · Stage · rail composition.
-// Four bounded regions — waiting on you, initiatives, runs, behind you — over the briefing
-// snapshot, under a header whose fleet line comes off the live agent roster.
+// One column over the briefing snapshot: the Behind you line, then the bounded regions (initiatives, runs), under a
+// header whose fleet line comes off the live agent roster and whose chip opens what is waiting on you.
 //
 // Two rules shape every region. Absence is a written sentence, never a heading over an empty frame:
 // a region renders rows or it says what is not there, and the `empty` flag on Region makes that
@@ -45,24 +45,18 @@ import { atom, useAtom, useAtomValue, useSetAtom, type PrimitiveAtom } from "jot
 import { TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BehindRegion } from "./briefbehind";
+import { BehindHistory, BehindLine, briefTrayOpenAtom } from "./briefbehind";
+import { behindLine, type BehindLineModel } from "./briefbehindline";
 import { useBehindDwell } from "./briefdwell";
 import { briefFleet } from "./brieffleet";
 import { BRIEFING_FIXTURES } from "./briefingfixtures";
 import {
     ackableRuns,
     buildAttentionQueue,
-    capRegion,
-    DELTA_CAP,
     effectiveCursor,
-    EFFORT_CAP,
-    groupDelta,
-    initiativeWindow,
     projectBriefing,
     SEVEN_DAYS_MS,
-    SHIPPED_CAP,
     withoutSettledChunks,
-    type QueueRow,
 } from "./briefingmodel";
 import {
     briefingCursorAtom,
@@ -72,6 +66,7 @@ import {
     loadBriefing,
     refreshBriefing,
 } from "./briefingstore";
+import { initiativeGroups } from "./briefinitiativegroups";
 import { BriefChunkPane, InitiativesRegion } from "./briefinitiatives";
 import {
     effortOps,
@@ -85,40 +80,38 @@ import {
     type EffortWrites,
     type MutationDeps,
 } from "./briefmutations";
-import { briefListNav, cursorAction, resolveBriefCursor, runNavFold, runNavLines } from "./briefnav";
+import {
+    briefListNav,
+    cursorAction,
+    historyRows,
+    resolveBriefCursor,
+    runNavFold,
+    runNavLines,
+    trayRows,
+} from "./briefnav";
 import { BriefPeek } from "./briefpeekview";
 import { REGIONS, showInitiativeMenu, type RegionId } from "./briefprimitives";
 import { BriefProfileModal } from "./briefprofileview";
 import { ackAll, actOnQueue, openQueueRow, startAutonomy, type QueueActionDeps } from "./briefqueueactions";
 import { briefRestorePlan } from "./briefrestore";
 import {
-    behindGroups,
-    capBehind,
-    filterCount,
+    ackKey,
     filterLines,
     initiativeLine,
+    initiativeMatcher,
     initiativeProjects,
-    initiativesMeta,
     keepsProject,
-    keepsRunKind,
-    kindFilterShown,
     kindLabels,
     lineKindCounts,
-    liveRunKindCounts,
     projectCountLabels,
-    queueLine,
-    runKindCounts,
     runKindLegs,
-    sessionLine,
-    sessionWindow,
-    SHIPPED_LABEL,
-    sinceLabel,
-    waitingSummary,
+    withoutAckedRuns,
     workProjectCount,
     type BriefLine,
     type LineTarget,
     type RunKindFilter,
 } from "./briefrows";
+import { liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
 import { RunsRegion } from "./briefruns";
 import { BriefSheet } from "./briefsheet";
 import { REGION_LABEL } from "./briefstyle";
@@ -133,10 +126,11 @@ import {
     settleChunk,
     settledChunksAtom,
 } from "./briefundo";
-import { WaitingRegion } from "./briefwaiting";
+import { WaitingTrayView } from "./briefwaiting";
+import type { TrayItem } from "./briefwaitingtray";
 import { EffortCreateForm } from "./effortcreateform";
 import { effortFeed, feedNoteCounts } from "./effortfeed";
-import { buildEffortCard } from "./effortmodel";
+import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import {
     addChunkAt,
     archivedEffortsAtom,
@@ -162,7 +156,7 @@ import { type PeekFocus } from "./graphfocus";
 import { GraphPeek } from "./graphpeek";
 import { initiativeResume, type InitiativeResume } from "./initiativework";
 import { briefLaunchCommand, workOnInitiative } from "./initiativeworkaction";
-import { expandableORef, trackerNavIds, trackerRows, type DetailRow } from "./inlinetracker";
+import { expandableORef, trackerNavIds, trackerRows, type DetailRow, type TrackerRow } from "./inlinetracker";
 import type { TrackerEdits } from "./inlinetrackerview";
 import {
     briefEffortIndexAtom,
@@ -196,7 +190,7 @@ const briefCursorAtom = atom<string | undefined>(undefined) as PrimitiveAtom<str
 
 // The inline tracker's state, module scope for the cursor's reason: the Brief unmounts on every surface
 // switch, and an initiative that silently re-collapsed while you were away would be worse than none.
-// Keyed by BRIEF LINE id rather than oref, because the same effort can also sit in Behind you and only
+// Keyed by BRIEF LINE id rather than oref, because the same effort can also sit in History and only
 // its Initiatives row expands.
 const openInitiativeAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 const stageOverridesAtom = atom<Record<string, boolean>>({});
@@ -206,19 +200,20 @@ const stageOverridesAtom = atom<Record<string, boolean>>({});
 // reading a record would be worse than one that never opened.
 const briefExpandedAtom = atom<Partial<Record<RegionId, boolean>>>({});
 
-// Whether Runs shows its runs older than seven days, and Shipped its rows past the cap. Module scope for
-// the same reason as the two above.
+// Whether Runs shows its runs older than seven days. Module scope for the same reason as the two above.
 const briefStaleOpenAtom = atom(false);
-const briefShippedOpenAtom = atom(false);
 
-// which kind of run Runs and Shipped each show; module scope for the same reason
+// which kind of run Runs shows; module scope for the same reason
 const briefRunKindAtom = atom<RunKindFilter>("all") as PrimitiveAtom<RunKindFilter>;
-const briefShippedKindAtom = atom<RunKindFilter>("all") as PrimitiveAtom<RunKindFilter>;
 // which project Initiatives shows, null for every one; module scope for the same reason
 const briefInitiativeProjectAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
+// the project groups open past their cap, and whether the quiet projects are unfolded; module scope for the same reason
+const briefOpenGroupsAtom = atom<Set<string>>(new Set<string>());
+const briefFoldedOpenAtom = atom(false);
 
-// a stable empty list, so a region with no rows does not churn the memos that read it
+// stable empties, so a region with no rows does not churn the memos that read it
 const NO_LINES: BriefLine[] = [];
+const NO_HISTORY: BehindLineModel["history"] = { since: [], earlierToday: [], days: [] };
 
 // the effortstore writes the mutation layer goes through, and the RPCs Waiting's in-place buttons send
 const EFFORT_WRITES: EffortWrites = {
@@ -236,7 +231,20 @@ const EFFORT_WRITES: EffortWrites = {
 };
 const QUEUE_RPC: QueueActionDeps["rpc"] = {
     dagAction: (data) => RpcApi.DagActionCommand(TabRpcClient, data),
-    ackRun: (data) => RpcApi.AckRunCommand(TabRpcClient, data),
+    // an unverified run's row leaves at the click, and a refused write brings it back. Dismissing a held land is the
+    // same command, but its row waits for the server.
+    ackRun: async (data) => {
+        if (data.land) {
+            return RpcApi.AckRunCommand(TabRpcClient, data);
+        }
+        settleChunk(ackKey(data.runid), true);
+        try {
+            await RpcApi.AckRunCommand(TabRpcClient, data);
+        } catch (e) {
+            settleChunk(ackKey(data.runid), false);
+            throw e;
+        }
+    },
     setChunkStatus,
     setMeta: (data) => RpcApi.SetMetaCommand(TabRpcClient, data),
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
@@ -246,6 +254,16 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     // the final Merge re-runs Check and Verify on the merged result, as a run's land does
     effortMerge: (data) => RpcApi.EffortMergeCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
 };
+
+// The regions scroll as one column, so a cursor moved off-screen has to be brought back. A plan's chunk row has no
+// cursor mark; it is the pressed one.
+function scrollToCursor() {
+    document
+        .querySelector('[data-jarvis-brief-cursor="true"], [data-jarvis-tracker-chunk][aria-pressed="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+}
+// a reveal's panes grow over the macro duration, so what it landed on is in place only after it
+const REVEAL_SETTLED_MS = MOTION.durMacro * 1000 + 60;
 
 export function BriefSurface({ model }: { model: AgentsViewModel }) {
     // the briefing pipeline, unchanged from briefingview: one load per entry, a dwell-gated visit ack,
@@ -300,7 +318,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         globalStore.set(persistedSubjectAtom, null);
     }, [storedSubject, dossiers, channels, restoreConsumed, consumeRestore]);
 
-    // the visit ack waits on Behind you being read, not loaded (briefdwell.ts)
+    // the visit ack waits on the Behind you line being read, not loaded (briefdwell.ts)
     const setBehindEl = useBehindDwell(snapshot?.complete === true, snapshot?.queryStartedAt);
 
     const agents = fixture != null ? BRIEFING_FIXTURES[fixture].agents : liveAgents;
@@ -328,8 +346,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
 
     // a fixture seeds attention the same way it seeds the roster, so every fixture previews the queue.
     const attention = fixture != null ? BRIEFING_FIXTURES[fixture].attention : liveAttention;
-    // the full projection, not the window: a blocked chunk on the seventh initiative is still waiting on
-    // you, so the queue reads every effort even when the Initiatives region is only showing six. A chunk
+    // the full projection, not the drawn rows: a blocked chunk on an initiative behind a fold is still waiting on
+    // you, so the queue reads every effort. A chunk
     // Unblock or Done just settled is gone from this one list, so its Waiting row, the summary and its
     // initiative's "N blocked" agree before the snapshot catches up.
     const settled = useAtomValue(settledChunksAtom);
@@ -341,11 +359,16 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         [model_, snapshot, settled]
     );
     // memoized because the j/k controller below is registered per identity: recomputing these every
-    // render would re-register it every render. They are pure functions of the snapshot projection, so
-    // pinning them to it also stops groupDelta's "now" drifting between renders of the same snapshot.
+    // render would re-register it every render.
     const queue = useMemo(
-        () => (model_ != null ? buildAttentionQueue({ attention, efforts, blockers: model_.blockers, agents }) : []),
-        [model_, efforts, attention, agents]
+        () =>
+            model_ != null
+                ? withoutAckedRuns(
+                      buildAttentionQueue({ attention, efforts, blockers: model_.blockers, agents }),
+                      settled
+                  )
+                : [],
+        [model_, efforts, attention, agents, settled]
     );
 
     // Each region opens at its cap and the region's own control opens the rest in place. The caps stay
@@ -358,10 +381,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         (id: RegionId) => setExpanded((prev) => ({ ...prev, [id]: prev[id] !== true })),
         [setExpanded]
     );
-    const waitingOpen = expanded.waiting === true;
-    const initiativesOpen = expanded.initiatives === true;
     const sessionsOpen = expanded.sessions === true;
-    const behindOpen = expanded.behind === true;
 
     // archived initiatives come off the effort list, not the briefing, and show only on request
     const [showArchived, setShowArchived] = useState(false);
@@ -370,7 +390,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     useEffect(() => {
         fireAndForget(loadArchivedEfforts);
     }, []);
-    // the project filter narrows before the cap, so a project with older initiatives still fills the window
     const [pickedProject, setPickedProject] = useAtom(briefInitiativeProjectAtom);
     const projectCards = useMemo(
         () => (showArchived ? [...efforts, ...archivedCards] : efforts),
@@ -379,24 +398,36 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const projectOptions = useMemo(() => initiativeProjects(projectCards), [projectCards]);
     // while filtering, each chip counts the initiatives the filter keeps of its own
     const projectLabels = useMemo(
-        () =>
-            projectCountLabels(
-                projectCards,
-                filtering ? projectCards.filter((c) => filterLines([initiativeLine(c)], query).length > 0) : null
-            ),
+        () => projectCountLabels(projectCards, filtering ? projectCards.filter(initiativeMatcher(query)) : null),
         [projectCards, filtering, query]
     );
     // a pick whose last initiative went away reads as every project rather than an empty region
     const project = pickedProject != null && projectOptions.includes(pickedProject) ? pickedProject : null;
-    const projectEfforts = useMemo(() => efforts.filter((e) => keepsProject(project, e.project)), [efforts, project]);
-    const effortWindow = useMemo(
-        () => initiativeWindow(projectEfforts, EFFORT_CAP, initiativesOpen || filtering),
-        [projectEfforts, initiativesOpen, filtering]
+    const [openGroups, setOpenGroups] = useAtom(briefOpenGroupsAtom);
+    const [foldedOpen, setFoldedOpen] = useAtom(briefFoldedOpenAtom);
+    // a delete waiting out its undo window is already gone as far as the reader is concerned
+    const pendingDeletes = useAtomValue(pendingDeleteKeysAtom);
+    const initiatives = useMemo(() => {
+        const kept = (c: EffortCardModel) => !pendingDeletes.has(effortKey(c.oref));
+        return {
+            live: efforts.filter(kept),
+            archived: archivedCards.filter(kept),
+            project,
+            open: openGroups,
+            foldedOpen,
+            now: snapshot?.queryStartedAt ?? 0,
+        };
+    }, [efforts, archivedCards, pendingDeletes, project, openGroups, foldedOpen, snapshot]);
+    const groups = useMemo(
+        () =>
+            initiativeGroups({
+                ...initiatives,
+                archived: showArchived ? initiatives.archived : [],
+                matches: initiativeMatcher(query),
+            }),
+        [initiatives, showArchived, query]
     );
-    const archivedShown = useMemo(
-        () => archivedCards.filter((c) => keepsProject(project, c.project)),
-        [archivedCards, project]
-    );
+    const drawnCards = useMemo(() => groups.groups.flatMap((g) => g.rows.map((r) => r.card)), [groups]);
     const [runKind, setRunKind] = useAtom(briefRunKindAtom);
     const sessions = useMemo(
         () =>
@@ -418,16 +449,15 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             .filter((l) => !l.stale);
         return { total: total.all, labels: kindLabels(total, lineKindCounts(filterLines(live, query))) };
     }, [model_, filtering, query]);
-    // moment 1: which rows are new to YOU. Excludes `behind` deliberately — that region is entirely
-    // since-your-last-visit by construction, so marking it would mark every row and its own label
-    // already states the fact.
+    // moment 1: which rows are new to YOU. Excludes History deliberately: its own group label already says
+    // which of its rows are since your last visit.
     const freshInitiatives = useMemo(
         () =>
             freshKeys(
-                effortWindow.rows.map((e) => ({ key: e.oref, ts: e.updatedts })),
+                drawnCards.map((e) => ({ key: e.oref, ts: e.updatedts })),
                 cursorTs
             ),
-        [effortWindow, cursorTs]
+        [drawnCards, cursorTs]
     );
     const freshWaiting = useMemo(
         () =>
@@ -465,26 +495,21 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         entranceRef.current = computeEntrances(entranceRef.current, entranceKey, entranceIds).state;
     }, [entranceIdsKey, entranceKey]);
 
-    // the whole delta, grouped: Behind you folds it before it caps it (capBehind)
-    const deltaGroups = useMemo(() => groupDelta(model_?.delta ?? [], Date.now()), [model_]);
-
     // The filter and the one-region view narrow what is drawn, and the nav ids are the drawn lines' own, so
     // j/k can never land on a row the filter hid.
     const [only, setOnly] = useState<RegionId | null>(null);
     const [staleOpen, setStaleOpen] = useAtom(briefStaleOpenAtom);
-    const toggleOnly = (id: RegionId) => setOnly((cur) => (cur === id ? null : id));
-    const [shippedOpen, setShippedOpen] = useAtom(briefShippedOpenAtom);
-    const [shippedKind, setShippedKind] = useAtom(briefShippedKindAtom);
-    const shippedAll = useMemo(
-        () => (model_?.shipped ?? []).filter((s) => keepsRunKind(shippedKind, s.mode)),
-        [model_, shippedKind]
-    );
-    const shipped = useMemo(
-        () => capRegion(shippedAll, SHIPPED_CAP, shippedOpen || filtering),
-        [shippedAll, shippedOpen, filtering]
-    );
-    // a delete waiting out its undo window is already gone as far as the reader is concerned
-    const pendingDeletes = useAtomValue(pendingDeleteKeysAtom);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    // the one earlier day History has open, by its chip's label
+    const [historyDay, setHistoryDay] = useState<string | null>(null);
+    const [trayOpen, setTrayOpen] = useAtom(briefTrayOpenAtom);
+    // the atom outlives the surface, and coming back to the Hub should not find the tray still over it
+    useEffect(() => () => setTrayOpen(false), [setTrayOpen]);
+    const toggleOnly = (id: RegionId) => {
+        // one region alone hides the Behind you line, and an open History with it
+        setHistoryOpen(false);
+        setOnly((cur) => (cur === id ? null : id));
+    };
     // leaving the Brief or the app inside the window still performs the delete the user did not undo;
     // beforeunload is best-effort, the RPCs are already in flight when the page goes
     useEffect(() => {
@@ -495,91 +520,55 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             flush();
         };
     }, []);
-    // Behind you folds a run into its initiative by title and names a row's project
+    // History folds a run into its initiative by title and names a row's project
     const effortIndex = useAtomValue(briefEffortIndexAtom);
     const projects = useAtomValue(projectsAtom);
     const projectList = useAtomValue(projectListAtom);
+    const behind = useMemo(
+        () =>
+            model_ == null
+                ? null
+                : behindLine({
+                      delta: model_.delta,
+                      shipped: model_.shipped,
+                      queue,
+                      cursorTs,
+                      now: Date.now(),
+                      context: { efforts: effortIndex, projects },
+                      // a fixture brings its own cursor, whatever this machine has stored
+                      firstVisit: fixture == null && visitCursor == null,
+                  }),
+        [model_, queue, cursorTs, effortIndex, projects, fixture, visitCursor]
+    );
+    const history = useMemo(
+        () => historyRows(behind?.history ?? NO_HISTORY, query, historyDay),
+        [behind, query, historyDay]
+    );
+    const tray = useMemo(
+        () => trayRows({ queue, runs: model_?.activeRuns ?? [], efforts, projects, now: Date.now() }, query),
+        [queue, model_, efforts, projects, query]
+    );
     const lines = useMemo(() => {
         const now = Date.now();
-        // fold, filter, then cap: a filter still reaches every fold, and "+N more" counts lines, not events
-        const behind = capBehind(
-            behindGroups(deltaGroups, shipped.rows, now, { efforts: effortIndex, projects })
-                .map((g) => ({ ...g, lines: filterLines(g.lines, query) }))
-                .filter((g) => g.lines.length > 0),
-            DELTA_CAP,
-            behindOpen || filtering
-        );
         return {
-            waiting: filterLines(
-                queue.map((q) => queueLine(q, now)),
-                query
-            ),
-            initiatives: filterLines(
-                [...effortWindow.rows, ...(showArchived ? archivedShown : [])]
-                    .filter((r) => !pendingDeletes.has(effortKey(r.oref)))
-                    .map((c) => initiativeLine(c, now)),
-                query
-            ),
+            initiatives: drawnCards.map((c) => initiativeLine(c, now)),
             sessions: filterLines(
                 sessions.rows.map((r) => sessionLine(r, now)),
                 query
             ),
-            behind: behind.groups,
-            behindMore: behind.more,
         };
-    }, [
-        queue,
-        effortWindow,
-        showArchived,
-        archivedShown,
-        sessions,
-        deltaGroups,
-        shipped,
-        query,
-        pendingDeletes,
-        effortIndex,
-        projects,
-        behindOpen,
-        filtering,
-    ]);
-    // Waiting's card and head count the rows the filter keeps, "N of M" of the whole queue
-    const waitingMatching = useMemo(() => {
-        const ids = new Set(lines.waiting.map((l) => l.id));
-        return queue.filter((q) => ids.has("waiting:" + q.key));
-    }, [queue, lines.waiting]);
-    const queueSummary = useMemo(
-        () => waitingSummary(queue, waitingMatching, filtering, Date.now()),
-        [queue, waitingMatching, filtering]
-    );
-    // unfiltered, the summary card's title already says how many
-    const waitingCount =
-        queue.length > 0 && filtering ? filterCount(waitingMatching.length, queue.length, filtering) : undefined;
-    // Shipped's kind chips: every shipped run, and while filtering the ones whose line the filter keeps
-    const shippedCounts = useMemo(() => {
-        const all = model_?.shipped ?? [];
-        const total = runKindCounts(all.map((s) => s.mode));
-        if (!filtering) {
-            return kindLabels(total, null);
-        }
-        const shippedGroup = behindGroups([], all, Date.now(), { efforts: effortIndex, projects }).find(
-            (g) => g.label === SHIPPED_LABEL
-        );
-        return kindLabels(total, lineKindCounts(filterLines(shippedGroup?.lines ?? NO_LINES, query)));
-    }, [model_, filtering, query, effortIndex, projects]);
+    }, [drawnCards, sessions, query]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
-    const waitingShown = waitingOpen || filtering;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;
         // a search reaches the folded runs too: a match hidden behind the fold would read as no match
         const sessionLines = staleOpen || filtering ? lines.sessions : lines.sessions.filter((l) => !l.stale);
         const visible: BriefLine[] = [
-            ...(shows("waiting") && waitingShown ? lines.waiting : []),
             ...(shows("initiatives") ? lines.initiatives : []),
             ...(shows("sessions") ? sessionLines : []),
-            ...(shows("behind") ? lines.behind.flatMap((g) => g.lines) : []),
         ];
         return { shows, sessionLines, visible };
-    }, [lines, only, staleOpen, filtering, waitingShown]);
+    }, [lines, only, staleOpen, filtering]);
 
     // --- inline tracker -----------------------------------------------------------------------------
     // The expanded initiative's plan is spliced into the SAME row list the cursor walks, so j/k falls
@@ -635,10 +624,19 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     }, [view.visible, openInitiative, openEffort, openEffortORef, openCard, stageOverrides, pendingDeletes]);
 
     const [storedCursor, setStoredCursor] = useAtom(briefCursorAtom);
-    const cursor = resolveBriefCursor(tracker.navIds, storedCursor);
+    // An open popover's rows are all j/k walks. They keep a cursor of their own, so opening one does not lose the
+    // place in the regions under it.
+    const popoverLines = trayOpen ? tray.drawn : historyOpen ? history.drawn : null;
+    const [popoverCursor, setPopoverCursor] = useState<string | undefined>(undefined);
+    const navIds = useMemo(() => popoverLines?.map((l) => l.id) ?? tracker.navIds, [popoverLines, tracker.navIds]);
+    const cursor = resolveBriefCursor(navIds, popoverLines != null ? popoverCursor : storedCursor);
     // cursor == selection: landing on a chunk is what shows its notes, so j/k reads the plan as it walks.
     const setCursor = useCallback(
         (id: string) => {
+            if (id.startsWith("behind:") || id.startsWith("waiting:")) {
+                setPopoverCursor(id);
+                return;
+            }
             setStoredCursor(id);
             if (id.includes("/chunk:")) {
                 setNoteChunk(id);
@@ -649,8 +647,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     const selected = tracker.rows.find((r) => r.kind === "chunk" && r.id === noteChunk);
     const selectedChunk = selected?.kind === "chunk" ? selected : null;
-    // one region alone, or the docked chunk sidebar, takes the width a second column would
-    const twoColumn = only == null && selectedChunk == null;
     const closeNotes = useCallback(() => {
         setNoteChunk(null);
         setReadingNote(new Set());
@@ -774,8 +770,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     const revealChunk = useCallback(
         (effortOref: string, chunk: string, notes = false) =>
-            fireAndForget(() =>
-                openChunkInPlan(
+            fireAndForget(async () => {
+                await openChunkInPlan(
                     {
                         closeSheet: () => {
                             globalStore.set(briefSheetOpenAtom, false);
@@ -783,20 +779,16 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                             forgetOrigin();
                         },
                         showInitiative: (oref) => {
-                            const change = revealChanges({
-                                oref,
-                                live: efforts,
-                                archived: archivedCards,
-                                project,
-                                windowORefs: effortWindow.rows.map((e) => e.oref),
-                                query,
-                                only,
-                            });
+                            const change = revealChanges({ ...initiatives, oref, showArchived, query, only });
                             if (change.clearProject) {
                                 setPickedProject(null);
                             }
-                            if (change.expandInitiatives) {
-                                setExpanded((prev) => ({ ...prev, initiatives: true }));
+                            if (change.openGroup != null) {
+                                const group = change.openGroup;
+                                setOpenGroups((prev) => new Set(prev).add(group));
+                            }
+                            if (change.unfoldProjects) {
+                                setFoldedOpen(true);
                             }
                             if (change.showArchived) {
                                 setShowArchived(true);
@@ -825,17 +817,17 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     effortOref,
                     chunk,
                     notes
-                )
-            ),
+                );
+                setTimeout(scrollToCursor, REVEAL_SETTLED_MS);
+            }),
         [
-            efforts,
-            archivedCards,
-            project,
-            effortWindow,
+            initiatives,
+            showArchived,
             query,
             only,
             setPickedProject,
-            setExpanded,
+            setOpenGroups,
+            setFoldedOpen,
             setOpenInitiative,
             setCursor,
             setStageOverrides,
@@ -843,24 +835,52 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             setReadingNote,
         ]
     );
+    // an act that opens something closes the tray over it; one done in place leaves it open
     const queueDeps: QueueActionDeps = {
         rpc: QUEUE_RPC,
         undo: briefUndo,
-        openLine,
-        openChunk: (oref, label) => revealChunk(oref, label, true),
+        openLine: (target) => {
+            setTrayOpen(false);
+            openLine(target);
+        },
+        openChunk: (oref, label) => {
+            setTrayOpen(false);
+            revealChunk(oref, label, true);
+        },
         settle: settleChunk,
-        openReport: (path) => fireAndForget(() => openFileInCode(model, path)),
+        openReport: (path) => {
+            setTrayOpen(false);
+            fireAndForget(() => openFileInCode(model, path));
+        },
         launch: () => ({ workspaceid: globalStore.get(atoms.workspaceId), runtime: briefLaunchCommand().runtime }),
     };
     // Ctrl still peeks the initiative, as every other row's click does
-    const openWaiting = (q: QueueRow, l: BriefLine, e?: React.MouseEvent) => {
+    const openWaiting = (item: TrayItem, e?: React.MouseEvent) => {
         if (e?.ctrlKey) {
-            openLine(l.target, e);
+            openLine(item.line.target, e);
+        } else if (item.queue != null) {
+            openQueueRow(queueDeps, item.queue, item.line);
         } else {
-            openQueueRow(queueDeps, q, l);
+            queueDeps.openLine(item.line.target);
         }
     };
-    const cursorRow = tracker.rows.find((r) => r.id === cursor) ?? null;
+    // opening a History row closes it, since what opens lands over it; a Ctrl click only peeks
+    const openBehind = useCallback(
+        (target: LineTarget, e?: React.MouseEvent) => {
+            if (!e?.ctrlKey) {
+                setHistoryOpen(false);
+            }
+            openLine(target, e);
+        },
+        [openLine]
+    );
+    const cursorRow = useMemo<TrackerRow | null>(() => {
+        if (popoverLines == null) {
+            return tracker.rows.find((r) => r.id === cursor) ?? null;
+        }
+        const line = popoverLines.find((l) => l.id === cursor);
+        return line != null ? { kind: "line", id: line.id, line, expanded: false } : null;
+    }, [popoverLines, tracker.rows, cursor]);
     const cursorTarget = cursorRow?.kind === "line" ? cursorRow.line.target : null;
     const toggleInitiative = useCallback(
         (lineId: string) => {
@@ -879,31 +899,27 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         } else if (act?.kind === "toggle-initiative") {
             toggleInitiative(act.id);
         } else if (act?.kind === "open") {
-            const q = cursorRow?.kind === "line" ? queue.find((r) => "waiting:" + r.key === cursorRow.line.id) : null;
-            if (q != null && cursorRow?.kind === "line") {
-                openWaiting(q, cursorRow.line);
+            const item = tray.groups.flatMap((g) => g.items).find((i) => i.line.id === cursorRow?.id);
+            if (item != null) {
+                openWaiting(item);
             } else {
-                openLine(act.target);
+                openBehind(act.target);
             }
         }
-    }, [cursorRow, queue, openWaiting, openLine, setNoteChunk, setReadingNote, toggleInitiative]);
-    const shippedLines = lines.behind.find((g) => g.label === SHIPPED_LABEL)?.lines ?? NO_LINES;
+    }, [cursorRow, tray, openWaiting, openBehind, setNoteChunk, setReadingNote, toggleInitiative]);
     const stageRun = useAtomValue(stageRunAtom);
     const runList = useAtomValue(briefRunListAtom);
-    // The run sheet steps through every run the kind filter keeps, not only the drawn ones: Shipped past its cap,
-    // and Runs' live rows past the cap and its stale ones. The query still applies, so every run it lands on can
-    // be drawn by opening the fold that hides it.
+    // The run sheet steps through every run, not only the drawn ones: History's closed days, and Runs' live rows
+    // past the cap and its stale ones. The query still applies, so every run it lands on can be drawn by opening
+    // the fold that hides it.
     const runNavSource = useMemo(() => {
         if (model_ == null) {
             return { sessions: NO_LINES, shipped: NO_LINES };
         }
         const now = Date.now();
         const all = sessionWindow(runKindLegs(model_, runKind), true, now).rows.map((r) => sessionLine(r, now));
-        const shippedGroup = behindGroups([], shippedAll, now, { efforts: effortIndex, projects }).find(
-            (g) => g.label === SHIPPED_LABEL
-        );
-        return { sessions: filterLines(all, query), shipped: filterLines(shippedGroup?.lines ?? NO_LINES, query) };
-    }, [model_, runKind, shippedAll, effortIndex, projects, query]);
+        return { sessions: filterLines(all, query), shipped: history.runs };
+    }, [model_, runKind, history, query]);
     // with a run sheet open on the published run list, j/k step the sheet through that list (briefnav.ts)
     const runNav = useMemo(
         () =>
@@ -918,21 +934,21 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     // a landing on a run behind a fold opens that fold, so closing the sheet leaves the cursor on a drawn row
     const drawnRunIds = useMemo(
-        () => new Set([...view.sessionLines, ...shippedLines].map((l) => l.id)),
-        [view.sessionLines, shippedLines]
+        () => new Set([...view.sessionLines, ...history.drawn].map((l) => l.id)),
+        [view.sessionLines, history]
     );
     const revealRunLine = useCallback(
         (line: BriefLine) => {
             const fold = runNavFold(line, drawnRunIds);
             if (fold === "shipped") {
-                setShippedOpen(true);
+                setHistoryDay(history.days.find((d) => d.lines.some((l) => l.id === line.id))?.label ?? null);
             } else if (fold === "stale") {
                 setStaleOpen(true);
             } else if (fold === "more") {
                 setExpanded((prev) => ({ ...prev, sessions: true }));
             }
         },
-        [drawnRunIds, setShippedOpen, setStaleOpen, setExpanded]
+        [drawnRunIds, history, setStaleOpen, setExpanded]
     );
     // memoized because the controller is registered per identity. Typing never reaches here: list keys
     // are off in a field.
@@ -941,7 +957,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             () =>
                 briefListNav({
                     runNav,
-                    navIds: tracker.navIds,
+                    navIds,
                     cursor,
                     setCursor,
                     openLine,
@@ -953,7 +969,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 }),
             [
                 runNav,
-                tracker.navIds,
+                navIds,
                 cursor,
                 setCursor,
                 openLine,
@@ -965,10 +981,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             ]
         )
     );
-    // the four regions scroll as one column, so a cursor moved off-screen has to be brought back
-    useEffect(() => {
-        document.querySelector('[data-jarvis-brief-cursor="true"]')?.scrollIntoView({ block: "nearest" });
-    }, [cursor]);
+    useEffect(scrollToCursor, [cursor]);
 
     const fleet = briefFleet(agents);
 
@@ -987,7 +1000,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const graphOpen = useAtomValue(graphPeekOpenAtom);
     const graphFocus = useMemo<PeekFocus>(() => ({ dossierId: graphRecord ?? null, runORef: null }), [graphRecord]);
     const projectCount = workProjectCount(snapshot?.state.projects?.map((p) => p.project) ?? [], projects ?? {});
-    const initiativesHead = initiativesMeta(projectEfforts, Date.now());
     const liveN = view.sessionLines.filter((l) => !l.stale).length;
 
     // the run sheet mounts outside the Brief's snapshot, so the Brief publishes what its ↳ chunk line and
@@ -1009,7 +1021,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         l.target != null && "oref" in l.target ? liveCards.get(l.target.oref) : undefined;
     const resumeOf = (l: BriefLine): InitiativeResume | undefined => {
         const c = cardOf(l);
-        return c != null ? initiativeResume(c.oref.replace(/^effort:/, ""), c.lastnote, agents, Date.now()) : undefined;
+        return c != null ? initiativeResume(c.oref.replace(/^effort:/, ""), agents) : undefined;
     };
     const showMenuFor = (l: BriefLine, ev: React.MouseEvent) => {
         const live = cardOf(l);
@@ -1059,8 +1071,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         );
     }, [stageRun, runNavSource]);
 
-    const ackable = ackableRuns(queue);
-
     // the run sheet's ↳ chunk line reveals through the same handler, published because the sheet mounts
     // outside the Brief
     const setRevealChunk = useSetAtom(briefRevealChunkAtom);
@@ -1082,11 +1092,32 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 model={model}
                 query={query}
                 onQuery={setQuery}
-                hits={view.visible.length}
+                hits={view.visible.length + (popoverLines?.length ?? 0)}
                 profileOpen={profileTarget != null}
                 onOpenProfile={() => setProfileTarget("")}
                 projectCount={projectCount}
-                waiting={model_ != null ? queue.length : null}
+                waiting={model_ != null ? tray.total : null}
+                trayOpen={trayOpen}
+                onTray={setTrayOpen}
+                tray={
+                    <WaitingTrayView
+                        rows={tray}
+                        entering={entering}
+                        fresh={freshWaiting}
+                        cursor={cursor}
+                        onOpen={openWaiting}
+                        onAct={(item, act) =>
+                            item.queue != null
+                                ? fireAndForget(() => actOnQueue(queueDeps, item.queue, item.line, act))
+                                : openWaiting(item)
+                        }
+                        onAckAll={(group) =>
+                            fireAndForget(() =>
+                                ackAll(queueDeps, ackableRuns(group.items.flatMap((i) => i.queue ?? [])))
+                            )
+                        }
+                    />
+                }
                 fleetLine={fleet.line}
             />
             {/* both bands push the surface down, so height belongs in the animation rather than a cut */}
@@ -1144,7 +1175,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     onPointerDown={dismissResume}
                     onKeyDown={dismissResume}
                     className={cn(
-                        "flex min-h-0 flex-1 flex-col gap-[26px] overflow-y-auto px-[22px] pt-5",
+                        "flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-[22px] pt-4",
                         // the sidebar docks only in the wide band; below it, it floats over the index
                         selectedChunk != null && "@min-[1281px]:pr-[480px]"
                     )}
@@ -1176,7 +1207,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         ) : null}
                     </AnimatePresence>
                     {/* mode="wait" so the skeleton is gone before the regions arrive: the two cross-faded in
-                    place would read as a double exposure of the same four headings. The skeleton blocks'
+                    place would read as a double exposure of the same headings. The skeleton blocks'
                     own animate-pulse is unchanged. */}
                     <AnimatePresence mode="wait" initial={false}>
                         {firstLoad ? (
@@ -1187,7 +1218,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                 exit={{ opacity: 0 }}
                                 transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
                                 data-jarvis-brief-state="loading"
-                                className="flex min-h-0 flex-1 flex-col gap-[26px]"
+                                className="flex min-h-0 flex-1 flex-col gap-[22px]"
                             >
                                 {Object.entries(REGIONS).map(([id, r]) => (
                                     <div key={id} className="flex min-h-0 flex-1 flex-col gap-2">
@@ -1204,197 +1235,153 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                 animate={{ opacity: 1 }}
                                 exit={{ opacity: 0 }}
                                 transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
-                                className="flex flex-col gap-[26px]"
+                                className="flex flex-col gap-[22px]"
                             >
-                                {view.shows("waiting") ? (
-                                    <WaitingRegion
-                                        queue={queue}
-                                        countLabel={waitingCount}
-                                        lines={lines.waiting}
-                                        summary={queueSummary}
-                                        open={waitingOpen}
-                                        shown={waitingShown}
-                                        only={only === "waiting"}
-                                        onOnly={() => toggleOnly("waiting")}
-                                        onToggle={() => toggleRegion("waiting")}
-                                        ackable={ackable.length}
-                                        onAckAll={() => fireAndForget(() => ackAll(queueDeps, ackable))}
-                                        entering={entering}
-                                        fresh={freshWaiting}
-                                        cursor={cursor}
-                                        onOpenRow={openWaiting}
-                                        onAct={(q, l, act) => fireAndForget(() => actOnQueue(queueDeps, q, l, act))}
+                                {behind != null && only == null ? (
+                                    <BehindLine
+                                        lineRef={setBehindEl}
+                                        behind={behind}
+                                        runsMissing={missingLegs.includes("Runs")}
+                                        onOpenLatest={openLine}
+                                        historyOpen={historyOpen}
+                                        onHistory={setHistoryOpen}
+                                        history={
+                                            <BehindHistory
+                                                behind={behind}
+                                                rows={history}
+                                                runsMissing={missingLegs.includes("Runs")}
+                                                filtering={filtering}
+                                                openDay={historyDay}
+                                                onDay={setHistoryDay}
+                                                cursor={cursor}
+                                                onOpen={openBehind}
+                                            />
+                                        }
                                     />
                                 ) : null}
-                                {/* the past (Behind you, Shipped) takes a column of its own beside what needs you now,
-                                    on the band where the docked chunk sidebar would otherwise hold that slot */}
-                                <div
-                                    className={cn(
-                                        "flex flex-col gap-[26px]",
-                                        twoColumn &&
-                                            "@min-[1281px]:flex-row @min-[1281px]:items-start @min-[1281px]:gap-7"
-                                    )}
-                                >
-                                    <div
-                                        className={cn(
-                                            "flex min-w-0 flex-col gap-[26px]",
-                                            twoColumn && "@min-[1281px]:flex-1"
-                                        )}
-                                    >
-                                        {view.shows("initiatives") ? (
-                                            <InitiativesRegion
-                                                model={model}
-                                                lines={lines.initiatives}
-                                                empty={efforts.length === 0 && archivedCards.length === 0}
-                                                missing={missingLegs.includes("Initiatives")}
-                                                meta={initiativesHead}
-                                                only={only === "initiatives"}
-                                                onOnly={() => toggleOnly("initiatives")}
-                                                projects={{
-                                                    options: projectOptions,
-                                                    labels: projectLabels,
-                                                    picked: project,
-                                                    onPick: setPickedProject,
-                                                }}
-                                                filtering={filtering}
-                                                entering={entering}
-                                                fresh={freshInitiatives}
-                                                cursor={cursor}
-                                                openInitiative={openInitiative}
-                                                rename={
-                                                    renamingTitle != null && openInitiative != null
-                                                        ? {
-                                                              title: renamingTitle,
-                                                              onChange: (title) =>
-                                                                  setRenaming({ lineId: openInitiative, title }),
-                                                              onCommit: () => {
-                                                                  const t = renamingTitle.trim();
-                                                                  setRenaming(null);
-                                                                  if (
-                                                                      t !== "" &&
-                                                                      openEffortORef != null &&
-                                                                      t !== openEffort?.title
-                                                                  ) {
-                                                                      runMutation(() =>
-                                                                          renameEffort(openEffortORef, t)
-                                                                      );
-                                                                  }
-                                                              },
-                                                              onCancel: () => setRenaming(null),
+                                {view.shows("initiatives") ? (
+                                    <InitiativesRegion
+                                        model={model}
+                                        groups={groups}
+                                        lines={lines.initiatives}
+                                        empty={efforts.length === 0 && archivedCards.length === 0}
+                                        missing={missingLegs.includes("Initiatives")}
+                                        only={only === "initiatives"}
+                                        onOnly={() => toggleOnly("initiatives")}
+                                        projects={{
+                                            options: projectOptions,
+                                            labels: projectLabels,
+                                            picked: project,
+                                            onPick: setPickedProject,
+                                        }}
+                                        filtering={filtering}
+                                        entering={entering}
+                                        fresh={freshInitiatives}
+                                        cursor={cursor}
+                                        openInitiative={openInitiative}
+                                        rename={
+                                            renamingTitle != null && openInitiative != null
+                                                ? {
+                                                      title: renamingTitle,
+                                                      onChange: (title) =>
+                                                          setRenaming({ lineId: openInitiative, title }),
+                                                      onCommit: () => {
+                                                          const t = renamingTitle.trim();
+                                                          setRenaming(null);
+                                                          if (
+                                                              t !== "" &&
+                                                              openEffortORef != null &&
+                                                              t !== openEffort?.title
+                                                          ) {
+                                                              runMutation(() => renameEffort(openEffortORef, t));
                                                           }
-                                                        : null
+                                                      },
+                                                      onCancel: () => setRenaming(null),
+                                                  }
+                                                : null
+                                        }
+                                        resumeOf={resumeOf}
+                                        onWork={(l) => {
+                                            const c = cardOf(l);
+                                            if (c != null) {
+                                                void workOnInitiative(model, c);
+                                            }
+                                        }}
+                                        onRunAutonomously={(l) => {
+                                            const c = cardOf(l);
+                                            if (c != null) {
+                                                fireAndForget(() => startAutonomy(queueDeps, c));
+                                            }
+                                        }}
+                                        onContextMenu={showMenuFor}
+                                        onOpen={(l) => {
+                                            setCursor(l.id);
+                                            toggleInitiative(l.id);
+                                        }}
+                                        edits={edits}
+                                        detail={tracker.detail}
+                                        onSelectChunk={(id) => {
+                                            setCursor(id);
+                                            setNoteChunk(id);
+                                            setReadingNote(new Set());
+                                        }}
+                                        onToggleStage={(id, open) =>
+                                            setStageOverrides((cur) => ({
+                                                ...cur,
+                                                [id]: open,
+                                            }))
+                                        }
+                                        mutateError={mutateError}
+                                        loadError={planLoadError}
+                                        onRetryLoad={loadPlan}
+                                        sidebarOpen={selectedChunk != null}
+                                        onToggleGroup={(p) =>
+                                            setOpenGroups((prev) => {
+                                                const next = new Set(prev);
+                                                if (!next.delete(p)) {
+                                                    next.add(p);
                                                 }
-                                                resumeOf={resumeOf}
-                                                onWork={(l) => {
-                                                    const c = cardOf(l);
-                                                    if (c != null) {
-                                                        void workOnInitiative(model, c);
-                                                    }
-                                                }}
-                                                onRunAutonomously={(l) => {
-                                                    const c = cardOf(l);
-                                                    if (c != null) {
-                                                        fireAndForget(() => startAutonomy(queueDeps, c));
-                                                    }
-                                                }}
-                                                onContextMenu={showMenuFor}
-                                                onOpen={(l) => {
-                                                    setCursor(l.id);
-                                                    toggleInitiative(l.id);
-                                                }}
-                                                edits={edits}
-                                                detail={tracker.detail}
-                                                onSelectChunk={(id) => {
-                                                    setCursor(id);
-                                                    setNoteChunk(id);
-                                                    setReadingNote(new Set());
-                                                }}
-                                                onToggleStage={(id, open) =>
-                                                    setStageOverrides((cur) => ({
-                                                        ...cur,
-                                                        [id]: open,
-                                                    }))
-                                                }
-                                                mutateError={mutateError}
-                                                loadError={planLoadError}
-                                                onRetryLoad={loadPlan}
-                                                sidebarOpen={selectedChunk != null}
-                                                more={effortWindow.more}
-                                                expanded={initiativesOpen}
-                                                onToggleMore={() => toggleRegion("initiatives")}
-                                                archived={archivedShown.length}
-                                                showArchived={showArchived}
-                                                onToggleArchived={() => setShowArchived(!showArchived)}
-                                            />
-                                        ) : null}
-                                        {view.shows("sessions") ? (
-                                            <RunsRegion
-                                                model={model}
-                                                lines={view.sessionLines}
-                                                empty={sessions.rows.length === 0}
-                                                missing={missingLegs.includes("Runs")}
-                                                runKind={runKind}
-                                                onRunKind={setRunKind}
-                                                runCounts={runKinds.labels}
-                                                runTotal={runKinds.total}
-                                                liveN={liveN}
-                                                only={only === "sessions"}
-                                                onOnly={() => toggleOnly("sessions")}
-                                                filtering={filtering}
-                                                entering={entering}
-                                                fresh={freshSessions}
-                                                cursor={cursor}
-                                                sheetOpen={sheetOpen}
-                                                stageRunId={stageRun?.id}
-                                                openLine={openLine}
-                                                onOpenChunk={revealChunk}
-                                                staleCount={staleCount}
-                                                staleOpen={staleOpen}
-                                                onToggleStale={() => setStaleOpen(!staleOpen)}
-                                                more={sessions.more}
-                                                expanded={sessionsOpen}
-                                                onToggleMore={() => toggleRegion("sessions")}
-                                            />
-                                        ) : null}
-                                    </div>
-                                    {view.shows("behind") ? (
-                                        <div
-                                            className={cn(
-                                                twoColumn && "@min-[1281px]:w-[440px] @min-[1281px]:flex-none"
-                                            )}
-                                        >
-                                            <BehindRegion
-                                                sectionRef={setBehindEl}
-                                                since={sinceLabel(
-                                                    cursorTs,
-                                                    snapshot?.queryStartedAt ?? Date.now(),
-                                                    visitCursor == null
-                                                )}
-                                                deltaTotal={model_.delta.length}
-                                                only={only === "behind"}
-                                                onOnly={() => toggleOnly("behind")}
-                                                groups={lines.behind.filter((g) => g.label !== SHIPPED_LABEL)}
-                                                cursor={cursor}
-                                                openLine={openLine}
-                                                more={lines.behindMore}
-                                                expanded={behindOpen}
-                                                onToggleMore={() => toggleRegion("behind")}
-                                                shippedTotal={shippedAll.length}
-                                                shippedMissing={missingLegs.includes("Runs")}
-                                                shippedLines={shippedLines}
-                                                shippedKind={shippedKind}
-                                                onShippedKind={setShippedKind}
-                                                shippedCounts={shippedCounts}
-                                                shippedFilterShown={kindFilterShown(model_.shipped.length, shippedKind)}
-                                                shippedOpen={shippedOpen}
-                                                onToggleShipped={() => setShippedOpen(!shippedOpen)}
-                                                filtering={filtering}
-                                                sheetOpen={sheetOpen}
-                                                stageRunId={stageRun?.id}
-                                            />
-                                        </div>
-                                    ) : null}
-                                </div>
+                                                return next;
+                                            })
+                                        }
+                                        foldedOpen={foldedOpen}
+                                        onToggleFolded={() => setFoldedOpen(!foldedOpen)}
+                                        archived={
+                                            initiatives.archived.filter((c) => keepsProject(project, c.project)).length
+                                        }
+                                        showArchived={showArchived}
+                                        onToggleArchived={() => setShowArchived(!showArchived)}
+                                    />
+                                ) : null}
+                                {view.shows("sessions") ? (
+                                    <RunsRegion
+                                        model={model}
+                                        lines={view.sessionLines}
+                                        empty={sessions.rows.length === 0}
+                                        missing={missingLegs.includes("Runs")}
+                                        runKind={runKind}
+                                        onRunKind={setRunKind}
+                                        runCounts={runKinds.labels}
+                                        runTotal={runKinds.total}
+                                        liveN={liveN}
+                                        only={only === "sessions"}
+                                        onOnly={() => toggleOnly("sessions")}
+                                        filtering={filtering}
+                                        entering={entering}
+                                        fresh={freshSessions}
+                                        cursor={cursor}
+                                        sheetOpen={sheetOpen}
+                                        stageRunId={stageRun?.id}
+                                        openLine={openLine}
+                                        onOpenChunk={revealChunk}
+                                        staleCount={staleCount}
+                                        staleOpen={staleOpen}
+                                        onToggleStale={() => setStaleOpen(!staleOpen)}
+                                        more={sessions.more}
+                                        expanded={sessionsOpen}
+                                        onToggleMore={() => toggleRegion("sessions")}
+                                    />
+                                ) : null}
                             </motion.div>
                         ) : null}
                     </AnimatePresence>

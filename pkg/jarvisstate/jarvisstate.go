@@ -74,10 +74,15 @@ func ActiveWork(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, atten
 		if r.DagORef != "" && len(crewTabs[r.DagORef]) > 0 {
 			tabs = sortedUnique(append(tabs, crewTabs[r.DagORef]...))
 		}
+		statusTs := r.StatusTs
+		if statusTs == 0 {
+			// a run stored before the field: nothing else records when it entered its state
+			statusTs = r.CreatedTs
+		}
 		out = append(out, wshrpc.ActiveWorkItem{
 			Project: r.ProjectPath, Kind: "run", Title: r.Goal,
 			Detail: "status: " + r.Status, Ts: r.CreatedTs, NavTarget: "run:" + r.OID,
-			WorkerORefs: tabs, Mode: r.Mode,
+			WorkerORefs: tabs, Mode: r.Mode, StatusTs: statusTs, ChannelOID: r.ChannelOID,
 		})
 	}
 	runByID := make(map[string]*waveobj.Run, len(runs))

@@ -1,5 +1,5 @@
 // motion-brief: the motion sweep's moments on the initiative brief's pages
-// (docs/superpowers/plans/2026-11-10-motion-sweep.md, Task 6): Behind you's Shipped count and kind filter, the
+// (docs/superpowers/plans/2026-11-10-motion-sweep.md, Task 6): the Behind you line's count and History, the
 // record peek's disclosures, runs table and inline confirm, a Runs row's Answer, Stop and chunk label, and the detail
 // sheet's face swap and launch states.
 // The data is brief-peek's arrange (a project with one deferred run, reloaded into the Brief) and the briefing
@@ -7,11 +7,11 @@
 import { briefPeek } from "./scenarios-brief-peek.mjs";
 import { failRpc, holdRpc, lookEval, polishNap, polishWaitFor, releaseRpc, setInputExpr, setPageRoster } from "./scenarios-shared.mjs";
 
-const BEHIND = `document.querySelector('[data-jarvis-brief-region="behind"]')`;
-const SHIPPED_LABEL = "Shipped · 7 days";
-// the Shipped head's count: the TickNumber after the label
-const TICK = `[...(${BEHIND}?.querySelectorAll('span') ?? [])].find((s) => s.textContent === ${JSON.stringify(SHIPPED_LABEL)})?.nextElementSibling`;
-const KIND = (k) => `${BEHIND}?.querySelector('[data-jarvis-run-kind] [data-filter-option="${k}"]')`;
+// the Behind you line's unverified count, and the panes History and its open day are revealed in
+const TICK = `document.querySelector('[data-jarvis-behind="unverified"] > span')`;
+const HISTORY_BUTTON = `document.querySelector('[data-jarvis-behind="history"]')`;
+const HISTORY_PANE = `document.querySelector('[data-jarvis-history]')?.parentElement`;
+const DAY_PANE = `document.querySelector('[data-jarvis-history] > .overflow-hidden')`;
 const BAND = '[data-jarvis-brief-band="peek"]';
 const SHEET = "[data-jarvis-brief-sheet]";
 const RECORD_ID = "verify-motion-brief-record";
@@ -73,118 +73,64 @@ const seen = (name) => `(() => {
 const fadedIn = (first, settled) => first?.opacity === "0" && settled === "1";
 const NO_TRANSFORM = (t) => t === "none" || t === "matrix(1, 0, 0, 1, 0, 0)";
 
+// clicks `button`, then samples the pane `pane` picks every frame until its reveal has settled
+const paneFrames = (button, pane) => `(async () => {
+    ${button}?.click();
+    const seen = [];
+    const end = performance.now() + 700;
+    while (performance.now() < end) {
+        const el = ${pane};
+        if (el) seen.push({ opacity: Number(getComputedStyle(el).opacity), height: Math.round(el.getBoundingClientRect().height) });
+        await new Promise((r) => requestAnimationFrame(r));
+    }
+    return { first: seen[0], mid: seen.some((s) => s.opacity > 0 && s.opacity < 1), last: seen.at(-1), gone: ${pane} == null };
+})()`;
+const grew = (f) => f.mid && f.last?.opacity === 1 && f.first?.height < f.last.height;
+
 async function behindSteps(h, rec) {
-    // the initiatives fixture ships three runs: one orchestrator, two quick
-    await h.ev(`document.querySelector('[data-briefing-fixture="initiatives"]')?.click()`);
-    // the fixture swap redraws the Brief's regions, so the steps start from one settled Behind you
-    const shown = await polishWaitFor(
-        h,
-        `document.querySelectorAll('[data-jarvis-brief-region="behind"]').length === 1 && ${KIND("quick")} != null && (${TICK})?.textContent === "3"`,
-        6000
-    );
+    const fixture = (name) => h.ev(`document.querySelector('[data-briefing-fixture="${name}"]')?.click()`);
+    await fixture("initiatives");
+    const shown = await polishWaitFor(h, `(${TICK})?.textContent === "2"`, 6000);
     await polishNap(900);
-    await h.ev(`${BEHIND}?.scrollIntoView({ block: "center" })`);
-    await polishNap(300);
-    const mount = await h.ev(`(() => {
-        const tick = ${TICK};
-        const list = ${BEHIND}?.querySelector('[data-view-swap]');
-        return { text: tick?.textContent ?? null, list: list ? getComputedStyle(list).opacity : null, swap: list?.dataset.viewSwap ?? null };
-    })()`);
-    rec(
-        "1. the Brief mounts with Shipped's count and list drawn as they are, nothing fading",
-        shown && mount.text === "3" && mount.list === "1" && mount.swap === "all",
-        mount
-    );
 
-    // 2. picking quick: the list fades in and the count rolls 3 -> 2, the old value leaving while the new arrives
-    await h.ev(watch("list", `(n) => n.matches('[data-view-swap="quick"]') ? n : null`));
+    // 1. the line's unverified count: another queue rolls it 2 -> 4, the old value leaving while the new arrives
     await h.ev(watch("tick", `(n) => { const t = ${TICK}; return t != null && n.parentElement === t ? n : null; }`));
-    const roll = await h.ev(`(async () => {
-        ${KIND("quick")}?.click();
-        // every frame for a while: one fixed sample can land before a slow first render starts the roll
-        const end = performance.now() + 300;
-        let mid = [];
-        while (performance.now() < end) {
-            const spans = [...(${TICK}?.querySelectorAll('span.inline-block') ?? [])];
-            mid = spans.map((s) => ({ text: s.textContent, opacity: Number(getComputedStyle(s).opacity) }));
-            if (mid.some((s) => s.text === "3" && s.opacity < 1)) break;
-            await new Promise((r) => requestAnimationFrame(r));
-        }
-        return { mid };
-    })()`);
-    await polishNap(600);
-    const list = await h.ev(seen("list"));
+    await fixture("hub");
+    await polishNap(700);
     const tick = await h.ev(seen("tick"));
-    const settled = await h.ev(`(() => {
-        const tick = ${TICK};
-        const list = ${BEHIND}?.querySelector('[data-view-swap]');
-        return {
-            text: tick?.textContent ?? null,
-            spans: tick?.querySelectorAll('span.inline-block').length ?? 0,
-            list: list ? getComputedStyle(list).opacity : null,
-            swap: list?.dataset.viewSwap ?? null,
-        };
-    })()`);
-    const midOld = roll.mid.find((s) => s.text === "3");
+    const settled = await h.ev(`({ text: ${TICK}?.textContent ?? null, spans: ${TICK}?.querySelectorAll("span.inline-block").length ?? 0 })`);
     rec(
-        "2. picking quick fades the Shipped list in and rolls the count 3 -> 2, the old value still leaving mid-roll",
-        fadedIn(list[0], settled.list) &&
-            settled.swap === "quick" &&
-            tick.some((t) => t.text === "2" && t.opacity === "0") &&
-            midOld != null &&
-            midOld.opacity < 1 &&
-            settled.text === "2" &&
-            settled.spans === 1,
-        { list, tick, roll, settled }
-    );
-    await h.shot("cdp-shots/motion-brief-shipped.png");
-
-    // 3. reduced motion: the count lands at once as plain text, no roll
-    await h.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
-    await polishNap(300);
-    await h.ev(watch("tickReduced", `(n) => { const t = ${TICK}; return t != null && t.contains(n) && n !== t ? n : null; }`));
-    const reduced = await h.ev(`(async () => {
-        ${KIND("orchestrator")}?.click();
-        await new Promise((r) => setTimeout(r, 40));
-        const tick = ${TICK};
-        return { text: tick?.textContent ?? null, children: tick?.children.length ?? null };
-    })()`);
-    await polishNap(300);
-    const reducedAdds = await h.ev(seen("tickReduced"));
-    await h.cdp("Emulation.setEmulatedMedia", { features: [] });
-    rec(
-        "3. under reduced motion the count lands at 1 within a frame, as plain text with no rolling copy",
-        reduced.text === "1" && reduced.children === 0 && reducedAdds.length === 0,
-        { reduced, reducedAdds }
+        "1. the Behind you line's unverified count rolls from 2 to 4",
+        shown && tick.some((t) => t.text === "4" && t.opacity === "0") && settled.text === "4" && settled.spans === 1,
+        { shown, tick, settled }
     );
 
-    // 3b. reduced motion: the list's view swap (orchestrator -> quick) lands opaque, with no frame of the fade
+    // 2. History and a day's runs each grow in from transparent
+    const opened = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
+    const day = await h.ev(paneFrames(`document.querySelector('[data-jarvis-history-day]')`, DAY_PANE));
+    await h.shot("cdp-shots/motion-brief-history.png");
+    const closed = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
+    rec(
+        "2. History opens and closes through its reveal, and a day chip grows its runs in",
+        grew(opened) && grew(day) && closed.mid && closed.gone,
+        { opened, day, closed }
+    );
+
+    // 3. reduced motion: the count lands as plain text, and History is drawn whole from its first frame
     await h.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await polishNap(300);
-    await h.ev(watch("listReduced", `(n) => n.matches('[data-jarvis-brief-region="behind"] [data-view-swap="quick"]') ? n : null`));
-    const listFrames = await h.ev(`(async () => {
-        ${KIND("quick")}?.click();
-        const opacities = [];
-        const end = performance.now() + 500;
-        while (performance.now() < end) {
-            const list = ${BEHIND}?.querySelector('[data-view-swap="quick"]');
-            if (list) opacities.push(Number(getComputedStyle(list).opacity));
-            await new Promise((r) => requestAnimationFrame(r));
-        }
-        return opacities;
-    })()`);
-    const listReduced = await h.ev(seen("listReduced"));
-    await h.cdp("Emulation.setEmulatedMedia", { features: [] });
-    rec(
-        "3b. under reduced motion picking quick mounts the Shipped list at opacity 1, and no sampled frame drops below 1",
-        listReduced.length > 0 &&
-            listReduced.every((l) => l.opacity === "1") &&
-            listFrames.length > 0 &&
-            listFrames.every((o) => o === 1),
-        { listReduced, listFrames }
-    );
-    await h.ev(`${KIND("all")}?.click()`);
+    await fixture("initiatives");
     await polishNap(300);
+    const count = await h.ev(`({ text: ${TICK}?.textContent ?? null, children: ${TICK}?.children.length ?? null })`);
+    const reduced = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
+    await h.ev(`${HISTORY_BUTTON}?.click()`);
+    await h.cdp("Emulation.setEmulatedMedia", { features: [] });
+    await polishNap(300);
+    rec(
+        "3. under reduced motion the count lands as plain text and History opens with no frame of a fade",
+        count.text === "2" && count.children === 0 && !reduced.mid && reduced.last?.opacity === 1,
+        { count, reduced }
+    );
 }
 
 async function peekSteps(h, rec) {
@@ -395,7 +341,7 @@ async function runRowSteps(h, rec, ctx) {
         const { briefEffortIndexAtom } = await mod("app/view/jarvis/jarvisstore.ts");
         // the Brief republishes the index whenever its projection recomputes (any roster or snapshot change), so the
         // fixture effort is put back each time it is dropped, until restoreRunRow stops it
-        const entry = { oref: "effort:${FX_EFFORT}", title: ${JSON.stringify(FX_EFFORT_TITLE)}, chunkStages: { "mb-a": "Alpha", "mb-b": "Beta" }, ticket: "" };
+        const entry = { oref: "effort:${FX_EFFORT}", title: ${JSON.stringify(FX_EFFORT_TITLE)}, chunkStages: {}, ticket: "" };
         const hold = () => {
             const cur = globalStore.get(briefEffortIndexAtom);
             if (cur.get(${JSON.stringify(FX_EFFORT)}) !== entry) globalStore.set(briefEffortIndexAtom, new Map(cur).set(${JSON.stringify(FX_EFFORT)}, entry));
@@ -404,7 +350,7 @@ async function runRowSteps(h, rec, ctx) {
         window.__motionBriefIndexHold = globalStore.sub(briefEffortIndexAtom, hold);
         hold();
         patch((r) => ({ ...r, effortref: { effortoid: ${JSON.stringify(FX_EFFORT)}, chunklabel: "mb-a" } }));
-        const chunk = () => row()?.querySelector('button[title="Open this chunk"]');
+        const chunk = () => row()?.querySelector("button[data-jarvis-run-chunk]");
         // the hold the wash lasts, read from the token module so the step follows it
         const { CHANGE_FLASH_MS } = await mod("app/element/motiontokens.ts");
         await until(() => chunk() != null, 3000);
@@ -421,8 +367,8 @@ async function runRowSteps(h, rec, ctx) {
     rec(
         "10. the run moving from one chunk to another washes the chunk label with changeFlash, then the wash ends",
         flash.before.animation === "none" &&
-            flash.before.text.endsWith("Alpha") &&
-            flash.during.text.endsWith("Beta") &&
+            flash.before.text === "mb-a" &&
+            flash.during.text === "mb-b" &&
             flash.during.animation === "changeFlash" &&
             flash.after === "none",
         flash

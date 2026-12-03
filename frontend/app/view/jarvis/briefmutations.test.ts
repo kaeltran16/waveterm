@@ -382,84 +382,81 @@ describe("stepTarget", () => {
 });
 
 describe("revealChanges", () => {
-    const card = (oref: string, over: Partial<EffortSummary> = {}) =>
+    const DAY = 24 * 60 * 60 * 1000;
+    const NOW = 100 * DAY;
+    const card = (oid: string, project: string, days: number, over: Partial<EffortSummary> = {}) =>
         buildEffortCard({
-            oref,
+            oref: "effort:" + oid,
             title: "Brief polish",
-            project: "arc",
+            project,
             status: "active",
             done: 0,
             total: 1,
-            updatedts: 1,
+            updatedts: NOW - days * DAY,
             ...over,
         } as EffortSummary);
-    const live = card(OREF);
-    const archived = card("effort:old", { status: "archived", project: "siem" });
+    const old = { status: "archived" };
     const input = {
         oref: OREF,
-        live: [live],
-        archived: [archived],
+        // a collapsed group draws its four newest, so arc's fifth is behind its control; siem is quiet, so folded
+        live: [...["e1", "e2", "e3", "e4", "e5"].map((oid, i) => card(oid, "arc", i + 1)), card("quiet", "siem", 20)],
+        archived: [
+            ...["a1", "a2", "a3", "a4"].map((oid, i) => card(oid, "arc", i + 1, old)),
+            card("a-done", "done", 9, old),
+        ],
+        showArchived: false,
         project: null,
-        windowORefs: [OREF],
         query: "",
         only: null,
+        open: new Set<string>(),
+        foldedOpen: false,
+        now: NOW,
     };
+    type Input = Parameters<typeof revealChanges>[0];
     const NOTHING = {
         clearProject: false,
-        expandInitiatives: false,
+        openGroup: null,
+        unfoldProjects: false,
         showArchived: false,
         clearQuery: false,
         clearOnly: false,
     };
 
-    it("changes nothing for a live initiative already drawn", () => {
-        expect(revealChanges(input)).toEqual(NOTHING);
-    });
-
-    // a Waiting row matches on its chunk's label and needs, which the initiative's line does not carry
-    it("clears a query the initiative's line does not match, and keeps one it does", () => {
-        expect(revealChanges({ ...input, query: "G4 label" }).clearQuery).toBe(true);
-        expect(revealChanges({ ...input, query: "polish" }).clearQuery).toBe(false);
-    });
-
-    it("turns Show archived on for an archived initiative", () => {
-        expect(revealChanges({ ...input, oref: "effort:old", windowORefs: [] })).toEqual({
-            ...NOTHING,
-            showArchived: true,
-        });
-    });
-
-    it("reveals an archived initiative outside the project and the query", () => {
-        expect(
-            revealChanges({
-                ...input,
-                oref: "effort:old",
-                project: "arc",
-                windowORefs: [OREF],
-                query: "G4 label",
-                only: "sessions",
-            })
-        ).toEqual({
-            clearProject: true,
-            expandInitiatives: false,
-            showArchived: true,
-            clearQuery: true,
-            clearOnly: true,
-        });
-    });
-
-    it("opens the fold for a live initiative past the window, and clears another region's only", () => {
-        expect(revealChanges({ ...input, windowORefs: [], only: "waiting" })).toEqual({
-            ...NOTHING,
-            expandInitiatives: true,
-            clearOnly: true,
-        });
-        expect(revealChanges({ ...input, only: "initiatives" }).clearOnly).toBe(false);
-    });
-
-    it("clears a picked project the initiative is not in", () => {
-        expect(revealChanges({ ...input, project: "siem" }).clearProject).toBe(true);
-        expect(revealChanges({ ...input, project: "arc" }).clearProject).toBe(false);
+    it.each<[string, Partial<Input>, Partial<ReturnType<typeof revealChanges>>]>([
+        ["changes nothing for an initiative already drawn", {}, {}],
+        ["opens the group whose control hides it", { oref: "effort:e5" }, { openGroup: "arc" }],
+        ["leaves an open group open", { oref: "effort:e5", open: new Set(["arc"]) }, {}],
+        ["unfolds the quiet projects", { oref: "effort:quiet" }, { unfoldProjects: true }],
+        ["leaves unfolded projects unfolded", { oref: "effort:quiet", foldedOpen: true }, {}],
+        ["shows the archived ones for an archived initiative", { oref: "effort:a1" }, { showArchived: true }],
+        [
+            "shows the archived ones and opens the group past its first three",
+            { oref: "effort:a4" },
+            { showArchived: true, openGroup: "arc" },
+        ],
+        [
+            "shows the archived ones and unfolds a project with nothing else",
+            { oref: "effort:a-done" },
+            { showArchived: true, unfoldProjects: true },
+        ],
+        // a Waiting row matches on its chunk's label and needs, which the initiative's line does not carry
+        ["clears a query its line does not match", { query: "G4 label" }, { clearQuery: true }],
+        [
+            "opens what the cleared query uncovers",
+            { oref: "effort:e5", query: "G4 label" },
+            { clearQuery: true, openGroup: "arc" },
+        ],
+        ["keeps a query its line matches, which draws every match", { oref: "effort:e5", query: "polish" }, {}],
+        ["keeps its own picked project, which draws every row", { oref: "effort:e5", project: "arc" }, {}],
+        [
+            "clears a picked project it is not in, and opens its group",
+            { oref: "effort:e5", project: "siem" },
+            { clearProject: true, openGroup: "arc" },
+        ],
+        ["clears another region's only", { only: "sessions" }, { clearOnly: true }],
+        ["keeps its own region's only", { only: "initiatives" }, {}],
+    ])("%s", (_name, over, changes) => {
+        expect(revealChanges({ ...input, ...over })).toEqual({ ...NOTHING, ...changes });
     });
 });
 

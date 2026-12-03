@@ -5,7 +5,7 @@
 // ordering, exact worker suppression, window filtering, wording and navigation normalization happens
 // here; React components do not reinterpret wire kinds inline.
 
-import { formatAge, type AgentVM } from "@/app/view/agents/agentsviewmodel";
+import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { initiativeCard, type InitiativeCardWord } from "./autonomymodel";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 
@@ -16,10 +16,7 @@ export const chunkKey = (oref: string, label: string) => `chunk:${oref}:${label}
 // The window a region opens at. This projection produces every row it knows about; the caps are what
 // the Brief shows before its regions are expanded, so the hidden rows stay addressable rather than
 // being discarded here. capRegion applies them.
-export const EFFORT_CAP = 6;
 export const ACTIVE_CAP = 8;
-export const DELTA_CAP = 5;
-export const SHIPPED_CAP = 3;
 // a run item with no navtarget: its row has no id of its own
 const KEYLESS_RUN_OREF = "run:";
 
@@ -33,24 +30,6 @@ export interface CappedRows<T> {
 export function capRegion<T>(rows: T[], cap: number, expanded: boolean): CappedRows<T> {
     const shown = expanded ? rows : rows.slice(0, cap);
     return { rows: shown, more: rows.length - shown.length };
-}
-
-// Initiatives' window: the ones holding blocked work come first, since the Waiting summary names them and the
-// region must show them without a click. The rest fill the cap in list order, and the shown cards keep the
-// list's order.
-export function initiativeWindow<T extends { blockedChunks: unknown[] }>(
-    cards: T[],
-    cap: number,
-    expanded: boolean
-): CappedRows<T> {
-    if (expanded) {
-        return capRegion(cards, cap, true);
-    }
-    const blocked = cards.filter((c) => c.blockedChunks.length > 0).slice(0, cap);
-    const rest = cards.filter((c) => c.blockedChunks.length === 0).slice(0, cap - blocked.length);
-    const picked = new Set<T>([...blocked, ...rest]);
-    const rows = cards.filter((c) => picked.has(c));
-    return { rows, more: cards.length - rows.length };
 }
 
 export interface BriefingModelInput {
@@ -70,6 +49,9 @@ export interface RunRow {
     workerOrefs: string[];
     mode: string;
     ts: number;
+    // optional so a RunRow literal built outside projectBriefing still compiles; projectBriefing always fills both
+    statusTs?: number; // when the run entered its current status; ts for a run stored before the field
+    channelId?: string; // the run's parent channel, which its open asks are loaded under
 }
 export interface BlockerRow {
     oref: string;
@@ -124,7 +106,12 @@ export interface ActiveWorkRow {
     chip: { label: string; tone: "blocked" | "asking" | "running" | "muted" } | null;
     // a run's snapshot mode, "" for the other kinds: its type badge before the live Run loads
     mode: string;
+    // what the order and the stale fold read: a run's creation time
     ts: number;
+    // when the row entered its current state: the time it shows
+    stateTs: number;
+    // an agent row titled by its task keeps the tab name here
+    tab?: string;
 }
 
 // calendar-day buckets for the since-last-visit window; empty groups are dropped so a quiet
@@ -133,25 +120,6 @@ export type DeltaGroupLabel = "Today" | "Yesterday" | "Earlier";
 export interface DeltaGroup {
     label: DeltaGroupLabel;
     rows: DeltaRow[];
-}
-export function groupDelta(delta: DeltaRow[], nowTs: number): DeltaGroup[] {
-    const startOfDay = (ts: number) => {
-        const d = new Date(ts);
-        d.setHours(0, 0, 0, 0);
-        return d.getTime();
-    };
-    const today = startOfDay(nowTs);
-    const yesterday = today - 24 * 60 * 60 * 1000;
-    const groups: DeltaGroup[] = [
-        { label: "Today", rows: [] },
-        { label: "Yesterday", rows: [] },
-        { label: "Earlier", rows: [] },
-    ];
-    for (const row of delta) {
-        const label: DeltaGroupLabel = row.ts >= today ? "Today" : row.ts >= yesterday ? "Yesterday" : "Earlier";
-        groups.find((g) => g.label === label)!.rows.push(row);
-    }
-    return groups.filter((g) => g.rows.length > 0);
 }
 
 // The needs-you queue: one actionable row per waiting thing, replacing the single count banner that
@@ -391,12 +359,6 @@ function initiativeRow(a: AttentionItem, effort: EffortCardModel | undefined): Q
     };
 }
 
-export interface QueueSummary {
-    title: string;
-    detail: string;
-    oldestTs: number | null;
-}
-
 const RUN_UNVERIFIED_KIND = "run-unverified";
 const RUN_LAND_HELD_KIND = "run-land-held";
 
@@ -545,7 +507,7 @@ export function ackableRuns(rows: QueueRow[]): { channelId: string; runId: strin
         .map((r) => ({ channelId: r.channelId, runId: r.runId! }));
 }
 
-const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
+export const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     ask: "asks",
     failed: "failed",
     blocked: "blocked",
@@ -558,37 +520,6 @@ const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     held: "held",
     done: "done",
 };
-
-// one count per kind word in queue order (design L1010-1013), then how many initiatives the blocked chunks span: ten blockers
-// read as "10 blocked", not as the word ten times, and one reads as "1 blocked", so every part is a count
-export function summarizeAttentionQueue(rows: QueueRow[], now: number): QueueSummary | null {
-    if (rows.length === 0) {
-        return null;
-    }
-    const oldestTs = rows.reduce<number | null>(
-        (o, r) => (r.ts == null ? o : o == null ? r.ts : Math.min(o, r.ts)),
-        null
-    );
-    const n = rows.length;
-    const kinds = new Map<ReturnType<typeof queueKindLabel>, number>();
-    for (const r of rows) {
-        const k = queueKindLabel(r);
-        kinds.set(k, (kinds.get(k) ?? 0) + 1);
-    }
-    const parts = [...kinds].map(([k, c]) => `${c} ${c === 1 ? k : KIND_PLURAL[k]}`);
-    const initiatives = new Set(rows.flatMap((r) => (r.chunk != null ? [r.chunk.effortOref] : []))).size;
-    if (initiatives > 0) {
-        parts.push(`${initiatives} initiative${initiatives === 1 ? "" : "s"}`);
-    }
-    if (oldestTs != null) {
-        parts.push(`oldest ${formatAge(now - oldestTs)}`);
-    }
-    return {
-        title: `${n} ${n === 1 ? "thing is" : "things are"} waiting on you`,
-        detail: parts.join(" · "),
-        oldestTs,
-    };
-}
 
 // needing-eyes first (blocked run / blocker / asking agent), recency within tier, identity last.
 // an agent's ts is when its state last changed, which every new turn moves, so ordering by it
@@ -613,6 +544,7 @@ export function mergeActiveWork(input: {
                     : { label: r.status || "running", tone: "running" as const },
             mode: r.mode,
             ts: r.ts,
+            stateTs: r.statusTs ?? r.ts,
         })),
         ...input.blockers.map((b) => ({
             key: "blocker:" + b.oref,
@@ -623,16 +555,19 @@ export function mergeActiveWork(input: {
             chip: b.project == null ? { label: "Unscoped record", tone: "muted" as const } : null,
             mode: "",
             ts: b.ts,
+            stateTs: b.ts,
         })),
         ...input.directAgents.map((a) => ({
             key: "agent:" + a.id,
             kind: "agent" as const,
             oref: a.oref,
-            name: a.name + " · " + (a.task || a.name),
+            name: a.task || a.name,
+            tab: a.task && a.task !== a.name ? a.name : undefined,
             meta: [a.runtime, a.project].filter(Boolean).join(" · "),
             chip: { label: a.state, tone: a.state === "asking" ? ("asking" as const) : ("running" as const) },
             mode: "",
             ts: a.startedTs,
+            stateTs: a.startedTs,
         })),
     ];
     return uniqueKeys(
@@ -769,6 +704,8 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             workerOrefs: a.workerorefs ?? [],
             mode: a.mode ?? "",
             ts: a.ts,
+            statusTs: a.statusts || a.ts,
+            channelId: a.channeloid ?? "",
         })),
         (r) => (r.status === "blocked" ? 0 : 1),
         (r) => r.ts,

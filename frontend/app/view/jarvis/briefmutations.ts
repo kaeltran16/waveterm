@@ -5,8 +5,9 @@
 // chunk sidebar's ↑/↓ and a run row's ↳ chunk line. The store, the undo queue and the UI setters arrive as
 // deps, so the tests drive fakes and briefsurface.tsx is left with the wiring.
 
+import { initiativeGroups } from "./briefinitiativegroups";
 import type { RegionId } from "./briefprimitives";
-import { filterLines, initiativeLine, keepsProject } from "./briefrows";
+import { initiativeMatcher, keepsProject } from "./briefrows";
 import type { createUndoQueue } from "./briefundo";
 import { chunkKey, effortKey } from "./briefundo";
 import { groupChunksByStage, stageOptions, type EffortCardModel } from "./effortmodel";
@@ -241,34 +242,52 @@ export function stepTarget(input: {
 
 export type RevealChanges = {
     clearProject: boolean;
-    expandInitiatives: boolean;
+    // the project group whose control hides it
+    openGroup: string | null;
+    unfoldProjects: boolean;
     showArchived: boolean;
     clearQuery: boolean;
     clearOnly: boolean;
 };
 
 // What landing on an initiative must change so its line is drawn, all at once: outside the picked project,
-// past the region's fold, archived with Show archived off, hidden by the filter, or in a region "only" hides.
-// The filter is cleared rather than bent to admit the line: landing is an explicit navigation, and a filter
-// that silently admits a row it does not match is a second rule to learn.
+// behind its group's control or the folded projects, archived with Show archived off, hidden by the filter, or in
+// a region "only" hides. The filter is cleared rather than bent to admit the line: landing is an explicit
+// navigation, and a filter that silently admits a row it does not match is a second rule to learn.
 export function revealChanges(input: {
     oref: string;
     live: EffortCardModel[];
     archived: EffortCardModel[];
+    showArchived: boolean;
     project: string | null;
-    windowORefs: string[];
     query: string;
     only: RegionId | null;
+    open: Set<string>;
+    foldedOpen: boolean;
+    now: number;
 }): RevealChanges {
     const live = input.live.find((c) => c.oref === input.oref);
     const archived = live == null ? input.archived.find((c) => c.oref === input.oref) : undefined;
     const card = live ?? archived;
+    const matches = initiativeMatcher(input.query);
+    const clearProject = card != null && !keepsProject(input.project, card.project);
+    const clearQuery = card != null && matches != null && !matches(card);
+    // the folds are read off the list those changes leave, since a picked project or a query draws none
+    const after = initiativeGroups({
+        ...input,
+        archived: archived != null || input.showArchived ? input.archived : [],
+        project: clearProject ? null : input.project,
+        matches: clearQuery ? null : matches,
+    });
+    const hidden = card != null && !after.groups.some((g) => g.rows.some((r) => r.card.oref === input.oref));
+    const project = card?.project ?? "";
+    const folded = after.folded.some((f) => f.project === project);
     return {
-        clearProject: card != null && !keepsProject(input.project, card.project),
-        // archived lines are drawn past the cap, so only a live one can sit behind the fold
-        expandInitiatives: archived == null && !input.windowORefs.includes(input.oref),
+        clearProject,
+        openGroup: hidden && !folded ? project : null,
+        unfoldProjects: hidden && folded,
         showArchived: archived != null,
-        clearQuery: card != null && filterLines([initiativeLine(card)], input.query).length === 0,
+        clearQuery,
         clearOnly: input.only != null && input.only !== "initiatives",
     };
 }

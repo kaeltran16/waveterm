@@ -41,6 +41,22 @@ func TestActiveWorkSkipsTerminalRuns(t *testing.T) {
 	}
 }
 
+func TestActiveWorkRunCarriesStateTimeAndChannel(t *testing.T) {
+	stamped := trun("r1", "blocked", 100, 0, nil)
+	stamped.StatusTs, stamped.ChannelOID = 250, "ch-1"
+	unstamped := trun("r2", "executing", 120, 0, nil) // stored before the field
+	items := ActiveWork([]*waveobj.Run{stamped, unstamped}, nil, nil, nil)
+	if len(items) != 2 {
+		t.Fatalf("items=%+v want both runs", items)
+	}
+	if items[0].StatusTs != 250 || items[0].ChannelOID != "ch-1" || items[0].Ts != 100 {
+		t.Fatalf("item=%+v want its state time and channel beside the creation time", items[0])
+	}
+	if items[1].StatusTs != 120 {
+		t.Fatalf("item=%+v want the creation time for a run with no state time", items[1])
+	}
+}
+
 func TestActiveWorkAttentionMapsProjectViaRun(t *testing.T) {
 	runs := []*waveobj.Run{trun("r1", "executing", 100, 0, nil)}
 	attn := []wshrpc.AttentionItem{{Kind: "gate", Key: "k", RunId: "r1", Source: "the ask bridge", Text: "review", Action: "Review", WaitingSince: 150}}

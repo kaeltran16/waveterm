@@ -8,23 +8,18 @@
 //
 // Pure: no React.
 
-import { formatAge } from "@/app/view/agents/agentsviewmodel";
+import { formatAge, formatAgeShort } from "@/app/view/agents/agentsviewmodel";
 import { parseAddress, type OpenTarget } from "./address";
 import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
-    ACTIVE_CAP,
-    mergeActiveWork,
+    queueAction,
     queueKindLabel,
     queueOpenTarget,
-    SEVEN_DAYS_MS,
-    summarizeAttentionQueue,
-    type ActiveWorkRow,
     type AgentRow,
     type DeltaGroup,
     type DeltaRow,
     type QueueOpenTarget,
     type QueueRow,
-    type QueueSummary,
     type RunRow,
     type ShippedRow,
 } from "./briefingmodel";
@@ -89,7 +84,7 @@ export function lineOpenTarget(target: LineTarget): OpenTarget | null {
     return parsed.kind === "unsupported" ? null : parsed;
 }
 
-const age = (ts: number, now: number) => formatAge(now - ts);
+export const age = (ts: number, now: number) => formatAge(now - ts);
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const joined = (parts: (string | undefined)[]) => parts.filter((p) => p != null && p !== "").join(" · ");
 
@@ -120,14 +115,26 @@ export function queueLine(q: QueueRow, now: number): BriefLine {
     };
 }
 
+// whole keys only: SIEM-170 is not named by a title about SIEM-1707
+const namesTicket = (title: string, ticket: string) =>
+    title
+        .toLowerCase()
+        .split(/[^a-z0-9-]+/)
+        .includes(ticket.toLowerCase());
+
 export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLine {
     const blocked = card.blockedChunks.length;
-    const auto = autonomyFace(card.autonomy, {
-        lastnote: card.lastnote,
-        finishing: card.finishing ?? [],
-        wake: card.wake ?? null,
-        now,
-    });
+    const ticket = card.ticket ?? "";
+    // an archived initiative's conductor is gone, whatever its last mode was
+    const auto =
+        card.status === "archived"
+            ? null
+            : autonomyFace(card.autonomy, {
+                  lastnote: card.lastnote,
+                  finishing: card.finishing ?? [],
+                  wake: card.wake ?? null,
+                  now,
+              });
     // the conductor's mode first: its parked chunks are on the Waiting list. Otherwise blocked first: it is
     // the one state that is waiting on someone
     const [state, stateTone]: [string, LineTone] =
@@ -139,43 +146,44 @@ export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLi
                 ? [`${blocked} blocked`, "asking"]
                 : card.activeTone === "deferred"
                   ? ["deferred", "muted"]
-                  : [card.status, card.status === "paused" ? "muted" : "ok"];
+                  : card.status === "active"
+                    ? ["", "muted"]
+                    : [card.status, card.status === "paused" ? "muted" : "ok"];
     return {
         id: "initiatives:" + card.oref,
         kind: "",
         kindTone: "muted",
         title: card.title,
-        // chunk labels run long as "<name> - <detail>"; the name is what fits beside a title
-        note: card.activeChunk?.split(" - ")[0] ?? "",
-        meta: joined([card.ticket, card.project || "no project"]),
-        ticket: card.ticket ?? "",
+        note: card.activeChunk ?? "",
+        // the row draws neither (the project is its heading), but the Hub's filter finds it by both
+        meta: joined([ticket, card.project || "no project"]),
+        ticket: namesTicket(card.title, ticket) ? "" : ticket,
         state,
         stateTone,
         progress: { done: card.done, total: card.done + card.remaining, pct: card.progressPct },
         target: { oref: card.oref },
         why: "",
-        age: "",
+        age: formatAgeShort(now - card.updatedts),
         detail: "",
         ...(auto != null ? { autonomy: auto } : {}),
     };
 }
 
-// The Initiatives head: what is not moving. A blocked initiative waits on someone, so it leads. A paused
-// initiative was stopped on purpose; a quiet one (no update in seven days) stopped without anyone saying so,
-// and the list sorts it to the bottom behind the fold, so the count is the only place it shows.
-export function initiativesMeta(
-    cards: { status: string; updatedts: number; blockedChunks: unknown[] }[],
-    now: number
-): string {
-    const blocked = cards.filter((c) => c.blockedChunks.length > 0).length;
-    const paused = cards.filter((c) => c.status === "paused").length;
-    const quiet = cards.filter((c) => c.status !== "paused" && now - c.updatedts > SEVEN_DAYS_MS).length;
-    const parts = [
-        blocked > 0 ? `${blocked} blocked` : "",
-        paused > 0 ? `${paused} paused` : "",
-        quiet > 0 ? `${quiet} quiet 7d+` : "",
-    ];
-    return joined(parts) || "all moving";
+// the counts beside a heading of initiatives, the section's or one project's, with the zero ones dropped
+export function initiativeStats(n: {
+    conductors?: number;
+    blocked: number;
+    paused?: number;
+    quiet: number;
+    archived: number;
+}): string[] {
+    return [
+        n.conductors ? plural(n.conductors, "conductor") : "",
+        n.blocked > 0 ? `${n.blocked} blocked` : "",
+        n.paused ? `${n.paused} paused` : "",
+        n.quiet > 0 ? `${n.quiet} quiet 7d+` : "",
+        n.archived > 0 ? `${n.archived} archived` : "",
+    ].filter((part) => part !== "");
 }
 
 // The one format of a count while the Brief's filter is active: the matching rows "of" the unfiltered count,
@@ -184,168 +192,19 @@ export function filterCount(matched: number, total: number, filtering: boolean):
     return filtering ? `${matched} of ${total}` : String(total);
 }
 
-// Waiting's summary card: while filtering, built from the matching rows under a title that says how many of
-// the queue they are, and still drawn when none match, so "0 of N" is said rather than the card vanishing.
-export function waitingSummary(
-    rows: QueueRow[],
-    matching: QueueRow[],
-    filtering: boolean,
-    now: number
-): QueueSummary | null {
-    if (!filtering) {
-        return summarizeAttentionQueue(rows, now);
-    }
-    if (rows.length === 0) {
-        return null;
-    }
-    const s = summarizeAttentionQueue(matching, now);
-    return {
-        title: `${filterCount(matching.length, rows.length, true)} waiting match the filter`,
-        detail: s?.detail ?? "",
-        oldestTs: s?.oldestTs ?? null,
-    };
+// Acknowledge takes a run's unverified row at the click, ahead of the server's next list. One raised after that
+// is new, so it stays.
+export const ackKey = (runId: string) => `ack:${runId}`;
+export function withoutAckedRuns(rows: QueueRow[], settled: Map<string, number>): QueueRow[] {
+    return rows.filter((r) => {
+        const at = queueAction(r).kind === "ack-run" ? settled.get(ackKey(r.runId ?? "")) : undefined;
+        return at == null || (r.ts ?? 0) > at;
+    });
 }
-
-const needsEyes = (row: ActiveWorkRow) =>
-    row.kind === "blocker" || row.chip?.tone === "blocked" || row.chip?.tone === "asking";
-// a run that needs nothing from you reads by how long it has been quiet; anything else by its state
-const isDated = (row: ActiveWorkRow) => row.kind === "run" && !needsEyes(row);
-// a run quiet past seven days folds, and so does one blocked that long: a week-old block is a leftover the
-// Runs count would otherwise call live while nothing runs. An asking row stays, its ask is still open.
-const isStale = (row: ActiveWorkRow, now: number) =>
-    row.kind === "run" && (isDated(row) || row.chip?.tone === "blocked") && now - row.ts > SEVEN_DAYS_MS;
-
-export function sessionLine(row: ActiveWorkRow, now: number): BriefLine & { stale: boolean } {
-    const eyes = needsEyes(row);
-    const running = row.chip?.tone === "running";
-    const dated = isDated(row);
-    return {
-        id: "sessions:" + row.key,
-        kind: (eyes ? "!" : running ? "▶" : "·") + " " + row.kind,
-        kindTone: eyes ? "asking" : running ? "active" : "muted",
-        title: row.name,
-        note: "",
-        meta: row.meta,
-        state: dated ? age(row.ts, now) : (row.chip?.label ?? row.kind),
-        stateTone: eyes ? "asking" : !dated && running ? "ok" : "muted",
-        progress: null,
-        // a run has a sheet; a blocker or a direct agent has none yet, so its row opens nothing
-        target: row.kind === "run" ? { oref: row.oref } : null,
-        why: "",
-        age: age(row.ts, now),
-        detail: "",
-        runOid: row.kind === "run" ? row.oref.replace(/^run:/, "") : undefined,
-        agentId: row.kind === "agent" ? row.key.split(":")[1] : undefined,
-        runType: row.kind === "run" ? runType(row.mode) : undefined,
-        stale: isStale(row, now),
-    };
-}
-
-export type RunRowFace = {
-    type: RunType | "agent";
-    meta: string;
-    elapsed: string;
-    state: string;
-    stateTone: LineTone;
-    dot: "live" | "asking" | "done" | "idle";
-    asking: boolean;
-    canStop: boolean;
-    stopped: boolean;
-    chunkLabel: string;
-    effortOref: string;
-    chunk: string;
-    // what Answer does: a run answers in its sheet, loaded or not; a direct agent's is on the Agent surface
-    answer: "sheet" | "agent" | null;
-};
 
 export type EffortRef = { oref: string; title: string; chunkStages: Record<string, string>; ticket: string };
 // keyed by effort oid, the way a run's effortref names its effort
 export type EffortIndex = Map<string, EffortRef>;
-
-// A Runs row (design L266-278, model L1615-1627) from the live Run object and the roster.
-export function runRowFace(i: {
-    line: BriefLine;
-    run?: Run;
-    asking: boolean;
-    project: string;
-    effort?: EffortRef;
-}): RunRowFace {
-    const { line, run } = i;
-    if (run == null) {
-        const asking = i.asking || line.state === "asking";
-        const isRun = line.runOid != null;
-        return {
-            // a run whose Run has not loaded yet is still a run: its badge comes from the snapshot's mode
-            type: isRun ? (line.runType ?? "quick run") : "agent",
-            meta: line.meta,
-            elapsed: line.age,
-            state: asking ? "asking" : line.state === "working" ? "running" : line.state,
-            stateTone: asking ? "asking" : "ok",
-            dot: asking ? "asking" : "live",
-            asking,
-            canStop: false,
-            stopped: false,
-            chunkLabel: "",
-            effortOref: "",
-            chunk: "",
-            answer: isRun ? "sheet" : line.agentId != null ? "agent" : null,
-        };
-    }
-    const orch = run.mode === "orchestrator";
-    const status = run.status ?? "";
-    const [state, stateTone]: [string, LineTone] = i.asking
-        ? ["asking", "asking"]
-        : status === "blocked"
-          ? ["blocked", "asking"]
-          : status === "awaiting-review"
-            ? ["review", "asking"]
-            : status === "cancelled"
-              ? ["stopped", "faint"]
-              : status === "done"
-                ? ["done", "ok"]
-                : status === "planning"
-                  ? ["planning", "ok"]
-                  : ["running", "ok"];
-    const terminal = status === "done" || status === "cancelled";
-    const ref = run.effortref;
-    const linked = ref != null && i.effort != null;
-    const stage = linked ? (i.effort.chunkStages[ref.chunklabel] ?? "") : "";
-    return {
-        type: runType(run.mode),
-        meta: orch ? `lead · ${i.project}` : `${run.runtime || "claude"} · ${i.project}`,
-        elapsed: line.age,
-        state,
-        stateTone,
-        dot: i.asking ? "asking" : terminal ? (status === "done" ? "done" : "idle") : "live",
-        asking: i.asking,
-        canStop: !terminal,
-        stopped: status === "cancelled",
-        chunkLabel: linked ? `${i.effort.title} · ${stage || "unstaged"}` : "",
-        effortOref: linked ? i.effort.oref : "",
-        chunk: ref?.chunklabel ?? "",
-        answer: "sheet",
-    };
-}
-
-// The Sessions region's rows. Blockers are not among them: they wait on you, so they join the queue
-// (buildAttentionQueue). Stale runs leave before the cap: capped first, a window full of week-quiet runs
-// drew nothing but the fold, and its "+N more" only fed the fold. The live rows still cap per kind, as the
-// legs always did, and the stale ones follow them, drawn only while the fold is open.
-export function sessionWindow(
-    legs: { activeRuns: RunRow[]; directAgents: AgentRow[] },
-    open: boolean,
-    now: number
-): { rows: ActiveWorkRow[]; more: number } {
-    const merged = mergeActiveWork({ activeRuns: legs.activeRuns, blockers: [], directAgents: legs.directAgents });
-    const live = merged.filter((r) => !isStale(r, now));
-    const perKind = new Map<string, number>();
-    const shown = live.filter((r) => {
-        const n = (perKind.get(r.kind) ?? 0) + 1;
-        perKind.set(r.kind, n);
-        return open || n <= ACTIVE_CAP;
-    });
-    return { rows: [...shown, ...merged.filter((r) => isStale(r, now))], more: live.length - shown.length };
-}
 
 // The Runs filter. An orchestrator run carries the most to read, so it can be looked at alone; a direct
 // agent is neither kind, so a filtered view drops it. Any mode but orchestrator reads as a quick run,
@@ -353,8 +212,8 @@ export function sessionWindow(
 export type RunKindFilter = "all" | "orchestrator" | "quick";
 export const RUN_KIND_FILTERS: readonly RunKindFilter[] = ["all", "orchestrator", "quick"];
 
-// Whether Behind you is on screen enough to have been read: half of it, or half the viewport when it is
-// taller than that. Any visible pixel was too loose, since its head peeks in below Runs while you read them.
+// Whether the Behind you line is on screen enough to have been read: half of it, or half the viewport when it is
+// taller than that.
 export function readsAsInView(visible: number, height: number, viewport: number): boolean {
     return height > 0 && visible >= Math.min(height, viewport) / 2;
 }
@@ -396,18 +255,6 @@ export function projectCounts(cards: { project?: string }[]): Map<string, number
         counts.set(c.project ?? "", (counts.get(c.project ?? "") ?? 0) + 1);
     }
     return counts;
-}
-
-// The Runs chips count what the head's "N live" counts: a stale run is stated by its fold, not by a chip.
-export function liveRunKindCounts(
-    legs: { activeRuns: RunRow[]; directAgents: AgentRow[] },
-    now: number
-): Record<RunKindFilter, number> {
-    const live = mergeActiveWork({ ...legs, blockers: [] }).filter((r) => !isStale(r, now));
-    return runKindCounts(
-        live.filter((r) => r.kind === "run").map((r) => r.mode),
-        live.filter((r) => r.kind === "agent").length
-    );
 }
 
 // a direct agent is neither kind, so only all counts it
@@ -496,6 +343,8 @@ export function plainSummary(md: string): string {
     return headline(line.replace(MD_LIST, "").replace(MD_LINK, "$1").replace(MD_INLINE, "").trim());
 }
 
+const DIGEST_KIND = "Initiative";
+
 // One row per initiative per day: the day's notes read as what was written, finished and planned, led by
 // the newest note's first sentence, with the runs it started or finished counted beside them. A burst of
 // forty notes from one agent would otherwise be forty rows.
@@ -512,7 +361,7 @@ function digestLine(group: string, oref: string, title: string, rows: DeltaRow[]
     const top = newestFirst[0];
     return {
         id: `behind:effort:${group}:${oref}`,
-        kind: "Initiative",
+        kind: DIGEST_KIND,
         kindTone: "muted",
         title,
         note: notes.length > 0 ? headline(noteBody(notes[0])) : "",
@@ -664,29 +513,21 @@ export function behindGroups(
     return out;
 }
 
-// Behind you's window, taken after the fold: a cap on raw events let a burst of notes that folds into one
-// digest fill the window and call its own events "+N more". Shipped keeps its own cap, so it passes through
-// and is not counted.
-export function capBehind(groups: LineGroup[], cap: number, expanded: boolean): { groups: LineGroup[]; more: number } {
-    if (expanded) {
-        return { groups, more: 0 };
-    }
-    let room = cap;
-    let more = 0;
-    const kept: LineGroup[] = [];
-    for (const g of groups) {
-        if (g.label === SHIPPED_LABEL) {
-            kept.push(g);
-            continue;
-        }
-        const lines = g.lines.slice(0, Math.max(room, 0));
-        room -= lines.length;
-        more += g.lines.length - lines.length;
-        if (lines.length > 0) {
-            kept.push(lines.length === g.lines.length ? g : { ...g, lines });
-        }
-    }
-    return { groups: kept, more };
+// A History row is one line: an initiative's digest keeps a second one, and the rest of what a row says is its
+// tooltip.
+export function historyText(line: BriefLine): { sub: string; tip: string } {
+    const sub = line.kind === DIGEST_KIND ? joined([line.detail, line.note]) : "";
+    return {
+        sub,
+        tip: [
+            line.title,
+            joined([line.runType ?? line.kind, line.hasReport ? "report" : ""]),
+            joined([line.initiative?.title, line.initiative?.chunk]),
+            sub || line.detail,
+        ]
+            .filter((t) => t !== "")
+            .join("\n"),
+    };
 }
 
 export function filterLines<T extends BriefLine>(lines: T[], query: string): T[] {
@@ -697,6 +538,11 @@ export function filterLines<T extends BriefLine>(lines: T[], query: string): T[]
     return lines.filter((l) =>
         [l.kind, l.title, l.note, l.meta, l.detail, l.state].join(" ").toLowerCase().includes(q)
     );
+}
+
+// whether the Hub's filter keeps an initiative; null with no filter
+export function initiativeMatcher(query: string): ((card: EffortCardModel) => boolean) | null {
+    return query.trim() === "" ? null : (card) => filterLines([initiativeLine(card)], query).length > 0;
 }
 
 // a path as the registry compares it: forward slashes, no trailing slash, any case
@@ -731,7 +577,7 @@ export function workProjectCount(keys: string[], projects: Record<string, { path
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
-// Behind you's meta (design L1793). firstVisit: no stored cursor, so the window is the seven-day default.
+// The Behind you line's window (design L1793). firstVisit: no stored cursor, so the window is the seven-day default.
 export function sinceLabel(cursorTs: number, nowTs: number, firstVisit: boolean): string {
     if (firstVisit) {
         return "the last 7 days";

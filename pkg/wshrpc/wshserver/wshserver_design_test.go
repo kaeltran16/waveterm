@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -68,6 +69,19 @@ func createDesignFirstRun(t *testing.T, ch *waveobj.Channel, kind string) *waveo
 	return rtn.Run
 }
 
+// backdateStatus ages a stored run's state time and returns the clock before the transition under test, so a
+// write that stamps nothing cannot pass for one made in the same millisecond.
+func backdateStatus(t *testing.T, channelId, runId string) int64 {
+	t.Helper()
+	if err := wstore.UpdateRun(context.Background(), channelId, runId, func(r *waveobj.Run) error {
+		r.StatusTs = 1
+		return nil
+	}); err != nil {
+		t.Fatalf("backdating run %s: %v", runId, err)
+	}
+	return time.Now().UnixMilli()
+}
+
 func writeDesignFile(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
@@ -112,6 +126,7 @@ func TestRunDesignAttachStartsOneLead(t *testing.T) {
 	spec := writeDesignFile(t, "spec.md")
 
 	attach := wshrpc.CommandRunDesignAttachData{BlockId: session, Spec: spec}
+	before := backdateStatus(t, ch.OID, run.ID)
 	rtn, err := (&WshServer{}).RunDesignAttachCommand(ctx, attach)
 	if err != nil {
 		t.Fatalf("attach: %v", err)
@@ -129,6 +144,9 @@ func TestRunDesignAttachStartsOneLead(t *testing.T) {
 	}
 	if got.Design != nil || got.DesignSession != session || got.Spec != spec || got.Status != jarvis.RunStatus_Executing {
 		t.Fatalf("attached run: design %+v, session %q, spec %q, status %q", got.Design, got.DesignSession, got.Spec, got.Status)
+	}
+	if got.StatusTs < before {
+		t.Fatalf("attached run's StatusTs = %d, want the attach (>= %d)", got.StatusTs, before)
 	}
 	if len(*spawns) != 2 {
 		t.Fatalf("want the design session and one lead, got %d spawns", len(*spawns))
@@ -209,6 +227,7 @@ func TestRunDesignAttachFailedLeadSpawnCanRetry(t *testing.T) {
 		return "", errors.New("spawn refused")
 	}
 	attach := wshrpc.CommandRunDesignAttachData{BlockId: session, Prototype: writeDesignFile(t, "Main.dc.html")}
+	before := backdateStatus(t, ch.OID, run.ID)
 	if _, err := (&WshServer{}).RunDesignAttachCommand(ctx, attach); err == nil || !strings.Contains(err.Error(), "spawn refused") {
 		t.Fatalf("a failed lead spawn: %v", err)
 	}
@@ -218,6 +237,9 @@ func TestRunDesignAttachFailedLeadSpawnCanRetry(t *testing.T) {
 	}
 	if got.Design == nil || got.Design.BlockId != session || got.DesignSession != "" || got.Prototype != "" || got.Status != jarvis.RunStatus_Planning {
 		t.Fatalf("after a failed spawn: design %+v, session %q, prototype %q, status %q", got.Design, got.DesignSession, got.Prototype, got.Status)
+	}
+	if got.StatusTs < before {
+		t.Fatalf("after a failed spawn: StatusTs = %d, want the return to planning (>= %d)", got.StatusTs, before)
 	}
 
 	jarvis.SpawnRunWorker = ok
@@ -295,6 +317,7 @@ func TestJarvisDesignSetsDesignAndClosesLead(t *testing.T) {
 	}
 	t.Cleanup(func() { deleteDesignLeadTab = old })
 
+	before := backdateStatus(t, ch.OID, run.ID)
 	if err := (&WshServer{}).JarvisDesignCommand(ctx, wshrpc.CommandJarvisDesignData{ORef: leadBlock, Kind: waveobj.RunDesignKind_Brainstorm}); err != nil {
 		t.Fatalf("design: %v", err)
 	}
@@ -316,6 +339,9 @@ func TestJarvisDesignSetsDesignAndClosesLead(t *testing.T) {
 	}
 	if got.Status != jarvis.RunStatus_Planning || got.Phases[0].State != jarvis.PhaseState_Running {
 		t.Fatalf("run %q phase %q, want a planning run whose phase still runs", got.Status, got.Phases[0].State)
+	}
+	if got.StatusTs < before {
+		t.Fatalf("StatusTs = %d, want the handover to the design session (>= %d)", got.StatusTs, before)
 	}
 }
 

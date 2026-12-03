@@ -174,7 +174,7 @@ so **Open in Agent ↗** is where you watch it.
 ![A Quick run executing](images/orchestrator-guide/03-quick-running.png)
 
 The worker is told that if the goal turns out to be more than one change or needs a design decision, it
-should stop and ask instead of pushing on. That question arrives in **Waiting on you** like any other.
+should stop and ask instead of pushing on. That question arrives in the Hub's Waiting tray like any other.
 A goal that tells the worker to get its plan approved before building gets a **Plan approval** ask, which
 opens as the review dialog ([Answering the lead](#answering-the-lead)) with the plan's key decisions in place of findings.
 Settings are fixed for a Quick run: there is no scheduler to reconfigure.
@@ -262,13 +262,13 @@ pane apply to it, and it works in the project's checkout, where `.superpowers/` 
 
 ### Answering the lead
 
-The lead is told to put every question and approval through its ask tool, so each one lands in **Waiting
-on you** on the Brief instead of scrolling past in a terminal. The Jarvis nav icon carries the count.
+The lead is told to put every question and approval through its ask tool, so each one lands in the Hub's
+Waiting tray instead of scrolling past in a terminal. The Jarvis nav icon carries the count.
 
 ![A lead's question in Waiting on you, with the initiative it is working on expanded below](images/orchestrator-guide/08-brief-waiting.png)
 
-**Review** expands the waiting list; clicking the row opens the run's sheet with the question as a
-**Clarifying question** card:
+The toolbar's amber **N waiting** chip opens the tray, grouped by kind; **Open** on the row opens the run's
+sheet with the question as a **Clarifying question** card:
 
 ![A lead's clarifying question on the run sheet](images/orchestrator-guide/09-lead-question-card.png)
 
@@ -800,7 +800,7 @@ the row. Both banner and panel go away once every listed task has started; the c
 
 ### The run sheet
 
-Open a run from **Waiting on you**, **Sessions**, or right after **Start run**. Top to bottom:
+Open a run from the Waiting tray, **Sessions**, or right after **Start run**. Top to bottom:
 
 - **Verb** and subtext: Planning, Starting, Executing, Waiting on you, Landing, Blocked, Done, Cancelled.
 - **Meter** (one segment per task) and chips: elapsed, worker minutes, landed, answered, forwarded,
@@ -1370,7 +1370,7 @@ the run once those changes are committed, stashed or moved aside, with the force
 failed final stage lands by itself once a rerun of the stage passes or ends unverified. Every other hold waits
 for you. A dismissed hold is not retried.
 
-A held land raises a **land held** item under Waiting on you: "The run's branch was not merged back: <reason>". For
+A held land raises a **land held** item in the Hub's Waiting tray: "The run's branch was not merged back: <reason>". For
 a hold on uncommitted changes its line says the run lands by itself once they are gone. Otherwise clear the reason,
 then run `wsh runs land <run-id>`, which retries and prints where the land stands. The Jarvis
 peek's row does the same with **Retry land** (a branch you merged by hand lands at once), and **Dismiss** drops

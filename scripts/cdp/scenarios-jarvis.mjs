@@ -5,9 +5,11 @@ import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
     MIN_FONT_PX,
+    closeWaitingTray,
     floorDetail,
     floorOk,
     lookEval,
+    openWaitingTray,
     paintEval,
     polishWaitFor,
     reloadApp,
@@ -993,9 +995,7 @@ export const jarvisMotion = {
         `
         );
         await settle(900);
-        // the queue's rows draw only while its summary is open, and the open state outlives a scenario
-        await h.ev(`document.querySelector('[data-jarvis-brief-attention-summary][aria-expanded="false"]')?.click()`);
-        await settle(600);
+        await openWaitingTray(h);
         const TALLY = `(() => {
             const per = {};
             document.querySelectorAll('[data-jarvis-brief-row]').forEach((r) => {
@@ -1033,6 +1033,7 @@ export const jarvisMotion = {
             JSON.stringify({ ...marked, waitingMarks })
         );
         await h.shot("cdp-shots/jarvis-motion-fresh.png");
+        await closeWaitingTray(h);
 
         // 3. the cap, per region. freshrows.ts suppresses the mark entirely above FRESH_MARK_CAP,
         //    because a week away that lights up every row is decoration rather than a reading aid.
@@ -1050,17 +1051,22 @@ export const jarvisMotion = {
         // 4. the negative. The plan asked for a fixture whose rows all PREDATE the cursor; no fixture
         //    supplies one — every loaded state hangs its timestamps one to three days off `now` while
         //    the cursor sits seven days back. So the deterministic negative the design actually states
-        //    stands in for it: the `behind` region is since-your-last-visit by construction, which is
-        //    why it is excluded from the mark — marking it would mark every row, and the region's own
-        //    label already says the thing the mark would be saying. `empty` is kept alongside it as
+        //    stands in for it: History's "Since you looked" rows are new by construction, which is
+        //    why they are excluded from the mark — marking them would mark every row, and the group's
+        //    own label already says the thing the mark would be saying. `empty` is kept alongside it as
         //    the near-trivial case: no project rows, only the fixture's one working direct agent
         //    (briefingfixtures.ts, there since 7dcdfdd8e), started minutes ago and so fresh. Every mark
         //    must sit on a row the tally counts and every row there must carry one: no mark leaks.
-        const behind = region("delta").marked + region("shipped").marked;
+        const toggleHistory = `document.querySelector('[data-jarvis-behind="history"]')?.click()`;
+        await h.ev(toggleHistory);
+        await settle(600);
+        const { delta = { rows: 0, marked: 0 }, shipped = { rows: 0, marked: 0 } } = await h.ev(TALLY);
+        await h.ev(toggleHistory);
+        await settle(600);
         rec(
-            "4. the behind region carries no mark, though every row in it postdates the cursor",
-            behind === 0 && region("delta").rows + region("shipped").rows > 0,
-            JSON.stringify({ delta: region("delta"), shipped: region("shipped") })
+            "4. History carries no mark, though every row in it postdates the cursor",
+            delta.marked + shipped.marked === 0 && delta.rows + shipped.rows > 0,
+            JSON.stringify({ delta, shipped })
         );
 
         await h.ev(`document.querySelector('[data-briefing-fixture="empty"]')?.click()`);

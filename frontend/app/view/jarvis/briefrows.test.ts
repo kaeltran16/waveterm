@@ -2,24 +2,24 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { ActiveWorkRow, DeltaRow, QueueRow, RunRow, ShippedRow } from "./briefingmodel";
-import { buildAttentionQueue, DELTA_CAP, groupDelta } from "./briefingmodel";
+import type { DeltaRow, QueueRow, RunRow, ShippedRow } from "./briefingmodel";
+import { buildAttentionQueue } from "./briefingmodel";
 import {
+    ackKey,
     behindGroups,
-    capBehind,
     filterAsMenu,
     filterCount,
     filterLines,
+    historyText,
     initiativeLine,
     initiativeProjects,
-    initiativesMeta,
+    initiativeStats,
     keepsProject,
     keepsRunKind,
     kindFilterShown,
     kindLabels,
     lineKindCounts,
     lineOpenTarget,
-    liveRunKindCounts,
     plainSummary,
     projectCountLabels,
     projectCounts,
@@ -28,13 +28,9 @@ import {
     readsAsInView,
     runKindCounts,
     runKindLegs,
-    runRowFace,
-    sessionLine,
-    sessionWindow,
-    SHIPPED_LABEL,
     shortTitle,
     sinceLabel,
-    waitingSummary,
+    withoutAckedRuns,
     workProjectCount,
     type BriefLine,
     type EffortIndex,
@@ -42,7 +38,6 @@ import {
 import { buildEffortCard } from "./effortmodel";
 
 const MIN = 60_000;
-const DAY = 24 * 60 * MIN;
 const NOW = new Date(2026, 8, 15, 12, 0).getTime();
 
 describe("queueLine", () => {
@@ -116,7 +111,7 @@ describe("initiativeLine", () => {
             ...over,
         }) as EffortSummary;
 
-    it("shows progress, the next chunk's short name, and ticket and project", () => {
+    it("shows progress, the next chunk's full label and the age, with no word for plain active", () => {
         const card = buildEffortCard(
             summary([
                 { label: "A", status: "done" },
@@ -125,17 +120,26 @@ describe("initiativeLine", () => {
                 { label: "D", status: "pending" },
             ])
         );
-        expect(initiativeLine(card)).toMatchObject({
+        expect(initiativeLine(card, NOW + 14 * MIN)).toMatchObject({
             id: "initiatives:effort:e1",
             title: "SIEM",
-            note: "S8 item #2 deep-dive",
+            note: "S8 item #2 deep-dive - narration spec",
             meta: "SIEM-1707 · cad",
             ticket: "SIEM-1707",
-            state: "active",
-            stateTone: "ok",
+            state: "",
+            age: "14m",
             progress: { done: 1, total: 3, pct: 33 },
             target: { oref: "effort:e1" },
         });
+    });
+
+    it.each([
+        ["SIEM-1707", "Detector models (SIEM-1707)", ""],
+        ["SIEM-1707", "siem-1707: detector models", ""],
+        ["SIEM-170", "Detector models (SIEM-1707)", "SIEM-170"],
+    ])("drops the %s link when the title %s already names it", (ticket, title, shown) => {
+        const card = buildEffortCard(summary([{ label: "A", status: "active" }], { ticket, title }));
+        expect(initiativeLine(card, NOW).ticket).toBe(shown);
     });
 
     it("says deferred when all that is left to pick up is deferred", () => {
@@ -166,9 +170,12 @@ describe("initiativeLine", () => {
         expect(initiativeLine(card)).toMatchObject({ state: "1 blocked", stateTone: "asking" });
     });
 
-    it("reads an archived initiative as archived, faint, ahead of a blocked chunk", () => {
-        const card = buildEffortCard(summary([{ label: "B", status: "blocked" }], { status: "archived" }));
+    it("reads an archived initiative as archived, faint, ahead of a blocked chunk and its old conductor", () => {
+        const card = buildEffortCard(
+            summary([{ label: "B", status: "blocked" }], { status: "archived", autonomy: { state: "done" } })
+        );
         expect(initiativeLine(card)).toMatchObject({ state: "archived", stateTone: "faint" });
+        expect(initiativeLine(card).autonomy).toBeUndefined();
     });
 
     it("reads an initiative the conductor drives by its mode, ahead of a blocked chunk, with its latest move", () => {
@@ -197,177 +204,6 @@ describe("initiativeLine", () => {
             )
         );
         expect(initiativeLine(card, NOW).autonomy?.text).toBe("run 77a0 finishing; nothing new starts");
-    });
-});
-
-describe("sessionLine", () => {
-    const run: ActiveWorkRow = {
-        key: "run:run:r1",
-        kind: "run",
-        oref: "run:r1",
-        name: "execute the plan",
-        meta: "waveterm · executing",
-        chip: { label: "executing", tone: "running" },
-        mode: "quick",
-        ts: NOW - 10 * DAY,
-    };
-
-    it("folds a run silent past seven days, and dates it by its age", () => {
-        expect(sessionLine(run, NOW)).toMatchObject({
-            id: "sessions:run:run:r1",
-            kind: "▶ run",
-            title: "execute the plan",
-            meta: "waveterm · executing",
-            state: "10d",
-            stale: true,
-            target: { oref: "run:r1" },
-            runOid: "r1",
-        });
-        expect(sessionLine({ ...run, ts: NOW - DAY }, NOW).stale).toBe(false);
-    });
-
-    it("folds a run blocked past seven days, keeping its state; a recent block or an asking run stays", () => {
-        const blocked = { ...run, chip: { label: "blocked", tone: "blocked" as const }, ts: NOW - 27 * DAY };
-        expect(sessionLine(blocked, NOW)).toMatchObject({ kind: "! run", state: "blocked", stale: true });
-        expect(sessionLine({ ...blocked, ts: NOW - 2 * DAY }, NOW).stale).toBe(false);
-        const asking = { ...blocked, chip: { label: "asking", tone: "asking" as const } };
-        expect(sessionLine(asking, NOW).stale).toBe(false);
-    });
-
-    it("never folds what needs eyes, and names its state instead of its age", () => {
-        const agent: ActiveWorkRow = {
-            key: "agent:t1",
-            kind: "agent",
-            oref: "agent:t1",
-            name: "lead · SIEM status",
-            meta: "claude · cad",
-            chip: { label: "asking", tone: "asking" },
-            mode: "",
-            ts: NOW - 20 * DAY,
-        };
-        expect(sessionLine(agent, NOW)).toMatchObject({
-            kind: "! agent",
-            kindTone: "asking",
-            state: "asking",
-            stateTone: "asking",
-            stale: false,
-            target: null,
-            agentId: "t1",
-        });
-    });
-
-    const agent = (chip: ActiveWorkRow["chip"]): ActiveWorkRow => ({
-        key: "agent:t1",
-        kind: "agent",
-        oref: "agent:t1",
-        name: "lead",
-        meta: "claude · cad",
-        chip,
-        mode: "",
-        ts: NOW - DAY,
-    });
-
-    it("draws a running agent live, named by its state, and carries its id but no run oid", () => {
-        const line = sessionLine(agent({ label: "working", tone: "running" }), NOW);
-        expect(line).toMatchObject({
-            kind: "▶ agent",
-            kindTone: "active",
-            state: "working",
-            stateTone: "ok",
-            agentId: "t1",
-        });
-        expect(line.runOid).toBeUndefined();
-    });
-
-    it("draws an agent that is neither running nor waiting muted", () => {
-        expect(sessionLine(agent({ label: "idle", tone: "muted" }), NOW)).toMatchObject({
-            kind: "· agent",
-            kindTone: "muted",
-            state: "idle",
-            stateTone: "muted",
-        });
-    });
-
-    it("keeps a run's state muted by its age even while it runs, and carries no agent id", () => {
-        const line = sessionLine({ ...run, ts: NOW - DAY }, NOW);
-        expect(line).toMatchObject({ kind: "▶ run", kindTone: "active", state: "1d", stateTone: "muted" });
-        expect(line.agentId).toBeUndefined();
-    });
-
-    it("draws a run with no chip as idle, not running", () => {
-        expect(sessionLine({ ...run, chip: null }, NOW)).toMatchObject({
-            kind: "· run",
-            kindTone: "muted",
-            stateTone: "muted",
-        });
-    });
-
-    it("strips only a leading run: prefix from the oref", () => {
-        expect(sessionLine({ ...run, oref: "sub:run:r1" }, NOW).runOid).toBe("sub:run:r1");
-    });
-
-    it("carries a run's type from the snapshot's mode, and none for an agent", () => {
-        expect(sessionLine({ ...run, mode: "orchestrator" }, NOW).runType).toBe("orchestrator");
-        expect(sessionLine(run, NOW).runType).toBe("quick run");
-        expect(sessionLine(agent({ label: "working", tone: "running" }), NOW).runType).toBeUndefined();
-    });
-});
-
-describe("sessionWindow", () => {
-    const runs = (n: number, ageMs: number, tag: string): RunRow[] =>
-        Array.from({ length: n }, (_, i) => ({
-            oref: `run:${tag}${i}`,
-            oid: `${tag}${i}`,
-            goal: `${tag} ${i}`,
-            project: "waveterm",
-            status: "executing",
-            workerOrefs: [],
-            mode: "quick",
-            ts: NOW - ageMs - i * MIN,
-        }));
-    const legs = (activeRuns: RunRow[]) => ({ activeRuns, directAgents: [] });
-
-    // capped first, a window of week-quiet runs showed nothing but the fold, and its "+N more" only fed the fold
-    it("takes stale runs out before the cap, so the live ones still show", () => {
-        const w = sessionWindow(legs([...runs(9, 10 * DAY, "old"), ...runs(2, 30 * MIN, "live")]), false, NOW);
-        expect(w.rows.filter((r) => !sessionLine(r, NOW).stale).map((r) => r.name)).toEqual(["live 0", "live 1"]);
-        expect(w.rows.filter((r) => sessionLine(r, NOW).stale)).toHaveLength(9);
-        expect(w.more).toBe(0);
-    });
-
-    it("F15: counts each kind's live runs only, as the head's N live does", () => {
-        const stale = runs(12, 10 * DAY, "old").map((r) => ({ ...r, mode: "orchestrator" }));
-        const legs_ = legs([...stale, ...runs(2, 30 * MIN, "live")]);
-        expect(liveRunKindCounts(legs_, NOW)).toEqual({ all: 2, orchestrator: 0, quick: 2 });
-        const liveN = sessionWindow(legs_, false, NOW).rows.filter((r) => !sessionLine(r, NOW).stale).length;
-        expect(liveN).toBe(2);
-    });
-
-    it("counts a direct agent under all only", () => {
-        const agent = {
-            oref: "agent:a1",
-            id: "a1",
-            name: "loom",
-            task: "t",
-            runtime: "claude",
-            project: null,
-            state: "working" as const,
-            startedTs: NOW - 20 * DAY,
-        };
-        expect(liveRunKindCounts({ activeRuns: runs(1, 30 * MIN, "live"), directAgents: [agent] }, NOW)).toEqual({
-            all: 2,
-            orchestrator: 0,
-            quick: 1,
-        });
-    });
-
-    it("caps the live rows per kind and counts what the cap hid", () => {
-        const closed = sessionWindow(legs(runs(10, 30 * MIN, "live")), false, NOW);
-        expect(closed.rows).toHaveLength(8);
-        expect(closed.more).toBe(2);
-        const open = sessionWindow(legs(runs(10, 30 * MIN, "live")), true, NOW);
-        expect(open.rows).toHaveLength(10);
-        expect(open.more).toBe(0);
     });
 });
 
@@ -621,67 +457,51 @@ describe("behindGroups", () => {
     });
 });
 
-// F2: the cap counts the folded lines the region draws, not the events behind them
-describe("capBehind", () => {
-    const delta = (over: Partial<DeltaRow>): DeltaRow => ({
-        key: "k",
-        ts: NOW,
-        kind: "decision",
-        title: "a decision",
-        wording: "Decision recorded",
-        detail: null,
-        oref: null,
-        ...over,
-    });
-    const shipped: ShippedRow = {
-        oref: "run:r9",
-        goal: "shipped work",
-        project: "",
-        summary: "",
-        completedTs: NOW - DAY,
-        fresh: false,
-        hasReport: false,
-        effortOid: "",
-        chunkLabel: "",
-        mode: "",
-    };
+describe("historyText", () => {
+    const [digests, shipped] = behindGroups(
+        [
+            {
+                label: "Today",
+                rows: [
+                    {
+                        key: "n1",
+                        ts: NOW,
+                        kind: "effort-note",
+                        title: "SIEM",
+                        wording: "Note",
+                        detail: "A · switchover bench started",
+                        oref: "effort:e1",
+                    },
+                ],
+            },
+        ],
+        [
+            {
+                oref: "run:r9",
+                goal: "Ship the hero",
+                project: "/dev/portfolio",
+                summary: "Rebuilt the hero.",
+                completedTs: NOW,
+                fresh: false,
+                hasReport: true,
+                effortOid: "e1",
+                chunkLabel: "Hero",
+                mode: "orchestrator",
+            },
+        ],
+        NOW,
+        { efforts: new Map([["e1", { oref: "effort:e1", title: "SIEM", chunkStages: {}, ticket: "" }]]) }
+    );
 
-    it("folds 40 notes on one initiative into one digest and hides nothing", () => {
-        const notes = Array.from({ length: 40 }, (_, i) =>
-            delta({
-                key: `n${i}`,
-                ts: NOW - i * MIN,
-                kind: "effort-note",
-                title: "SIEM",
-                detail: `A · note ${i}`,
-                oref: "effort:e1",
-            })
-        );
-        const capped = capBehind(behindGroups(groupDelta(notes, NOW), [], NOW), DELTA_CAP, false);
-        expect(capped.more).toBe(0);
-        expect(capped.groups.flatMap((g) => g.lines.map((l) => l.detail))).toEqual(["40 notes"]);
-    });
-
-    it("hides the folded lines past the cap across day groups", () => {
-        const rows = Array.from({ length: 7 }, (_, i) => delta({ key: `d${i}`, ts: NOW - i * 4 * 60 * MIN }));
-        const groups = behindGroups(groupDelta(rows, NOW), [], NOW);
-        const capped = capBehind(groups, 5, false);
-        expect(capped.more).toBe(2);
-        expect(capped.groups.flatMap((g) => g.lines.map((l) => l.id))).toEqual(
-            ["d0", "d1", "d2", "d3", "d4"].map((k) => "behind:" + k)
-        );
-        expect(capped.groups.every((g) => g.lines.length > 0)).toBe(true);
-        expect(capBehind(groups, 5, true)).toEqual({ groups, more: 0 });
+    it("gives an initiative's digest a second line of its counts and newest note", () => {
+        expect(historyText(digests.lines[0]).sub).toBe("1 note · switchover bench started");
     });
 
-    it("leaves Shipped to its own cap", () => {
-        const rows = Array.from({ length: 7 }, (_, i) => delta({ key: `d${i}`, ts: NOW - i * MIN }));
-        const groups = behindGroups(groupDelta(rows, NOW), [shipped], NOW);
-        const capped = capBehind(groups, 5, false);
-        expect(capped.more).toBe(2);
-        expect(capped.groups.find((g) => g.label === SHIPPED_LABEL)).toBe(
-            groups.find((g) => g.label === SHIPPED_LABEL)
-        );
+    it("keeps a run to one line, with the rest of its row in the tooltip", () => {
+        expect(historyText(shipped.lines[0])).toEqual({
+            sub: "",
+            tip: "Ship the hero\norchestrator · report\nSIEM · Hero\nportfolio · Rebuilt the hero.",
+        });
     });
 });
 
@@ -745,161 +565,6 @@ describe("design row helpers", () => {
         expect(sinceLabel(new Date(2026, 8, 23, 9, 5).getTime(), now, false)).toBe("since today 09:05");
         expect(sinceLabel(new Date(2026, 8, 12, 9, 5).getTime(), now, false)).toBe("since Sep 12");
         expect(sinceLabel(0, now, true)).toBe("the last 7 days");
-    });
-});
-
-describe("runRowFace", () => {
-    const line = { id: "sessions:run:r1", title: "N1 box upgrade", age: "2h", runOid: "r1" } as BriefLine;
-    const run = {
-        id: "r1",
-        mode: "orchestrator",
-        status: "executing",
-        runtime: "claude",
-        createdts: 0,
-        effortref: { effortoid: "e1", chunklabel: "N1 box upgrade" },
-    } as unknown as Run;
-    const effort = {
-        oref: "effort:e1",
-        title: "Scenario gate clearance",
-        chunkStages: { "N1 box upgrade": "Phase 2 · upgrade" },
-        ticket: "",
-    };
-    it("reads an orchestrator run as the design does", () => {
-        const f = runRowFace({ line, run, asking: false, project: "arc-infra", effort });
-        expect(f).toMatchObject({
-            type: "orchestrator",
-            meta: "lead · arc-infra",
-            elapsed: "2h",
-            state: "running",
-            stateTone: "ok",
-            dot: "live",
-            canStop: true,
-            chunkLabel: "Scenario gate clearance · Phase 2 · upgrade",
-        });
-    });
-    it("an asking quick run shows asking and can be answered", () => {
-        const f = runRowFace({
-            line,
-            run: { ...run, mode: "", runtime: "claude" } as Run,
-            asking: true,
-            project: "arc-infra",
-        });
-        expect(f).toMatchObject({
-            type: "quick run",
-            meta: "claude · arc-infra",
-            state: "asking",
-            stateTone: "asking",
-            dot: "asking",
-            chunkLabel: "",
-        });
-    });
-    it("a direct agent has no Stop", () => {
-        const f = runRowFace({
-            line: { ...line, runOid: undefined, agentId: "a1", meta: "claude · waveterm", state: "working" },
-            asking: false,
-            project: "",
-        });
-        expect(f).toMatchObject({ type: "agent", meta: "claude · waveterm", canStop: false, state: "running" });
-    });
-    it("F6: a run line whose Run has not loaded answers in its sheet, typed by the snapshot's mode", () => {
-        const unloaded = (runType: BriefLine["runType"]) =>
-            runRowFace({ line: { ...line, runType, state: "2h" }, asking: false, project: "" });
-        expect(unloaded("orchestrator")).toMatchObject({ type: "orchestrator", answer: "sheet" });
-        expect(unloaded("quick run")).toMatchObject({ type: "quick run", answer: "sheet" });
-    });
-    it("F6: a loaded run answers in its sheet", () => {
-        expect(runRowFace({ line, run, asking: true, project: "p" }).answer).toBe("sheet");
-    });
-    it("a cancelled run reads stopped, faint, and cannot be stopped again", () => {
-        const f = runRowFace({ line, run: { ...run, status: "cancelled" } as Run, asking: false, project: "p" });
-        expect(f).toMatchObject({ state: "stopped", stateTone: "faint", dot: "idle", canStop: false, stopped: true });
-    });
-
-    const agentLine = { ...line, runOid: undefined, agentId: "a1", meta: "claude · waveterm" } as BriefLine;
-    const agentFace = (state: string, asking: boolean, over: Partial<BriefLine> = {}) =>
-        runRowFace({ line: { ...agentLine, state, ...over }, asking, project: "" });
-
-    it("a direct agent reads its own state, live and stoppable by nothing", () => {
-        expect(agentFace("waiting", false)).toStrictEqual({
-            type: "agent",
-            meta: "claude · waveterm",
-            elapsed: "2h",
-            state: "waiting",
-            stateTone: "ok",
-            dot: "live",
-            asking: false,
-            canStop: false,
-            stopped: false,
-            chunkLabel: "",
-            effortOref: "",
-            chunk: "",
-            answer: "agent",
-        });
-    });
-    it("a direct agent asks when the roster says so or when its own line does", () => {
-        for (const f of [agentFace("working", true), agentFace("asking", false)]) {
-            expect(f).toMatchObject({ state: "asking", stateTone: "asking", dot: "asking", asking: true });
-        }
-    });
-
-    it.each([
-        ["blocked", "blocked", "asking", "live", true, false],
-        ["awaiting-review", "review", "asking", "live", true, false],
-        ["cancelled", "stopped", "faint", "idle", false, true],
-        ["done", "done", "ok", "done", false, false],
-        ["planning", "planning", "ok", "live", true, false],
-        ["executing", "running", "ok", "live", true, false],
-        [undefined, "running", "ok", "live", true, false],
-    ])("reads a run whose status is %s", (status, state, stateTone, dot, canStop, stopped) => {
-        const f = runRowFace({ line, run: { ...run, status } as unknown as Run, asking: false, project: "p" });
-        expect([f.state, f.stateTone, f.dot, f.canStop, f.stopped]).toEqual([state, stateTone, dot, canStop, stopped]);
-        expect(f.asking).toBe(false);
-    });
-
-    it("names the run's own runtime, falling back to claude when it has none", () => {
-        const quick = (runtime: string) =>
-            runRowFace({ line, run: { ...run, mode: "", runtime } as Run, asking: false, project: "p" }).meta;
-        expect([quick("pi"), quick("")]).toEqual(["pi · p", "claude · p"]);
-    });
-
-    it("carries the linked chunk's label, effort and stage, or none when the run names no effort", () => {
-        const linked = runRowFace({ line, run, asking: false, project: "p", effort });
-        expect([linked.chunk, linked.effortOref, linked.chunkLabel]).toEqual([
-            "N1 box upgrade",
-            "effort:e1",
-            "Scenario gate clearance · Phase 2 · upgrade",
-        ]);
-        const unstaged = runRowFace({
-            line,
-            run: { ...run, effortref: { effortoid: "e1", chunklabel: "Other" } } as unknown as Run,
-            asking: false,
-            project: "p",
-            effort,
-        });
-        expect(unstaged.chunkLabel).toBe("Scenario gate clearance · unstaged");
-        const bare = runRowFace({
-            line,
-            run: { ...run, effortref: undefined } as Run,
-            asking: false,
-            project: "p",
-            effort,
-        });
-        expect([bare.chunk, bare.effortOref, bare.chunkLabel]).toEqual(["", "", ""]);
-    });
-});
-
-describe("sessionLine age", () => {
-    it("carries the row's age for the Runs meta line", () => {
-        const now = 10 * DAY;
-        const row = {
-            kind: "run",
-            key: "run:r1",
-            oref: "run:r1",
-            name: "x",
-            meta: "",
-            ts: now - 2 * 60 * MIN,
-        } as ActiveWorkRow;
-        expect(sessionLine(row, now).age).toBe("2h");
     });
 });
 
@@ -1053,32 +718,18 @@ describe("keepsProject", () => {
     });
 });
 
-describe("initiativesMeta", () => {
-    const card = (status: string, idleDays: number, blocked = 0) => ({
-        status,
-        updatedts: NOW - idleDays * DAY,
-        blockedChunks: Array.from({ length: blocked }, () => ({})),
-    });
-
-    // F8: the blocked ones lead, before what was stopped on purpose
-    it("leads with the initiatives that hold blocked work", () => {
-        expect(initiativesMeta([card("active", 1, 2), card("active", 1, 1), card("paused", 1)], NOW)).toBe(
-            "2 blocked · 1 paused"
-        );
-        expect(initiativesMeta([card("active", 9, 1), card("paused", 1)], NOW)).toBe(
-            "1 blocked · 1 paused · 1 quiet 7d+"
-        );
-    });
-
-    it("counts initiatives with no update in seven days as quiet, beside the paused ones", () => {
-        expect(
-            initiativesMeta([card("active", 19), card("active", 12), card("paused", 30), card("active", 1)], NOW)
-        ).toBe("1 paused · 2 quiet 7d+");
-    });
-
-    it("reads all moving only when nothing is paused or quiet", () => {
-        expect(initiativesMeta([card("active", 1), card("active", 6.9)], NOW)).toBe("all moving");
-        expect(initiativesMeta([card("active", 8)], NOW)).toBe("1 quiet 7d+");
+describe("initiativeStats", () => {
+    it.each([
+        [
+            { conductors: 3, blocked: 11, paused: 1, quiet: 25, archived: 181 },
+            "3 conductors · 11 blocked · 1 paused · 25 quiet 7d+ · 181 archived",
+        ],
+        [{ conductors: 1, blocked: 0, paused: 0, quiet: 2, archived: 0 }, "1 conductor · 2 quiet 7d+"],
+        // a group heading counts neither conductors nor paused
+        [{ blocked: 8, quiet: 14, archived: 0 }, "8 blocked · 14 quiet 7d+"],
+        [{ blocked: 0, quiet: 0, archived: 0 }, ""],
+    ])("%o reads %s", (counts, text) => {
+        expect(initiativeStats(counts).join(" · ")).toBe(text);
     });
 });
 
@@ -1227,35 +878,26 @@ describe("filterCount", () => {
     });
 });
 
-describe("waitingSummary", () => {
-    const rows = buildAttentionQueue({
-        attention: Array.from({ length: 11 }, (_, i) => ({
-            kind: "ask",
-            key: "ask:" + i,
-            channelid: "c1",
-            source: "s",
-            text: "t" + i,
-            action: "Answer",
-            phaseidx: 0,
-            waitingsince: NOW - (i + 1) * MIN,
-        })),
-        efforts: [],
+describe("withoutAckedRuns", () => {
+    const item = (kind: string, runid: string, waitingsince: number): AttentionItem => ({
+        kind,
+        key: `${kind}:${runid}`,
+        channelid: "c1",
+        runid,
+        source: "s",
+        text: "t",
+        action: "Review",
+        phaseidx: 0,
+        waitingsince,
     });
-    it("summarizes the matching rows of the whole queue while filtering", () => {
-        const s = waitingSummary(rows, rows.slice(0, 2), true, NOW);
-        expect(s?.title).toBe("2 of 11 waiting match the filter");
-        expect(s?.detail).toBe("2 asks · oldest 2m");
-    });
-    it("still says 0 of N when the filter matches none", () => {
-        expect(waitingSummary(rows, [], true, NOW)).toEqual({
-            title: "0 of 11 waiting match the filter",
-            detail: "",
-            oldestTs: null,
-        });
-    });
-    it("reads as before with no filter, and as nothing with an empty queue", () => {
-        expect(waitingSummary(rows, rows, false, NOW)?.title).toBe("11 things are waiting on you");
-        expect(waitingSummary([], [], true, NOW)).toBeNull();
+    const acked = new Map([[ackKey("r1"), NOW]]);
+    it.each([
+        ["the acknowledged run's unverified row goes", item("run-unverified", "r1", NOW - MIN), 0],
+        ["another run's stays", item("run-unverified", "r2", NOW - MIN), 1],
+        ["the run's other rows stay", item("run-land-held", "r1", NOW - MIN), 1],
+        ["one raised after the acknowledgement stays", item("run-unverified", "r1", NOW + MIN), 1],
+    ])("%s", (_name, a, kept) => {
+        expect(withoutAckedRuns(buildAttentionQueue({ attention: [a], efforts: [] }), acked)).toHaveLength(kept);
     });
 });
 

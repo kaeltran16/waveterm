@@ -180,6 +180,12 @@ export const autoPlan = {
         });
         await h.shot("cdp-shots/auto-plan-3-checkin.png");
 
+        // the review and the done initiative are past their project's cap, so the group opens for them and closes after
+        // (an open group is module state)
+        const moreInitiatives = (which) =>
+            h.ev(`document.querySelectorAll('[data-jarvis-group-more="${which}"]').forEach((b) => b.click())`);
+        await moreInitiatives("more");
+
         // 4. review: Report and Merge, Merge primary
         const review = await openPlan(h, fx.review);
         steps.push({
@@ -192,11 +198,7 @@ export const autoPlan = {
         });
         await h.shot("cdp-shots/auto-plan-4-review.png");
 
-        // 5. a done initiative no longer has a conductor driving it, so the footer's Pause is back. It is past the
-        // list's cap, so the list opens for it and closes after (the window is module state).
-        const moreInitiatives = (which) =>
-            h.ev(`document.querySelector('[data-jarvis-brief-region="initiatives"] [data-jarvis-brief-more="${which}"]')?.click()`);
-        await moreInitiatives("more");
+        // 5. a done initiative no longer has a conductor driving it, so the footer's Pause is back
         const done = await openPlan(h, fx.done);
         await moreInitiatives("less");
         steps.push({
@@ -221,9 +223,11 @@ export const autoPlan = {
         `);
         await h.shot("cdp-shots/auto-plan-6-pause.png");
         await releaseRpc(h, "EffortAutoCommand");
+        // the workspace is whichever the app runs in, so only its presence is fixed
+        const { workspaceid, ...request } = sent[0] ?? {};
         steps.push({
-            step: "6. Pause sends EffortAutoCommand with the initiative and action pause",
-            ok: sent.length === 1 && sent[0].effortoid === fx.plan.oid && sent[0].action === "pause",
+            step: "6. Pause sends EffortAutoCommand with the initiative, action pause and the workspace",
+            ok: sent.length === 1 && !!workspaceid && same(request, { effortoid: fx.plan.oid, action: "pause" }),
             detail: JSON.stringify(sent),
         });
 

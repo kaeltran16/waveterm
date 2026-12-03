@@ -241,6 +241,10 @@ import { AUTO_PLAN_SCENARIOS } from "./scenarios-auto-plan.mjs";
 import { AUTO_TILE_SCENARIOS } from "./scenarios-auto-tile.mjs";
 import { AUTO_KICKOFF_SCENARIOS } from "./scenarios-auto-kickoff.mjs";
 import { CONDUCTOR_TREE_SCENARIOS } from "./scenarios-conductor-tree.mjs";
+import { HUB_LAYOUT_SCENARIOS } from "./scenarios-hub-layout.mjs";
+import { HUB_WAITING_SCENARIOS } from "./scenarios-hub-waiting.mjs";
+import { HUB_INITIATIVES_SCENARIOS } from "./scenarios-hub-initiatives.mjs";
+import { HUB_RUNS_SCENARIOS } from "./scenarios-hub-runs.mjs";
 
 
 export const SCENARIOS = [
@@ -466,6 +470,10 @@ export const SCENARIOS = [
     ...AUTO_TILE_SCENARIOS,
     ...AUTO_KICKOFF_SCENARIOS,
     ...CONDUCTOR_TREE_SCENARIOS,
+    ...HUB_LAYOUT_SCENARIOS,
+    ...HUB_WAITING_SCENARIOS,
+    ...HUB_INITIATIVES_SCENARIOS,
+    ...HUB_RUNS_SCENARIOS,
     // last: its fixture roster stands in for the live one until its teardown reloads
     agentComposer,
 ];
