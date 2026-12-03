@@ -57,6 +57,12 @@ export const TONE_TEXT: Record<RunLineTone, string> = {
     done: "text-muted",
 };
 
+// a narrow tile's footer line is its stage alone, at the tile width where the header drops its project (260px of
+// header content is 241px of the footer's, whose sides are 19px wider). A title cut to a few letters says nothing, and
+// sharing the line with it, the stage takes a sliver of the shrink and ellipsizes
+const WIDE_FOOTER_ONLY = "hidden @min-[241px]:block";
+const STAGE_FIT = "shrink-0 @max-[241px]:min-w-0 @max-[241px]:shrink";
+
 const FOOTER_LINE_PX = 18;
 const FOOTER_GAP_PX = 4;
 // a Preview line growing in under the default run's line, or folding back; custom is whether it is the first line,
@@ -86,12 +92,17 @@ function FooterRunLine({ run, count, now }: { run: Run; count?: number; now: num
                 settling && settleClass
             )}
         >
-            <span className="min-w-0 truncate text-ink-mid">{runTitle(run, undefined)}</span>
-            <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
-                <span data-run-line-text>{face.text}</span>
+            <span className={cn("min-w-0 truncate text-ink-mid", WIDE_FOOTER_ONLY)}>{runTitle(run, undefined)}</span>
+            <CrossFade swapKey={face.text} className={cn(STAGE_FIT, TONE_TEXT[face.tone])}>
+                <span data-run-line-text className="min-w-0 truncate">
+                    {face.text}
+                </span>
             </CrossFade>
             {count != null ? (
-                <span data-run-count className="ml-auto shrink-0 font-mono text-[11px] text-muted">
+                <span
+                    data-run-count
+                    className={cn("ml-auto shrink-0 font-mono text-[11px] text-muted", WIDE_FOOTER_ONLY)}
+                >
                     {plural(count, "run")}
                 </span>
             ) : null}
@@ -130,7 +141,7 @@ export function ThumbFooter({ runs, now, preview }: { runs: Run[]; now: number; 
         <div
             data-thumb-footer
             data-thumb-preview={listing ? "" : undefined}
-            className="flex flex-none flex-col border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
+            className="@container flex flex-none flex-col border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
         >
             <AnimatePresence initial={false}>
                 {lines.map((r, i) =>

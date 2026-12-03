@@ -4,15 +4,15 @@
 // long session name; both go again at the step's end.
 //
 // Steps: main (the Main board: runtime glyph, project after the name, the ask box, footers as title, stage and count,
-// the grip on the selected tile only, Idle chips, the Hub button), states (the States board: failed and live run
-// tones, the longest name and run title truncating with chip and age kept, a narrowed tile dropping its project, the
-// hover edge and grip), selection (the Selection board: the selected tile's tinted header and listed runs, and moving
-// the selection folding the previous footer back), motion (the Motion board: the scan line and the breath across
-// driver ticks on the working and asking tiles only, a tile turning asks breathing from no glow, no infinite CSS
-// animation in a tile, a dismissed tile gone and the ring at a new stop within Ambient's timings, and under reduced
-// motion, from the OS query and from the window:reducedmotion setting alone, no loop and an instant ring, the setting
-// also landing a modal's fade at once), fill (a tile whose last turn is short drawing rows from earlier turns up to its
-// transcript area's top, at its seed and made taller).
+// the grip on the selected tile only, Idle chips, the Hub button), states (the States board: failed and live run tones,
+// the longest name and run title truncating with chip and age kept, a narrowed tile dropping its project and its
+// footer's title and count, leaving the stage whole, the hover edge and grip), selection (the Selection board: the
+// selected tile's tinted header and listed runs, and moving the selection folding the previous footer back), motion
+// (the Motion board: the scan line and the breath across driver ticks on the working and asking tiles only, a tile
+// turning asks breathing from no glow, no infinite CSS animation in a tile, a dismissed tile gone and the ring at a new
+// stop within Ambient's timings, and under reduced motion, from the OS query and from the window:reducedmotion setting
+// alone, no loop and an instant ring, the setting also landing a modal's fade at once), fill (a tile whose last turn is
+// short drawing rows from earlier turns up to its transcript area's top, at its seed and made taller).
 
 import { agentPage } from "./agent-page-fixtures.mjs";
 import {
@@ -271,10 +271,13 @@ const READ_FACE = `(() => {
             more: flat(footer?.querySelector("[data-thumb-more-runs]")) || null,
             titleTruncated: truncated(title),
             stageKept: stages.length > 0 && inside(stages[stages.length - 1], footer),
+            lineFits: first != null && first.scrollWidth <= first.clientWidth,
+            titleShown: shown(title),
+            stageWhole: stages.length > 0 && !truncated(stages[stages.length - 1]),
             count: count
                 ? { text: flat(count), mono: /mono/i.test(cs(count).fontFamily),
                     right: Math.abs(count.getBoundingClientRect().right - (footer.getBoundingClientRect().right - parseFloat(cs(footer).paddingRight))) <= 1,
-                    kept: inside(count, footer) }
+                    kept: inside(count, footer), shown: shown(count) }
                 : null,
             ask: ask
                 ? { text: [...ask.children].map(flat), bg: cs(ask).backgroundColor, border: cs(ask).borderTopColor }
@@ -496,16 +499,23 @@ export const cockpitPolish = {
         const thin = narrow && tile(narrow, "ws");
         const wide = narrow && tile(narrow, "kafka");
         rec(
-            "states: on a narrow board, the tile one column wide (under 260px of header) drops its project while its name truncates and its chip and age stay; the wide tile beside it keeps its project",
+            "states: on a narrow board, the tile one column wide (under 260px of header) drops its project and its footer's run title and count while its name truncates and its chip and age stay, so its footer line is the stage alone and whole; the wide tile beside it keeps its project and its footer's title and count",
             thin != null &&
                 thin.headerW < PROJECT_MIN_PX &&
                 thin.project?.shown === false &&
                 thin.name?.truncated === true &&
                 thin.chipKept &&
                 thin.ageKept &&
+                thin.count?.shown === false &&
+                thin.titleShown === false &&
+                thin.lineFits &&
+                thin.stageKept &&
+                thin.stageWhole &&
                 wide?.headerW >= PROJECT_MIN_PX &&
-                wide.project?.shown === true,
-            JSON.stringify({ thin: thin && { headerW: thin.headerW, project: thin.project, name: thin.name, chipKept: thin.chipKept, ageKept: thin.ageKept }, wide: wide && { headerW: wide.headerW, project: wide.project } })
+                wide.project?.shown === true &&
+                wide.count?.kept === true &&
+                wide.titleShown === true,
+            JSON.stringify({ thin: thin && { headerW: thin.headerW, project: thin.project, name: thin.name, chipKept: thin.chipKept, ageKept: thin.ageKept, count: thin.count, titleShown: thin.titleShown, lineFits: thin.lineFits, stageKept: thin.stageKept, stageWhole: thin.stageWhole, lines: thin.lines }, wide: wide && { headerW: wide.headerW, project: wide.project, count: wide.count, titleShown: wide.titleShown } })
         );
 
         // the grid reads 3x4 at the commit, while each tile still slides from its narrow rect (the refit), so a center
