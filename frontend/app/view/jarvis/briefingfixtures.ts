@@ -21,7 +21,8 @@ export type BriefingFixtureName =
     | "initiatives"
     | "keyless-one"
     | "keyless-two"
-    | "autonomy";
+    | "autonomy"
+    | "hub";
 export interface BriefingFixture {
     load: BriefingLoadState;
     agents: AgentVM[];
@@ -196,11 +197,11 @@ const emptyState: WorkState = {
     sources: { runs: true, sessions: true, dossiers: true, efforts: true, attention: "volatile" },
 };
 
-const loaded = (state: WorkState): BriefingLoadState => ({
+const loaded = (state: WorkState, cursor = NOW - 7 * DAY): BriefingLoadState => ({
     snapshot: {
         state,
         queryStartedAt: NOW,
-        actualCursor: NOW - 7 * DAY,
+        actualCursor: cursor,
         complete: missingLegs(state.sources).length === 0,
     },
     loading: false,
@@ -854,6 +855,500 @@ function autonomyPlan(s: EffortSummary): Effort {
 }
 export const AUTONOMY_PLANS: Effort[] = AUTONOMY_EFFORTS.filter((e) => e.autonomy != null).map(autonomyPlan);
 
+// "hub": the Hub polish boards' data (docs/superpowers/plans/2026-12-03-hub-polish.md). Nine projects, one busy
+// (seven initiatives moved in 7 days, five quiet) and the rest in the shapes the boards draw: a moved and a quiet one,
+// every conductor state, and four projects with nothing in a week. The cursor sits halfway through today and the
+// shipped runs hang off the calendar day, so "today", "since you looked" and "earlier days" hold whatever the hour.
+export const HUB_FIXTURE = {
+    busyProject: "waveterm",
+    opalProject: "opal",
+    quietProjects: ["dotfiles", "vndev", "siem-parsers", "sandbox"],
+    auto: "Hub polish: one column and the Waiting tray",
+    autoOid: "hub-polish",
+    ticketInTitle: "ARC-204 Keep the Jira link on the row",
+    blocked: "Run time in state",
+    openAgent: "Agent tree nesting",
+    // paused by hand (the effort's status), apart from the one whose conductor is paused
+    handPaused: "Remote phone page polish",
+    conductorPaused: "Pause gate follow-ups",
+    deferred: "Codex harness support",
+    // the executing run the auto initiative's unstaged chunk names; the link itself is the run object's effortref
+    linkedRun: { oid: "r-hub-exec", effortOid: "hub-polish", chunk: "Behind you line" },
+    blockedRuns: { unlisted: "r-hub-blocked-1", listed: "r-hub-blocked-2" },
+    unverifiedRuns: ["r-hub-sh-2", "r-hub-sh-3", "r-hub-sh-day1", "r-hub-sh-day2"],
+    pathTitleRoot: "C:\\Users\\dev\\IdeaProjects\\waveterm",
+    pathTitleRest: ".superpowers\\design\\hub-polish",
+};
+const hubPath = (project: string) => `C:\\Users\\dev\\IdeaProjects\\${project}`;
+const HUB_DAY_START = new Date(NOW).setHours(0, 0, 0, 0);
+const HUB_CURSOR = HUB_DAY_START + Math.floor((NOW - HUB_DAY_START) / 2);
+const afterCursor = (share: number) => Math.floor(HUB_CURSOR + (NOW - HUB_CURSOR) * share);
+const beforeCursor = (share: number) => Math.floor(HUB_DAY_START + (HUB_CURSOR - HUB_DAY_START) * share);
+const noonDaysAgo = (days: number) => HUB_DAY_START - days * DAY + 12 * HOUR;
+
+const hubEffort = (
+    oid: string,
+    title: string,
+    project: string,
+    idle: number,
+    chunks: EffortChunkSummary[],
+    more: Partial<EffortSummary> = {}
+): EffortSummary => ({
+    ...actEffort(oid, title, idle, chunks, project),
+    activechunk: (chunks.find((c) => c.status === "active") ?? chunks.find((c) => c.status === "deferred"))?.label,
+    ...more,
+});
+const hubChunks = (done: number, active: string | null, pending: number): EffortChunkSummary[] => [
+    ...Array.from({ length: done }, (_, i) => ({ label: `landed ${i + 1}`, status: "done" })),
+    ...(active != null ? [{ label: active, status: "active" }] : []),
+    ...Array.from({ length: pending }, (_, i) => ({ label: `next ${i + 1}`, status: "pending" })),
+];
+const hubConductor = (state: string, more: Partial<EffortAutonomy> = {}): EffortAutonomy => ({
+    state,
+    landing: "branch",
+    handoffts: NOW - 2 * DAY,
+    ...more,
+});
+const hubNote = (ago: number, text: string): EffortLastNote => ({ ts: NOW - ago, text });
+const HUB_REPORT = "C:\\Users\\dev\\vault\\efforts\\harbor-gates-report.md";
+
+const HUB_EFFORTS: EffortSummary[] = [
+    // waveterm, moved in the week
+    hubEffort(
+        HUB_FIXTURE.autoOid,
+        HUB_FIXTURE.auto,
+        "waveterm",
+        2 * MIN,
+        [
+            { label: "landed 1", status: "done" },
+            { label: "landed 2", status: "done" },
+            {
+                label: HUB_FIXTURE.linkedRun.chunk,
+                status: "active",
+                workrefs: [{ kind: "run", oref: "run:" + HUB_FIXTURE.linkedRun.oid, ts: NOW - 40 * MIN }],
+            },
+            { label: "Waiting tray under the chip", status: "pending" },
+            {
+                label: "Install on the DEV box",
+                status: "blocked",
+                blocked: {
+                    since: NOW - 6 * HOUR,
+                    needs: "needs a person: install on the DEV box",
+                    latest: { ts: NOW - 2 * HOUR, text: "the installer needs the signing key; asked in chat" },
+                },
+            },
+        ],
+        {
+            ticket: "ARC-212",
+            autonomy: hubConductor("auto", {
+                baseline: 4,
+                branch: "wave/init-hub-polish",
+                conductor: "tab:hub-conductor",
+            }),
+            lastnote: hubNote(2 * MIN, "started Behind you line on run r-hub-exec"),
+        }
+    ),
+    hubEffort("hub-jira-link", HUB_FIXTURE.ticketInTitle, "waveterm", 3 * HOUR, hubChunks(1, "Link chip", 2), {
+        ticket: "ARC-204",
+    }),
+    hubEffort(
+        "hub-time-in-state",
+        HUB_FIXTURE.blocked,
+        "waveterm",
+        5 * HOUR,
+        [
+            { label: "landed 1", status: "done" },
+            {
+                label: "Backfill statusts on old runs",
+                status: "blocked",
+                blocked: { since: NOW - 3 * DAY, needs: "needs: a decision on runs stored before the field" },
+            },
+            { label: "next 1", status: "pending" },
+        ],
+        { ticket: "ARC-198", lastnote: hubNote(5 * HOUR, "the old runs fall back to their creation time") }
+    ),
+    hubEffort(
+        "hub-tree",
+        HUB_FIXTURE.openAgent,
+        "waveterm",
+        20 * HOUR,
+        hubChunks(2, "Nest workers under their lead", 2)
+    ),
+    hubEffort(
+        "hub-pause-gate",
+        HUB_FIXTURE.conductorPaused,
+        "waveterm",
+        6 * HOUR,
+        hubChunks(2, "Gate on run starts", 1),
+        {
+            autonomy: hubConductor("paused", { pausedfrom: "auto", pausedts: NOW - 5 * HOUR }),
+            lastnote: hubNote(6 * HOUR, "paused by you"),
+        }
+    ),
+    hubEffort("hub-phone-page", HUB_FIXTURE.handPaused, "waveterm", 2 * DAY, hubChunks(2, "Relationship rows", 4), {
+        status: "paused",
+    }),
+    hubEffort(
+        "hub-usage-attr",
+        "Usage by work attribution",
+        "waveterm",
+        4 * DAY,
+        hubChunks(3, "Link a run to its chunk", 1),
+        {
+            ticket: "ARC-170",
+        }
+    ),
+    // waveterm, quiet
+    hubEffort("hub-pty-probe", "Mod live pty probe", "waveterm", 9 * DAY, hubChunks(1, null, 3)),
+    hubEffort("hub-memory", "Memory recentralization", "waveterm", 14 * DAY, hubChunks(4, null, 2), {
+        ticket: "ARC-171",
+    }),
+    hubEffort(
+        "hub-codex",
+        HUB_FIXTURE.deferred,
+        "waveterm",
+        20 * DAY,
+        [
+            { label: "landed 1", status: "done" },
+            { label: "Spike the adapter", status: "deferred" },
+            { label: "next 1", status: "pending" },
+        ],
+        { ticket: "ARC-150" }
+    ),
+    hubEffort("hub-worktree-audit", "Worktree cleanup audit", "waveterm", 26 * DAY, hubChunks(0, null, 3)),
+    hubEffort("hub-vault-links", "Vault link checker", "waveterm", 31 * DAY, hubChunks(2, null, 1)),
+    // opal: one moved, one quiet
+    hubEffort("hub-opal-backoff", "Opal ingest backoff", "opal", 2 * DAY, hubChunks(1, "Jitter the retry", 2)),
+    hubEffort("hub-opal-docs", "Opal schema docs", "opal", 15 * DAY, hubChunks(0, null, 2)),
+    // a conductor in each remaining state
+    hubEffort("hub-atlas-kickoff", "Atlas rules engine", "atlas", 30 * MIN, hubChunks(0, null, 1), {
+        autonomy: hubConductor("kickoff", { handoffts: undefined }),
+    }),
+    hubEffort("hub-atlas-checkin", "Atlas label sync", "atlas", HOUR, hubChunks(4, "Reconcile labels", 7), {
+        autonomy: hubConductor("checkin", { baseline: 6, checkints: NOW - 50 * MIN }),
+        lastnote: hubNote(HOUR, "added the reconcile pass after the label audit"),
+    }),
+    hubEffort("hub-harbor-review", "Harbor deploy gates", "harbor", 2 * HOUR, hubChunks(7, null, 0), {
+        autonomy: hubConductor("review", {
+            branch: "wave/init-harbor-gates",
+            report: HUB_REPORT,
+            summary: "All 7 chunks landed on the branch. Final passed.",
+        }),
+        lastnote: hubNote(2 * HOUR, "wrote the final report"),
+    }),
+    hubEffort("hub-harbor-usage", "Harbor quota guard", "harbor", 5 * HOUR, hubChunks(2, "Guard the burst path", 2), {
+        autonomy: hubConductor("usage", { usageresetts: NOW + 2 * HOUR }),
+    }),
+    hubEffort("hub-lumen-done", "Lumen billing export", "lumen", 3 * HOUR, hubChunks(5, null, 0), {
+        autonomy: hubConductor("done", { landing: "main", summary: "exports land nightly", report: HUB_REPORT }),
+        lastnote: hubNote(3 * HOUR, "wrote the final report"),
+    }),
+    hubEffort("hub-lumen-stopped", "Lumen retry audit", "lumen", DAY, hubChunks(1, "Audit the retry table", 2), {
+        autonomy: hubConductor("stopped"),
+    }),
+    // projects with nothing in a week
+    hubEffort("hub-dotfiles", "Shell profile split", "dotfiles", 12 * DAY, hubChunks(1, null, 2)),
+    hubEffort("hub-vndev", "Detector GPU batch sizing", "vndev", 18 * DAY, hubChunks(0, null, 3)),
+    hubEffort("hub-siem", "Parser pipeline review", "siem-parsers", 22 * DAY, hubChunks(2, null, 1)),
+    hubEffort("hub-sandbox", "Spike: sqlite wal", "sandbox", 30 * DAY, hubChunks(0, null, 1)),
+];
+
+// what archivedEffortsAtom holds once the archived list loads: across projects and with none
+export const HUB_ARCHIVED: EffortSummary[] = [
+    ["hub-arch-vault", "Memory vault migration", "waveterm", 9 * DAY],
+    ["hub-arch-jira", "Jira sync spike", "waveterm", 16 * DAY],
+    ["hub-arch-opal", "Opal v1 launch", "opal", 40 * DAY],
+    ["hub-arch-shell", "Shell profile cleanup", "dotfiles", 60 * DAY],
+    ["hub-arch-scratch", "Scratch experiments", "", 25 * DAY],
+    ["hub-arch-inbox", "Old inbox triage", "", 80 * DAY],
+    // a fourth with no project, past the three a collapsed group shows
+    ["hub-arch-notes", "Loose notes import", "", 90 * DAY],
+    ["hub-arch-keys", "Key rotation reminder", "", 120 * DAY],
+].map(([oid, title, project, idle]) => ({
+    ...actEffort(oid as string, title as string, idle as number, hubChunks(3, null, 0), project as string),
+    status: "archived",
+}));
+
+const hubRun = (
+    project: string,
+    oid: string,
+    title: string,
+    status: string,
+    mode: string,
+    ago: number
+): ActiveWorkItem => ({
+    project: hubPath(project),
+    kind: "run",
+    title,
+    detail: "status: " + status,
+    ts: NOW - ago,
+    navtarget: "run:" + oid,
+    mode,
+});
+const hubShipped = (
+    project: string,
+    runoid: string,
+    goal: string,
+    mode: string,
+    completedts: number,
+    more: Partial<ShippedItem> = {}
+): ShippedItem => ({
+    project: hubPath(project),
+    runoid,
+    goal,
+    summary: `${goal}: shipped for the hub fixture`,
+    completedts,
+    mode,
+    ...more,
+});
+const HUB_SHIPPED: ShippedItem[] = [
+    hubShipped("waveterm", "r-hub-sh-1", "Trim the tree row", "quick", beforeCursor(0.3)),
+    hubShipped("waveterm", "r-hub-sh-2", "Open tree links in the workspace pane", "orchestrator", beforeCursor(0.7), {
+        effortoid: "hub-tree",
+        chunklabel: "Nest workers under their lead",
+        hasreport: true,
+    }),
+    hubShipped("waveterm", "r-hub-sh-3", "Review the hub design notes", "orchestrator", afterCursor(0.25)),
+    hubShipped("opal", "r-hub-sh-4", "Add the jitter to the retry loop", "quick", afterCursor(0.55)),
+    hubShipped("waveterm", "r-hub-sh-5", "Stamp the run's state time", "orchestrator", afterCursor(0.85), {
+        effortoid: HUB_FIXTURE.autoOid,
+        chunklabel: "landed 2",
+    }),
+    hubShipped("waveterm", "r-hub-sh-day1", "Cockpit thumbs flake", "quick", noonDaysAgo(1)),
+    hubShipped("opal", "r-hub-sh-day1b", "Schema docs pass", "quick", noonDaysAgo(1) + HOUR),
+    hubShipped("waveterm", "r-hub-sh-day2", "Usage by work table", "orchestrator", noonDaysAgo(2)),
+    hubShipped("waveterm", "r-hub-sh-day2b", "Tab rename guard", "quick", noonDaysAgo(2) + HOUR),
+    hubShipped("waveterm", "r-hub-sh-day3", "Vault sync retry", "quick", noonDaysAgo(3)),
+    hubShipped("opal", "r-hub-sh-day4", "Batch the ingest writes", "orchestrator", noonDaysAgo(4)),
+    hubShipped("waveterm", "r-hub-sh-day5", "Palette sections", "quick", noonDaysAgo(5)),
+    hubShipped("waveterm", "r-hub-sh-day5b", "Palette recents", "quick", noonDaysAgo(5) + HOUR),
+    hubShipped("waveterm", "r-hub-sh-day6", "Keybinding table", "quick", noonDaysAgo(6)),
+];
+// the delta's completion of each run shipped since the cursor, as the server sends it beside the shipped row
+const hubRunsDone = (project: string): TimelineEvent[] =>
+    HUB_SHIPPED.filter((s) => s.project === hubPath(project) && s.completedts >= HUB_CURSOR).map((s) => ({
+        ts: s.completedts,
+        kind: "run-done",
+        project: s.project,
+        title: s.goal,
+        detail: s.summary,
+        navtarget: "run:" + s.runoid,
+        effortoid: s.effortoid,
+    }));
+const hubUnverified = (runid: string, source: string, why: string, ago: number): AttentionItem => ({
+    kind: "run-unverified",
+    key: "run-unverified:" + runid,
+    channelid: "ch-hub",
+    channelname: "waveterm",
+    runid,
+    source,
+    text: "Finished, but 1 thing not verified.",
+    action: "Acknowledge",
+    phaseidx: 0,
+    waitingsince: NOW - ago,
+    why,
+});
+const hubCard = (kind: string, oid: string, text: string, why: string, ago: number): AttentionItem => ({
+    kind,
+    key: `${kind}:${oid}`,
+    effortoid: oid,
+    source: HUB_EFFORTS.find((e) => e.oref === "effort:" + oid)?.title ?? "",
+    text,
+    why,
+    action: "",
+    phaseidx: 0,
+    waitingsince: NOW - ago,
+});
+const hubAttention: AttentionItem[] = [
+    {
+        kind: "ask",
+        key: "ask:hub-asker",
+        source: "agent",
+        text: "Which tenant goes first?",
+        action: "Answer",
+        phaseidx: 0,
+        waitingsince: NOW - 25 * MIN,
+        oref: "tab:tab-hub-asker",
+    },
+    {
+        kind: "dag-blocked",
+        key: "dag-blocked:g-hub",
+        channelid: "ch-hub",
+        channelname: "opal",
+        runid: HUB_FIXTURE.blockedRuns.listed,
+        source: "Opal backoff rerun",
+        text: "3 consecutive failures: decide retry/skip.",
+        action: "Review",
+        phaseidx: 0,
+        waitingsince: NOW - 5 * HOUR,
+        why: "5 of 9 tasks done. The group stays stopped until you retry or skip.",
+    },
+    hubUnverified(
+        "r-hub-sh-2",
+        "Open tree links in the workspace pane",
+        "Not verified: the final stage skipped the CDP scenarios. Once read, acknowledge it with `wsh runs ack r-hub-sh-2`.",
+        4 * HOUR
+    ),
+    hubUnverified(
+        "r-hub-sh-3",
+        `Review the hub design notes in ${HUB_FIXTURE.pathTitleRoot}\\${HUB_FIXTURE.pathTitleRest}`,
+        "Not verified: no test covers the tray. Once read, acknowledge it with `wsh runs ack r-hub-sh-3`.",
+        30 * MIN
+    ),
+    hubUnverified(
+        "r-hub-sh-day1",
+        "Cockpit thumbs flake",
+        "Not verified: the run landed on a base that moved under it.",
+        DAY
+    ),
+    hubUnverified(
+        "r-hub-sh-day2",
+        "Usage by work table",
+        "Not verified: Verify ran on the worker's tree, not the merged result.",
+        2 * DAY
+    ),
+    hubCard(
+        "initiative-checkin",
+        "hub-atlas-checkin",
+        "grew from 6 to 11 chunks. Keep going?",
+        "4 landed · 1 live · 5 taken in since kickoff · newest: reconcile pass",
+        50 * MIN
+    ),
+    hubCard(
+        "initiative-review",
+        "hub-harbor-review",
+        "done line met. Review the branch and merge.",
+        "wave/init-harbor-gates · 7 chunks landed · +1,204 −318 in 21 files",
+        2 * HOUR
+    ),
+];
+const HUB_AGENTS: AgentVM[] = [
+    {
+        id: "tab-hub-tree",
+        name: "tree-nesting",
+        task: "nest workers under their lead",
+        state: "working",
+        agent: "claude",
+        project: "waveterm",
+        activeMs: 12 * MIN,
+        effortId: "hub-tree",
+    },
+    {
+        id: "tab-hub-composer",
+        name: "loom",
+        task: "polish the composer",
+        state: "working",
+        agent: "claude",
+        project: "waveterm",
+        activeMs: 4 * MIN,
+    },
+    // a task that only repeats the tab name: the Runs row reads the name once
+    {
+        id: "tab-hub-probe",
+        name: "probe",
+        task: "probe",
+        state: "working",
+        agent: "pi",
+        project: "opal",
+        activeMs: 9 * MIN,
+    },
+    {
+        id: "tab-hub-asker",
+        name: "wire",
+        task: "pick the first tenant",
+        state: "asking",
+        agent: "claude",
+        project: "waveterm",
+        blockedMs: 25 * MIN,
+    },
+];
+const hubState: WorkState = {
+    projects: [
+        {
+            project: hubPath("waveterm"),
+            active: [
+                hubRun(
+                    "waveterm",
+                    HUB_FIXTURE.blockedRuns.unlisted,
+                    "Port the usage charts to the new store",
+                    "blocked",
+                    "orchestrator",
+                    2 * DAY
+                ),
+                hubRun(
+                    "waveterm",
+                    HUB_FIXTURE.linkedRun.oid,
+                    "Behind you line and History",
+                    "executing",
+                    "orchestrator",
+                    40 * MIN
+                ),
+                hubRun("waveterm", "r-hub-quick-old-1", "e2e quick run 1", "executing", "quick", 9 * DAY),
+                hubRun("waveterm", "r-hub-quick-old-2", "e2e quick run 2", "blocked", "quick", 12 * DAY),
+            ],
+            shipped: HUB_SHIPPED.filter((s) => s.project === hubPath("waveterm")),
+            events: [],
+            delta: [
+                {
+                    ts: afterCursor(0.1),
+                    kind: "run-created",
+                    project: hubPath("waveterm"),
+                    title: "Behind you line and History",
+                    detail: "status: executing",
+                    navtarget: "run:" + HUB_FIXTURE.linkedRun.oid,
+                    effortoid: HUB_FIXTURE.autoOid,
+                },
+                ...Array.from({ length: 3 }, (_, i) => ({
+                    ts: afterCursor(0.3 + i * 0.1),
+                    kind: "effort-note",
+                    project: "waveterm",
+                    title: HUB_FIXTURE.auto,
+                    detail: `Behind you line · note ${i + 1} on the chunk.`,
+                    navtarget: "effort:" + HUB_FIXTURE.autoOid,
+                })),
+                ...Array.from({ length: 2 }, (_, i) => ({
+                    ts: afterCursor(0.6 + i * 0.1),
+                    kind: "effort-note",
+                    project: "waveterm",
+                    title: HUB_FIXTURE.blocked,
+                    detail: `Backfill statusts on old runs · note ${i + 1}.`,
+                    navtarget: "effort:hub-time-in-state",
+                })),
+                { ts: afterCursor(0.9), kind: "decision", title: "chose a stored state time over deriving it" },
+                ...hubRunsDone("waveterm"),
+            ],
+        },
+        {
+            project: hubPath("opal"),
+            active: [
+                hubRun(
+                    "opal",
+                    HUB_FIXTURE.blockedRuns.listed,
+                    "Opal backoff rerun",
+                    "blocked",
+                    "orchestrator",
+                    5 * HOUR
+                ),
+            ],
+            shipped: HUB_SHIPPED.filter((s) => s.project === hubPath("opal")),
+            events: [],
+            delta: [
+                {
+                    ts: afterCursor(0.5),
+                    kind: "effort-note",
+                    project: "opal",
+                    title: "Opal ingest backoff",
+                    detail: "Jitter the retry · the first draw is uniform.",
+                    navtarget: "effort:hub-opal-backoff",
+                },
+                ...hubRunsDone("opal"),
+            ],
+        },
+    ],
+    sources: { runs: true, sessions: true, dossiers: true, efforts: true, attention: "volatile" },
+    efforts: HUB_EFFORTS,
+};
+
 export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
     normal: { load: loaded(normalState), agents, attention: [] },
     attention: { load: loaded(attentionState), agents, attention: attentionItems },
@@ -870,4 +1365,5 @@ export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
         attention: [],
     },
     autonomy: { load: loaded(autonomyState), agents: [], attention: autonomyAttention },
+    hub: { load: loaded(hubState, HUB_CURSOR), agents: HUB_AGENTS, attention: hubAttention },
 };
