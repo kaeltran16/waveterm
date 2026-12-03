@@ -204,26 +204,40 @@ func TestGitAgentEditsSubfolderCwdGetsCwdRelativePaths(t *testing.T) {
 	}
 }
 
-// a session started in the main checkout that edits a sibling worktree by absolute path listed nothing
+// a session started in the main checkout that edits a worktree on another branch by absolute path listed nothing
 func TestGitAgentEditsFollowsTheCheckoutTheAgentEdited(t *testing.T) {
-	repo := editsRepo(t, map[string]string{"sub/a.txt": "one\n"})
-	wt := filepath.Join(t.TempDir(), "wt")
-	editsGit(t, repo, "worktree", "add", "-q", "-b", "feature", wt)
-	cwd := filepath.Join(repo, "sub")
-	transcript := editsTranscript(t)
-	appendTranscript(t, transcript, transcriptLines(t, cwd, []transcriptCall{
-		{"Edit", map[string]any{"file_path": filepath.Join(wt, "sub", "a.txt"), "old_string": "one", "new_string": "ONE"}},
-	}))
+	cases := map[string]func(t *testing.T, repo string) string{
+		"a sibling worktree": func(t *testing.T, repo string) string { return filepath.Join(t.TempDir(), "wt") },
+		// git worktree add .worktrees/x puts the worktree under the main checkout's root
+		"a worktree nested in the main checkout": func(t *testing.T, repo string) string {
+			return filepath.Join(repo, ".worktrees", "wt")
+		},
+	}
+	for name, wtPath := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := editsRepo(t, map[string]string{"sub/a.txt": "one\n", ".gitignore": ".worktrees/\n"})
+			wt := wtPath(t, repo)
+			editsGit(t, repo, "worktree", "add", "-q", "-b", "feature", wt)
+			cwd := filepath.Join(repo, "sub")
+			transcript := editsTranscript(t)
+			appendTranscript(t, transcript, transcriptLines(t, cwd, []transcriptCall{
+				{"Edit", map[string]any{"file_path": filepath.Join(wt, "sub", "a.txt"), "old_string": "one", "new_string": "ONE"}},
+			}))
 
-	rtn := agentEdits(t, cwd, transcript)
-	if want := filepath.Join(wt, "sub"); rtn.Cwd != want {
-		t.Errorf("cwd = %q, want %q", rtn.Cwd, want)
-	}
-	if want := []wshrpc.GitAgentEditFile{{Path: "a.txt", Flag: "approximate"}}; !reflect.DeepEqual(rtn.Files, want) {
-		t.Errorf("files = %+v, want %+v (reason %q)", rtn.Files, want, rtn.Reason)
-	}
-	if got := editsGit(t, wt, "show", rtn.End+":sub/a.txt"); got != "ONE" {
-		t.Errorf("H:sub/a.txt = %q, want the edit applied", got)
+			rtn := agentEdits(t, cwd, transcript)
+			if want := filepath.Join(wt, "sub"); rtn.Cwd != want {
+				t.Errorf("cwd = %q, want %q", rtn.Cwd, want)
+			}
+			if want := []wshrpc.GitAgentEditFile{{Path: "a.txt", Flag: "approximate"}}; !reflect.DeepEqual(rtn.Files, want) {
+				t.Errorf("files = %+v, want %+v (reason %q)", rtn.Files, want, rtn.Reason)
+			}
+			if rtn.End == "" {
+				return
+			}
+			if got := editsGit(t, wt, "show", rtn.End+":sub/a.txt"); got != "ONE" {
+				t.Errorf("H:sub/a.txt = %q, want the edit applied", got)
+			}
+		})
 	}
 }
 

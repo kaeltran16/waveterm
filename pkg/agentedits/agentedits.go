@@ -475,14 +475,29 @@ func repoRel(abs, root string) (string, bool) {
 	return abs[len(root)+1:], true
 }
 
+// checkoutRel is repoRel for a path with no other checkout between it and root, so a worktree nested under root
+// (git worktree add .worktrees/x) keeps its files rather than lending them to root.
+func checkoutRel(abs, root string) (string, bool) {
+	rel, ok := repoRel(abs, root)
+	if !ok {
+		return "", false
+	}
+	if nearest := repoRootOf(filepath.Dir(filepath.FromSlash(abs))); nearest != "" {
+		if _, nested := repoRel(absPath(nearest, ""), root); nested {
+			return "", false
+		}
+	}
+	return rel, true
+}
+
 // OtherCheckout is the root of the repository holding most of the files the agent edited, when none of them lie
-// under root: an agent started in one checkout that edits another (a sibling worktree) by absolute path. "" when
-// an edit lies under root or no edited file is in a repository.
+// in root's checkout: an agent started in one checkout that edits another (a sibling or nested worktree) by
+// absolute path. "" when an edit lies in root's checkout or no edited file is in a repository.
 func (l *Log) OtherCheckout(root string) string {
 	counts := map[string]int{}
 	seen := map[string]bool{}
 	for _, c := range l.calls {
-		if _, ok := repoRel(c.path, root); ok {
+		if _, ok := checkoutRel(c.path, root); ok {
 			return ""
 		}
 		k := pathKey(c.path)
@@ -528,9 +543,15 @@ func Replay(l *Log, repoRoot string, spell func(string) string, base, worktree R
 	}
 	groups := map[string]*group{}
 	var order []*group
+	// checkoutRel stats up the path's folders, so each recorded path is placed once
+	placed := map[string]string{}
 	for _, c := range l.calls {
-		rel, ok := repoRel(c.path, repoRoot)
+		rel, ok := placed[c.path]
 		if !ok {
+			rel, _ = checkoutRel(c.path, repoRoot)
+			placed[c.path] = rel
+		}
+		if rel == "" {
 			continue
 		}
 		if spell != nil {
