@@ -289,7 +289,7 @@ tasks:
             - cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
 
     sync:remoteweb:
-        desc: Write the phone page's generated assets under pkg/remotemode/web/static (tokens.css from the @theme block, the woff2 fonts, the 256 px icon, projectors.js bundled from the cockpit's claude and pi projectors, markdown.js bundled from the cockpit's markdown parser) from their single sources (generated, never hand-edited).
+        desc: Write the phone page's generated assets under pkg/remotemode/web/static (tokens.css from the @theme block, the woff2 fonts, the 256 px icon, projectors.js bundled from the cockpit's claude and pi projectors and its transcript layout, markdown.js bundled from the cockpit's markdown parser) from their single sources (generated, never hand-edited).
         cmds:
             - cmd: node scripts/sync-remote-web.mjs
         sources:
@@ -302,8 +302,26 @@ tasks:
             - frontend/app/view/agents/remoteprojectors.ts
             - frontend/app/view/agents/transcriptprojection.ts
             - frontend/app/view/agents/pitranscriptprojection.ts
+            - frontend/app/view/agents/transcriptrecords.ts
             - frontend/app/view/agents/tooldetail.ts
+            - frontend/app/view/agents/testoutput.ts
+            - frontend/app/view/agents/runcompletion.ts
+            - frontend/app/view/agents/transcriptlayout.ts
+            - frontend/app/view/agents/arcmessage.ts
+            - frontend/app/view/agents/attachmentsblock.ts
+            - frontend/app/view/agents/commandtitle.ts
+            - frontend/app/view/agents/permissionmodel.ts
+            - frontend/app/view/agents/wshcall.ts
+            - frontend/app/view/agents/noticehead.ts
+            - frontend/app/view/agents/queuedprompts.ts
+            - frontend/app/view/agents/shellrunmodel.ts
+            - frontend/app/view/agents/bodycap.ts
             - frontend/app/view/agents/agentsviewmodel.ts
+            - frontend/app/view/agents/session-models/sessionviewmodel.ts
+            - frontend/app/view/agents/channelderive.ts
+            - frontend/app/view/agents/projectlabel.ts
+            - frontend/app/view/agents/projectname.ts
+            - frontend/app/view/agents/shelltasks.ts
             - frontend/app/view/agents/remotemarkdown.ts
         generates:
             - pkg/remotemode/web/static/tokens.css

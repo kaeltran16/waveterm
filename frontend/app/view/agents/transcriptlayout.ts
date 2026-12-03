@@ -11,8 +11,8 @@
 
 import type { AgentActionEntry, AgentEntry, ToolImage } from "./agentsviewmodel";
 import { arcMessageOf, type ArcMessage } from "./arcmessage";
+import { classifyKind, splitAttachments } from "./attachmentsblock";
 import { commandPreview, commandTitle } from "./commandtitle";
-import { classifyKind, splitAttachments } from "./composerattachments";
 import { placeMarks, type TimelineMark } from "./permissionmodel";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import type { TranscriptContext } from "./transcriptcontext";

@@ -1,5 +1,6 @@
 // remote-chat: the phone page's chats, each opened by its address on the preview's chat fixture (chatfixture.go). The
 // list is remote-phone.
+import { readFileSync } from "node:fs";
 import { phoneClick, phoneClickButton, phoneScenario } from "./remote-phone-kit.mjs";
 
 const PHONE_CHAT_READ = `(() => {
@@ -12,12 +13,16 @@ const PHONE_CHAT_READ = `(() => {
         name: text(q(".chat-name")),
         state: text(q("[data-chat-state]")),
         users: [...document.querySelectorAll("[data-chat-user]")].map(text),
-        actions: [...document.querySelectorAll("[data-chat-action]")].map((a) => ({
-            mark: a.dataset.mark,
-            verb: text(a.querySelector(".act-verb")),
-            target: text(a.querySelector(".act-target")),
-            tail: text(a.querySelector(".act-tail")),
-            live: a.classList.contains("live"),
+        commands: [...document.querySelectorAll("[data-chat-command]")].map((c) => ({ kind: c.dataset.chatCommand, text: text(c.querySelector(".cmd-chip")), output: text(c.querySelector(".cmd-output")) })),
+        folds: [...document.querySelectorAll("[data-chat-fold]")].map((f) => ({ summary: text(f.querySelector("[data-toggle]")), open: f.querySelector("[data-toggle]").ariaExpanded === "true" })),
+        steps: [...document.querySelectorAll("[data-chat-step]")].map((s) => ({
+            verb: s.dataset.chatStep,
+            status: s.dataset.status,
+            title: text(s.querySelector(".step-title")),
+            mono: text(s.querySelector(".step-mono")),
+            fact: text(s.querySelector(".step-fact")),
+            opens: s.querySelector("[data-toggle]") != null,
+            body: text(s.querySelector("[data-step-body]")),
         })),
         replies: [...document.querySelectorAll("[data-chat-reply]")].map(text),
         md: [...document.querySelectorAll("[data-chat-reply]")].map((r) => {
@@ -63,6 +68,10 @@ const PHONE_CHAT_DRAWN = `document.querySelector("[data-chat-user]") != null`;
 const PHONE_CHAT_ENDED = `document.querySelector("[data-chat-ended]") != null`;
 const phoneEndedText = (name) => `${name} exited or its tab closed, so it takes no more messages.`;
 
+// chat.js keeps this many of a transcript's lines
+const MAX_LINES = 2000;
+const KINDS_LINES = readFileSync(new URL("../../cmd/remotepreview/testdata/transcript-kinds.jsonl", import.meta.url), "utf8").trim().split("\n").length;
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // a plan's words, without its markdown marks or any spacing, to compare what is drawn with what was sent
 const words = (s) => s.replace(/^(#+|\d+\.) |\*\*/gm, "").replace(/\s+/g, "");
@@ -80,6 +89,8 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
 
     // 1. an idle agent
     await openChat("fx-vault-sync", "vault-sync");
+    // the finished turn's steps and first reply are behind its fold
+    await page.ev(phoneClick("[data-chat-fold] [data-toggle]"));
     await shot("1-idle");
     const chat = await read();
     // the first reply's markdown (vault-sync.jsonl a3) draws as elements, with no mark left as text
@@ -101,13 +112,14 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
     const cleared = await waitFor(`document.querySelector("#chat-msg")?.value === ""`);
     await shot("1-sent");
     rec(
-        "1. Idle (vault-sync): the user bubble, the action lines, the reply's markdown (bold, italic, inline code, list, link, highlight; no raw marks) and its mono code block, Message vault-sync; Send is recorded",
+        "1. Idle (vault-sync): the skill chip, the user bubble, the opened fold's steps, the reply's markdown (bold, italic, inline code, list, link, highlight; no raw marks) and its mono code block, Message vault-sync; Send is recorded",
         chat.name === "vault-sync" &&
             chat.state.startsWith("idle") &&
             same(chat.users, ["archive the inbox notes marked stale and push"]) &&
-            same(chat.actions.map((a) => a.verb), ["Grep", "Read", "Ran", "Ran"]) &&
-            chat.actions[3]?.target === "git push" &&
-            chat.actions[3]?.mark === "ok" &&
+            same(chat.commands, [{ kind: "skill", text: "✦vault-upkeep", output: "" }]) &&
+            same(chat.steps.map((s) => s.verb), ["grep", "read", "ran", "ran"]) &&
+            chat.steps[3]?.mono === "git push" &&
+            chat.steps[3]?.status === "ok" &&
             chat.replies.length === 2 &&
             chat.replies[1] === "Moved the 3 stale notes to archive/ and pushed. Anything else?" &&
             chat.code.length === 1 &&
@@ -131,14 +143,14 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
     const working = await read();
     await page.ev(phoneClick("[data-chat-stop]"));
     const stopped = await recorded("input", 2);
-    const live = working.actions.at(-1);
+    const live = working.steps.at(-1);
     rec(
-        "2. Working (phone-chat): the live Running line with its elapsed, Add to this turn and Stop in the header; Stop is recorded",
+        "2. Working (phone-chat): the live turn's steps unfolded, the last one running with its elapsed, Add to this turn and Stop in the header; Stop is recorded",
         working.state.startsWith("working") &&
-            live?.live === true &&
-            live.verb === "Running" &&
-            live.target === "node scripts/cdp/verify.mjs remote-phone" &&
-            /^\d+[hms]/.test(live.tail) &&
+            working.steps.length === 3 &&
+            live.status === "running" &&
+            live.mono === "node scripts/cdp/verify.mjs remote-phone" &&
+            /^\d+[dhms]/.test(live.fact) &&
             working.label === "Add to this turn" &&
             working.placeholder === "Add to this turn" &&
             working.stop === "Stop" &&
@@ -169,7 +181,8 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
             perm.deny &&
             !perm.answered &&
             locked &&
-            !perm.actions.some((a) => a.target === restartCmd) &&
+            perm.steps.length === 2 &&
+            !perm.steps.some((s) => s.mono === restartCmd) &&
             perm.placeholder === "Deny and say what to do instead" &&
             perm.label === "Deny and tell siem-deploy why" &&
             same(sent().slice(2), [
@@ -234,12 +247,12 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
     await shot("7-exited");
     const ended = await read();
     await page.ev(phoneClickButton("Back to the list"));
-    await waitFor(`document.querySelectorAll("[data-agent-row]").length === 6`);
+    await waitFor(`document.querySelectorAll("[data-agent-row]").length === 7`);
     await shot("7-list");
     const rows = await page.ev(`[...document.querySelectorAll("[data-agent-row]")].map((r) => r.dataset.agentRow)`);
     rec(
         "7. The agent exits while its chat is open (leaving): the chat says so, and Back to the list leads to a list without it",
-        ended.endedTitle === "This agent has exited" && ended.endedText === phoneEndedText("leaving") && rows.length === 6 && !rows.includes("fx-leaving"),
+        ended.endedTitle === "This agent has exited" && ended.endedText === phoneEndedText("leaving") && rows.length === 7 && !rows.includes("fx-leaving"),
         JSON.stringify({ ended, rows })
     );
 
@@ -252,5 +265,142 @@ export const remoteChat = phoneScenario("remote-chat", "chat", async (p) => {
         "8. #agent/fx-exited, a tab with no live agent: the same ending",
         gone.ended && gone.endedTitle === "This agent has exited" && gone.endedText === phoneEndedText("The agent"),
         JSON.stringify(gone)
+    );
+
+    // 9 to 14. transcript-kinds.jsonl, one of every kind of row. Its stream is kept, so step 14 can hand the page lines
+    await page.ev(`(window.EventSource = class extends EventSource { constructor(url) { super(url); window.__phoneStream = this; } }, true)`);
+    await openChat("fx-kinds", "kinds");
+    await shot("9-closed-fold");
+    const closed = await read();
+    await page.ev(phoneClick("[data-chat-fold] [data-toggle]"));
+    const opened = await read();
+    const thought = await page.ev(`document.querySelector("[data-chat-thought]")?.textContent`);
+    const inView = (sel) => page.ev(`(document.querySelector(${JSON.stringify(sel)})?.scrollIntoView({ block: "center" }), true)`);
+    await inView("[data-chat-thought]");
+    await shot("9-open-fold");
+    const summary = closed.folds[0]?.summary ?? "";
+    rec(
+        "9. A finished turn (kinds): its fold closed under Worked for 4m 12s, what it did and its failure; opened, its thought and steps, named as at the desk",
+        closed.folds[0]?.open === false &&
+            /^Worked for 4m 12s· read handler\.go, searched 1 pattern, spawned 1 agent, used a skill, ran 2 commands, edited handler\.go/.test(summary) &&
+            summary.includes("✗ 1 failed") &&
+            opened.folds[0]?.open === true &&
+            thought === "The tunnel cuts an idle stream at 100 s, so it needs a heartbeat." &&
+            same(opened.steps.slice(0, 7).map((s) => s.title), [
+                "Read handler.go",
+                "Searched",
+                "Explore",
+                "Skill",
+                "Run the package's tests",
+                "Edited handler.go",
+                "Note it on the initiative",
+            ]),
+        JSON.stringify({ closed: closed.folds, opened: opened.folds, thought, steps: opened.steps })
+    );
+
+    // 10. the steps that open, and those that do not
+    await page.ev(
+        `[...document.querySelectorAll("[data-chat-step]")].slice(0, 7).map((s) => s.dataset.chatStep + s.querySelector(".step-title").textContent).forEach((id) =>
+            [...document.querySelectorAll("[data-chat-step]")].find((s) => s.dataset.chatStep + s.querySelector(".step-title").textContent === id).querySelector("[data-toggle]")?.click())`
+    );
+    const steps = (await read()).steps.slice(0, 7);
+    const markup = await page.ev(`({ images: document.querySelectorAll("[data-chat-body] img").length, title: document.title })`);
+    await inView('[data-chat-step="spawned"]');
+    await shot("10-steps");
+    const failed = steps[4];
+    rec(
+        "10. Steps: a failed command shows exit 2 and opens to its output, markup in it drawn as text; the subagent expands in place to its line and outcome; the read, the search and the edit do not open",
+        same(steps.map((s) => s.opens), [false, false, true, false, true, false, true]) &&
+            steps[2].body === "List every event stream the backend serves.done" &&
+            failed.fact === "exit 2" &&
+            failed.body.includes("go test ./pkg/remotemode") &&
+            failed.body.includes(`<img src=x onerror="document.title='markup ran'">`) &&
+            steps[6].body.includes("noted: heartbeat added") &&
+            markup.images === 0 &&
+            markup.title !== "markup ran",
+        JSON.stringify({ steps, markup })
+    );
+
+    // 11. a message Arc typed, opened
+    await page.ev(phoneClick('[data-chat-arc="brief"] [data-toggle]'));
+    const arc = await page.ev(`[...document.querySelectorAll("[data-chat-arc]")].map((a) => ({ kind: a.dataset.chatArc, label: a.querySelector(".row-label").textContent, text: a.querySelector(".panel")?.textContent ?? "" }))`);
+    const chips = await page.ev(`[...document.querySelectorAll("[data-chat-chips] > *")].map((c) => c.textContent)`);
+    await inView('[data-chat-arc="brief"]');
+    await shot("11-arc-message");
+    rec(
+        "11. What Arc typed is a labelled row: the run brief opens to its text, the wake stays closed; the pasted image and the attached files are named chips",
+        same(arc.map((a) => a.label), ["Run brief from Arc", "Arc woke the lead"]) &&
+            arc[0].text.includes("You lead the run \"Phone transcripts\" <b>for Arc</b>.") &&
+            arc[0].text.includes("Write the plan, then submit it.") &&
+            arc[1].text === "" &&
+            same(chips, ["Pasted image 1", "phone.png", "server.log"]),
+        JSON.stringify({ arc, chips })
+    );
+
+    // 12. what is neither a step nor a message
+    await page.ev(phoneClick("[data-chat-compaction] [data-toggle]"));
+    const events = await page.ev(`(() => {
+        const text = (s) => document.querySelector(s)?.textContent ?? null;
+        return {
+            shell: text("[data-chat-shell]"),
+            compaction: text("[data-chat-compaction]"),
+            interrupted: text("[data-chat-interrupted]"),
+            notice: text("[data-chat-notice]"),
+        };
+    })()`);
+    await inView("[data-chat-compaction]");
+    await shot("12-events");
+    rec(
+        "12. The slash command with its output, the ! card, the compaction opened to its summary, the interrupt and the notice",
+        same(closed.commands, [{ kind: "command", text: "/modelopus", output: "Set model to opus" }]) &&
+            /^!git status --short M pkg\/remotemode\/handler\.gowarning: CRLF/.test(events.shell) &&
+            events.compaction === "Context compacted · 152k → 12k tokens · manualThe stream route now sends a heartbeat." &&
+            events.interrupted === "You interrupted" &&
+            events.notice === 'Background command"npm run soak" failed with exit code 2',
+        JSON.stringify({ commands: closed.commands, events })
+    );
+
+    // 13. the foot
+    await page.ev(`(() => { const b = document.querySelector("[data-chat-body]"); b.scrollTop = b.scrollHeight; return true; })()`);
+    await shot("13-queued");
+    const foot = await page.ev(`[...document.querySelector("[data-chat-body]").children].slice(-2).map((e) => e.textContent)`);
+    const running = (await read()).steps.find((s) => s.title === "general-purpose");
+    // a long output opens to its first lines, and those to the rest
+    const listed = `[...document.querySelectorAll('[data-chat-step="ran"]')].at(-1)`;
+    await page.ev(`(${listed}.querySelector("[data-toggle]").click(), true)`);
+    const some = await page.ev(`${listed}.querySelector("[data-step-body]").textContent`);
+    await page.ev(`(${listed}.querySelector(".more-lines").click(), true)`);
+    const all = await page.ev(`${listed}.querySelector("[data-step-body]").textContent`);
+    rec(
+        "13. The queued message is last, marked Queued; the background subagent still runs, its launch long answered; a long output opens to 20 lines, then to all",
+        same(foot, ["also check the tunnel's idle timeout", "Queued"]) &&
+            running?.status === "running" &&
+            /^\d+[dhms]/.test(running.fact) &&
+            some.endsWith("19\n2020 more lines") &&
+            all.endsWith("39\n40Show less"),
+        JSON.stringify({ foot, running, some, all })
+    );
+
+    // 14. new lines, with the reader on the opened failure: first two, then enough that the window drops its oldest two
+    const heads = `[...document.querySelectorAll('[data-chat-step="ran"] [data-toggle]')]`;
+    await page.ev(`(${heads}.find((b) => b.textContent.includes("Run the package's tests")).scrollIntoView({ block: "center" }), true)`);
+    const place = () =>
+        page.ev(`(() => {
+            const b = ${heads}.find((x) => x.textContent.includes("Run the package's tests"));
+            return { top: Math.round(b?.getBoundingClientRect().top), open: b?.ariaExpanded, fold: document.querySelector("[data-chat-fold] [data-toggle]").ariaExpanded, brief: document.body.textContent.includes("Phone transcripts") };
+        })()`);
+    const push = (lines) => page.ev(`window.__phoneStream.dispatchEvent(new MessageEvent("lines", { data: ${JSON.stringify(JSON.stringify({ lines }))} }))`);
+    const before = await place();
+    const reply = JSON.stringify({ type: "assistant", timestamp: "2026-11-03T02:16:00.000Z", message: { id: "msg_new", content: [{ type: "text", text: "A new reply." }] } });
+    await push([reply, '{"type":"system"}']);
+    const arrived = await page.ev(`[...document.querySelectorAll("[data-chat-reply]")].at(-1)?.textContent`);
+    const after = await place();
+    await push(Array(MAX_LINES - KINDS_LINES).fill('{"type":"system"}'));
+    const cut = await place();
+    await shot("14-new-lines");
+    rec(
+        "14. New lines arrive: the opened fold and step stay open and the reader's place holds, also once the oldest lines drop out",
+        arrived === "A new reply." && before.open === "true" && before.fold === "true" && before.brief && same(after, before) && same(cut, { ...before, brief: false }),
+        JSON.stringify({ arrived, before, after, cut })
     );
 });

@@ -1,11 +1,26 @@
 // Pure logic of the phone page's chat with an agent, with no DOM, so chatmodel.test.js can cover
-// it; chat.js draws from it. Entries are the cockpit projectors' AgentEntry values (projectors.js).
+// it; chat.js and transcript.js draw from it. The transcript is the desk's own layout (projectors.js).
 
 import { parseMarkdown } from "./markdown.js";
 import { formatAge } from "./model.js";
+import {
+    actionCommand,
+    extractSubagentSpawns,
+    fmtDuration,
+    formatDuration,
+    layoutTranscript,
+    projectFor,
+    queuedPrompts,
+    stepTitle,
+} from "./projectors.js";
 
 const SECOND = 1000;
-const HOUR_S = 3600;
+// a quicker step's time is noise on its row
+const STEP_DURATION_MIN_MS = SECOND;
+// the states the desk counts as a working agent, whose last turn it lays out open
+const ACTIVE_STATES = new Set(["working", "permission", "input"]);
+// the calls whose row says what came of them: a search's matches, a question's answer
+const NOTED_VERBS = new Set(["grep", "glob", "asked"]);
 
 const PERMISSION_ASKS = {
     command: "Wants to run a command",
@@ -14,9 +29,7 @@ const PERMISSION_ASKS = {
     tool: "Wants to use a tool",
 };
 
-const capitalize = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-
-// the mdast nodes a reply keeps (chat.js draws exactly these) and highlight, for the ==...== marks
+// the mdast nodes a reply keeps (transcript.js draws exactly these) and highlight, for the ==...== marks
 // agents put around the sentences to read; any other node gives way to its children or its text
 const KEPT = new Set([
     "root",
@@ -140,66 +153,140 @@ function keep(node) {
 
 /**
  * A reply as the markdown tree the phone draws: the cockpit's own parser (markdown.js, GFM included),
- * cut down to the nodes chat.js knows. Every value in it is drawn as text, so markup an agent writes
+ * cut down to the nodes transcript.js knows. Every value in it is drawn as text, so markup an agent writes
  * shows as the text it is. An unclosed fence runs to the end as code.
  */
 export function replyTree(text) {
     return keep(parseMarkdown(text ?? ""))[0];
 }
 
-function duration(ms) {
-    if (!(ms > 0)) {
-        return "";
-    }
-    const s = Math.round(ms / SECOND);
-    if (s < 60) {
-        return `${s}s`;
-    }
-    if (s >= HOUR_S) {
-        const m = Math.floor((s % HOUR_S) / 60);
-        return m ? `${Math.floor(s / HOUR_S)}h ${m}m` : `${Math.floor(s / HOUR_S)}h`;
-    }
-    const rest = s % 60;
-    return rest ? `${Math.floor(s / 60)}m ${rest}s` : `${Math.floor(s / 60)}m`;
+// One key per entry, the same whichever older lines the transcript's window has dropped: the last time seen up to it,
+// and how many entries came at that time before it.
+function entryKeys(entries) {
+    const seen = new Map();
+    let at = "";
+    return entries.map((e) => {
+        at = e.ts ?? at;
+        const n = seen.get(at) ?? 0;
+        seen.set(at, n + 1);
+        return `${at}:${n}`;
+    });
 }
 
-function actionItem(e) {
-    const item = {
-        kind: "action",
-        mark: e.outcome === "ok" ? "ok" : e.outcome === "fail" ? "fail" : "pending",
-        verb: capitalize(e.verb),
-        target: e.target ?? "",
-        summary: e.summary || duration(e.durationMs),
-        startedTs: e.startedTs,
+/**
+ * An agent's transcript as the desk's Rendered view lays it out (transcriptlayout.ts), from the options that view
+ * passes: items, the key of each entry they name by index, its subagent spawns by call id, and the messages queued
+ * behind the turn.
+ */
+export function chatLayout(agent, lines) {
+    const entries = projectFor(agent.runtime, lines);
+    const last = entries[entries.length - 1];
+    // the permission card shows the call it waits on in full
+    if (agent.permission && last?.pending) {
+        entries.pop();
+    }
+    const spawns = extractSubagentSpawns(lines);
+    const { lead, initiative } = agent;
+    const items = layoutTranscript(entries, {
+        active: ACTIVE_STATES.has(agent.state),
+        thoughts: true,
+        ctx: {
+            role: lead ? { kind: "lead" } : undefined,
+            conductorOf: initiative ? { effortId: initiative.id, title: initiative.title } : undefined,
+        },
+        // a foreground subagent runs as its pending call does; only a background one outlives its call's result
+        runningSubagents: new Set(spawns.filter((s) => s.background && !s.done).map((s) => s.toolUseId)),
+    });
+    return {
+        items,
+        keys: entryKeys(entries),
+        spawns: new Map(spawns.map((s) => [s.toolUseId, s])),
+        queued: queuedPrompts(lines),
     };
-    if (e.detail?.kind === "edit") {
-        item.adds = e.detail.files.reduce((n, f) => n + (f.adds ?? 0), 0);
-        item.dels = e.detail.files.reduce((n, f) => n + (f.dels ?? 0), 0);
-    }
-    return item;
 }
 
-/** How long a call still running has run, or "" when its start is unknown. */
-export function liveElapsed(item, now) {
-    return item.startedTs > 0 ? duration(Math.max(SECOND, now - item.startedTs)) : "";
+const firstLine = (text) => text.trim().split("\n")[0];
+
+function subagentBody(step, spawn) {
+    const ended = step.status === "ok" ? "done" : step.status === "fail" ? "failed" : step.status;
+    return {
+        kind: "subagent",
+        line: firstLine(spawn?.prompt || step.action.target),
+        // a background spawn's own call only launched it
+        outcome: spawn?.failed ? "failed" : ended,
+    };
 }
 
-/** The chat's rows: the owner's messages, one-line tool calls and replies. Other entries are left out. */
-export function chatItems(entries) {
-    const items = [];
-    for (const e of entries ?? []) {
-        if (e.kind === "user") {
-            items.push({ kind: "user", text: e.text });
-        } else if (e.kind === "action") {
-            items.push(actionItem(e));
-        } else if (e.kind === "message") {
-            const tree = replyTree(e.text);
-            if (tree.children.length) {
-                items.push({ kind: "reply", tree });
-            }
-        }
+// what a step opens to: a command its output, a subagent its line and outcome. Every other step is one line, which
+// keeps diffs and file contents off the phone.
+function stepBody(step, spawn) {
+    const { verb, detail, error } = step.action;
+    if (verb === "spawned") {
+        return subagentBody(step, spawn);
     }
-    return items;
+    if (detail?.kind === "bash") {
+        return { kind: "command", command: actionCommand(step.action) ?? "", output: detail.output, error };
+    }
+    return null;
+}
+
+// the step's right side, as the desk's step rows end: a failure's exit code, the word for a call that did not finish,
+// a running one's start, else its time unless it was quick
+function stepFact({ status, action }, spawn) {
+    if (status === "fail") {
+        const exit = action.detail?.kind === "bash" ? action.detail.exit : null;
+        return { kind: "fail", text: exit ? `exit ${exit}` : "failed" };
+    }
+    if (status === "running") {
+        return { kind: "running", since: action.startedTs ?? action.ts };
+    }
+    if (status !== "ok") {
+        return { kind: status, text: status };
+    }
+    const timed = action.durationMs >= STEP_DURATION_MIN_MS && !spawn?.background;
+    return timed ? { kind: "time", text: formatDuration(action.durationMs) } : null;
+}
+
+/** One step's row, named as the desk names it; spawn is what the transcript says of the subagent it started. */
+export function stepRow(step, spawn) {
+    const { action } = step;
+    const named = stepTitle(action);
+    const row = {
+        ...(spawn?.subagentType ? { title: spawn.subagentType, mono: named.subject } : named),
+        background: spawn?.background === true,
+        note: NOTED_VERBS.has(action.verb) ? action.summary : undefined,
+        edits: step.edits,
+        fact: stepFact(step, spawn),
+        body: stepBody(step, spawn),
+    };
+    if (action.detail?.kind === "edit") {
+        row.adds = action.detail.files.reduce((n, f) => n + f.adds, 0);
+        row.dels = action.detail.files.reduce((n, f) => n + f.dels, 0);
+    }
+    return row;
+}
+
+/** How long a call running since then has run, or "" when its start is unknown. */
+export function liveElapsed(since, now) {
+    return since > 0 ? fmtDuration(Math.max(SECOND, now - since)) : "";
+}
+
+/** Who a message Arc typed is from, as the desk labels it. */
+export function arcLabel(message) {
+    switch (message.kind) {
+        case "wake":
+            return "Arc woke the lead";
+        case "brief":
+            return "Run brief from Arc";
+        case "conductor":
+            return `Arc · kickoff for ${message.title}`;
+        case "agent":
+            return `Message from ${message.sender}`;
+        case "board":
+            return `From ${message.board}`;
+        default:
+            return "Brainstorm";
+    }
 }
 
 /** What a permission prompt asks of the owner. */
@@ -227,7 +314,7 @@ export function composerFor(agent) {
         case "input":
             return { ...base, disabled: true, note: "Needs input · answer it at the desk" };
         case "asking":
-            return { ...base, disabled: true, note: "Asking you · answer it under Questions" };
+            return { ...base, disabled: true, note: "Asking you · answer it on the list" };
         default:
             return base;
     }

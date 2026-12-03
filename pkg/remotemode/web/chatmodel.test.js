@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { URL } from "node:url";
 import { describe, expect, it } from "vitest";
+import { layoutTranscript } from "../../../frontend/app/view/agents/transcriptlayout";
+import { projectTranscript } from "../../../frontend/app/view/agents/transcriptprojection";
 import {
-    chatItems,
+    chatLayout,
     chatTab,
     composerFor,
     headerStateLabel,
@@ -8,8 +12,11 @@ import {
     permissionAsk,
     replyTree,
     rowStateLabel,
+    stepRow,
     webHref,
 } from "./static/chatmodel.js";
+
+const KINDS = new URL("../../../cmd/remotepreview/testdata/transcript-kinds.jsonl", import.meta.url);
 
 const MIN = 60 * 1000;
 const NOW = 1_800_000_000_000;
@@ -23,6 +30,7 @@ const agent = (state, over = {}) => ({
     line: "Wants to run: ssh deploy@siem-236",
     ...over,
 });
+const PERMISSION = { id: "p1", kind: "command", tool: "Bash", text: "git push" };
 const editDetail = {
     kind: "edit",
     files: [
@@ -169,65 +177,148 @@ describe("replyTree", () => {
     });
 });
 
-describe("chatItems", () => {
-    it("draws users, replies and actions, and leaves out other entries", () => {
-        const items = chatItems([
-            { kind: "user", text: "add a heartbeat" },
-            { kind: "action", verb: "read", target: "handler.go", summary: "193 lines" },
-            { kind: "action", verb: "ran", target: "go test ./pkg/remotemode", outcome: "ok", summary: "31 passing" },
-            { kind: "action", verb: "ran", target: "go vet", outcome: "fail" },
-            { kind: "compaction" },
-            { kind: "message", text: "Done." },
-        ]);
-        expect(items).toEqual([
-            { kind: "user", text: "add a heartbeat" },
-            { kind: "action", mark: "pending", verb: "Read", target: "handler.go", summary: "193 lines" },
-            { kind: "action", mark: "ok", verb: "Ran", target: "go test ./pkg/remotemode", summary: "31 passing" },
-            { kind: "action", mark: "fail", verb: "Ran", target: "go vet", summary: "" },
-            { kind: "reply", tree: { type: "root", children: [para(text("Done."))] } },
-        ]);
+describe("chatLayout", () => {
+    const lines = readFileSync(KINDS, "utf8").trim().split("\n");
+    const RUNNING = new Set(["toolu_k_bg"]);
+
+    // the options are what renderedview.tsx passes the desk's timeline for the same agent
+    it.each([
+        ["a working lead", agent("working", { lead: true }), { active: true, ctx: { role: { kind: "lead" } } }],
+        ["a lead needing input", agent("input", { lead: true }), { active: true, ctx: { role: { kind: "lead" } } }],
+        ["an idle agent", agent("idle"), { active: false, ctx: {} }],
+        ["an asking agent", agent("asking"), { active: false, ctx: {} }],
+        [
+            "an idle conductor",
+            agent("idle", { initiative: { id: "e1", title: "Deploys" } }),
+            { active: false, ctx: { conductorOf: { effortId: "e1", title: "Deploys" } } },
+        ],
+    ])("lays out the same items as the desk for %s", (_name, a, opts) => {
+        const { items } = chatLayout(a, lines);
+        expect(items.map((i) => i.kind)).toContain("turn");
+        expect(items).toEqual(
+            layoutTranscript(projectTranscript(lines), { thoughts: true, runningSubagents: RUNNING, ...opts })
+        );
     });
 
-    it("carries an edit's adds and dels from its detail", () => {
-        const [item] = chatItems([{ kind: "action", verb: "edited", target: "handler.go", detail: editDetail }]);
-        expect(item).toMatchObject({ kind: "action", verb: "Edited", target: "handler.go", adds: 18, dels: 2 });
+    it("leaves out the call its permission card shows", () => {
+        const call = (id, command) =>
+            JSON.stringify({
+                type: "assistant",
+                message: { content: [{ type: "tool_use", id, name: "Bash", input: { command } }] },
+            });
+        const commands = (a) =>
+            chatLayout(a, [call("a", "git add ."), call("b", "git push")]).items.flatMap((t) =>
+                t.items.flatMap((i) => i.steps.map((s) => s.action.command))
+            );
+        expect(commands(agent("permission", { permission: PERMISSION }))).toEqual(["git add ."]);
+        expect(commands(agent("permission"))).toEqual(["git add .", "git push"]);
     });
 
-    it("marks an action with no outcome pending", () => {
-        const [item] = chatItems([{ kind: "action", verb: "ran", target: "ssh deploy@siem-236" }]);
-        expect(item.mark).toBe("pending");
+    it("keeps each entry's key when older lines fall out of the window, so what is open stays open", () => {
+        const whole = chatLayout(agent("working"), lines).keys;
+        const tail = chatLayout(agent("working"), lines.slice(-20)).keys;
+        expect(new Set(whole).size).toBe(whole.length);
+        expect(tail.length).toBeGreaterThan(5);
+        expect(tail).toEqual(whole.slice(-tail.length));
+    });
+});
+
+describe("stepRow", () => {
+    const row = (action, status = "ok", spawn) =>
+        stepRow({ index: 0, status, action: { kind: "action", target: "", ...action } }, spawn);
+    const bash = (exit, output, over) => ({
+        verb: "ran",
+        target: "Run the tests",
+        command: "go test",
+        detail: { kind: "bash", command: "go test", output, exit },
+        ...over,
     });
 
-    it("gives a duration as the summary when there is no other", () => {
-        const [item] = chatItems([
-            { kind: "action", verb: "ran", target: "docker build", outcome: "ok", durationMs: 130_000 },
-        ]);
-        expect(item.summary).toBe("2m 10s");
+    it.each([
+        ["a command, to its output", bash(0, "ok"), "ok", { command: "go test", output: "ok", error: undefined }],
+        [
+            "a failed one",
+            bash(2, "Exit code 2\nFAIL"),
+            "fail",
+            { command: "go test", output: "Exit code 2\nFAIL", error: undefined },
+        ],
+        [
+            "one that never ran, to why",
+            bash(null, "", { error: "Refused by Arc" }),
+            "blocked",
+            { command: "go test", output: "", error: "Refused by Arc" },
+        ],
+    ])("opens %s", (_name, action, status, command) => {
+        expect(row(action, status).body).toEqual({ kind: "command", ...command });
+    });
+
+    it.each([
+        ["an edit", { verb: "edited", target: "a.go", detail: editDetail }, "ok"],
+        ["a read", { verb: "read", target: "a.go", detail: { kind: "read", snippet: "secret" } }, "ok"],
+        ["a failed read", { verb: "read", target: "a.go", error: "secret" }, "fail"],
+        [
+            "a search",
+            { verb: "grep", target: "x", detail: { kind: "grep", matches: [{ loc: "a.go:1", code: "secret" }] } },
+            "ok",
+        ],
+        ["a running command", { verb: "ran", target: "go test", command: "go test" }, "running"],
+    ])("keeps %s one line that holds no file content", (_name, action, status) => {
+        const r = row(action, status);
+        expect(r.body).toBeNull();
+        expect(JSON.stringify(r)).not.toContain("secret");
+    });
+
+    it("counts an edit's changed lines", () => {
+        expect(row({ verb: "edited", target: "a.go", detail: editDetail })).toMatchObject({ adds: 18, dels: 2 });
+    });
+
+    it.each([
+        ["its exit code", bash(2, "FAIL", { durationMs: 3000 }), "fail", { kind: "fail", text: "exit 2" }],
+        ["failed with no code", { verb: "read", target: "a.go" }, "fail", { kind: "fail", text: "failed" }],
+        ["the word for a call that did not finish", bash(null, ""), "declined", { kind: "declined", text: "declined" }],
+        ["how long it took", bash(0, "", { durationMs: 12_000 }), "ok", { kind: "time", text: "12.0s" }],
+        ["nothing for a quick one", bash(0, "", { durationMs: 900 }), "ok", null],
+        ["when a running one started", { verb: "ran", startedTs: NOW }, "running", { kind: "running", since: NOW }],
+    ])("ends a step with %s", (_name, action, status, fact) => {
+        expect(row(action, status).fact).toEqual(fact);
+    });
+
+    describe("a subagent", () => {
+        const action = { verb: "spawned", target: "Find the streams", durationMs: 42_000 };
+        const spawn = {
+            subagentType: "Explore",
+            prompt: "\nList every stream.\nNames only.",
+            done: true,
+            failed: false,
+            background: false,
+        };
+
+        it.each([
+            ["done", "ok", {}, "done"],
+            ["failed in the background, its launch ok", "ok", { background: true, failed: true }, "failed"],
+            ["running", "running", { done: false }, "running"],
+            ["stopped", "stopped", { done: false }, "stopped"],
+        ])("opens to what it was asked and that it is %s", (_name, status, over, outcome) => {
+            const r = row(action, status, { ...spawn, ...over });
+            expect(r).toMatchObject({ title: "Explore", mono: "Find the streams" });
+            expect(r.body).toEqual({ kind: "subagent", line: "List every stream.", outcome });
+        });
+
+        it("opens to its target when the transcript holds no more, as pi's does", () => {
+            const r = row(action, "ok");
+            expect(r.title).toBe("Spawned Find the streams");
+            expect(r.body).toEqual({ kind: "subagent", line: "Find the streams", outcome: "done" });
+        });
     });
 });
 
 describe("liveElapsed", () => {
-    const START = Date.parse("2026-11-03T12:00:00Z");
-
-    it("counts a running call from its start", () => {
-        const [item] = chatItems([{ kind: "action", verb: "ran", target: "go test", startedTs: START }]);
-        expect(liveElapsed(item, START + 48_000)).toBe("48s");
-        expect(liveElapsed(item, START + 130_000)).toBe("2m 10s");
-        expect(liveElapsed(item, START + 3_900_000)).toBe("1h 5m");
-    });
-
-    it("shows at least a second when the phone's clock is behind", () => {
-        const [item] = chatItems([{ kind: "action", verb: "ran", target: "go test", startedTs: START }]);
-        expect(liveElapsed(item, START - 5_000)).toBe("1s");
-    });
-
-    it("is empty when the start is unknown", () => {
-        const [item] = chatItems([{ kind: "action", verb: "ran", target: "go test" }]);
-        expect(liveElapsed(item, START)).toBe("");
+    it("counts a running call from its start, and at least a second when the phone's clock is behind", () => {
+        expect(liveElapsed(NOW, NOW + 48_000)).toBe("48s");
+        expect(liveElapsed(NOW, NOW + 130_000)).toBe("2m 10s");
+        expect(liveElapsed(NOW, NOW - 5_000)).toBe("1s");
     });
 });
-
-const PERMISSION = { id: "p1", kind: "command", tool: "Bash", text: "git push" };
 
 describe("permissionAsk", () => {
     it.each([
@@ -293,12 +384,12 @@ describe("composerFor", () => {
         });
     });
 
-    it("sends a question to the Questions list with the box disabled", () => {
+    it("sends a question to the list with the box disabled", () => {
         expect(composerFor(agent("asking"))).toEqual({
             label: "Message phone-chat",
             placeholder: "Message phone-chat",
             disabled: true,
-            note: "Asking you · answer it under Questions",
+            note: "Asking you · answer it on the list",
             stop: false,
             permission: false,
         });

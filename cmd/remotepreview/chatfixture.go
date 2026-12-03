@@ -58,5 +58,10 @@ func chatAgents(now time.Time) []fixtureAgent {
 			Tab: exitingTab, Name: "leaving", Project: "arc_vault", Runtime: "pi",
 			State: remotemode.PhoneIdle, Since: ago(8 * time.Minute), Line: "Moved the 3 stale notes to archive/ and pushed. Anything else?",
 		}},
+		// a run's lead, its transcript holding one of every kind of row
+		{transcript: "transcript-kinds", PhoneAgent: remotemode.PhoneAgent{
+			Tab: "fx-kinds", Name: "kinds", Project: "waveterm", Runtime: "claude", Lead: true,
+			State: remotemode.PhoneWorking, Since: ago(time.Minute), Line: "Running List the batches",
+		}},
 	}
 }
