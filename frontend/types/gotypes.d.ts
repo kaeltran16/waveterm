@@ -2730,6 +2730,7 @@ declare global {
         owner?: string;
         workrefs?: ChunkWorkRef[];
         notes?: EffortNote[];
+        wakets?: number;
         updatedts: number;
     };
 
@@ -2817,6 +2818,7 @@ declare global {
         notets?: number;
         kind?: string;
         oref?: string;
+        wakets?: number;
     };
 
     // wshrpc.EffortSummary

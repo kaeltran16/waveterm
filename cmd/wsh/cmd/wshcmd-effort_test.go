@@ -25,7 +25,7 @@ func TestEffortSubcommandsRegistered(t *testing.T) {
 			t.Fatalf("`effort %s` subcommand is not registered", want)
 		}
 	}
-	for _, want := range []string{"add", "rename", "move", "remove", "status", "note", "owner", "stage"} {
+	for _, want := range []string{"add", "rename", "move", "remove", "status", "note", "owner", "stage", "wake"} {
 		if !hasSub(effortChunkCmd, want) {
 			t.Fatalf("`effort chunk %s` subcommand is not registered", want)
 		}
@@ -94,6 +94,50 @@ func TestFormatEffortShowGroupsConsecutiveStages(t *testing.T) {
 		"  -- Evidence --\n" + // a stage that reappears prints again rather than gathering chunks
 		"  5. [pending] e\n"
 	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestParseWakeAt(t *testing.T) {
+	local := func(y int, mo time.Month, d, h, mi int) int64 {
+		return time.Date(y, mo, d, h, mi, 0, 0, time.Local).UnixMilli()
+	}
+	cases := []struct {
+		in   string
+		want int64 // 0: refused
+	}{
+		{"2026-12-10", local(2026, 12, 10, 0, 0)},
+		{"2026-12-10 09:30", local(2026, 12, 10, 9, 30)},
+		{"2026-12-10T09:30", local(2026, 12, 10, 9, 30)},
+		{"2026-12-10T09:30:00Z", time.Date(2026, 12, 10, 9, 30, 0, 0, time.UTC).UnixMilli()},
+		{"1765359000000", 1765359000000},
+		{"next tuesday", 0},
+		{"0", 0},
+	}
+	for _, tc := range cases {
+		got, err := parseWakeAt(tc.in)
+		if tc.want == 0 {
+			if err == nil {
+				t.Errorf("%q: got %d, want a refusal", tc.in, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%q: got %d, %v; want %d", tc.in, got, err, tc.want)
+		}
+	}
+}
+
+func TestFormatEffortShowPrintsAChunkWake(t *testing.T) {
+	wake := time.Date(2026, 12, 10, 9, 30, 0, 0, time.Local).UnixMilli()
+	e := &waveobj.Effort{Title: "T", Status: "active", Chunks: []waveobj.EffortChunk{
+		{Label: "gpu bench", Status: "pending", WakeTs: wake},
+		{Label: "rollout", Status: "pending"},
+	}}
+	want := "# T (active) — 0/2\n" +
+		"  1. [pending] gpu bench (wake 2026-12-10 09:30)\n" +
+		"  2. [pending] rollout\n"
+	if got := formatEffortShow(e); got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }

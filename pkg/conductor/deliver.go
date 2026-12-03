@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -66,6 +67,8 @@ type sessionState struct {
 	compactWorked bool
 	// busy is the busy mark last written to the block, nil before this process wrote one
 	busy *bool
+	// idleTold is the idle line owed in this idle stretch; kept in memory, since a restarted Arc owes it again
+	idleTold bool
 }
 
 func stateOf(blockId string) *sessionState {
@@ -184,7 +187,7 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 			log.Printf("conductor: resuming the conductor of initiative %s: %v", effortOID, err)
 			return false
 		}
-		drop(ctx, effortOID, len(lines))
+		delivered(ctx, effortOID, s, lines)
 		return false
 	}
 	st := stateOf(s.blockId)
@@ -201,8 +204,16 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		return true
 	}
 	sendLine(s.blockId, strings.Join(lines, "\n"))
-	drop(ctx, effortOID, len(lines))
+	delivered(ctx, effortOID, s, lines)
 	return false
+}
+
+// delivered clears the lines just handed over; any but the idle line starts a new idle stretch.
+func delivered(ctx context.Context, effortOID string, s *session, lines []string) {
+	drop(ctx, effortOID, len(lines))
+	if slices.ContainsFunc(lines, func(l string) bool { return l != lineIdle }) {
+		stateOf(s.blockId).idleTold = false
+	}
 }
 
 func hasBoundary(lines []string) bool {

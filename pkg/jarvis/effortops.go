@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -21,6 +22,9 @@ import (
 var effortChunkStatuses = map[string]bool{
 	"pending": true, "active": true, "done": true, "deferred": true, "blocked": true, "skipped": true,
 }
+
+// WakeLayout is how a chunk's wake time prints, and the most precise form `wsh effort chunk wake --at` reads
+const WakeLayout = "2006-01-02 15:04"
 
 var effortStatuses = map[string]bool{"active": true, "paused": true, "done": true, "archived": true}
 
@@ -184,7 +188,7 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			if len(e.Chunks) == 1 {
 				return fmt.Errorf("EC-LAST-CHUNK: cannot remove the last chunk")
 			}
-		case "renameChunk", "moveChunk", "setChunkStatus", "setChunkStage", "setOwner":
+		case "renameChunk", "moveChunk", "setChunkStatus", "setChunkStage", "setOwner", "setChunkWake":
 			if _, err := ResolveChunkIndex(e, op.Chunk); err != nil {
 				return err
 			}
@@ -205,6 +209,10 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			case "moveChunk":
 				if op.At == nil || *op.At < 1 || *op.At > len(e.Chunks) {
 					return fmt.Errorf("EC-INVALID-INDEX: at %d out of range", derefAt(op.At))
+				}
+			case "setChunkWake":
+				if op.WakeTs < 0 {
+					return fmt.Errorf("EC-INVALID-WAKE: wake time %d is negative", op.WakeTs)
 				}
 			}
 		case "reopen":
@@ -382,6 +390,11 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
 			e.Chunks[idx].Owner = op.Owner
 			chunkNote(e, idx, "owner set to "+orNone(op.Owner), now, by)
+		case "setChunkWake":
+			// trail-only: the wake changes nothing about the chunk until it fires
+			idx, _ := ResolveChunkIndex(e, op.Chunk)
+			e.Chunks[idx].WakeTs = op.WakeTs
+			chunkNote(e, idx, "wake set to "+wakeText(op.WakeTs), now, by)
 		case "advance":
 			advance(e, note, now, by)
 		case "reopen":
@@ -484,6 +497,14 @@ func advance(e *waveobj.Effort, note string, now int64, by NoteAuthor) {
 			return
 		}
 	}
+}
+
+// wakeText is a chunk wake as its trail note reads it.
+func wakeText(ts int64) string {
+	if ts == 0 {
+		return "(none)"
+	}
+	return time.UnixMilli(ts).Format(WakeLayout)
 }
 
 func orNone(s string) string {

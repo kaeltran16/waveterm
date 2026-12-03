@@ -144,6 +144,27 @@ func Unblocked(before, after []waveobj.EffortChunk) []string {
 	return lines
 }
 
+// DueWakes clears each chunk wake whose time has come and returns the lines owed for it; a chunk already done or
+// skipped is cleared and owes nothing. Only an auto initiative's wakes fire: in any other state they wait, so a
+// wake past due while paused or at the check-in fires once the initiative is back in auto.
+func DueWakes(a *waveobj.EffortAutonomy, chunks []waveobj.EffortChunk, now int64) []string {
+	if a == nil || a.State != waveobj.EffortAuto_Auto {
+		return nil
+	}
+	var lines []string
+	for i := range chunks {
+		c := &chunks[i]
+		if c.WakeTs == 0 || c.WakeTs > now {
+			continue
+		}
+		c.WakeTs = 0
+		if c.Status != "done" && c.Status != "skipped" {
+			lines = append(lines, Line("chunk due: "+c.Label))
+		}
+	}
+	return lines
+}
+
 // GateStart refuses a start by the conductor or its workers outside auto; an ordinary initiative (nil) is not gated.
 func GateStart(a *waveobj.EffortAutonomy) error {
 	if a == nil || a.State == waveobj.EffortAuto_Auto {

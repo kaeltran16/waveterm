@@ -210,7 +210,7 @@ func TestMergeEffort(t *testing.T) {
 			base: effort(10, chunk("a", 10)),
 			ours: func() *waveobj.Effort {
 				c := chunk("a", 20)
-				c.Status = "done"
+				c.Status, c.WakeTs = "done", 99
 				return effort(20, c)
 			}(),
 			theirs: func() *waveobj.Effort {
@@ -220,8 +220,8 @@ func TestMergeEffort(t *testing.T) {
 			}(),
 			check: func(t *testing.T, got *waveobj.Effort) {
 				c := findChunk(got, "a")
-				if c.Status != "done" || c.Owner != "x" || c.Stage != "s1" || c.UpdatedTs != 30 {
-					t.Fatalf("chunk = %+v, want ours' status, theirs' owner and stage, updatedts 30", c)
+				if c.Status != "done" || c.WakeTs != 99 || c.Owner != "x" || c.Stage != "s1" || c.UpdatedTs != 30 {
+					t.Fatalf("chunk = %+v, want ours' status and wake, theirs' owner and stage, updatedts 30", c)
 				}
 			},
 		},
