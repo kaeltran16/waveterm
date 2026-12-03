@@ -174,6 +174,13 @@ export function judgeSendState(r: JudgeRecord, stagedId: string | null, hasCompo
     return hasComposer && stagedId === r.id ? "staged" : "unsent";
 }
 
+// whether a send of the box's text carries the staged verdict: a slash command reads what follows it as its
+// arguments, so /compact would take the verdict as its instructions and /clear would drop it as it is stamped sent
+export function carriesJudge(text: string): boolean {
+    const t = text.trim();
+    return t !== "" && !t.startsWith("/");
+}
+
 // the agent's staged verdict after a fresh list: the newest verdict landing unsent while the agent shows Rendered is
 // staged; a newer judge starting, or the staged record sent or gone, clears it
 export function stagedAfterList(

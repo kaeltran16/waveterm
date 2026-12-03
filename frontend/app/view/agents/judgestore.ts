@@ -13,6 +13,7 @@ import { fireAndForget } from "@/util/util";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { useEffect } from "react";
 import type { AgentsViewModel } from "./agents";
+import { recordSentPrompt } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
 import { applyJudgeArrival, judgeArrival, stagedAfterList, type JudgeArrival } from "./judgemodel";
 import { rendersNow, stepWorkspace } from "./workspacestore";
@@ -56,9 +57,13 @@ export function unstageJudge(agentId: string): void {
     globalStore.set(keyed(stagedAtoms, agentId, null), null);
 }
 
-// the composer's text, then the staged verdict, as one message: the server types both and stamps the record sent
+// the composer's text, then the staged verdict, as one message: the server types both and stamps the record sent.
+// The sent-prompt record holds the person's text only, as a plain send's does
 export async function sendWithJudge(agentId: string, blockId: string, id: string, text: string): Promise<void> {
-    await RpcApi.JudgeSendCommand(TabRpcClient, { blockid: blockId, id, text: text.trim() });
+    const ts = Date.now();
+    const trimmed = text.trim();
+    await RpcApi.JudgeSendCommand(TabRpcClient, { blockid: blockId, id, text: trimmed });
+    recordSentPrompt(blockId, trimmed, ts);
     unstageJudge(agentId);
 }
 

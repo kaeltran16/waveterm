@@ -3,7 +3,7 @@
 // judge-terminal (the Judge view over the Terminal center) and judge-card (the cards in the Rendered transcript, the
 // Main and C3-Card boards). One fixture claude agent each (RBS_KIT, no brainstorm). The judge's records come from a judgelist stub on TabRpcClient, as scenarios-brainstorm-judge.mjs stubs
 // brainstormjudgestop; a step changes them and publishes the real judge:update for the agent's block, which is what
-// re-lists them. judgesend and judgestart are recorded and answered in the page, since no judge runs. A verdict landing
+// re-lists them. judgesend, judgestart and agentprompt are recorded and answered in the page, since no judge runs. A verdict landing
 // in Rendered is staged on the composer (the Send-NextMessage board).
 
 import { assistantText, userText } from "./agent-page-fixtures.mjs";
@@ -141,7 +141,7 @@ const disagrees = (ctx, id) =>
     done(ctx, id, { verdict: DISAGREES, judgedts: DISAGREES_TS, askedts: DISAGREES_TS + 60_000, subject: "Yes, but only in one place." });
 const agrees = (ctx, id) => done(ctx, id, { verdict: AGREES });
 
-// answers judgelist from window.__judgeRecords for the fixture's block, and records judgesend and judgestart
+// answers judgelist from window.__judgeRecords for the fixture's block, and records judgesend, judgestart and agentprompt
 const stubJudge = (h, ctx) =>
     h.ev(`(() => {
         const c = window.TabRpcClient;
@@ -158,7 +158,7 @@ const stubJudge = (h, ctx) =>
                     window.__judgeLists++;
                     return Promise.resolve(structuredClone(window.__judgeRecords));
                 }
-                if (command === "judgesend" || command === "judgestart") {
+                if (command === "judgesend" || command === "judgestart" || command === "agentprompt") {
                     window.__judgeCalls.push({ command, data });
                     return Promise.resolve(null);
                 }
@@ -310,9 +310,12 @@ const readVerdict = (h) =>
 
 const calls = (h) => h.ev(`window.__judgeCalls ?? []`);
 const sends = (c) => c.filter((x) => x.command === "judgesend").map((x) => x.data);
+const prompts = (c) => c.filter((x) => x.command === "agentprompt").map((x) => x.data);
 
 // the Send-NextMessage board's line, typed into the composer
 const TYPED = "Go with the judge: rebuild first, then Pause and Resume 753665bc. Skip B for now.";
+// a slash command, which reads what follows it as its arguments, so it never carries the verdict
+const SLASH = "/compact";
 
 // the composer's staged verdict and its hint
 const readBox = (h) =>
@@ -326,6 +329,7 @@ const readBox = (h) =>
             headline: flat(chip?.querySelector("[data-judge-staged-headline]")),
             remove: chip?.querySelector("[data-judge-unstage]")?.getAttribute("aria-label") ?? null,
             hint: flat(box?.querySelector("[data-composer-hint]")),
+            value: box?.querySelector("textarea")?.value ?? null,
         };
     })()`);
 
@@ -336,6 +340,14 @@ const typeBox = (h, text) =>
         ta.focus();
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(text)});
         ta.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+    })()`);
+
+const pressEnter = (h) =>
+    h.ev(`(() => {
+        const ta = ${BOX}?.querySelector("textarea");
+        if (!ta) return false;
+        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
         return true;
     })()`);
 
@@ -529,28 +541,56 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
         return [ok, { clicked, calls: c }];
     });
 
-    await step("a second verdict landing is staged; typing a line and pressing Enter sends it through judgesend with the typed text, and the chip leaves the composer (Send-NextMessage)", async () => {
+    await step("a second verdict landing is staged; a slash command sent from the box goes alone through agentprompt, with no Enter sends both while it is typed, and the verdict stays staged with Send now", async () => {
         await setRecords(h, ctx, [done(ctx), picking(ctx, "j5")]);
         await setRecords(h, ctx, [done(ctx), done(ctx, "j5")]);
         const staged = await polishWaitFor(h, `${BOX}?.querySelector("[data-judge-staged]") != null`, WAIT_MS);
+        const typed = await typeBox(h, SLASH);
+        const filled = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ${JSON.stringify(SLASH)}`, WAIT_MS);
+        // the hint leaves through its exit animation
+        const hintGone = await polishWaitFor(h, `${BOX}?.querySelector("[data-composer-hint]") == null`, WAIT_MS);
+        const b = await readBox(h);
+        await h.shot(SHOT("judge-verdict", "slash-typed"));
+        const entered = await pressEnter(h);
+        const emptied = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ""`, WAIT_MS);
+        const c = await calls(h);
+        const after = await readBox(h);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "slash-sent"));
+        const ok =
+            staged &&
+            typed &&
+            filled &&
+            hintGone &&
+            b.value === SLASH &&
+            b.hint !== "Enter sends both" &&
+            entered &&
+            emptied &&
+            eq(prompts(c), [{ blockid: ctx.blockId, text: SLASH, person: true }]) &&
+            eq(sends(c), [{ blockid: ctx.blockId, id: "j1" }]) &&
+            after.chip === `Judge's verdict ${VERDICT.headline}` &&
+            eq(v.buttons, ["Send now", "Judge again"]);
+        return [ok, { staged, typed, filled, hintGone, box: b, entered, emptied, calls: c, after, buttons: v.buttons }];
+    });
+
+    await step("typing a line and pressing Enter sends the staged verdict through judgesend with the typed text, records the typed text as sent, and the chip leaves the composer (Send-NextMessage)", async () => {
         const typed = await typeBox(h, TYPED);
         const filled = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ${JSON.stringify(TYPED)}`, WAIT_MS);
         await h.shot(SHOT("judge-verdict", "typed"));
-        const entered = await h.ev(`(() => {
-            const ta = ${BOX}?.querySelector("textarea");
-            if (!ta) return false;
-            ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
-            return true;
-        })()`);
+        const entered = await pressEnter(h);
         const gone = await polishWaitFor(
             h,
             `${BOX}?.querySelector("[data-judge-staged]") == null && ${BOX}?.querySelector("textarea")?.value === ""`,
             WAIT_MS
         );
         const c = await calls(h);
+        const sent = await agentPage(
+            h,
+            `const S = await mod("app/view/agents/agentsend.ts");
+            return globalStore.get(S.sentPromptsAtom(${JSON.stringify(ctx.blockId)})).map((p) => p.text);`
+        );
         await h.shot(SHOT("judge-verdict", "sent-both"));
         const ok =
-            staged &&
             typed &&
             filled &&
             entered &&
@@ -558,8 +598,9 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
             eq(sends(c), [
                 { blockid: ctx.blockId, id: "j1" },
                 { blockid: ctx.blockId, id: "j5", text: TYPED },
-            ]);
-        return [ok, { staged, typed, filled, entered, gone, calls: c }];
+            ]) &&
+            sent.at(-1) === TYPED;
+        return [ok, { typed, filled, entered, gone, calls: c, sent }];
     });
 
     await step("the 09:38 disagrees verdict: three Drop rows, a Keep row, an Add row with no claims, +1 −3, and a claim with no text showing its evidence alone (C3-Disagrees)", async () => {

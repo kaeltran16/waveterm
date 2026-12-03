@@ -10,7 +10,7 @@
 // held steps through the session's typed prompts (boxrecallmodel.ts); a message the mod lost comes back into the box.
 // With the agent's brainstorm asking (or open to pushback) the line goes to it as the pane's own answer
 // (brainstormRoute). A landed /judge verdict staged on the box (judgestore.ts) rides with the next typed message, after
-// its text, through JudgeSendCommand; a bash line, a routed answer or a session command leaves it staged.
+// its text, through JudgeSendCommand; a bash line, a routed answer or a slash command leaves it staged.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { composerReveal, microFade } from "@/app/element/motiontokens";
@@ -45,6 +45,7 @@ import { brainstormAtom } from "./brainstormstore";
 import { appendAttachments, pickFilePaths, useComposerAttachments } from "./composerattachments";
 import { MIRRORED_TEXTAREA, useAgentCwd, useFileMention } from "./filemention";
 import { BoxControls } from "./headercontrols";
+import { carriesJudge } from "./judgemodel";
 import { judgeRecordsAtom, sendWithJudge, stagedJudgeAtom, unstageJudge } from "./judgestore";
 import { JudgeStagedChip } from "./judgeverdict";
 import { entriesAtomFor } from "./livetranscriptatoms";
@@ -302,12 +303,14 @@ export const RenderedComposer = forwardRef<
     const route = box.route;
     const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments();
     const staged = useStagedJudge(agent.id);
-    // the staged verdict goes after the typed text, as one message; a failure keeps both the text and the stage
+    // the staged verdict goes after the typed text, as one message; a failure keeps both the text and the stage. A
+    // slash command goes alone and leaves the verdict staged
     const deliver =
         route != null
             ? (_: string, t: string) => sendRoutedLine(agent, route, t)
             : staged != null
-              ? (b: string, t: string) => sendWithJudge(agent.id, b, staged.id, t)
+              ? (b: string, t: string) =>
+                    carriesJudge(t) ? sendWithJudge(agent.id, b, staged.id, t) : sendTypedText(b, t)
               : sendTypedText;
     // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
     const sendOrOpen = (b: string, t: string): Promise<void> => {
@@ -386,7 +389,8 @@ export const RenderedComposer = forwardRef<
     const filled = text !== "" || (!bash && attachments.length > 0);
     const button = boxButton(box, filled);
     const answers = answersLabel(box, filled);
-    const hint = box.hint ?? (staged != null && !bash && route == null ? SENDS_BOTH_HINT : null);
+    const carries = text.trim() === "" || carriesJudge(text);
+    const hint = box.hint ?? (staged != null && !bash && route == null && carries ? SENDS_BOTH_HINT : null);
     return (
         <div
             data-composer-box

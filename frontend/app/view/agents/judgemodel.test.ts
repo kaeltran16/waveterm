@@ -7,6 +7,7 @@ import {
     allKept,
     anchorJudges,
     applyJudgeArrival,
+    carriesJudge,
     claimCountLabel,
     diffStat,
     editsOpenAtFirst,
@@ -326,5 +327,17 @@ describe("pickLead", () => {
         ["a link's text", "See [the log](https://x.test/a) first. Then act.", "See the log first."],
     ])("%s", (_, text, lead) => {
         expect(pickLead(text)).toBe(lead);
+    });
+});
+
+describe("carriesJudge", () => {
+    it.each([
+        ["/compact", false],
+        ["  /clear", false],
+        ["/judge again", false],
+        ["fix the tests", true],
+        ["a/b path", true],
+    ])("%j: %s", (text, carries) => {
+        expect(carriesJudge(text)).toBe(carries);
     });
 });
