@@ -17,91 +17,50 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
-	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/remotemode"
 )
 
-func TestFixtureMain(t *testing.T) {
-	list, agents, err := fixtureState(fixtureMain, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(list.Questions) != 3 {
-		t.Fatalf("want 3 questions, got %d", len(list.Questions))
-	}
-
-	first := list.Questions[0].Questions
-	if len(first) != 1 || first[0].MultiSelect {
-		t.Fatalf("first ask: want one single-select question, got %+v", first)
-	}
-	var recommended, preview bool
-	for _, o := range first[0].Options {
-		recommended = recommended || strings.HasSuffix(o.Label, "(Recommended)")
-		preview = preview || o.Preview != ""
-	}
-	if !recommended || !preview {
-		t.Fatalf("first ask: want a (Recommended) option and a preview, got %+v", first[0].Options)
-	}
-
-	second := list.Questions[1].Questions
-	if len(second) != 2 || second[0].MultiSelect || !second[1].MultiSelect {
-		t.Fatalf("second ask: want two questions, only the second multi-select, got %+v", second)
-	}
-
-	if list.Questions[2].ORef != withdrawnORef {
-		t.Fatalf("third ask: want the withdrawn one, got %q", list.Questions[2].ORef)
-	}
-	if len(list.Shown) != 2 {
-		t.Fatalf("want 2 held runs, got %d", len(list.Shown))
-	}
-	for _, s := range list.Shown {
-		if s.Kind != jarvis.AttentionRunLandHeld || strings.Count(s.Reason, "\n") < 3 {
-			t.Fatalf("held run: want kind %s with a multi-line git message, got %+v", jarvis.AttentionRunLandHeld, s)
-		}
-	}
-
-	var rows []string
-	for _, a := range agents {
-		rows = append(rows, a.Name+" "+a.State)
-	}
-	if want := []string{"siem-deploy permission", "phone-chat working", "vault-sync idle"}; !slices.Equal(rows, want) {
-		t.Fatalf("agents: got %v, want %v", rows, want)
-	}
-
-	empty, agents, err := fixtureState(fixtureEmpty, time.Now())
-	if err != nil || len(empty.Questions) != 0 || len(empty.Shown) != 0 || len(agents) != 0 {
-		t.Fatalf("empty fixture: got %+v, %+v, %v", empty, agents, err)
-	}
-	if _, _, err := fixtureState("nope", time.Now()); err == nil {
+func TestUnknownFixtureFails(t *testing.T) {
+	if _, err := newPreview("nope", time.Now(), io.Discard); err == nil {
 		t.Fatal("an unknown fixture must fail")
 	}
 }
 
-func TestFixtureMainAnswer(t *testing.T) {
-	list, _, _ := fixtureState(fixtureMain, time.Now())
+// what is answered leaves the list and is recorded once; what the desk took first leaves it and is refused
+func TestPreviewAnswersWhatWaits(t *testing.T) {
 	var out bytes.Buffer
-	p := &preview{list: list, out: &out}
-	ctx := context.Background()
-	answers := []baseds.AgentAnswerItem{{SelectedIndexes: []int{0}}}
-
-	withdrawn := list.Questions[2]
-	if err := p.answer(ctx, withdrawn.ORef, withdrawn.AskId, answers); !errors.Is(err, remotemode.ErrAskGone) {
-		t.Fatalf("withdrawn ask: want ErrAskGone, got %v", err)
-	}
-	first := list.Questions[0]
-	if err := p.answer(ctx, first.ORef, first.AskId, answers); err != nil {
+	p, err := newPreview(fixtureMore, time.Now(), &out)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := p.answer(ctx, first.ORef, first.AskId, answers); !errors.Is(err, remotemode.ErrAskGone) {
-		t.Fatalf("a second answer to the same ask: want ErrAskGone, got %v", err)
+	ctx := context.Background()
+	answer := func(oref, askid string) error {
+		return p.answer(ctx, oref, askid, []baseds.AgentAnswerItem{{SelectedIndexes: []int{0}}})
+	}
+	if err := answer(withdrawnORef, "fx-ask-withdrawn"); !errors.Is(err, remotemode.ErrAskGone) {
+		t.Errorf("the withdrawn question = %v, want ErrAskGone", err)
+	}
+	if err := answer("block:fx-push-worker", "fx-ask-checks"); err != nil {
+		t.Error(err)
+	}
+	if err := answer("block:fx-push-worker", "fx-ask-checks"); !errors.Is(err, remotemode.ErrAskGone) {
+		t.Errorf("a second answer = %v, want ErrAskGone", err)
+	}
+	if err := p.initiative(ctx, goneInitiative, "stop"); !errors.Is(err, effortauto.ErrState) {
+		t.Errorf("the check-in taken at the desk = %v, want ErrState", err)
+	}
+	if err := p.initiative(ctx, "fx-vault-tidy", "ack"); err != nil {
+		t.Error(err)
 	}
 	got, _ := p.waiting(ctx)
-	if len(got.Questions) != 2 || got.Questions[0].ORef == first.ORef {
-		t.Fatalf("the answered question must leave the list, got %+v", got.Questions)
+	if len(got.Questions) != 0 || len(got.Initiatives) != 1 || got.Initiatives[0].Id != "fx-parser-rewrite" {
+		t.Errorf("still waiting: %+v and %+v, want only fx-parser-rewrite", got.Questions, got.Initiatives)
 	}
-	want := `REMOTEPREVIEW answer {"answers":[{"selectedindexes":[0]}],"askid":"` + first.AskId + `","oref":"` + first.ORef + `"}` + "\n"
+	want := `REMOTEPREVIEW answer {"answers":[{"selectedindexes":[0]}],"askid":"fx-ask-checks","oref":"block:fx-push-worker"}` + "\n" +
+		`REMOTEPREVIEW initiative {"action":"ack","id":"fx-vault-tidy"}` + "\n"
 	if out.String() != want {
-		t.Fatalf("recorded:\n%s\nwant:\n%s", out.String(), want)
+		t.Errorf("recorded:\n%s\nwant:\n%s", out.String(), want)
 	}
 }
 
@@ -130,13 +89,26 @@ func TestPreviewServes(t *testing.T) {
 	if !strings.Contains(page, "phone.js") {
 		t.Fatalf("GET /: want the phone page, got %q", page)
 	}
-	var got remotemode.WaitingList
+	var got remotemode.PhoneList
 	if err := json.Unmarshal([]byte(previewGet(t, base+"/api/waiting")), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.VapidPublic != vapid || len(got.Questions) != 3 || len(got.Shown) != 2 || len(got.Agents) != 3 {
-		t.Fatalf("GET /api/waiting: got vapid %q, %d questions, %d shown, %d agents",
-			got.VapidPublic, len(got.Questions), len(got.Shown), len(got.Agents))
+	if got.VapidPublic != vapid || len(got.Shown) != 1 {
+		t.Errorf("GET /api/waiting: vapid %q and %d shown, want %q and 1", got.VapidPublic, len(got.Shown), vapid)
+	}
+	var rows []string
+	for _, p := range got.Projects {
+		for _, r := range p.Rows {
+			rows = append(rows, p.Name+": "+r.Name+" "+r.State)
+		}
+	}
+	// the Prototype's board, in its order
+	want := []string{
+		"waveterm: fix-tree-row asking", "waveterm: conductor · phone-app check-in", "waveterm: chunk-3-worker working",
+		"waveterm: remote-rethink idle", "siem: parser-pipeline permission", "siem: weekly-report working", "obsidian/Work: notes-tidy idle",
+	}
+	if !slices.Equal(rows, want) {
+		t.Errorf("rows:\n got %q\nwant %q", rows, want)
 	}
 }
 

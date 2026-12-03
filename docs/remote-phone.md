@@ -1,8 +1,8 @@
 # Answer Arc from your phone
 
-Remote mode puts what waits on you (an agent's question, a lead's approval, a held or blocked run)
-on an installed iPhone web app, and lets you answer agent questions from it. Every live agent can
-also be driven from it (see Drive an agent below). It runs only while you turn it on: off means the
+Remote mode puts your live agents on an installed iPhone web app with what waits on you in their rows
+(a question, a permission prompt, an initiative's check-in), and lets you answer it there. Every live
+agent can also be driven from it (see Drive an agent below). It runs only while you turn it on: off means the
 tunnel and the phone listener are both stopped. Designs:
 `docs/superpowers/specs/2026-10-27-answer-arc-from-phone-design.md`,
 `docs/superpowers/specs/2026-11-03-arc-pwa-more-design.md` and
@@ -71,14 +71,35 @@ If the login cannot be completed inside the installed app, report what you saw i
 loosening anything. The Access check on every request and the owner-email lock stay as they are;
 nothing is bypassed to make the login work.
 
-## Drive an agent
+## The list
 
 With remote mode on, the phone page lists every live claude or pi session in a terminal: orchestrator
 leads, conductors and the workers an agent started included. Left out are a run's own workers (task
 workers, reviewers, stage sessions and lead-started children), codex sessions, stopped workers, and
 sessions that exited back to their shell.
 
-Tap an agent to open its chat. There you read its transcript, send the next prompt, stop a turn, and
+Agents are grouped by project: the channel's name, else the working folder's. Projects with something
+waiting on you come first, longest wait first, then the rest by latest activity. In a project, waiting
+agents come first, then working, then idle. What waits is answered in its agent's row:
+
+- **A question**: Answer opens its options. One from an agent the list leaves out has a row of its own, with
+  no transcript to open. A question a worker put to its lead is the lead's and does not show.
+- **A permission prompt**: Approve or Deny, as under Drive an agent.
+- **An initiative's check-in**: Keep going or Stop, in its conductor's row. Nothing new starts in the
+  initiative until you choose, and typing to the conductor does not answer it. One that finished on main
+  shows Acknowledge. An initiative whose conductor is gone has its own row, and answering its check-in starts a
+  new conductor.
+
+Something already answered at the desk says so when you press it, and the list refreshes. Whatever else
+waits on you (held, blocked and unverified runs, branch reviews, held merges) is below the projects, to
+clear at the desk.
+
+The phone buzzes for each new question, check-in and finished initiative, and for each new item that waits
+at the desk, but not for a permission prompt or a finished turn.
+
+## Drive an agent
+
+Tap an agent, or **Open the transcript** in a row that waits, to open its chat. There you read its transcript, send the next prompt, stop a turn, and
 approve or deny a Claude Code permission prompt. What you type reaches the session as your own input.
 
 - **Approve** allows that one call. On a plan it picks "Yes, manually approve edits", so a tap on the

@@ -33,11 +33,12 @@ type Agent struct {
 	Initiative                                             *PhoneInitiative // the one it conducts
 }
 
-// AgentsHook and TranscriptHook are set by wshserver, which owns the roster and the transcript tailer and
+// The hooks are set by wshserver, which owns the roster, the transcript tailer and the initiatives' actions and
 // imports this package. A nil AgentsHook means no agents.
 var (
 	AgentsHook     func(ctx context.Context) ([]Agent, error)
 	TranscriptHook func(ctx context.Context, path string, tailLines int, send func(lines []string) error) error
+	InitiativeHook func(ctx context.Context, effortOID, action string) error
 )
 
 // the phone's states: the hook's waiting split into a permission prompt and any other input

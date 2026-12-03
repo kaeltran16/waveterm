@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 )
 
 const (
@@ -38,6 +40,10 @@ type handlerFake struct {
 	stream     func(ctx context.Context, tab string, sink StreamSink) error
 	actErr     error
 	acted      []handlerActCall
+	waiting    WaitingList
+	// initiatives is each press as "<id> <action>"
+	initiatives   []string
+	initiativeErr error
 }
 
 type handlerActCall struct {
@@ -61,7 +67,7 @@ func (f *handlerFake) handler() http.Handler {
 		Origin:      handlerTestOrigin,
 		VapidPublic: handlerTestVapid,
 		Waiting: func(context.Context) (WaitingList, error) {
-			return WaitingList{Questions: []WaitingQuestion{{Key: "ask:b", ORef: "b", AskId: "a1"}}}, nil
+			return f.waiting, nil
 		},
 		Answer: func(_ context.Context, oref, askID string, answers []baseds.AgentAnswerItem) error {
 			f.mu.Lock()
@@ -88,6 +94,12 @@ func (f *handlerFake) handler() http.Handler {
 			defer f.mu.Unlock()
 			f.acted = append(f.acted, handlerActCall{tab, act})
 			return f.actErr
+		},
+		Initiative: func(_ context.Context, effortOID, action string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.initiatives = append(f.initiatives, effortOID+" "+action)
+			return f.initiativeErr
 		},
 	})
 }
@@ -125,6 +137,7 @@ func TestHandlerRefusesEveryRouteWithoutAccess(t *testing.T) {
 		{http.MethodPost, "/api/answer", handlerTestAnswer},
 		{http.MethodPost, "/api/off", "{}"},
 		{http.MethodPost, "/api/subscribe", handlerTestSub},
+		{http.MethodPost, "/api/initiatives/e1/keepgoing", "{}"},
 	} {
 		rec := handlerDo(t, h, rt.method, rt.path, rt.body, map[string]string{"Content-Type": "application/json", "Origin": handlerTestOrigin})
 		if rec.Code != http.StatusForbidden {
@@ -134,7 +147,7 @@ func TestHandlerRefusesEveryRouteWithoutAccess(t *testing.T) {
 			t.Errorf("%s %s: 403 body should be bare, got %q", rt.method, rt.path, rec.Body.String())
 		}
 	}
-	if len(f.answered) != 0 || len(f.subscribed) != 0 || len(f.offCalls) != 0 {
+	if len(f.answered) != 0 || len(f.subscribed) != 0 || len(f.offCalls) != 0 || len(f.initiatives) != 0 {
 		t.Fatalf("a refused request reached a dep: %+v", f)
 	}
 }
@@ -253,11 +266,10 @@ func TestHandlerWaiting(t *testing.T) {
 	if string(got["vapidpublic"]) != `"`+handlerTestVapid+`"` {
 		t.Errorf("vapidpublic %s", got["vapidpublic"])
 	}
-	if string(got["shown"]) != "[]" {
-		t.Errorf("shown should be [] when the list has none, got %s", got["shown"])
-	}
-	if !strings.Contains(string(got["questions"]), `"askid":"a1"`) {
-		t.Errorf("questions %s", got["questions"])
+	for _, part := range []string{"projects", "shown"} {
+		if string(got[part]) != "[]" {
+			t.Errorf("%s should be [] when the list has none, got %s", part, got[part])
+		}
 	}
 }
 
@@ -307,29 +319,57 @@ func TestHandlerSubscribe(t *testing.T) {
 	}
 }
 
-func TestWaitingIncludesAgents(t *testing.T) {
+func TestWaitingIsTheListByProject(t *testing.T) {
 	f := handlerNewFake()
-	h := f.handler()
-	decode := func() map[string]json.RawMessage {
-		rec := handlerDo(t, h, http.MethodGet, "/api/waiting", "", nil)
-		var got map[string]json.RawMessage
-		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
-			t.Fatalf("GET /api/waiting = %d %s", rec.Code, rec.Body.String())
-		}
-		return got
-	}
-	if got := decode(); string(got["agents"]) != "[]" {
-		t.Errorf("agents should be [] when none is live, got %s", got["agents"])
-	}
 	f.agents = []PhoneAgent{{
-		Tab: "tab-a", Name: "siem-deploy", Runtime: "claude", State: PhonePermission, Since: 5, Line: "Wants to run: ssh", Lead: true,
+		Tab: "tab-a", Name: "siem-deploy", Project: "siem", Runtime: "claude", State: PhonePermission, Since: 5, Line: "Wants to run: ssh", Lead: true,
 		Initiative: &PhoneInitiative{Id: "e1", Title: "Deploys"},
 		Permission: &PermissionAsk{Id: "p1", Kind: "command", Tool: "Bash", Text: "ssh"},
 	}}
-	want := `[{"tab":"tab-a","name":"siem-deploy","project":"","runtime":"claude","state":"permission","since":5,"line":"Wants to run: ssh",` +
-		`"lead":true,"initiative":{"id":"e1","title":"Deploys"},"permission":{"id":"p1","kind":"command","tool":"Bash","text":"ssh"}}]`
-	if got := decode(); string(got["agents"]) != want {
-		t.Errorf("agents = %s, want %s", got["agents"], want)
+	f.waiting.Initiatives = []WaitingInitiative{{Key: "k", Kind: InitiativeCheckIn, Id: "e1", Title: "Deploys", Project: "siem", WaitingSince: 4, Line: "Keep going?", Note: "n"}}
+	rec := handlerDo(t, f.handler(), http.MethodGet, "/api/waiting", "", nil)
+	var got map[string]json.RawMessage
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil {
+		t.Fatalf("GET /api/waiting = %d %s", rec.Code, rec.Body.String())
+	}
+	want := `[{"name":"siem","rows":[{"name":"siem-deploy","runtime":"claude","state":"permission","since":5,"waiting":true,` +
+		`"agent":{"tab":"tab-a","name":"siem-deploy","project":"siem","runtime":"claude","state":"permission","since":5,"line":"Wants to run: ssh",` +
+		`"lead":true,"initiative":{"id":"e1","title":"Deploys"},"permission":{"id":"p1","kind":"command","tool":"Bash","text":"ssh"}},` +
+		`"initiative":{"key":"k","kind":"check-in","id":"e1","title":"Deploys","project":"siem","waitingsince":4,"line":"Keep going?","note":"n"}}]}]`
+	if string(got["projects"]) != want {
+		t.Errorf("projects = %s\nwant %s", got["projects"], want)
+	}
+}
+
+func TestInitiativeActions(t *testing.T) {
+	f := handlerNewFake()
+	h := f.handler()
+	for _, action := range []string{"keepgoing", "stop", "ack"} {
+		path := "/api/initiatives/e1/" + action
+		if rec := handlerPostJSON(t, h, path, "{}"); rec.Code != http.StatusOK {
+			t.Errorf("POST %s: got %d %s", path, rec.Code, rec.Body.String())
+		}
+		if rec := handlerDo(t, h, http.MethodPost, path, "{}", map[string]string{"Content-Type": "application/json"}); rec.Code != http.StatusForbidden {
+			t.Errorf("POST %s without Origin: got %d, want 403", path, rec.Code)
+		}
+		if rec := handlerDo(t, h, http.MethodPost, path, "a=b", map[string]string{"Content-Type": "text/plain", "Origin": handlerTestOrigin}); rec.Code != http.StatusUnsupportedMediaType {
+			t.Errorf("POST %s as text: got %d, want 415", path, rec.Code)
+		}
+	}
+	for _, action := range []string{"pause", "resume", "start", "handoff", "finish", "merge", ""} {
+		handlerPostJSON(t, h, "/api/initiatives/e1/"+action, "{}")
+	}
+	if want := []string{"e1 keepgoing", "e1 stop", "e1 ack"}; !slices.Equal(f.initiatives, want) {
+		t.Fatalf("Initiative got %q, want %q", f.initiatives, want)
+	}
+	for err, want := range map[error]int{
+		fmt.Errorf("%w: cannot stop an initiative that is auto", effortauto.ErrState): http.StatusConflict,
+		errors.New("starting a new conductor: no window"):                             http.StatusInternalServerError,
+	} {
+		f.initiativeErr = err
+		if rec := handlerPostJSON(t, h, "/api/initiatives/e1/stop", "{}"); rec.Code != want {
+			t.Errorf("%v: got %d, want %d", err, rec.Code, want)
+		}
 	}
 }
 

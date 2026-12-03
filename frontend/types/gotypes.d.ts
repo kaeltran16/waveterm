@@ -231,6 +231,7 @@ declare global {
         taskid?: string;
         retry?: boolean;
         oref?: string;
+        askoref?: string;
         effortoid?: string;
         chunklabel?: string;
         why?: string;

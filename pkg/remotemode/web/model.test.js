@@ -6,6 +6,8 @@ import {
     countsLine,
     formatAge,
     optionCountLine,
+    refusalNotice,
+    rowStateLabel,
     shownWord,
     splitRecommended,
     viewState,
@@ -19,54 +21,84 @@ const question = (over = {}) => ({
     ...over,
 });
 const held = (key) => ({ key, kind: "run-land-held", title: "t", project: "p", waitingsince: 0, reason: "r" });
+const row = (over = {}) => ({
+    name: "a",
+    runtime: "claude",
+    state: "idle",
+    since: 0,
+    waiting: false,
+    agent: { tab: "t" },
+    ...over,
+});
+const project = (name, ...rows) => ({ name, rows });
 
 describe("viewState", () => {
-    it("is unreachable after a fetch error, even with no list", () => {
-        expect(viewState(null, new Error("offline"))).toBe("unreachable");
-        expect(viewState({ questions: [], shown: [] }, new Error("offline"))).toBe("unreachable");
-    });
-
-    it("is empty for an empty list without an error", () => {
-        expect(viewState({ questions: [], shown: [] }, null)).toBe("empty");
-        expect(viewState({}, null)).toBe("empty");
-    });
-
-    it("is main when anything waits", () => {
-        expect(viewState({ questions: [{ key: "ask:a" }], shown: [] }, null)).toBe("main");
-        expect(viewState({ questions: [], shown: [held("h")] }, null)).toBe("main");
-    });
-
-    it("is main with only live agents", () => {
-        expect(viewState({ questions: [], agents: [{ tab: "t" }], shown: [] }, null)).toBe("main");
+    it.each([
+        ["a fetch error, even with no list", null, new Error("offline"), "unreachable"],
+        ["a fetch error over an empty list", { projects: [], shown: [] }, new Error("offline"), "unreachable"],
+        ["no agent and nothing waiting", { projects: [], shown: [] }, null, "empty"],
+        ["an agent", { projects: [project("p", row())], shown: [] }, null, "main"],
+        ["only an item for the desk", { projects: [], shown: [held("h")] }, null, "main"],
+    ])("%s", (_name, list, error, want) => {
+        expect(viewState(list, error)).toBe(want);
     });
 });
 
 describe("countsLine", () => {
-    it("counts questions and held runs with plurals", () => {
-        const list = { questions: [{}, {}], shown: [held("a"), held("b")] };
-        expect(countsLine(list)).toBe("2 questions to answer · 2 runs held");
+    const asks = row({ waiting: true, state: "asking" });
+    // a question from an agent the phone cannot drive
+    const unlisted = row({ waiting: true, state: "asking", agent: undefined });
+    it.each([
+        [
+            "waiting rows, live agents and their projects",
+            [project("a", asks, row()), project("b", row())],
+            "1 waiting on you · 3 live agents in 2 projects",
+        ],
+        ["singulars", [project("a", row())], "1 live agent in 1 project"],
+        [
+            "a row with no agent waits but is no live agent",
+            [project("a", row()), project("b", unlisted)],
+            "1 waiting on you · 1 live agent in 1 project",
+        ],
+        ["only a row with no agent", [project("b", unlisted)], "1 waiting on you"],
+        ["nothing", [], "No live agents"],
+    ])("%s", (_name, projects, want) => {
+        expect(countsLine({ projects, shown: [held("h")] })).toBe(want);
     });
+});
 
-    it("uses singulars", () => {
-        expect(countsLine({ questions: [{}], shown: [held("a")] })).toBe("1 question to answer · 1 run held");
+describe("rowStateLabel", () => {
+    it.each([
+        [{ state: "asking", since: 4 * MIN }, "asking · 4m"],
+        [{ state: "check-in", since: 9 * MIN }, "check-in · 9m"],
+        [{ state: "idle", since: 40 * MIN }, "idle · 40m"],
+        [{ state: "working", since: 4 * MIN }, "working"],
+        [{ state: "idle", since: null }, "idle"],
+    ])("%j reads %s", ({ state, since }, want) => {
+        const now = 1_800_000_000_000;
+        expect(rowStateLabel(row({ state, since: since === null ? 0 : now - since }), now)).toBe(want);
     });
+});
 
-    it("counts other shown kinds as other and leaves out zero parts", () => {
-        const list = { questions: [], shown: [{ kind: "dag-blocked" }, { kind: "escalation" }, held("a")] };
-        expect(countsLine(list)).toBe("1 run held · 2 other");
-    });
-
-    it("puts live agents between questions and held runs", () => {
-        const list = { questions: [{}], agents: [{}, {}, {}], shown: [held("a")] };
-        expect(countsLine(list)).toBe("1 question to answer · 3 live agents · 1 run held");
-    });
-
-    it("counts one live agent in the singular", () => {
-        expect(countsLine({ questions: [], agents: [{}], shown: [] })).toBe("1 live agent");
-    });
-
-    it("says nothing is waiting for an empty list", () => {
-        expect(countsLine({ questions: [], shown: [] })).toBe("Nothing waiting");
+describe("refusalNotice", () => {
+    it.each([
+        [
+            "what Arc says changed",
+            409,
+            "that prompt was already answered",
+            "Nothing was sent: that prompt was already answered.",
+        ],
+        ["an agent that exited", 410, "gone", "Nothing was sent: the agent has exited."],
+        [
+            "a failure in Arc",
+            500,
+            "no window to start a conductor in",
+            "Arc could not do it: no window to start a conductor in.",
+        ],
+        ["an expired login, which answers with no body", 0, "", "Nothing was sent: the login expired."],
+        ["no answer at all", null, "", "Nothing was sent: Arc is not reachable."],
+    ])("%s", (_name, status, error, want) => {
+        expect(refusalNotice(status, error)).toBe(want);
     });
 });
 
@@ -149,12 +181,17 @@ describe("answerText", () => {
 });
 
 describe("shownWord", () => {
-    it("names every shown-only kind", () => {
-        expect(shownWord("run-land-held")).toBe("Held");
-        expect(shownWord("dag-blocked")).toBe("Blocked");
-        expect(shownWord("escalation")).toBe("Escalated");
-        expect(shownWord("run-unverified")).toBe("Unverified");
-        expect(shownWord("workflow-scan")).toBe("Workflow scan");
+    it.each([
+        ["run-land-held", "Land held"],
+        ["dag-blocked", "Blocked"],
+        ["run-unverified", "Unverified"],
+        ["workflow-scan", "Workflow scan"],
+        ["worker-orphan", "Parent ended"],
+        ["initiative-review", "Branch review"],
+        ["initiative-held", "Merge held"],
+        ["something-new", "something-new"],
+    ])("%s reads %s", (kind, want) => {
+        expect(shownWord(kind)).toBe(want);
     });
 });
 

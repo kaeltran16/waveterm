@@ -5,7 +5,8 @@
 // headless Edge or Chrome on its own CDP port; its shots join the run's. Restarts reuse the first port, since the
 // page's origin, service worker and last-reached time all hang on it.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -113,7 +114,12 @@ async function phoneLaunchBrowser(ctx, shots) {
     const portFile = join(profile, "DevToolsActivePort");
     let port = 0;
     for (const start = Date.now(); !port && Date.now() - start < PHONE_WAIT_MS; await polishNap(200)) {
-        if (existsSync(portFile)) port = Number(readFileSync(portFile, "utf8").split("\n")[0]);
+        try {
+            port = Number(readFileSync(portFile, "utf8").split("\n")[0]);
+        } catch (e) {
+            // not there yet, or the browser is still writing it
+            if (e.code !== "ENOENT" && e.code !== "EBUSY") throw e;
+        }
     }
     if (!port) throw new Error(`the headless browser wrote no DevToolsActivePort in ${PHONE_WAIT_MS}ms`);
     const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
@@ -167,7 +173,11 @@ export function phoneScenario(name, fixture, steps) {
                     await page.shot(`cdp-shots/${name}-${n}.png`);
                 },
                 load: () => phoneLoad(page, ctx.url),
-                waiting: async () => (await fetch(`${ctx.url}api/waiting`)).json(),
+                // the list as the page reads it, with its live agents beside their projects
+                async waiting() {
+                    const list = await (await fetch(`${ctx.url}api/waiting`)).json();
+                    return { ...list, agents: list.projects.flatMap((g) => g.rows).flatMap((r) => r.agent ?? []) };
+                },
                 start: (f) => phoneStartPreview(ctx, f),
                 stop: () => phoneStopPreview(ctx),
             };
@@ -182,7 +192,8 @@ export function phoneScenario(name, fixture, steps) {
                 ctx.browser.kill();
                 await exited;
             }
-            rmSync(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+            // not rmSync, which does not retry on the file locks an exited browser leaves for a moment (node 24)
+            await rm(ctx.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
         },
     };
 }

@@ -321,7 +321,7 @@ func TestPhoneAgentLine(t *testing.T) {
 		{"idle", idle, "Deployed to staging."},
 		{"input", input, "Deployed to staging."},
 		{"idle with no transcript", liveTestClaude("tab-a"), ""},
-		{"asking", agentsTestAsking("tab-a"), "Asking you a question"},
+		{"asking", agentsTestAsking("tab-a"), "Asking a question"},
 	}
 	liveTestScript(t)
 	for _, c := range cases {
@@ -331,7 +331,7 @@ func TestPhoneAgentLine(t *testing.T) {
 	}
 	a := agentsTestWorking("tab-a")
 	a.Project = "waveterm"
-	want := PhoneAgent{Tab: "tab-a", Name: "agent tab-a", Project: "waveterm", Runtime: "claude", State: PhoneWorking, Since: liveTestTs, Line: "Running node build.mjs"}
+	want := PhoneAgent{Tab: "tab-a", Name: "agent tab-a", Project: "waveterm", Runtime: "claude", State: PhoneWorking, Since: liveTestTs, Line: "Running node build.mjs", ORef: liveTestORef("tab-a")}
 	if got := phoneAgent(a); got != want {
 		t.Errorf("phoneAgent = %+v, want %+v", got, want)
 	}

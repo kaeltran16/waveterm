@@ -35,6 +35,8 @@ type PhoneAgent struct {
 	Initiative *PhoneInitiative `json:"initiative,omitempty"`
 	// Permission is the prompt the phone can answer. A PhonePermission agent without one is answered at the desk
 	Permission *PermissionAsk `json:"permission,omitempty"`
+	// ORef is the agent's terminal block, which its questions are raised on
+	ORef string `json:"-"`
 }
 
 // PhoneInitiative is the initiative an agent conducts.
@@ -98,7 +100,7 @@ const (
 )
 
 const (
-	lineAsking       = "Asking you a question"
+	lineAsking       = "Asking a question"
 	lineAnswerAtDesk = "Wants approval · answer it at the desk"
 )
 
@@ -128,6 +130,7 @@ func phoneAgent(a Agent) PhoneAgent {
 		Since:      st.since,
 		Lead:       a.Lead,
 		Initiative: a.Initiative,
+		ORef:       blockORef(a),
 	}
 	if st.request != nil {
 		pa.Permission = permissionAsk(*st.request, a.Status.Cwd)

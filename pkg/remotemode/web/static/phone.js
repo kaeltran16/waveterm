@@ -1,9 +1,9 @@
-// The phone page: draws what waits on the owner from /api/waiting, answers questions, opens the chat with
-// any live agent (#agent/<tab>), turns remote mode off and subscribes to pushes. Every string from
-// the server goes in as text, never as markup.
+// The phone page: draws the live agents by project from /api/waiting with what waits on the owner in their rows,
+// answers it, opens the chat with any live agent (#agent/<tab>), turns remote mode off and subscribes to pushes.
+// Every string from the server goes in as text, never as markup.
 
 import { openChat } from "./chat.js";
-import { chatTab, rowStateLabel } from "./chatmodel.js";
+import { chatTab } from "./chatmodel.js";
 import {
     answerText,
     base64UrlToBytes,
@@ -11,6 +11,8 @@ import {
     countsLine,
     formatAge,
     optionCountLine,
+    refusalNotice,
+    rowStateLabel,
     shownWord,
     splitRecommended,
     viewState,
@@ -27,8 +29,6 @@ const GONE_NOTICE = "That question was already answered or withdrawn, so nothing
 
 const ICON_CHEVRON_RIGHT = '<path d="M9 6l6 6-6 6"></path>';
 const ICON_CHEVRON_LEFT = '<path d="M15 6l-6 6 6 6"></path>';
-const ICON_PAUSE = '<path d="M8 5v14M16 5v14"></path>';
-const ICON_DESK = '<rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path>';
 const ICON_CHECK = '<path d="M5 12l5 5 9-10"></path>';
 
 const app = document.getElementById("app");
@@ -46,6 +46,8 @@ const state = {
     chat: null, // { tab, close } while a chat is open
     // keys of shown rows whose reason the owner expanded; the 10s refresh redraws every row
     expanded: new Set(),
+    // ids of the prompts and initiatives whose press is on its way
+    pressed: new Set(),
 };
 
 function h(tag, props, ...children) {
@@ -138,8 +140,12 @@ async function refresh() {
     state.loaded = true;
     state.list = list;
     state.error = error;
-    // an open answer keeps its picks and typing, and a chat draws from its own stream; the list redraws
-    // when the owner goes back to it
+    renderList();
+}
+
+// an open answer keeps its picks and typing, and a chat draws from its own stream; the list redraws when the owner
+// goes back to it
+function renderList() {
     if (!state.answering && !state.sent && !state.chat) {
         render();
     }
@@ -161,7 +167,7 @@ function listHeader(sub) {
         h(
             "div",
             { class: "head-row" },
-            h("h1", null, "Waiting on you"),
+            h("h1", null, "Agents"),
             h("span", { class: "chip chip-on" }, h("span", { class: "chip-dot" }), "Remote on")
         ),
         h("div", { class: "head-sub" }, sub)
@@ -172,11 +178,11 @@ function backHeader() {
     return h(
         "header",
         { class: "back-head" },
-        h("button", { type: "button", class: "link", onclick: backToList }, icon(ICON_CHEVRON_LEFT, 16), "Waiting")
+        h("button", { type: "button", class: "link", onclick: backToList }, icon(ICON_CHEVRON_LEFT, 16), "Agents")
     );
 }
 
-// the waiting list
+// the list
 
 function canTurnOnNotifications() {
     return (
@@ -228,31 +234,6 @@ function noticeLine() {
     return state.notice ? h("div", { class: "notice", role: "status" }, state.notice) : null;
 }
 
-function questionCard(q) {
-    const first = q.questions?.[0] ?? {};
-    return h(
-        "button",
-        {
-            type: "button",
-            class: "card",
-            onclick: () => {
-                state.notice = "";
-                state.answering = { q, picks: q.questions.map(() => []), texts: q.questions.map(() => "") };
-                render();
-            },
-        },
-        metaRow(q),
-        first.header ? h("span", { class: "qheader" }, first.header) : null,
-        h("span", { class: "qtext" }, first.question ?? ""),
-        h(
-            "span",
-            { class: "card-foot" },
-            h("span", null, optionCountLine(q)),
-            h("span", { class: "card-go" }, "Answer", icon(ICON_CHEVRON_RIGHT, 12))
-        )
-    );
-}
-
 function metaRow(q) {
     const waited = age(q.waitingsince);
     return h(
@@ -265,32 +246,176 @@ function metaRow(q) {
     );
 }
 
-function agentRow(a) {
+function rowMeta(row) {
+    return h(
+        "span",
+        { class: "meta" },
+        h("span", { class: "rt-dot", "data-rt": row.runtime || "none", "aria-hidden": "true" }),
+        h("span", { class: "meta-agent" }, row.name),
+        h(
+            "span",
+            { class: "state-chip", "data-state": row.state, "data-waiting": row.waiting },
+            h("span", { class: "state-dot", "aria-hidden": "true" }),
+            rowStateLabel(row, Date.now())
+        )
+    );
+}
+
+function openAgent(tab) {
+    location.hash = `#agent/${encodeURIComponent(tab)}`;
+}
+
+function listRow(row) {
+    if (row.waiting) {
+        return waitingRow(row);
+    }
     return h(
         "button",
         {
             type: "button",
             class: "agent-row",
-            "data-agent-row": a.tab,
-            onclick: () => {
-                location.hash = `#agent/${encodeURIComponent(a.tab)}`;
-            },
+            "data-agent-row": row.agent.tab,
+            onclick: () => openAgent(row.agent.tab),
         },
+        rowMeta(row),
         h(
             "span",
-            { class: "meta" },
-            h("span", { class: "rt-dot", "data-rt": a.runtime || "none", "aria-hidden": "true" }),
-            h("span", { class: "meta-agent" }, a.name),
-            a.project ? h("span", { class: "meta-project" }, a.project) : null,
-            h(
-                "span",
-                { class: "state-chip", "data-state": a.state },
-                h("span", { class: "state-dot", "aria-hidden": "true" }),
-                rowStateLabel(a, Date.now())
-            )
-        ),
-        h("span", { class: "agent-line-row" }, h("span", { class: "agent-line" }, a.line), icon(ICON_CHEVRON_RIGHT, 14))
+            { class: "agent-line-row" },
+            h("span", { class: "agent-line" }, row.agent.line),
+            icon(ICON_CHEVRON_RIGHT, 14)
+        )
     );
+}
+
+// what waits on the owner is answered in the row, so its chat opens from a link of its own
+function waitingRow(row) {
+    const agent = row.agent;
+    return h(
+        "div",
+        { class: "waiting-row", "data-waiting-row": row.name, "data-agent-row": agent?.tab },
+        rowMeta(row),
+        row.question ? questionBlock(row.question) : null,
+        agent && !row.question && (agent.state === "permission" || agent.state === "input")
+            ? permissionBlock(agent)
+            : null,
+        row.initiative ? initiativeBlock(row.initiative) : null,
+        agent
+            ? h(
+                  "button",
+                  { type: "button", class: "open-chat", onclick: () => openAgent(agent.tab) },
+                  "Open the transcript",
+                  icon(ICON_CHEVRON_RIGHT, 14)
+              )
+            : null
+    );
+}
+
+function questionBlock(q) {
+    const first = q.questions[0] ?? {};
+    return h(
+        "button",
+        {
+            type: "button",
+            class: "row-question",
+            "data-answer": q.askid,
+            onclick: () => {
+                state.notice = "";
+                state.answering = { q, picks: q.questions.map(() => []), texts: q.questions.map(() => "") };
+                render();
+            },
+        },
+        first.header ? h("span", { class: "qheader" }, first.header) : null,
+        h("span", { class: "qtext" }, first.question ?? ""),
+        h(
+            "span",
+            { class: "card-foot" },
+            h("span", null, optionCountLine(q)),
+            h("span", { class: "card-go" }, "Answer", icon(ICON_CHEVRON_RIGHT, 14))
+        )
+    );
+}
+
+function permissionBlock(agent) {
+    const p = agent.permission;
+    if (!p) {
+        return [
+            h("span", { class: "row-text" }, agent.line),
+            agent.state === "input" ? h("span", { class: "row-note" }, "Answer it at the desk") : null,
+        ];
+    }
+    const base = `/api/agents/${encodeURIComponent(agent.tab)}`;
+    const answer = (kind) => () => press(p.id, `${base}/${kind}`, { permid: p.id });
+    return [
+        // a command is its own line, and an edit's line already ends in the path
+        p.kind === "command" ? null : h("span", { class: "row-text" }, agent.line),
+        p.kind === "edit" ? null : h("span", { class: "row-command", "data-kind": p.kind }, h("span", null, p.text)),
+        pressRow(p.id, [
+            ["Deny", answer("deny")],
+            ["Approve", answer("approve")],
+        ]),
+    ];
+}
+
+function initiativeBlock(ini) {
+    const act = (action) => () => press(ini.id, `/api/initiatives/${encodeURIComponent(ini.id)}/${action}`, {});
+    const checkIn = ini.kind === "check-in";
+    return [
+        h("span", { class: "qheader" }, checkIn ? "Check-in" : "Done"),
+        h("span", { class: "qtext" }, ini.line),
+        ini.note ? h("span", { class: "row-note" }, ini.note) : null,
+        pressRow(
+            ini.id,
+            checkIn
+                ? [
+                      ["Stop", act("stop")],
+                      ["Keep going", act("keepgoing")],
+                  ]
+                : [["Acknowledge", act("ack")]]
+        ),
+    ];
+}
+
+// the last button is the one that lets the work go on
+function pressRow(id, buttons) {
+    return h(
+        "div",
+        { class: "btn-row" },
+        buttons.map(([label, onclick], i) =>
+            h(
+                "button",
+                {
+                    type: "button",
+                    class: i === buttons.length - 1 ? "btn btn-primary" : "btn",
+                    disabled: state.pressed.has(id),
+                    onclick,
+                },
+                label
+            )
+        )
+    );
+}
+
+// posts one press from a row; id keeps its buttons off until the refreshed list says what it did
+async function press(id, path, body) {
+    state.pressed.add(id);
+    state.notice = "";
+    renderList();
+    let res = null;
+    try {
+        res = await post(path, body);
+    } catch {
+        // refusalNotice says Arc is not reachable
+    }
+    if (!res?.ok) {
+        const { error } = (await res?.json().catch(() => null)) ?? {};
+        state.notice = refusalNotice(res?.status ?? null, error);
+    }
+    await refresh();
+    state.pressed.delete(id);
+    renderList();
+    if (state.notice) {
+        app.querySelector("[data-list]")?.scrollTo(0, 0);
+    }
 }
 
 function shownRow(s) {
@@ -300,18 +425,13 @@ function shownRow(s) {
         h(
             "div",
             { class: "meta" },
-            h(
-                "span",
-                { class: "word", "data-kind": s.kind },
-                s.kind === HELD_KIND ? icon(ICON_PAUSE, 10, 2.4) : null,
-                shownWord(s.kind)
-            ),
+            h("span", { class: "word" }, shownWord(s.kind)),
             s.project ? h("span", { class: "meta-project" }, s.project) : null,
             s.waitingsince > 0 ? h("span", { class: "meta-age quiet" }, age(s.waitingsince)) : null
         ),
         h("div", { class: "shown-title" }, s.title),
         s.reason ? reasonBlock(s) : null,
-        h("div", { class: "desk" }, icon(ICON_DESK, 13, 1.8), "Clear it at the desk")
+        h("div", { class: "desk" }, "Clear it at the desk")
     );
 }
 
@@ -345,41 +465,23 @@ function hideNeedlessToggles() {
     }
 }
 
-function offFooter(end = false) {
-    const controls = state.confirmOff
-        ? h(
-              "div",
-              { class: "btn-row" },
-              h(
-                  "button",
-                  {
-                      type: "button",
-                      class: "btn",
-                      onclick: () => {
-                          state.confirmOff = false;
-                          render();
-                      },
-                  },
-                  "Keep it on"
-              ),
-              h("button", { type: "button", class: "btn btn-danger", onclick: turnOff }, "Turn off now")
-          )
-        : h(
-              "button",
-              {
-                  type: "button",
-                  class: "btn",
-                  onclick: () => {
-                      state.confirmOff = true;
-                      render();
-                  },
-              },
-              "Turn off remote mode"
-          );
+function offControl() {
+    const confirm = (on) => () => {
+        state.confirmOff = on;
+        render();
+    };
+    if (!state.confirmOff) {
+        return h("button", { type: "button", class: "btn off", onclick: confirm(true) }, "Turn off remote mode");
+    }
     return h(
-        "footer",
-        { class: end ? "foot foot-end" : "foot" },
-        controls,
+        "div",
+        { class: "off off-confirm" },
+        h(
+            "div",
+            { class: "btn-row" },
+            h("button", { type: "button", class: "btn", onclick: confirm(false) }, "Keep it on"),
+            h("button", { type: "button", class: "btn btn-danger", onclick: turnOff }, "Turn off now")
+        ),
         h("div", { class: "foot-text" }, "This page goes offline, and the PC may sleep again.")
     );
 }
@@ -405,43 +507,28 @@ async function turnOff() {
     render();
 }
 
+function listSection(name, rows) {
+    return h(
+        "section",
+        { class: "section", "aria-label": name },
+        h("h2", null, h("span", null, name), h("span", { class: "section-count" }, String(rows.length))),
+        rows
+    );
+}
+
 function mainView() {
-    const questions = state.list.questions ?? [];
-    const agents = state.list.agents ?? [];
-    const shown = state.list.shown ?? [];
+    const { projects, shown } = state.list;
     const allHeld = shown.every((s) => s.kind === HELD_KIND);
     return [
         listHeader(countsLine(state.list)),
         h(
             "main",
-            { class: "main" },
+            { class: "main", "data-list": true },
             noticeLine(),
             notificationsButton(),
-            questions.length
-                ? h(
-                      "section",
-                      { class: "section", "aria-label": "Questions" },
-                      h("h2", null, "Questions"),
-                      questions.map(questionCard)
-                  )
-                : null,
-            agents.length
-                ? h(
-                      "section",
-                      { class: "section", "aria-label": "Agents" },
-                      h("h2", null, "Agents"),
-                      agents.map(agentRow)
-                  )
-                : null,
-            shown.length
-                ? h(
-                      "section",
-                      { class: "section", "aria-label": allHeld ? "Held runs" : "Waiting at the desk" },
-                      h("h2", null, allHeld ? "Held runs" : "Waiting at the desk"),
-                      shown.map(shownRow)
-                  )
-                : null,
-            offFooter(true)
+            projects.map((p) => listSection(p.name || "No project", p.rows.map(listRow))),
+            shown.length ? listSection(allHeld ? "Held runs" : "Waiting at the desk", shown.map(shownRow)) : null,
+            offControl()
         ),
     ];
 }
@@ -453,11 +540,15 @@ function emptyView() {
             "main",
             { class: "main main-blank" },
             noticeLine(),
-            h("div", { class: "blank-title" }, "Nothing is waiting on you."),
-            h("div", { class: "blank-text" }, "Your phone buzzes when one asks you something or a run is held."),
-            notificationsButton()
+            h("div", { class: "blank-title" }, "No agents are running."),
+            h(
+                "div",
+                { class: "blank-text" },
+                "A claude or pi agent started at the desk shows up here, and your phone buzzes when something waits on you."
+            ),
+            notificationsButton(),
+            offControl()
         ),
-        offFooter(),
     ];
 }
 
@@ -470,7 +561,7 @@ function unreachableView() {
             h(
                 "div",
                 { class: "head-row" },
-                h("h1", null, "Waiting on you"),
+                h("h1", null, "Agents"),
                 h("span", { class: "chip chip-off" }, h("span", { class: "chip-dot" }), "Not reachable")
             ),
             h("div", { class: "head-sub" }, last ? `Last reached ${clock(last)}` : "Not reached from this phone yet")
@@ -681,7 +772,7 @@ function sentView() {
                 { class: "sent", "aria-live": "polite" },
                 h("div", { class: "sent-title" }, icon(ICON_CHECK, 16, 2.2), "Answered"),
                 h("div", { class: "sent-text" }, `Sent to ${q.source}: `, h("strong", null, text)),
-                h("button", { type: "button", class: "link", onclick: backToList }, "Back to what is waiting")
+                h("button", { type: "button", class: "link", onclick: backToList }, "Back to the list")
             )
         ),
     ];
@@ -700,7 +791,10 @@ function render() {
         const which = viewState(state.list, state.error);
         view = which === "main" ? mainView() : which === "empty" ? emptyView() : unreachableView();
     }
+    // a redraw of the list leaves it where the owner scrolled it
+    const top = app.querySelector("[data-list]")?.scrollTop ?? 0;
     app.replaceChildren(...view);
+    app.querySelector("[data-list]")?.scrollTo(0, top);
     hideNeedlessToggles();
 }
 
@@ -713,7 +807,8 @@ function route() {
     state.chat?.close();
     state.chat = null;
     if (tab) {
-        const initial = (state.list?.agents ?? []).find((a) => a.tab === tab) ?? null;
+        const rows = (state.list?.projects ?? []).flatMap((p) => p.rows);
+        const initial = rows.find((r) => r.agent?.tab === tab)?.agent ?? null;
         state.chat = { tab, close: openChat(app, tab, { h, icon, post, initial, onBack: openList }) };
         return;
     }

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 )
 
 // ErrAskGone means the ask the phone answered was answered or withdrawn meanwhile.
@@ -54,6 +55,8 @@ type Deps struct {
 	Stream func(ctx context.Context, tab string, sink StreamSink) error
 	// Act returns ErrExited for a tab with no live agent, and wraps ErrWrongState
 	Act func(ctx context.Context, tab string, act AgentAction) error
+	// Initiative wraps effortauto.ErrState for an action the initiative no longer takes
+	Initiative func(ctx context.Context, effortOID, action string) error
 }
 
 // keeps an open stream under cloudflared's 100 s idle cut; a var so tests can shorten it
@@ -85,6 +88,9 @@ func NewHandler(d Deps) http.Handler {
 	mux.HandleFunc("GET /api/agents/{tab}/stream", d.handleStream)
 	for _, kind := range []string{ActionSend, ActionStop, ActionApprove, ActionDeny} {
 		mux.Handle("POST /api/agents/{tab}/"+kind, d.handlerPost(d.handleAct(kind)))
+	}
+	for _, action := range []string{effortauto.Action_KeepGoing, effortauto.Action_Stop, effortauto.Action_Ack} {
+		mux.Handle("POST /api/initiatives/{id}/"+action, d.handlerPost(d.handleInitiative(action)))
 	}
 	static := http.FileServerFS(d.Static)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -120,29 +126,20 @@ func (d Deps) handlerPost(next http.HandlerFunc) http.Handler {
 }
 
 func (d Deps) handleWaiting(w http.ResponseWriter, r *http.Request) {
-	list, err := d.Waiting(r.Context())
+	waiting, err := d.Waiting(r.Context())
 	if err != nil {
 		log.Printf("remote mode: waiting list: %v\n", err)
 		handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	agents, err := d.Agents(r.Context())
+	if err != nil {
+		log.Printf("remote mode: agent list: %v\n", err)
+		handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	list := BuildList(waiting, agents)
 	list.VapidPublic = d.VapidPublic
-	if list.Questions == nil {
-		list.Questions = []WaitingQuestion{}
-	}
-	if list.Shown == nil {
-		list.Shown = []WaitingShown{}
-	}
-	if d.Agents != nil {
-		if list.Agents, err = d.Agents(r.Context()); err != nil {
-			log.Printf("remote mode: agent list: %v\n", err)
-			handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-			return
-		}
-	}
-	if list.Agents == nil {
-		list.Agents = []PhoneAgent{}
-	}
 	handlerWriteJSON(w, http.StatusOK, list)
 }
 
@@ -260,6 +257,21 @@ func handlerAgentResult(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		log.Printf("remote mode: %s: %v\n", r.URL.Path, err)
 		handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	}
+}
+
+func (d Deps) handleInitiative(action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		err := d.Initiative(r.Context(), r.PathValue("id"), action)
+		switch {
+		case err == nil:
+			handlerOK(w)
+		case errors.Is(err, effortauto.ErrState):
+			handlerWriteJSON(w, http.StatusConflict, map[string]string{"error": "that was already answered at the desk"})
+		default:
+			log.Printf("remote mode: %s: %v\n", r.URL.Path, err)
+			handlerWriteJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
 	}
 }
 
