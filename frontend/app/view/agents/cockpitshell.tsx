@@ -15,6 +15,7 @@ import type { AgentsViewModel } from "./agents";
 import { AgentSurface } from "./agentsurface";
 import { streamableTranscriptAgents } from "./agentsviewmodel";
 import { primeChannels } from "./channelsstore";
+import { cockpitViewAtomFor } from "./cockpitsessionstore";
 import { CockpitSurface } from "./cockpitsurface";
 import { DocReviewDialog } from "./docreviewdialog";
 import { docNotesAtom, pruneNotes } from "./docreviewnotes";
@@ -120,8 +121,9 @@ function AgentStreams({ model }: { model: AgentsViewModel }) {
     const shellTasks = useAtomValue(shellTasksByIdAtom);
     const subagents = useAtomValue(subagentsByIdAtom);
     const focusId = useAtomValue(model.focusIdAtom);
+    const tiled = new Set(useAtomValue(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id));
     useCardStreams(
-        streamableTranscriptAgents(agents, now, { shellTasks, subagents, focusId }).map((a) => ({
+        streamableTranscriptAgents(agents, now, { shellTasks, subagents, tiled, focusId }).map((a) => ({
             id: a.id,
             path: a.transcriptPath!,
             agent: a.agent,

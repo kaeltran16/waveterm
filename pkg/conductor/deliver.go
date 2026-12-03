@@ -72,6 +72,8 @@ type sessionState struct {
 	compactWorked bool
 	// compactResumed marks a compaction sent as a resume's message, whose session start is the resume's, not its end
 	compactResumed bool
+	// booting marks a session started again whose prompt has not opened its turn yet: typed text would be lost in it
+	booting bool
 	// busy is the busy mark last written to the block, nil before this process wrote one
 	busy *bool
 	// shareCheck is where the check of a finished compaction's share stands
@@ -137,6 +139,35 @@ func post(ctx context.Context, effortOID, line string) {
 	mu.Lock()
 	defer mu.Unlock()
 	deliverLocked(ctx, effortOID)
+}
+
+// Message takes a message for the conductor in the tab when typing it would lose it: a stopped conductor resumes its own
+// session with it, and one a line has just resumed is owed it like a line. taken is false for a session that takes typed
+// text, which the caller delivers to. On an error nothing was sent.
+func Message(ctx context.Context, tabId, text string) (taken bool, err error) {
+	oid, blockId := conductorOfStatus(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String())
+	if oid == "" {
+		return false, fmt.Errorf("tab %s holds no conductor", tabId)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	st := stateOf(blockId)
+	if sessionRunning(blockId) {
+		if !st.booting && !st.compactResumed {
+			return false, nil
+		}
+		if err := owe(ctx, oid, text); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	oweRestart(ctx, oid, blockId)
+	if err := agentworker.ResumeSession(ctx, tabId, text); err != nil {
+		return false, err
+	}
+	st.compactDone()
+	st.booting, st.idleTold = true, false
+	return true, nil
 }
 
 // owe appends the line to the initiative's Pending, persisted so a restart loses none.
@@ -205,7 +236,7 @@ func promptState(state string) bool {
 }
 
 // deliverLocked hands the conductor what it is owed: the lines joined into one message when it is at its prompt, a
-// resume of its own session with them when its process is stopped, nothing while it works. When freshDue, a fresh
+// resume of its own session with them when its process is stopped, nothing while it boots or works. When freshDue, a fresh
 // session in its tab carries them instead. When compactDue, a compaction goes first, typed or as the resume's message,
 // and the lines wait for it to finish. Lines leave Pending only once handed over. It reports whether it found nothing
 // to do.
@@ -239,7 +270,7 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		return false
 	}
 	st := stateOf(s.blockId)
-	if st.compactSent != 0 || !s.atPrompt() {
+	if st.booting || st.compactSent != 0 || !s.atPrompt() {
 		return len(lines) == 0 && st.compactSent == 0
 	}
 	// a compaction would free nothing, so none goes before the fresh session
@@ -319,6 +350,7 @@ func resumeLocked(ctx context.Context, e *waveobj.Effort, s *session, lines []st
 		log.Printf("conductor: resuming the conductor of initiative %s: %v", effortOID, err)
 		return
 	}
+	st.booting = true
 	if compact {
 		st.compacting(true)
 		return
@@ -342,6 +374,7 @@ func freshLocked(ctx context.Context, e *waveobj.Effort, s *session, st *session
 	}
 	log.Printf("conductor: started a fresh session for the conductor of initiative %s: its compaction stopped freeing room", e.OID)
 	st.compactDone()
+	st.booting = true
 	st.ctxPct, st.shareCheck, st.freshDue, st.freshHeld = 0, shareUnchecked, false, true
 	delivered(ctx, e.OID, s, lines)
 }

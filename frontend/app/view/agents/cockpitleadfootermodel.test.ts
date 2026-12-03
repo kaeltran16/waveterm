@@ -1,0 +1,111 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+import { describe, expect, it } from "vitest";
+import { leadLine, type LeadCount, type LeadLineInput } from "./cockpitleadfootermodel";
+import type { RunWait } from "./cockpitsessionmodel";
+
+const MIN = 60_000;
+const NOW = new Date(2026, 11, 3, 12, 0, 0).getTime();
+
+const run = { id: "r", oid: "r", status: "running", createdts: NOW - 60 * MIN } as Run;
+const task = (id: string, state: string, over: Partial<TaskNode> = {}): TaskNode => ({
+    id,
+    label: `Task ${id}`,
+    state,
+    ...over,
+});
+const dagOf = (tasks: TaskNode[]) => ({ tasks }) as TaskGroup;
+// merged, then running, then pending
+const plan = (merged: number, running: number, pending: number) =>
+    dagOf([
+        ...Array.from({ length: merged }, (_, i) => task(`m${i + 1}`, "done", { merged: true })),
+        ...Array.from({ length: running }, (_, i) => task(`r${i + 1}`, "running", { spawnedts: NOW - (i + 2) * MIN })),
+        ...Array.from({ length: pending }, (_, i) => task(`p${i + 1}`, "pending")),
+    ]);
+const input = (over: Partial<LeadLineInput>): LeadLineInput => ({
+    run,
+    dag: undefined,
+    digest: undefined,
+    wait: null,
+    ...over,
+});
+const yours = { runId: "r", owner: "you", short: "Final failed" } as RunWait;
+const count = (c: LeadCount | null) => (c == null ? null : `${c.before}${c.n}${c.after}`);
+
+describe("leadLine", () => {
+    it.each<[string, LeadLineInput, boolean, string, string | null]>([
+        ["before a plan", input({}), false, "Writing the plan", null],
+        ["before a plan, narrow", input({}), true, "Writing the plan", null],
+        [
+            "the first two running tasks and the rest",
+            input({ dag: plan(3, 7, 2) }),
+            false,
+            "Task r1, Task r2, 5 more",
+            "Task 4 of 12 · 7 workers",
+        ],
+        ["narrow: one task and the rest", input({ dag: plan(3, 7, 2) }), true, "Task r1, 6 more", "4/12 · 7 workers"],
+        ["two running: no more", input({ dag: plan(1, 2, 1) }), false, "Task r1, Task r2", "Task 2 of 4 · 2 workers"],
+        ["one worker", input({ dag: plan(1, 1, 1) }), false, "Task r1", "Task 2 of 3 · 1 worker"],
+        ["every task merged", input({ dag: plan(12, 0, 0) }), false, "All tasks merged", "12 of 12 tasks"],
+        ["every task merged, narrow", input({ dag: plan(12, 0, 0) }), true, "All tasks merged", "12/12"],
+        [
+            "nothing running before the end",
+            input({ dag: plan(2, 0, 2) }),
+            false,
+            "No task running",
+            "Task 3 of 4 · 0 workers",
+        ],
+        [
+            "merged, the final stage at work",
+            input({ dag: plan(2, 0, 0), digest: { final: { state: "running", step: "build" } } as DagStatusDigest }),
+            false,
+            "Final · build",
+            "2 of 2 tasks",
+        ],
+        [
+            "a wait on you",
+            input({ dag: plan(12, 0, 0), wait: yours }),
+            false,
+            "Final failed · waits on you",
+            "12 of 12 tasks",
+        ],
+        [
+            "a wait the lead holds",
+            input({ dag: plan(3, 7, 2), wait: { ...yours, owner: "conductor" } }),
+            false,
+            "Task r1, Task r2, 5 more",
+            "Task 4 of 12 · 7 workers",
+        ],
+    ])("%s", (_, lead, narrow, text, want) => {
+        const line = leadLine(lead, NOW, { narrow, pointed: null });
+        expect(line.text).toBe(text);
+        expect(line.detail).toBe("");
+        expect(count(line.count)).toBe(want);
+    });
+
+    it("waits on you in the waiting tone, and only then", () => {
+        expect(leadLine(input({ dag: plan(12, 0, 0), wait: yours }), NOW, { narrow: false, pointed: null }).yours).toBe(
+            true
+        );
+        expect(leadLine(input({ dag: plan(3, 7, 2) }), NOW, { narrow: false, pointed: null }).yours).toBe(false);
+    });
+
+    it.each<[string, number, string, string]>([
+        ["a merged task", 0, "Task m1", "merged"],
+        ["a running task: its state and time", 3, "Task r1", "running · 2m"],
+        ["a pending task: no time", 10, "Task p1", "queued"],
+    ])("pointing at %s", (_, i, text, detail) => {
+        const line = leadLine(input({ dag: plan(3, 7, 2), wait: yours }), NOW, { narrow: false, pointed: i });
+        expect(line.text).toBe(text);
+        expect(line.detail).toBe(detail);
+        expect(line.yours).toBe(false);
+        expect(count(line.count)).toBe("Task 4 of 12 · 7 workers");
+    });
+
+    it("rolls the count's number when a task merges", () => {
+        const before = leadLine(input({ dag: plan(3, 7, 2) }), NOW, { narrow: false, pointed: null }).count;
+        const after = leadLine(input({ dag: plan(4, 6, 2) }), NOW, { narrow: false, pointed: null }).count;
+        expect([before?.n, after?.n]).toEqual([4, 5]);
+    });
+});

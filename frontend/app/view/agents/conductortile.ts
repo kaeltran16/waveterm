@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The decisions behind a conductor's Cockpit tile: a session bound to an autonomous initiative shows the initiative's
-// title and project, a state word for where the initiative stands, the one header control that state allows, and
-// the card under its transcript while it is paused or at its check-in. The tile (cockpitthumbnail.tsx) draws them.
+// title and project, its state's word where the tile's own would not say it, the one header control that state allows,
+// the card under its transcript while it is paused or at its check-in, and a bar part per chunk. The tile
+// (cockpitthumbnail.tsx) and its footer draw them.
 
 import { shortRunId } from "./brainstormrunmodel";
-import { isLiveRun, type SessionState } from "./cockpitsessionmodel";
+import { isLiveRun } from "./cockpitsessionmodel";
 import { fmtClock } from "./runcompletion";
+import type { RowDot } from "./workspaceruntabmodel";
 
 const TAB_PREFIX = "tab:";
-
-// the chip faces a conductor's state word draws with: the session faces, plus paused
-export type ConductorFace = SessionState | "paused";
 
 export type ConductorControl = "pause" | "resume";
 
@@ -23,10 +22,8 @@ export type ConductorCard =
 export interface ConductorTileModel {
     title: string;
     project: string | undefined;
-    // the chunk the footer names
-    chunk: string | undefined;
-    // null: the session's own chip shows (the kickoff is an ordinary session with the human)
-    chip: { word: string; face: ConductorFace } | null;
+    // null: the word of the state the tile shows
+    word: string | null;
     // what the header's age counts from; null: the session's own age
     since: number | null;
     control: ConductorControl | null;
@@ -58,33 +55,30 @@ function pausedDetail(runs: Run[]): string {
     return `Runs ${ids.slice(0, -1).join(", ")} and ${ids[ids.length - 1]} finish; ${rest}`;
 }
 
-const neutral = (word: string) => ({ word, face: "watching" as const });
+export function chunkParts(effort: EffortSummary): RowDot[] {
+    return (effort.chunks ?? []).map((c) =>
+        c.status === "done" ? "merged" : c.status === "active" ? "working" : "waits"
+    );
+}
 
-export function conductorTile(effort: EffortSummary, session: SessionState, runs: Run[]): ConductorTileModel {
+export function conductorTile(effort: EffortSummary, runs: Run[]): ConductorTileModel {
     const a = effort.autonomy;
     const base: ConductorTileModel = {
         title: effort.title,
         project: effort.project,
-        chunk: effort.activechunk,
-        chip: null,
+        word: null,
         since: null,
         control: null,
         card: null,
     };
     switch (a?.state) {
         case "auto":
-            // a conductor's own question to the human still reads as one
-            return {
-                ...base,
-                chip: session === "asks" ? null : { word: "Working", face: "working" },
-                control: "pause",
-            };
+            return { ...base, control: "pause" };
         case "usage":
-            return { ...base, chip: neutral("Usage limit"), control: "pause" };
+            return { ...base, word: "Usage limit", control: "pause" };
         case "paused":
             return {
                 ...base,
-                chip: { word: "Paused", face: "paused" },
                 since: a.pausedts ?? null,
                 control: "resume",
                 card: {
@@ -96,7 +90,6 @@ export function conductorTile(effort: EffortSummary, session: SessionState, runs
         case "checkin":
             return {
                 ...base,
-                chip: { word: "Asks you", face: "asks" },
                 since: a.checkints ?? null,
                 card: {
                     kind: "checkin",
@@ -105,11 +98,11 @@ export function conductorTile(effort: EffortSummary, session: SessionState, runs
                 },
             };
         case "stopped":
-            return { ...base, chip: neutral("Stopping") };
+            return { ...base, word: "Stopping" };
         case "review":
-            return { ...base, chip: neutral("Review") };
+            return { ...base, word: "Review" };
         case "done":
-            return { ...base, chip: neutral("Done") };
+            return { ...base, word: "Done" };
     }
     return base;
 }

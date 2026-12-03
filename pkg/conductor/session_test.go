@@ -5,6 +5,9 @@ package conductor
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -205,15 +209,67 @@ func TestConductorThatExitsMidTurnIsOwedARestart(t *testing.T) {
 	}
 }
 
-// at boot no conductor's process survived, so each armed block is disarmed before a resync replays its prompt
-func TestStartLoopsDisarmsConductorsAtBoot(t *testing.T) {
-	f := fake(t)
-	c := f.conductor(t, false)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+// at boot no conductor's process survived: each armed block is disarmed before a resync replays its prompt, and each
+// conductor still at its initiative is listed again as of its transcript's last write
+func TestStartLoopsSettlesConductorsAtBoot(t *testing.T) {
+	idleAt := time.Now().Add(-72 * time.Hour).Truncate(time.Millisecond)
+	cases := []struct {
+		name    string
+		state   string
+		midTurn bool
+		listed  bool
+		owed    []string
+	}{
+		{"idle between wakes", waveobj.EffortAuto_Auto, false, true, nil},
+		{"paused", waveobj.EffortAuto_Paused, false, true, nil},
+		{"cut off mid-turn", waveobj.EffortAuto_Auto, true, true, []string{lineRestarted}},
+		{"its initiative done", waveobj.EffortAuto_Done, false, false, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, false)
+			c.edit(t, func(a *waveobj.EffortAutonomy) { a.State = tc.state })
+			transcript := filepath.Join(t.TempDir(), "sess.jsonl")
+			if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chtimes(transcript, idleAt, idleAt); err != nil {
+				t.Fatal(err)
+			}
+			meta := waveobj.MetaMapType{waveobj.MetaKey_AgentTranscriptPath: transcript, metaBusy: tc.midTurn}
+			if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Block, c.blockId), meta, false); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 
-	StartLoops(ctx)
-	if armed(t, c.blockId) {
-		t.Fatal("a conductor left armed at boot would replay its last prompt on a terminal resync")
+			StartLoops(ctx)
+			if armed(t, c.blockId) {
+				t.Error("a conductor left armed at boot would replay its last prompt on a terminal resync")
+			}
+			if got := f.startPrompts(); len(got) != 0 {
+				t.Errorf("boot started %q, want the process left stopped", got)
+			}
+			if got := c.pending(t); !slices.Equal(got, tc.owed) {
+				t.Errorf("owed %q, want %q", got, tc.owed)
+			}
+			events := wps.Broker.ReadEventHistory(wps.Event_AgentStatus, "block:"+c.blockId, 1)
+			if !tc.listed {
+				if len(events) != 0 {
+					t.Errorf("published %+v for a finished initiative", events)
+				}
+				return
+			}
+			if len(events) != 1 {
+				t.Fatalf("retained statuses %+v, want one", events)
+			}
+			got := events[0].Data.(baseds.AgentStatusData)
+			want := baseds.AgentStatusData{ORef: "block:" + c.blockId, State: baseds.AgentState_Idle, Agent: "claude",
+				Cwd: blockMeta(t, c.blockId).GetString(waveobj.MetaKey_CmdCwd, ""), TranscriptPath: transcript, Ts: idleAt.UnixMilli()}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("status %+v, want %+v", got, want)
+			}
+		})
 	}
 }

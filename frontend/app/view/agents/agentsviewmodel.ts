@@ -827,12 +827,18 @@ export function isRecentlyIdle(agent: AgentVM, now: number, graceMs = IDLE_GRACE
 
 /** pure: agents whose transcript stays streamed, on every surface. just-finished agents keep streaming
  *  through the idle grace window, so a fast final write cannot race the stop event; an agent standing by
- *  keeps its stream so its card and chips stay filled; the focused agent streams so the rail, the
+ *  keeps its stream so its card and chips stay filled; a session with a Cockpit tile (tiled) keeps its stream so
+ *  the tile shows its last turn however long it has been idle; the focused agent streams so the rail, the
  *  interrupted check and the idle reload have entries for it. roster order, no duplicates. */
 export function streamableTranscriptAgents(
     agents: AgentVM[],
     now: number,
-    opts: { shellTasks: Record<string, ShellTask[]>; subagents: Record<string, SubagentVM[]>; focusId?: string }
+    opts: {
+        shellTasks: Record<string, ShellTask[]>;
+        subagents: Record<string, SubagentVM[]>;
+        tiled: ReadonlySet<string>;
+        focusId?: string;
+    }
 ): AgentVM[] {
     const seen = new Set<string>();
     return agents.filter((a) => {
@@ -843,6 +849,7 @@ export function streamableTranscriptAgents(
             a.state === "asking" ||
             a.state === "working" ||
             isRecentlyIdle(a, now) ||
+            opts.tiled.has(a.id) ||
             isStandingBy(a.state, opts.shellTasks[a.id] ?? [], opts.subagents[a.id] ?? []) ||
             (a.id === opts.focusId && a.kind !== "terminal");
         if (wanted) {

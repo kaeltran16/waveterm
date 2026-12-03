@@ -6,6 +6,7 @@ import type { AgentEntry, AgentVM } from "./agentsviewmodel";
 import {
     askSummary,
     cockpitView,
+    conductorRead,
     defaultRun,
     fillEntries,
     isCockpitSession,
@@ -18,6 +19,7 @@ import {
     waitVerdict,
     type ConductorRead,
     type RunWait,
+    type SessionRow,
     type SessionState,
     type WaitTrack,
 } from "./cockpitsessionmodel";
@@ -37,16 +39,26 @@ const run = (over: Partial<Run>): Run =>
 const monitor: ShellTask = { id: "m", kind: "monitor", description: "wait" };
 const bgSub = { id: "s", type: "general", state: "working", background: true } as SubagentVM;
 
+const initiative = (state: string): EffortSummary =>
+    ({ oref: "effort:e1", title: "Conductor mode", autonomy: { state } }) as EffortSummary;
+const working = [{ id: "t-1", state: "running" }] as TaskNode[];
+const waitOn = (runId: string, owner: RunWait["owner"]) => ({ [runId]: { runId, owner } as RunWait });
+
 describe("sessionState", () => {
-    it.each<[string, AgentVM, ShellTask[], SubagentVM[], SessionState]>([
+    it.each<[string, AgentVM, ShellTask[], SubagentVM[], SessionState, Pick<SessionRow, "initiative" | "lead">?]>([
         ["asking", agent({ state: "asking" }), [], [], "asks"],
         ["idle with a monitor", agent({ state: "idle" }), [monitor], [], "watching"],
         ["idle with a background subagent", agent({ state: "idle" }), [], [bgSub], "watching"],
         ["plain idle", agent({ state: "idle" }), [], [], "turn"],
         ["working", agent({ state: "working" }), [], [], "working"],
         ["booting", agent({ state: "working", booting: true }), [], [], "working"],
-    ])("%s", (_, a, tasks, subs, want) => {
-        expect(sessionState(a, tasks, subs)).toBe(want);
+        ["an idle conductor in its kickoff", agent({}), [], [], "turn", { initiative: initiative("kickoff") }],
+        ["an idle conductor past its kickoff", agent({}), [], [], "watching", { initiative: initiative("auto") }],
+        ["an idle conductor once done", agent({}), [], [], "turn", { initiative: initiative("done") }],
+        ["an idle lead before its run has a dag", agent({}), [], [], "turn", { lead: run({ id: "r" }) }],
+        ["an idle lead once it has one", agent({}), [], [], "watching", { lead: run({ id: "r", dagoref: "d" }) }],
+    ])("%s", (_, a, tasks, subs, want, bound) => {
+        expect(sessionState(a, tasks, subs, bound)).toBe(want);
     });
 });
 
@@ -116,19 +128,64 @@ describe("cockpitView", () => {
         expect(v.sessions[0].runs).toEqual([]);
     });
 
-    it("makes a session bound to an initiative a conductor before it has any run", () => {
-        const initiative = { oref: "effort:e1", title: "Conductor mode", autonomy: { state: "auto" } } as EffortSummary;
-        const v = cockpitView({
-            sessions: [{ agent: conductor, state: "working" }],
-            runs: [],
-            sights: {},
-            loaded: true,
-            now: NOW,
-            conductors: { c: initiative },
-        });
-        expect(v.sessions[0].conductor).toBe(true);
-        expect(v.sessions[0].initiative).toBe(initiative);
-        expect(v.sessions[0].runs).toEqual([]);
+    it("lists the runs of a conductor's initiative beside those its transcript started", () => {
+        const runs = [
+            run({ id: "mine", conductoreffort: "e1", createdts: NOW - MIN }),
+            run({ id: "other", conductoreffort: "e2" }),
+            run({ id: "typed", origintranscript: conductor.transcriptPath }),
+        ];
+        const bound = { agent: conductor, state: "working" as SessionState, initiative: initiative("auto") };
+        expect(view(runs, [bound]).sessions[0].runs.map((r) => r.id)).toEqual(["mine", "typed"]);
+        expect(view([], [bound]).sessions[0].conductor).toBe(true);
+    });
+
+    const live = run({ id: "r1", conductoreffort: "e1" });
+    const dags = { r1: { tasks: working } as TaskGroup };
+    const bound = (state: string, session: SessionState, helpers = 0) => ({
+        agent: agent({ id: "c" }),
+        state: session,
+        initiative: initiative(state),
+        helpers,
+    });
+    const led = (session: SessionState) => ({ agent: agent({ id: "l" }), state: session, lead: live });
+    it.each<[string, SessionRow, Run[], Record<string, RunWait>, SessionState, Record<string, TaskGroup>?]>([
+        ["auto, nothing at work", bound("auto", "watching"), [], {}, "watching"],
+        ["auto with a live run", bound("auto", "watching"), [live], {}, "working"],
+        ["auto, its run held on it", bound("auto", "watching"), [live], waitOn("r1", "conductor"), "watching"],
+        [
+            "auto, its run held on it with a task still running",
+            bound("auto", "watching"),
+            [live],
+            waitOn("r1", "conductor"),
+            "working",
+            dags,
+        ],
+        ["auto with an agent it started at work", bound("auto", "watching", 1), [], {}, "working"],
+        [
+            "auto, a run waiting on you, over its own turn",
+            bound("auto", "working"),
+            [live],
+            waitOn("r1", "you"),
+            "turn",
+        ],
+        ["auto with an open question", bound("auto", "asks"), [live], waitOn("r1", "you"), "asks"],
+        ["kickoff: the session's own state", bound("kickoff", "turn"), [], {}, "turn"],
+        ["the check-in asks you", bound("checkin", "watching"), [], {}, "asks"],
+        ["paused, a run waiting on you", bound("paused", "watching"), [live], waitOn("r1", "you"), "watching"],
+        ["a lead whose run goes on", led("watching"), [live], {}, "watching"],
+        ["a lead whose run needs you", led("watching"), [live], waitOn("r1", "you"), "turn"],
+        ["a lead in its own turn while its run needs you", led("working"), [live], waitOn("r1", "you"), "working"],
+        ["a lead with an open question", led("asks"), [live], waitOn("r1", "you"), "asks"],
+    ])("tile state: %s", (_, row, runs, waits, want, taskGroups) => {
+        const v = cockpitView({ sessions: [row], runs, waits, dags: taskGroups, sights: {}, loaded: true, now: NOW });
+        expect(v.sessions.map((s) => s.state)).toEqual([want]);
+        expect(v.turnCount).toBe(want === "turn" || want === "asks" ? 1 : 0);
+    });
+
+    it("lists the run a lead leads once, loaded or not", () => {
+        const runs = view([live], [led("watching")]).sessions[0].runs;
+        expect(runs).toEqual([live]);
+        expect(view([], [led("watching")]).sessions[0].runs).toEqual([live]);
     });
 
     it("folds a session idle at first sight into idle, and counts only the grid's sessions on you", () => {
@@ -224,16 +281,27 @@ describe("askSummary", () => {
         ["one option", asking([q("Go?", 1)]), "asks", { question: "Go?", meta: "1 option · Space to answer" }],
         ["a prose ask with no question", agent({ state: "asking" }), "asks", null],
         ["an empty question list", asking([]), "asks", null],
-        ["a tile not on asks", asking([q("Go?", 2)]), "turn", null],
+        ["a question left from a turn it has ended", { ...asking([q("Go?", 2)]), state: "idle" }, "asks", null],
     ])("%s", (_, a, state, want) => {
         expect(askSummary({ agent: a, state, conductor: false, runs: [] })).toEqual(want);
     });
 });
 
 describe("observeSessions", () => {
-    const inIdle = (a: AgentVM, sights: ReturnType<typeof observeSessions>) =>
-        cockpitView({ sessions: [{ agent: a, state: "turn" }], runs: [], sights, loaded: true, now: NOW }).idle
-            .length === 1;
+    const inIdle = (a: AgentVM, sights: ReturnType<typeof observeSessions>, bound: Partial<SessionRow> = {}) =>
+        cockpitView({ sessions: [{ agent: a, state: "turn", ...bound }], runs: [], sights, loaded: true, now: NOW })
+            .idle.length === 1;
+
+    it.each<[string, Partial<SessionRow>, boolean]>([
+        ["a conductor", { initiative: initiative("auto") }, false],
+        ["a conductor in its kickoff", { initiative: initiative("kickoff") }, false],
+        ["a conductor whose initiative is done", { initiative: initiative("done") }, true],
+        ["a run's lead", { lead: run({ id: "r" }) }, false],
+    ])("idle at first sight, %s", (_, bound, want) => {
+        const a = agent({ id: "a", state: "idle", idleSince: NOW - 10 * MIN });
+        expect(inIdle(a, {}, bound)).toBe(want);
+        expect(inIdle(a, observeSessions({}, [a], NOW), bound)).toBe(want);
+    });
 
     it("dismisses a session idle at first sight until its next finished turn", () => {
         const a = agent({ id: "a", state: "idle", idleSince: NOW - 10 * MIN });
@@ -256,6 +324,25 @@ describe("observeSessions", () => {
         const seen = observeSessions({}, [idle], NOW);
         const asking = agent({ id: "a", state: "asking" });
         expect(inIdle(asking, observeSessions(seen, [asking], NOW + MIN))).toBe(false);
+    });
+});
+
+describe("conductorRead", () => {
+    const rows: SessionRow[] = [
+        { agent: agent({ id: "old", name: "old", transcriptPath: "C:\\t\\c.jsonl" }), state: "turn" },
+        { agent: agent({ id: "c", name: "con" }), state: "watching", initiative: initiative("auto") },
+    ];
+    it.each<[string, Partial<Run>, ConductorRead]>([
+        [
+            "by its initiative, over the session whose transcript started it",
+            { conductoreffort: "e1", origintranscript: "c:/t/c.jsonl" },
+            { kind: "live", name: "con", state: "watching" },
+        ],
+        ["by its transcript", { origintranscript: "c:/t/c.jsonl" }, { kind: "live", name: "old", state: "turn" }],
+        ["an initiative whose conductor is not here", { conductoreffort: "e2" }, { kind: "gone" }],
+        ["no conductor", {}, { kind: "none" }],
+    ])("%s", (_, over, want) => {
+        expect(conductorRead(run({ id: "r", ...over }), rows, null)).toEqual(want);
     });
 });
 

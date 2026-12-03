@@ -37,6 +37,28 @@ const LIB = `
 
 export const agentPage = (h, body) => h.ev(`(async () => { ${LIB} ${body} })()`);
 
+// The Cockpit header's "N on your turn" once its roll has settled. Its number is a TickNumber, which holds the
+// leaving and the coming value while it rolls, so a mid-roll read runs them together ("12" for 1 -> 2). Settled: the
+// tick holds one value and the text is the same over two frames. Waits up to ms; settled false means it never did,
+// and text is the last read.
+export const settledTurnCount = (h, ms) =>
+    agentPage(
+        h,
+        `const look = () => {
+            const el = document.querySelector("[data-cockpit-turn-count]");
+            return { one: (el?.querySelector(".tabular-nums")?.children.length ?? 0) <= 1, text: flat(el) };
+        };
+        const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+        let last = look();
+        const settled = await until(async () => {
+            const a = look();
+            await frame();
+            last = look();
+            return a.one && last.one && a.text === last.text;
+        }, ${ms});
+        return { settled, text: last.text };`
+    );
+
 // the roster the page held before the first setRoster stays in the page, so a second scenario cannot overwrite it
 export const setRoster = (h, roster) =>
     agentPage(

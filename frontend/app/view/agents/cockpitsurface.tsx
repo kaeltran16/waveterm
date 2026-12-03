@@ -35,12 +35,14 @@ import {
     hubRunCountsAtomFor,
     undismissSession,
 } from "./cockpitsessionstore";
-import { ambientEnterExit, ambientSlideOf, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
+import { ambientEnterExit, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
+import { ambientSlideOf } from "./cockpittilefooter";
 import { CockpitZoom } from "./cockpitzoom";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
 import { useCockpitKeyboard } from "./usecockpitkeyboard";
+import type { WorkspaceTab } from "./workspacemodel";
 
 // under this surface width the board takes each count's NARROW table
 const NARROW_PX = 1100;
@@ -98,12 +100,12 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
 
     // an asking session's ask leads its first paint until its live stream lands
     const askingKey = sessions
-        .filter((s) => s.state === "asks")
+        .filter((s) => s.agent.state === "asking")
         .map((s) => s.agent.id)
         .join(",");
     useEffect(() => {
         for (const s of sessions) {
-            if (s.state === "asks" && s.agent.transcriptPath) {
+            if (s.agent.state === "asking" && s.agent.transcriptPath) {
                 void ensurePreviousInfo(s.agent.id, s.agent.transcriptPath, s.agent.agent);
             }
         }
@@ -171,6 +173,17 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         globalStore.set(cockpitZoomAtom, id);
     };
     const unzoom = () => globalStore.set(cockpitZoomAtom, null);
+    // the tab this zoom was opened for, over the one a zoom shows by itself
+    const [zoomTab, setZoomTab] = useState<WorkspaceTab | null>(null);
+    useEffect(() => {
+        if (zoomId == null) {
+            setZoomTab(null);
+        }
+    }, [zoomId]);
+    const openTab = (id: string, tab: WorkspaceTab) => {
+        setZoomTab(tab);
+        globalStore.set(cockpitZoomAtom, id);
+    };
     const zoomIdle = (id: string) => {
         undismissSession(id);
         zoom(id);
@@ -285,10 +298,15 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
                                 now={now}
                                 cursorId={cursorId}
                                 zoomedId={zoomed ? zoomId : null}
-                                zoomBody={zoomed ? <CockpitZoom model={model} agent={zoomedSession.agent} /> : null}
+                                zoomBody={
+                                    zoomed ? (
+                                        <CockpitZoom model={model} agent={zoomedSession.agent} tab={zoomTab} />
+                                    ) : null
+                                }
                                 onSelect={setCursorId}
                                 onZoom={zoom}
                                 onUnzoom={unzoom}
+                                onOpenTab={openTab}
                             />
                         </div>
                     </div>

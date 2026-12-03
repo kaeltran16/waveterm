@@ -239,6 +239,7 @@ import { AUTO_NEW_SCENARIOS } from "./scenarios-auto-new.mjs";
 import { AUTO_HUB_SCENARIOS } from "./scenarios-auto-hub.mjs";
 import { AUTO_PLAN_SCENARIOS } from "./scenarios-auto-plan.mjs";
 import { AUTO_TILE_SCENARIOS } from "./scenarios-auto-tile.mjs";
+import { LEAD_TILE_SCENARIOS } from "./scenarios-lead-tile.mjs";
 import { AUTO_KICKOFF_SCENARIOS } from "./scenarios-auto-kickoff.mjs";
 import { CONDUCTOR_TREE_SCENARIOS } from "./scenarios-conductor-tree.mjs";
 import { HUB_LAYOUT_SCENARIOS } from "./scenarios-hub-layout.mjs";
@@ -468,6 +469,7 @@ export const SCENARIOS = [
     ...AUTO_HUB_SCENARIOS,
     ...AUTO_PLAN_SCENARIOS,
     ...AUTO_TILE_SCENARIOS,
+    ...LEAD_TILE_SCENARIOS,
     ...AUTO_KICKOFF_SCENARIOS,
     ...CONDUCTOR_TREE_SCENARIOS,
     ...HUB_LAYOUT_SCENARIOS,

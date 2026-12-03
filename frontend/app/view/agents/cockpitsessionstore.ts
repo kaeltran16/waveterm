@@ -8,6 +8,7 @@
 
 import { isEngineChild } from "@/app/cockpit/palette-data";
 import { globalStore } from "@/app/store/jotaiStore";
+import * as WOS from "@/app/store/wos";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { jsonDeepEqual } from "@/util/util";
@@ -27,6 +28,7 @@ import {
     isCockpitSession,
     isLiveRun,
     keepUnchangedSessions,
+    leadHasTile,
     observeSessions,
     runWaitOf,
     sessionState,
@@ -35,11 +37,12 @@ import {
     type CockpitView,
     type ConductorRead,
     type RunWait,
+    type SessionRow,
     type SessionSight,
-    type SessionState,
     type WaitTrack,
 } from "./cockpitsessionmodel";
 import { conductorsAtom } from "./conductorstore";
+import { leadAgentOf } from "./runlineage";
 import { shellTasksByIdAtom } from "./shelltasksstore";
 import { subagentsByIdAtom } from "./subagentsstore";
 
@@ -121,21 +124,36 @@ function perModel<T>(build: (model: AgentsViewModel) => Atom<T>): (model: Agents
     };
 }
 
-export interface SessionRow {
-    agent: AgentVM;
-    state: SessionState;
-}
-
-// every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs
+// every live session in roster order, dismissed ones included: a dismissed conductor still sees its runs. The lead of
+// a run that can bring you a decision is one; no other agent of a run is
 export const sessionsAtomFor = perModel<SessionRow[]>((model) =>
     steady(
         atom((get) => {
-            const roles = get(model.lineageAtom).roles;
+            const lineage = get(model.lineageAtom);
             const tasks = get(shellTasksByIdAtom);
             const subs = get(subagentsByIdAtom);
-            return get(model.agentsAtom)
-                .filter((a) => isCockpitSession(a, roles[a.id] != null))
-                .map((agent) => ({ agent, state: sessionState(agent, tasks[agent.id] ?? [], subs[agent.id] ?? []) }));
+            const conductors = get(conductorsAtom);
+            const agents = get(model.agentsAtom);
+            const ledBy = (a: AgentVM): Run | undefined => {
+                const role = lineage.roles[a.id];
+                // a relaunched run's old lead tab can live on beside the new one
+                if (role?.kind !== "lead" || leadAgentOf(lineage, agents, role.runId) !== a) {
+                    return undefined;
+                }
+                const run = get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", role.runId)));
+                return leadHasTile(run, lineage.runs[role.runId]?.dag) ? run : undefined;
+            };
+            return agents.flatMap((agent): SessionRow[] => {
+                const lead = ledBy(agent);
+                if (lead == null && !isCockpitSession(agent, lineage.roles[agent.id] != null)) {
+                    return [];
+                }
+                const initiative = conductors[agent.id];
+                const bound = { ...(lead != null ? { lead } : {}), ...(initiative != null ? { initiative } : {}) };
+                const state = sessionState(agent, tasks[agent.id] ?? [], subs[agent.id] ?? [], bound);
+                const helpers = agents.filter((a) => a.parentTabId === agent.id && a.state !== "idle" && !a.stopped);
+                return [{ agent, state, ...bound, ...(initiative != null ? { helpers: helpers.length } : {}) }];
+            });
         })
     )
 );
@@ -183,16 +201,31 @@ const waitsAtomFor = perModel<{ item: AttentionItem; wait: RunWait | null }[]>((
     )
 );
 
+// each run's most urgent open wait: one that is yours before one the conductor has, then the server's rank
+const runWaitsAtomFor = perModel<Record<string, RunWait>>((model) =>
+    atom((get) => {
+        const byRun: Record<string, RunWait> = {};
+        for (const { wait } of get(waitsAtomFor(model))) {
+            const held = wait != null ? byRun[wait.runId] : null;
+            if (wait != null && (held == null || (held.owner !== "you" && wait.owner === "you"))) {
+                byRun[wait.runId] = wait;
+            }
+        }
+        return byRun;
+    })
+);
+
 export const cockpitViewAtomFor = perModel<CockpitView>((model) =>
     selectAtom(
         atom((get) =>
             cockpitView({
                 sessions: get(sessionsAtomFor(model)),
                 runs: get(runIndexAtom).runs,
+                waits: get(runWaitsAtomFor(model)),
+                dags: Object.fromEntries(Object.values(get(model.lineageAtom).runs).map((r) => [r.runId, r.dag])),
                 sights: get(sessionSightAtom),
                 loaded: get(runsLoadedAtom),
                 now: get(model.structuralNowAtom),
-                conductors: get(conductorsAtom),
             })
         ),
         (view, prev?: CockpitView) => keepUnchangedSessions(prev, view),
@@ -218,19 +251,12 @@ export const hubRunCountsAtomFor = perModel<{ live: number; waits: number }>((mo
 
 const runWaitAtoms = new Map<string, Atom<RunWait | null>>();
 
-// the run's most urgent open wait: one that is yours before one the conductor has, then the server's rank
 export function runWaitAtom(runId: string): Atom<RunWait | null> {
     let a = runWaitAtoms.get(runId);
     if (a == null) {
         a = atom((get) => {
             const model = get(steppedModelAtom);
-            if (model == null) {
-                return null;
-            }
-            const waits = get(waitsAtomFor(model))
-                .map((w) => w.wait)
-                .filter((w) => w?.runId === runId);
-            return waits.find((w) => w.owner === "you") ?? waits[0] ?? null;
+            return model == null ? null : (get(runWaitsAtomFor(model))[runId] ?? null);
         });
         runWaitAtoms.set(runId, a);
     }
@@ -280,7 +306,7 @@ export const outwardAttentionAtomFor = perModel<OutwardItem[]>((model) =>
 function setSight(agentId: string, dismissedAt: number | null): void {
     globalStore.set(sessionSightAtom, (prev) => ({
         ...prev,
-        [agentId]: { prompted: true, state: null, ...prev[agentId], dismissedAt },
+        [agentId]: { prompted: true, state: null, ...prev[agentId], dismissedAt, quiet: false },
     }));
 }
 

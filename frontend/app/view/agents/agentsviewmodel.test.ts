@@ -561,7 +561,7 @@ describe("streamableTranscriptAgents", () => {
     const NOW = 1_000_000;
 
     const PAST_GRACE = NOW - 360_000;
-    const none = { shellTasks: {}, subagents: {} };
+    const none = { shellTasks: {}, subagents: {}, tiled: new Set<string>() };
     const ids = (agents: AgentVM[], opts: Parameters<typeof streamableTranscriptAgents>[2] = none) =>
         streamableTranscriptAgents(agents, NOW, opts).map((a) => a.id);
 
@@ -587,10 +587,18 @@ describe("streamableTranscriptAgents", () => {
             mk("sub", "idle", { transcriptPath: "/b.jsonl", idleSince: PAST_GRACE }),
         ];
         const opts = {
+            ...none,
             shellTasks: { shell: [{ id: "t1", kind: "shell" as const, description: "server" }] },
             subagents: { sub: [{ id: "s1", type: "general", state: "working" as const, background: true }] },
         };
         expect(ids(agents, opts)).toEqual(["shell", "sub"]);
+    });
+    it("keeps an agent with a Cockpit tile past grace", () => {
+        const agents = [
+            mk("tile", "idle", { transcriptPath: "/t.jsonl", idleSince: PAST_GRACE }),
+            mk("line", "idle", { transcriptPath: "/l.jsonl", idleSince: PAST_GRACE }),
+        ];
+        expect(ids(agents, { ...none, tiled: new Set(["tile"]) })).toEqual(["tile"]);
     });
     it("drops an idle agent past grace that is not focused", () => {
         const agents = [

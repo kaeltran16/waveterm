@@ -683,7 +683,8 @@ export const cockpitPolish = {
 
         // reduced motion from the window:reducedmotion setting alone, the OS query off: the loops and the ring as above,
         // and a one-shot fade (the cheatsheet modal's) landing at once on open and gone at once on close. The same
-        // modal opened first without reduced motion is the control: the probe must see it mid-fade
+        // modal opened first without reduced motion is the control: the probe must see it fade at either end. A long
+        // mount frame under load can outlast the entry fade, so the exit, measured from a settled modal, also counts
         let control = null;
         let setting = null;
         try {
@@ -710,9 +711,9 @@ export const cockpitPolish = {
             JSON.stringify(setting && { osQuery: setting.osQuery, ringMs: setting.ringMs })
         );
         rec(
-            `motion: under the window:reducedmotion setting alone a modal's one-shot fade lands fully shown within ${FADE_INSTANT_FRAMES} frames of mounting and leaves within ${FADE_INSTANT_FRAMES} on close, where without reduced motion the same fade is seen mid-way`,
+            `motion: under the window:reducedmotion setting alone a modal's one-shot fade lands fully shown within ${FADE_INSTANT_FRAMES} frames of mounting and leaves within ${FADE_INSTANT_FRAMES} on close, where without reduced motion the same modal is seen mid-fade on open or takes over ${FADE_INSTANT_FRAMES} to leave`,
             control != null &&
-                control.midway &&
+                (control.midway || (control.goneFrames != null && control.goneFrames > FADE_INSTANT_FRAMES)) &&
                 setting?.fade != null &&
                 setting.fade.landFrames != null &&
                 setting.fade.landFrames <= FADE_INSTANT_FRAMES &&
