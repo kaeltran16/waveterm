@@ -5,6 +5,8 @@
 // so the subagent interior and runs worker cards get the same auto-follow + jump-to-latest pill.
 
 import { PopoverReveal } from "@/app/element/popoverreveal";
+import { atoms } from "@/app/store/global";
+import { globalStore } from "@/app/store/jotaiStore";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { followGlides, glideStep, isNearBottom, stuckAfterScroll } from "./agentsviewmodel";
 
@@ -35,7 +37,7 @@ function restoreRowPlace(scroller: HTMLElement, rows: Element, place: RowPlace):
 }
 
 function reducedMotion(): boolean {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return globalStore.get(atoms.prefersReducedMotionAtom);
 }
 
 // A feed the host remounts (a new `mount`) has all new nodes, which the browser's scroll anchoring cannot follow, so

@@ -12,7 +12,6 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ArrowDownToLine, ArrowUpFromLine, CircleAlert, LoaderCircle, RotateCcw } from "lucide-react";
-import { MotionConfig } from "motion/react";
 import { buildFilesBindings } from "@/app/store/keybindings/bindings";
 import { useSurfaceListNav, type ListNavController } from "@/app/store/keybindings/listnav";
 import { useKeybindings } from "@/app/store/keybindings/store";
@@ -676,247 +675,240 @@ export function FilesSurface({ model }: { model: AgentsViewModel }) {
         );
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div ref={setSurfaceEl} data-files-surface className="absolute inset-0 flex min-h-0 flex-col">
-                {/* subject bar: which repository, and which range within it. The toolbar wraps because
-                    compare adds the ref picker to it: at the shipped 1000x700 its editing form plus the
-                    remote group need more than one row, and a nowrap row pays for that by squeezing the
-                    source picker from its 210px and pushing the group off the window edge. Wrapping costs a
-                    second line only at the width that cannot hold one; the summary truncates first. The
-                    negative margins let these 33-38px controls overhang the toolbar's padding, so a single
-                    row stays 52px. */}
-                <SurfaceToolbar
-                    title="Diff"
-                    fillActions
-                    actions={
-                        scope && ready ? (
-                            <>
-                                {refreshFailed ? (
-                                    <ToolbarFact>
-                                        <span data-files-refresh-failed>couldn’t refresh · showing the last read</span>
-                                    </ToolbarFact>
-                                ) : null}
-                                <ToolbarFact className="w-0 flex-1 justify-end">
-                                    <span data-files-range-summary className="truncate" title={summary}>
-                                        {summary}
-                                    </span>
+        <div ref={setSurfaceEl} data-files-surface className="absolute inset-0 flex min-h-0 flex-col">
+            {/* subject bar: which repository, and which range within it. The toolbar wraps because
+                compare adds the ref picker to it: at the shipped 1000x700 its editing form plus the
+                remote group need more than one row, and a nowrap row pays for that by squeezing the
+                source picker from its 210px and pushing the group off the window edge. Wrapping costs a
+                second line only at the width that cannot hold one; the summary truncates first. The
+                negative margins let these 33-38px controls overhang the toolbar's padding, so a single
+                row stays 52px. */}
+            <SurfaceToolbar
+                title="Diff"
+                fillActions
+                actions={
+                    scope && ready ? (
+                        <>
+                            {refreshFailed ? (
+                                <ToolbarFact>
+                                    <span data-files-refresh-failed>couldn’t refresh · showing the last read</span>
                                 </ToolbarFact>
-                                {/* a change list still loading has no folder to act in, and says nothing of a remote */}
-                                {remoteShown.push && state?.cwd ? (
-                                    <RemoteGroup
-                                        fetch={remoteShown.fetch ? fetchButton(remoteState, Date.now()) : null}
-                                        push={pushButton(state, remoteState, Date.now())}
-                                        onFetch={() => fireAndForget(() => runFetch(state.cwd!))}
-                                        onPush={() => fireAndForget(() => runPush(state.cwd!))}
-                                    />
-                                ) : null}
-                            </>
-                        ) : null
-                    }
-                >
-                    <div className="-my-[2px] w-[210px] rounded-[9px] bg-surface">
-                        <SourcePicker
-                            agents={agents}
-                            projects={projects}
-                            source={source}
-                            currentLabel={scope?.repo.label}
-                            onPickAgent={pickAgent}
-                            onPickProject={pickProject}
+                            ) : null}
+                            <ToolbarFact className="w-0 flex-1 justify-end">
+                                <span data-files-range-summary className="truncate" title={summary}>
+                                    {summary}
+                                </span>
+                            </ToolbarFact>
+                            {/* a change list still loading has no folder to act in, and says nothing of a remote */}
+                            {remoteShown.push && state?.cwd ? (
+                                <RemoteGroup
+                                    fetch={remoteShown.fetch ? fetchButton(remoteState, Date.now()) : null}
+                                    push={pushButton(state, remoteState, Date.now())}
+                                    onFetch={() => fireAndForget(() => runFetch(state.cwd!))}
+                                    onPush={() => fireAndForget(() => runPush(state.cwd!))}
+                                />
+                            ) : null}
+                        </>
+                    ) : null
+                }
+            >
+                <div className="-my-[2px] w-[210px] rounded-[9px] bg-surface">
+                    <SourcePicker
+                        agents={agents}
+                        projects={projects}
+                        source={source}
+                        currentLabel={scope?.repo.label}
+                        onPickAgent={pickAgent}
+                        onPickProject={pickProject}
+                    />
+                </div>
+                {scope && ready ? (
+                    <div className="-my-[2px]">
+                        <RangeStrip
+                            options={availableRanges(scope, {
+                                sessionStartTs: peekSessionStart(agent?.transcriptPath),
+                                sessionRef: state?.ref ?? "",
+                                isRepo: state?.isRepo !== false,
+                            })}
+                            active={scope.range}
+                            onPick={(r) =>
+                                r.kind === "compare"
+                                    ? startCompare()
+                                    : compareOn
+                                      ? (stopCompare(), setDiffRange(r))
+                                      : setDiffRange(r)
+                            }
                         />
                     </div>
-                    {scope && ready ? (
-                        <div className="-my-[2px]">
-                            <RangeStrip
-                                options={availableRanges(scope, {
-                                    sessionStartTs: peekSessionStart(agent?.transcriptPath),
-                                    sessionRef: state?.ref ?? "",
-                                    isRepo: state?.isRepo !== false,
-                                })}
-                                active={scope.range}
-                                onPick={(r) =>
-                                    r.kind === "compare"
-                                        ? startCompare()
-                                        : compareOn
-                                          ? (stopCompare(), setDiffRange(r))
-                                          : setDiffRange(r)
+                ) : null}
+                {compareOn && ready ? (
+                    <div className="-my-[4px]">
+                        <RefPicker
+                            base={compareRefs?.base ?? ""}
+                            head={compareRefs?.head ?? ""}
+                            branches={compareBranches}
+                            editing={pickerOpen}
+                            onEdit={() => setPickerOpen(true)}
+                            onApply={(b, h) => {
+                                setPickerOpen(false);
+                                const cwd = compareCwd() ?? state?.cwd;
+                                if (cwd) {
+                                    fireAndForget(() => setCompareRefs(cwd, b, h));
                                 }
-                            />
-                        </div>
-                    ) : null}
-                    {compareOn && ready ? (
-                        <div className="-my-[4px]">
-                            <RefPicker
-                                base={compareRefs?.base ?? ""}
-                                head={compareRefs?.head ?? ""}
-                                branches={compareBranches}
-                                editing={pickerOpen}
-                                onEdit={() => setPickerOpen(true)}
-                                onApply={(b, h) => {
-                                    setPickerOpen(false);
-                                    const cwd = compareCwd() ?? state?.cwd;
-                                    if (cwd) {
-                                        fireAndForget(() => setCompareRefs(cwd, b, h));
-                                    }
-                                }}
-                                onCancel={() => setPickerOpen(false)}
-                                onSwap={() => {
-                                    const cwd = compareCwd() ?? state?.cwd;
-                                    if (cwd) {
-                                        fireAndForget(() => swapCompareRefs(cwd));
-                                    }
-                                }}
-                            />
-                        </div>
-                    ) : null}
-                </SurfaceToolbar>
-
-                {!ready ? (
-                    <div className="flex min-h-0 flex-1 flex-col border-t border-edge-faint">
-                        <div className="min-h-0 flex-1">{notReady()}</div>
-                        {/* an ended agent's pending comments are still its batch to send */}
-                        {subject === "ended" ? <CommentSendBar model={model} /> : null}
+                            }}
+                            onCancel={() => setPickerOpen(false)}
+                            onSwap={() => {
+                                const cwd = compareCwd() ?? state?.cwd;
+                                if (cwd) {
+                                    fireAndForget(() => swapCompareRefs(cwd));
+                                }
+                            }}
+                        />
                     </div>
-                ) : (
-                    <>
-                        {restoreMsg ? (
-                            <SurfaceBanner
-                                data-restore-notice
-                                tone="neutral"
-                                icon={<RotateCcw size={14} />}
-                                action={{ label: "Start from the top", onClick: startFromTop }}
-                                onDismiss={dismissRestoreNotice}
-                            >
-                                <span className="min-w-0 flex-1 truncate text-ink-hi">{restoreMsg}</span>
-                            </SurfaceBanner>
-                        ) : null}
+                ) : null}
+            </SurfaceToolbar>
 
-                        {remoteBanner && state?.cwd ? (
-                            <GitFailureNotice
-                                title={remoteBanner.title}
-                                note={remoteBanner.note}
-                                failure={remoteBanner.failure}
-                                onRetry={() =>
-                                    fireAndForget(() =>
-                                        remoteBanner.action === "push" ? runPush(state.cwd!) : runFetch(state.cwd!)
-                                    )
-                                }
-                                onDismiss={() => dismissRemoteFailure(state.cwd!)}
-                            />
-                        ) : null}
+            {!ready ? (
+                <div className="flex min-h-0 flex-1 flex-col border-t border-edge-faint">
+                    <div className="min-h-0 flex-1">{notReady()}</div>
+                    {/* an ended agent's pending comments are still its batch to send */}
+                    {subject === "ended" ? <CommentSendBar model={model} /> : null}
+                </div>
+            ) : (
+                <>
+                    {restoreMsg ? (
+                        <SurfaceBanner
+                            data-restore-notice
+                            tone="neutral"
+                            icon={<RotateCcw size={14} />}
+                            action={{ label: "Start from the top", onClick: startFromTop }}
+                            onDismiss={dismissRestoreNotice}
+                        >
+                            <span className="min-w-0 flex-1 truncate text-ink-hi">{restoreMsg}</span>
+                        </SurfaceBanner>
+                    ) : null}
 
-                        {/* git listed the working tree's files but one it could not read failed every line
-                            count; the exit status is already inside git's text */}
-                        {state?.numstatError ? (
-                            <GitFailureNotice
-                                title="Line counts unavailable"
-                                note="the changed files are still listed"
-                                failure={{ command: "git diff --numstat", exitcode: -1, stderr: state.numstatError }}
-                                onRetry={() => fireAndForget(() => reloadChanges(state.cwd))}
-                            />
-                        ) : null}
+                    {remoteBanner && state?.cwd ? (
+                        <GitFailureNotice
+                            title={remoteBanner.title}
+                            note={remoteBanner.note}
+                            failure={remoteBanner.failure}
+                            onRetry={() =>
+                                fireAndForget(() =>
+                                    remoteBanner.action === "push" ? runPush(state.cwd!) : runFetch(state.cwd!)
+                                )
+                            }
+                            onDismiss={() => dismissRemoteFailure(state.cwd!)}
+                        />
+                    ) : null}
 
-                        {/* the detailed panel below says the same thing with git's own words behind it */}
-                        {loadError && historyFailure == null ? (
-                            <SurfaceError message="Couldn’t read this repository." />
-                        ) : null}
+                    {/* git listed the working tree's files but one it could not read failed every line
+                        count; the exit status is already inside git's text */}
+                    {state?.numstatError ? (
+                        <GitFailureNotice
+                            title="Line counts unavailable"
+                            note="the changed files are still listed"
+                            failure={{ command: "git diff --numstat", exitcode: -1, stderr: state.numstatError }}
+                            onRetry={() => fireAndForget(() => reloadChanges(state.cwd))}
+                        />
+                    ) : null}
 
-                        {/* a folded column has no room for the failure, so it says so here and stays until the
-                            read succeeds */}
-                        {historyFailedInColumn && layout === "rail" ? (
-                            <GitFailureNotice
-                                title="Couldn’t read the history"
-                                note="the working tree is still current"
-                                failure={historyFailure}
-                                onRetry={retryHistory}
-                            />
-                        ) : null}
+                    {/* the detailed panel below says the same thing with git's own words behind it */}
+                    {loadError && historyFailure == null ? (
+                        <SurfaceError message="Couldn’t read this repository." />
+                    ) : null}
 
-                        {/* a broken read is checked first (diffBody): it also reports isRepo:false, and showing it
-                            as an absent repository would hide the reason behind a screen that reads like normality */}
-                        {body === "whole-body-failure" ? (
-                            <GitFailurePanel failure={historyFailure} onRetry={() => retryHistory()} />
-                        ) : body === "not-a-repo" ? (
-                            <NotARepoPanel path={state.cwd} onChooseSource={chooseSource} />
-                        ) : (
-                            <div className="relative flex min-h-0 flex-1 border-t border-edge-faint">
-                                {layout === "column" ? (
-                                    <div
-                                        data-history-column
-                                        className="relative flex flex-none flex-col border-r border-edge-faint"
-                                        style={{ width: columnWidth }}
-                                    >
+                    {/* a folded column has no room for the failure, so it says so here and stays until the
+                        read succeeds */}
+                    {historyFailedInColumn && layout === "rail" ? (
+                        <GitFailureNotice
+                            title="Couldn’t read the history"
+                            note="the working tree is still current"
+                            failure={historyFailure}
+                            onRetry={retryHistory}
+                        />
+                    ) : null}
+
+                    {/* a broken read is checked first (diffBody): it also reports isRepo:false, and showing it
+                        as an absent repository would hide the reason behind a screen that reads like normality */}
+                    {body === "whole-body-failure" ? (
+                        <GitFailurePanel failure={historyFailure} onRetry={() => retryHistory()} />
+                    ) : body === "not-a-repo" ? (
+                        <NotARepoPanel path={state.cwd} onChooseSource={chooseSource} />
+                    ) : (
+                        <div className="relative flex min-h-0 flex-1 border-t border-edge-faint">
+                            {layout === "column" ? (
+                                <div
+                                    data-history-column
+                                    className="relative flex flex-none flex-col border-r border-edge-faint"
+                                    style={{ width: columnWidth }}
+                                >
+                                    <div className={cn("flex min-h-0 flex-col", noCommit ? "flex-1" : "flex-[6_1_0%]")}>
+                                        {historyColumn()}
+                                    </div>
+                                    {noCommit ? null : (
+                                        <div className="flex min-h-0 flex-[5_1_0%] flex-col border-t border-edge-mid bg-surface">
+                                            {commitPane()}
+                                        </div>
+                                    )}
+                                    <HistoryGrip
+                                        width={columnWidth}
+                                        max={historyMaxWidth(surfaceWidth)}
+                                        onChange={(w) => globalStore.set(historyWidthAtom, w)}
+                                    />
+                                </div>
+                            ) : (
+                                <>
+                                    <div className="flex w-[44px] flex-none flex-col border-r border-edge-faint">
+                                        {historyRail()}
+                                    </div>
+                                    {/* below the collapse width an expanded history is drawn over the panes, so
+                                        asking for it does not squeeze the diff pane to nothing */}
+                                    {layout === "overlay" ? (
                                         <div
-                                            className={cn(
-                                                "flex min-h-0 flex-col",
-                                                noCommit ? "flex-1" : "flex-[6_1_0%]"
-                                            )}
+                                            data-history-overlay
+                                            className="absolute bottom-0 left-[44px] top-0 z-20 flex flex-col border-r border-edge-faint bg-background shadow-popover"
+                                            style={{ width: overlayWidth }}
                                         >
                                             {historyColumn()}
                                         </div>
-                                        {noCommit ? null : (
-                                            <div className="flex min-h-0 flex-[5_1_0%] flex-col border-t border-edge-mid bg-surface">
-                                                {commitPane()}
-                                            </div>
-                                        )}
-                                        <HistoryGrip
-                                            width={columnWidth}
-                                            max={historyMaxWidth(surfaceWidth)}
-                                            onChange={(w) => globalStore.set(historyWidthAtom, w)}
-                                        />
-                                    </div>
-                                ) : (
-                                    <>
-                                        <div className="flex w-[44px] flex-none flex-col border-r border-edge-faint">
-                                            {historyRail()}
+                                    ) : null}
+                                    {noCommit ? null : (
+                                        <div className="flex w-[300px] flex-none flex-col border-r border-edge-faint bg-surface">
+                                            {commitPane()}
                                         </div>
-                                        {/* below the collapse width an expanded history is drawn over the panes, so
-                                            asking for it does not squeeze the diff pane to nothing */}
-                                        {layout === "overlay" ? (
-                                            <div
-                                                data-history-overlay
-                                                className="absolute bottom-0 left-[44px] top-0 z-20 flex flex-col border-r border-edge-faint bg-background shadow-popover"
-                                                style={{ width: overlayWidth }}
-                                            >
-                                                {historyColumn()}
-                                            </div>
-                                        ) : null}
-                                        {noCommit ? null : (
-                                            <div className="flex w-[300px] flex-none flex-col border-r border-edge-faint bg-surface">
-                                                {commitPane()}
-                                            </div>
-                                        )}
-                                    </>
-                                )}
-                                <div className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
-                                    {noCommit && !canPick ? null : (
-                                        <DiffPane
-                                            path={shownPath}
-                                            adds={selectedChange?.adds ?? 0}
-                                            dels={selectedChange?.dels ?? 0}
-                                            // "Open in Code" wants only the repository: the Code surface always shows
-                                            // the working-tree file, and says so itself when the path is gone
-                                            repoCwd={state?.cwd ?? null}
-                                            nothingToCompare={
-                                                compareOn &&
-                                                compareSelection === AGGREGATE &&
-                                                compareChanges != null &&
-                                                compareChanges.files.length === 0
-                                                    ? { base: compareRefs?.base ?? "", head: compareRefs?.head ?? "" }
-                                                    : null
-                                            }
-                                            noCommit={noCommit}
-                                            lineCounts={lineCounts}
-                                            model={model}
-                                        />
                                     )}
-                                    <CommentSendBar model={model} />
-                                </div>
+                                </>
+                            )}
+                            <div className="isolate flex min-h-0 min-w-0 flex-1 flex-col">
+                                {noCommit && !canPick ? null : (
+                                    <DiffPane
+                                        path={shownPath}
+                                        adds={selectedChange?.adds ?? 0}
+                                        dels={selectedChange?.dels ?? 0}
+                                        // "Open in Code" wants only the repository: the Code surface always shows
+                                        // the working-tree file, and says so itself when the path is gone
+                                        repoCwd={state?.cwd ?? null}
+                                        nothingToCompare={
+                                            compareOn &&
+                                            compareSelection === AGGREGATE &&
+                                            compareChanges != null &&
+                                            compareChanges.files.length === 0
+                                                ? { base: compareRefs?.base ?? "", head: compareRefs?.head ?? "" }
+                                                : null
+                                        }
+                                        noCommit={noCommit}
+                                        lineCounts={lineCounts}
+                                        model={model}
+                                    />
+                                )}
+                                <CommentSendBar model={model} />
                             </div>
-                        )}
-                    </>
-                )}
-            </div>
-        </MotionConfig>
+                        </div>
+                    )}
+                </>
+            )}
+        </div>
     );
 }
 

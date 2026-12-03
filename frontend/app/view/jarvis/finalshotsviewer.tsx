@@ -15,7 +15,7 @@ import { buildFinalShotsBindings } from "@/app/store/keybindings/bindings";
 import { useKeybindings } from "@/app/store/keybindings/store";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, motion, MotionConfig, type Variants } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -199,84 +199,82 @@ export function FinalShotsViewer({
 
     // portaled: the run sheet's panel is transformed, which would make it the containing block of a fixed child
     return createPortal(
-        <MotionConfig reducedMotion="user">
+        <motion.div
+            variants={modalBackdrop}
+            initial="initial"
+            animate="animate"
+            className="fixed inset-0 z-[70] bg-black/60"
+            onMouseDown={(e) => {
+                if (e.target === e.currentTarget) {
+                    onClose();
+                }
+            }}
+        >
             <motion.div
-                variants={modalBackdrop}
-                initial="initial"
-                animate="animate"
-                className="fixed inset-0 z-[70] bg-black/60"
-                onMouseDown={(e) => {
-                    if (e.target === e.currentTarget) {
-                        onClose();
-                    }
-                }}
+                ref={panelRef}
+                variants={modalPanel}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Final check screenshots"
+                tabIndex={-1}
+                data-final-shots-viewer=""
+                className="absolute inset-4 flex flex-col overflow-hidden rounded-xl border border-edge-mid bg-modalbg text-foreground shadow-popover outline-none"
             >
-                <motion.div
-                    ref={panelRef}
-                    variants={modalPanel}
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label="Final check screenshots"
-                    tabIndex={-1}
-                    data-final-shots-viewer=""
-                    className="absolute inset-4 flex flex-col overflow-hidden rounded-xl border border-edge-mid bg-modalbg text-foreground shadow-popover outline-none"
-                >
-                    <ViewerHeader rounds={rounds} round={round} onPick={pickRound} onClose={onClose} />
-                    {round == null || round.scenarios.length === 0 ? (
+                <ViewerHeader rounds={rounds} round={round} onPick={pickRound} onClose={onClose} />
+                {round == null || round.scenarios.length === 0 ? (
+                    <motion.div
+                        key={`empty:${round?.round}`}
+                        variants={viewFade}
+                        initial={mounted.current ? "initial" : false}
+                        animate="animate"
+                        data-final-shots-empty=""
+                        className="flex flex-1 items-center justify-center text-xs text-ink-mid"
+                    >
+                        {emptyRoundText(
+                            [...(group.pastfinals ?? []), group.final].find(
+                                (f) => f != null && f.round === round?.round
+                            )
+                        )}
+                    </motion.div>
+                ) : (
+                    <>
+                        <ScenarioTabs round={round} current={s} onPick={pickScenario} />
                         <motion.div
-                            key={`empty:${round?.round}`}
+                            key={`${round.round}:${s}`}
+                            data-final-shots-view=""
                             variants={viewFade}
                             initial={mounted.current ? "initial" : false}
                             animate="animate"
-                            data-final-shots-empty=""
-                            className="flex flex-1 items-center justify-center text-xs text-ink-mid"
+                            className="flex min-h-0 flex-1"
                         >
-                            {emptyRoundText(
-                                [...(group.pastfinals ?? []), group.final].find(
-                                    (f) => f != null && f.round === round?.round
-                                )
-                            )}
+                            <div className="flex min-w-0 flex-1 flex-col bg-surface-code">
+                                {file == null ? (
+                                    // a scenario that threw before its first screenshot
+                                    <>
+                                        <ShotToolbar buttons={buttons} />
+                                        <Stage zoom={zoom}>
+                                            <span className="text-xs text-ink-mid">No screenshot</span>
+                                        </Stage>
+                                    </>
+                                ) : (
+                                    <Shot
+                                        path={shotPath(round, file)}
+                                        file={file}
+                                        pos={`${k + 1} of ${scenario.files.length}`}
+                                        dir={sel.dir}
+                                        zoom={zoom}
+                                        onToggleZoom={handlers.zoom}
+                                        buttons={buttons}
+                                    />
+                                )}
+                                <Filmstrip round={round} scenario={scenario} current={k} onPick={pickShot} />
+                            </div>
+                            <StepsDrawer open={stepsOpen} scenario={scenario} />
                         </motion.div>
-                    ) : (
-                        <>
-                            <ScenarioTabs round={round} current={s} onPick={pickScenario} />
-                            <motion.div
-                                key={`${round.round}:${s}`}
-                                data-final-shots-view=""
-                                variants={viewFade}
-                                initial={mounted.current ? "initial" : false}
-                                animate="animate"
-                                className="flex min-h-0 flex-1"
-                            >
-                                <div className="flex min-w-0 flex-1 flex-col bg-surface-code">
-                                    {file == null ? (
-                                        // a scenario that threw before its first screenshot
-                                        <>
-                                            <ShotToolbar buttons={buttons} />
-                                            <Stage zoom={zoom}>
-                                                <span className="text-xs text-ink-mid">No screenshot</span>
-                                            </Stage>
-                                        </>
-                                    ) : (
-                                        <Shot
-                                            path={shotPath(round, file)}
-                                            file={file}
-                                            pos={`${k + 1} of ${scenario.files.length}`}
-                                            dir={sel.dir}
-                                            zoom={zoom}
-                                            onToggleZoom={handlers.zoom}
-                                            buttons={buttons}
-                                        />
-                                    )}
-                                    <Filmstrip round={round} scenario={scenario} current={k} onPick={pickShot} />
-                                </div>
-                                <StepsDrawer open={stepsOpen} scenario={scenario} />
-                            </motion.div>
-                        </>
-                    )}
-                </motion.div>
+                    </>
+                )}
             </motion.div>
-        </MotionConfig>,
+        </motion.div>,
         document.body
     );
 }

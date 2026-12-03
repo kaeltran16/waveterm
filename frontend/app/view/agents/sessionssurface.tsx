@@ -20,7 +20,7 @@ import { cn, fireAndForget, keepUnchanged } from "@/util/util";
 import { atom, useAtom, useAtomValue, type Atom } from "jotai";
 import { selectAtom } from "jotai/utils";
 import { Activity, Check, Copy, Pin, PinOff, Search, Workflow } from "lucide-react";
-import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
@@ -439,216 +439,209 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const detailKind = selRun ? "run" : selSession ? "solo" : "feed";
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex h-full min-h-0 flex-col bg-background">
-                <SurfaceToolbar
-                    title="Sessions"
-                    actions={
-                        <div
-                            role="group"
-                            aria-label="Status filter"
-                            className="flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+        <div className="flex h-full min-h-0 flex-col bg-background">
+            <SurfaceToolbar
+                title="Sessions"
+                actions={
+                    <div
+                        role="group"
+                        aria-label="Status filter"
+                        className="flex items-center gap-0.5 rounded-lg border border-border bg-surface p-0.5"
+                    >
+                        {FILTERS.map((f) => (
+                            <button
+                                key={f.key}
+                                type="button"
+                                aria-pressed={filter === f.key}
+                                onClick={() => setFilter(f.key)}
+                                className={cn(
+                                    "flex cursor-pointer items-center gap-1.5 rounded-[6px] px-[11px] py-[5px] text-[11.5px] font-semibold",
+                                    filter === f.key ? "bg-accentbg text-primary" : "text-ink-mid hover:text-primary"
+                                )}
+                            >
+                                {f.label}
+                                {f.key === "needs" && needsCount > 0 ? (
+                                    <span className="font-mono text-[10.5px] text-asking">{needsCount}</span>
+                                ) : null}
+                            </button>
+                        ))}
+                    </div>
+                }
+            >
+                {liveCount > 0 ? (
+                    <ToolbarFact>
+                        <span className="h-1.5 w-1.5 pulse-dot rounded-full bg-working" />
+                        {liveCount} {liveCount === 1 ? "agent" : "agents"} live
+                    </ToolbarFact>
+                ) : null}
+                <ToolbarFact>last {SESSIONS_WINDOW_DAYS} days</ToolbarFact>
+            </SurfaceToolbar>
+
+            {loadError ? (
+                <SurfaceError message="Couldn’t load sessions." onRetry={() => fireAndForget(loadSessionsArchive)} />
+            ) : null}
+
+            <div className="flex min-h-0 flex-1">
+                {/* layoutScroll: the cards' layout animations read a cursor scroll as scroll, not as every card moving.
+                    LayoutGroup: a memoized card that skips a render still measures when the list moves */}
+                <LayoutGroup>
+                    <motion.div
+                        layoutScroll
+                        ref={listRef}
+                        data-sessions-list=""
+                        className="flex w-[380px] flex-none flex-col gap-1.5 overflow-y-auto border-r border-edge-faint p-3 pb-10"
+                    >
+                        <SearchHeader
+                            query={query}
+                            setQuery={setQuery}
+                            runAgents={runAgents}
+                            setRunAgents={setRunAgents}
+                            summary={summary}
+                            incomplete={searching && search.incomplete}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => setSel("all")}
+                            className={cn(
+                                "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-[9px] text-left",
+                                sel === "all"
+                                    ? "border-accent bg-surface-selected"
+                                    : "border-border bg-surface hover:bg-surface-hover"
+                            )}
                         >
-                            {FILTERS.map((f) => (
+                            <Activity size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-hidden />
+                            <span className="flex-1 text-[12.5px] font-semibold text-secondary">All activity</span>
+                            <span className="font-mono text-[10.5px] text-muted">
+                                {totalEvents(scopedSessions)} events
+                            </span>
+                        </button>
+
+                        {searching && search.error != null ? (
+                            <div
+                                data-sessions-search-error=""
+                                className="mt-3 flex items-center gap-2 px-1 text-[12px] text-error"
+                            >
+                                <span className="flex-1">Search failed: {search.error}</span>
                                 <button
-                                    key={f.key}
                                     type="button"
-                                    aria-pressed={filter === f.key}
-                                    onClick={() => setFilter(f.key)}
+                                    onClick={search.retry}
+                                    className="cursor-pointer rounded-[6px] border border-border px-2 py-[3px] text-[11px] text-secondary hover:text-primary"
+                                >
+                                    Retry
+                                </button>
+                            </div>
+                        ) : base == null || (searching && results == null) || readingEmpty ? (
+                            <SkeletonRows className="mt-3 min-h-0 flex-1 space-y-[7px]">
+                                {(i) => <SkeletonLine key={i} className="h-[58px] rounded-[10px]" />}
+                            </SkeletonRows>
+                        ) : searching && groups.length === 0 ? (
+                            <div
+                                data-sessions-search-empty=""
+                                className="mt-6 px-1 text-center text-[12.5px] text-muted"
+                            >
+                                No sessions match “{query.trim()}”.
+                            </div>
+                        ) : groups.length === 0 ? (
+                            <div data-sessions-empty="" className="mt-6">
+                                <SurfaceEmptyState
+                                    title={empty.title}
+                                    body={empty.body}
+                                    action={
+                                        empty.action === "show-all"
+                                            ? { label: "Show all", onClick: () => setFilter("all") }
+                                            : empty.action === "new-agent"
+                                              ? {
+                                                    label: "New agent",
+                                                    onClick: () => globalStore.set(model.newAgentOpenAtom, true),
+                                                }
+                                              : undefined
+                                    }
+                                />
+                            </div>
+                        ) : (
+                            paged.map((g) => (
+                                <div
+                                    key={g.key}
+                                    data-sessions-group={g.key}
+                                    data-sessions-search-pending={searchPending ? "" : undefined}
                                     className={cn(
-                                        "flex cursor-pointer items-center gap-1.5 rounded-[6px] px-[11px] py-[5px] text-[11.5px] font-semibold",
-                                        filter === f.key
-                                            ? "bg-accentbg text-primary"
-                                            : "text-ink-mid hover:text-primary"
+                                        "flex flex-col gap-1.5 transition-opacity",
+                                        searchPending && "opacity-60"
                                     )}
                                 >
-                                    {f.label}
-                                    {f.key === "needs" && needsCount > 0 ? (
-                                        <span className="font-mono text-[10.5px] text-asking">{needsCount}</span>
-                                    ) : null}
-                                </button>
-                            ))}
-                        </div>
-                    }
-                >
-                    {liveCount > 0 ? (
-                        <ToolbarFact>
-                            <span className="h-1.5 w-1.5 pulse-dot rounded-full bg-working" />
-                            {liveCount} {liveCount === 1 ? "agent" : "agents"} live
-                        </ToolbarFact>
-                    ) : null}
-                    <ToolbarFact>last {SESSIONS_WINDOW_DAYS} days</ToolbarFact>
-                </SurfaceToolbar>
-
-                {loadError ? (
-                    <SurfaceError
-                        message="Couldn’t load sessions."
-                        onRetry={() => fireAndForget(loadSessionsArchive)}
-                    />
-                ) : null}
-
-                <div className="flex min-h-0 flex-1">
-                    {/* layoutScroll: the cards' layout animations read a cursor scroll as scroll, not as every card moving.
-                        LayoutGroup: a memoized card that skips a render still measures when the list moves */}
-                    <LayoutGroup>
-                        <motion.div
-                            layoutScroll
-                            ref={listRef}
-                            data-sessions-list=""
-                            className="flex w-[380px] flex-none flex-col gap-1.5 overflow-y-auto border-r border-edge-faint p-3 pb-10"
-                        >
-                            <SearchHeader
-                                query={query}
-                                setQuery={setQuery}
-                                runAgents={runAgents}
-                                setRunAgents={setRunAgents}
-                                summary={summary}
-                                incomplete={searching && search.incomplete}
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setSel("all")}
-                                className={cn(
-                                    "flex w-full cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-[9px] text-left",
-                                    sel === "all"
-                                        ? "border-accent bg-surface-selected"
-                                        : "border-border bg-surface hover:bg-surface-hover"
-                                )}
-                            >
-                                <Activity size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-hidden />
-                                <span className="flex-1 text-[12.5px] font-semibold text-secondary">All activity</span>
-                                <span className="font-mono text-[10.5px] text-muted">
-                                    {totalEvents(scopedSessions)} events
-                                </span>
-                            </button>
-
-                            {searching && search.error != null ? (
-                                <div
-                                    data-sessions-search-error=""
-                                    className="mt-3 flex items-center gap-2 px-1 text-[12px] text-error"
-                                >
-                                    <span className="flex-1">Search failed: {search.error}</span>
-                                    <button
-                                        type="button"
-                                        onClick={search.retry}
-                                        className="cursor-pointer rounded-[6px] border border-border px-2 py-[3px] text-[11px] text-secondary hover:text-primary"
-                                    >
-                                        Retry
-                                    </button>
-                                </div>
-                            ) : base == null || (searching && results == null) || readingEmpty ? (
-                                <SkeletonRows className="mt-3 min-h-0 flex-1 space-y-[7px]">
-                                    {(i) => <SkeletonLine key={i} className="h-[58px] rounded-[10px]" />}
-                                </SkeletonRows>
-                            ) : searching && groups.length === 0 ? (
-                                <div
-                                    data-sessions-search-empty=""
-                                    className="mt-6 px-1 text-center text-[12.5px] text-muted"
-                                >
-                                    No sessions match “{query.trim()}”.
-                                </div>
-                            ) : groups.length === 0 ? (
-                                <div data-sessions-empty="" className="mt-6">
-                                    <SurfaceEmptyState
-                                        title={empty.title}
-                                        body={empty.body}
-                                        action={
-                                            empty.action === "show-all"
-                                                ? { label: "Show all", onClick: () => setFilter("all") }
-                                                : empty.action === "new-agent"
-                                                  ? {
-                                                        label: "New agent",
-                                                        onClick: () => globalStore.set(model.newAgentOpenAtom, true),
-                                                    }
-                                                  : undefined
-                                        }
-                                    />
-                                </div>
-                            ) : (
-                                paged.map((g) => (
-                                    <div
-                                        key={g.key}
-                                        data-sessions-group={g.key}
-                                        data-sessions-search-pending={searchPending ? "" : undefined}
-                                        className={cn(
-                                            "flex flex-col gap-1.5 transition-opacity",
-                                            searchPending && "opacity-60"
-                                        )}
-                                    >
-                                        <div className="flex items-center gap-2.5 px-1 pb-0.5 pt-3">
-                                            <span className={cn(REGION_LABEL, "text-muted")}>{g.label}</span>
-                                            <div className="h-px flex-1 bg-edge-faint" />
-                                            <span className="font-mono text-[10.5px] text-muted">{g.total}</span>
-                                        </div>
-                                        <AnimatePresence initial={false} mode="popLayout">
-                                            {g.items.map((r) =>
-                                                r.run ? (
-                                                    <RunCard
-                                                        key={r.key}
-                                                        row={r}
-                                                        active={viewRunId === r.run.group.runId}
-                                                        member={member}
-                                                        nowAtom={model.nowAtom}
-                                                        match={matches?.get(r.key)}
-                                                        acts={cardActs}
-                                                    />
-                                                ) : (
-                                                    <SoloCard
-                                                        key={r.key}
-                                                        row={r}
-                                                        active={sel === r.key}
-                                                        nowAtom={model.nowAtom}
-                                                        match={matches?.get(r.key)}
-                                                        acts={cardActs}
-                                                    />
-                                                )
-                                            )}
-                                        </AnimatePresence>
+                                    <div className="flex items-center gap-2.5 px-1 pb-0.5 pt-3">
+                                        <span className={cn(REGION_LABEL, "text-muted")}>{g.label}</span>
+                                        <div className="h-px flex-1 bg-edge-faint" />
+                                        <span className="font-mono text-[10.5px] text-muted">{g.total}</span>
                                     </div>
-                                ))
-                            )}
-                            <div ref={listPage.sentinelRef} className="h-px flex-none" />
-                            {base != null && incomplete ? (
-                                <div data-sessions-loading="" className="px-1 pt-2 text-[12px] text-muted">
-                                    Loading older sessions…
+                                    <AnimatePresence initial={false} mode="popLayout">
+                                        {g.items.map((r) =>
+                                            r.run ? (
+                                                <RunCard
+                                                    key={r.key}
+                                                    row={r}
+                                                    active={viewRunId === r.run.group.runId}
+                                                    member={member}
+                                                    nowAtom={model.nowAtom}
+                                                    match={matches?.get(r.key)}
+                                                    acts={cardActs}
+                                                />
+                                            ) : (
+                                                <SoloCard
+                                                    key={r.key}
+                                                    row={r}
+                                                    active={sel === r.key}
+                                                    nowAtom={model.nowAtom}
+                                                    match={matches?.get(r.key)}
+                                                    acts={cardActs}
+                                                />
+                                            )
+                                        )}
+                                    </AnimatePresence>
                                 </div>
-                            ) : null}
-                        </motion.div>
-                    </LayoutGroup>
+                            ))
+                        )}
+                        <div ref={listPage.sentinelRef} className="h-px flex-none" />
+                        {base != null && incomplete ? (
+                            <div data-sessions-loading="" className="px-1 pt-2 text-[12px] text-muted">
+                                Loading older sessions…
+                            </div>
+                        ) : null}
+                    </motion.div>
+                </LayoutGroup>
 
-                    <div className="flex min-w-0 flex-1 flex-col px-8 py-[22px]">
-                        <AnimatePresence mode="wait" initial={false}>
-                            <motion.div
-                                key={detailKind}
-                                className="flex min-h-0 flex-1 flex-col"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
-                            >
-                                {selRun && selMember ? (
-                                    <RunDetail
-                                        model={model}
-                                        view={selRun.view}
-                                        member={selMember}
-                                        memberSession={selMemberSession}
-                                    />
-                                ) : selSession ? (
-                                    <SoloDetail model={model} session={selSession} />
-                                ) : (
-                                    <MergedFeed
-                                        list={scopedSessions}
-                                        titles={runTitles}
-                                        nowAtom={model.nowAtom}
-                                        onOpen={openSession}
-                                    />
-                                )}
-                            </motion.div>
-                        </AnimatePresence>
-                    </div>
+                <div className="flex min-w-0 flex-1 flex-col px-8 py-[22px]">
+                    <AnimatePresence mode="wait" initial={false}>
+                        <motion.div
+                            key={detailKind}
+                            className="flex min-h-0 flex-1 flex-col"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
+                        >
+                            {selRun && selMember ? (
+                                <RunDetail
+                                    model={model}
+                                    view={selRun.view}
+                                    member={selMember}
+                                    memberSession={selMemberSession}
+                                />
+                            ) : selSession ? (
+                                <SoloDetail model={model} session={selSession} />
+                            ) : (
+                                <MergedFeed
+                                    list={scopedSessions}
+                                    titles={runTitles}
+                                    nowAtom={model.nowAtom}
+                                    onOpen={openSession}
+                                />
+                            )}
+                        </motion.div>
+                    </AnimatePresence>
                 </div>
             </div>
-        </MotionConfig>
+        </div>
     );
 }
 

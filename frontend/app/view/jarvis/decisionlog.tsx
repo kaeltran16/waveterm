@@ -8,7 +8,7 @@ import { DialogButton } from "@/app/modals/dialogbutton";
 import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { MotionConfig, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { pendingDecisionAnchorAtom } from "./petstore";
 import { ageLabel } from "./recallderive";
@@ -148,38 +148,36 @@ export function DecisionLog({ decisions, dossierId }: { decisions: DecisionCard[
     }, [idsKey, dossierId]);
     // the log renders in the record band and in the peek, so it owns its reduced-motion config whichever hosts it
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex flex-col gap-2.5">
-                {decisions.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-border px-3.5 py-4 text-[12.5px] text-muted">
-                        No decisions yet.
-                    </div>
-                ) : (
-                    decisions.map((c) => (
-                        <motion.div
-                            key={c.id}
-                            variants={cardVariants}
-                            initial={entering.has(c.id) ? "initial" : false}
-                            animate="animate"
-                        >
-                            <DecisionCardRow card={c} />
-                        </motion.div>
-                    ))
-                )}
-                <PaneReveal open={adding} variants={composerReveal}>
-                    <AppendForm dossierId={dossierId} onDone={() => setAdding(false)} />
-                </PaneReveal>
-                {!adding ? (
-                    <button
-                        type="button"
-                        data-jarvis-decision-add
-                        onClick={() => setAdding(true)}
-                        className="self-start rounded border border-border px-3 py-1.5 text-[12.5px] font-semibold text-secondary hover:bg-surface-hover"
+        <div className="flex flex-col gap-2.5">
+            {decisions.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-border px-3.5 py-4 text-[12.5px] text-muted">
+                    No decisions yet.
+                </div>
+            ) : (
+                decisions.map((c) => (
+                    <motion.div
+                        key={c.id}
+                        variants={cardVariants}
+                        initial={entering.has(c.id) ? "initial" : false}
+                        animate="animate"
                     >
-                        + Add decision
-                    </button>
-                ) : null}
-            </div>
-        </MotionConfig>
+                        <DecisionCardRow card={c} />
+                    </motion.div>
+                ))
+            )}
+            <PaneReveal open={adding} variants={composerReveal}>
+                <AppendForm dossierId={dossierId} onDone={() => setAdding(false)} />
+            </PaneReveal>
+            {!adding ? (
+                <button
+                    type="button"
+                    data-jarvis-decision-add
+                    onClick={() => setAdding(true)}
+                    className="self-start rounded border border-border px-3 py-1.5 text-[12.5px] font-semibold text-secondary hover:bg-surface-hover"
+                >
+                    + Add decision
+                </button>
+            ) : null}
+        </div>
     );
 }

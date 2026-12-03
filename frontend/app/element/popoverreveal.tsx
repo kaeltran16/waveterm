@@ -7,7 +7,7 @@
 // caller — they legitimately differ per site. Rendering must be UNCONDITIONAL (drive `open`) so the
 // exit animation can play; a `{open ? <PopoverReveal/> : null}` caller defeats AnimatePresence.
 
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { popoverReveal } from "./motiontokens";
 
@@ -20,21 +20,19 @@ interface PopoverRevealProps {
 
 export function PopoverReveal({ open, origin, className, children }: PopoverRevealProps) {
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence>
-                {open && (
-                    <motion.div
-                        variants={popoverReveal}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        style={{ transformOrigin: origin }}
-                        className={className}
-                    >
-                        {children}
-                    </motion.div>
-                )}
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence>
+            {open && (
+                <motion.div
+                    variants={popoverReveal}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    style={{ transformOrigin: origin }}
+                    className={className}
+                >
+                    {children}
+                </motion.div>
+            )}
+        </AnimatePresence>
     );
 }

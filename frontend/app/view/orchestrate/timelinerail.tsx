@@ -660,7 +660,7 @@ export function GroupRow({
         ),
     };
     // a motion root whatever `enter` says: `initial` is read only at mount, so a row re-rendering never replays.
-    // Reduced motion comes from PaneReveal's MotionConfig, which reaches these rows.
+    // Reduced motion comes from motion's global skip (global-atoms.ts), which reaches these rows.
     return (
         <motion.div
             variants={viewFade}

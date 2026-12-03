@@ -7,7 +7,7 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { motion, MotionConfig } from "motion/react";
+import { motion } from "motion/react";
 import { useEffect, type KeyboardEvent } from "react";
 import type { AgentsViewModel } from "./agents";
 import { InstructionsHeader, InstructionsTab } from "./setupinstructions";
@@ -73,39 +73,37 @@ export function SetupSurface({ model }: { model: AgentsViewModel }) {
         fireAndForget(loadSetup);
     }, []);
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex h-full min-h-0 flex-col bg-background">
-                <SurfaceToolbar
-                    title="Setup"
-                    actions={
-                        tab === "instructions" ? (
-                            <InstructionsHeader />
-                        ) : tab === "skills" ? (
-                            <SkillsHeader />
-                        ) : (
-                            <MemoryHeader />
-                        )
-                    }
-                >
-                    <Tabs />
-                </SurfaceToolbar>
-                <motion.div
-                    key={tab}
-                    {...FADE_IN}
-                    id="setup-tabpanel"
-                    role="tabpanel"
-                    aria-labelledby={`setup-tab-${tab}`}
-                    className="flex min-h-0 flex-1"
-                >
-                    {tab === "instructions" ? (
-                        <InstructionsTab />
+        <div className="flex h-full min-h-0 flex-col bg-background">
+            <SurfaceToolbar
+                title="Setup"
+                actions={
+                    tab === "instructions" ? (
+                        <InstructionsHeader />
                     ) : tab === "skills" ? (
-                        <SkillsTab model={model} />
+                        <SkillsHeader />
                     ) : (
-                        <MemoryTab />
-                    )}
-                </motion.div>
-            </div>
-        </MotionConfig>
+                        <MemoryHeader />
+                    )
+                }
+            >
+                <Tabs />
+            </SurfaceToolbar>
+            <motion.div
+                key={tab}
+                {...FADE_IN}
+                id="setup-tabpanel"
+                role="tabpanel"
+                aria-labelledby={`setup-tab-${tab}`}
+                className="flex min-h-0 flex-1"
+            >
+                {tab === "instructions" ? (
+                    <InstructionsTab />
+                ) : tab === "skills" ? (
+                    <SkillsTab model={model} />
+                ) : (
+                    <MemoryTab />
+                )}
+            </motion.div>
+        </div>
     );
 }

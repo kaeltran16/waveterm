@@ -31,7 +31,7 @@ import {
 } from "@floating-ui/react";
 import { useAtomValue } from "jotai";
 import { ArrowUpRight, ChevronDown, ChevronRight, X } from "lucide-react";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import {
     useCallback,
     useEffect,
@@ -772,203 +772,199 @@ export function PetPeek({
                     returnFocus={returnFocusEnabled ? returnFocusRef : false}
                     modal
                 >
-                    <MotionConfig reducedMotion="user">
-                        <AnimatePresence>
-                            {open ? (
-                                <motion.div
-                                    layout="size"
-                                    variants={popoverReveal}
-                                    initial="initial"
-                                    animate="animate"
-                                    exit="exit"
-                                    transition={{ layout: { duration: MOTION.durMacro, ease: MOTION.easeFluid } }}
-                                    style={{ transformOrigin: ORIGIN[corner] }}
-                                    className={cn(
-                                        "flex max-h-[calc(100vh-16px)] w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[12px] border border-border bg-surface-raised shadow-popover",
-                                        item != null ? "max-w-[560px]" : "max-w-[420px]"
-                                    )}
+                    <AnimatePresence>
+                        {open ? (
+                            <motion.div
+                                layout="size"
+                                variants={popoverReveal}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                transition={{ layout: { duration: MOTION.durMacro, ease: MOTION.easeFluid } }}
+                                style={{ transformOrigin: ORIGIN[corner] }}
+                                className={cn(
+                                    "flex max-h-[calc(100vh-16px)] w-[calc(100vw-16px)] flex-col overflow-hidden rounded-[12px] border border-border bg-surface-raised shadow-popover",
+                                    item != null ? "max-w-[560px]" : "max-w-[420px]"
+                                )}
+                            >
+                                {/* mark the dialog as the focus-managed element: without it FloatingFocusManager
+                                    resolves its focus element to the harness picker's always-mounted
+                                    data-floating-ui-focusable wrapper inside this tree, and the tab trap
+                                    silently empties (tabbable() of an empty 0x0 div is []) */}
+                                <div
+                                    ref={panelRef}
+                                    data-pet-peek="1"
+                                    data-pet-peek-shape={item != null ? "item" : quiet ? "quiet" : "busy"}
+                                    data-pet-peek-item={item?.target.kind}
+                                    data-pet-peek-status={item?.status}
+                                    data-floating-ui-focusable
+                                    role="dialog"
+                                    aria-modal="true"
+                                    aria-labelledby={titleId}
+                                    tabIndex={-1}
+                                    onKeyDown={onPanelKeyDown}
+                                    className="flex min-h-0 flex-1 flex-col focus:outline-none"
                                 >
-                                    {/* mark the dialog as the focus-managed element: without it FloatingFocusManager
-                                        resolves its focus element to the harness picker's always-mounted
-                                        data-floating-ui-focusable wrapper inside this tree, and the tab trap
-                                        silently empties (tabbable() of an empty 0x0 div is []) */}
-                                    <div
-                                        ref={panelRef}
-                                        data-pet-peek="1"
-                                        data-pet-peek-shape={item != null ? "item" : quiet ? "quiet" : "busy"}
-                                        data-pet-peek-item={item?.target.kind}
-                                        data-pet-peek-status={item?.status}
-                                        data-floating-ui-focusable
-                                        role="dialog"
-                                        aria-modal="true"
-                                        aria-labelledby={titleId}
-                                        tabIndex={-1}
-                                        onKeyDown={onPanelKeyDown}
-                                        className="flex min-h-0 flex-1 flex-col focus:outline-none"
-                                    >
-                                        {item != null ? (
-                                            <PeekItemView
-                                                model={model}
-                                                item={item}
-                                                facts={facts}
-                                                titleId={titleId}
-                                                onCommand={(command) =>
-                                                    runItemCommand(model, item, facts, command, itemChrome)
-                                                }
-                                            />
-                                        ) : (
-                                            <>
-                                                {/* sections draw their own top border, so an absent one leaves no
-                                            doubled line behind */}
-                                                <div
-                                                    data-pet-peek-header
-                                                    className="flex min-h-11 flex-none items-center gap-1 pl-3.5 pr-2"
+                                    {item != null ? (
+                                        <PeekItemView
+                                            model={model}
+                                            item={item}
+                                            facts={facts}
+                                            titleId={titleId}
+                                            onCommand={(command) =>
+                                                runItemCommand(model, item, facts, command, itemChrome)
+                                            }
+                                        />
+                                    ) : (
+                                        <>
+                                            {/* sections draw their own top border, so an absent one leaves no
+                                        doubled line behind */}
+                                            <div
+                                                data-pet-peek-header
+                                                className="flex min-h-11 flex-none items-center gap-1 pl-3.5 pr-2"
+                                            >
+                                                <h2
+                                                    id={titleId}
+                                                    className="min-w-0 flex-1 truncate text-[13px] font-bold text-primary"
                                                 >
-                                                    <h2
-                                                        id={titleId}
-                                                        className="min-w-0 flex-1 truncate text-[13px] font-bold text-primary"
-                                                    >
-                                                        {peekTitle(rows.length)}
-                                                    </h2>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Open in Hub"
-                                                        onClick={openJarvis}
-                                                        className={cn(
-                                                            "flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-[7px] px-2 text-[11px] font-medium text-muted hover:bg-surface-hover hover:text-primary",
-                                                            FOCUS_RING
-                                                        )}
-                                                    >
-                                                        Full view
-                                                        <ArrowUpRight aria-hidden="true" size={11} strokeWidth={2} />
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        aria-label="Close Jarvis panel"
-                                                        onClick={close}
-                                                        className={cn(
-                                                            "flex h-7 w-7 flex-none items-center justify-center rounded-[7px] text-muted hover:bg-surface-hover hover:text-primary",
-                                                            FOCUS_RING
-                                                        )}
-                                                    >
-                                                        <X aria-hidden="true" size={14} strokeWidth={2} />
-                                                    </button>
-                                                </div>
-
-                                                {conditions.map((condition) => (
-                                                    <div
-                                                        key={condition.expr.kind}
-                                                        data-pet-condition={condition.expr.kind}
-                                                        className="flex flex-none items-start gap-2 border-t border-border px-3.5 py-[9px]"
-                                                    >
-                                                        <span
-                                                            className={cn(
-                                                                "mt-[5px] h-1.5 w-1.5 flex-none rounded-full",
-                                                                conditionDot(condition.expr)
-                                                            )}
-                                                        />
-                                                        <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-secondary">
-                                                            {conditionLine(condition.expr, now)}
-                                                        </span>
-                                                        {condition.readout ? (
-                                                            <span
-                                                                title="this condition has no remedy — it is a readout"
-                                                                className="mt-px flex-none font-mono text-[10.5px] text-muted"
-                                                            >
-                                                                no action
-                                                            </span>
-                                                        ) : null}
-                                                    </div>
-                                                ))}
-
-                                                <div
-                                                    data-pet-peek-body
-                                                    data-pet-queue
+                                                    {peekTitle(rows.length)}
+                                                </h2>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Open in Hub"
+                                                    onClick={openJarvis}
                                                     className={cn(
-                                                        "min-h-0 flex-1 overflow-y-auto overflow-x-hidden",
-                                                        (!quiet || updates[0] != null) && "border-t border-border"
+                                                        "flex h-7 flex-none items-center gap-1 whitespace-nowrap rounded-[7px] px-2 text-[11px] font-medium text-muted hover:bg-surface-hover hover:text-primary",
+                                                        FOCUS_RING
                                                     )}
                                                 >
-                                                    {quiet ? (
-                                                        updates[0] != null ? (
-                                                            <LatestUpdate
-                                                                model={model}
-                                                                event={updates[0]}
-                                                                now={now}
-                                                                onLeave={leavePeek}
-                                                                onPeek={peekAt}
-                                                            />
-                                                        ) : null
-                                                    ) : (
-                                                        <AnimatePresence initial={false}>
-                                                            {/* no `layout` on rows: the panel is pinned by its bottom edge, so
-                                                        a drawer opening below grows it upward and moves every row on
-                                                        screen. layout reads that as a move and drags the rows back
-                                                        down. Collapsing height on enter/exit reflows siblings without
-                                                        measuring anything. */}
-                                                            {rows.map((row, index) => (
-                                                                <motion.div
-                                                                    key={row.key}
-                                                                    variants={paneReveal}
-                                                                    initial={
-                                                                        entering.has(`row:${row.key}`)
-                                                                            ? "initial"
-                                                                            : false
-                                                                    }
-                                                                    animate="animate"
-                                                                    exit="exit"
-                                                                    className="overflow-hidden"
-                                                                >
-                                                                    <QueueRow
-                                                                        model={model}
-                                                                        row={row}
-                                                                        now={now}
-                                                                        focused={
-                                                                            index === Math.min(cursor, rows.length - 1)
-                                                                        }
-                                                                        onLeave={leavePeek}
-                                                                    />
-                                                                </motion.div>
-                                                            ))}
-                                                        </AnimatePresence>
+                                                    Full view
+                                                    <ArrowUpRight aria-hidden="true" size={11} strokeWidth={2} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-label="Close Jarvis panel"
+                                                    onClick={close}
+                                                    className={cn(
+                                                        "flex h-7 w-7 flex-none items-center justify-center rounded-[7px] text-muted hover:bg-surface-hover hover:text-primary",
+                                                        FOCUS_RING
                                                     )}
+                                                >
+                                                    <X aria-hidden="true" size={14} strokeWidth={2} />
+                                                </button>
+                                            </div>
+
+                                            {conditions.map((condition) => (
+                                                <div
+                                                    key={condition.expr.kind}
+                                                    data-pet-condition={condition.expr.kind}
+                                                    className="flex flex-none items-start gap-2 border-t border-border px-3.5 py-[9px]"
+                                                >
+                                                    <span
+                                                        className={cn(
+                                                            "mt-[5px] h-1.5 w-1.5 flex-none rounded-full",
+                                                            conditionDot(condition.expr)
+                                                        )}
+                                                    />
+                                                    <span className="min-w-0 flex-1 text-[11.5px] leading-[1.4] text-secondary">
+                                                        {conditionLine(condition.expr, now)}
+                                                    </span>
+                                                    {condition.readout ? (
+                                                        <span
+                                                            title="this condition has no remedy — it is a readout"
+                                                            className="mt-px flex-none font-mono text-[10.5px] text-muted"
+                                                        >
+                                                            no action
+                                                        </span>
+                                                    ) : null}
                                                 </div>
+                                            ))}
 
-                                                {drawerUpdates.length > 0 ? (
-                                                    <UpdatesDrawer
-                                                        label={quiet ? "Earlier" : "Since you looked"}
-                                                        updates={drawerUpdates}
-                                                        open={drawerOpen}
-                                                        onToggle={() => setDrawerOpen((prior) => !prior)}
-                                                        opening={opening}
-                                                    >
-                                                        {drawerUpdates.map((event) => (
-                                                            <UpdateRow
-                                                                key={event.id}
-                                                                model={model}
-                                                                event={event}
-                                                                now={now}
-                                                                onLeave={leavePeek}
-                                                                onPeek={peekAt}
-                                                            />
+                                            <div
+                                                data-pet-peek-body
+                                                data-pet-queue
+                                                className={cn(
+                                                    "min-h-0 flex-1 overflow-y-auto overflow-x-hidden",
+                                                    (!quiet || updates[0] != null) && "border-t border-border"
+                                                )}
+                                            >
+                                                {quiet ? (
+                                                    updates[0] != null ? (
+                                                        <LatestUpdate
+                                                            model={model}
+                                                            event={updates[0]}
+                                                            now={now}
+                                                            onLeave={leavePeek}
+                                                            onPeek={peekAt}
+                                                        />
+                                                    ) : null
+                                                ) : (
+                                                    <AnimatePresence initial={false}>
+                                                        {/* no `layout` on rows: the panel is pinned by its bottom edge, so
+                                                    a drawer opening below grows it upward and moves every row on
+                                                    screen. layout reads that as a move and drags the rows back
+                                                    down. Collapsing height on enter/exit reflows siblings without
+                                                    measuring anything. */}
+                                                        {rows.map((row, index) => (
+                                                            <motion.div
+                                                                key={row.key}
+                                                                variants={paneReveal}
+                                                                initial={
+                                                                    entering.has(`row:${row.key}`) ? "initial" : false
+                                                                }
+                                                                animate="animate"
+                                                                exit="exit"
+                                                                className="overflow-hidden"
+                                                            >
+                                                                <QueueRow
+                                                                    model={model}
+                                                                    row={row}
+                                                                    now={now}
+                                                                    focused={
+                                                                        index === Math.min(cursor, rows.length - 1)
+                                                                    }
+                                                                    onLeave={leavePeek}
+                                                                />
+                                                            </motion.div>
                                                         ))}
-                                                    </UpdatesDrawer>
-                                                ) : null}
+                                                    </AnimatePresence>
+                                                )}
+                                            </div>
 
-                                                <PetErrand
-                                                    dest={dest}
-                                                    channels={channels}
-                                                    onPick={(oid) => globalStore.set(petPeekDestAtom, oid)}
-                                                />
-                                            </>
-                                        )}
+                                            {drawerUpdates.length > 0 ? (
+                                                <UpdatesDrawer
+                                                    label={quiet ? "Earlier" : "Since you looked"}
+                                                    updates={drawerUpdates}
+                                                    open={drawerOpen}
+                                                    onToggle={() => setDrawerOpen((prior) => !prior)}
+                                                    opening={opening}
+                                                >
+                                                    {drawerUpdates.map((event) => (
+                                                        <UpdateRow
+                                                            key={event.id}
+                                                            model={model}
+                                                            event={event}
+                                                            now={now}
+                                                            onLeave={leavePeek}
+                                                            onPeek={peekAt}
+                                                        />
+                                                    ))}
+                                                </UpdatesDrawer>
+                                            ) : null}
 
-                                        <KeyHints hints={hints} />
-                                    </div>
-                                </motion.div>
-                            ) : null}
-                        </AnimatePresence>
-                    </MotionConfig>
+                                            <PetErrand
+                                                dest={dest}
+                                                channels={channels}
+                                                onPick={(oid) => globalStore.set(petPeekDestAtom, oid)}
+                                            />
+                                        </>
+                                    )}
+
+                                    <KeyHints hints={hints} />
+                                </div>
+                            </motion.div>
+                        ) : null}
+                    </AnimatePresence>
                 </FloatingFocusManager>
             </div>
         </FloatingPortal>

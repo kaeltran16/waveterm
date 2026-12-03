@@ -5,7 +5,7 @@
 
 import { cardVariants, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { INITIATIVE_CHECKIN_KIND } from "./autonomymodel";
 import { queueActions, type QueueAct, type QueueRow, type QueueSummary } from "./briefingmodel";
 import { keyOf, NoMatch, QueueSummaryView, Region } from "./briefprimitives";
@@ -85,49 +85,45 @@ export function WaitingRegion({
                         error={queue.some((q) => q.tone === "error")}
                         onToggle={onToggle}
                     />
-                    <MotionConfig reducedMotion="user">
-                        <AnimatePresence initial={false}>
-                            {shown ? (
-                                <motion.div
-                                    id="jarvis-attention-details"
-                                    key="attention-details"
-                                    variants={paneReveal}
-                                    initial="initial"
-                                    animate="animate"
-                                    exit="exit"
-                                    className="flex flex-col overflow-hidden"
-                                >
-                                    {lines.length === 0 ? <NoMatch /> : null}
-                                    {lines.map((l) => (
-                                        <motion.div
-                                            key={l.id}
-                                            layout
-                                            variants={cardVariants}
-                                            initial={entering.has(keyOf(l)) ? "initial" : false}
-                                            animate="animate"
-                                            exit="exit"
-                                            transition={{
-                                                duration: MOTION.durMacro,
-                                                ease: MOTION.easeFluid,
-                                            }}
-                                        >
-                                            <WaitingRow
-                                                line={l}
-                                                focused={cursor === l.id}
-                                                fresh={fresh.has(keyOf(l))}
-                                                acts={queueActions(queueOf(l))}
-                                                pulse={queueOf(l).wireKind === INITIATIVE_CHECKIN_KIND}
-                                                onOpen={
-                                                    l.target != null ? (e) => onOpenRow(queueOf(l), l, e) : undefined
-                                                }
-                                                onAct={(act) => onAct(queueOf(l), l, act)}
-                                            />
-                                        </motion.div>
-                                    ))}
-                                </motion.div>
-                            ) : null}
-                        </AnimatePresence>
-                    </MotionConfig>
+                    <AnimatePresence initial={false}>
+                        {shown ? (
+                            <motion.div
+                                id="jarvis-attention-details"
+                                key="attention-details"
+                                variants={paneReveal}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                className="flex flex-col overflow-hidden"
+                            >
+                                {lines.length === 0 ? <NoMatch /> : null}
+                                {lines.map((l) => (
+                                    <motion.div
+                                        key={l.id}
+                                        layout
+                                        variants={cardVariants}
+                                        initial={entering.has(keyOf(l)) ? "initial" : false}
+                                        animate="animate"
+                                        exit="exit"
+                                        transition={{
+                                            duration: MOTION.durMacro,
+                                            ease: MOTION.easeFluid,
+                                        }}
+                                    >
+                                        <WaitingRow
+                                            line={l}
+                                            focused={cursor === l.id}
+                                            fresh={fresh.has(keyOf(l))}
+                                            acts={queueActions(queueOf(l))}
+                                            pulse={queueOf(l).wireKind === INITIATIVE_CHECKIN_KIND}
+                                            onOpen={l.target != null ? (e) => onOpenRow(queueOf(l), l, e) : undefined}
+                                            onAct={(act) => onAct(queueOf(l), l, act)}
+                                        />
+                                    </motion.div>
+                                ))}
+                            </motion.div>
+                        ) : null}
+                    </AnimatePresence>
                 </div>
             ) : null}
         </Region>

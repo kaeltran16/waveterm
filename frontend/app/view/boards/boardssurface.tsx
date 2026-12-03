@@ -16,7 +16,6 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { atom, useAtomValue } from "jotai";
 import { ArrowLeft, Shapes } from "lucide-react";
-import { MotionConfig } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "../agents/agents";
 import type { AgentVM } from "../agents/agentsviewmodel";
@@ -443,15 +442,13 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
     }
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div data-boards-surface className="flex h-full min-h-0 flex-col bg-background">
-                <SurfaceToolbar title="Boards" actions={actions}>
-                    {back != null ? <BackToAgent back={back} agents={agents} /> : null}
-                    {header}
-                </SurfaceToolbar>
-                {body}
-            </div>
-        </MotionConfig>
+        <div data-boards-surface className="flex h-full min-h-0 flex-col bg-background">
+            <SurfaceToolbar title="Boards" actions={actions}>
+                {back != null ? <BackToAgent back={back} agents={agents} /> : null}
+                {header}
+            </SurfaceToolbar>
+            {body}
+        </div>
     );
 }
 

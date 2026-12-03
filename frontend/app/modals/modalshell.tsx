@@ -10,7 +10,7 @@ import { modalBackdrop, modalPanel, sheetPanel } from "@/app/element/motiontoken
 import { takeModalFocus } from "@/app/modals/modalfocus";
 import { isTopModal, registerModal } from "@/app/modals/modalstack";
 import { cn } from "@/util/util";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 export type ModalVariant = "dialog" | "sheet";
@@ -104,45 +104,42 @@ export function ModalShell({
     }, [open, onClose, onSubmit, shellId]);
 
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence>
-                {open && (
-                    <motion.div
-                        key="backdrop"
-                        variants={modalBackdrop}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        className={cn(
-                            BACKDROP[variant],
-                            // align/topClass position a centered dialog; a sheet is pinned by the map above
-                            variant === "dialog" &&
-                                (align === "center" ? "items-center p-10" : cn("items-start", topClass))
-                        )}
-                        onMouseDown={
-                            dismissOnBackdrop
-                                ? (e) => {
-                                      if (e.target === e.currentTarget) {
-                                          onClose();
-                                      }
+        <AnimatePresence>
+            {open && (
+                <motion.div
+                    key="backdrop"
+                    variants={modalBackdrop}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    className={cn(
+                        BACKDROP[variant],
+                        // align/topClass position a centered dialog; a sheet is pinned by the map above
+                        variant === "dialog" && (align === "center" ? "items-center p-10" : cn("items-start", topClass))
+                    )}
+                    onMouseDown={
+                        dismissOnBackdrop
+                            ? (e) => {
+                                  if (e.target === e.currentTarget) {
+                                      onClose();
                                   }
-                                : undefined
-                        }
+                              }
+                            : undefined
+                    }
+                >
+                    <motion.div
+                        ref={panelRef}
+                        variants={variant === "sheet" ? sheetPanel : modalPanel}
+                        role="dialog"
+                        aria-modal="true"
+                        tabIndex={-1} // focus target for a dialog with no field of its own (alerts, the cheatsheet)
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className={cn(PANEL[variant], className)}
                     >
-                        <motion.div
-                            ref={panelRef}
-                            variants={variant === "sheet" ? sheetPanel : modalPanel}
-                            role="dialog"
-                            aria-modal="true"
-                            tabIndex={-1} // focus target for a dialog with no field of its own (alerts, the cheatsheet)
-                            onMouseDown={(e) => e.stopPropagation()}
-                            className={cn(PANEL[variant], className)}
-                        >
-                            {children}
-                        </motion.div>
+                        {children}
                     </motion.div>
-                )}
-            </AnimatePresence>
-        </MotionConfig>
+                </motion.div>
+            )}
+        </AnimatePresence>
     );
 }

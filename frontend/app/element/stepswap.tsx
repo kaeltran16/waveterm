@@ -8,7 +8,7 @@
 
 import { atoms } from "@/app/store/global";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, MotionConfig, motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import type { ReactNode } from "react";
 import { stepSlide } from "./motiontokens";
 
@@ -31,20 +31,18 @@ export function StepSwap({ stepKey, dir, className, children }: StepSwapProps) {
         );
     }
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence initial={false} mode="wait" custom={dir}>
-                <motion.div
-                    key={stepKey}
-                    custom={dir}
-                    variants={stepSlide}
-                    initial="initial"
-                    animate="animate"
-                    exit="exit"
-                    className={className}
-                >
-                    {children}
-                </motion.div>
-            </AnimatePresence>
-        </MotionConfig>
+        <AnimatePresence initial={false} mode="wait" custom={dir}>
+            <motion.div
+                key={stepKey}
+                custom={dir}
+                variants={stepSlide}
+                initial="initial"
+                animate="animate"
+                exit="exit"
+                className={className}
+            >
+                {children}
+            </motion.div>
+        </AnimatePresence>
     );
 }

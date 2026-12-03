@@ -11,6 +11,7 @@
 // CSS vars). Lazy-loaded — the d3-force bundle stays off the boot path.
 
 import { useSettle } from "@/app/element/motionhooks";
+import { atoms } from "@/app/store/global";
 import {
     degreeMap,
     degreeRank,
@@ -114,7 +115,7 @@ function CtrlBtn({ label, onClick, children }: { label: string; onClick: () => v
 export function JarvisGraph({ graph }: { graph: { nodes: GraphNode[]; links: GraphLink[] } }) {
     const selectedId = useAtomValue(graphSelectedIdAtom);
     const colors = useThemeColors();
-    const reducedMotion = useMemo(() => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false, []);
+    const reducedMotion = useAtomValue(atoms.prefersReducedMotionAtom);
     const containerRef = useRef<HTMLDivElement>(null);
     const fgRef = useRef<any>(undefined);
     const camInit = useRef(false); // camera restored/fit once per mount

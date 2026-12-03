@@ -8,7 +8,7 @@ import { useWaveObjectValue } from "@/app/store/wos";
 import { briefSheetVisibleAtom } from "@/app/view/jarvis/briefsheet";
 import { GraphSkeleton } from "@/app/view/jarvis/graphskeleton";
 import { useAtomValue } from "jotai";
-import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type JSX } from "react";
 import { harnessesAtom } from "../agents/harnessstore";
 import { channelProjectLabel } from "../agents/projectlabel";
@@ -79,37 +79,35 @@ export function DagModal() {
     }, [open, sheetVisible]);
 
     return (
-        <MotionConfig reducedMotion="user">
-            <AnimatePresence>
-                {state ? (
+        <AnimatePresence>
+            {state ? (
+                <motion.div
+                    key="dag-modal-backdrop"
+                    variants={modalBackdrop}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    data-dag-modal-kind={state.kind}
+                    className="absolute inset-0 z-30 flex items-center justify-center bg-background/95 p-4 backdrop-blur-sm"
+                    onMouseDown={(event) => {
+                        if (event.target === event.currentTarget) closeDagModal();
+                    }}
+                >
                     <motion.div
-                        key="dag-modal-backdrop"
-                        variants={modalBackdrop}
-                        initial="initial"
-                        animate="animate"
-                        exit="exit"
-                        data-dag-modal-kind={state.kind}
-                        className="absolute inset-0 z-30 flex items-center justify-center bg-background/95 p-4 backdrop-blur-sm"
-                        onMouseDown={(event) => {
-                            if (event.target === event.currentTarget) closeDagModal();
-                        }}
+                        ref={panelRef}
+                        variants={modalPanel}
+                        role="dialog"
+                        aria-modal="true"
+                        aria-labelledby={DAG_MODAL_HEADING_ID}
+                        tabIndex={-1}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-edge-strong bg-modalbg shadow-popover outline-none"
                     >
-                        <motion.div
-                            ref={panelRef}
-                            variants={modalPanel}
-                            role="dialog"
-                            aria-modal="true"
-                            aria-labelledby={DAG_MODAL_HEADING_ID}
-                            tabIndex={-1}
-                            onMouseDown={(event) => event.stopPropagation()}
-                            className="flex h-full w-full flex-col overflow-hidden rounded-lg border border-edge-strong bg-modalbg shadow-popover outline-none"
-                        >
-                            <DagModalBody state={state} layout={layout} />
-                        </motion.div>
+                        <DagModalBody state={state} layout={layout} />
                     </motion.div>
-                ) : null}
-            </AnimatePresence>
-        </MotionConfig>
+                </motion.div>
+            ) : null}
+        </AnimatePresence>
     );
 }
 

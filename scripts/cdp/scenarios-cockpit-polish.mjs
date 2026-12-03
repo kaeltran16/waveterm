@@ -10,7 +10,8 @@
 // the selection folding the previous footer back), motion (the Motion board: the scan line and the breath across
 // driver ticks on the working and asking tiles only, a tile turning asks breathing from no glow, no infinite CSS
 // animation in a tile, a dismissed tile gone and the ring at a new stop within Ambient's timings, and under reduced
-// motion no loop and an instant ring), fill (a tile whose last turn is short drawing rows from earlier turns up to its
+// motion, from the OS query and from the window:reducedmotion setting alone, no loop and an instant ring, the setting
+// also landing a modal's fade at once), fill (a tile whose last turn is short drawing rows from earlier turns up to its
 // transcript area's top, at its seed and made taller).
 
 import { agentPage } from "./agent-page-fixtures.mjs";
@@ -55,6 +56,8 @@ const RING_MAX_MS = 250;
 // under reduced motion the ring lands in the commit's own frames
 const RING_INSTANT_MS = 60;
 const MOTION_WAIT_MS = 5_000;
+// a skipped motion value is written in motion's next frame batch, which may run after this page's rAF callback
+const FADE_INSTANT_FRAMES = 2;
 const ASK = { questions: [{ header: "Order", question: "Land the parser first?", options: [{ label: "Yes" }, { label: "No" }] }] };
 
 // every rAF frame for ms: each tile's scan bar translateX and breath opacity, keyed by tile id, plus every infinite CSS
@@ -114,6 +117,67 @@ const timeDismiss = (h, id) =>
             await new Promise((r) => requestAnimationFrame(r));
         }
         return document.querySelector(sel) == null ? Math.round(performance.now() - start) : null;`
+    );
+
+// window:reducedmotion set page-side over the loaded config, or (on false) the config as it was put back
+const setReducedMotionSetting = (h, on) =>
+    agentPage(
+        h,
+        `const { atoms } = await mod("app/store/global-atoms.ts");
+        if (${JSON.stringify(on)}) {
+            window.__cockpitPolishCfg ??= globalStore.get(atoms.fullConfigAtom);
+            const cfg = window.__cockpitPolishCfg;
+            globalStore.set(atoms.fullConfigAtom, { ...cfg, settings: { ...cfg.settings, "window:reducedmotion": true } });
+        } else if (window.__cockpitPolishCfg !== undefined) {
+            globalStore.set(atoms.fullConfigAtom, window.__cockpitPolishCfg);
+            delete window.__cockpitPolishCfg;
+        }
+        return globalStore.get(atoms.prefersReducedMotionAtom);`
+    );
+
+// the cheatsheet opened in the page, each frame read until its backdrop and panel are fully shown, then closed and
+// each frame read until it is gone. Frames count from the first one the modal is in the DOM; midway is whether any
+// frame caught the backdrop part-faded
+const timeModalFade = (h) =>
+    agentPage(
+        h,
+        `const M = await mod("app/cockpit/shortcuts-cheatsheet.tsx");
+        const panel = () => document.querySelector("[data-cheatsheet-group]")?.closest('[role="dialog"]');
+        const shown = (el) => {
+            const cs = getComputedStyle(el);
+            return Number(cs.opacity) === 1 && (cs.transform === "none" || new DOMMatrix(cs.transform).isIdentity);
+        };
+        const frame = () => new Promise((r) => requestAnimationFrame(r));
+        const start = performance.now();
+        let frames = null;
+        let landFrames = null;
+        let midway = false;
+        globalStore.set(M.cheatsheetOpenAtom, true);
+        try {
+            while (performance.now() - start < ${MOTION_WAIT_MS}) {
+                await frame();
+                const p = panel();
+                if (p == null) continue;
+                frames = (frames ?? -1) + 1;
+                const op = Number(getComputedStyle(p.parentElement).opacity);
+                midway ||= op > 0 && op < 1;
+                if (shown(p) && shown(p.parentElement)) {
+                    landFrames = frames;
+                    break;
+                }
+            }
+        } finally {
+            globalStore.set(M.cheatsheetOpenAtom, false);
+        }
+        let goneFrames = null;
+        for (let n = 0; performance.now() - start < 2 * ${MOTION_WAIT_MS}; n++) {
+            await frame();
+            if (panel() == null) {
+                goneFrames = n;
+                break;
+            }
+        }
+        return { landFrames, goneFrames, midway };`
     );
 
 // the cursor set in the page, then each frame until the ring sits on the tile's face: how long that took
@@ -615,6 +679,46 @@ export const cockpitPolish = {
                 instantMs != null &&
                 instantMs <= RING_INSTANT_MS,
             JSON.stringify({ loops: reduced && ids.map((id) => [id, reduced.frames.at(-1)?.[id]?.loops]), instantMs })
+        );
+
+        // reduced motion from the window:reducedmotion setting alone, the OS query off: the loops and the ring as above,
+        // and a one-shot fade (the cheatsheet modal's) landing at once on open and gone at once on close. The same
+        // modal opened first without reduced motion is the control: the probe must see it mid-fade
+        let control = null;
+        let setting = null;
+        try {
+            control = await timeModalFade(h);
+            await setReducedMotionSetting(h, true);
+            await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
+            setting = {
+                osQuery: await h.ev(`matchMedia("(prefers-reduced-motion: reduce)").matches`),
+                loops: await sampleLoops(h, BREATH_START_MS),
+                ringMs: await timeRing(h, S.kafka.id),
+                fade: await timeModalFade(h),
+            };
+        } finally {
+            await setReducedMotionSetting(h, false);
+            await setCursor(h, S.det.id);
+        }
+        rec(
+            `motion: under the window:reducedmotion setting alone no tile carries a loop class and the ring lands on a new stop within ${RING_INSTANT_MS}ms`,
+            setting != null &&
+                setting.osQuery === false &&
+                setting.loops.frames.every((f) => ids.every((id) => f[id]?.loops === 0)) &&
+                setting.ringMs != null &&
+                setting.ringMs <= RING_INSTANT_MS,
+            JSON.stringify(setting && { osQuery: setting.osQuery, ringMs: setting.ringMs })
+        );
+        rec(
+            `motion: under the window:reducedmotion setting alone a modal's one-shot fade lands fully shown within ${FADE_INSTANT_FRAMES} frames of mounting and leaves within ${FADE_INSTANT_FRAMES} on close, where without reduced motion the same fade is seen mid-way`,
+            control != null &&
+                control.midway &&
+                setting?.fade != null &&
+                setting.fade.landFrames != null &&
+                setting.fade.landFrames <= FADE_INSTANT_FRAMES &&
+                setting.fade.goneFrames != null &&
+                setting.fade.goneFrames <= FADE_INSTANT_FRAMES,
+            JSON.stringify({ control, fade: setting?.fade })
         );
 
         // fill: Detector's last turn draws three rows, its earlier turns many more; at its seed and made the board's

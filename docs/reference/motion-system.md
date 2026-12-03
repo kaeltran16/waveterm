@@ -18,8 +18,10 @@ work: the north star, the shared primitives, the moments, and the guardrails.
 - **No new vocabulary per surface.** Reuse the tokens and moment patterns below. If a surface
   genuinely needs a new primitive, add it to the token module first, then use it — never inline a
   one-off duration/ease/keyframe.
-- **Reduced-motion is not optional.** Every surface honors it (`<MotionConfig reducedMotion="user">`
-  for Framer + `motion-reduce:animate-none` on CSS loops).
+- **Reduced-motion is not optional.** Framer motion honors it app-wide: `global-atoms.ts` sets
+  `MotionGlobalConfig.skipAnimations` from `prefersReducedMotionAtom` (the `window:reducedmotion` setting or the OS
+  query), so every motion value lands at once, live; no per-surface `MotionConfig` is needed. CSS loops use
+  `motion-reduce:animate-none`.
 - **No entrance cascade.** `initial={false}` at the `AnimatePresence`/list level, so mounting a
   populated view does not fire N staggered entrances — only items arriving *after* mount animate.
 
@@ -82,9 +84,9 @@ same vocabulary rather than inventing one.
 - `layout` only on container elements, never on streaming text nodes. Animate transform/opacity
   only (perf).
 - A component that branches on reduced motion reads `atoms.prefersReducedMotionAtom`, not motion's
-  `useReducedMotion`, which reads the preference once at mount. `MotionConfig reducedMotion="user"` drops only
-  transforms, so opacity and height still tween under it, and a `layout`/`layoutId` animation was seen still
-  running: snap it with a `{ duration: 0 }` transition read from the atom (`projectchips.tsx`).
+  `useReducedMotion`, which reads only the OS query, once at mount. A CSS transition or a WAAPI `el.animate` is outside
+  motion's global skip, so it branches on the atom itself (`meter.tsx`). Don't add `MotionConfig reducedMotion`: the global
+  skip already covers every motion value, and its own setting reads only the OS query.
 - An `AnimatePresence initial={false}` hands its subtree `initial: false` for the subtree's whole life, so a motion
   element mounted later anywhere under it lands settled. Rows entering through `computeEntrances` there need their
   own `AnimatePresence initial={false}`; a keyed view swap uses `ViewSwap`, which clears it and skips the fade under

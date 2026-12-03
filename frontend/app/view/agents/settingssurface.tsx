@@ -20,7 +20,7 @@ import { termScrollback } from "@/app/view/term/termutil";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { Check, Folder, KeyRound, RefreshCw, Search, TriangleAlert } from "lucide-react";
-import { motion, MotionConfig, useReducedMotion } from "motion/react";
+import { motion } from "motion/react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import {
@@ -241,7 +241,7 @@ const RowCtx = createContext<RowCtxValue>({
 });
 
 export function SettingsSurface({ model }: { model: AgentsViewModel }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const [query, setQuery] = useState("");
     const [flagRuntime, setFlagRuntime] = useState<Runtime>("claude");
     // a store atom, not component state: Settings unmounts on a surface switch, and the section picked survives it
@@ -287,82 +287,80 @@ export function SettingsSurface({ model }: { model: AgentsViewModel }) {
     const sectionChanged = section != null ? changedCount(section, bindings.changed) : 0;
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex h-full min-h-0 flex-col bg-background">
-                <SurfaceToolbar
-                    title="Settings"
-                    actions={
-                        <div className="flex w-[240px] items-center gap-2 rounded border border-border bg-surface-raised px-2.5 py-1.5">
-                            <Search size={12} className="flex-none text-muted" />
-                            <input
-                                type="text"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                placeholder="Search settings"
-                                spellCheck={false}
-                                className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-primary outline-none placeholder:text-muted"
-                            />
-                        </div>
-                    }
-                />
-                <div className="flex min-h-0 flex-1">
-                    <SectionIndex
-                        groups={groupSections(visibleSections)}
-                        selected={selected}
-                        onSelect={setWanted}
-                        changed={bindings.changed}
-                    />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                        {section == null ? (
-                            <div className="flex h-full items-center justify-center text-[13px] text-muted">
-                                No setting matches that.
-                            </div>
-                        ) : (
-                            <>
-                                <div className="flex flex-none items-start justify-between gap-5 border-b border-edge-faint px-[28px] pb-4 pt-5">
-                                    <div className="min-w-0">
-                                        <div className="text-[19px] font-bold tracking-[-0.01em] text-primary">
-                                            {section.name}
-                                        </div>
-                                        <div className="mt-[5px] max-w-[520px] text-[12.5px] leading-[1.5] text-secondary">
-                                            {section.blurb}
-                                        </div>
-                                    </div>
-                                    {section.id === "storage" ? (
-                                        <StorageHeaderActions />
-                                    ) : sectionChanged > 0 ? (
-                                        <button
-                                            type="button"
-                                            onClick={() => bindings.resetSection(section)}
-                                            className="flex-none cursor-pointer rounded border border-edge-mid px-[13px] py-[7px] text-[12px] font-semibold text-secondary transition-colors hover:border-edge-strong hover:text-primary"
-                                        >
-                                            Reset section
-                                        </button>
-                                    ) : null}
-                                </div>
-                                <motion.div
-                                    key={section.id}
-                                    data-settings-section={section.id}
-                                    initial={reduce ? false : { opacity: 0 }}
-                                    animate={{ opacity: 1 }}
-                                    transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
-                                    className="@container min-w-0 flex-1 overflow-y-auto px-[28px] pb-12 pt-2"
-                                >
-                                    <RowCtx.Provider value={ctx}>
-                                        <SectionBody
-                                            id={section.id}
-                                            model={model}
-                                            runtime={flagRuntime}
-                                            onRuntime={setFlagRuntime}
-                                        />
-                                    </RowCtx.Provider>
-                                </motion.div>
-                            </>
-                        )}
+        <div className="flex h-full min-h-0 flex-col bg-background">
+            <SurfaceToolbar
+                title="Settings"
+                actions={
+                    <div className="flex w-[240px] items-center gap-2 rounded border border-border bg-surface-raised px-2.5 py-1.5">
+                        <Search size={12} className="flex-none text-muted" />
+                        <input
+                            type="text"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            placeholder="Search settings"
+                            spellCheck={false}
+                            className="min-w-0 flex-1 border-0 bg-transparent text-[12px] text-primary outline-none placeholder:text-muted"
+                        />
                     </div>
+                }
+            />
+            <div className="flex min-h-0 flex-1">
+                <SectionIndex
+                    groups={groupSections(visibleSections)}
+                    selected={selected}
+                    onSelect={setWanted}
+                    changed={bindings.changed}
+                />
+                <div className="flex min-w-0 flex-1 flex-col">
+                    {section == null ? (
+                        <div className="flex h-full items-center justify-center text-[13px] text-muted">
+                            No setting matches that.
+                        </div>
+                    ) : (
+                        <>
+                            <div className="flex flex-none items-start justify-between gap-5 border-b border-edge-faint px-[28px] pb-4 pt-5">
+                                <div className="min-w-0">
+                                    <div className="text-[19px] font-bold tracking-[-0.01em] text-primary">
+                                        {section.name}
+                                    </div>
+                                    <div className="mt-[5px] max-w-[520px] text-[12.5px] leading-[1.5] text-secondary">
+                                        {section.blurb}
+                                    </div>
+                                </div>
+                                {section.id === "storage" ? (
+                                    <StorageHeaderActions />
+                                ) : sectionChanged > 0 ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => bindings.resetSection(section)}
+                                        className="flex-none cursor-pointer rounded border border-edge-mid px-[13px] py-[7px] text-[12px] font-semibold text-secondary transition-colors hover:border-edge-strong hover:text-primary"
+                                    >
+                                        Reset section
+                                    </button>
+                                ) : null}
+                            </div>
+                            <motion.div
+                                key={section.id}
+                                data-settings-section={section.id}
+                                initial={reduce ? false : { opacity: 0 }}
+                                animate={{ opacity: 1 }}
+                                transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
+                                className="@container min-w-0 flex-1 overflow-y-auto px-[28px] pb-12 pt-2"
+                            >
+                                <RowCtx.Provider value={ctx}>
+                                    <SectionBody
+                                        id={section.id}
+                                        model={model}
+                                        runtime={flagRuntime}
+                                        onRuntime={setFlagRuntime}
+                                    />
+                                </RowCtx.Provider>
+                            </motion.div>
+                        </>
+                    )}
                 </div>
             </div>
-        </MotionConfig>
+        </div>
     );
 }
 
@@ -1910,7 +1908,7 @@ const JIRA_DOT: Record<"idle" | "ok" | "error", string> = {
 // Site and email are settings; the token is write-only in the secret store, so the UI only ever learns
 // whether one exists. The Connection row shows what wavesrv last saw and calls Jira only on Test again.
 function JiraSection() {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const site = (useAtomValue(getSettingsKeyAtom("jira:site")) as string) ?? "";
     const email = (useAtomValue(getSettingsKeyAtom("jira:email")) as string) ?? "";
 

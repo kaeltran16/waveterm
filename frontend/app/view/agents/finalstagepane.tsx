@@ -15,7 +15,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { LoaderCircle } from "lucide-react";
-import { motion, MotionConfig, type Variants } from "motion/react";
+import { motion, type Variants } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import { dockButtonClass } from "./endfinalform";
@@ -367,18 +367,16 @@ export function FinalStagePane({ model, run }: { model: AgentsViewModel; run: Ru
                     ) : null}
                     <FinalUnverified reasons={view.unverified} className="mt-1.5" />
                     {view.state === "failed" ? (
-                        <MotionConfig reducedMotion="user">
-                            <motion.span
-                                data-final-note
-                                variants={stage.note ?? viewFade}
-                                initial={stage.note ? "initial" : false}
-                                animate="animate"
-                                onAnimationComplete={() => setStage((s) => (s.note ? { ...s, note: null } : s))}
-                                className="mt-1 text-[12px] text-muted"
-                            >
-                                {finalFailedNote(lead ? { asking: lead.state === "asking" } : undefined)}
-                            </motion.span>
-                        </MotionConfig>
+                        <motion.span
+                            data-final-note
+                            variants={stage.note ?? viewFade}
+                            initial={stage.note ? "initial" : false}
+                            animate="animate"
+                            onAnimationComplete={() => setStage((s) => (s.note ? { ...s, note: null } : s))}
+                            className="mt-1 text-[12px] text-muted"
+                        >
+                            {finalFailedNote(lead ? { asking: lead.state === "asking" } : undefined)}
+                        </motion.span>
                     ) : null}
                 </div>
             </div>

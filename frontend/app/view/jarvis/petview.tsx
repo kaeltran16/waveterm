@@ -10,6 +10,7 @@
 //
 // It never draws a number. The nav badge owns the count; the avatar owns the kind (design §3).
 
+import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { wsLinkAtom } from "@/app/store/wslink";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
@@ -19,7 +20,7 @@ import { savedRateLimitsAtom } from "@/app/view/agents/ratelimitstore";
 import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { motion, useMotionValue, useReducedMotion } from "motion/react";
+import { motion, useMotionValue } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { drawSceneToCanvas, resolveTone } from "./avatarcanvas";
 import { approachMood, buildAvatarScene, settledMood, type AvatarScene, type RenderMood } from "./avatarscene";
@@ -141,7 +142,7 @@ export function PetView({ model }: { model: AgentsViewModel }) {
     const workingOverride = useAtomValue(petWorkingOverrideAtom);
     // load is a tempo, never a presence: it does not enter `quiet` below
     const working = workingOverride ?? agents.filter((a) => a.state === "working").length;
-    const reduce = useReducedMotion() === true;
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     // Both a ref and state for the same element: the bubble and the peek need it as state to re-position
     // when it lands, while the render loop needs it as a ref so acquiring it does not re-run the effect and
     // rebuild the GL context.

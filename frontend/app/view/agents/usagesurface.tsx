@@ -25,7 +25,7 @@ import { openTarget } from "@/app/view/jarvis/openref";
 import { AVATAR_SURFACE_REACH_PX } from "@/app/view/jarvis/petview";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
-import { MotionConfig, motion } from "motion/react";
+import { motion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import {
@@ -934,233 +934,231 @@ export function UsageSurface({ model }: { model: AgentsViewModel }) {
     }
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div className="flex h-full min-h-0 flex-col bg-background">
-                <SurfaceToolbar title="Usage">
-                    {lensSwitch}
-                    <Segmented<"7d" | "all">
-                        value={usageWindow}
-                        onChange={pickWindow}
-                        role="group"
-                        ariaLabel="Range"
-                        options={RANGE_OPTIONS}
-                    />
-                    {reporting > 0 ? (
-                        <ToolbarFact className="text-accent-soft">
-                            <span className="h-1.5 w-1.5 rounded-full bg-accent" />
-                            {reporting} reporting
-                        </ToolbarFact>
-                    ) : null}
-                </SurfaceToolbar>
-
-                {loadView === "data-with-error" ? (
-                    <SurfaceError message="Couldn’t refresh — showing the last loaded usage." />
-                ) : null}
-
-                <div
-                    data-usage-scopes
+        <div className="flex h-full min-h-0 flex-col bg-background">
+            <SurfaceToolbar title="Usage">
+                {lensSwitch}
+                <Segmented<"7d" | "all">
+                    value={usageWindow}
+                    onChange={pickWindow}
                     role="group"
-                    aria-label="Scope"
-                    className="flex flex-none items-stretch gap-2.5 overflow-x-auto border-b border-edge-faint px-5 py-3"
+                    ariaLabel="Range"
+                    options={RANGE_OPTIONS}
+                />
+                {reporting > 0 ? (
+                    <ToolbarFact className="text-accent-soft">
+                        <span className="h-1.5 w-1.5 rounded-full bg-accent" />
+                        {reporting} reporting
+                    </ToolbarFact>
+                ) : null}
+            </SurfaceToolbar>
+
+            {loadView === "data-with-error" ? (
+                <SurfaceError message="Couldn’t refresh — showing the last loaded usage." />
+            ) : null}
+
+            <div
+                data-usage-scopes
+                role="group"
+                aria-label="Scope"
+                className="flex flex-none items-stretch gap-2.5 overflow-x-auto border-b border-edge-faint px-5 py-3"
+            >
+                <ScopeCard
+                    harness={ALL}
+                    active={all}
+                    onSelect={selectAll}
+                    dot="bg-accent"
+                    name="All usage"
+                    pill="All"
+                    pillColor="var(--color-accent-soft)"
+                    tokens={allStats.totals.tokensWindow}
+                    estimate={estimateStr(
+                        allStats.totals.spendWindowUsd,
+                        allStats.totals.pricedTokensWindow,
+                        allStats.totals.tokensWindow
+                    )}
+                    fact="every transcript"
+                    failed={switchFailed}
+                />
+                {work ? (
+                    <>
+                        {attr.projects.map((p) => (
+                            <ScopeCard
+                                key={p.key}
+                                project={p.key}
+                                title={p.key}
+                                active={workScope === p.key}
+                                onSelect={() => selectWork(p.key)}
+                                dot={p.fill}
+                                name={p.label}
+                                pill={sharePill(p.sharePct)}
+                                pillColor="var(--color-accent-soft)"
+                                tokens={p.tokens}
+                                estimate={estimateStr(p.spendUsd, p.pricedTokens, p.tokens)}
+                                fact={plural(p.count, "run or session", "runs and sessions")}
+                                failed={switchFailed}
+                            />
+                        ))}
+                        {attr.other.count > 0 && !switchFailed ? (
+                            <span
+                                data-usage-other
+                                className="min-w-[180px] max-w-[240px] flex-1 font-mono text-[10.5px] leading-[1.5] text-muted"
+                            >
+                                {otherFoldersText(attr.other)}
+                            </span>
+                        ) : null}
+                        {attr.initiatives.length > 0 ? (
+                            <span aria-hidden="true" className="w-px flex-none bg-edge-faint" />
+                        ) : null}
+                        {attr.initiatives.map((i) => (
+                            <ScopeCard
+                                key={i.key}
+                                initiative={i.oid}
+                                active={workScope === i.key}
+                                onSelect={() => selectWork(i.key)}
+                                dot={INITIATIVE_DOT}
+                                name={i.label}
+                                pill={sharePill(i.sharePct)}
+                                pillColor="var(--color-accent-soft)"
+                                tokens={i.tokens}
+                                estimate={estimateStr(i.spendUsd, i.pricedTokens, i.tokens)}
+                                fact={plural(i.count, "run or session", "runs and sessions")}
+                                failed={switchFailed}
+                            />
+                        ))}
+                    </>
+                ) : (
+                    rows.map((r) => {
+                        const st = stateMeta(r, now);
+                        return (
+                            <ScopeCard
+                                key={r.harness}
+                                harness={r.harness}
+                                active={sel === r.harness}
+                                onSelect={() => setSel(r.harness)}
+                                dot={providerDot(r.harness)}
+                                name={providerLabel(r.harness)}
+                                pill={st.label}
+                                pillColor={st.color}
+                                title={r.state === "none" ? NO_QUOTA_TITLE : undefined}
+                                tokens={r.tokens}
+                                estimate={estimateStr(r.spendUsd, r.pricedTokens, r.tokens)}
+                                fact={quotaFact(r, now)}
+                                failed={switchFailed}
+                                quota={
+                                    r.state === "none" || r.state === "apikey" ? null : (
+                                        <QuotaRows
+                                            row={r}
+                                            now={now}
+                                            projection={r.harness === "claude" ? weeklyProjectionMs : null}
+                                        />
+                                    )
+                                }
+                            />
+                        );
+                    })
+                )}
+            </div>
+
+            <div
+                ref={detailRef}
+                data-usage-detail={work ? scopeId(scope) : sel}
+                className="min-h-0 flex-1 overflow-y-auto"
+            >
+                {/* the end clears the avatar by one gap-5, or it covers Where it goes' Total at full scroll */}
+                <div
+                    className="flex flex-col gap-5 px-7 pt-[18px]"
+                    style={{ paddingBottom: AVATAR_SURFACE_REACH_PX + 20 }}
                 >
-                    <ScopeCard
-                        harness={ALL}
-                        active={all}
-                        onSelect={selectAll}
-                        dot="bg-accent"
-                        name="All usage"
-                        pill="All"
-                        pillColor="var(--color-accent-soft)"
-                        tokens={allStats.totals.tokensWindow}
-                        estimate={estimateStr(
-                            allStats.totals.spendWindowUsd,
-                            allStats.totals.pricedTokensWindow,
-                            allStats.totals.tokensWindow
-                        )}
-                        fact="every transcript"
-                        failed={switchFailed}
-                    />
-                    {work ? (
-                        <>
-                            {attr.projects.map((p) => (
-                                <ScopeCard
-                                    key={p.key}
-                                    project={p.key}
-                                    title={p.key}
-                                    active={workScope === p.key}
-                                    onSelect={() => selectWork(p.key)}
-                                    dot={p.fill}
-                                    name={p.label}
-                                    pill={sharePill(p.sharePct)}
-                                    pillColor="var(--color-accent-soft)"
-                                    tokens={p.tokens}
-                                    estimate={estimateStr(p.spendUsd, p.pricedTokens, p.tokens)}
-                                    fact={plural(p.count, "run or session", "runs and sessions")}
-                                    failed={switchFailed}
-                                />
-                            ))}
-                            {attr.other.count > 0 && !switchFailed ? (
-                                <span
-                                    data-usage-other
-                                    className="min-w-[180px] max-w-[240px] flex-1 font-mono text-[10.5px] leading-[1.5] text-muted"
-                                >
-                                    {otherFoldersText(attr.other)}
-                                </span>
-                            ) : null}
-                            {attr.initiatives.length > 0 ? (
-                                <span aria-hidden="true" className="w-px flex-none bg-edge-faint" />
-                            ) : null}
-                            {attr.initiatives.map((i) => (
-                                <ScopeCard
-                                    key={i.key}
-                                    initiative={i.oid}
-                                    active={workScope === i.key}
-                                    onSelect={() => selectWork(i.key)}
-                                    dot={INITIATIVE_DOT}
-                                    name={i.label}
-                                    pill={sharePill(i.sharePct)}
-                                    pillColor="var(--color-accent-soft)"
-                                    tokens={i.tokens}
-                                    estimate={estimateStr(i.spendUsd, i.pricedTokens, i.tokens)}
-                                    fact={plural(i.count, "run or session", "runs and sessions")}
-                                    failed={switchFailed}
-                                />
-                            ))}
-                        </>
+                    {loadView === "switch-failed" ? (
+                        <div data-usage-switch-failed>
+                            <SurfaceEmptyState
+                                className="px-0"
+                                title={`Couldn’t load usage for ${usageWindow === "7d" ? "the last 7 days" : "all time"}`}
+                                body="The usage scan for this range failed. The range loaded before it still holds its usage."
+                                secondaryAction={{ label: "Retry", onClick: () => void loadUsage(requestedDays) }}
+                            />
+                        </div>
                     ) : (
-                        rows.map((r) => {
-                            const st = stateMeta(r, now);
-                            return (
-                                <ScopeCard
-                                    key={r.harness}
-                                    harness={r.harness}
-                                    active={sel === r.harness}
-                                    onSelect={() => setSel(r.harness)}
-                                    dot={providerDot(r.harness)}
-                                    name={providerLabel(r.harness)}
-                                    pill={st.label}
-                                    pillColor={st.color}
-                                    title={r.state === "none" ? NO_QUOTA_TITLE : undefined}
-                                    tokens={r.tokens}
-                                    estimate={estimateStr(r.spendUsd, r.pricedTokens, r.tokens)}
-                                    fact={quotaFact(r, now)}
-                                    failed={switchFailed}
-                                    quota={
-                                        r.state === "none" || r.state === "apikey" ? null : (
-                                            <QuotaRows
-                                                row={r}
-                                                now={now}
-                                                projection={r.harness === "claude" ? weeklyProjectionMs : null}
-                                            />
-                                        )
-                                    }
-                                />
-                            );
-                        })
+                        <>
+                            {work && workItem != null && scope.kind === "item" ? (
+                                <button
+                                    type="button"
+                                    data-usage-back
+                                    onClick={() => selectWork(workItem.back)}
+                                    className={cn(
+                                        QUIET_BUTTON,
+                                        "-mb-1.5 flex items-center gap-1.5 self-start py-[5px] pl-[7px] pr-[11px] text-ink-mid"
+                                    )}
+                                >
+                                    <Chevron back />
+                                    Back to {scopeName(attr, workItem.back)}
+                                </button>
+                            ) : null}
+
+                            <DetailHeader head={head} />
+
+                            <section className="flex min-w-0 flex-col">
+                                <SectionRule label="Historical" meta={`durable · ${windowLabel}`} />
+                                {loadView === "skeleton" ? (
+                                    <StatsSkeleton />
+                                ) : !hasHistory ? (
+                                    <div
+                                        data-usage-empty
+                                        className="flex min-h-[92px] flex-1 items-center justify-center text-[13px] text-muted"
+                                    >
+                                        No usage in this window{all ? " — start an agent." : `${emptyFor}.`}
+                                    </div>
+                                ) : (
+                                    <HistoryCards
+                                        stats={stats}
+                                        window={usageWindow}
+                                        all={all}
+                                        of={work && !all ? allStats : undefined}
+                                        reveal={revealHistory}
+                                    />
+                                )}
+                            </section>
+
+                            {loadView === "skeleton" ? (
+                                <ChartSkeleton />
+                            ) : hasHistory ? (
+                                <motion.div
+                                    variants={cardVariants}
+                                    initial={revealHistory ? "initial" : false}
+                                    animate="animate"
+                                    className="flex flex-col gap-5"
+                                >
+                                    {list != null ? (
+                                        <WorkListCard
+                                            list={list}
+                                            shown={listShown}
+                                            cursor={cursorRow}
+                                            onOpen={openItem}
+                                            onShown={setListShown}
+                                        />
+                                    ) : null}
+
+                                    <DailyChart
+                                        daily={stats.daily}
+                                        window={usageWindow}
+                                        metric={usageMetric}
+                                        onMetric={setUsageMetric}
+                                        legend={legend}
+                                    />
+
+                                    <div
+                                        data-usage-split
+                                        className="rounded-[14px] border border-border bg-surface-raised px-5 py-[18px]"
+                                    >
+                                        <SectionRule label="Where it goes" meta={`${scopeLabel} · by spend`} />
+                                        <SplitTable table={splitTable(split)} />
+                                    </div>
+                                </motion.div>
+                            ) : null}
+                        </>
                     )}
                 </div>
-
-                <div
-                    ref={detailRef}
-                    data-usage-detail={work ? scopeId(scope) : sel}
-                    className="min-h-0 flex-1 overflow-y-auto"
-                >
-                    {/* the end clears the avatar by one gap-5, or it covers Where it goes' Total at full scroll */}
-                    <div
-                        className="flex flex-col gap-5 px-7 pt-[18px]"
-                        style={{ paddingBottom: AVATAR_SURFACE_REACH_PX + 20 }}
-                    >
-                        {loadView === "switch-failed" ? (
-                            <div data-usage-switch-failed>
-                                <SurfaceEmptyState
-                                    className="px-0"
-                                    title={`Couldn’t load usage for ${usageWindow === "7d" ? "the last 7 days" : "all time"}`}
-                                    body="The usage scan for this range failed. The range loaded before it still holds its usage."
-                                    secondaryAction={{ label: "Retry", onClick: () => void loadUsage(requestedDays) }}
-                                />
-                            </div>
-                        ) : (
-                            <>
-                                {work && workItem != null && scope.kind === "item" ? (
-                                    <button
-                                        type="button"
-                                        data-usage-back
-                                        onClick={() => selectWork(workItem.back)}
-                                        className={cn(
-                                            QUIET_BUTTON,
-                                            "-mb-1.5 flex items-center gap-1.5 self-start py-[5px] pl-[7px] pr-[11px] text-ink-mid"
-                                        )}
-                                    >
-                                        <Chevron back />
-                                        Back to {scopeName(attr, workItem.back)}
-                                    </button>
-                                ) : null}
-
-                                <DetailHeader head={head} />
-
-                                <section className="flex min-w-0 flex-col">
-                                    <SectionRule label="Historical" meta={`durable · ${windowLabel}`} />
-                                    {loadView === "skeleton" ? (
-                                        <StatsSkeleton />
-                                    ) : !hasHistory ? (
-                                        <div
-                                            data-usage-empty
-                                            className="flex min-h-[92px] flex-1 items-center justify-center text-[13px] text-muted"
-                                        >
-                                            No usage in this window{all ? " — start an agent." : `${emptyFor}.`}
-                                        </div>
-                                    ) : (
-                                        <HistoryCards
-                                            stats={stats}
-                                            window={usageWindow}
-                                            all={all}
-                                            of={work && !all ? allStats : undefined}
-                                            reveal={revealHistory}
-                                        />
-                                    )}
-                                </section>
-
-                                {loadView === "skeleton" ? (
-                                    <ChartSkeleton />
-                                ) : hasHistory ? (
-                                    <motion.div
-                                        variants={cardVariants}
-                                        initial={revealHistory ? "initial" : false}
-                                        animate="animate"
-                                        className="flex flex-col gap-5"
-                                    >
-                                        {list != null ? (
-                                            <WorkListCard
-                                                list={list}
-                                                shown={listShown}
-                                                cursor={cursorRow}
-                                                onOpen={openItem}
-                                                onShown={setListShown}
-                                            />
-                                        ) : null}
-
-                                        <DailyChart
-                                            daily={stats.daily}
-                                            window={usageWindow}
-                                            metric={usageMetric}
-                                            onMetric={setUsageMetric}
-                                            legend={legend}
-                                        />
-
-                                        <div
-                                            data-usage-split
-                                            className="rounded-[14px] border border-border bg-surface-raised px-5 py-[18px]"
-                                        >
-                                            <SectionRule label="Where it goes" meta={`${scopeLabel} · by spend`} />
-                                            <SplitTable table={splitTable(split)} />
-                                        </div>
-                                    </motion.div>
-                                ) : null}
-                            </>
-                        )}
-                    </div>
-                </div>
             </div>
-        </MotionConfig>
+        </div>
     );
 }

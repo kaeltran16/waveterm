@@ -7,10 +7,12 @@
 // renderregistry.
 
 import { MOTION } from "@/app/element/motiontokens";
+import { atoms } from "@/app/store/global";
 import useResizeObserver from "@react-hook/resize-observer";
 import { AxisBottom, AxisLeft } from "@visx/axis";
 import { scaleLinear, scalePoint } from "@visx/scale";
-import { motion, useReducedMotion } from "motion/react";
+import { useAtomValue } from "jotai";
+import { motion } from "motion/react";
 import { useLayoutEffect, useMemo, useState, type CSSProperties } from "react";
 import {
     chartCategories,
@@ -131,7 +133,7 @@ function Legend({ spec }: { spec: ChartSpec }) {
 }
 
 function BarChart({ spec }: { spec: ChartSpec }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const cats = chartCategories(spec);
     const byCat = spec.series.map((s) => new Map(s.points.map((p) => [String(p.x), p.y])));
     const values = spec.series.flatMap((s) => s.points.map((p) => p.y));
@@ -248,7 +250,7 @@ function tickStyle(pct: number, i: number, n: number): CSSProperties {
 }
 
 function PlotChart({ spec }: { spec: ChartSpec }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     // the host as state, not a ref, so the first measure runs once it mounts
     const [host, setHost] = useState<HTMLDivElement | null>(null);
     const [width, setWidth] = useState(0);

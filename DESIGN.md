@@ -389,7 +389,7 @@ runtime logos stay image assets.
 - **Motion** — `motion/react` only; shared variants/timing from
   `element/motiontokens.ts` (`MOTION.durMacro` ~360ms on
   `cubic-bezier(0.22,1,0.36,1)`, micro ~140ms, exits ~280ms); card entrances
-  animate opacity + scale, never x/y; `MotionConfig reducedMotion="user"`.
+  animate opacity + scale, never x/y; reduced motion skips them app-wide.
   Beyond the reveals and fades, a step through a sequence slides (`StepSwap`), a
   bar fill transitions (`barFillClass`), a changed count rolls (`TickNumber`), a
   failed action's error nudges (`errorNudge`), a value changed under the user

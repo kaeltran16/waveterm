@@ -4,12 +4,13 @@
 import { CollapsibleRail, RailPanelBody, type RailSection } from "@/app/element/collapsiblerail";
 import { easeFluidCss, MOTION, popoverReveal } from "@/app/element/motiontokens";
 import { SkeletonLine } from "@/app/element/skeleton";
+import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ArrowLeft, ArrowUpRight, ChevronLeft } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { driveAgent, NUDGE_INPUT } from "./agentactions";
 import { openAgentDiff } from "./agentdiffnav";
 import {
@@ -62,7 +63,7 @@ const RailFilesCap = 8; // a 296px rail can't show a large worktree; the summary
 // window as a vertical gauge, so both read without opening the rail.
 function RailStrip({ needs, ctxPct, ctxMax }: { needs: number; ctxPct?: number; ctxMax?: number }) {
     const level = ctxPct != null ? contextLevel(ctxPct, ctxMax) : "ok";
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const tween = (props: string[]) =>
         reduce ? undefined : props.map((p) => `${p} ${MOTION.durMacro}s ${easeFluidCss}`).join(", ");
     return (

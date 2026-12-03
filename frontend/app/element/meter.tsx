@@ -12,8 +12,9 @@
 
 import { meterPct, meterSegments, type MeterSeg } from "@/app/element/metergeometry";
 import { MOTION, easeFluidCss } from "@/app/element/motiontokens";
+import { atoms } from "@/app/store/global";
 import { cn } from "@/util/util";
-import { useReducedMotion } from "motion/react";
+import { useAtomValue } from "jotai";
 import type { CSSProperties, ReactNode } from "react";
 
 // undefined under reduced motion so the value snaps instead of tweening
@@ -36,7 +37,7 @@ export function Meter({
     track?: string;
     className?: string;
 }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     return (
         <div className={cn("overflow-hidden", track, className)} style={{ height, borderRadius: radius }}>
             <div
@@ -62,7 +63,7 @@ export function StackedMeter({
     track?: string;
     className?: string;
 }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const slices = meterSegments(segs, total);
     return (
         <div
@@ -102,7 +103,7 @@ export function ArcMeter({
     className?: string;
     children?: ReactNode;
 }) {
-    const reduce = useReducedMotion();
+    const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
     const has = pct != null;
     const hole = size - thickness * 2;
     const style = {

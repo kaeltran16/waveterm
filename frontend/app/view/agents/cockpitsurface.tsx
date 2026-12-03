@@ -20,7 +20,7 @@ import * as WOS from "@/app/store/wos";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight } from "lucide-react";
-import { AnimatePresence, LayoutGroup, motion, MotionConfig } from "motion/react";
+import { AnimatePresence, LayoutGroup, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { AgentsViewModel } from "./agents";
 import { CockpitBoard } from "./cockpitboard";
@@ -214,127 +214,123 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
 
     return (
-        <MotionConfig reducedMotion="user">
-            <div
-                ref={containerRef}
-                data-cockpit-surface
-                data-focus-home
-                tabIndex={0}
-                onKeyDown={onKeyDown}
-                className="relative flex h-full w-full flex-col bg-background text-secondary outline-none"
-            >
-                <div className="flex min-h-0 flex-1 flex-col">
-                    <header className="flex h-[50px] flex-none items-center gap-3 px-[22px]">
-                        <h1 className="text-[15px] font-semibold text-primary">Cockpit</h1>
-                        <span data-cockpit-session-count className="text-[12.5px] text-muted">
-                            <TickNumber value={sessions.length} /> {sessions.length === 1 ? "session" : "sessions"} ·
-                            all projects
-                        </span>
-                        {view.turnCount > 0 ? (
-                            <span
-                                data-cockpit-turn-count
-                                className="inline-flex h-[22px] items-center gap-1.5 rounded-[6px] bg-askingbg px-[9px] text-[12.5px] font-semibold text-warning"
-                            >
-                                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
-                                <TickNumber value={view.turnCount} /> on your turn
-                            </span>
-                        ) : null}
-                        <AnimatePresence initial={false}>
-                            {zoomed ? (
-                                <motion.span
-                                    key="zoom-hint"
-                                    data-cockpit-zoom-hint
-                                    variants={microFade}
-                                    initial="initial"
-                                    animate="animate"
-                                    exit="exit"
-                                    className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
-                                >
-                                    {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
-                                    <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
-                                        Esc
-                                    </kbd>{" "}
-                                    returns to all {sessions.length}
-                                </motion.span>
-                            ) : null}
-                        </AnimatePresence>
-                        <span className="flex-1" />
-                        {changed ? (
-                            <button
-                                type="button"
-                                data-cockpit-reset-layout
-                                onClick={() => resetLayout(sessions.length, narrow)}
-                                className="h-6 cursor-pointer whitespace-nowrap rounded-[6px] border border-edge-mid px-[9px] text-[12px] text-ink-mid hover:text-secondary"
-                            >
-                                Reset layout
-                            </button>
-                        ) : null}
-                        <HubLink model={model} />
-                    </header>
-
-                    <LayoutGroup>
-                        <div className="relative flex min-h-0 flex-1 flex-col">
-                            {empty ? (
-                                <CockpitEmptyState onNewAgent={() => globalStore.set(model.newAgentOpenAtom, true)} />
-                            ) : !seeded ? (
-                                <CockpitGridSkeleton />
-                            ) : null}
-                            <div className="flex min-h-0 flex-1 px-[22px]">
-                                <CockpitBoard
-                                    sessions={sessions}
-                                    narrow={narrow}
-                                    now={now}
-                                    cursorId={cursorId}
-                                    zoomedId={zoomed ? zoomId : null}
-                                    zoomBody={zoomed ? <CockpitZoom model={model} agent={zoomedSession.agent} /> : null}
-                                    onSelect={setCursorId}
-                                    onZoom={zoom}
-                                    onUnzoom={unzoom}
-                                />
-                            </div>
-                        </div>
-
-                        <div
-                            data-cockpit-idle
-                            className="flex min-w-0 flex-none items-center gap-2.5 px-[22px] pb-4 pt-3 text-[12.5px]"
+        <div
+            ref={containerRef}
+            data-cockpit-surface
+            data-focus-home
+            tabIndex={0}
+            onKeyDown={onKeyDown}
+            className="relative flex h-full w-full flex-col bg-background text-secondary outline-none"
+        >
+            <div className="flex min-h-0 flex-1 flex-col">
+                <header className="flex h-[50px] flex-none items-center gap-3 px-[22px]">
+                    <h1 className="text-[15px] font-semibold text-primary">Cockpit</h1>
+                    <span data-cockpit-session-count className="text-[12.5px] text-muted">
+                        <TickNumber value={sessions.length} /> {sessions.length === 1 ? "session" : "sessions"} · all
+                        projects
+                    </span>
+                    {view.turnCount > 0 ? (
+                        <span
+                            data-cockpit-turn-count
+                            className="inline-flex h-[22px] items-center gap-1.5 rounded-[6px] bg-askingbg px-[9px] text-[12.5px] font-semibold text-warning"
                         >
-                            <span className="font-semibold text-ink-mid">Idle</span>
-                            <span data-idle-count className="font-mono text-[11px] text-muted">
-                                <TickNumber value={view.idle.length} />
-                            </span>
-                            <div className="flex min-w-0 gap-1.5 overflow-hidden">
-                                <AnimatePresence initial={false} mode="popLayout">
-                                    {view.idle.map((s) => (
-                                        <motion.button
-                                            key={s.agent.id}
-                                            layout
-                                            variants={ambientEnterExit(reduce)}
-                                            transition={ambientSlideOf(reduce)}
-                                            initial="initial"
-                                            animate="animate"
-                                            exit="exit"
-                                            type="button"
-                                            tabIndex={-1}
-                                            data-idle-name={s.agent.id}
-                                            data-cockpit-stop={s.agent.id}
-                                            onClick={() => zoomIdle(s.agent.id)}
-                                            className="relative inline-flex h-6 flex-none cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-border bg-surface px-[9px] text-ink-mid hover:text-secondary"
-                                        >
-                                            {cursorId === s.agent.id ? (
-                                                <SelectionRing className="rounded-[6px]" />
-                                            ) : null}
-                                            <RuntimeGlyph provider={s.agent.agent} className="text-[11px]" />
-                                            <span>{s.agent.name}</span>
-                                        </motion.button>
-                                    ))}
-                                </AnimatePresence>
-                            </div>
-                            {view.idle.length === 0 ? <span className="text-muted">Nothing idle</span> : null}
+                            <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                            <TickNumber value={view.turnCount} /> on your turn
+                        </span>
+                    ) : null}
+                    <AnimatePresence initial={false}>
+                        {zoomed ? (
+                            <motion.span
+                                key="zoom-hint"
+                                data-cockpit-zoom-hint
+                                variants={microFade}
+                                initial="initial"
+                                animate="animate"
+                                exit="exit"
+                                className="inline-flex items-center gap-1.5 whitespace-nowrap text-[12px] text-muted"
+                            >
+                                {/* the space keeps "Esc returns" in the text; the flex gap draws it */}
+                                <kbd className="rounded-[4px] border border-edge-strong px-[5px] font-mono text-[10.5px] text-ink-mid">
+                                    Esc
+                                </kbd>{" "}
+                                returns to all {sessions.length}
+                            </motion.span>
+                        ) : null}
+                    </AnimatePresence>
+                    <span className="flex-1" />
+                    {changed ? (
+                        <button
+                            type="button"
+                            data-cockpit-reset-layout
+                            onClick={() => resetLayout(sessions.length, narrow)}
+                            className="h-6 cursor-pointer whitespace-nowrap rounded-[6px] border border-edge-mid px-[9px] text-[12px] text-ink-mid hover:text-secondary"
+                        >
+                            Reset layout
+                        </button>
+                    ) : null}
+                    <HubLink model={model} />
+                </header>
+
+                <LayoutGroup>
+                    <div className="relative flex min-h-0 flex-1 flex-col">
+                        {empty ? (
+                            <CockpitEmptyState onNewAgent={() => globalStore.set(model.newAgentOpenAtom, true)} />
+                        ) : !seeded ? (
+                            <CockpitGridSkeleton />
+                        ) : null}
+                        <div className="flex min-h-0 flex-1 px-[22px]">
+                            <CockpitBoard
+                                sessions={sessions}
+                                narrow={narrow}
+                                now={now}
+                                cursorId={cursorId}
+                                zoomedId={zoomed ? zoomId : null}
+                                zoomBody={zoomed ? <CockpitZoom model={model} agent={zoomedSession.agent} /> : null}
+                                onSelect={setCursorId}
+                                onZoom={zoom}
+                                onUnzoom={unzoom}
+                            />
                         </div>
-                    </LayoutGroup>
-                </div>
+                    </div>
+
+                    <div
+                        data-cockpit-idle
+                        className="flex min-w-0 flex-none items-center gap-2.5 px-[22px] pb-4 pt-3 text-[12.5px]"
+                    >
+                        <span className="font-semibold text-ink-mid">Idle</span>
+                        <span data-idle-count className="font-mono text-[11px] text-muted">
+                            <TickNumber value={view.idle.length} />
+                        </span>
+                        <div className="flex min-w-0 gap-1.5 overflow-hidden">
+                            <AnimatePresence initial={false} mode="popLayout">
+                                {view.idle.map((s) => (
+                                    <motion.button
+                                        key={s.agent.id}
+                                        layout
+                                        variants={ambientEnterExit(reduce)}
+                                        transition={ambientSlideOf(reduce)}
+                                        initial="initial"
+                                        animate="animate"
+                                        exit="exit"
+                                        type="button"
+                                        tabIndex={-1}
+                                        data-idle-name={s.agent.id}
+                                        data-cockpit-stop={s.agent.id}
+                                        onClick={() => zoomIdle(s.agent.id)}
+                                        className="relative inline-flex h-6 flex-none cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-border bg-surface px-[9px] text-ink-mid hover:text-secondary"
+                                    >
+                                        {cursorId === s.agent.id ? <SelectionRing className="rounded-[6px]" /> : null}
+                                        <RuntimeGlyph provider={s.agent.agent} className="text-[11px]" />
+                                        <span>{s.agent.name}</span>
+                                    </motion.button>
+                                ))}
+                            </AnimatePresence>
+                        </div>
+                        {view.idle.length === 0 ? <span className="text-muted">Nothing idle</span> : null}
+                    </div>
+                </LayoutGroup>
             </div>
-        </MotionConfig>
+        </div>
     );
 }
 

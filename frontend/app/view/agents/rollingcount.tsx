@@ -8,7 +8,7 @@ import { MOTION } from "@/app/element/motiontokens";
 import { AnimatePresence, motion } from "motion/react";
 
 // A count that slide-swaps its digits when the value changes (moment: a count ticking is a state
-// change worth making legible). Under reduced motion, MotionConfig drops the y transform → crossfade.
+// change worth making legible). Under reduced motion the swap lands at once (motion's global skip, global-atoms.ts).
 export function RollingCount({ value, className }: { value: number; className?: string }) {
     return (
         <span className={cn("relative inline-flex justify-center overflow-hidden tabular-nums", className)}>
