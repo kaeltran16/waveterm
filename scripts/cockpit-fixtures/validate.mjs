@@ -6,18 +6,48 @@ const STATES = new Set(["asking", "working", "idle"]);
 // waveobj EffortAuto_* (pkg/waveobj/wtype.go)
 const AUTONOMY_STATES = new Set(["kickoff", "auto", "paused", "checkin", "usage", "stopped", "review", "done"]);
 
-// A scenario is a roster array, or { agents, efforts } when it binds initiatives to conductors: efforts are
-// EffortSummary records whose autonomy.conductor names a roster agent's tab (frontend/app/view/agents/conductorstore.ts).
+// A scenario is a roster array, or { agents, efforts, runs, dags } when it binds initiatives to conductors: efforts are
+// EffortSummary records whose autonomy.conductor names a roster agent's tab (frontend/app/view/agents/conductorstore.ts);
+// runs and dags are the Run and TaskGroup WaveObjs the roster's runIds name, which devmock.ts puts in the object store.
 export function validateScenario(data) {
     if (Array.isArray(data)) {
         return validateRoster(data);
     }
     if (!Array.isArray(data?.agents)) {
-        return { ok: false, errors: ["scenario is neither an array nor { agents, efforts }"] };
+        return { ok: false, errors: ["scenario is neither an array nor { agents, efforts, runs, dags }"] };
     }
     const { errors } = validateRoster(data.agents);
     errors.push(...validateEfforts(data.efforts ?? [], new Set(data.agents.map((a) => a?.id))));
+    errors.push(...validateWaveObjs("runs", "run", data.runs ?? []));
+    errors.push(...validateWaveObjs("dags", "dag", data.dags ?? []));
+    const runIds = new Set((Array.isArray(data.runs) ? data.runs : []).map((r) => r?.oid));
+    data.agents.forEach((a, i) => {
+        if (a?.runId !== undefined && !runIds.has(a.runId)) {
+            errors.push(`[${i}] runId ${JSON.stringify(a.runId)} names no fixture run`);
+        }
+    });
     return { ok: errors.length === 0, errors };
+}
+
+// the object store drops an update that is not a WaveObj (wos.ts isValidWaveObj)
+function validateWaveObjs(field, otype, objs) {
+    if (!Array.isArray(objs)) {
+        return [`${field} must be an array`];
+    }
+    const errors = [];
+    objs.forEach((o, i) => {
+        const at = `${field}[${i}]`;
+        if (o?.otype !== otype) {
+            errors.push(`${at} otype must be "${otype}" (got ${JSON.stringify(o?.otype)})`);
+        }
+        if (typeof o?.oid !== "string" || o.oid === "") {
+            errors.push(`${at} oid must be a non-empty string`);
+        }
+        if (typeof o?.version !== "number") {
+            errors.push(`${at} version must be a number`);
+        }
+    });
+    return errors;
 }
 
 function validateEfforts(efforts, agentIds) {
