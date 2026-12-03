@@ -124,8 +124,8 @@ export const briefSurface = {
             `[...document.querySelectorAll('[data-jarvis-brief-region]')].map((s) => s.dataset.jarvisBriefRegion)`
         );
         steps.push({
-            step: "2. the Brief renders its four regions",
-            ok: ["waiting", "initiatives", "sessions", "behind"].every((r) => regions.includes(r)),
+            step: "2. the Brief renders its three regions",
+            ok: ["waiting", "initiatives", "sessions"].every((r) => regions.includes(r)),
             detail: JSON.stringify(regions),
         });
 
@@ -152,7 +152,7 @@ export const briefSurface = {
                 seeded.summary === true &&
                 seeded.open === "false" &&
                 seeded.queueRows === 0 &&
-                ["initiative", "session", "delta", "shipped"].every((kind) => (seeded.rows[kind] ?? 0) > 0),
+                ["initiative", "session"].every((kind) => (seeded.rows[kind] ?? 0) > 0),
             detail: JSON.stringify(seeded),
         });
 
@@ -231,7 +231,8 @@ export const briefSurface = {
         });
 
         // An initiative row is one line, and a click expands its plan in place (cd1a9ce4): it has no sheet to
-        // open any more. The row is the one affordance for opening; its only nested control is Work on (6089a445).
+        // open any more. The row is the one affordance for opening; its nested controls are Work on (6089a445) and
+        // Run autonomously.
         // The expansion and the sheet are module state, so whatever a previous run left open is closed first.
         await h.ev(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Close detail sheet')?.click()`);
         await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
@@ -244,7 +245,7 @@ export const briefSurface = {
                 rows: rows.length,
                 buttons: rows.filter((r) => r.getAttribute('role') === 'button').length,
                 nested: rows.reduce(
-                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on]), a, input, select, textarea').length,
+                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on], [data-jarvis-run-autonomously]), a, input, select, textarea').length,
                     0
                 ),
                 expanded: rows[0]?.getAttribute('aria-expanded') ?? null,
@@ -364,7 +365,7 @@ export const briefSurface = {
         `);
         steps.push({
             ...placeholderStep("11. the Brief's first load holds one 48px-floor block under each region's label", first, { minHeight: 48, radius: "10px" }),
-            ok: first.length === 4 && first.every((_, i) => placeholderStep("", first, { minHeight: 48, radius: "10px" }, i).ok),
+            ok: first.length === 3 && first.every((_, i) => placeholderStep("", first, { minHeight: 48, radius: "10px" }, i).ok),
         });
         return steps;
     },
@@ -990,15 +991,15 @@ export const briefDesignParity = {
         }
         await parityNap(h, 900);
 
-        // (a) the four region labels, as rendered (uppercase comes from CSS, which innerText applies).
+        // (a) the three region labels, as rendered (uppercase comes from CSS, which innerText applies).
         // a region's head is its first child: a button for waiting/initiatives, the button beside the kind
-        // filter for runs, a div for behind; the label is its first span with text
+        // filter for runs; the label is its first span with text
         const labels = await h.ev(`[...document.querySelectorAll('section[data-jarvis-brief-region]')].map((s) =>
             [...s.querySelectorAll(':scope > :first-child span')].map((x) => x.innerText.trim()).find((t) => t !== '') ?? null)`);
         await h.shot("cdp-shots/brief-design-parity-a-regions.png");
         steps.push({
-            step: "a. the region labels read WAITING ON YOU, INITIATIVES, RUNS, BEHIND YOU",
-            ok: JSON.stringify(labels) === JSON.stringify(["WAITING ON YOU", "INITIATIVES", "RUNS", "BEHIND YOU"]),
+            step: "a. the region labels read WAITING ON YOU, INITIATIVES, RUNS",
+            ok: JSON.stringify(labels) === JSON.stringify(["WAITING ON YOU", "INITIATIVES", "RUNS"]),
             detail: JSON.stringify(labels),
         });
 
@@ -1082,13 +1083,11 @@ export const briefDesignParity = {
                   )
         );
 
-        // (f) Behind you's meta names the window it covers
-        const behindMeta = await h.ev(
-            `document.querySelector('section[data-jarvis-brief-region="behind"] > div:first-child > span:last-of-type')?.innerText.trim() ?? null`
-        );
+        // (f) the Behind you line names the window it covers
+        const behindMeta = await h.ev(`document.querySelector('[data-jarvis-behind="since"]')?.textContent.trim() ?? null`);
         await h.shot("cdp-shots/brief-design-parity-f-behind.png");
         steps.push({
-            step: "f. Behind you's meta reads since … or the last 7 days",
+            step: "f. the Behind you line leads with since … or the last 7 days",
             ok: typeof behindMeta === "string" && /^since |^the last 7 days$/.test(behindMeta),
             detail: String(behindMeta),
         });

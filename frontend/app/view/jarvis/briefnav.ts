@@ -5,7 +5,8 @@
 // prefixed, because one object can sit in two regions), so a filtered or folded row is never navigable.
 
 import type { ListNavController } from "@/app/store/keybindings/listnav";
-import { lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
+import type { BehindLineModel } from "./briefbehindline";
+import { filterCount, filterLines, lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
 import { expandableORef, type TrackerRow } from "./inlinetracker";
 
 /**
@@ -21,12 +22,37 @@ export function resolveBriefCursor(ids: string[], cursor: string | undefined): s
     return cursor != null && ids.includes(cursor) ? cursor : ids[0];
 }
 
+/**
+ * History's rows under the Hub's filter. `drawn` is what the popover shows, with one earlier day open at a time,
+ * and the only rows j/k walks while it is open; `runs` is every run it holds, closed days included, which a run
+ * sheet's j/k steps through.
+ */
+export function historyRows(history: BehindLineModel["history"], query: string, openDay: string | null) {
+    const filtering = query.trim() !== "";
+    const since = filterLines(history.since, query);
+    const earlierToday = filterLines(history.earlierToday, query);
+    const days = history.days.map((d) => {
+        const lines = filterLines(d.lines, query);
+        return { label: d.label, n: filterCount(lines.length, d.n, filtering), lines };
+    });
+    const open = days.find((d) => d.label === openDay)?.lines ?? [];
+    return {
+        since,
+        earlierToday,
+        earlierN: filterCount(earlierToday.length, history.earlierToday.length, filtering),
+        days,
+        drawn: [...since, ...earlierToday, ...open],
+        runs: [...since, ...earlierToday, ...days.flatMap((d) => d.lines)].filter((l) => l.group === "shipped"),
+    };
+}
+export type HistoryRows = ReturnType<typeof historyRows>;
+
 export type RunNav = { lines: BriefLine[]; cursorId: string | undefined };
 
 /**
  * With a run sheet open on a run of the published list, j/k step the sheet through that list (design
- * L1830): the rows are the ones its n / N counts, and landing on one opens it. The cursor is still the
- * Brief's one cursor, so closing the sheet leaves it on the run last shown. null when the sheet is closed
+ * L1830): the rows are the ones its n / N counts, and landing on one opens it. The cursor moves with it, the
+ * Brief's own or History's, so closing the sheet leaves it on the run last shown. null when the sheet is closed
  * or shows a run outside the list.
  */
 export function runNavLines(input: {
@@ -52,8 +78,8 @@ export function runNavLines(input: {
     return { lines, cursorId: lines.find((l) => oidOf(l) === stageRun.id)?.id };
 }
 
-// The fold that hides a run the sheet stepped onto, so landing on it draws it and closing the sheet leaves the
-// cursor on a drawn row. null when the region already draws it.
+// The fold that hides a run the sheet stepped onto ("shipped" is a closed day in History), so landing on it draws
+// it and closing the sheet leaves the cursor on a drawn row. null when it is already drawn.
 export function runNavFold(
     line: BriefLine & { stale?: boolean },
     drawnIds: Set<string>
@@ -95,10 +121,11 @@ export function cursorAction(row: TrackerRow | null): CursorAction {
 }
 
 /**
- * The Brief's list-nav controller: j/k across every region in render order, and Enter opens the row under
- * the cursor. Enter is left alone while a sheet is open, because the sheet's own Enter (an ask's submit) is
- * the one on screen, and on a row that opens nothing, so the key passes through. With a run sheet open on
- * the published run list, j/k walk that list instead and open each run they land on.
+ * The Brief's list-nav controller: j/k across every region in render order, or over History's rows alone while it
+ * is open, and Enter opens the row under the cursor. Enter is left alone while a sheet is open, because the
+ * sheet's own Enter (an ask's submit) is the one on screen, and on a row that opens nothing, so the key passes
+ * through. With a run sheet open on the published run list, j/k walk that list instead and open each run they
+ * land on.
  */
 export function briefListNav(input: {
     runNav: RunNav | null;

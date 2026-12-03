@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { briefListNav, cursorAction, resolveBriefCursor, runNavFold, runNavLines } from "./briefnav";
+import { briefListNav, cursorAction, historyRows, resolveBriefCursor, runNavFold, runNavLines } from "./briefnav";
 import { lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
 import type { TrackerRow } from "./inlinetracker";
 
@@ -64,7 +64,7 @@ describe("runNavLines", () => {
         expect(nav({ stageRun: { id: "c", status: "running" } })).toBeNull();
     });
 
-    it("walks the whole Shipped list, past the region's cap", () => {
+    it("walks every run History lists", () => {
         const twelve = Array.from({ length: 12 }, (_, i) =>
             line(`behind:shipped:run:s${i}`, { target: { oref: `run:s${i}` }, group: "shipped" })
         );
@@ -94,6 +94,46 @@ describe("runNavFold", () => {
     it("names no fold for a drawn run", () => {
         expect(runNavFold(line("sessions:live", { runOid: "live" }), drawn)).toBeNull();
         expect(runNavFold(line("behind:shipped:run:x", { group: "shipped" }), drawn)).toBeNull();
+    });
+});
+
+describe("historyRows", () => {
+    const row = (id: string, over: Partial<BriefLine> = {}) =>
+        ({
+            ...line("behind:" + id, over),
+            kind: "",
+            title: id,
+            note: "",
+            meta: "",
+            detail: "",
+            state: "",
+        }) as BriefLine;
+    const history = {
+        since: [row("digest"), row("run-new", { group: "shipped" })],
+        earlierToday: [row("run-morning", { group: "shipped" })],
+        days: [
+            { label: "12-02", n: 2, lines: [row("run-a", { group: "shipped" }), row("run-b", { group: "shipped" })] },
+            { label: "12-01", n: 1, lines: [row("run-c", { group: "shipped" })] },
+        ],
+    };
+    const ids = (lines: BriefLine[]) => lines.map((l) => l.title);
+
+    it("draws the open day's runs only, while the run sheet walks every day's", () => {
+        expect(ids(historyRows(history, "", null).drawn)).toEqual(["digest", "run-new", "run-morning"]);
+        const open = historyRows(history, "", "12-01");
+        expect(ids(open.drawn)).toEqual(["digest", "run-new", "run-morning", "run-c"]);
+        expect(ids(open.runs)).toEqual(["run-new", "run-morning", "run-a", "run-b", "run-c"]);
+    });
+
+    it("filters every group, counting a closed day's matches on its chip", () => {
+        const rows = historyRows(history, "run-a", "12-01");
+        expect(rows.drawn).toEqual([]);
+        expect(rows.earlierN).toBe("0 of 1");
+        expect(rows.days.map((d) => [d.label, d.n])).toEqual([
+            ["12-02", "1 of 2"],
+            ["12-01", "0 of 1"],
+        ]);
+        expect(ids(rows.runs)).toEqual(["run-a"]);
     });
 });
 

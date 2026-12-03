@@ -208,8 +208,8 @@ export type EffortIndex = Map<string, EffortRef>;
 export type RunKindFilter = "all" | "orchestrator" | "quick";
 export const RUN_KIND_FILTERS: readonly RunKindFilter[] = ["all", "orchestrator", "quick"];
 
-// Whether Behind you is on screen enough to have been read: half of it, or half the viewport when it is
-// taller than that. Any visible pixel was too loose, since its head peeks in below Runs while you read them.
+// Whether the Behind you line is on screen enough to have been read: half of it, or half the viewport when it is
+// taller than that.
 export function readsAsInView(visible: number, height: number, viewport: number): boolean {
     return height > 0 && visible >= Math.min(height, viewport) / 2;
 }
@@ -339,6 +339,8 @@ export function plainSummary(md: string): string {
     return headline(line.replace(MD_LIST, "").replace(MD_LINK, "$1").replace(MD_INLINE, "").trim());
 }
 
+const DIGEST_KIND = "Initiative";
+
 // One row per initiative per day: the day's notes read as what was written, finished and planned, led by
 // the newest note's first sentence, with the runs it started or finished counted beside them. A burst of
 // forty notes from one agent would otherwise be forty rows.
@@ -355,7 +357,7 @@ function digestLine(group: string, oref: string, title: string, rows: DeltaRow[]
     const top = newestFirst[0];
     return {
         id: `behind:effort:${group}:${oref}`,
-        kind: "Initiative",
+        kind: DIGEST_KIND,
         kindTone: "muted",
         title,
         note: notes.length > 0 ? headline(noteBody(notes[0])) : "",
@@ -507,29 +509,21 @@ export function behindGroups(
     return out;
 }
 
-// Behind you's window, taken after the fold: a cap on raw events let a burst of notes that folds into one
-// digest fill the window and call its own events "+N more". Shipped keeps its own cap, so it passes through
-// and is not counted.
-export function capBehind(groups: LineGroup[], cap: number, expanded: boolean): { groups: LineGroup[]; more: number } {
-    if (expanded) {
-        return { groups, more: 0 };
-    }
-    let room = cap;
-    let more = 0;
-    const kept: LineGroup[] = [];
-    for (const g of groups) {
-        if (g.label === SHIPPED_LABEL) {
-            kept.push(g);
-            continue;
-        }
-        const lines = g.lines.slice(0, Math.max(room, 0));
-        room -= lines.length;
-        more += g.lines.length - lines.length;
-        if (lines.length > 0) {
-            kept.push(lines.length === g.lines.length ? g : { ...g, lines });
-        }
-    }
-    return { groups: kept, more };
+// A History row is one line: an initiative's digest keeps a second one, and the rest of what a row says is its
+// tooltip.
+export function historyText(line: BriefLine): { sub: string; tip: string } {
+    const sub = line.kind === DIGEST_KIND ? joined([line.detail, line.note]) : "";
+    return {
+        sub,
+        tip: [
+            line.title,
+            joined([line.runType ?? line.kind, line.hasReport ? "report" : ""]),
+            joined([line.initiative?.title, line.initiative?.chunk]),
+            sub || line.detail,
+        ]
+            .filter((t) => t !== "")
+            .join("\n"),
+    };
 }
 
 export function filterLines<T extends BriefLine>(lines: T[], query: string): T[] {
@@ -574,7 +568,7 @@ export function workProjectCount(keys: string[], projects: Record<string, { path
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const hhmm = (d: Date) => `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 
-// Behind you's meta (design L1793). firstVisit: no stored cursor, so the window is the seven-day default.
+// The Behind you line's window (design L1793). firstVisit: no stored cursor, so the window is the seven-day default.
 export function sinceLabel(cursorTs: number, nowTs: number, firstVisit: boolean): string {
     if (firstVisit) {
         return "the last 7 days";

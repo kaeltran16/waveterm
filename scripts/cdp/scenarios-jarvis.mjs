@@ -1050,17 +1050,22 @@ export const jarvisMotion = {
         // 4. the negative. The plan asked for a fixture whose rows all PREDATE the cursor; no fixture
         //    supplies one — every loaded state hangs its timestamps one to three days off `now` while
         //    the cursor sits seven days back. So the deterministic negative the design actually states
-        //    stands in for it: the `behind` region is since-your-last-visit by construction, which is
-        //    why it is excluded from the mark — marking it would mark every row, and the region's own
-        //    label already says the thing the mark would be saying. `empty` is kept alongside it as
+        //    stands in for it: History's "Since you looked" rows are new by construction, which is
+        //    why they are excluded from the mark — marking them would mark every row, and the group's
+        //    own label already says the thing the mark would be saying. `empty` is kept alongside it as
         //    the near-trivial case: no project rows, only the fixture's one working direct agent
         //    (briefingfixtures.ts, there since 7dcdfdd8e), started minutes ago and so fresh. Every mark
         //    must sit on a row the tally counts and every row there must carry one: no mark leaks.
-        const behind = region("delta").marked + region("shipped").marked;
+        const toggleHistory = `document.querySelector('[data-jarvis-behind="history"]')?.click()`;
+        await h.ev(toggleHistory);
+        await settle(600);
+        const { delta = { rows: 0, marked: 0 }, shipped = { rows: 0, marked: 0 } } = await h.ev(TALLY);
+        await h.ev(toggleHistory);
+        await settle(600);
         rec(
-            "4. the behind region carries no mark, though every row in it postdates the cursor",
-            behind === 0 && region("delta").rows + region("shipped").rows > 0,
-            JSON.stringify({ delta: region("delta"), shipped: region("shipped") })
+            "4. History carries no mark, though every row in it postdates the cursor",
+            delta.marked + shipped.marked === 0 && delta.rows + shipped.rows > 0,
+            JSON.stringify({ delta, shipped })
         );
 
         await h.ev(`document.querySelector('[data-briefing-fixture="empty"]')?.click()`);

@@ -3,13 +3,13 @@
 
 import { describe, expect, it } from "vitest";
 import type { DeltaRow, QueueRow, RunRow, ShippedRow } from "./briefingmodel";
-import { buildAttentionQueue, DELTA_CAP, groupDelta } from "./briefingmodel";
+import { buildAttentionQueue } from "./briefingmodel";
 import {
     behindGroups,
-    capBehind,
     filterAsMenu,
     filterCount,
     filterLines,
+    historyText,
     initiativeLine,
     initiativeProjects,
     initiativesMeta,
@@ -27,7 +27,6 @@ import {
     readsAsInView,
     runKindCounts,
     runKindLegs,
-    SHIPPED_LABEL,
     shortTitle,
     sinceLabel,
     waitingSummary,
@@ -446,67 +445,51 @@ describe("behindGroups", () => {
     });
 });
 
-// F2: the cap counts the folded lines the region draws, not the events behind them
-describe("capBehind", () => {
-    const delta = (over: Partial<DeltaRow>): DeltaRow => ({
-        key: "k",
-        ts: NOW,
-        kind: "decision",
-        title: "a decision",
-        wording: "Decision recorded",
-        detail: null,
-        oref: null,
-        ...over,
-    });
-    const shipped: ShippedRow = {
-        oref: "run:r9",
-        goal: "shipped work",
-        project: "",
-        summary: "",
-        completedTs: NOW - DAY,
-        fresh: false,
-        hasReport: false,
-        effortOid: "",
-        chunkLabel: "",
-        mode: "",
-    };
+describe("historyText", () => {
+    const [digests, shipped] = behindGroups(
+        [
+            {
+                label: "Today",
+                rows: [
+                    {
+                        key: "n1",
+                        ts: NOW,
+                        kind: "effort-note",
+                        title: "SIEM",
+                        wording: "Note",
+                        detail: "A · switchover bench started",
+                        oref: "effort:e1",
+                    },
+                ],
+            },
+        ],
+        [
+            {
+                oref: "run:r9",
+                goal: "Ship the hero",
+                project: "/dev/portfolio",
+                summary: "Rebuilt the hero.",
+                completedTs: NOW,
+                fresh: false,
+                hasReport: true,
+                effortOid: "e1",
+                chunkLabel: "Hero",
+                mode: "orchestrator",
+            },
+        ],
+        NOW,
+        { efforts: new Map([["e1", { oref: "effort:e1", title: "SIEM", chunkStages: {}, ticket: "" }]]) }
+    );
 
-    it("folds 40 notes on one initiative into one digest and hides nothing", () => {
-        const notes = Array.from({ length: 40 }, (_, i) =>
-            delta({
-                key: `n${i}`,
-                ts: NOW - i * MIN,
-                kind: "effort-note",
-                title: "SIEM",
-                detail: `A · note ${i}`,
-                oref: "effort:e1",
-            })
-        );
-        const capped = capBehind(behindGroups(groupDelta(notes, NOW), [], NOW), DELTA_CAP, false);
-        expect(capped.more).toBe(0);
-        expect(capped.groups.flatMap((g) => g.lines.map((l) => l.detail))).toEqual(["40 notes"]);
-    });
-
-    it("hides the folded lines past the cap across day groups", () => {
-        const rows = Array.from({ length: 7 }, (_, i) => delta({ key: `d${i}`, ts: NOW - i * 4 * 60 * MIN }));
-        const groups = behindGroups(groupDelta(rows, NOW), [], NOW);
-        const capped = capBehind(groups, 5, false);
-        expect(capped.more).toBe(2);
-        expect(capped.groups.flatMap((g) => g.lines.map((l) => l.id))).toEqual(
-            ["d0", "d1", "d2", "d3", "d4"].map((k) => "behind:" + k)
-        );
-        expect(capped.groups.every((g) => g.lines.length > 0)).toBe(true);
-        expect(capBehind(groups, 5, true)).toEqual({ groups, more: 0 });
+    it("gives an initiative's digest a second line of its counts and newest note", () => {
+        expect(historyText(digests.lines[0]).sub).toBe("1 note · switchover bench started");
     });
 
-    it("leaves Shipped to its own cap", () => {
-        const rows = Array.from({ length: 7 }, (_, i) => delta({ key: `d${i}`, ts: NOW - i * MIN }));
-        const groups = behindGroups(groupDelta(rows, NOW), [shipped], NOW);
-        const capped = capBehind(groups, 5, false);
-        expect(capped.more).toBe(2);
-        expect(capped.groups.find((g) => g.label === SHIPPED_LABEL)).toBe(
-            groups.find((g) => g.label === SHIPPED_LABEL)
-        );
+    it("keeps a run to one line, with the rest of its row in the tooltip", () => {
+        expect(historyText(shipped.lines[0])).toEqual({
+            sub: "",
+            tip: "Ship the hero\norchestrator · report\nSIEM · Hero\nportfolio · Rebuilt the hero.",
+        });
     });
 });
 

@@ -1,85 +1,205 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Behind you: what landed since your last visit, grouped by day, then Shipped over the last seven days
-// under its own kind filter.
+// The Behind you line: what finished and moved since you last looked, with the rest of the 7-day window one click
+// away in History, a popover under its button.
 
+import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
-import { ViewSwap } from "@/app/element/viewswap";
+import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { cn } from "@/util/util";
-import { SHIPPED_CAP } from "./briefingmodel";
+import { atom, useSetAtom, type PrimitiveAtom } from "jotai";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
+import type { BehindLineModel } from "./briefbehindline";
 import { markBriefingSeen } from "./briefingstore";
-import { LegMissing, MoreControl, NoMatch, RegionHead, REGIONS, runKindFilter } from "./briefprimitives";
-import { SHIPPED_LABEL, type BriefLine, type LineGroup, type LineTarget, type RunKindFilter } from "./briefrows";
-import { CURSOR_RING, cursorAttrs, MONO_FAINT, ROW_BORDER, TONE_TEXT, TYPE_BADGE } from "./briefstyle";
+import type { HistoryRows } from "./briefnav";
+import { LegMissing, NoMatch } from "./briefprimitives";
+import { historyText, type BriefLine, type LineTarget } from "./briefrows";
+import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL, TONE_TEXT } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 
-export function BehindRegion({
-    sectionRef,
-    since,
-    deltaTotal,
-    only,
-    onOnly,
-    groups,
-    cursor,
-    openLine,
-    more,
-    expanded,
-    onToggleMore,
-    shippedTotal,
-    shippedMissing,
-    shippedLines,
-    shippedKind,
-    onShippedKind,
-    shippedCounts,
-    shippedFilterShown,
-    shippedOpen,
-    onToggleShipped,
-    filtering,
-    sheetOpen,
-    stageRunId,
+// whether the Waiting tray is open: the toolbar chip opens it, and so does the line's "N unverified"
+export const briefTrayOpenAtom = atom(false) as PrimitiveAtom<boolean>;
+
+const FACT = "flex-none whitespace-nowrap font-mono text-[11px] text-ink-mid";
+const FACT_N = "text-secondary";
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
+
+type OpenLine = (target: LineTarget, e?: React.MouseEvent) => void;
+
+const plural = (n: number, word: string) => `${word}${n === 1 ? "" : "s"}`;
+
+export function BehindLine({
+    lineRef,
+    behind,
+    runsMissing,
+    onOpenLatest,
+    historyOpen,
+    onHistory,
+    history,
 }: {
-    // the dwell's in-view observer watches this section
-    sectionRef: (el: HTMLElement | null) => void;
-    since: string;
-    // every delta row before the filter: mark seen acts on all of them, not on the matches
-    deltaTotal: number;
-    only: boolean;
-    onOnly: () => void;
-    // the delta's day groups as drawn (folded, filtered, capped), Shipped excluded
-    groups: LineGroup[];
-    cursor: string | undefined;
-    openLine: (target: LineTarget, e?: React.MouseEvent) => void;
-    more: number;
-    expanded: boolean;
-    onToggleMore: () => void;
-    // every shipped run the kind filter keeps, before the cap
-    shippedTotal: number;
-    // the snapshot could not read the runs leg, which Shipped is read from
-    shippedMissing: boolean;
-    shippedLines: BriefLine[];
-    shippedKind: RunKindFilter;
-    onShippedKind: (k: RunKindFilter) => void;
-    // each kind chip's count label (kindLabels)
-    shippedCounts: Record<RunKindFilter, string>;
-    shippedFilterShown: boolean;
-    shippedOpen: boolean;
-    onToggleShipped: () => void;
-    filtering: boolean;
-    sheetOpen: boolean;
-    // the run the sheet shows
-    stageRunId: string | undefined;
+    // the dwell's in-view observer watches this line
+    lineRef: (el: HTMLElement | null) => void;
+    behind: BehindLineModel;
+    // the snapshot could not read the runs leg, so no run count here can be trusted
+    runsMissing: boolean;
+    onOpenLatest: OpenLine;
+    historyOpen: boolean;
+    onHistory: (open: boolean) => void;
+    // the popover's content
+    history: ReactNode;
 }) {
-    const deltaRowsN = groups.reduce((n, g) => n + g.lines.length, 0);
-    const shippedFilter = shippedFilterShown ? runKindFilter(shippedKind, onShippedKind, shippedCounts) : null;
+    const openTray = useSetAtom(briefTrayOpenAtom);
+    const rootRef = useRef<HTMLDivElement | null>(null);
+    const triggerRef = useRef<HTMLButtonElement | null>(null);
+    const close = useCallback(() => onHistory(false), [onHistory]);
+    useEscapeClose(historyOpen, close, triggerRef);
+    useEffect(() => {
+        if (!historyOpen) {
+            return;
+        }
+        const onPointer = (e: PointerEvent) => {
+            if (!rootRef.current?.contains(e.target as Node)) {
+                close();
+            }
+        };
+        document.addEventListener("pointerdown", onPointer, true);
+        return () => document.removeEventListener("pointerdown", onPointer, true);
+    }, [historyOpen, close]);
+
+    const latest = behind.latest;
     return (
-        <section ref={sectionRef} data-jarvis-brief-region="behind" className="flex flex-col gap-[9px]">
-            {/* the head is the same show-only button the other regions have; since and mark seen sit beside
-                it, since a control cannot nest inside a button */}
-            <div className="flex items-center gap-[9px]">
-                <RegionHead id="behind" label={REGIONS.behind.label} meta="" only={only} onOnly={onOnly} />
-                <span className={cn("flex-none", MONO_FAINT)}>{since}</span>
-                {deltaTotal > 0 ? (
+        <div
+            ref={lineRef}
+            data-jarvis-behind-line
+            className="flex min-h-[40px] flex-none items-center gap-4 rounded-[10px] border border-border bg-surface px-3.5 py-2"
+        >
+            <span data-jarvis-behind="since" className={cn(REGION_LABEL, "whitespace-nowrap text-ink-mid")}>
+                {behind.since}
+            </span>
+            {runsMissing ? <LegMissing what="shipped runs" /> : null}
+            {latest != null && !runsMissing ? (
+                <span data-jarvis-behind="finished" className={FACT}>
+                    <span className={FACT_N}>{behind.finished}</span> {plural(behind.finished, "run")} finished
+                </span>
+            ) : null}
+            {behind.unverified > 0 ? (
+                <button
+                    type="button"
+                    data-jarvis-behind="unverified"
+                    title="Open them in Waiting on you"
+                    onClick={() => openTray(true)}
+                    className={cn(
+                        "flex-none cursor-pointer whitespace-nowrap rounded-[4px] font-mono text-[11px] text-asking hover:underline",
+                        FOCUS
+                    )}
+                >
+                    <TickNumber value={behind.unverified} /> unverified
+                </button>
+            ) : null}
+            {latest != null ? (
+                <>
+                    <span data-jarvis-behind="moved" className={FACT}>
+                        <span className={FACT_N}>{behind.moved}</span> {plural(behind.moved, "initiative")} moved
+                    </span>
+                    <button
+                        type="button"
+                        data-jarvis-behind="latest"
+                        data-peek={latest.target != null ? "" : undefined}
+                        disabled={latest.target == null}
+                        title={latest.title}
+                        onClick={(e) => onOpenLatest(latest.target, e)}
+                        className={cn(
+                            "min-w-0 flex-1 truncate rounded-[4px] text-left text-[12.5px] text-secondary",
+                            latest.target != null && "cursor-pointer hover:text-ink-hi",
+                            FOCUS
+                        )}
+                    >
+                        <span className="mr-2 font-mono text-[11px] text-muted">latest {latest.time}</span>
+                        {latest.title}
+                    </button>
+                </>
+            ) : (
+                <span data-jarvis-behind="nothing" className="min-w-0 flex-1 truncate text-[12.5px] text-ink-mid">
+                    {runsMissing ? null : "nothing new since you last looked"}
+                </span>
+            )}
+            {runsMissing ? null : (
+                <span data-jarvis-behind="counts" className={cn(FACT, "text-muted")}>
+                    today <span className={FACT_N}>{behind.today}</span> · week{" "}
+                    <span className={FACT_N}>{behind.week}</span>
+                </span>
+            )}
+            <div ref={rootRef} className="relative flex-none">
+                <button
+                    ref={triggerRef}
+                    type="button"
+                    data-jarvis-behind="history"
+                    aria-haspopup="dialog"
+                    aria-expanded={historyOpen}
+                    onClick={() => onHistory(!historyOpen)}
+                    className={cn(
+                        "cursor-pointer rounded-[6px] border border-edge-strong px-2 py-0.5 font-mono text-[10.5px] font-semibold text-secondary hover:text-ink-hi",
+                        historyOpen && "bg-surface-hover text-ink-hi",
+                        FOCUS
+                    )}
+                >
+                    History
+                </button>
+                <PaneReveal
+                    open={historyOpen}
+                    className="absolute right-0 top-[calc(100%+12px)] z-30 w-[440px] rounded-xl border border-edge-mid bg-surface-raised shadow-popover-sm"
+                >
+                    {history}
+                </PaneReveal>
+            </div>
+        </div>
+    );
+}
+
+export function BehindHistory({
+    behind,
+    rows,
+    runsMissing,
+    filtering,
+    openDay,
+    onDay,
+    cursor,
+    onOpen,
+}: {
+    behind: BehindLineModel;
+    // what the filter keeps of behind.history
+    rows: HistoryRows;
+    runsMissing: boolean;
+    filtering: boolean;
+    openDay: string | null;
+    onDay: (label: string | null) => void;
+    cursor: string | undefined;
+    onOpen: OpenLine;
+}) {
+    // mark seen acts on everything new, not on the matches
+    const anyNew = behind.history.since.length > 0;
+    const noMatch =
+        filtering && rows.since.length + rows.earlierToday.length + rows.days.flatMap((d) => d.lines).length === 0;
+    const list = (lines: BriefLine[]) =>
+        lines.map((l) => <HistoryRow key={l.id} line={l} focused={cursor === l.id} onOpen={onOpen} />);
+    return (
+        <div
+            role="dialog"
+            aria-label="Behind you"
+            data-jarvis-history
+            // the toolbar, the line above and room for the popover's own edge: it scrolls inside the window
+            className="flex max-h-[min(640px,calc(100vh-190px))] flex-col overflow-y-auto px-2.5 pb-3 pt-3"
+        >
+            <div data-jarvis-history-head className="flex flex-none items-center gap-[9px] px-[11px]">
+                <span className={cn(REGION_LABEL, "text-ink-mid")}>Behind you</span>
+                <span className="h-px min-w-3 flex-1 bg-edge-mid" />
+                {runsMissing ? null : (
+                    <span className={cn("flex-none", MONO_FAINT)}>
+                        {behind.today} today · {behind.week} this week
+                    </span>
+                )}
+                {anyNew ? (
                     <button
                         type="button"
                         data-jarvis-brief-mark-seen
@@ -87,210 +207,102 @@ export function BehindRegion({
                             const undo = markBriefingSeen();
                             briefUndo.notify("Marked seen", undo);
                         }}
-                        className="flex-none cursor-pointer whitespace-nowrap font-mono text-[10.5px] text-accent-soft hover:underline"
+                        className={cn(
+                            "flex-none cursor-pointer whitespace-nowrap rounded-[4px] font-mono text-[10.5px] text-accent-soft hover:underline",
+                            FOCUS
+                        )}
                     >
                         mark seen
                     </button>
                 ) : null}
             </div>
-            <div className="flex flex-col">
-                {deltaTotal === 0 ? (
-                    <div className="px-[11px] py-[7px] text-[12.5px] text-ink-mid">
-                        Nothing new since you last looked.
-                    </div>
-                ) : deltaRowsN === 0 ? (
-                    <NoMatch />
-                ) : null}
-                {groups.map((g) => (
-                    <div key={g.label} className="flex flex-col">
-                        <div className="px-[11px] pb-0.5 pt-1.5 font-mono text-[10.5px] font-bold uppercase tracking-[.09em] text-muted">
-                            {g.label}
-                        </div>
-                        {g.lines.map((l) => (
-                            <DeltaRowView
-                                key={l.id}
-                                line={l}
-                                focused={cursor === l.id}
-                                onOpen={l.target != null ? (e) => openLine(l.target, e) : undefined}
-                            />
-                        ))}
-                    </div>
-                ))}
-                <MoreControl n={more} expanded={expanded} onToggle={onToggleMore} />
-                <div className="flex items-center gap-2 px-[11px] pb-0.5 pt-3 font-mono text-[10.5px] font-bold uppercase tracking-[.09em] text-muted">
-                    <span>{SHIPPED_LABEL}</span>
-                    <TickNumber value={shippedTotal} className="font-normal tracking-[.04em]" />
-                    {shippedFilter?.menu ? (
-                        <span className="ml-auto font-normal normal-case tracking-normal">{shippedFilter.node}</span>
-                    ) : null}
-                </div>
-                {shippedFilter != null && !shippedFilter.menu ? (
-                    <div className="px-[11px] pb-1">{shippedFilter.node}</div>
-                ) : null}
-                {shippedMissing ? <LegMissing what="shipped runs" /> : null}
-                {/* another kind picked trades the whole list, so it fades in rather than cutting */}
-                <ViewSwap swapKey={shippedKind} className="flex flex-col">
-                    {shippedTotal === 0 && !shippedMissing ? (
-                        <div className="px-[11px] py-[7px] text-[12.5px] text-ink-mid">
-                            {shippedKind === "all"
-                                ? "Nothing shipped in the last seven days."
-                                : `No ${shippedKind} run shipped in the last seven days.`}
-                        </div>
-                    ) : filtering && shippedLines.length === 0 ? (
-                        <NoMatch />
-                    ) : null}
-                    {shippedLines.map((l) => (
-                        <ShippedRowView
-                            key={l.id}
-                            line={l}
-                            focused={cursor === l.id}
-                            selected={
-                                sheetOpen &&
-                                stageRunId != null &&
-                                l.target != null &&
-                                "oref" in l.target &&
-                                l.target.oref === "run:" + stageRunId
-                            }
-                            onOpen={l.target != null ? (e) => openLine(l.target, e) : undefined}
-                        />
+            {runsMissing ? <LegMissing what="shipped runs" /> : null}
+            {noMatch ? <NoMatch /> : null}
+            {!anyNew && !runsMissing ? (
+                <div className="px-[11px] pt-2.5 text-[12.5px] text-ink-mid">Nothing new since you last looked.</div>
+            ) : null}
+            {rows.since.length > 0 ? (
+                <>
+                    <GroupHead label="Since you looked" meta={behind.since.replace(/^since (today )?/, "")} />
+                    {list(rows.since)}
+                </>
+            ) : null}
+            {rows.earlierToday.length > 0 ? (
+                <>
+                    <GroupHead
+                        label="Earlier today"
+                        meta={`${rows.earlierN} ${plural(behind.history.earlierToday.length, "run")}`}
+                    />
+                    {list(rows.earlierToday)}
+                </>
+            ) : null}
+            {rows.days.length > 0 ? (
+                <div className="flex flex-none flex-wrap gap-1.5 px-[11px] pb-1 pt-3">
+                    {rows.days.map((d) => (
+                        <button
+                            key={d.label}
+                            type="button"
+                            data-jarvis-history-day={d.label}
+                            aria-expanded={openDay === d.label}
+                            onClick={() => onDay(openDay === d.label ? null : d.label)}
+                            className={cn(
+                                "cursor-pointer rounded-[6px] border px-2 py-[3px] font-mono text-[10.5px] text-ink-mid hover:text-ink-hi",
+                                openDay === d.label ? "border-edge-strong bg-surface-hover" : "border-border",
+                                FOCUS
+                            )}
+                        >
+                            {d.label} <span className={FACT_N}>{d.n}</span>
+                        </button>
                     ))}
-                </ViewSwap>
-                {shippedTotal > SHIPPED_CAP && !filtering ? (
-                    <button
-                        type="button"
-                        data-jarvis-brief-shipped-more
-                        onClick={onToggleShipped}
-                        className="cursor-pointer self-start px-[11px] py-[7px] font-mono text-[10.5px] text-accent-soft hover:underline"
-                    >
-                        {shippedOpen ? "show less" : `+${shippedTotal - SHIPPED_CAP} more`}
-                    </button>
-                ) : null}
-            </div>
-        </section>
-    );
-}
-
-export function DeltaRowView({
-    line,
-    focused,
-    onOpen,
-}: {
-    line: BriefLine;
-    focused: boolean;
-    onOpen?: (e: React.MouseEvent) => void;
-}) {
-    return (
-        <div
-            data-jarvis-brief-row="delta"
-            data-peek={onOpen != null ? "" : undefined}
-            {...cursorAttrs(focused)}
-            onClick={onOpen}
-            className={cn(
-                "flex gap-[13px] py-[7px]",
-                line.note ? "items-start" : "items-center",
-                ROW_BORDER,
-                onOpen != null && "cursor-pointer hover:bg-surface-hover",
-                focused && CURSOR_RING
-            )}
-        >
-            <span
-                className={cn(
-                    "w-28 flex-none truncate font-mono text-[10.5px] font-semibold",
-                    line.note && "pt-0.5",
-                    TONE_TEXT[line.kindTone]
-                )}
-            >
-                {line.kind}
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span title={line.title} className="truncate text-[13px] text-ink-hi">
-                    {line.title}
-                </span>
-                {line.note ? (
-                    <span title={line.note} className="line-clamp-2 text-[12px] leading-4 text-ink-mid">
-                        {line.note}
-                    </span>
-                ) : null}
-                {line.detail ? <span className={cn("truncate", MONO_FAINT)}>{line.detail}</span> : null}
-            </div>
-            <span
-                className={cn(
-                    "min-w-12 flex-none whitespace-nowrap text-right font-mono text-[11px] text-ink-mid",
-                    line.note && "pt-0.5"
-                )}
-            >
-                {line.state}
-            </span>
+                </div>
+            ) : null}
+            {rows.days.map((d) => (
+                <PaneReveal key={d.label} open={openDay === d.label} className="flex-none">
+                    {list(d.lines)}
+                </PaneReveal>
+            ))}
         </div>
     );
 }
 
-export function ShippedRowView({
-    line,
-    focused,
-    selected,
-    onOpen,
-}: {
-    line: BriefLine;
-    focused: boolean;
-    selected: boolean;
-    onOpen?: (e: React.MouseEvent) => void;
-}) {
+function GroupHead({ label, meta }: { label: string; meta: string }) {
     return (
         <div
-            data-jarvis-brief-row="shipped"
-            data-peek={onOpen != null ? "" : undefined}
+            data-jarvis-history-group={label}
+            className="flex flex-none items-baseline gap-2 px-[11px] pb-[3px] pt-2.5 font-mono text-[10.5px]"
+        >
+            <span className="font-semibold text-secondary">{label}</span>
+            <span className="text-muted">{meta}</span>
+        </div>
+    );
+}
+
+function HistoryRow({ line, focused, onOpen }: { line: BriefLine; focused: boolean; onOpen: OpenLine }) {
+    const { sub, tip } = historyText(line);
+    const opens = line.target != null;
+    return (
+        <div
+            data-jarvis-brief-row={line.group}
+            data-peek={opens ? "" : undefined}
             {...cursorAttrs(focused)}
-            onClick={onOpen}
+            title={tip}
+            onClick={opens ? (e) => onOpen(line.target, e) : undefined}
             className={cn(
-                "flex items-start gap-3 py-[7px] hover:bg-surface-hover",
-                ROW_BORDER,
-                onOpen != null ? "cursor-pointer" : "cursor-default",
-                selected && "bg-surface-selected",
+                "flex flex-none items-center gap-2.5 rounded-[9px] border-b border-edge-faint px-[11px] py-[5px] hover:bg-surface-hover",
+                opens ? "cursor-pointer" : "cursor-default",
                 focused && CURSOR_RING
             )}
         >
-            <span className="mt-1.5 h-[7px] w-[7px] flex-none rounded-full bg-success/45" />
-            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <div className="flex min-w-0 items-start gap-2">
-                    {line.runType ? (
-                        <span
-                            className={cn(
-                                "flex-none rounded-[5px] border px-1.5 font-mono text-[10.5px] leading-[17px]",
-                                TYPE_BADGE[line.runType]
-                            )}
-                        >
-                            {line.runType}
-                        </span>
-                    ) : null}
-                    <span title={line.title} className="line-clamp-2 min-w-0 text-[13px] leading-[18px] text-ink-hi">
-                        {line.title}
-                    </span>
-                    {line.fresh ? (
-                        <span className="flex-none rounded-[5px] border border-accent/40 px-1.5 font-mono text-[10.5px] leading-4 text-accent-soft">
-                            new
-                        </span>
-                    ) : null}
-                </div>
-                {line.initiative ? (
-                    <span className="truncate font-mono text-[10.5px] text-ink-mid">
-                        {line.initiative.title}
-                        {line.initiative.chunk ? (
-                            <>
-                                <span className="text-ink-faint"> · </span>
-                                <span className="text-muted">{line.initiative.chunk}</span>
-                            </>
-                        ) : null}
-                    </span>
-                ) : null}
-                {line.detail ? <span className={cn("truncate", MONO_FAINT)}>{line.detail}</span> : null}
-            </div>
-            {line.hasReport ? (
-                <span className="flex-none pt-px font-mono text-[10.5px] text-ink-mid">report</span>
-            ) : null}
-            <span className="min-w-12 flex-none whitespace-nowrap pt-px text-right font-mono text-[11px] text-ink-mid">
-                {line.state}
+            <span className="w-[38px] flex-none font-mono text-[11px] text-muted">{line.age}</span>
+            <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-[13px] text-ink-hi">{line.title}</span>
+                {sub !== "" ? <span className={cn("truncate", MONO_FAINT)}>{sub}</span> : null}
             </span>
+            {line.state !== "" ? (
+                <span className={cn("flex-none font-mono text-[10.5px] font-semibold", TONE_TEXT[line.stateTone])}>
+                    {line.state}
+                </span>
+            ) : null}
         </div>
     );
 }

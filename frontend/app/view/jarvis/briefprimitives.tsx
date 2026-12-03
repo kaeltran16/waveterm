@@ -35,7 +35,6 @@ export const REGIONS = {
     },
     initiatives: { label: "Initiatives", absent: "No initiative is active.", ok: false },
     sessions: { label: "Runs", absent: "Nothing is running on its own.", ok: false },
-    behind: { label: "Behind you", absent: "Nothing has landed since you last looked.", ok: false },
 } as const;
 export type RegionId = keyof typeof REGIONS;
 
@@ -91,7 +90,7 @@ export function RegionHead({
     );
 }
 
-// A region's filter: which kind of run Runs or Shipped show, which project Initiatives does. The first
+// A region's filter: which kind of run Runs shows, which project Initiatives does. The first
 // option is always all.
 type FilterSpec<T> = {
     label: string;
