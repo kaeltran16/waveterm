@@ -491,7 +491,7 @@ const LANDING_ROW: Record<KickoffLanding, string> = {
     branch: "The initiative branch, merged once at the end.",
     main: "Main, each chunk as it lands.",
 };
-const LANDING_LINE: Record<KickoffLanding, string> = {
+export const LANDING_LINE: Record<KickoffLanding, string> = {
     branch: "lands on the initiative branch",
     main: "lands on main",
 };
