@@ -149,6 +149,14 @@ func TestAConductorThatCannotStartLeavesAnOrdinaryInitiative(t *testing.T) {
 	if all[i].Autonomy != nil {
 		t.Fatalf("the autonomy record stayed: %+v", all[i].Autonomy)
 	}
+	// the same initiative, now an existing one
+	err = autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: all[i].OID, Action: effortauto.Action_Start, WorkspaceId: "ws-1"})
+	if err == nil || !strings.Contains(err.Error(), "no memory") {
+		t.Fatalf("start: err = %v, want the start's error", err)
+	}
+	if a := mustEffort(t, all[i].OID).Autonomy; a != nil {
+		t.Fatalf("the autonomy record stayed after start: %+v", a)
+	}
 }
 
 func TestStartSwitchesAnExistingInitiativeIntoTheMode(t *testing.T) {
@@ -353,10 +361,11 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 	}
 }
 
+// overlapWindow is how long a test keeps a conductor's start open for a press that does not wait for it.
+const overlapWindow = 300 * time.Millisecond
+
 // the phone and the desk answer one check-in while its conductor's tab is closed
 func TestTwoPressesStartOneConductor(t *testing.T) {
-	// how long the first start stays open for a second press that does not wait for it
-	const overlapWindow = 300 * time.Millisecond
 	noMemory := errors.New("no memory")
 	cases := []struct {
 		name                  string
@@ -412,6 +421,70 @@ func TestTwoPressesStartOneConductor(t *testing.T) {
 				t.Fatalf("posted %q", *posted)
 			}
 		})
+	}
+}
+
+func TestPauseAndResumeDuringTheFirstStartStartOneConductor(t *testing.T) {
+	_, posted := stubConductor(t, nil)
+	e := &waveobj.Effort{Title: "Starting"}
+	if err := effortstore.Create(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	first, _ := seedConductorTab(t, e.OID, nil)
+	second, _ := seedConductorTab(t, e.OID, nil)
+	var starts atomic.Int32
+	var pauseErr, resumeErr error
+	pressed := make(chan struct{})
+	startConductor = func(context.Context, string, string, string, string) (string, error) {
+		if starts.Add(1) > 1 {
+			return second, nil
+		}
+		go func() {
+			defer close(pressed)
+			pauseErr = autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Pause})
+			resumeErr = autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Resume, WorkspaceId: "ws-1"})
+		}()
+		select {
+		case <-pressed:
+		case <-time.After(overlapWindow):
+		}
+		return first, nil
+	}
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Start, WorkspaceId: "ws-1"}); err != nil {
+		t.Fatal(err)
+	}
+	<-pressed
+	if pauseErr != nil || resumeErr != nil {
+		t.Fatalf("pause %v, resume %v", pauseErr, resumeErr)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; starts.Load() != 1 || a.Conductor != "tab:"+first || a.State != waveobj.EffortAuto_Kickoff {
+		t.Fatalf("%d starts left %+v, want conductor %s", starts.Load(), a, first)
+	}
+	if !slices.Equal(*posted, []string{"initiative: resumed"}) {
+		t.Fatalf("posted %q", *posted)
+	}
+}
+
+func TestAResumeBeforeTheFirstStartStartsTheOnlyConductor(t *testing.T) {
+	starts, _ := stubConductor(t, nil)
+	e := &waveobj.Effort{Title: "Not started yet", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}}
+	if err := effortstore.Create(context.Background(), e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	for _, action := range []string{effortauto.Action_Pause, effortauto.Action_Resume} {
+		if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: action, WorkspaceId: "ws-1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resumed := mustEffort(t, e.OID).Autonomy.Conductor
+	rtn, err := launchConductor(context.Background(), e.OID, "ws-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := rtn.Effort.Autonomy; len(*starts) != 1 || a.Conductor != resumed || a.State != waveobj.EffortAuto_Kickoff {
+		t.Fatalf("%d starts left %+v, want conductor %s", len(*starts), a, resumed)
 	}
 }
 

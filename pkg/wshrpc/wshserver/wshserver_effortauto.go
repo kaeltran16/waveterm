@@ -33,8 +33,9 @@ const (
 // startConductor opens an initiative's conductor tab; a var so tests start no session.
 var startConductor = conductor.Start
 
-// restartLock makes one press at a time replace a closed conductor, from reading it gone to recording the new one.
-var restartLock sync.Mutex
+// startLock makes one press at a time start an initiative's conductor, its first or the one replacing a closed one,
+// from reading that it has none to recording the new one.
+var startLock sync.Mutex
 
 // initiativeProjectPath is the folder of an initiative's project; a var so tests point it at a temp repository.
 var initiativeProjectPath = func(name string) (string, error) {
@@ -68,8 +69,8 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 func actOnAutonomy(ctx context.Context, oid, action string, workspace func(context.Context) (string, error)) (*wshrpc.CommandEffortMutateRtnData, error) {
 	e, err := effortstore.Get(ctx, oid)
 	if err == nil && conductorClosed(ctx, e) {
-		restartLock.Lock()
-		defer restartLock.Unlock()
+		startLock.Lock()
+		defer startLock.Unlock()
 		// the press this one waited for may have answered the initiative
 		e, err = effortstore.Get(ctx, oid)
 	}
@@ -154,24 +155,37 @@ func startAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wsh
 	if data.WorkspaceId == "" {
 		return nil, fmt.Errorf("EC-AUTO-WORKSPACE: workspaceid is required to start a conductor")
 	}
-	var started *waveobj.Effort
 	err := effortstore.Update(ctx, data.EffortOID, func(e *waveobj.Effort) error {
 		a, err := effortauto.Start(e.Autonomy, "", data.Runtime, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
-		e.Autonomy, started = a, e
+		e.Autonomy = a
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	return launchConductor(ctx, started, data.WorkspaceId)
+	return launchConductor(ctx, data.EffortOID, data.WorkspaceId)
 }
 
-// launchConductor starts e's conductor and records its tab. A conductor that cannot start takes the autonomy
-// record with it, leaving an ordinary initiative.
-func launchConductor(ctx context.Context, e *waveobj.Effort, workspaceId string) (*wshrpc.CommandEffortMutateRtnData, error) {
+// launchConductor starts an initiative's first conductor and records its tab. A conductor that cannot start takes the
+// autonomy record with it, leaving an ordinary initiative.
+func launchConductor(ctx context.Context, oid, workspaceId string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	startLock.Lock()
+	defer startLock.Unlock()
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	if e.Autonomy == nil {
+		return nil, fmt.Errorf("%w: the initiative left the mode before its conductor started", effortauto.ErrState)
+	}
+	// a Pause then Resume that got the lock first started it. One closed since was closed by the user, whose Resume
+	// starts the next.
+	if e.Autonomy.Conductor != "" {
+		return &wshrpc.CommandEffortMutateRtnData{Effort: e}, nil
+	}
 	tabId, err := startConductor(ctx, e.OID, workspaceId, e.Autonomy.Harness, "")
 	if err != nil {
 		if uerr := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
