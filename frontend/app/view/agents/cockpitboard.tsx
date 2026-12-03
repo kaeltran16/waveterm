@@ -19,6 +19,7 @@ import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
 import { CockpitThumbnail, type TileActs } from "./cockpitthumbnail";
 import { useTileDrag, type TileDrag } from "./usetiledrag";
+import type { WorkspaceTab } from "./workspacemodel";
 
 // n cells of total along the board, each cell's share carrying one gap; a size drops the gap after its last cell
 const along = (n: number, total: number) => `calc((100% + ${TILE_GAP_PX}px) * ${n} / ${total})`;
@@ -60,6 +61,7 @@ export function CockpitBoard({
     onSelect,
     onZoom,
     onUnzoom,
+    onOpenTab,
 }: {
     // in the anchored order: a session's index is its slot
     sessions: CockpitSession[];
@@ -72,6 +74,8 @@ export function CockpitBoard({
     onSelect: (agentId: string) => void;
     onZoom: (agentId: string) => void;
     onUnzoom: () => void;
+    // zooms a session with that workspace tab showing
+    onOpenTab: (agentId: string, tab: WorkspaceTab) => void;
 }) {
     const layouts = useAtomValue(cockpitLayoutsAtom);
     const grid = gridOf(sessions.length, narrow);
@@ -82,8 +86,8 @@ export function CockpitBoard({
     const draggable = sessions.length > 1 && zoomedId == null;
     const morphId = useSettledZoom(zoomedId);
     // the tiles are memoized: their handlers reach this render's drag and callbacks through a ref
-    const latest = useRef({ grab, clickGuarded, onSelect, onZoom, onUnzoom });
-    latest.current = { grab, clickGuarded, onSelect, onZoom, onUnzoom };
+    const latest = useRef({ grab, clickGuarded, onSelect, onZoom, onUnzoom, onOpenTab });
+    latest.current = { grab, clickGuarded, onSelect, onZoom, onUnzoom, onOpenTab };
     const acts = useMemo<TileActs>(
         () => ({
             select: (agentId) => {
@@ -106,6 +110,7 @@ export function CockpitBoard({
                 latest.current.onSelect(agentId);
                 latest.current.grab(slot, how, e);
             },
+            openTab: (agentId, tab) => latest.current.onOpenTab(agentId, tab),
         }),
         []
     );

@@ -14,6 +14,7 @@ vi.mock("@/app/store/wshclientapi", () => ({
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 import { globalStore } from "@/app/store/jotaiStore";
+import * as WOS from "@/app/store/wos";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
@@ -31,6 +32,8 @@ import {
     stepCockpit,
     undismissSession,
 } from "./cockpitsessionstore";
+import { devMockEffortsAtom } from "./devmock";
+import { NO_LINEAGE, runInfoOf, type Lineage } from "./runlineage";
 
 const TRANSCRIPT = "C:\\t\\det.jsonl";
 const run = (id: string, over: Partial<Run> = {}): Run =>
@@ -49,13 +52,18 @@ const item = (over: Partial<AttentionItem>): AttentionItem =>
 
 function fakeModel(agents: AgentVM[]) {
     const agentsAtom = atom(agents) as PrimitiveAtom<AgentVM[]>;
+    const lineageAtom = atom(NO_LINEAGE) as PrimitiveAtom<Lineage>;
     const model = {
         agentsAtom,
         baseRosterAtom: atom<AgentVM[]>([]),
-        lineageAtom: atom({ roles: {}, runs: {} }),
+        lineageAtom,
         structuralNowAtom: atom(Date.now()),
     } as unknown as AgentsViewModel;
-    return { model, setAgents: (next: AgentVM[]) => globalStore.set(agentsAtom, next) };
+    return {
+        model,
+        setAgents: (next: AgentVM[]) => globalStore.set(agentsAtom, next),
+        setLineage: (next: Lineage) => globalStore.set(lineageAtom, next),
+    };
 }
 
 const det = (state: AgentVM["state"], over: Partial<AgentVM> = {}): AgentVM => ({
@@ -83,6 +91,7 @@ afterEach(() => {
     runChanges.mockReset();
     globalStore.set(attentionAtom, []);
     globalStore.set(escalationStateAtom, {});
+    globalStore.set(devMockEffortsAtom, null);
     globalStore.set(cockpitRunsAtom, { byChannel: {}, fetchedAt: {}, loadedAt: null });
 });
 
@@ -265,5 +274,81 @@ describe("dismissal", () => {
         expect(globalStore.get(view).idle.map((s) => s.agent.id)).toEqual(["dis"]);
         undismissSession("dis");
         expect(globalStore.get(view).sessions.map((s) => s.agent.id)).toEqual(["dis"]);
+    });
+});
+
+describe("a run lead's tile", () => {
+    const LEAD = "5f0c1d2e-1a2b-4c3d-8e4f-5a6b7c8d9e01";
+    const DAG = "5f0c1d2e-1a2b-4c3d-8e4f-5a6b7c8d9e02";
+    const lead: AgentVM = { id: "lead", name: "lead", task: "", state: "working", runId: LEAD };
+    const worker: AgentVM = { ...lead, id: "worker", runId: "w" };
+    let version = 0;
+    const store = (over: Partial<Run>) => {
+        const obj = run(LEAD, { otype: "run", version: ++version, ...over } as Partial<Run>);
+        WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: LEAD, obj });
+        return obj;
+    };
+    const lineage = (r: Run, dag?: Partial<TaskGroup>): Lineage => ({
+        roles: { lead: { kind: "lead", runId: LEAD }, worker: { kind: "worker", leadRunId: LEAD, taskId: "t-1" } },
+        runs: {
+            [LEAD]: runInfoOf(LEAD, r, dag && ({ id: DAG, runid: LEAD, tasks: [], ...dag } as TaskGroup), undefined),
+        },
+    });
+
+    it("comes and goes with the run's approvals while the run is live", () => {
+        const { model, setLineage } = fakeModel([lead, worker]);
+        const tiles = () => globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id);
+        const planning = store({ autonomous: false });
+        setLineage(lineage(planning));
+        expect(tiles()).toEqual(["lead"]);
+        expect(globalStore.get(cockpitViewAtomFor(model)).sessions[0].lead).toEqual(planning);
+        store({ autonomous: true });
+        expect(tiles()).toEqual([]);
+
+        const submitted = store({ autonomous: true, dagoref: DAG });
+        setLineage(lineage(submitted));
+        expect(tiles()).toEqual([]);
+        setLineage(lineage(submitted, { autonomous: false }));
+        expect(tiles()).toEqual(["lead"]);
+        setLineage(lineage(submitted, { autonomous: true }));
+        expect(tiles()).toEqual([]);
+
+        const over = store({ status: "done", dagoref: DAG });
+        setLineage(lineage(over, { autonomous: false }));
+        expect(tiles()).toEqual([]);
+    });
+});
+
+describe("a conductor's tile", () => {
+    const auto = [{ oref: "effort:e1", title: "Conductor mode", autonomy: { state: "auto", conductor: "tab:con" } }];
+
+    it("has the waits of its initiative's runs for 5 minutes while it is idle, then reads Your turn", () => {
+        globalStore.set(devMockEffortsAtom, auto as EffortSummary[]);
+        const { model } = fakeModel([{ ...det("idle"), id: "con", transcriptPath: "C:\t\fresh.jsonl" }]);
+        loaded({ c1: [run("r1", { conductoreffort: "e1", origintranscript: TRANSCRIPT })] });
+        globalStore.set(attentionAtom, [item({ key: "w", runid: "r1", channelid: "c1" })]);
+        const tile = () => globalStore.get(cockpitViewAtomFor(model)).sessions[0]?.state;
+        const start = Date.now();
+        stepCockpit(model, start);
+        expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "conductor", minutesLeft: 5 });
+        expect(tile()).toBe("watching");
+        stepCockpit(model, start + 5 * 60_000);
+        expect(tile()).toBe("turn");
+    });
+
+    it("counts the agents it started that are at work, and leaves the board only when dismissed", () => {
+        globalStore.set(devMockEffortsAtom, auto as EffortSummary[]);
+        const helper = (id: string, over: Partial<AgentVM>) => ({ ...det("working"), id, parentTabId: "con", ...over });
+        const { model } = fakeModel([
+            { ...det("idle"), id: "con" },
+            helper("h1", {}),
+            helper("h2", { state: "idle" }),
+            helper("h3", { stopped: true }),
+        ]);
+        stepCockpit(model);
+        const view = cockpitViewAtomFor(model);
+        expect(globalStore.get(view).sessions).toMatchObject([{ helpers: 1, state: "working" }]);
+        dismissSession("con");
+        expect(globalStore.get(view).idle.map((s) => s.agent.id)).toEqual(["con"]);
     });
 });

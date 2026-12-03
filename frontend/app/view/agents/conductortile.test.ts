@@ -2,8 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { SessionState } from "./cockpitsessionmodel";
-import { conductorsByTab, conductorTile, type ConductorTileModel } from "./conductortile";
+import { chunkParts, conductorsByTab, conductorTile, type ConductorTileModel } from "./conductortile";
 
 const NOW = new Date(2026, 11, 2, 15, 0, 0).getTime();
 const PAUSED_AT = new Date(2026, 11, 2, 14, 21, 0).getTime();
@@ -27,40 +26,25 @@ const effort = (autonomy: Partial<EffortAutonomy>, over: Partial<EffortSummary> 
 const run = (id: string, over: Partial<Run> = {}): Run =>
     ({ oid: id, id, version: 1, status: "executing", ...over }) as Run;
 
-type Want = Pick<ConductorTileModel, "chip" | "since" | "control" | "card">;
-const none: Want = { chip: null, since: null, control: null, card: null };
+type Want = Pick<ConductorTileModel, "word" | "since" | "control" | "card">;
+const none: Want = { word: null, since: null, control: null, card: null };
 
 describe("conductorTile", () => {
-    it.each<[string, Partial<EffortAutonomy>, SessionState, Run[], Want]>([
-        ["kickoff: the session's own chip, no control", { state: "kickoff" }, "turn", [], none],
-        [
-            "auto: Working with Pause",
-            { state: "auto" },
-            "turn",
-            [],
-            { ...none, chip: { word: "Working", face: "working" }, control: "pause" },
-        ],
-        [
-            "auto while its session asks: the session's own chip, Pause",
-            { state: "auto" },
-            "asks",
-            [],
-            { ...none, control: "pause" },
-        ],
+    it.each<[string, Partial<EffortAutonomy>, Run[], Want]>([
+        ["kickoff: the tile's own word, no control", { state: "kickoff" }, [], none],
+        ["auto: the tile's own word with Pause", { state: "auto" }, [], { ...none, control: "pause" }],
         [
             "usage: waits on the limit with Pause",
             { state: "usage" },
-            "turn",
             [],
-            { ...none, chip: { word: "Usage limit", face: "watching" }, control: "pause" },
+            { ...none, word: "Usage limit", control: "pause" },
         ],
         [
-            "paused with one live run: Paused with its age, Resume, the run that finishes",
+            "paused with one live run: its age, Resume, the run that finishes",
             { state: "paused", pausedts: PAUSED_AT },
-            "turn",
             [run(RUN_A), run(RUN_B, { status: "done", land: { state: "landed" } as RunLand })],
             {
-                chip: { word: "Paused", face: "paused" },
+                word: null,
                 since: PAUSED_AT,
                 control: "resume",
                 card: {
@@ -73,10 +57,9 @@ describe("conductorTile", () => {
         [
             "paused with two live runs",
             { state: "paused", pausedts: PAUSED_AT },
-            "turn",
             [run(RUN_A), run(RUN_B)],
             {
-                chip: { word: "Paused", face: "paused" },
+                word: null,
                 since: PAUSED_AT,
                 control: "resume",
                 card: {
@@ -89,10 +72,9 @@ describe("conductorTile", () => {
         [
             "paused with nothing live",
             { state: "paused", pausedts: PAUSED_AT },
-            "turn",
             [],
             {
-                chip: { word: "Paused", face: "paused" },
+                word: null,
                 since: PAUSED_AT,
                 control: "resume",
                 card: {
@@ -103,12 +85,11 @@ describe("conductorTile", () => {
             },
         ],
         [
-            "check-in: Asks you with its age and the card, no header control",
+            "check-in: its age and the card, no header control",
             { state: "checkin", baseline: 12, checkints: CHECKIN_AT },
-            "working",
             [],
             {
-                chip: { word: "Asks you", face: "asks" },
+                word: null,
                 since: CHECKIN_AT,
                 control: null,
                 card: {
@@ -118,33 +99,25 @@ describe("conductorTile", () => {
                 },
             },
         ],
-        [
-            "stopped: writing its report",
-            { state: "stopped" },
-            "working",
-            [],
-            { ...none, chip: { word: "Stopping", face: "watching" } },
-        ],
-        [
-            "review: waits on the merge",
-            { state: "review" },
-            "turn",
-            [],
-            { ...none, chip: { word: "Review", face: "watching" } },
-        ],
-        ["done", { state: "done" }, "turn", [], { ...none, chip: { word: "Done", face: "watching" } }],
-    ])("%s", (_, autonomy, state, runs, want) => {
-        const t = conductorTile(effort(autonomy), state, runs);
-        expect({ chip: t.chip, since: t.since, control: t.control, card: t.card }).toEqual(want);
+        ["stopped: writing its report", { state: "stopped" }, [], { ...none, word: "Stopping" }],
+        ["review: waits on the merge", { state: "review" }, [], { ...none, word: "Review" }],
+        ["done", { state: "done" }, [], { ...none, word: "Done" }],
+    ])("%s", (_, autonomy, runs, want) => {
+        const t = conductorTile(effort(autonomy), runs);
+        expect({ word: t.word, since: t.since, control: t.control, card: t.card }).toEqual(want);
     });
 
-    it("names the initiative, its project and its active chunk", () => {
-        const t = conductorTile(effort({}), "working", []);
-        expect([t.title, t.project, t.chunk]).toEqual([
-            "Conductor mode",
-            "waveterm",
-            "Pause gate on run and worker starts",
-        ]);
+    it("names the initiative and its project", () => {
+        const t = conductorTile(effort({}), []);
+        expect([t.title, t.project]).toEqual(["Conductor mode", "waveterm"]);
+    });
+});
+
+describe("chunkParts", () => {
+    it("is one part per chunk, at work only while the chunk is", () => {
+        const chunks = ["done", "active", "blocked", "pending", "skipped"].map((status) => ({ label: status, status }));
+        expect(chunkParts(effort({}, { chunks }))).toEqual(["merged", "working", "waits", "waits", "waits"]);
+        expect(chunkParts(effort({}))).toEqual([]);
     });
 });
 

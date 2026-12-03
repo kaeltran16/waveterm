@@ -20,19 +20,34 @@ import { zoomTabs, type ZoomTabs } from "./cockpitzoommodel";
 import { canRender } from "./renderedmode";
 import { RenderedView } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
-import { paneShape, tabKey } from "./workspacemodel";
+import { paneShape, tabKey, type WorkspaceTab } from "./workspacemodel";
 import { WorkspacePane } from "./workspacepane";
-import { activateWorkspaceTab, pushWorkspaceTab, updateWorkspaceTab, workspaceAtom } from "./workspacestore";
+import {
+    activateWorkspaceTab,
+    openWorkspaceTab,
+    pushWorkspaceTab,
+    updateWorkspaceTab,
+    workspaceAtom,
+} from "./workspacestore";
 
-export function CockpitZoom({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
-    useZoomTabs(model, agent.id);
+export function CockpitZoom({
+    model,
+    agent,
+    tab,
+}: {
+    model: AgentsViewModel;
+    agent: AgentVM;
+    // the tab to show, over the default run's
+    tab: WorkspaceTab | null;
+}) {
+    useZoomTabs(model, agent.id, tab);
     return <ZoomBody model={model} agent={agent} />;
 }
 
-// On zoom: the session's runs and initiatives join its pane and the default run shows. Applied at once
+// On zoom: the session's runs and initiatives join its pane and the default run, or the tab asked for, shows. Applied at once
 // from what is cached, then once more after the initiatives load, so a chunk unknown at first is still marked; the
 // second pass never moves the shown tab.
-function useZoomTabs(model: AgentsViewModel, agentId: string): void {
+function useZoomTabs(model: AgentsViewModel, agentId: string, tab: WorkspaceTab | null): void {
     useEffect(() => {
         let live = true;
         const decide = (): ZoomTabs | null => {
@@ -48,7 +63,10 @@ function useZoomTabs(model: AgentsViewModel, agentId: string): void {
         if (first == null) {
             return;
         }
-        applyZoomTabs(agentId, first, true);
+        applyZoomTabs(agentId, first, tab == null);
+        if (tab != null) {
+            openWorkspaceTab(agentId, tab);
+        }
         const efforts = [...new Set(first.tabs.flatMap((t) => (t.kind === "initiative" ? [t.effortId] : [])))];
         void Promise.allSettled(efforts.map((id) => loadEffortDetail(`effort:${id}`))).then(() => {
             const again = live ? decide() : null;

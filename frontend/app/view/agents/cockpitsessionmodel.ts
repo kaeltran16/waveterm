@@ -1,13 +1,15 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Pure decisions behind the Cockpit's sessions: which roster agents are sessions, the state each is in, the runs a
-// conductor lists, and whether a run's wait is still its conductor's or has come to the user. The shell store
-// (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
+// Pure decisions behind the Cockpit's sessions: which roster agents are sessions, the state each is in and its tile
+// shows, the runs a conductor lists, and whether a run's wait is still its conductor's or has come to the user. The
+// shell store (cockpitsessionstore.ts) feeds these from the roster, the runs it loads and the attention list.
 
+import { runAutonomous } from "@/app/view/jarvis/runsettings";
 import { keepUnchanged } from "@/util/util";
 import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { bareEffortId } from "./initiativecards";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
 import { isTerminal } from "./runmodel";
@@ -30,13 +32,24 @@ export interface RunWait {
     conductorName: string | null;
 }
 
-export interface CockpitSession {
+// a session as the wait rules read it
+export interface SessionRow {
     agent: AgentVM;
     state: SessionState;
-    conductor: boolean;
-    runs: Run[];
     // the autonomous initiative this session conducts (conductorstore.ts)
     initiative?: EffortSummary;
+    // the run this session leads
+    lead?: Run;
+    // a conductor's: the agents it started that are at work
+    helpers?: number;
+}
+
+export interface CockpitSession extends SessionRow {
+    // the state its tile shows
+    state: SessionState;
+    conductor: boolean;
+    // a lead's own run included
+    runs: Run[];
 }
 
 export interface CockpitView {
@@ -60,14 +73,33 @@ export function isCockpitSession(agent: AgentVM, hasLineageRole: boolean): boole
     return (agent.kind ?? "agent") === "agent" && !agent.runId && !hasLineageRole && !agent.parentTabId;
 }
 
-export function sessionState(agent: AgentVM, tasks: ShellTask[], subagents: SubagentVM[]): SessionState {
+// The run whose lead keeps a tile: live, and able to bring you a decision. One whose dag has not loaded is neither yet.
+export function leadHasTile(run: Run | undefined, dag: TaskGroup | undefined): boolean {
+    return run != null && isLiveRun(run) && (!run.dagoref || dag != null) && !runAutonomous(run, dag ?? null);
+}
+
+// Arc wakes an idle conductor and an idle lead for what comes next, so neither has left its turn to you: the conductor
+// past its kickoff and before it is done, the lead once its run has a dag
+function arcWakes({ initiative, lead }: Pick<SessionRow, "initiative" | "lead">): boolean {
+    const auto = initiative?.autonomy?.state;
+    return (auto != null && auto !== "kickoff" && auto !== "done") || !!lead?.dagoref;
+}
+
+export const inTurn = (agent: AgentVM): boolean => agent.state === "working" || !!agent.booting;
+
+export function sessionState(
+    agent: AgentVM,
+    tasks: ShellTask[],
+    subagents: SubagentVM[],
+    bound: Pick<SessionRow, "initiative" | "lead"> = {}
+): SessionState {
     if (agent.state === "asking") {
         return "asks";
     }
-    if (agent.state === "working" || agent.booting) {
+    if (inTurn(agent)) {
         return "working";
     }
-    return isStandingBy(agent.state, tasks, subagents) ? "watching" : "turn";
+    return isStandingBy(agent.state, tasks, subagents) || arcWakes(bound) ? "watching" : "turn";
 }
 
 const onYou = (state: SessionState) => state === "asks" || state === "turn";
@@ -87,6 +119,20 @@ export function isLiveRun(run: Run): boolean {
 function inWindow(run: Run, midnight: number): boolean {
     return isLiveRun(run) || (run.completedts || run.createdts) >= midnight;
 }
+
+// a run's workers at work; its reviewers and stage sessions are not its workers
+export function runWorkers(dag: TaskGroup | undefined): number {
+    return (dag?.tasks ?? []).filter((t) => t.state === "running").length;
+}
+
+// a live run works on until something holds it, and past that while any of its tasks still runs
+function runWorks(run: Run, dag: TaskGroup | undefined, wait: RunWait | undefined): boolean {
+    return isLiveRun(run) && ((wait == null && run.land?.state !== "held") || runWorkers(dag) > 0);
+}
+
+const ofInitiative = (run: Run, row: SessionRow) =>
+    !!run.conductoreffort && row.initiative != null && bareEffortId(row.initiative.oref) === run.conductoreffort;
+const ofTranscript = (run: Run, row: SessionRow) => samePath(row.agent.transcriptPath, run.origintranscript);
 
 const newestFirst = (a: Run, b: Run) => b.createdts - a.createdts;
 
@@ -110,7 +156,8 @@ export function previewRuns(runs: Run[], first: Run | undefined): { lines: Run[]
 
 // the box under an asking tile's last turn: its first structured question. A prose ask has none: its turn says it
 export function askSummary(session: CockpitSession): { question: string; meta: string } | null {
-    const first = session.state === "asks" && hasAnswerableAsk(session.agent) ? session.agent.ask.questions[0] : null;
+    const { agent } = session;
+    const first = agent.state === "asking" && hasAnswerableAsk(agent) ? agent.ask.questions[0] : null;
     if (first == null) {
         return null;
     }
@@ -121,17 +168,19 @@ export function askSummary(session: CockpitSession): { question: string; meta: s
 // seen booting, and the state it was last seen in
 export interface SessionSight {
     dismissedAt: number | null;
+    // dismissed because it was found quiet, not by you
+    quiet?: boolean;
     prompted: boolean;
     state: AgentState | null;
 }
 
-// a session with no sight yet is judged by the first-sight rule, so it does not flash into the grid before the store
-// has observed it
-export function inIdleLine(agent: AgentVM, sight: SessionSight | undefined): boolean {
+// A session with no sight yet is judged by the first-sight rule, so it does not flash into the grid before the store
+// has observed it. underway: it has work going on while it is idle, so only your own dismissal puts it here
+function inIdleLine(agent: AgentVM, sight: SessionSight | undefined, underway: boolean): boolean {
     if (sight == null) {
-        return agent.state === "idle";
+        return agent.state === "idle" && !underway;
     }
-    if (sight.dismissedAt == null) {
+    if (sight.dismissedAt == null || (sight.quiet && underway)) {
         return false;
     }
     return !(agent.state === "idle" && (agent.idleSince ?? 0) > sight.dismissedAt);
@@ -149,6 +198,7 @@ export function observeSessions(
     let changed = false;
     const put = (id: string, s: SessionSight) => {
         const old = prev[id];
+        // quiet only moves with dismissedAt
         if (old == null || old.dismissedAt !== s.dismissedAt || old.prompted !== s.prompted || old.state !== s.state) {
             next[id] = s;
             changed = true;
@@ -157,12 +207,14 @@ export function observeSessions(
     for (const a of agents) {
         const seen = prev[a.id];
         if (seen == null) {
-            put(a.id, { dismissedAt: a.state === "idle" ? now : null, prompted: !a.booting, state: a.state });
+            const quiet = a.state === "idle";
+            put(a.id, { dismissedAt: quiet ? now : null, quiet, prompted: !a.booting, state: a.state });
             continue;
         }
         const s: SessionSight = { ...seen, state: a.state };
         if (!seen.prompted && a.state === "idle") {
             s.dismissedAt = now;
+            s.quiet = true;
             s.prompted = true;
         } else if (!seen.prompted && !a.booting) {
             s.prompted = true;
@@ -176,32 +228,61 @@ export function observeSessions(
 }
 
 export interface CockpitViewInput {
-    sessions: { agent: AgentVM; state: SessionState }[];
+    sessions: SessionRow[];
     // every loaded run, engine children already dropped
     runs: Run[];
+    // by run id: each run's most urgent wait, and the dag of each run with an agent in the roster
+    waits?: Record<string, RunWait>;
+    dags?: Record<string, TaskGroup | undefined>;
     sights: Record<string, SessionSight>;
     loaded: boolean;
     now: number;
-    // autonomous initiatives by their conductor's tab id
-    conductors?: Record<string, EffortSummary>;
+}
+
+// The state a session's tile shows. A conductor's is its initiative's: only while it is auto does it follow what the
+// conductor, its runs and its agents are doing. A lead is on your turn only when its run is.
+function tileState(row: SessionRow, runs: Run[], { waits = {}, dags = {} }: CockpitViewInput): SessionState {
+    const needsYou = runs.some((r) => waits[r.id]?.owner === "you");
+    switch (row.initiative?.autonomy?.state) {
+        case undefined:
+        case "kickoff":
+            return row.lead != null && row.state === "watching" && needsYou ? "turn" : row.state;
+        case "auto":
+            if (row.state === "asks") {
+                return "asks";
+            }
+            if (needsYou) {
+                return "turn";
+            }
+            return row.state === "working" || row.helpers > 0 || runs.some((r) => runWorks(r, dags[r.id], waits[r.id]))
+                ? "working"
+                : "watching";
+        case "checkin":
+            return "asks";
+    }
+    return "watching";
 }
 
 export function cockpitView(input: CockpitViewInput): CockpitView {
     const midnight = startOfDay(input.now);
     const sessions: CockpitSession[] = [];
     const idle: CockpitSession[] = [];
-    for (const { agent, state } of input.sessions) {
-        const own = input.runs.filter((r) => samePath(agent.transcriptPath, r.origintranscript));
-        const initiative = input.conductors?.[agent.id];
+    for (const row of input.sessions) {
+        const { agent, initiative, lead } = row;
+        const own = input.runs.filter((r) => r.id !== lead?.id && (ofInitiative(r, row) || ofTranscript(r, row)));
+        // a conductor's tile says a run waits on you, so it lists that run however old it is
+        const listed = own.filter(
+            (r) => inWindow(r, midnight) || (initiative != null && input.waits?.[r.id]?.owner === "you")
+        );
         const session: CockpitSession = {
-            agent,
-            state,
+            ...row,
+            state: tileState(row, lead != null ? [lead] : own, input),
             // bound to an initiative, a session conducts before it starts any run
             conductor: own.length > 0 || initiative != null,
-            runs: own.filter((r) => inWindow(r, midnight)).sort(newestFirst),
-            ...(initiative != null ? { initiative } : {}),
+            runs: (lead != null ? [lead, ...listed] : listed).sort(newestFirst),
         };
-        (inIdleLine(agent, input.sights[agent.id]) ? idle : sessions).push(session);
+        const underway = lead != null || (initiative != null && initiative.autonomy?.state !== "done");
+        (inIdleLine(agent, input.sights[agent.id], underway) ? idle : sessions).push(session);
     }
     return {
         sessions,
@@ -229,18 +310,15 @@ export type ConductorRead =
     | { kind: "gone" }
     | { kind: "live"; name: string; state: SessionState };
 
-export function conductorRead(
-    run: Run | undefined,
-    sessions: { agent: AgentVM; state: SessionState }[],
-    checkedAt: number | null
-): ConductorRead {
+export function conductorRead(run: Run | undefined, sessions: SessionRow[], checkedAt: number | null): ConductorRead {
     if (run == null) {
         return { kind: "unknown", checkedAt };
     }
-    if (!run.origintranscript) {
+    if (!run.origintranscript && !run.conductoreffort) {
         return { kind: "none" };
     }
-    const c = sessions.find((s) => samePath(s.agent.transcriptPath, run.origintranscript));
+    // the initiative first: a conductor given a fresh session has a new transcript
+    const c = sessions.find((s) => ofInitiative(run, s)) ?? sessions.find((s) => ofTranscript(run, s));
     return c ? { kind: "live", name: c.agent.name, state: c.state } : { kind: "gone" };
 }
 

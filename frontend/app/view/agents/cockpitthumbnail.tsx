@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), its transcript filled to
-// the area's top from the newest entries back with its structured ask under it, and a one-line footer naming the run a
-// zoom would show first, which lists every run while the tile is selected. Read-only: every reply and answer goes through the zoomed view.
+// the area's top from the newest entries back with its structured ask under it, and a footer: its runs
+// (cockpittilefooter.tsx), or a lead's or a conductor's progress in files of their own. Read-only: every reply and
+// answer goes through the zoomed view.
 // A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names the initiative, reads
 // as the initiative stands, and acts on it (Pause, Resume, the check-in's answers).
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With
@@ -13,19 +14,14 @@
 // header and an asking tile's breath around its edge, both on the pulse driver.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
-import { CrossFade } from "@/app/element/crossfade";
-import { useChangeFlash, useSettle } from "@/app/element/motionhooks";
 import {
     AMBIENT,
-    ambientSlide,
     ambientTileVariants,
-    changeFlashClass,
     composerReveal,
     easeFluidCss,
     errorNudge,
     morphTransition,
     reorderLift,
-    settleClass,
     tileSettle,
     tileSettleClass,
     turnTransition,
@@ -37,8 +33,8 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn, jsonDeepEqual } from "@/util/util";
 import useResizeObserver from "@react-hook/resize-observer";
-import { atom, useAtomValue } from "jotai";
-import { AnimatePresence, motion, useAnimationControls, type Transition, type Variants } from "motion/react";
+import { useAtomValue } from "jotai";
+import { AnimatePresence, motion, useAnimationControls, type Variants } from "motion/react";
 import {
     memo,
     useEffect,
@@ -53,27 +49,19 @@ import {
 import { openTarget } from "../jarvis/openref";
 import { entriesToShow } from "./agentrowmodel";
 import { displayAgeMs, formatAge } from "./agentsviewmodel";
+import { ConductorFooter } from "./cockpitconductorfooter";
 import type { Cell, Side } from "./cockpitlayoutmodel";
 import { tileNudgesAtom } from "./cockpitlayoutstore";
-import {
-    askSummary,
-    defaultRun,
-    fillEntries,
-    previewRuns,
-    runLineFace,
-    runStage,
-    type CockpitSession,
-    type RunLineTone,
-} from "./cockpitsessionmodel";
-import { runWaitAtom, steppedModel } from "./cockpitsessionstore";
-import { plural } from "./cockpitsurfacemodel";
-import { conductorTile, type ConductorCard, type ConductorControl, type ConductorFace } from "./conductortile";
+import { LeadFooter } from "./cockpitleadfooter";
+import { askSummary, fillEntries, inTurn, type CockpitSession, type SessionState } from "./cockpitsessionmodel";
+import { steppedModel } from "./cockpitsessionstore";
+import { ambientSlideOf, INSTANT, own, ThumbFooter } from "./cockpittilefooter";
+import { conductorTile, type ConductorCard, type ConductorControl } from "./conductortile";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
-import { runTitle } from "./runlineage";
-import { runDigestsAtom } from "./runlineagestore";
 import { runtimeMeta } from "./runtimemeta";
 import type { Grab } from "./usetiledrag";
+import type { WorkspaceTab } from "./workspacemodel";
 
 // the shortest row a compact timeline draws, margins included: the transcript area's height over it is the most rows
 // that can show, so the cut fills the area to its top
@@ -82,8 +70,11 @@ const MIN_ROW_PX = 20;
 // shared by the thumbnails and the Idle line, so the ring slides between any two stops
 export const RING_LAYOUT_ID = "cockpit-ring";
 
-const STATE_FACE: Record<ConductorFace, { label: string; chip: string; dot: string; edge: string }> = {
-    // a conductor's initiative paused by you (conductortile.ts): the dot is a pause glyph
+// a session's state, or its initiative paused by you
+type TileFace = SessionState | "paused";
+
+const STATE_FACE: Record<TileFace, { label: string; chip: string; dot: string; edge: string }> = {
+    // the dot is a pause glyph
     paused: {
         label: "Paused",
         chip: "border-edge-mid bg-pill text-ink-mid",
@@ -116,19 +107,10 @@ const STATE_FACE: Record<ConductorFace, { label: string; chip: string; dot: stri
     },
 };
 
-const TONE_TEXT: Record<RunLineTone, string> = {
-    yours: "font-semibold text-warning",
-    conductor: "text-muted",
-    live: "text-ink-mid",
-    failed: "text-error",
-    done: "text-muted",
-};
-
 // the zoom's morph (moment 17) as CSS, since a tile's box is a calc() of the board's
 const tileMorph = { transitionDuration: `${morphTransition.duration}s`, transitionTimingFunction: easeFluidCss };
 
 // reduced motion: Ambient's changes land at once
-const INSTANT: Transition = { duration: 0 };
 const instantTileVariants: Variants = {
     initial: { opacity: 0 },
     animate: { opacity: 1, transition: INSTANT },
@@ -136,21 +118,11 @@ const instantTileVariants: Variants = {
 };
 // a tile or an Idle chip appearing and vanishing: Ambient's opacity-only enter and exit
 export const ambientEnterExit = (reduce: boolean): Variants => (reduce ? instantTileVariants : ambientTileVariants);
-export const ambientSlideOf = (reduce: boolean): Transition => (reduce ? INSTANT : ambientSlide);
 // faded on the morph's timing while another tile is zoomed
 const tileHidden: Variants = { hidden: { opacity: 0, transition: morphTransition } };
 const tileVariants: Variants = { ...ambientTileVariants, ...tileHidden };
 const instantTile: Variants = { ...instantTileVariants, ...tileHidden };
 
-const FOOTER_LINE_PX = 18;
-const FOOTER_GAP_PX = 4;
-// a Preview line growing in under the default run's line, or folding back; custom is whether it is the first line,
-// which shows in both footer shapes and so neither grows nor folds
-const footerLine: Variants = {
-    initial: { height: 0, marginTop: 0, opacity: 0 },
-    animate: (first: boolean) => ({ height: FOOTER_LINE_PX, marginTop: first ? 0 : FOOTER_GAP_PX, opacity: 1 }),
-    exit: (first: boolean) => ({ height: 0, marginTop: 0, opacity: 0, ...(first ? { transition: INSTANT } : {}) }),
-};
 // the body's cross-fade runs with the morph, so the zoomed view arrives as the tile reaches the board's edges
 const bodyFade: Variants = {
     initial: { opacity: 0 },
@@ -189,7 +161,7 @@ export function RuntimeGlyph({ provider, className }: { provider: string | undef
 
 // a session's state, or a conductor's word for its initiative's, switching at once (Ambient: the change is the
 // information, not its motion)
-function StateChip({ state, label }: { state: ConductorFace; label?: string }) {
+function StateChip({ state, label }: { state: TileFace; label?: string }) {
     const face = STATE_FACE[state];
     return (
         <span
@@ -232,11 +204,6 @@ async function actOnInitiative(effort: EffortSummary, action: string): Promise<v
         pushToast({ title: `Couldn't ${action} ${effort.title}`, message: String(e), level: "error" });
     }
 }
-
-// a control inside the tile acts alone: no zoom and no drag from the header under it (each click handler also stops
-// its click, so the tile does not select)
-const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
-const own = { onDoubleClick: stop, onPointerDown: stop };
 
 // the press waits on its write, so a second press while it is in flight does nothing; the ref, not the state, guards
 // it, since a second click can land before the first one's re-render
@@ -366,108 +333,6 @@ function ConductorCardView({ effort, card }: { effort: EffortSummary; card: Cond
                         Keep going
                     </button>
                 </div>
-            ) : null}
-        </div>
-    );
-}
-
-// a footer run line: the run's title (a conductor's first line: its initiative's active chunk) and its stage or what
-// its wait needs and whose; given count, how many runs the session lists, at the right
-function FooterRunLine({ run, count, now, label }: { run: Run; count?: number; now: number; label?: string }) {
-    const wait = useAtomValue(runWaitAtom(run.id));
-    const digest = useAtomValue(runDigestsAtom)[run.id];
-    const face = runLineFace(run, runStage(run, digest, now), wait);
-    const yours = face.tone === "yours";
-    // a wait turning yours is the one change that must catch the eye (moment 14); landing settles once (moment 4)
-    const flashing = useChangeFlash(yours) && yours;
-    const settling = useSettle(run.status === "done");
-    return (
-        <div
-            data-run-line={run.id}
-            data-run-tone={face.tone}
-            className={cn(
-                "flex h-[18px] min-w-0 items-center gap-2 rounded-[6px] whitespace-nowrap",
-                flashing && changeFlashClass,
-                settling && settleClass
-            )}
-        >
-            <span className="min-w-0 truncate text-ink-mid">{label ?? runTitle(run, undefined)}</span>
-            <CrossFade swapKey={face.text} className={cn("shrink-0", TONE_TEXT[face.tone])}>
-                <span data-run-line-text>{face.text}</span>
-            </CrossFade>
-            {count != null ? (
-                <span data-run-count className="ml-auto shrink-0 font-mono text-[11px] text-muted">
-                    {plural(count, "run")}
-                </span>
-            ) : null}
-        </div>
-    );
-}
-
-// one line naming the run a zoom shows first (for a conductor, under its active chunk); selected with 2+ runs, the
-// Preview: every run a line, up to the cap
-function ThumbFooter({ runs, now, preview, chunk }: { runs: Run[]; now: number; preview: boolean; chunk?: string }) {
-    const runsKey = runs.map((r) => r.id).join(",");
-    const waitsAtom = useMemo(
-        () => atom((get) => Object.fromEntries(runs.map((r) => [r.id, get(runWaitAtom(r.id))]))),
-        [runsKey]
-    );
-    const run = defaultRun(runs, useAtomValue(waitsAtom));
-    const listing = preview && runs.length > 1;
-    const transition = ambientSlideOf(useAtomValue(atoms.prefersReducedMotionAtom));
-    // one flat keyed list in both shapes, so the default run's line keeps its state as the Preview opens and folds
-    const { lines, more } = listing ? previewRuns(runs, run) : { lines: run != null ? [run] : [], more: 0 };
-    const grown = (key: string, first: boolean, child: ReactNode) => (
-        <motion.div
-            key={key}
-            custom={first}
-            variants={footerLine}
-            // the first line is there in both shapes: it never grows in
-            initial={first ? false : "initial"}
-            animate="animate"
-            exit="exit"
-            transition={transition}
-            className="flex-none overflow-hidden"
-        >
-            {child}
-        </motion.div>
-    );
-    return (
-        <div
-            data-thumb-footer
-            data-thumb-preview={listing ? "" : undefined}
-            className="flex flex-none flex-col border-t border-border pb-2 pl-[11px] pr-[30px] pt-[7px] text-[12px] text-muted"
-        >
-            <AnimatePresence initial={false}>
-                {lines.map((r, i) =>
-                    grown(
-                        r.id,
-                        i === 0,
-                        <FooterRunLine
-                            run={r}
-                            count={listing ? undefined : runs.length}
-                            now={now}
-                            label={i === 0 && !listing ? chunk : undefined}
-                        />
-                    )
-                )}
-                {more > 0
-                    ? grown(
-                          "more",
-                          false,
-                          <span data-thumb-more-runs className="flex h-[18px] items-center whitespace-nowrap">
-                              {plural(more, "more run")}
-                          </span>
-                      )
-                    : null}
-            </AnimatePresence>
-            {run == null ? (
-                <span className="flex min-w-0 items-center gap-2 whitespace-nowrap">
-                    {chunk ? <span className="min-w-0 truncate text-ink-mid">{chunk}</span> : null}
-                    <span data-thumb-no-runs className="block truncate">
-                        No runs today
-                    </span>
-                </span>
             ) : null}
         </div>
     );
@@ -605,6 +470,8 @@ export interface TileActs {
     // zoomed, only from the header: a double-click in the body selects text
     doubleClick: (agentId: string, zoomed: boolean) => void;
     grab: (slot: number, agentId: string, how: Grab, e: PointerEvent<HTMLElement>) => void;
+    // zooms the tile with that workspace tab showing
+    openTab: (agentId: string, tab: WorkspaceTab) => void;
 }
 
 // the board builds box and rect afresh each render, so they compare by content
@@ -659,9 +526,8 @@ function CockpitThumbnailInner({
         : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
     const initiative = session.initiative;
-    const cond = initiative != null ? conductorTile(initiative, state, runs) : null;
-    // a conductor's tile reads as its initiative stands: its edge, chip and loops follow the initiative's word
-    const shownState: ConductorFace = cond?.chip?.face ?? state;
+    const cond = initiative != null ? conductorTile(initiative, runs) : null;
+    const shownState: TileFace = cond?.card?.kind === "paused" ? "paused" : state;
     const face = STATE_FACE[shownState];
     const ask = askSummary(session);
     const project = cond?.project ?? agent.project;
@@ -676,7 +542,9 @@ function CockpitThumbnailInner({
     const [area, setArea] = useState<HTMLDivElement | null>(null);
     const rows = useFillRows(area, morphing);
     const shown = entriesToShow(live, agent.previousInfo);
-    const active = state === "working";
+    // a conductor's tile can read Working while its own turn is over
+    const active = inTurn(agent);
+    const openTab = (tab: WorkspaceTab) => acts.openTab(agent.id, tab);
     const entries = useMemo(() => (rows == null ? [] : fillEntries(shown, rows, active)), [shown, rows, active]);
     // the zoom body is laid out at the board's size from the morph's first frame to its last, so the tile growing or
     // shrinking only clips it: sized to the tile, a long transcript rewrapped on every frame. The face's border and
@@ -768,13 +636,14 @@ function CockpitThumbnailInner({
                     {project ? (
                         <span
                             data-thumb-project
-                            className="hidden min-w-0 truncate font-mono text-[11px] text-muted @min-[260px]:block"
+                            // takes all the shrinking until it is gone, so the name is cut only after
+                            className="hidden min-w-0 shrink-[99999] truncate font-mono text-[11px] text-muted @min-[260px]:block"
                         >
                             {project}
                         </span>
                     ) : null}
                     <span className="flex-1" />
-                    <StateChip state={shownState} label={cond?.chip?.word} />
+                    <StateChip state={shownState} label={cond?.word ?? undefined} />
                     <span data-thumb-age className="shrink-0 font-mono text-[11px] text-muted">
                         {formatAge(cond?.since != null ? Math.max(0, now - cond.since) : displayAgeMs(agent, now))}
                     </span>
@@ -847,7 +716,13 @@ function CockpitThumbnailInner({
                                         ) : null}
                                     </PaneReveal>
                                 </div>
-                                <ThumbFooter runs={runs} now={now} preview={selected} chunk={cond?.chunk} />
+                                {initiative != null ? (
+                                    <ConductorFooter session={session} now={now} openTab={openTab} />
+                                ) : session.lead != null ? (
+                                    <LeadFooter session={session} now={now} openTab={openTab} />
+                                ) : (
+                                    <ThumbFooter runs={runs} now={now} preview={selected} />
+                                )}
                             </motion.div>
                         )}
                     </AnimatePresence>
