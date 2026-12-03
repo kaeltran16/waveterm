@@ -13,8 +13,8 @@ import { isJudgeWorking, judgeView, shownJudge } from "./judgemodel";
 import { judgeRecordsAtom } from "./judgestore";
 import { JudgeHeader, JudgeVerdictBody, JudgeWorking } from "./judgeverdict";
 
-// inTab: beside the Rendered transcript, so the link back scrolls it to the judged message; the Terminal center has
-// no transcript to scroll
+// inTab: beside the Rendered transcript and its composer, so the link back scrolls it to the judged message and a
+// staged verdict reads as staged; the Terminal center has neither
 export function JudgePane({ agent, inTab }: { agent: AgentVM; inTab?: boolean }) {
     const record = shownJudge(useAtomValue(judgeRecordsAtom(agent.id)));
     const onOpenJudged = inTab && record != null ? () => scrollToJudged(agent.id, record.judgedts) : undefined;
@@ -32,7 +32,12 @@ export function JudgePane({ agent, inTab }: { agent: AgentVM; inTab?: boolean })
                         {isJudgeWorking(record) ? (
                             <JudgeWorking record={record} onOpenJudged={onOpenJudged} />
                         ) : (
-                            <JudgeVerdictBody record={record} blockId={agent.blockId} onOpenJudged={onOpenJudged} />
+                            <JudgeVerdictBody
+                                record={record}
+                                blockId={agent.blockId}
+                                onOpenJudged={onOpenJudged}
+                                composerAgent={inTab ? agent.id : undefined}
+                            />
                         )}
                     </ViewSwap>
                 )}

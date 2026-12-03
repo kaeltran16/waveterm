@@ -4,16 +4,23 @@
 import { describe, expect, it } from "vitest";
 import type { AgentEntry } from "./agentsviewmodel";
 import {
+    allKept,
     anchorJudges,
     applyJudgeArrival,
+    carriesJudge,
     claimCountLabel,
+    diffStat,
+    editsOpenAtFirst,
     judgeArrival,
     judgeCardMode,
     judgedEntryIndex,
+    judgeSendState,
     judgeSteps,
     judgeView,
+    pickLead,
     shownJudge,
     sortClaims,
+    stagedAfterList,
     stanceTone,
 } from "./judgemodel";
 import { addTab, EMPTY_WORKSPACE, openTab, tabKey, type WorkspaceState } from "./workspacemodel";
@@ -128,6 +135,50 @@ describe("judgeArrival", () => {
     });
 });
 
+describe("judgeSendState", () => {
+    const landed = rec("a", "done", { verdict: VERDICT });
+    it.each([
+        ["unsent with nothing staged", landed, null, true, "unsent"],
+        ["unsent with another record staged", landed, "b", true, "unsent"],
+        ["staged on the agent's composer", landed, "a", true, "staged"],
+        ["unsent when staged but there is no composer", landed, "a", false, "unsent"],
+        ["sent once stamped, staged or not", rec("a", "done", { verdict: VERDICT, sentts: 5 }), "a", true, "sent"],
+    ] as const)("is %s", (_, r, staged, hasComposer, want) => {
+        expect(judgeSendState(r, staged, hasComposer)).toBe(want);
+    });
+});
+
+describe("stagedAfterList", () => {
+    const landed = rec("b", "done", { verdict: VERDICT });
+    const older = rec("a", "done", { verdict: VERDICT });
+    it.each([
+        ["stages the newest verdict landing in Rendered", null, "land", [older, landed], true, "b"],
+        ["stages nothing landing outside Rendered", null, "land", [older, landed], false, null],
+        ["stages nothing for a failure landing", null, "land", [older, rec("b", "failed")], true, null],
+        [
+            "stages nothing for a landing already sent",
+            null,
+            "land",
+            [rec("b", "done", { verdict: VERDICT, sentts: 5 })],
+            true,
+            null,
+        ],
+        ["clears on a newer judge starting", "a", "start", [older, rec("b", "picking")], true, null],
+        ["keeps the stage on a list that changes nothing", "a", null, [older], true, "a"],
+        [
+            "clears once the staged record is stamped sent",
+            "a",
+            null,
+            [rec("a", "done", { verdict: VERDICT, sentts: 5 })],
+            true,
+            null,
+        ],
+        ["clears when the staged record is gone", "a", null, [landed], true, null],
+    ] as const)("%s", (_, staged, arrival, records, renders, want) => {
+        expect(stagedAfterList(staged, arrival, [...records], renders)).toBe(want);
+    });
+});
+
 describe("applyJudgeArrival", () => {
     const changes = { kind: "changes", selected: null } as const;
     const withChanges = (): WorkspaceState => openTab(EMPTY_WORKSPACE, changes);
@@ -206,5 +257,87 @@ describe("judgedEntryIndex", () => {
         [[at("user", 3000)], 2000, null],
     ])("%#: entries %j, judged at %d, is %s", (entries, judgedts, index) => {
         expect(judgedEntryIndex(entries, judgedts)).toBe(index);
+    });
+});
+
+const edit = (kind: string, statuses: string[] = []): JudgeEdit => ({
+    kind,
+    text: kind,
+    claims: statuses.map((s) => claim(s, s)),
+});
+
+describe("diffStat", () => {
+    it.each([
+        [["add", "add", "add", "drop", "change", "change", "keep"], "+3 −1 ~2"],
+        [["drop", "drop", "drop", "keep", "add"], "+1 −3"],
+        [["change"], "~1"],
+        [["keep", "keep"], "no edits"],
+        // a verdict stored before edits has none
+        [[], "no edits"],
+    ])("%o reads %s", (kinds, label) => {
+        expect(diffStat(kinds.map((k) => edit(k))).label).toBe(label);
+    });
+
+    it("parts the counts by kind for coloring, zeros left out", () => {
+        expect(diffStat([edit("drop"), edit("add"), edit("drop")]).parts).toEqual([
+            { kind: "add", text: "+1" },
+            { kind: "drop", text: "−2" },
+        ]);
+    });
+});
+
+describe("editsOpenAtFirst", () => {
+    it("opens a row with any claim not held, and leaves held-only and claimless rows closed", () => {
+        const edits = [
+            edit("change", ["unverified", "held"]),
+            edit("drop", ["held"]),
+            edit("drop", ["wrong"]),
+            edit("add"),
+            edit("keep", ["held", "held"]),
+        ];
+        expect(editsOpenAtFirst(edits)).toEqual([true, false, true, false, false]);
+    });
+});
+
+describe("allKept", () => {
+    it.each([
+        [["keep", "keep"], true],
+        [["keep", "change"], false],
+        // an old record with no edits is not a judge that kept everything
+        [[], false],
+    ])("%o: %s", (kinds, kept) => {
+        expect(allKept(kinds.map((k) => edit(k)))).toBe(kept);
+    });
+});
+
+describe("pickLead", () => {
+    it.each([
+        [
+            "a leading bold span",
+            "**In the only case found, it did not forget. Its tab was deleted.** The conductor did the kickoff.\n\nMore.",
+            "In the only case found, it did not forget. Its tab was deleted.",
+        ],
+        [
+            "the first sentence",
+            "Gate novelty by `entity` class. Then replay the bench.",
+            "Gate novelty by entity class.",
+        ],
+        ["a heading line skipped", "## Pick\n\nRebuild the **app** first! Then resume.", "Rebuild the app first!"],
+        ["one sentence with no stop", "Keep the sleep as it is", "Keep the sleep as it is"],
+        ["a link's text", "See [the log](https://x.test/a) first. Then act.", "See the log first."],
+    ])("%s", (_, text, lead) => {
+        expect(pickLead(text)).toBe(lead);
+    });
+});
+
+describe("carriesJudge", () => {
+    it.each([
+        ["/compact", false],
+        ["  /clear", false],
+        ["/judge again", false],
+        ["fix the tests", true],
+        ["a/b path", true],
+    ])("%j: %s", (text, carries) => {
+        expect(carriesJudge(text)).toBe(carries);
     });
 });

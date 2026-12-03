@@ -9,7 +9,8 @@
 // tray's attachments wait for the next message. ↑ in the empty box takes back what the arc mod holds, or with nothing
 // held steps through the session's typed prompts (boxrecallmodel.ts); a message the mod lost comes back into the box.
 // With the agent's brainstorm asking (or open to pushback) the line goes to it as the pane's own answer
-// (brainstormRoute).
+// (brainstormRoute). A landed /judge verdict staged on the box (judgestore.ts) rides with the next typed message, after
+// its text, through JudgeSendCommand; a bash line, a routed answer or a slash command leaves it staged.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { composerReveal, microFade } from "@/app/element/motiontokens";
@@ -44,6 +45,9 @@ import { brainstormAtom } from "./brainstormstore";
 import { appendAttachments, pickFilePaths, useComposerAttachments } from "./composerattachments";
 import { MIRRORED_TEXTAREA, useAgentCwd, useFileMention } from "./filemention";
 import { BoxControls } from "./headercontrols";
+import { carriesJudge } from "./judgemodel";
+import { judgeRecordsAtom, sendWithJudge, stagedJudgeAtom, unstageJudge } from "./judgestore";
+import { JudgeStagedChip } from "./judgeverdict";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { useCheckoutFacts, useRailGit } from "./railgit";
 import {
@@ -63,6 +67,7 @@ import { openBeside, openWorkspaceTab } from "./workspacestore";
 
 const BoxMinH = 22; // one line of 14px text
 const BoxMaxShare = 0.4; // of the window: grows to here, then the textarea scrolls
+const SENDS_BOTH_HINT = "Enter sends both";
 // the ring's circle (r 5.5 in a 14 box): its circumference sets the dash the percent fills
 const RING_R = 5.5;
 const RING_C = 2 * Math.PI * RING_R;
@@ -257,6 +262,13 @@ function useBoxRecall(agentId: string, text: string, setText: (fn: (cur: string)
     return { onKeyDown };
 }
 
+// the landed verdict staged on the agent's box, if any
+function useStagedJudge(agentId: string): JudgeRecord | null {
+    const id = useAtomValue(stagedJudgeAtom(agentId));
+    const records = useAtomValue(judgeRecordsAtom(agentId));
+    return id == null ? null : (records.find((r) => r.id === id && r.verdict != null) ?? null);
+}
+
 // the agent's brainstorm route for the box, with the builder check as the pane reads it
 function useBrainstormRoute(agent: AgentVM): BrainstormRoute | null {
     const s = useAtomValue(brainstormAtom(agent.id));
@@ -290,7 +302,16 @@ export const RenderedComposer = forwardRef<
     const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent));
     const route = box.route;
     const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments();
-    const deliver = route != null ? (_: string, t: string) => sendRoutedLine(agent, route, t) : sendTypedText;
+    const staged = useStagedJudge(agent.id);
+    // the staged verdict goes after the typed text, as one message; a failure keeps both the text and the stage. A
+    // slash command goes alone and leaves the verdict staged
+    const deliver =
+        route != null
+            ? (_: string, t: string) => sendRoutedLine(agent, route, t)
+            : staged != null
+              ? (b: string, t: string) =>
+                    carriesJudge(t) ? sendWithJudge(agent.id, b, staged.id, t) : sendTypedText(b, t)
+              : sendTypedText;
     // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
     const sendOrOpen = (b: string, t: string): Promise<void> => {
         const section = sessionSection(t, agent.agent);
@@ -368,6 +389,8 @@ export const RenderedComposer = forwardRef<
     const filled = text !== "" || (!bash && attachments.length > 0);
     const button = boxButton(box, filled);
     const answers = answersLabel(box, filled);
+    const carries = text.trim() === "" || carriesJudge(text);
+    const hint = box.hint ?? (staged != null && !bash && route == null && carries ? SENDS_BOTH_HINT : null);
     return (
         <div
             data-composer-box
@@ -389,6 +412,22 @@ export const RenderedComposer = forwardRef<
                     {box.notice}
                 </div>
             ) : null}
+            <AnimatePresence initial={false}>
+                {staged?.verdict != null ? (
+                    <motion.div
+                        key="judge"
+                        variants={composerReveal}
+                        initial="initial"
+                        animate="animate"
+                        exit="exit"
+                        className="overflow-hidden"
+                    >
+                        <div className="pb-2.5">
+                            <JudgeStagedChip verdict={staged.verdict} onRemove={() => unstageJudge(agent.id)} />
+                        </div>
+                    </motion.div>
+                ) : null}
+            </AnimatePresence>
             {attachments.length > 0 ? (
                 <div className="pb-2.5">
                     <AttachmentTray items={attachments} onRemove={remove} onRetry={retry} />
@@ -439,18 +478,18 @@ export const RenderedComposer = forwardRef<
                     ) : null}
                 </AnimatePresence>
                 <AnimatePresence initial={false}>
-                    {box.hint != null ? (
+                    {hint != null ? (
                         <motion.span
                             key="hint"
                             data-composer-hint
-                            title={box.hint}
+                            title={hint}
                             variants={composerReveal}
                             initial="initial"
                             animate="animate"
                             exit="exit"
                             className="min-w-0 overflow-hidden truncate text-[12px] text-muted"
                         >
-                            {box.hint}
+                            {hint}
                         </motion.span>
                     ) : null}
                 </AnimatePresence>

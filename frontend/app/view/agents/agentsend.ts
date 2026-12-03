@@ -34,6 +34,11 @@ export async function sendAgentText(blockId: string, text: string): Promise<void
 export async function sendTypedText(blockId: string, text: string): Promise<void> {
     const ts = Date.now();
     await sendPrompt(blockId, text, true);
+    recordSentPrompt(blockId, text, ts);
+}
+
+// ts is the caller's, taken before its send started
+export function recordSentPrompt(blockId: string, text: string, ts: number): void {
     const sent = sentPromptsAtom(blockId);
     globalStore.set(sent, [...globalStore.get(sent), { text: text.trim(), ts }].slice(-SENT_KEPT));
 }

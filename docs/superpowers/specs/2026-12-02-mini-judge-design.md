@@ -71,10 +71,14 @@ argued for once.
 
 **The verdict.** Structured data that Arc draws, in this order:
 - a chip (agrees, partly, disagrees) and one sentence saying why, with a link back to the message it judged;
-- the judge's own pick, tagged same or different direction from the proposal;
-- the claims, wrong first, then unverified, then held, each with its evidence, under a count;
+- the actions Send to agent and Judge again, with a note saying whether the agent has seen it;
+- the judge's edits to the proposal, tagged same or different direction: the proposal's steps in order, each kept,
+  changed or dropped with a one-line note, then the steps the judge adds, under a diff count (`+3 −1 ~2`, or "no
+  edits"). Each step holds the claims it stands on, wrong first, then unverified, then held, each with its evidence;
+  a step with a doubt opens by default;
+- the claims under the whole proposal, in the same order;
 - the strongest rejected alternative, argued for;
-- the actions Send to agent and Judge again, with a note that the agent has not seen it.
+- the judge's own pick, folded to its lead.
 
 Doubts come first because they are what the user acts on.
 
@@ -95,7 +99,10 @@ not switch it: the Judge tab gets a dot and the transcript card shows the full v
 are reading costs more than one glance down.
 
 **Sending it to the agent.** Send to agent delivers the verdict to the agent as a message. Until then the agent never
-sees it. The user settles any dispute between the judge and the agent.
+sees it. The user settles any dispute between the judge and the agent. A verdict that lands while the agent shows
+Rendered is staged on its message box as a chip, and the next message the user types carries it, the text first and
+the verdict after, as one message; the tab's action then reads Send now. A slash command, a ! bash line or a routed
+answer never carries it, and the chip's remove unstages it. The Terminal view has no box, so it never stages.
 
 **Pushing back.** `/judge again <line>` starts a fresh judge with the earlier verdict and the user's line verbatim,
 as the brainstorm judge's rerun does. A bare request for another look is no reason to change the verdict; only a fact

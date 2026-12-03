@@ -133,7 +133,13 @@ export function JudgeCard({
         view === "working" ? (
             <JudgeWorking record={record} onOpenJudged={onOpenJudged} />
         ) : (
-            <JudgeVerdictBody record={record} blockId={blockId} onOpenJudged={onOpenJudged} />
+            <JudgeVerdictBody
+                record={record}
+                blockId={blockId}
+                onOpenJudged={onOpenJudged}
+                compact
+                composerAgent={agentId}
+            />
         );
     return (
         <div

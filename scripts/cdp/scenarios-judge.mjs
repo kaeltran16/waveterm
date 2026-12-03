@@ -1,8 +1,10 @@
-// The /judge views (.superpowers/design/mini-judge): judge-working (the Judging board), judge-verdict (the Pane board),
+// The /judge views (.superpowers/design/mini-judge, and the verdict as edits in .superpowers/design/judge-verdict):
+// judge-working (the Judging board), judge-verdict (the C3-PlanDiff, C3-Disagrees and C3-NoEdits boards),
 // judge-terminal (the Judge view over the Terminal center) and judge-card (the cards in the Rendered transcript, the
-// Main board). One fixture claude agent each (RBS_KIT, no brainstorm). The judge's records come from a judgelist stub on TabRpcClient, as scenarios-brainstorm-judge.mjs stubs
+// Main and C3-Card boards). One fixture claude agent each (RBS_KIT, no brainstorm). The judge's records come from a judgelist stub on TabRpcClient, as scenarios-brainstorm-judge.mjs stubs
 // brainstormjudgestop; a step changes them and publishes the real judge:update for the agent's block, which is what
-// re-lists them. judgesend and judgestart are recorded and answered in the page, since no judge runs.
+// re-lists them. judgesend, judgestart and agentprompt are recorded and answered in the page, since no judge runs. A verdict landing
+// in Rendered is staged on the composer (the Send-NextMessage board).
 
 import { assistantText, userText } from "./agent-page-fixtures.mjs";
 import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
@@ -13,25 +15,104 @@ const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
 const JUDGE = `document.querySelector("[data-judge-pane]")`;
 const CENTER_JUDGE = `document.querySelector('[data-agent-center] [data-judge-pane="center"]')`;
 const SWITCH = `document.querySelector('[role="group"][aria-label="Show terminal or judge"]')`;
+const BOX = `${RV}?.querySelector("[data-rendered-composer]")`;
 const SHOT = (name, what) => `cdp-shots/${name}-${what}.png`;
 // the stub's first answer, then a beat for the store to take it
 const LIST_SETTLE_MS = 300;
 
-const SUBJECT = "three targeted fixes";
-const JUDGED_TS = new Date(2026, 11, 2, 13, 44).getTime();
-const AT = "13:44";
+// the boards' samples (.superpowers/design/judge-verdict): C3-PlanDiff's 10:10 partly verdict, C3-Disagrees' 09:38
+// one, and C3-NoEdits' agrees verdict whose edits all keep
+const SUBJECT = "What I found";
+const JUDGED_TS = new Date(2026, 11, 2, 10, 10).getTime();
+const AT = "10:10";
 const TOKENS = 29_000;
-const CLAIMS = [
-    { status: "held", claim: "All 32 sampled alarms reproduced.", evidence: "Re-ran five of them on bench_s3." },
-    { status: "unverified", claim: "The 15 escalations are real catches.", evidence: "10 fire on first-seen for the planted hosts." },
-    { status: "held", claim: "The replay cuts novelty by two thirds.", evidence: "The replay's output matches." },
-];
+const cl = (status, claim, evidence) => ({ status, claim, evidence });
+const PICK_LEAD = "In the only case the session found, the conductor did not forget anything. Its tab had been deleted.";
+const PICK = `## Pick
+
+**${PICK_LEAD}** The "Cockpit polish follow-ups" conductor (tab 65ee6875) did the kickoff, started both runs and ended its turn at 09:34:08. Then two tabs were deleted (\`DeleteBlock\` at 09:37:44 and 09:41:55), and \`waveapp.log\` says its conductor is gone.
+
+**What I would do instead:**
+
+1. Rebuild and install the app with 94d19a285. The log showing the failure is the packaged app's, built without the fix.
+2. Unstick initiative 753665bc: Pause first, then Resume starts a new conductor with the two landed lines it missed.
+
+**Auto-close of dispatched tabs mostly exists already.** \`pkg/orchestrate/leadclose.go\` closes a run's lead tab and its child tabs, so ask which tabs stayed open before building anything.`;
 const VERDICT = {
+    stance: "partly",
+    headline: "Partly: B lacks evidence",
+    why: "The agent concedes it has no transcript of a conductor losing track after a chat, yet B builds read/send tracking and a reminder system on that unseen failure; the only real case was a deleted tab, which 94d19a285 fixes once the installed app is rebuilt.",
+    pick: { text: PICK, direction: "different" },
+    edits: [
+        { kind: "change", text: "A. Queue worker notices", note: "Hold until a transcript shows a notice dropped mid-turn.", claims: [
+            cl("unverified", "A notice injected mid-turn tends to get dropped by the conductor", "No transcript shows it; the agent itself says no conductor chat session exists"),
+            cl("held", "Worker notices are sent right away, mid-turn, not queued like run lines", "agentworker/lifecycle.go settleLocked: deliverNotice(parentBlock,...) when agentLive"),
+        ] },
+        { kind: "drop", text: "B. Re-check open work", note: "Read/send tracking and reminders, built against a failure nobody has seen.", claims: [
+            cl("held", "A line leaves the queue as soon as it is typed, and nothing checks it was acted on", "conductor/deliver.go deliverLocked: sendLine then drop; no follow-up anywhere"),
+        ] },
+        { kind: "change", text: "C. Close finished worker tabs", note: "Only if workers stay open: close a worker's tab once its chunk is ticked done or skipped. No new TTL or sweep.", claims: [
+            cl("held", "Worker tabs close one hour after their last activity; run tabs close themselves", "agentworker/lifecycle.go stoppedTabTTL = time.Hour in sweepStopped"),
+            cl("held", "A brainstorm/design worker stops after every turn, so closing on turn end would cut it off", "lifecycle.go settleLocked calls stopLocked right after delivering the notice"),
+        ] },
+        { kind: "add", text: "Rebuild and install the app with 94d19a285", note: "The failing log is the packaged app's, built before the fix.", claims: [
+            cl("unverified", "94d19a285 fixes closing from now on", "The commit is dated 10:04, but the log showing the failure is the installed app's and runs to 09:47"),
+        ] },
+        { kind: "add", text: "Pause, then Resume initiative 753665bc", note: "Resume refuses a record still in auto; the new conductor gets the two landed lines it missed.", claims: [
+            cl("held", "The two landed lines still wait in Pending and the initiative stays auto", "wsh effort show 753665bc --json: state auto, pending holds both 'run ... landed' lines"),
+            cl("held", "Cockpit polish will not recover by itself, even with 94d19a285", "pkg/effortauto/effortauto.go:44 allows Resume only from paused"),
+        ] },
+        { kind: "add", text: "Ask which tabs stayed open before building", note: "This incident's conductor started no workers.", claims: [
+            cl("held", "wsh agents list shows only one run still going", "Session's wsh agents list: 4dc1a3ae plus the agent's own tab"),
+        ] },
+    ],
+    claims: [
+        cl("unverified", "The tab was closed at 09:37", "waveapp.log has DeleteBlock at both 09:37:44 and 09:41:55; nothing says which one was the conductor's block"),
+        cl("held", "Only one real conductor session exists; it ran the kickoff, started two runs and its tab closed before the runs landed", "Session 7761c4cb ends 09:34:08 after starting runs 25de64b5/baeae05c"),
+    ],
+    alternative: {
+        name: "No new conductor machinery yet: rebuild, Pause then Resume, then ask for a real case",
+        argument: "The one failure on record is fully explained by the deleted tab, and it needs only a rebuild with 94d19a285 plus one Pause then Resume on 753665bc; no code change. B adds read/send tracking on workers, a new line kind, dedupe per outcome and a skill row, all against a failure nobody has seen.",
+    },
+};
+const NO_EVIDENCE_TEXT = "Once Stop returns the child is reaped (tunnel.go wait/supervise), so the size is already fixed and a poll adds nothing";
+const DISAGREES = {
+    stance: "disagrees",
+    headline: "Disagrees: no race",
+    why: "Stop sets stopped, kills the child, then blocks on done, which closes only after cmd.Wait has reaped the child and supervise has returned without reporting Down.",
+    pick: { text: "Verdict: the checks after `tun.Stop()` cannot flake under CPU load. Recommend no change to them.", direction: "different" },
+    edits: [
+        { kind: "drop", text: "Confirm whether Stop waits for the child to exit", note: "Already answered: it waits.", claims: [
+            cl("wrong", "Stop may return before the killed child is fully dead, so a last beat can land after afterStop", "tunnel.go Stop blocks on <-t.done; supervise closes done only after wait() returns"),
+            cl("held", "On Windows the kill is asynchronous", "TerminateProcess only starts termination, but cmd.Wait waits on the process handle before Stop can return"),
+        ] },
+        { kind: "drop", text: "If it doesn't, make Stop wait", note: "Nothing to fix: Stop already waits.", claims: [
+            cl("wrong", "At line 261 the first state after Stop could be a TunnelDown from the killed child's exit", "tunnel.go Stop sets stopped=true under mu before killLocked"),
+        ] },
+        { kind: "drop", text: "Otherwise, poll until the beat size holds still across two beats", note: "Would hide a regression in Stop's waiting behind test tolerance.", claims: [
+            cl("wrong", "", NO_EVIDENCE_TEXT),
+        ] },
+        { kind: "keep", text: "Don't lengthen the sleep", note: "The sleep is only a window for catching a regression.", claims: [
+            cl("held", "Lengthening the sleep doesn't fix anything", "no timing race exists after Stop; the sleep is only a regression window"),
+        ] },
+        { kind: "add", text: "If the test still flakes, look at the pre-Stop 5 s waits", note: "Commit f36538efb already turned the first-beat check into a poll." },
+    ],
+    claims: [
+        cl("held", "The negative checks after Stop can't fail from slowness alone; load only risks a false pass", "tunnel_test.go:264-275: these lines compare snapshots over a sleep"),
+    ],
+    alternative: { name: "Leave the post-Stop block unchanged", argument: "Stop's contract is already synchronous: kill, reap through cmd.Wait, supervise exits, then TunnelOff." },
+};
+const NO_EDITS_LINE = "No edits: its own pick lands on the same plan.";
+const AGREES = {
     stance: "agrees",
-    headline: "Agrees with one doubt",
-    why: "The fixes hold, but the 15 escalations may come from the planted hosts.",
+    headline: "Agrees: the gate holds",
+    why: "The fixes hold: the replay reproduces all 32 sampled alarms and cuts novelty by two thirds.",
     pick: { text: "Gate novelty by entity class on the tenant's own newness rate.", direction: "same" },
-    claims: CLAIMS,
+    edits: [
+        { kind: "keep", text: "Gate novelty by entity class", claims: [cl("held", "The replay cuts novelty by two thirds", "The replay's output matches")] },
+        { kind: "keep", text: "Replay the bench before shipping" },
+    ],
+    claims: [],
     alternative: { name: "Newness only supports", argument: "It keeps 5 of 15 escalations on this bench." },
 };
 const FAILED_REASON = "the judge's session was lost before it wrote its verdict";
@@ -55,8 +136,12 @@ const picking = (ctx, id = "j1") => record(ctx, id, "picking");
 const done = (ctx, id = "j1", over = {}) =>
     record(ctx, id, "done", { pickts: Date.now() - 30_000, endts: Date.now(), verdict: VERDICT, ...over });
 const failed = (ctx, id) => record(ctx, id, "failed", { endts: Date.now(), reason: FAILED_REASON });
+const DISAGREES_TS = new Date(2026, 11, 2, 9, 38).getTime();
+const disagrees = (ctx, id) =>
+    done(ctx, id, { verdict: DISAGREES, judgedts: DISAGREES_TS, askedts: DISAGREES_TS + 60_000, subject: "Yes, but only in one place." });
+const agrees = (ctx, id) => done(ctx, id, { verdict: AGREES });
 
-// answers judgelist from window.__judgeRecords for the fixture's block, and records judgesend and judgestart
+// answers judgelist from window.__judgeRecords for the fixture's block, and records judgesend, judgestart and agentprompt
 const stubJudge = (h, ctx) =>
     h.ev(`(() => {
         const c = window.TabRpcClient;
@@ -73,7 +158,7 @@ const stubJudge = (h, ctx) =>
                     window.__judgeLists++;
                     return Promise.resolve(structuredClone(window.__judgeRecords));
                 }
-                if (command === "judgesend" || command === "judgestart") {
+                if (command === "judgesend" || command === "judgestart" || command === "agentprompt") {
                     window.__judgeCalls.push({ command, data });
                     return Promise.resolve(null);
                 }
@@ -151,19 +236,61 @@ const readWorking = (h) =>
         };
     })()`);
 
-// the verdict's parts in the order the tab draws them
+// the verdict's parts in the order the tab draws them (C3-PlanDiff): chip and why, the actions, the edits box (the
+// claim count over it, then its head bar and rows), the claims under the whole proposal, the alternative, the pick
 const VERDICT_PARTS = [
     "data-judge-chip",
     "data-judge-why",
-    "data-judge-subject",
-    "data-judge-pick",
-    "data-judge-claim-count",
-    "data-judge-claim",
-    "data-judge-alternative",
     "data-judge-send",
     "data-judge-again",
     "data-judge-note",
+    "data-judge-claim-count",
+    "data-judge-subject",
+    "data-judge-direction",
+    "data-judge-diffstat",
+    "data-judge-edit",
+    "data-judge-whole",
+    "data-judge-alternative",
+    "data-judge-pick",
 ];
+// a verdict body's parts under root: its rows with their claims, the whole-proposal claims and the pick's fold
+const READ_BODY = `(root) => {
+    const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
+    const claimOf = (c) => ({
+        status: c.getAttribute("data-judge-claim"),
+        text: flat(c.querySelector("[data-judge-claim-text]")),
+        evidence: flat(c.querySelector("[data-judge-claim-evidence]")),
+    });
+    const body = root?.querySelector("[data-judge-verdict]");
+    return {
+        chip: flat(body?.querySelector("[data-judge-chip]")),
+        stance: body?.querySelector("[data-judge-chip]")?.getAttribute("data-judge-chip") ?? null,
+        why: flat(body?.querySelector("[data-judge-why]")),
+        subject: flat(body?.querySelector("[data-judge-subject]")),
+        direction: flat(body?.querySelector("[data-judge-direction]")),
+        diffstat: body?.querySelector("[data-judge-diffstat]")?.getAttribute("data-judge-diffstat") ?? null,
+        count: flat(body?.querySelector("[data-judge-claim-count]")),
+        edits: [...(body?.querySelectorAll("[data-judge-edit]") ?? [])].map((r) => ({
+            kind: r.getAttribute("data-judge-edit"),
+            sign: flat(r.querySelector("[data-judge-edit-sign]")),
+            text: flat(r.querySelector("[data-judge-edit-text]")),
+            action: flat(r.querySelector("[data-judge-edit-action]")),
+            note: flat(r.querySelector("[data-judge-edit-note]")),
+            open: r.getAttribute("data-open"),
+            toggle: flat(r.querySelector("[data-judge-edit-toggle]")),
+            claims: [...r.querySelectorAll("[data-judge-claim]")].map(claimOf),
+        })),
+        whole: [...(body?.querySelectorAll("[data-judge-whole] [data-judge-claim]") ?? [])].map(claimOf),
+        noEdits: flat(body?.querySelector("[data-judge-no-edits]")),
+        alternative: flat(body?.querySelector("[data-judge-alternative]")),
+        pick: body?.querySelector("[data-judge-pick]")?.getAttribute("data-judge-pick") ?? null,
+        pickLead: flat(body?.querySelector("[data-judge-pick-lead]")),
+        pickText: body?.querySelector("[data-judge-pick-text]")?.innerText ?? null,
+        buttons: [...(body?.querySelectorAll("[data-judge-send], [data-judge-again]") ?? [])].map(flat),
+        sendDisabled: body?.querySelector("[data-judge-send]")?.disabled ?? null,
+        note: body?.querySelector("[data-judge-note]") != null ? flat(body.querySelector("[data-judge-note]")) : null,
+    };
+}`;
 const readVerdict = (h) =>
     h.ev(`(() => {
         const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
@@ -174,24 +301,55 @@ const readVerdict = (h) =>
             .map((el) => attrs.find((a) => el.hasAttribute(a)))
             .filter((a, i, all) => all[i - 1] !== a);
         return {
+            ...(${READ_BODY})(pane),
             order,
-            chip: flat(body?.querySelector("[data-judge-chip]")),
-            stance: body?.querySelector("[data-judge-chip]")?.getAttribute("data-judge-chip") ?? null,
-            why: flat(body?.querySelector("[data-judge-why]")),
-            subject: flat(body?.querySelector("[data-judge-subject]")),
-            direction: flat(body?.querySelector("[data-judge-direction]")),
-            pick: flat(body?.querySelector("[data-judge-pick]")),
-            count: flat(body?.querySelector("[data-judge-claim-count]")),
-            claims: [...(body?.querySelectorAll("[data-judge-claim]") ?? [])].map((c) => c.getAttribute("data-judge-claim")),
-            alternative: flat(body?.querySelector("[data-judge-alternative]")),
-            buttons: [...(body?.querySelectorAll("button:not([data-judge-subject])") ?? [])].map(flat),
-            note: flat(body?.querySelector("[data-judge-note]")),
             failed: flat(pane?.querySelector("[data-judge-failed] [data-judge-reason]")),
             failedButtons: [...(pane?.querySelectorAll("[data-judge-failed] button:not([data-judge-subject])") ?? [])].map(flat),
         };
     })()`);
 
 const calls = (h) => h.ev(`window.__judgeCalls ?? []`);
+const sends = (c) => c.filter((x) => x.command === "judgesend").map((x) => x.data);
+const prompts = (c) => c.filter((x) => x.command === "agentprompt").map((x) => x.data);
+
+// the Send-NextMessage board's line, typed into the composer
+const TYPED = "Go with the judge: rebuild first, then Pause and Resume 753665bc. Skip B for now.";
+// a slash command, which reads what follows it as its arguments, so it never carries the verdict
+const SLASH = "/compact";
+
+// the composer's staged verdict and its hint
+const readBox = (h) =>
+    h.ev(`(() => {
+        const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
+        const box = ${BOX};
+        const chip = box?.querySelector("[data-judge-staged]");
+        return {
+            chip: flat(chip),
+            stance: chip?.getAttribute("data-judge-staged") ?? null,
+            headline: flat(chip?.querySelector("[data-judge-staged-headline]")),
+            remove: chip?.querySelector("[data-judge-unstage]")?.getAttribute("aria-label") ?? null,
+            hint: flat(box?.querySelector("[data-composer-hint]")),
+            value: box?.querySelector("textarea")?.value ?? null,
+        };
+    })()`);
+
+const typeBox = (h, text) =>
+    h.ev(`(() => {
+        const ta = ${BOX}?.querySelector("textarea");
+        if (!ta) return false;
+        ta.focus();
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, ${JSON.stringify(text)});
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
+    })()`);
+
+const pressEnter = (h) =>
+    h.ev(`(() => {
+        const ta = ${BOX}?.querySelector("textarea");
+        if (!ta) return false;
+        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
+        return true;
+    })()`);
 
 const click = (h, sel) =>
     h.ev(`(() => { const b = ${JUDGE}?.querySelector(${JSON.stringify(sel)}); if (!b) return false; b.click(); return true; })()`);
@@ -261,7 +419,7 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
         return [started && dotted && w.active === "changes" && eq(w.unseen, ["judge"]) && w.judgeDot, { started, dotted, ws: w }];
     });
 
-    await step("the landed verdict in the tab, in order: chip and why, the proposal line, its own pick, the claims under their count, the alternative, Send to agent and Judge again", async () => {
+    await step("the landed verdict in the tab in C3-PlanDiff's order: chip and why, the actions, the edits box (+3 −1 ~2, rows A and Rebuild open), two claims under the whole proposal, the alternative, the pick folded to its lead", async () => {
         const tabClicked = await h.ev(`(() => { const b = document.querySelector('[data-workspace-tab="judge"] button[role="tab"]'); b?.click(); return !!b; })()`);
         const shown = await polishWaitFor(h, `${JUDGE}?.querySelector("[data-judge-verdict]") != null`, WAIT_MS);
         const v = await readVerdict(h);
@@ -272,27 +430,104 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
             shown &&
             w.judgeDot === false &&
             eq(v.order, VERDICT_PARTS) &&
-            v.stance === "agrees" &&
+            v.stance === "partly" &&
             v.chip === VERDICT.headline &&
             v.why === VERDICT.why &&
-            v.subject === `On the agent's proposal at ${AT}: ${SUBJECT}` &&
-            v.direction === "Same direction" &&
-            v.pick === VERDICT.pick.text &&
-            v.count === "1 unverified · 2 held" &&
-            eq(v.claims, ["unverified", "held", "held"]) &&
+            v.count === "3 unverified · 8 held" &&
+            v.subject === `The agent's proposal at ${AT}: ${SUBJECT}` &&
+            v.direction === "Different direction" &&
+            v.diffstat === "+3 −1 ~2" &&
+            eq(v.edits.map((e) => e.kind), ["change", "drop", "change", "add", "add", "add"]) &&
+            eq(v.edits.map((e) => e.text), VERDICT.edits.map((e) => e.text)) &&
+            eq(v.edits.map((e) => e.action), ["Change", "Drop", "Change", "Add", "Add", "Add"]) &&
+            eq(v.edits.map((e) => e.open), ["true", "false", "false", "true", "false", "false"]) &&
+            eq(v.edits.map((e) => e.claims.length), [2, 0, 0, 1, 0, 0]) &&
+            v.edits[0].toggle === "1 unverified · 1 held" &&
+            eq(v.whole.map((c) => c.status), ["unverified", "held"]) &&
             v.alternative === `${VERDICT.alternative.name}. ${VERDICT.alternative.argument}` &&
-            eq(v.buttons, ["Send to agent", "Judge again"]) &&
-            v.note === "The agent has not seen this";
+            v.pick === "folded" &&
+            v.pickLead === PICK_LEAD &&
+            v.pickText == null;
         return [ok, { tabClicked, shown, ws: w, verdict: v }];
     });
 
-    await step("Send to agent calls judgesend with the agent's block and the record, and the note turns to Sent to the agent", async () => {
+    await step("the verdict that landed in Rendered is staged: the composer shows the Judge's verdict chip with the headline and Enter sends both, and the tab shows Send now and Goes with your next message (Send-NextMessage)", async () => {
+        const b = await readBox(h);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "staged"));
+        const ok =
+            b.chip === `Judge's verdict ${VERDICT.headline}` &&
+            b.headline === VERDICT.headline &&
+            b.stance === "partly" &&
+            b.remove === "Don't send the verdict" &&
+            b.hint === "Enter sends both" &&
+            eq(v.buttons, ["Send now", "Judge again"]) &&
+            v.note === "Goes with your next message";
+        return [ok, { box: b, buttons: v.buttons, note: v.note }];
+    });
+
+    await step("a row's toggle closes its claims and opens them again (C3-PlanDiff)", async () => {
+        const TOGGLE = `${JUDGE}?.querySelectorAll("[data-judge-edit]")[0]?.querySelector("[data-judge-edit-toggle]")`;
+        const ROW_CLAIMS = `${JUDGE}?.querySelectorAll("[data-judge-edit]")[0]?.querySelectorAll("[data-judge-claim]").length`;
+        const closedClick = await h.ev(`(() => { const b = ${TOGGLE}; b?.click(); return !!b; })()`);
+        const closed = await polishWaitFor(h, `${ROW_CLAIMS} === 0 && ${TOGGLE}?.getAttribute("aria-expanded") === "false"`, WAIT_MS);
+        await h.shot(SHOT("judge-verdict", "row-closed"));
+        const openClick = await h.ev(`(() => { const b = ${TOGGLE}; b?.click(); return !!b; })()`);
+        const opened = await polishWaitFor(h, `${ROW_CLAIMS} === 2 && ${TOGGLE}?.getAttribute("aria-expanded") === "true"`, WAIT_MS);
+        return [closedClick && closed && openClick && opened, { closedClick, closed, openClick, opened }];
+    });
+
+    await step("the pick's fold opens the whole pick rendered as markdown, no literal ## or ** (C3-PlanDiff)", async () => {
+        const clicked = await click(h, "[data-judge-pick-fold]");
+        const opened = await polishWaitFor(
+            h,
+            `${JUDGE}?.querySelector('[data-judge-pick="open"] [data-judge-pick-text]') != null && ${JUDGE}?.querySelector("[data-judge-pick-lead]") == null`,
+            WAIT_MS
+        );
+        const md = await h.ev(`(() => {
+            const t = ${JUDGE}?.querySelector("[data-judge-pick-text]");
+            return { text: t?.innerText ?? "", strong: t?.querySelectorAll("strong").length ?? 0, items: t?.querySelectorAll("li").length ?? 0, code: t?.querySelectorAll("code").length ?? 0 };
+        })()`);
+        await h.shot(SHOT("judge-verdict", "pick-open"));
+        const foldClicked = await click(h, "[data-judge-pick-fold]");
+        const folded = await polishWaitFor(h, `${JUDGE}?.querySelector('[data-judge-pick="folded"] [data-judge-pick-lead]') != null`, WAIT_MS);
+        const ok =
+            clicked &&
+            opened &&
+            md.text.includes(PICK_LEAD) &&
+            !md.text.includes("##") &&
+            !md.text.includes("**") &&
+            md.strong >= 3 &&
+            md.items === 2 &&
+            md.code >= 2 &&
+            foldClicked &&
+            folded;
+        return [ok, { clicked, opened, md, foldClicked, folded }];
+    });
+
+    await step("the chip's remove unstages the verdict: the tab returns to Send to agent and The agent has not seen this; Send to agent then calls judgesend without text and the note reads Sent to the agent", async () => {
+        const removed = await h.ev(`(() => { const b = ${BOX}?.querySelector("[data-judge-unstage]"); b?.click(); return !!b; })()`);
+        const gone = await polishWaitFor(h, `${BOX}?.querySelector("[data-judge-staged]") == null`, WAIT_MS);
+        const unsent = await polishWaitFor(h, `(${JUDGE}?.querySelector("[data-judge-note]")?.innerText ?? "").trim() === "The agent has not seen this"`, WAIT_MS);
+        const b = await readBox(h);
+        const before = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "unstaged"));
         const clicked = await click(h, "[data-judge-send]");
         const noted = await polishWaitFor(h, `(${JUDGE}?.querySelector("[data-judge-note]")?.innerText ?? "").trim() === "Sent to the agent"`, WAIT_MS);
+        const after = await readVerdict(h);
         const c = await calls(h);
         await h.shot(SHOT("judge-verdict", "sent"));
-        const ok = clicked && noted && eq(c.filter((x) => x.command === "judgesend").map((x) => x.data), [{ blockid: ctx.blockId, id: "j1" }]);
-        return [ok, { clicked, noted, calls: c }];
+        const ok =
+            removed &&
+            gone &&
+            unsent &&
+            b.hint !== "Enter sends both" &&
+            eq(before.buttons, ["Send to agent", "Judge again"]) &&
+            clicked &&
+            noted &&
+            after.sendDisabled === true &&
+            eq(sends(c), [{ blockid: ctx.blockId, id: "j1" }]);
+        return [ok, { removed, gone, unsent, box: b, before: before.buttons, clicked, noted, calls: c }];
     });
 
     await step("Judge again calls judgestart with again and the record's id", async () => {
@@ -306,8 +541,113 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
         return [ok, { clicked, calls: c }];
     });
 
+    await step("a second verdict landing is staged; a slash command sent from the box goes alone through agentprompt, with no Enter sends both while it is typed, and the verdict stays staged with Send now", async () => {
+        await setRecords(h, ctx, [done(ctx), picking(ctx, "j5")]);
+        await setRecords(h, ctx, [done(ctx), done(ctx, "j5")]);
+        const staged = await polishWaitFor(h, `${BOX}?.querySelector("[data-judge-staged]") != null`, WAIT_MS);
+        const typed = await typeBox(h, SLASH);
+        const filled = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ${JSON.stringify(SLASH)}`, WAIT_MS);
+        // the hint leaves through its exit animation
+        const hintGone = await polishWaitFor(h, `${BOX}?.querySelector("[data-composer-hint]") == null`, WAIT_MS);
+        const b = await readBox(h);
+        await h.shot(SHOT("judge-verdict", "slash-typed"));
+        const entered = await pressEnter(h);
+        const emptied = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ""`, WAIT_MS);
+        const c = await calls(h);
+        const after = await readBox(h);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "slash-sent"));
+        const ok =
+            staged &&
+            typed &&
+            filled &&
+            hintGone &&
+            b.value === SLASH &&
+            b.hint !== "Enter sends both" &&
+            entered &&
+            emptied &&
+            eq(prompts(c), [{ blockid: ctx.blockId, text: SLASH, person: true }]) &&
+            eq(sends(c), [{ blockid: ctx.blockId, id: "j1" }]) &&
+            after.chip === `Judge's verdict ${VERDICT.headline}` &&
+            eq(v.buttons, ["Send now", "Judge again"]);
+        return [ok, { staged, typed, filled, hintGone, box: b, entered, emptied, calls: c, after, buttons: v.buttons }];
+    });
+
+    await step("typing a line and pressing Enter sends the staged verdict through judgesend with the typed text, records the typed text as sent, and the chip leaves the composer (Send-NextMessage)", async () => {
+        const typed = await typeBox(h, TYPED);
+        const filled = await polishWaitFor(h, `${BOX}?.querySelector("textarea")?.value === ${JSON.stringify(TYPED)}`, WAIT_MS);
+        await h.shot(SHOT("judge-verdict", "typed"));
+        const entered = await pressEnter(h);
+        const gone = await polishWaitFor(
+            h,
+            `${BOX}?.querySelector("[data-judge-staged]") == null && ${BOX}?.querySelector("textarea")?.value === ""`,
+            WAIT_MS
+        );
+        const c = await calls(h);
+        const sent = await agentPage(
+            h,
+            `const S = await mod("app/view/agents/agentsend.ts");
+            return globalStore.get(S.sentPromptsAtom(${JSON.stringify(ctx.blockId)})).map((p) => p.text);`
+        );
+        await h.shot(SHOT("judge-verdict", "sent-both"));
+        const ok =
+            typed &&
+            filled &&
+            entered &&
+            gone &&
+            eq(sends(c), [
+                { blockid: ctx.blockId, id: "j1" },
+                { blockid: ctx.blockId, id: "j5", text: TYPED },
+            ]) &&
+            sent.at(-1) === TYPED;
+        return [ok, { typed, filled, entered, gone, calls: c, sent }];
+    });
+
+    await step("the 09:38 disagrees verdict: three Drop rows, a Keep row, an Add row with no claims, +1 −3, and a claim with no text showing its evidence alone (C3-Disagrees)", async () => {
+        await setRecords(h, ctx, [done(ctx), disagrees(ctx, "j2")]);
+        const shown = await polishWaitFor(h, `${JUDGE}?.querySelector('[data-judge-chip="disagrees"]') != null`, WAIT_MS);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "disagrees"));
+        const add = v.edits[4];
+        const bare = v.edits[2]?.claims[0];
+        const ok =
+            shown &&
+            eq(v.order, VERDICT_PARTS) &&
+            v.subject === "The agent's proposal at 09:38: Yes, but only in one place." &&
+            v.diffstat === "+1 −3" &&
+            v.count === "3 wrong · 3 held" &&
+            eq(v.edits.map((e) => e.kind), ["drop", "drop", "drop", "keep", "add"]) &&
+            eq(v.edits.map((e) => e.action), ["Drop", "Drop", "Drop", "Keep", "Add"]) &&
+            eq(v.edits.map((e) => e.open), ["true", "true", "true", "false", null]) &&
+            add.toggle === "" &&
+            add.claims.length === 0 &&
+            add.note === DISAGREES.edits[4].note &&
+            bare?.status === "wrong" &&
+            bare.text === "" &&
+            bare.evidence === NO_EVIDENCE_TEXT &&
+            v.whole.length === 1;
+        return [ok, { shown, verdict: v }];
+    });
+
+    await step("an agrees verdict whose edits all keep: Same direction, no edits, no action labels, the no-edits line, no whole-proposal section (C3-NoEdits)", async () => {
+        await setRecords(h, ctx, [done(ctx), disagrees(ctx, "j2"), agrees(ctx, "j3")]);
+        const shown = await polishWaitFor(h, `${JUDGE}?.querySelector('[data-judge-chip="agrees"]') != null`, WAIT_MS);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "no-edits"));
+        const ok =
+            shown &&
+            v.direction === "Same direction" &&
+            v.diffstat === "no edits" &&
+            eq(v.edits.map((e) => e.kind), ["keep", "keep"]) &&
+            eq(v.edits.map((e) => e.action), ["", ""]) &&
+            v.noEdits === NO_EDITS_LINE &&
+            v.whole.length === 0 &&
+            !v.order.includes("data-judge-whole");
+        return [ok, { shown, verdict: v }];
+    });
+
     await step("a failed judge shows its reason and Judge again in the tab", async () => {
-        await setRecords(h, ctx, [done(ctx), failed(ctx, "j2")]);
+        await setRecords(h, ctx, [done(ctx), failed(ctx, "j4")]);
         const shown = await polishWaitFor(h, `${JUDGE}?.querySelector("[data-judge-failed]") != null`, WAIT_MS);
         const v = await readVerdict(h);
         const w = await ws(h, ctx);
@@ -361,6 +701,31 @@ const judgeTerminal = judgeScenario("judge-terminal", async (h, ctx, step) => {
         const landed = await polishWaitFor(h, `${CENTER_JUDGE}?.querySelector("[data-judge-verdict]") != null`, WAIT_MS);
         await h.shot(SHOT("judge-terminal", "verdict"));
         return [clicked && back && landed && (await pressed(h)) === "Judge", { clicked, back, landed }];
+    });
+
+    await step("in Terminal the landed verdict shows Send to agent, not Send now, even staged as a Rendered landing would stage it: Terminal has no composer", async () => {
+        const read = () =>
+            h.ev(`(() => {
+                const body = ${CENTER_JUDGE}?.querySelector("[data-judge-verdict]");
+                return {
+                    send: (body?.querySelector("[data-judge-send]")?.innerText ?? "").trim(),
+                    note: (body?.querySelector("[data-judge-note]")?.innerText ?? "").trim(),
+                };
+            })()`);
+        const landed = await read();
+        const stage = (id) =>
+            agentPage(
+                h,
+                `const J = await mod("app/view/agents/judgestore.ts");
+                globalStore.set(J.stagedJudgeAtom(${JSON.stringify(ctx.agentId)}), ${JSON.stringify(id)});
+                return globalStore.get(J.stagedJudgeAtom(${JSON.stringify(ctx.agentId)}));`
+            );
+        const staged = await stage("j1");
+        await polishNap(LIST_SETTLE_MS);
+        const after = await read();
+        await stage(null);
+        const unsent = { send: "Send to agent", note: "The agent has not seen this" };
+        return [eq(landed, unsent) && staged === "j1" && eq(after, unsent), { landed, staged, after }];
     });
 });
 
@@ -499,6 +864,44 @@ const judgeCard = judgeScenario(
             const link = await linkBack(h, CARD("j1"));
             const ok = full && c.verdict && c.chip === VERDICT.headline && c.height > row.height && c.afterProposal && link.ok;
             return [ok, { full, rowHeight: row.height, card: c, link }];
+        });
+
+        await step("the card's verdict is compact: rows with sign, text, note and action, no claim toggles, no whole-proposal claims, the pick folded; the staged verdict reads Send now, a sent one's Send is disabled (C3-Card)", async () => {
+            const read = () => h.ev(`(${READ_BODY})(${CARD("j1")})`);
+            const extra = () =>
+                h.ev(`(() => {
+                    const c = ${CARD("j1")};
+                    return {
+                        toggles: c?.querySelectorAll("[data-judge-edit-toggle]").length ?? null,
+                        claims: c?.querySelectorAll("[data-judge-claim]").length ?? null,
+                        whole: c?.querySelector("[data-judge-whole]") != null,
+                    };
+                })()`);
+            await showCard(h, "j1");
+            const v = await read();
+            const x = await extra();
+            await setRecords(h, ctx, [done(ctx, "j1", { sentts: Date.now() })]);
+            const disabled = await polishWaitFor(h, `${CARD("j1")}?.querySelector("[data-judge-send]")?.disabled === true`, WAIT_MS);
+            await showCard(h, "j1");
+            await h.shot(SHOT("judge-card", "compact-sent"));
+            const ok =
+                v.subject === `Proposal at ${AT}: ${SUBJECT}` &&
+                v.direction === "" &&
+                v.diffstat === "+3 −1 ~2" &&
+                eq(v.edits.map((e) => e.sign), ["~", "−", "~", "+", "+", "+"]) &&
+                eq(v.edits.map((e) => e.text), VERDICT.edits.map((e) => e.text)) &&
+                eq(v.edits.map((e) => e.note), VERDICT.edits.map((e) => e.note)) &&
+                eq(v.edits.map((e) => e.action), ["Change", "Drop", "Change", "Add", "Add", "Add"]) &&
+                x.toggles === 0 &&
+                x.claims === 0 &&
+                !x.whole &&
+                v.pick === "folded" &&
+                v.pickText == null &&
+                v.note === null &&
+                eq(v.buttons, ["Send now", "Judge again"]) &&
+                v.sendDisabled === false &&
+                disabled;
+            return [ok, { card: v, extra: x, disabled }];
         });
 
         await step("with the Judge tab chosen but the pane collapsed the card shows the full verdict too", async () => {

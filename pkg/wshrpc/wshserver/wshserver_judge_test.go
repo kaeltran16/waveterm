@@ -26,7 +26,8 @@ const (
 	judgeTestPick   = "Index the lookup table on tenant id."
 	judgeTestReport = `{"stance":"disagrees","headline":"Disagrees","why":"The scan is not the hot path.",
 "pick":{"text":"a pick reworded after the proposal","direction":"different"},
-"claims":[{"status":"held","claim":"ingest is slow","evidence":"bench: 4s"},{"status":"wrong","claim":"the scan is hot","evidence":"profile: 3%"}],
+"edits":[{"kind":"drop","text":"Index the lookup table","note":"the scan is not hot","claims":[{"status":"wrong","claim":"the scan is hot","evidence":"profile: 3%"}]}],
+"claims":[{"status":"held","claim":"ingest is slow","evidence":"bench: 4s"}],
 "alternative":{"name":"Batch the writes","argument":"the profile puts 70% in single-row inserts"}}`
 )
 
@@ -352,8 +353,9 @@ func TestJudgeCheckingTicks(t *testing.T) {
 				t.Fatalf("record = %+v, want %s with %q", got, tc.wantState, tc.wantReason)
 			}
 			if tc.wantState == wshrpc.JudgeState_Done {
-				if got.Verdict == nil || got.Verdict.Pick.Text != judgeTestPick || got.Verdict.Claims[0].Status != wshrpc.JudgeClaim_Wrong {
-					t.Fatalf("verdict = %+v, want the pick file's text and the wrong claim first", got.Verdict)
+				if got.Verdict == nil || got.Verdict.Pick.Text != judgeTestPick || len(got.Verdict.Edits) != 1 ||
+					got.Verdict.Edits[0].Claims[0].Status != wshrpc.JudgeClaim_Wrong {
+					t.Fatalf("verdict = %+v, want the pick file's text and the edit with its wrong claim", got.Verdict)
 				}
 			}
 		})
@@ -457,6 +459,25 @@ func stubLivePromptBlock(t *testing.T) *[]agentsDelivery {
 	}
 	t.Cleanup(func() { typeAgentMessage, readPromptBlock = oldType, oldPrompt })
 	return &typed
+}
+
+func TestJudgeSendWithTextTypesOneMessageTextFirst(t *testing.T) {
+	ctx := context.Background()
+	typed := stubLivePromptBlock(t)
+	_, blockId, session := seedJudgeAgent(t, ctx, "claude", t.TempDir())
+	rec := doneJudge(t, session, blockId, 100)
+
+	data := wshrpc.CommandJudgeSendData{BlockId: blockId, Id: rec.Id, Text: "go with the judge's pick"}
+	if err := (&WshServer{}).JudgeSendCommand(ctx, data); err != nil {
+		t.Fatalf("JudgeSendCommand: %v", err)
+	}
+	want := agentsDelivery{blockId, data.Text + "\n\n" + minijudge.AgentMessage(rec)}
+	if len(*typed) != 1 || (*typed)[0] != want {
+		t.Fatalf("typed %+v, want one message: the text, a blank line, the verdict", *typed)
+	}
+	if got, _ := minijudge.Get(session, rec.Id); got.SentTs == 0 {
+		t.Fatalf("record = %+v, want sentts stamped", got)
+	}
 }
 
 func TestJudgeSendTypesTheVerdictAndStampsIt(t *testing.T) {

@@ -110,7 +110,10 @@ func sentence(reason string) string {
 
 var claimOrder = []string{wshrpc.JudgeClaim_Wrong, wshrpc.JudgeClaim_Unverified, wshrpc.JudgeClaim_Held}
 
-// ParseVerdict checks the judge's report and returns its verdict, claims wrong first, then unverified, then held.
+var editKinds = []string{wshrpc.JudgeEdit_Keep, wshrpc.JudgeEdit_Change, wshrpc.JudgeEdit_Drop, wshrpc.JudgeEdit_Add}
+
+// ParseVerdict checks the judge's report and returns its verdict, the claims in each edit and under the whole
+// proposal sorted wrong first, then unverified, then held.
 // The report is the JSON object alone: prose or a code fence around it fails. The pick's text is pick, the file the
 // judge wrote before it saw the proposal, never the report's, so it cannot reword its pick after.
 func ParseVerdict(report, pick string) (*wshrpc.JudgeVerdict, error) {
@@ -125,9 +128,10 @@ func ParseVerdict(report, pick string) (*wshrpc.JudgeVerdict, error) {
 	if v.Claims == nil {
 		v.Claims = []wshrpc.JudgeClaim{}
 	}
-	slices.SortStableFunc(v.Claims, func(a, b wshrpc.JudgeClaim) int {
-		return slices.Index(claimOrder, a.Status) - slices.Index(claimOrder, b.Status)
-	})
+	sortClaims(v.Claims)
+	for _, e := range v.Edits {
+		sortClaims(e.Claims)
+	}
 	return &v, nil
 }
 
@@ -146,18 +150,46 @@ func checkVerdict(v *wshrpc.JudgeVerdict) error {
 			errs = append(errs, fmt.Errorf("its %s is empty", field))
 		}
 	}
+	if len(v.Edits) == 0 {
+		errs = append(errs, errors.New("it has no edits"))
+	}
+	for i, e := range v.Edits {
+		label := fmt.Sprintf("edit %d", i+1)
+		if !slices.Contains(editKinds, e.Kind) {
+			errs = append(errs, fmt.Errorf("%s's kind %q is not one of %s", label, e.Kind, strings.Join(editKinds, ", ")))
+		}
+		if strings.TrimSpace(e.Text) == "" {
+			errs = append(errs, fmt.Errorf("%s is empty", label))
+		}
+		for j, c := range e.Claims {
+			// the step itself may be the claim, so its text may be empty here
+			errs = append(errs, checkClaim(fmt.Sprintf("%s's claim %d", label, j+1), c, false)...)
+		}
+	}
 	for i, c := range v.Claims {
-		if !slices.Contains(claimOrder, c.Status) {
-			errs = append(errs, fmt.Errorf("claim %d's status %q is not one of %s", i+1, c.Status, strings.Join(claimOrder, ", ")))
-		}
-		if strings.TrimSpace(c.Claim) == "" {
-			errs = append(errs, fmt.Errorf("claim %d is empty", i+1))
-		}
+		errs = append(errs, checkClaim(fmt.Sprintf("claim %d", i+1), c, true)...)
 	}
 	if len(errs) == 0 {
 		return nil
 	}
 	return errors.New(errorsText(errs))
+}
+
+func checkClaim(label string, c wshrpc.JudgeClaim, needText bool) []error {
+	var errs []error
+	if !slices.Contains(claimOrder, c.Status) {
+		errs = append(errs, fmt.Errorf("%s's status %q is not one of %s", label, c.Status, strings.Join(claimOrder, ", ")))
+	}
+	if needText && strings.TrimSpace(c.Claim) == "" {
+		errs = append(errs, fmt.Errorf("%s is empty", label))
+	}
+	return errs
+}
+
+func sortClaims(claims []wshrpc.JudgeClaim) {
+	slices.SortStableFunc(claims, func(a, b wshrpc.JudgeClaim) int {
+		return slices.Index(claimOrder, a.Status) - slices.Index(claimOrder, b.Status)
+	})
 }
 
 func errorsText(errs []error) string {
@@ -229,15 +261,38 @@ func AgentMessage(rec *wshrpc.JudgeRecord) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// claimLine is one claim as a list line; an empty claim (the step itself) shows only its evidence.
+func claimLine(c wshrpc.JudgeClaim) string {
+	if strings.TrimSpace(c.Claim) == "" {
+		return fmt.Sprintf("- %s: %s\n", c.Status, c.Evidence)
+	}
+	return fmt.Sprintf("- %s: %s (%s)\n", c.Status, c.Claim, c.Evidence)
+}
+
 // verdictText is a verdict in plain text, as the agent and a later judge read it.
 func verdictText(v *wshrpc.JudgeVerdict) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s: %s\n\n", v.Headline, v.Why)
 	fmt.Fprintf(&b, "Its own pick (%s direction): %s\n\n", v.Pick.Direction, v.Pick.Text)
+	if len(v.Edits) > 0 {
+		b.WriteString("Its edits to your proposal, in your order, then what it adds:\n")
+		for _, e := range v.Edits {
+			fmt.Fprintf(&b, "- %s: %s", e.Kind, e.Text)
+			if e.Note != "" {
+				fmt.Fprintf(&b, " (%s)", e.Note)
+			}
+			b.WriteString("\n")
+			for _, c := range e.Claims {
+				b.WriteString("  ")
+				b.WriteString(claimLine(c))
+			}
+		}
+		b.WriteString("\n")
+	}
 	if len(v.Claims) > 0 {
-		b.WriteString("Claims:\n")
+		b.WriteString("Claims under the whole proposal:\n")
 		for _, c := range v.Claims {
-			fmt.Fprintf(&b, "- %s: %s (%s)\n", c.Status, c.Claim, c.Evidence)
+			b.WriteString(claimLine(c))
 		}
 		b.WriteString("\n")
 	}

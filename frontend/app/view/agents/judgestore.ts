@@ -13,14 +13,16 @@ import { fireAndForget } from "@/util/util";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { useEffect } from "react";
 import type { AgentsViewModel } from "./agents";
+import { recordSentPrompt } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
-import { applyJudgeArrival, judgeArrival, type JudgeArrival } from "./judgemodel";
+import { applyJudgeArrival, judgeArrival, stagedAfterList, type JudgeArrival } from "./judgemodel";
 import { rendersNow, stepWorkspace } from "./workspacestore";
 
 export type JudgeMode = "terminal" | "judge";
 
 const recordAtoms = new Map<string, PrimitiveAtom<JudgeRecord[]>>();
 const modeAtoms = new Map<string, PrimitiveAtom<JudgeMode>>();
+const stagedAtoms = new Map<string, PrimitiveAtom<string | null>>();
 
 function keyed<T>(map: Map<string, PrimitiveAtom<T>>, agentId: string, init: T): PrimitiveAtom<T> {
     let a = map.get(agentId);
@@ -43,6 +45,26 @@ export function judgeModeAtom(agentId: string): Atom<JudgeMode> {
 
 export function setJudgeMode(agentId: string, mode: JudgeMode): void {
     globalStore.set(keyed(modeAtoms, agentId, "terminal"), mode);
+}
+
+// the record id of the verdict staged on the agent's Rendered composer, which rides with its next message. Frontend
+// state only: a reload leaves it unstaged, with Send to agent, which loses nothing
+export function stagedJudgeAtom(agentId: string): Atom<string | null> {
+    return keyed(stagedAtoms, agentId, null);
+}
+
+export function unstageJudge(agentId: string): void {
+    globalStore.set(keyed(stagedAtoms, agentId, null), null);
+}
+
+// the composer's text, then the staged verdict, as one message: the server types both and stamps the record sent.
+// The sent-prompt record holds the person's text only, as a plain send's does
+export async function sendWithJudge(agentId: string, blockId: string, id: string, text: string): Promise<void> {
+    const ts = Date.now();
+    const trimmed = text.trim();
+    await RpcApi.JudgeSendCommand(TabRpcClient, { blockid: blockId, id, text: trimmed });
+    recordSentPrompt(blockId, trimmed, ts);
+    unstageJudge(agentId);
 }
 
 // each agent's last list, absent before its first: a reload's list opens nothing
@@ -76,6 +98,8 @@ export async function loadJudges(model: AgentsViewModel, agentId: string, blockI
     const arrival = judgeArrival(listed.get(agentId) ?? null, next);
     listed.set(agentId, next);
     globalStore.set(keyed(recordAtoms, agentId, []), next);
+    const staged = keyed(stagedAtoms, agentId, null);
+    globalStore.set(staged, stagedAfterList(globalStore.get(staged), arrival, next, rendersNow(model, agentId)));
     openOn(model, agentId, arrival);
 }
 
