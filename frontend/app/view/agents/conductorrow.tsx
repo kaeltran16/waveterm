@@ -66,7 +66,7 @@ export function ConductorLine({
                 e.stopPropagation();
                 fireAndForget(() => openOrPeek(model, { kind: "effort", effortId }, e));
             }}
-            title="Open the initiative"
+            title={line.detail != null ? `${line.detail}\nOpen the initiative` : "Open the initiative"}
             className={cn(
                 "flex min-w-0 cursor-pointer items-center gap-[5px] text-left font-mono text-[10.5px] hover:underline",
                 TONE_INK[line.tone]

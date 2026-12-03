@@ -838,13 +838,15 @@ function ParentRow({
                                 {agent.pinned ? (
                                     <Pin size={11} aria-label="Pinned" className="flex-none text-muted" />
                                 ) : null}
-                                {/* a lead's second line holds its workers chip and progress, and a conductor's its runs
-                                    chip and chunk line, which need its full width */}
-                                {lead || conductor ? subsChip : null}
-                                {lead || conductor ? tasksChip : null}
+                                {/* a lead's second line holds its workers chip and progress, which need its full width;
+                                    a conductor's row carries neither chip (its subagents and shell tasks still nest
+                                    under it) so its title keeps the room */}
+                                {lead ? subsChip : null}
+                                {lead ? tasksChip : null}
                             </>
                         )}
-                        <PaneTag model={model} id={agent.id} />
+                        {/* a conductor's pane opens from its transcript header */}
+                        {conductor == null ? <PaneTag model={model} id={agent.id} /> : null}
                         {/* folded, a conductor still says what waits on you under it */}
                         {conductor != null && !conductor.open && conductor.attn > 0 ? (
                             <AskingBadge n={conductor.attn} />
