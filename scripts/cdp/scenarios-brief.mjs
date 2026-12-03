@@ -1029,7 +1029,7 @@ export const briefDesignParity = {
             const text = d.innerText.replace(/\\s+/g, " ");
             const head = (${ROW}?.innerText ?? "").replace(/\\s+/g, " ");
             return {
-                head: /2\\/6/.test(head) && /— N1 box upgrade/.test(head) && /1 blocked/.test(head),
+                head: /2\\/6/.test(head) && /next N1 box upgrade/.test(head) && /1 blocked/.test(head),
                 repeated: /of 6 done|Next:/.test(text),
                 // a stage head's direct spans are the empty bar, then the fraction
                 fractions: [...d.querySelectorAll('[data-jarvis-tracker-stage]')].map((s) =>
@@ -1115,30 +1115,36 @@ export const briefDesignParity = {
 
         // (i) the Initiatives project filter narrows to one project's initiatives, then all brings every row back
         const PROJECT = (p) => `document.querySelector('[data-jarvis-initiative-project] [data-filter-option="${p}"]')`;
-        const initiativeProjects = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].map((r) => r.querySelector(':scope > div:first-child > span:nth-of-type(3)')?.innerText.trim().split(' · ').pop() ?? null)`;
+        // each drawn initiative's project is the heading it sits under; one picked project runs flat, with no heading
+        const drawnProjects = `({
+            rows: document.querySelectorAll('[data-jarvis-brief-row="initiative"]').length,
+            headings: [...document.querySelectorAll('[data-jarvis-initiative-group]')].map((g) => g.dataset.jarvisInitiativeGroup),
+        })`;
         const options = await h.ev(
             `[...document.querySelectorAll('[data-jarvis-initiative-project] [data-filter-option]')].map((b) => b.dataset.filterOption)`
         );
         const picked = options.find((o) => o !== "all" && o !== "no project") ?? null;
-        const allRows = await h.ev(initiativeProjects);
+        const allRows = await h.ev(drawnProjects);
+        const pickedN = Number(await h.ev(`${PROJECT(picked)}?.querySelector('span')?.innerText ?? ''`));
         if (picked != null) {
             await h.ev(`${PROJECT(picked)}?.click()`);
             await parityNap(h, 700);
         }
-        const pickedRows = await h.ev(initiativeProjects);
+        const pickedRows = await h.ev(drawnProjects);
         await h.shot("cdp-shots/brief-design-parity-i-project.png");
         await h.ev(`${PROJECT("all")}?.click()`);
         await parityNap(h, 700);
-        const restored = await h.ev(initiativeProjects);
+        const restored = await h.ev(drawnProjects);
         steps.push({
             step: "i. the Initiatives project filter leaves only that project's initiatives, and all restores the list",
             ok:
                 picked != null &&
-                pickedRows.length > 0 &&
-                pickedRows.every((p) => p === picked) &&
-                pickedRows.length < allRows.length &&
-                restored.length === allRows.length,
-            detail: JSON.stringify({ options, picked, all: allRows.length, pickedRows, restored: restored.length }),
+                allRows.headings.includes(picked) &&
+                pickedRows.headings.length === 0 &&
+                pickedRows.rows > 0 &&
+                pickedRows.rows === pickedN &&
+                JSON.stringify(restored) === JSON.stringify(allRows),
+            detail: JSON.stringify({ options, picked, pickedN, allRows, pickedRows, restored }),
         });
 
         return steps;

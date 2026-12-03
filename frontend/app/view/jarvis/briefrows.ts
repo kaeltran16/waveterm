@@ -8,14 +8,13 @@
 //
 // Pure: no React.
 
-import { formatAge } from "@/app/view/agents/agentsviewmodel";
+import { formatAge, formatAgeShort } from "@/app/view/agents/agentsviewmodel";
 import { parseAddress, type OpenTarget } from "./address";
 import { autonomyFace, type AutonomyFace } from "./autonomymodel";
 import {
     queueAction,
     queueKindLabel,
     queueOpenTarget,
-    SEVEN_DAYS_MS,
     type AgentRow,
     type DeltaGroup,
     type DeltaRow,
@@ -116,9 +115,21 @@ export function queueLine(q: QueueRow, now: number): BriefLine {
     };
 }
 
+// whole keys only: SIEM-170 is not named by a title about SIEM-1707
+const namesTicket = (title: string, ticket: string) =>
+    title
+        .toLowerCase()
+        .split(/[^a-z0-9-]+/)
+        .includes(ticket.toLowerCase());
+
 export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLine {
     const blocked = card.blockedChunks.length;
-    const auto = autonomyFace(card.autonomy, { lastnote: card.lastnote, finishing: card.finishing ?? [], now });
+    const ticket = card.ticket ?? "";
+    // an archived initiative's conductor is gone, whatever its last mode was
+    const auto =
+        card.status === "archived"
+            ? null
+            : autonomyFace(card.autonomy, { lastnote: card.lastnote, finishing: card.finishing ?? [], now });
     // the conductor's mode first: its parked chunks are on the Waiting list. Otherwise blocked first: it is
     // the one state that is waiting on someone
     const [state, stateTone]: [string, LineTone] =
@@ -130,43 +141,44 @@ export function initiativeLine(card: EffortCardModel, now = Date.now()): BriefLi
                 ? [`${blocked} blocked`, "asking"]
                 : card.activeTone === "deferred"
                   ? ["deferred", "muted"]
-                  : [card.status, card.status === "paused" ? "muted" : "ok"];
+                  : card.status === "active"
+                    ? ["", "muted"]
+                    : [card.status, card.status === "paused" ? "muted" : "ok"];
     return {
         id: "initiatives:" + card.oref,
         kind: "",
         kindTone: "muted",
         title: card.title,
-        // chunk labels run long as "<name> - <detail>"; the name is what fits beside a title
-        note: card.activeChunk?.split(" - ")[0] ?? "",
-        meta: joined([card.ticket, card.project || "no project"]),
-        ticket: card.ticket ?? "",
+        note: card.activeChunk ?? "",
+        // the row draws neither (the project is its heading), but the Hub's filter finds it by both
+        meta: joined([ticket, card.project || "no project"]),
+        ticket: namesTicket(card.title, ticket) ? "" : ticket,
         state,
         stateTone,
         progress: { done: card.done, total: card.done + card.remaining, pct: card.progressPct },
         target: { oref: card.oref },
         why: "",
-        age: "",
+        age: formatAgeShort(now - card.updatedts),
         detail: "",
         ...(auto != null ? { autonomy: auto } : {}),
     };
 }
 
-// The Initiatives head: what is not moving. A blocked initiative waits on someone, so it leads. A paused
-// initiative was stopped on purpose; a quiet one (no update in seven days) stopped without anyone saying so,
-// and the list sorts it to the bottom behind the fold, so the count is the only place it shows.
-export function initiativesMeta(
-    cards: { status: string; updatedts: number; blockedChunks: unknown[] }[],
-    now: number
-): string {
-    const blocked = cards.filter((c) => c.blockedChunks.length > 0).length;
-    const paused = cards.filter((c) => c.status === "paused").length;
-    const quiet = cards.filter((c) => c.status !== "paused" && now - c.updatedts > SEVEN_DAYS_MS).length;
-    const parts = [
-        blocked > 0 ? `${blocked} blocked` : "",
-        paused > 0 ? `${paused} paused` : "",
-        quiet > 0 ? `${quiet} quiet 7d+` : "",
-    ];
-    return joined(parts) || "all moving";
+// the counts beside a heading of initiatives, the section's or one project's, with the zero ones dropped
+export function initiativeStats(n: {
+    conductors?: number;
+    blocked: number;
+    paused?: number;
+    quiet: number;
+    archived: number;
+}): string[] {
+    return [
+        n.conductors ? plural(n.conductors, "conductor") : "",
+        n.blocked > 0 ? `${n.blocked} blocked` : "",
+        n.paused ? `${n.paused} paused` : "",
+        n.quiet > 0 ? `${n.quiet} quiet 7d+` : "",
+        n.archived > 0 ? `${n.archived} archived` : "",
+    ].filter((part) => part !== "");
 }
 
 // The one format of a count while the Brief's filter is active: the matching rows "of" the unfiltered count,
@@ -521,6 +533,11 @@ export function filterLines<T extends BriefLine>(lines: T[], query: string): T[]
     return lines.filter((l) =>
         [l.kind, l.title, l.note, l.meta, l.detail, l.state].join(" ").toLowerCase().includes(q)
     );
+}
+
+// whether the Hub's filter keeps an initiative; null with no filter
+export function initiativeMatcher(query: string): ((card: EffortCardModel) => boolean) | null {
+    return query.trim() === "" ? null : (card) => filterLines([initiativeLine(card)], query).length > 0;
 }
 
 // a path as the registry compares it: forward slashes, no trailing slash, any case

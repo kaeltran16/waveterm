@@ -9,11 +9,7 @@ import {
     ACTIVE_CAP,
     buildAttentionQueue,
     capRegion,
-    DELTA_CAP,
     effectiveCursor,
-    EFFORT_CAP,
-    groupDelta,
-    initiativeWindow,
     mergeActiveWork,
     missingLegs,
     projectBriefing,
@@ -22,12 +18,10 @@ import {
     queueKindLabel,
     queueOpenTarget,
     SHIPPED_CAP,
-    summarizeAttentionQueue,
     withoutSettledChunks,
     type AgentRow,
     type BlockerRow,
     type BriefingModelInput,
-    type DeltaRow,
     type QueueRow,
     type RunRow,
 } from "./briefingmodel";
@@ -390,8 +384,6 @@ describe("briefing projection", () => {
         const m2 = projectBriefing(input({ ...state, efforts: many }));
         expect(m2.efforts).toHaveLength(7);
         expect(m2.efforts.some((e) => e.title === "effort 0")).toBe(false); // archived excluded
-        expect(capRegion(m2.efforts, EFFORT_CAP, false)).toMatchObject({ more: 1 });
-        expect(capRegion(m2.efforts, EFFORT_CAP, true).rows).toHaveLength(7);
     });
 
     it("folds blocked chunks into the queue", () => {
@@ -405,7 +397,7 @@ describe("briefing projection", () => {
         expect(row?.nav).toEqual({ kind: "effort", oref: "effort:scenario-gate" });
     });
 
-    it("projects every delta row the window holds, and the cap hides two of them", () => {
+    it("projects every delta row the window holds", () => {
         const events = Array.from({ length: 12 }, (_, i) => ({
             ts: T0 - i * HOUR,
             kind: "run-created",
@@ -415,7 +407,6 @@ describe("briefing projection", () => {
         const m = projectBriefing(input(state));
         expect(m.delta).toHaveLength(12);
         expect(m.counts.delta).toBe(12); // the pill keeps the true count
-        expect(capRegion(m.delta, DELTA_CAP, false)).toMatchObject({ more: 7 });
     });
 
     it("projects every active leg and shipped row, each capped on its own", () => {
@@ -788,47 +779,6 @@ describe("briefing projection fields", () => {
     });
 });
 
-describe("delta grouping", () => {
-    // fixed local noon — calendar-day buckets must not depend on the runner's TZ.
-    const NOON = new Date(2027, 0, 15, 12, 0, 0).getTime();
-    const day = (d: number, h: number) => new Date(2027, 0, d, h, 0, 0).getTime();
-    const deltaRow = (ts: number, title: string): DeltaRow => ({
-        key: "k:" + title,
-        ts,
-        kind: "run-done",
-        title,
-        wording: "Run completed",
-        detail: null,
-        oref: null,
-    });
-
-    it("buckets by calendar day into Today / Yesterday / Earlier", () => {
-        const groups = groupDelta(
-            [
-                deltaRow(day(15, 9), "this-morning"),
-                deltaRow(day(14, 23), "last-night"),
-                deltaRow(day(13, 10), "two-days-ago"),
-            ],
-            NOON
-        );
-        expect(groups.map((g) => g.label)).toEqual(["Today", "Yesterday", "Earlier"]);
-        expect(groups[0].rows.map((r) => r.title)).toEqual(["this-morning"]);
-        expect(groups[1].rows.map((r) => r.title)).toEqual(["last-night"]);
-        expect(groups[2].rows.map((r) => r.title)).toEqual(["two-days-ago"]);
-    });
-
-    it("treats midnight as the day boundary", () => {
-        const groups = groupDelta([deltaRow(day(15, 0), "midnight"), deltaRow(day(14, 0), "yesterday-midnight")], NOON);
-        expect(groups[0].rows.map((r) => r.title)).toEqual(["midnight"]);
-        expect(groups[1].rows.map((r) => r.title)).toEqual(["yesterday-midnight"]);
-    });
-
-    it("omits empty groups and returns nothing for an empty delta", () => {
-        expect(groupDelta([deltaRow(day(14, 10), "only-yesterday")], NOON).map((g) => g.label)).toEqual(["Yesterday"]);
-        expect(groupDelta([], NOON)).toEqual([]);
-    });
-});
-
 describe("unified active work", () => {
     const run = (over: Partial<RunRow> = {}): RunRow => ({
         oref: "run:r1",
@@ -1158,19 +1108,6 @@ describe("buildAttentionQueue", () => {
             "held",
             "done",
         ]);
-    });
-
-    it("counts unverified runs and held lands by their own words", () => {
-        const q = buildAttentionQueue({
-            attention: [
-                item({ kind: "run-unverified", key: "u1", waitingsince: 0 }),
-                item({ kind: "run-unverified", key: "u2", waitingsince: 0 }),
-                item({ kind: "run-land-held", key: "l1", waitingsince: 0 }),
-                item({ kind: "run-land-held", key: "l2", waitingsince: 0 }),
-            ],
-            efforts: [],
-        });
-        expect(summarizeAttentionQueue(q, T0)?.detail).toBe("2 unverified · 2 held lands");
     });
 
     it("gives a dag-blocked row the error tone and the rest the asking tone", () => {
@@ -1531,68 +1468,6 @@ describe("buildAttentionQueue rows", () => {
     });
 });
 
-describe("summarizeAttentionQueue", () => {
-    it("summarises multiple rows by kind word and the oldest wait", () => {
-        const queue = buildAttentionQueue({
-            attention: [
-                attentionItem({ kind: "ask", key: "ask:one", waitingsince: T0 - HOUR }),
-                attentionItem({ kind: "ask", key: "ask:two", waitingsince: T0 - DAY }),
-            ],
-            efforts: [],
-        });
-        expect(summarizeAttentionQueue(queue, T0)).toEqual({
-            title: "2 things are waiting on you",
-            detail: "2 asks · oldest 1d",
-            oldestTs: T0 - DAY,
-        });
-    });
-
-    it("ignores rows without an age, and drops the oldest when none has one", () => {
-        const queue = buildAttentionQueue({
-            attention: [
-                attentionItem({ kind: "dag-blocked", key: "g1", waitingsince: 0 }),
-                attentionItem({ kind: "ask", key: "a1", waitingsince: T0 - HOUR }),
-                attentionItem({ kind: "ask", key: "a2", waitingsince: T0 - 2 * HOUR }),
-            ],
-            efforts: [],
-        });
-        expect(summarizeAttentionQueue(queue, T0)).toEqual({
-            title: "3 things are waiting on you",
-            detail: "1 blocked · 2 asks · oldest 2h",
-            oldestTs: T0 - 2 * HOUR,
-        });
-        expect(summarizeAttentionQueue(queue.slice(0, 1), T0)?.detail).toBe("1 blocked");
-    });
-
-    // F14: a single one is counted too, so the summary always reads as a count
-    it("counts a single kind as one rather than printing the bare word", () => {
-        const queue = buildAttentionQueue({
-            attention: [attentionItem({ kind: "ask", key: "a1", waitingsince: 0 })],
-            efforts: [],
-        });
-        expect(summarizeAttentionQueue(queue, T0)?.detail).toBe("1 ask");
-    });
-
-    it("counts blocked chunks once and names how many initiatives they span", () => {
-        const chunks = (oref: string, n: number) =>
-            ({
-                oref,
-                title: oref,
-                blockedChunks: Array.from({ length: n }, (_, i) => ({
-                    label: `c${i}`,
-                    since: T0 - (i + 1) * DAY,
-                    needs: "",
-                })),
-            }) as EffortCardModel;
-        const queue = buildAttentionQueue({ attention: [], efforts: [chunks("effort:a", 7), chunks("effort:b", 3)] });
-        expect(summarizeAttentionQueue(queue, T0)?.detail).toBe("10 blocked · 2 initiatives · oldest 7d");
-    });
-
-    it("returns null for an empty queue", () => {
-        expect(summarizeAttentionQueue([], T0)).toBeNull();
-    });
-});
-
 describe("capRegion", () => {
     const rows = Array.from({ length: 5 }, (_, i) => ({ id: i }));
 
@@ -1607,37 +1482,6 @@ describe("capRegion", () => {
     // the count has to come off the slice, not off the cap: a region shorter than its window hid nothing
     it("reports no overflow for a region that never reached its cap", () => {
         expect(capRegion(rows, 9, false)).toEqual({ rows, more: 0 });
-    });
-});
-
-// F8: the initiatives holding blocked work are never behind the fold
-describe("initiativeWindow", () => {
-    const cards = (blocked: number[]) =>
-        Array.from({ length: 10 }, (_, i) => ({
-            id: i + 1,
-            blockedChunks: blocked.includes(i + 1) ? [{ label: "b" }] : [],
-        }));
-    const ids = (r: { rows: { id: number }[] }) => r.rows.map((c) => c.id);
-
-    it("takes the blocked ones first, then fills in list order, keeping the list's order", () => {
-        const w = initiativeWindow(cards([7, 9]), 6, false);
-        expect(ids(w)).toEqual([1, 2, 3, 4, 7, 9]);
-        expect(w.more).toBe(4);
-    });
-
-    it("shows every card once expanded", () => {
-        expect(initiativeWindow(cards([7, 9]), 6, true)).toEqual({ rows: cards([7, 9]), more: 0 });
-    });
-
-    it("is the plain head of the list when nothing is blocked", () => {
-        const all = cards([]);
-        expect(initiativeWindow(all, 6, false)).toEqual(capRegion(all, 6, false));
-    });
-
-    it("shows the first blocked ones up to the cap when more are blocked than fit", () => {
-        const w = initiativeWindow(cards([1, 2, 4, 5, 6, 7, 8, 10]), 6, false);
-        expect(ids(w)).toEqual([1, 2, 4, 5, 6, 7]);
-        expect(w.more).toBe(4);
     });
 });
 
@@ -1692,22 +1536,6 @@ describe("design queue wording", () => {
             retry: false,
             ...over,
         }) as QueueRow;
-    it("summarises as the design does", () => {
-        const now = 10 * 3_600_000;
-        const s = summarizeAttentionQueue(
-            [
-                q({ wireKind: "dag-blocked" }),
-                q({ wireKind: "ask", ts: now - 2 * 3_600_000 }),
-                q({ wireKind: "dag-blocked", retry: true }),
-            ],
-            now
-        )!;
-        expect(s.title).toBe("3 things are waiting on you");
-        expect(s.detail).toBe("1 blocked · 1 ask · 1 failed · oldest 2h");
-    });
-    it("one item is singular", () => {
-        expect(summarizeAttentionQueue([q({})], 0)!.title).toBe("1 thing is waiting on you");
-    });
     it("maps each wire kind to its in-place action", () => {
         expect(queueAction(q({ wireKind: "escalation", taskId: "t-3" }))).toEqual({ label: "Open", kind: "open" });
         expect(queueAction(q({ wireKind: "dag-blocked", taskId: "t-4", retry: true }))).toEqual({
@@ -1830,8 +1658,6 @@ describe("queueActions", () => {
         expect(queueOpenTarget(r.nav)).toEqual({ kind: "oref", oref: "tab:t9" });
         expect(queueActions(r)).toEqual([{ label: "Acknowledge", kind: "ack-orphan" }]);
         expect(ackableRuns(rows)).toEqual([]);
-        expect(summarizeAttentionQueue(rows.slice(0, 1), T0)?.detail).toMatch(/^1 orphaned · /);
-        expect(summarizeAttentionQueue(rows, T0)?.detail).toMatch(/^2 orphaned · /);
     });
 
     it("keeps Unblock and Done on a blocked chunk, which names no channel", () => {

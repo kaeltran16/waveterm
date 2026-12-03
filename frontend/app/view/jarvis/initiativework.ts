@@ -6,7 +6,7 @@
 // to the initiative is still open the Brief sends you back to it rather than starting a second session.
 // Pure: no React, no Wave runtime imports.
 
-import { formatAgeShort, type AgentVM } from "@/app/view/agents/agentsviewmodel";
+import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
@@ -31,25 +31,15 @@ export function openAgentFor(effortOid: string, agents: AgentVM[]): AgentVM | un
         .sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state] || (b.idleSince ?? 0) - (a.idleSince ?? 0))[0];
 }
 
-export type InitiativeResume =
-    | { kind: "go"; agentId: string; status: string }
-    | { kind: "work"; status: string; when: string; note: string };
+// What Work on does for an initiative: go to the agent open on it, whose harness the row names, or start one.
+export type InitiativeResume = { kind: "go" | "work"; open: string };
 
-export function initiativeResume(
-    effortOid: string,
-    lastNote: { ts: number; text: string } | undefined,
-    agents: AgentVM[],
-    now: number
-): InitiativeResume {
-    const open = openAgentFor(effortOid, agents);
-    if (open != null) {
-        const how = open.state === "idle" ? `idle ${formatAgeShort(now - (open.idleSince ?? now))}` : open.state;
-        return { kind: "go", agentId: open.id, status: `open · ${how}` };
+export function initiativeResume(effortOid: string, agents: AgentVM[]): InitiativeResume {
+    const agent = openAgentFor(effortOid, agents);
+    if (agent == null) {
+        return { kind: "work", open: "" };
     }
-    if (lastNote == null) {
-        return { kind: "work", status: "no notes yet", when: "", note: "" };
-    }
-    return { kind: "work", status: "last note", when: noteStamp(lastNote.ts), note: lastNote.text };
+    return { kind: "go", open: agent.agent ? `open · ${agent.agent}` : "open" };
 }
 
 // The Agent header's link back to the initiative. A session launched from it is already named after it, so

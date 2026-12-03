@@ -102,11 +102,13 @@ export const autoHub = {
                 const r = rows.find((el) => flat(el).includes(title));
                 if (r == null) return null;
                 const run = r.querySelector("[data-jarvis-run-autonomously]");
+                // the row's actions show and hide together
+                const acts = r.querySelector("[data-jarvis-initiative-actions]");
                 return {
                     state: r.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
                     line: flat(r.querySelector("[data-jarvis-autonomy-line]")),
                     run: run != null,
-                    runShown: run != null && getComputedStyle(run).opacity === "1",
+                    runShown: run != null && getComputedStyle(acts).opacity === "1",
                 };
             };
             return { auto: row(fx.auto), paused: row(fx.paused), ordinary: row(fx.ordinary) };

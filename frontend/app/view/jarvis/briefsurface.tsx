@@ -54,8 +54,6 @@ import {
     ackableRuns,
     buildAttentionQueue,
     effectiveCursor,
-    EFFORT_CAP,
-    initiativeWindow,
     projectBriefing,
     SEVEN_DAYS_MS,
     withoutSettledChunks,
@@ -68,6 +66,7 @@ import {
     loadBriefing,
     refreshBriefing,
 } from "./briefingstore";
+import { initiativeGroups } from "./briefinitiativegroups";
 import { BriefChunkPane, InitiativesRegion } from "./briefinitiatives";
 import {
     effortOps,
@@ -99,8 +98,8 @@ import {
     ackKey,
     filterLines,
     initiativeLine,
+    initiativeMatcher,
     initiativeProjects,
-    initiativesMeta,
     keepsProject,
     kindLabels,
     lineKindCounts,
@@ -131,7 +130,7 @@ import { WaitingTrayView } from "./briefwaiting";
 import type { TrayItem } from "./briefwaitingtray";
 import { EffortCreateForm } from "./effortcreateform";
 import { effortFeed, feedNoteCounts } from "./effortfeed";
-import { buildEffortCard } from "./effortmodel";
+import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import {
     addChunkAt,
     archivedEffortsAtom,
@@ -208,6 +207,9 @@ const briefStaleOpenAtom = atom(false);
 const briefRunKindAtom = atom<RunKindFilter>("all") as PrimitiveAtom<RunKindFilter>;
 // which project Initiatives shows, null for every one; module scope for the same reason
 const briefInitiativeProjectAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
+// the project groups open past their cap, and whether the quiet projects are unfolded; module scope for the same reason
+const briefOpenGroupsAtom = atom<Set<string>>(new Set<string>());
+const briefFoldedOpenAtom = atom(false);
 
 // stable empties, so a region with no rows does not churn the memos that read it
 const NO_LINES: BriefLine[] = [];
@@ -252,6 +254,16 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     // the final Merge re-runs Check and Verify on the merged result, as a run's land does
     effortMerge: (data) => RpcApi.EffortMergeCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
 };
+
+// The regions scroll as one column, so a cursor moved off-screen has to be brought back. A plan's chunk row has no
+// cursor mark; it is the pressed one.
+function scrollToCursor() {
+    document
+        .querySelector('[data-jarvis-brief-cursor="true"], [data-jarvis-tracker-chunk][aria-pressed="true"]')
+        ?.scrollIntoView({ block: "nearest" });
+}
+// a reveal's panes grow over the macro duration, so what it landed on is in place only after it
+const REVEAL_SETTLED_MS = MOTION.durMacro * 1000 + 60;
 
 export function BriefSurface({ model }: { model: AgentsViewModel }) {
     // the briefing pipeline, unchanged from briefingview: one load per entry, a dwell-gated visit ack,
@@ -334,8 +346,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
 
     // a fixture seeds attention the same way it seeds the roster, so every fixture previews the queue.
     const attention = fixture != null ? BRIEFING_FIXTURES[fixture].attention : liveAttention;
-    // the full projection, not the window: a blocked chunk on the seventh initiative is still waiting on
-    // you, so the queue reads every effort even when the Initiatives region is only showing six. A chunk
+    // the full projection, not the drawn rows: a blocked chunk on an initiative behind a fold is still waiting on
+    // you, so the queue reads every effort. A chunk
     // Unblock or Done just settled is gone from this one list, so its Waiting row, the summary and its
     // initiative's "N blocked" agree before the snapshot catches up.
     const settled = useAtomValue(settledChunksAtom);
@@ -369,7 +381,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         (id: RegionId) => setExpanded((prev) => ({ ...prev, [id]: prev[id] !== true })),
         [setExpanded]
     );
-    const initiativesOpen = expanded.initiatives === true;
     const sessionsOpen = expanded.sessions === true;
 
     // archived initiatives come off the effort list, not the briefing, and show only on request
@@ -379,7 +390,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     useEffect(() => {
         fireAndForget(loadArchivedEfforts);
     }, []);
-    // the project filter narrows before the cap, so a project with older initiatives still fills the window
     const [pickedProject, setPickedProject] = useAtom(briefInitiativeProjectAtom);
     const projectCards = useMemo(
         () => (showArchived ? [...efforts, ...archivedCards] : efforts),
@@ -388,24 +398,36 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const projectOptions = useMemo(() => initiativeProjects(projectCards), [projectCards]);
     // while filtering, each chip counts the initiatives the filter keeps of its own
     const projectLabels = useMemo(
-        () =>
-            projectCountLabels(
-                projectCards,
-                filtering ? projectCards.filter((c) => filterLines([initiativeLine(c)], query).length > 0) : null
-            ),
+        () => projectCountLabels(projectCards, filtering ? projectCards.filter(initiativeMatcher(query)) : null),
         [projectCards, filtering, query]
     );
     // a pick whose last initiative went away reads as every project rather than an empty region
     const project = pickedProject != null && projectOptions.includes(pickedProject) ? pickedProject : null;
-    const projectEfforts = useMemo(() => efforts.filter((e) => keepsProject(project, e.project)), [efforts, project]);
-    const effortWindow = useMemo(
-        () => initiativeWindow(projectEfforts, EFFORT_CAP, initiativesOpen || filtering),
-        [projectEfforts, initiativesOpen, filtering]
+    const [openGroups, setOpenGroups] = useAtom(briefOpenGroupsAtom);
+    const [foldedOpen, setFoldedOpen] = useAtom(briefFoldedOpenAtom);
+    // a delete waiting out its undo window is already gone as far as the reader is concerned
+    const pendingDeletes = useAtomValue(pendingDeleteKeysAtom);
+    const initiatives = useMemo(() => {
+        const kept = (c: EffortCardModel) => !pendingDeletes.has(effortKey(c.oref));
+        return {
+            live: efforts.filter(kept),
+            archived: archivedCards.filter(kept),
+            project,
+            open: openGroups,
+            foldedOpen,
+            now: snapshot?.queryStartedAt ?? 0,
+        };
+    }, [efforts, archivedCards, pendingDeletes, project, openGroups, foldedOpen, snapshot]);
+    const groups = useMemo(
+        () =>
+            initiativeGroups({
+                ...initiatives,
+                archived: showArchived ? initiatives.archived : [],
+                matches: initiativeMatcher(query),
+            }),
+        [initiatives, showArchived, query]
     );
-    const archivedShown = useMemo(
-        () => archivedCards.filter((c) => keepsProject(project, c.project)),
-        [archivedCards, project]
-    );
+    const drawnCards = useMemo(() => groups.groups.flatMap((g) => g.rows.map((r) => r.card)), [groups]);
     const [runKind, setRunKind] = useAtom(briefRunKindAtom);
     const sessions = useMemo(
         () =>
@@ -432,10 +454,10 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const freshInitiatives = useMemo(
         () =>
             freshKeys(
-                effortWindow.rows.map((e) => ({ key: e.oref, ts: e.updatedts })),
+                drawnCards.map((e) => ({ key: e.oref, ts: e.updatedts })),
                 cursorTs
             ),
-        [effortWindow, cursorTs]
+        [drawnCards, cursorTs]
     );
     const freshWaiting = useMemo(
         () =>
@@ -488,8 +510,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         setHistoryOpen(false);
         setOnly((cur) => (cur === id ? null : id));
     };
-    // a delete waiting out its undo window is already gone as far as the reader is concerned
-    const pendingDeletes = useAtomValue(pendingDeleteKeysAtom);
     // leaving the Brief or the app inside the window still performs the delete the user did not undo;
     // beforeunload is best-effort, the RPCs are already in flight when the page goes
     useEffect(() => {
@@ -531,18 +551,13 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const lines = useMemo(() => {
         const now = Date.now();
         return {
-            initiatives: filterLines(
-                [...effortWindow.rows, ...(showArchived ? archivedShown : [])]
-                    .filter((r) => !pendingDeletes.has(effortKey(r.oref)))
-                    .map((c) => initiativeLine(c, now)),
-                query
-            ),
+            initiatives: drawnCards.map((c) => initiativeLine(c, now)),
             sessions: filterLines(
                 sessions.rows.map((r) => sessionLine(r, now)),
                 query
             ),
         };
-    }, [effortWindow, showArchived, archivedShown, sessions, query, pendingDeletes]);
+    }, [drawnCards, sessions, query]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;
@@ -755,8 +770,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     const revealChunk = useCallback(
         (effortOref: string, chunk: string, notes = false) =>
-            fireAndForget(() =>
-                openChunkInPlan(
+            fireAndForget(async () => {
+                await openChunkInPlan(
                     {
                         closeSheet: () => {
                             globalStore.set(briefSheetOpenAtom, false);
@@ -764,20 +779,16 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                             forgetOrigin();
                         },
                         showInitiative: (oref) => {
-                            const change = revealChanges({
-                                oref,
-                                live: efforts,
-                                archived: archivedCards,
-                                project,
-                                windowORefs: effortWindow.rows.map((e) => e.oref),
-                                query,
-                                only,
-                            });
+                            const change = revealChanges({ ...initiatives, oref, showArchived, query, only });
                             if (change.clearProject) {
                                 setPickedProject(null);
                             }
-                            if (change.expandInitiatives) {
-                                setExpanded((prev) => ({ ...prev, initiatives: true }));
+                            if (change.openGroup != null) {
+                                const group = change.openGroup;
+                                setOpenGroups((prev) => new Set(prev).add(group));
+                            }
+                            if (change.unfoldProjects) {
+                                setFoldedOpen(true);
                             }
                             if (change.showArchived) {
                                 setShowArchived(true);
@@ -806,17 +817,17 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     effortOref,
                     chunk,
                     notes
-                )
-            ),
+                );
+                setTimeout(scrollToCursor, REVEAL_SETTLED_MS);
+            }),
         [
-            efforts,
-            archivedCards,
-            project,
-            effortWindow,
+            initiatives,
+            showArchived,
             query,
             only,
             setPickedProject,
-            setExpanded,
+            setOpenGroups,
+            setFoldedOpen,
             setOpenInitiative,
             setCursor,
             setStageOverrides,
@@ -970,10 +981,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             ]
         )
     );
-    // the regions scroll as one column, so a cursor moved off-screen has to be brought back
-    useEffect(() => {
-        document.querySelector('[data-jarvis-brief-cursor="true"]')?.scrollIntoView({ block: "nearest" });
-    }, [cursor]);
+    useEffect(scrollToCursor, [cursor]);
 
     const fleet = briefFleet(agents);
 
@@ -992,7 +1000,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const graphOpen = useAtomValue(graphPeekOpenAtom);
     const graphFocus = useMemo<PeekFocus>(() => ({ dossierId: graphRecord ?? null, runORef: null }), [graphRecord]);
     const projectCount = workProjectCount(snapshot?.state.projects?.map((p) => p.project) ?? [], projects ?? {});
-    const initiativesHead = initiativesMeta(projectEfforts, Date.now());
     const liveN = view.sessionLines.filter((l) => !l.stale).length;
 
     // the run sheet mounts outside the Brief's snapshot, so the Brief publishes what its ↳ chunk line and
@@ -1014,7 +1021,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         l.target != null && "oref" in l.target ? liveCards.get(l.target.oref) : undefined;
     const resumeOf = (l: BriefLine): InitiativeResume | undefined => {
         const c = cardOf(l);
-        return c != null ? initiativeResume(c.oref.replace(/^effort:/, ""), c.lastnote, agents, Date.now()) : undefined;
+        return c != null ? initiativeResume(c.oref.replace(/^effort:/, ""), agents) : undefined;
     };
     const showMenuFor = (l: BriefLine, ev: React.MouseEvent) => {
         const live = cardOf(l);
@@ -1255,10 +1262,10 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                 {view.shows("initiatives") ? (
                                     <InitiativesRegion
                                         model={model}
+                                        groups={groups}
                                         lines={lines.initiatives}
                                         empty={efforts.length === 0 && archivedCards.length === 0}
                                         missing={missingLegs.includes("Initiatives")}
-                                        meta={initiativesHead}
                                         only={only === "initiatives"}
                                         onOnly={() => toggleOnly("initiatives")}
                                         projects={{
@@ -1328,10 +1335,20 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                         loadError={planLoadError}
                                         onRetryLoad={loadPlan}
                                         sidebarOpen={selectedChunk != null}
-                                        more={effortWindow.more}
-                                        expanded={initiativesOpen}
-                                        onToggleMore={() => toggleRegion("initiatives")}
-                                        archived={archivedShown.length}
+                                        onToggleGroup={(p) =>
+                                            setOpenGroups((prev) => {
+                                                const next = new Set(prev);
+                                                if (!next.delete(p)) {
+                                                    next.add(p);
+                                                }
+                                                return next;
+                                            })
+                                        }
+                                        foldedOpen={foldedOpen}
+                                        onToggleFolded={() => setFoldedOpen(!foldedOpen)}
+                                        archived={
+                                            initiatives.archived.filter((c) => keepsProject(project, c.project)).length
+                                        }
                                         showArchived={showArchived}
                                         onToggleArchived={() => setShowArchived(!showArchived)}
                                     />

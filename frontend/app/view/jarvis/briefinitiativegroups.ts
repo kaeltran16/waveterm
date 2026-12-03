@@ -11,7 +11,13 @@ import type { EffortCardModel } from "./effortmodel";
 const MOVED_CAP = 4;
 const ARCHIVED_CAP = 3;
 
-export type InitiativeGroupRow = { card: EffortCardModel; quiet: boolean; archived: boolean };
+export type InitiativeGroupRow = {
+    card: EffortCardModel;
+    quiet: boolean;
+    archived: boolean;
+    // drawn only while the group is open, so the group's control reveals it
+    extra?: boolean;
+};
 
 export type InitiativeGroup = {
     project: string;
@@ -97,7 +103,8 @@ function cappedGroup(p: ProjectRows, open: boolean): InitiativeGroup {
     const rows = [...p.moved.slice(0, MOVED_CAP), ...p.archived.slice(0, ARCHIVED_CAP)];
     const hidden = rowCount(p) - rows.length;
     if (open) {
-        return wholeGroup(p, hidden > 0 ? "Show less" : "");
+        const whole = wholeGroup(p, hidden > 0 ? "Show less" : "");
+        return { ...whole, rows: whole.rows.map((r) => (rows.includes(r) ? r : { ...r, extra: true })) };
     }
     const word = hidden === p.quiet.length ? "quiet" : "more";
     return groupOf(p, rows, false, hidden > 0 ? `+${hidden} ${word}` : "");

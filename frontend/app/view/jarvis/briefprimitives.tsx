@@ -66,7 +66,7 @@ export function RegionHead({
     onOnly,
 }: {
     label: string;
-    meta: string;
+    meta: ReactNode;
     count?: number;
     only: boolean;
     onOnly: () => void;
@@ -151,6 +151,8 @@ function FilterMenu<T>({ label, noun, tag, options, value, onChange }: FilterSpe
     const shown = useRef<ContextMenuItem[] | null>(null);
     const open = useAtomValue(contextMenuAtom)?.items === shown.current && shown.current != null;
     const picked = options.find((o) => o.value === value) ?? options[0];
+    // the first option is always all, so any other one narrows the region
+    const on = picked !== options[0];
     // opened at the face rather than the pointer, so Enter on the face drops it in the same place
     const show = (e: React.MouseEvent<HTMLButtonElement>) => {
         const r = e.currentTarget.getBoundingClientRect();
@@ -176,11 +178,14 @@ function FilterMenu<T>({ label, noun, tag, options, value, onChange }: FilterSpe
             aria-label={label}
             {...{ [tag]: "" }}
             onClick={show}
-            className="flex flex-none cursor-pointer items-center gap-1.5 rounded-[5px] border border-edge-strong px-[7px] py-px font-mono text-[10.5px] text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+            className={cn(
+                "flex flex-none cursor-pointer items-center gap-1.5 rounded-[6px] border px-2 py-0.5 font-mono text-[10.5px] text-ink-mid focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                on ? "border-accent/45 bg-accentbg" : "border-border"
+            )}
         >
-            <span className="text-muted">{noun}</span>
-            {picked.label}
-            <ChevronDown size={10} aria-hidden className="text-muted" />
+            {noun}
+            <span className="text-ink-hi">{picked.label}</span>
+            <ChevronDown size={10} aria-hidden />
         </button>
     );
 }
@@ -214,7 +219,7 @@ export function Region({
     children,
 }: {
     id: RegionId;
-    meta: string;
+    meta: ReactNode;
     count?: number;
     empty: boolean;
     absent?: string;

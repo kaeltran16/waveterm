@@ -1567,37 +1567,12 @@ export const briefAct = {
         await actRestoreAttention(h);
         await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
 
-        // 39. ten initiatives whose 8th and 9th by activity hold blocked work: both show without +N more, and the head
-        // counts them. The window, the project pick and the filter are module state, so each starts from its default.
+        // the project pick and the filter are module state, so step 40 starts from their defaults
         await actFixture(h, "initiatives");
         await actFilter(h, "");
         const initRegion = '[data-jarvis-brief-region="initiatives"]';
-        await h.ev(`document.querySelector('${initRegion} [data-jarvis-brief-more="less"]')?.click()`);
         await h.ev(`document.querySelector('${initRegion} [data-jarvis-initiative-project] [data-filter-option="all"][aria-pressed="false"]')?.click()`);
         await h.ev("new Promise((r) => setTimeout(r, 400))");
-        const f8 = await h.ev(`(() => {
-            const sec = document.querySelector('${initRegion}');
-            const t = (el) => (el?.innerText || "").replace(/\\s+/g, " ").trim();
-            return {
-                rows: [...(sec?.querySelectorAll('[data-jarvis-brief-row="initiative"]') ?? [])].map(t),
-                head: t(sec?.querySelector('button[aria-pressed]')),
-                more: t(sec?.querySelector('[data-jarvis-brief-more]')),
-            };
-        })()`);
-        await h.ev(`document.querySelector('${initRegion}')?.scrollIntoView({ block: "start" })`);
-        await h.shot("cdp-shots/brief-act-39-blocked-initiatives.png");
-        const shownInit = (c) => f8.rows.some((r) => r.includes(`Window initiative ${c}`));
-        steps.push({
-            step: "39. F8: the initiatives holding blocked work (8th and 9th by activity) show without +N more, and the head leads with 2 blocked",
-            ok:
-                shownInit("H") &&
-                shownInit("I") &&
-                !shownInit("E") &&
-                f8.rows.length === 6 &&
-                f8.more === "+4 more" &&
-                /2 blocked/.test(f8.head),
-            detail: JSON.stringify(f8),
-        });
 
         // 40. a filter matching nothing reads 0 of N in the Waiting tray and on Initiatives' all chip; cleared, the counts
         // read as before

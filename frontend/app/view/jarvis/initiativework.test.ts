@@ -58,39 +58,17 @@ describe("openAgentFor", () => {
 });
 
 describe("initiativeResume", () => {
-    const NOW = 10_000_000;
-
-    it("offers Go to it while a linked agent is open, saying how it is", () => {
-        const agents = [agent({ id: "b", effortId: "e1", idleSince: NOW - 22 * 60_000 })];
-        expect(initiativeResume("e1", undefined, agents, NOW)).toEqual({
-            kind: "go",
-            agentId: "b",
-            status: "open · idle 22m",
-        });
-        expect(initiativeResume("e1", undefined, [agent({ id: "b", effortId: "e1", state: "working" })], NOW)).toEqual({
-            kind: "go",
-            agentId: "b",
-            status: "open · working",
-        });
-    });
-
-    it("otherwise offers Work on, with the newest note as where it was left", () => {
-        const ts = new Date(2026, 8, 29, 16, 17).getTime();
-        expect(initiativeResume("e1", { ts, text: "merged to LOCAL DEV" }, [], NOW)).toEqual({
-            kind: "work",
-            status: "last note",
-            when: "09-29 16:17",
-            note: "merged to LOCAL DEV",
-        });
-    });
-
-    it("says so when the initiative has no notes yet", () => {
-        expect(initiativeResume("e1", undefined, [], NOW)).toEqual({
-            kind: "work",
-            status: "no notes yet",
-            when: "",
-            note: "",
-        });
+    it.each([
+        [
+            "Go to it, naming the open agent's harness",
+            [agent({ effortId: "e1", agent: "claude" })],
+            "go",
+            "open · claude",
+        ],
+        ["Go to it for an agent whose harness is unknown", [agent({ effortId: "e1" })], "go", "open"],
+        ["Work on with no agent open on it", [agent({ effortId: "e2", agent: "claude" })], "work", ""],
+    ])("offers %s", (_name, agents, kind, open) => {
+        expect(initiativeResume("e1", agents)).toEqual({ kind, open });
     });
 });
 

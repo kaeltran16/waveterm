@@ -103,11 +103,10 @@ export const jiraInitiative = {
             return steps;
         }
 
-        // 1. the row's meta keeps "PAY-318 · payments-api", the key a link to Jira, and the title opens the plan
+        // 1. the key sits after the row's title as a link to Jira, and the title opens the plan
         const meta = await h.ev(`(() => {
-            const m = ${row(TITLE)}?.querySelector('[data-jarvis-brief-meta]');
-            const a = m?.querySelector('a');
-            return { text: m?.innerText.trim() ?? null, tag: a?.tagName ?? null, href: a?.getAttribute('href') ?? null, key: a?.innerText ?? null };
+            const a = ${row(TITLE)}?.querySelector('[data-jarvis-initiative-title] + *');
+            return { tag: a?.tagName ?? null, href: a?.getAttribute('href') ?? null, key: a?.innerText ?? null };
         })()`);
         await h.ev(openRow(TITLE));
         const opened = await polishWaitFor(h, `!!${BAR}`, 8000);
@@ -115,8 +114,8 @@ export const jiraInitiative = {
         await h.shot("cdp-shots/jira-initiative-1-row.png");
         const href = `${ctx.fake.url}/browse/${KEY}`;
         rec(
-            `1. the row's meta reads "${KEY} · ${PROJECT}", ${KEY} links to ${href}, and the title opens the plan`,
-            meta.text === `${KEY} · ${PROJECT}` && meta.tag === "A" && meta.key === KEY && meta.href === href && opened,
+            `1. ${KEY} follows the row's title and links to ${href}, and the title opens the plan`,
+            meta.tag === "A" && meta.key === KEY && meta.href === href && opened,
             JSON.stringify({ meta, opened })
         );
         if (ctx.seedError != null) {
@@ -246,12 +245,12 @@ export const jiraInitiative = {
         const plainOpen = await polishWaitFor(h, `!!${card(PLAIN_TITLE)}?.querySelector('[data-jarvis-initiative-detail="true"]')`, 8000);
         await polishNap(450);
         const plainBar = await h.ev(`!!${card(PLAIN_TITLE)}?.querySelector('[data-jarvis-ticket-bar]')`);
-        const plainMeta = await h.ev(`${row(PLAIN_TITLE)}?.querySelector('[data-jarvis-brief-meta]')?.innerHTML ?? null`);
+        const plainLink = await h.ev(`!!${row(PLAIN_TITLE)}?.querySelector('a')`);
         await h.shot("cdp-shots/jira-initiative-6-no-ticket.png");
         rec(
-            "6. an initiative with no ticket shows no ticket bar and no link in its meta",
-            plainOpen && !plainBar && plainMeta != null && !plainMeta.includes("<a"),
-            JSON.stringify({ plainOpen, plainBar, plainMeta })
+            "6. an initiative with no ticket shows no ticket bar and no link on its row",
+            plainOpen && !plainBar && !plainLink,
+            JSON.stringify({ plainOpen, plainBar, plainLink })
         );
         return steps;
     },

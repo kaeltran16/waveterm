@@ -537,9 +537,8 @@ const reviewState: WorkState = {
     ],
 };
 
-// "initiatives": ten initiatives over two projects in activity order A to J, H and I holding blocked chunks, so
-// Initiatives' window has to reach past its cap for them (F8); with the review queue and three shipped runs, a
-// filter has counts to narrow in Waiting, Initiatives and Shipped (F16).
+// "initiatives": ten initiatives over two projects in activity order A to J, H and I holding blocked chunks; with the
+// review queue and three shipped runs, a filter has counts to narrow in Waiting, Initiatives and Shipped (F16).
 const WINDOW_INITIATIVES = "ABCDEFGHIJ".split("").map((c) => `Window initiative ${c}`);
 const initiativesState: WorkState = {
     projects: [

@@ -100,6 +100,8 @@ describe("initiativeGroups: one group's rows", () => {
         expect(g).toMatchObject({ quietFrom: 6, more: 0, moreLabel: "Show less", open: true });
         expect(g.rows.filter((r) => r.quiet).map((r) => r.card.title)).toEqual(["q8", "q9"]);
         expect(g.rows.filter((r) => r.archived).map((r) => r.card.title)).toEqual(["a1", "a2", "a20", "a30"]);
+        // the rows its Show less hides again
+        expect(g.rows.filter((r) => r.extra).map((r) => r.card.title)).toEqual(["m5", "m6", "q8", "q9", "a30"]);
     });
 
     it("counts every row of the project, hidden ones included", () => {

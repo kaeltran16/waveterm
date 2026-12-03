@@ -13,7 +13,7 @@ import {
     historyText,
     initiativeLine,
     initiativeProjects,
-    initiativesMeta,
+    initiativeStats,
     keepsProject,
     keepsRunKind,
     kindFilterShown,
@@ -38,7 +38,6 @@ import {
 import { buildEffortCard } from "./effortmodel";
 
 const MIN = 60_000;
-const DAY = 24 * 60 * MIN;
 const NOW = new Date(2026, 8, 15, 12, 0).getTime();
 
 describe("queueLine", () => {
@@ -112,7 +111,7 @@ describe("initiativeLine", () => {
             ...over,
         }) as EffortSummary;
 
-    it("shows progress, the next chunk's short name, and ticket and project", () => {
+    it("shows progress, the next chunk's full label and the age, with no word for plain active", () => {
         const card = buildEffortCard(
             summary([
                 { label: "A", status: "done" },
@@ -121,17 +120,26 @@ describe("initiativeLine", () => {
                 { label: "D", status: "pending" },
             ])
         );
-        expect(initiativeLine(card)).toMatchObject({
+        expect(initiativeLine(card, NOW + 14 * MIN)).toMatchObject({
             id: "initiatives:effort:e1",
             title: "SIEM",
-            note: "S8 item #2 deep-dive",
+            note: "S8 item #2 deep-dive - narration spec",
             meta: "SIEM-1707 · cad",
             ticket: "SIEM-1707",
-            state: "active",
-            stateTone: "ok",
+            state: "",
+            age: "14m",
             progress: { done: 1, total: 3, pct: 33 },
             target: { oref: "effort:e1" },
         });
+    });
+
+    it.each([
+        ["SIEM-1707", "Detector models (SIEM-1707)", ""],
+        ["SIEM-1707", "siem-1707: detector models", ""],
+        ["SIEM-170", "Detector models (SIEM-1707)", "SIEM-170"],
+    ])("drops the %s link when the title %s already names it", (ticket, title, shown) => {
+        const card = buildEffortCard(summary([{ label: "A", status: "active" }], { ticket, title }));
+        expect(initiativeLine(card, NOW).ticket).toBe(shown);
     });
 
     it("says deferred when all that is left to pick up is deferred", () => {
@@ -162,9 +170,12 @@ describe("initiativeLine", () => {
         expect(initiativeLine(card)).toMatchObject({ state: "1 blocked", stateTone: "asking" });
     });
 
-    it("reads an archived initiative as archived, faint, ahead of a blocked chunk", () => {
-        const card = buildEffortCard(summary([{ label: "B", status: "blocked" }], { status: "archived" }));
+    it("reads an archived initiative as archived, faint, ahead of a blocked chunk and its old conductor", () => {
+        const card = buildEffortCard(
+            summary([{ label: "B", status: "blocked" }], { status: "archived", autonomy: { state: "done" } })
+        );
         expect(initiativeLine(card)).toMatchObject({ state: "archived", stateTone: "faint" });
+        expect(initiativeLine(card).autonomy).toBeUndefined();
     });
 
     it("reads an initiative the conductor drives by its mode, ahead of a blocked chunk, with its latest move", () => {
@@ -707,32 +718,18 @@ describe("keepsProject", () => {
     });
 });
 
-describe("initiativesMeta", () => {
-    const card = (status: string, idleDays: number, blocked = 0) => ({
-        status,
-        updatedts: NOW - idleDays * DAY,
-        blockedChunks: Array.from({ length: blocked }, () => ({})),
-    });
-
-    // F8: the blocked ones lead, before what was stopped on purpose
-    it("leads with the initiatives that hold blocked work", () => {
-        expect(initiativesMeta([card("active", 1, 2), card("active", 1, 1), card("paused", 1)], NOW)).toBe(
-            "2 blocked · 1 paused"
-        );
-        expect(initiativesMeta([card("active", 9, 1), card("paused", 1)], NOW)).toBe(
-            "1 blocked · 1 paused · 1 quiet 7d+"
-        );
-    });
-
-    it("counts initiatives with no update in seven days as quiet, beside the paused ones", () => {
-        expect(
-            initiativesMeta([card("active", 19), card("active", 12), card("paused", 30), card("active", 1)], NOW)
-        ).toBe("1 paused · 2 quiet 7d+");
-    });
-
-    it("reads all moving only when nothing is paused or quiet", () => {
-        expect(initiativesMeta([card("active", 1), card("active", 6.9)], NOW)).toBe("all moving");
-        expect(initiativesMeta([card("active", 8)], NOW)).toBe("1 quiet 7d+");
+describe("initiativeStats", () => {
+    it.each([
+        [
+            { conductors: 3, blocked: 11, paused: 1, quiet: 25, archived: 181 },
+            "3 conductors · 11 blocked · 1 paused · 25 quiet 7d+ · 181 archived",
+        ],
+        [{ conductors: 1, blocked: 0, paused: 0, quiet: 2, archived: 0 }, "1 conductor · 2 quiet 7d+"],
+        // a group heading counts neither conductors nor paused
+        [{ blocked: 8, quiet: 14, archived: 0 }, "8 blocked · 14 quiet 7d+"],
+        [{ blocked: 0, quiet: 0, archived: 0 }, ""],
+    ])("%o reads %s", (counts, text) => {
+        expect(initiativeStats(counts).join(" · ")).toBe(text);
     });
 });
 
