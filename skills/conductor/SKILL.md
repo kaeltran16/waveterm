@@ -136,6 +136,10 @@ Everything you dispatch closes once it is finished, so attach every worker to it
 
 - **A worker's tab** closes once it has stopped and its chunk is `done`, `skipped` or `deferred`, or the
   initiative is finished. Arc closes it; a worker on no chunk lingers for an hour.
+- **Close a worker yourself** when you are finished with it but its chunk stays open (you read a measurement
+  and start a run on the same chunk, or you start another worker for the next step): `wsh agents close <tab>`
+  once its notice has reached you and you have read its answer. Arc refuses while it still runs or owes you
+  something, and says what; a worker you will message again stays open.
 - **A run's tabs** close when it lands or is cancelled. A run you leave behind unfinished (you retried the
   chunk, skipped it, or ticked it done another way) keeps its tabs open until you cancel it:
   `wsh runs cancel <id> --yes`. A run you parked a chunk on stays for the user.

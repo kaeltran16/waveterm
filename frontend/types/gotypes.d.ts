@@ -702,6 +702,12 @@ declare global {
         conflict: boolean;
     };
 
+    // wshrpc.CommandAgentsCloseData
+    type CommandAgentsCloseData = {
+        tab: string;
+        fromoref: string;
+    };
+
     // wshrpc.CommandAgentsExplainData
     type CommandAgentsExplainData = {
         tab: string;

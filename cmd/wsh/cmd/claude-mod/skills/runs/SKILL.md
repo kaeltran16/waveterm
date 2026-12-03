@@ -28,6 +28,9 @@ Message a live agent (claude or pi) with `wsh agents`:
 - `wsh agents wait <tab>` blocks until the agent is idle (printing its answer) or asking the user; `--until idle|asking` waits for one of them.
 - `wsh agents read <tab>` prints the agent's last answer.
 - `wsh agents explain <tab>` prints why a tab reads as it does: live or not and why, its latest status and the hook behind it.
+- `wsh agents close <tab>` closes the tab of a worker you started, once you have read its answer and are finished
+  with it; Arc otherwise closes a stopped worker's tab after an hour. It refuses another agent's worker and one that
+  still runs, owes you its notice or has workers of its own.
 
 Rules:
 - A launch can take minutes. If `start` reports no reply, the run may have started anyway:
