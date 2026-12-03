@@ -1,7 +1,8 @@
 // Single source of fake cockpit rosters. Consumed by both gen-cockpit-fixtures.mjs (FE mock)
-// and inject-live-agents.mjs (live pipeline). Each scenario is (now) => record[], or (now) => { agents, efforts }
-// when it binds initiatives to conductors; records are AgentVM-shaped
-// (frontend/app/view/agents/agentsviewmodel.ts), efforts EffortSummary-shaped. Kept in sync via validate.mjs.
+// and inject-live-agents.mjs (live pipeline). Each scenario is (now) => record[], or (now) => { agents, efforts, runs,
+// dags } when it binds initiatives to conductors; records are AgentVM-shaped
+// (frontend/app/view/agents/agentsviewmodel.ts), efforts EffortSummary-shaped, runs and dags Run and TaskGroup
+// WaveObjs. Kept in sync via validate.mjs.
 
 // Narration helpers (ported from mockagents.ts). No `now` dependency, so module-level consts.
 const detectorNarration = [
@@ -335,6 +336,8 @@ function empty() {
 
 // three conductors of autonomous initiatives: working, paused by you, and at the doubling check-in. Each effort's
 // autonomy.conductor names its agent's tab, which is how the cockpit binds a session to an initiative.
+// The working one has a live run, three landed runs and an agent it started; the paused one a run with no lead yet;
+// a user's own run and agent sit beside them.
 function conductors(now) {
     const MIN = 60_000;
     const say = (text) => ({ kind: "message", text });
@@ -400,7 +403,140 @@ function conductors(now) {
             { state: "checkin", conductor: "tab:cond-checkin", baseline: 12, checkints: now - 4 * MIN }
         ),
     ];
-    return { agents, efforts };
+    const { runs, dags, tabs } = conductorRuns(now, efforts, (id) => agents.find((a) => a.id === id).transcriptPath, agent);
+    return { agents: [...agents, ...tabs], efforts, runs, dags };
+}
+
+// the runs the conductors started, and a user's own run beside them: Run and TaskGroup WaveObjs for the object store,
+// and the roster tabs that work them. A conductor's run is autonomous with an effortref naming its initiative, which is
+// how the Agent tree nests it under the conductor. Ids are uuid-shaped: an oref's oid must parse as one.
+function conductorRuns(now, efforts, transcriptOf, agent) {
+    const MIN = 60_000;
+    const CHANNEL = "c0d0c4a0-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+    const uuid = (n) => `c0d0a${String(n).padStart(3, "0")}-1a2b-4c3d-8e4f-5a6b7c8d9e00`;
+    const effortOid = (conductor) => efforts.find((e) => e.autonomy.conductor === `tab:${conductor}`).oref.slice("effort:".length);
+    const runs = [];
+    const dags = [];
+    const tabs = [];
+    let seq = 0;
+    const run = (title, over) => {
+        const oid = uuid(++seq);
+        const r = {
+            otype: "run",
+            oid,
+            id: oid,
+            version: 1,
+            goal: title,
+            title,
+            mode: "orchestrator",
+            workspaceid: "",
+            projectpath: "C:\\code\\waveterm",
+            phases: [],
+            channeloid: CHANNEL,
+            status: "running",
+            createdts: now - 40 * MIN,
+            ...over,
+        };
+        runs.push(r);
+        return r;
+    };
+    const tab = (id, name, task, over) => {
+        tabs.push({ ...agent(id, []), name, task, ...over });
+    };
+    // lead is the run's lead tab, if it has one in the roster; a task with a worker gets a child run and a worker tab
+    const orchestrated = ({ title, conductor, dagStatus = "running", lead, tasks, ...over }) => {
+        const lr = run(title, {
+            ...(conductor
+                ? {
+                      autonomous: true,
+                      effortref: { effortoid: effortOid(conductor), chunklabel: title },
+                      origintranscript: transcriptOf(conductor),
+                  }
+                : {}),
+            ...over,
+        });
+        const dagOid = uuid(++seq);
+        lr.dagoref = dagOid;
+        if (lead) {
+            lr.phases = [{ workerorefs: [`tab:${lead.id}`] }];
+            tab(lead.id, "lead", title, { runId: lr.oid, ...lead.over });
+        }
+        const nodes = tasks.map(([label, state, worker], i) => {
+            const node = { id: `t-${i + 1}`, label, state, ...(state === "done" ? { merged: true } : {}) };
+            if (worker) {
+                const child = run(label, { mode: "quick", dagoref: dagOid, taskid: node.id, createdts: now - 10 * MIN });
+                node.runid = child.oid;
+                tab(worker, `worker ${node.id}`, label, { runId: child.oid, model: "sonnet", activeMs: 6 * MIN });
+            }
+            return node;
+        });
+        dags.push({
+            otype: "dag",
+            oid: dagOid,
+            id: dagOid,
+            version: 1,
+            runid: lr.oid,
+            channelid: CHANNEL,
+            parallelism: 2,
+            status: dagStatus,
+            failures: 0,
+            createdts: lr.createdts,
+            updatedts: now - MIN,
+            tasks: nodes,
+        });
+    };
+    const landed = (title, i) =>
+        orchestrated({
+            title,
+            conductor: "cond-work",
+            dagStatus: "done",
+            status: "done",
+            land: { state: "landed" },
+            createdts: now - (200 - i * 30) * MIN,
+            completedts: now - (150 - i * 30) * MIN,
+            lead: { id: `cond-work-landed-${i}`, over: { state: "idle", idleSince: now - (150 - i * 30) * MIN } },
+            tasks: [
+                ["Store the autonomy state", "done"],
+                ["Wire the command", "done"],
+            ],
+        });
+    ["Conductor session per initiative", "Autonomy states on the effort", "Pause and resume commands"].forEach((t, i) =>
+        landed(t, i + 1)
+    );
+    // a lead between wakes sits at its prompt while its workers run
+    orchestrated({
+        title: "Pause gate on run and worker starts",
+        conductor: "cond-work",
+        lead: { id: "cond-work-lead", over: { atPrompt: true } },
+        tasks: [
+            ["Gate run starts on the pause", "done"],
+            ["Gate worker spawns on the pause", "done"],
+            ["Hold queued tasks while paused", "done"],
+            ["Surface the gate in the run log", "running", "cond-work-w4"],
+            ["Test the gate end to end", "running", "cond-work-w5"],
+        ],
+    });
+    // a plan-path run gets its lead only at its first judgment event, so this one has none yet
+    orchestrated({
+        title: "Lane merge flake",
+        conductor: "cond-paused",
+        tasks: [
+            ["Reproduce the flake", "done"],
+            ["Serialize the lane merge", "running", "cond-paused-w2"],
+            ["Retry the merge on a lock", "running", "cond-paused-w3"],
+        ],
+    });
+    orchestrated({
+        title: "Theme picker",
+        lead: { id: "user-lead", over: { atPrompt: true } },
+        tasks: [
+            ["List the themes", "done"],
+            ["Preview a theme on hover", "running", "user-w2"],
+        ],
+    });
+    tab("cond-work-agent", "agentworker", "Read the lane merge flake logs", { parentTabId: "cond-work", model: "sonnet" });
+    tab("user-agent", "waveterm", "Tidy the settings page", {});
+    return { runs, dags, tabs };
 }
 
 export const SCENARIOS = {

@@ -5,7 +5,13 @@ import { ctrlHeldAtom } from "@/app/cockpit/ctrlheld";
 import { fmtAge } from "@/app/cockpit/resmon";
 import { resmonSnapshotAtom } from "@/app/cockpit/resmonstore";
 import { useSettle } from "@/app/element/motionhooks";
-import { cardVariants, composerReveal, computeEntrances, initialEntranceState } from "@/app/element/motiontokens";
+import {
+    cardVariants,
+    composerReveal,
+    computeEntrances,
+    initialEntranceState,
+    turnTransition,
+} from "@/app/element/motiontokens";
 import { globalStore } from "@/app/store/jotaiStore";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
@@ -20,6 +26,7 @@ import {
     Check,
     ChevronDown,
     ChevronRight,
+    Compass,
     Copy,
     CopyPlus,
     ExternalLink,
@@ -57,6 +64,8 @@ import { isUnseen } from "./canvasmodel";
 import { canvasStateAtom } from "./canvasstore";
 import { nextSnap, type AgentSnap } from "./cockpitevents";
 import { CommitTick, useCommitMark } from "./committick";
+import { conductorFoldLabel, ConductorLine, ConductorWord } from "./conductorrow";
+import { conductorRow } from "./conductorrowmodel";
 import { conductorsAtom } from "./conductorstore";
 import { loadRecentSessions, recentSessionsAtom } from "./recentsessionsstore";
 import { renamingRowAtom } from "./rowrenameatom";
@@ -84,6 +93,8 @@ import {
 } from "./runlineage";
 import { planReviewLensTitle } from "./runtimeline";
 import {
+    toggleConductorCollapsed,
+    toggleConductorLandedOpen,
     toggleRunCollapsed,
     toggleRunDoneOpen,
     toggleRunQueuedOpen,
@@ -231,12 +242,14 @@ function FoldChip({
     onToggle,
     ariaShow,
     ariaHide,
+    turn,
 }: {
     label: string;
     open: boolean;
     onToggle: () => void;
     ariaShow: string;
     ariaHide: string;
+    turn?: boolean; // the chevron turns as it opens rather than swapping
 }) {
     return (
         <button
@@ -249,7 +262,18 @@ function FoldChip({
             aria-expanded={open}
             className="inline-flex h-[18px] flex-none items-center gap-[3px] rounded-[5px] border border-edge-mid bg-surface-hover pl-[3px] pr-[6px] font-mono text-[10.5px] font-semibold text-ink-mid hover:border-accent hover:text-accent-soft"
         >
-            {open ? <ChevronDown size={10} aria-hidden /> : <ChevronRight size={10} aria-hidden />}
+            {turn ? (
+                <ChevronRight
+                    size={10}
+                    aria-hidden
+                    style={turnTransition}
+                    className={cn("transition-transform motion-reduce:transition-none", open && "rotate-90")}
+                />
+            ) : open ? (
+                <ChevronDown size={10} aria-hidden />
+            ) : (
+                <ChevronRight size={10} aria-hidden />
+            )}
             {label}
         </button>
     );
@@ -620,11 +644,14 @@ function ParentRow({
     model,
     agent,
     lead,
+    conductor,
     depth = 0,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
     lead?: { run: RunInfo; open: boolean; live: number };
+    // a session driving an autonomous initiative, with what nests under it (AgentTreeRow "conductor")
+    conductor?: { effort: EffortSummary; open: boolean; runs: number; agents: number; attn: number; runsLive: boolean };
     depth?: number;
 }) {
     const focusId = useAtomValue(model.focusIdAtom);
@@ -643,9 +670,27 @@ function ParentRow({
     // the roster overlay already turned a wait the file holds into state "asking"
     const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
     const brainstormWait = asking ? brainstormWaitOf(brainstorm, agent, autonomy) : null;
-    const mark = lead != null ? leadMark(lead.run, agent) : null;
     const tasks = useAtomValue(shellTasksByIdAtom)[agent.id] ?? [];
     const standing = isStandingBy(agent.state, tasks, allSubs);
+    const cview =
+        conductor != null
+            ? conductorRow(
+                  conductor.effort,
+                  { state: agent.state, acting: agent.state === "working" && !standing },
+                  conductor.runsLive
+              )
+            : null;
+    // a conductor keeps its mark when it failed to start, toned error as a lead's is
+    const mark =
+        lead != null
+            ? leadMark(lead.run, agent)
+            : cview != null
+              ? agent.startError != null
+                  ? ({ tone: "error", pulse: false } as const)
+                  : cview.mark
+              : null;
+    const MarkIcon = cview != null ? Compass : Workflow;
+    const foldLabel = conductor != null ? conductorFoldLabel(conductor.runs, conductor.agents) : null;
     const commit = useCommitMark(agent.blockId, agent.state === "idle" && !standing);
     const runDone = agentRunDone(agent, standing);
     // undefined until the user folds: open while a task runs, as the subagent fold defaults
@@ -736,7 +781,7 @@ function ParentRow({
                     "relative flex cursor-pointer items-center gap-[9px] rounded-[9px] px-[11px] py-[9px] transition-colors duration-[140ms]",
                     // m3 attention: a static amber tint marks an asking row (the pulse lives in the dot, not the row);
                     // selection wins the background so the focused row still reads as focused.
-                    selected ? "bg-accentbg" : asking ? "bg-warning/[0.06]" : "hover:bg-surface-hover",
+                    selected ? "bg-accentbg" : asking || cview?.tint ? "bg-warning/[0.06]" : "hover:bg-surface-hover",
                     settling && "animate-[settle_0.5s_ease-out] motion-reduce:animate-none"
                 )}
             >
@@ -744,15 +789,16 @@ function ParentRow({
                 <Slot>
                     {mark ? (
                         // a run lead keeps its mark when it failed to start; leadMark tones it error
-                        <Workflow
+                        <MarkIcon
                             size={13}
                             aria-hidden
+                            data-tree-mark={mark.tone}
                             data-tree-start-error={agent.startError != null || undefined}
                             className={cn(LEAD_MARK_CLASS[mark.tone], mark.pulse && PULSE)}
                         >
                             {/* an svg shows a <title> child as its tooltip, not a title attribute */}
                             {agent.startError != null && <title>{agent.startError}</title>}
-                        </Workflow>
+                        </MarkIcon>
                     ) : agent.startError != null ? (
                         <span
                             data-tree-start-error
@@ -786,12 +832,17 @@ function ParentRow({
                                 {agent.pinned ? (
                                     <Pin size={11} aria-label="Pinned" className="flex-none text-muted" />
                                 ) : null}
-                                {/* a lead's second line holds its workers chip and progress, which need its full width */}
-                                {lead ? subsChip : null}
-                                {lead ? tasksChip : null}
+                                {/* a lead's second line holds its workers chip and progress, and a conductor's its runs
+                                    chip and chunk line, which need its full width */}
+                                {lead || conductor ? subsChip : null}
+                                {lead || conductor ? tasksChip : null}
                             </>
                         )}
                         <PaneTag model={model} id={agent.id} />
+                        {/* folded, a conductor still says what waits on you under it */}
+                        {conductor != null && !conductor.open && conductor.attn > 0 ? (
+                            <AskingBadge n={conductor.attn} />
+                        ) : null}
                         {/* a row names its state only when it wants something; the dot already says working or idle */}
                         {review ? (
                             // opens the dialog over whatever agent is focused, so the click must not reach the row
@@ -809,6 +860,8 @@ function ParentRow({
                             </button>
                         ) : asking ? (
                             <span className="flex-none font-mono text-[10.5px] font-semibold text-warning">asking</span>
+                        ) : cview?.word ? (
+                            <ConductorWord word={cview.word} />
                         ) : agent.stopped ? (
                             <span
                                 data-tree-stopped
@@ -820,6 +873,20 @@ function ParentRow({
                     </div>
                     {lead ? (
                         <RunSubline run={lead.run} open={lead.open} live={lead.live} />
+                    ) : conductor != null && cview != null ? (
+                        <div className="mt-[3px] flex min-w-0 items-center gap-[6px]">
+                            {foldLabel != null ? (
+                                <FoldChip
+                                    label={foldLabel}
+                                    open={conductor.open}
+                                    onToggle={() => toggleConductorCollapsed(agent.id)}
+                                    ariaShow="Show runs"
+                                    ariaHide="Hide runs"
+                                    turn
+                                />
+                            ) : null}
+                            <ConductorLine model={model} effort={conductor.effort} line={cview.line} />
+                        </div>
                     ) : (
                         <div className="mt-[3px] flex min-w-0 items-center gap-[6px]">
                             {subsChip}
@@ -912,7 +979,19 @@ function ParentRow({
 // one whose lead session was closed. Its workers nest under it the way they would under a lead. Having no
 // session of its own to focus, a click folds its workers: it sits where its lead did, and a click that left the
 // surface read as the close gone wrong. Opening the run and closing the tabs left under its folds are its menu.
-function RunRow({ model, run, open, live }: { model: AgentsViewModel; run: RunInfo; open: boolean; live: number }) {
+function RunRow({
+    model,
+    run,
+    open,
+    live,
+    depth = 0,
+}: {
+    model: AgentsViewModel;
+    run: RunInfo;
+    open: boolean;
+    live: number;
+    depth?: number;
+}) {
     const onContextMenu = (e: React.MouseEvent) => {
         const tabIds = runAgentsOf(
             globalStore.get(model.lineageAtom),
@@ -945,8 +1024,10 @@ function RunRow({ model, run, open, live }: { model: AgentsViewModel; run: RunIn
         <div
             onClick={() => toggleRunCollapsed(run.runId)}
             onContextMenu={onContextMenu}
+            style={{ paddingLeft: levelPad(depth) }}
             className="relative flex cursor-pointer items-center gap-[9px] rounded-[9px] px-[11px] py-[9px] transition-colors duration-[140ms] hover:bg-surface-hover"
         >
+            <Guides depth={depth} />
             <Slot>
                 <Workflow size={13} aria-hidden className={LEAD_MARK_CLASS[leadMark(run, undefined).tone]} />
             </Slot>
@@ -970,6 +1051,7 @@ function WorkerRow({
     nested,
     extras,
     focusKey,
+    depth = 0,
 }: {
     model: AgentsViewModel;
     run: RunInfo;
@@ -979,7 +1061,9 @@ function WorkerRow({
     nested?: boolean;
     extras?: { count: number; open: boolean };
     focusKey: string | undefined; // rowFocusKey: with its tab reaped, a task past its worker opens that worker's transcript
+    depth?: number; // its run's own depth: 1 while the run nests under a conductor
 }) {
+    const level = (nested ? 2 : 1) + depth;
     const focusId = useAtomValue(model.focusIdAtom);
     const now = useAtomValue(model.nowAtom);
     // the task's state and question belong to its worker's row, not to the tabs nested under it
@@ -1026,14 +1110,14 @@ function WorkerRow({
         <div
             onClick={select}
             onContextMenu={onContextMenu}
+            style={{ paddingLeft: levelPad(level) }}
             className={cn(
                 "relative flex items-center gap-[9px] rounded-[9px] py-[7px] pr-[11px] transition-colors duration-[140ms]",
-                nested ? "pl-[45px]" : "pl-[28px]",
                 opens && "cursor-pointer",
                 selected ? "bg-accentbg" : asksYou ? "bg-warning/[0.06]" : opens && "hover:bg-surface-hover"
             )}
         >
-            <Guides depth={nested ? 2 : 1} />
+            <Guides depth={level} />
             <Slot>
                 {done ? (
                     // a check, not a dot: dots mean a live session, so a landed worker must not read as one
@@ -1120,6 +1204,7 @@ function StageRow({
     verdict,
     lens,
     round,
+    depth = 0,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
@@ -1128,6 +1213,7 @@ function StageRow({
     verdict?: string;
     lens?: string;
     round?: number;
+    depth?: number; // its run's own depth: 1 while the run nests under a conductor
 }) {
     const focusId = useAtomValue(model.focusIdAtom);
     const now = useAtomValue(model.nowAtom);
@@ -1149,12 +1235,13 @@ function StageRow({
             onClick={select}
             // an ended session has no tab left to close
             onContextMenu={isEndedWorkerId(agent.id) ? undefined : onContextMenu}
+            style={{ paddingLeft: levelPad(1 + depth) }}
             className={cn(
-                "relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[7px] pl-[28px] pr-[11px] transition-colors duration-[140ms]",
+                "relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[7px] pr-[11px] transition-colors duration-[140ms]",
                 selected ? "bg-accentbg" : "hover:bg-surface-hover"
             )}
         >
-            <Guides depth={1} />
+            <Guides depth={1 + depth} />
             <Slot>
                 {outcome === "passed" ? (
                     <Check size={11} aria-hidden className="text-success" />
@@ -1191,11 +1278,13 @@ function FinalRow({
     run,
     agent,
     focusKey,
+    depth = 0,
 }: {
     model: AgentsViewModel;
     run: RunInfo;
     agent?: AgentVM;
     focusKey: string; // rowFocusKey: the verifier's session once it is in the roster, else the stage itself
+    depth?: number; // its run's own depth: 1 while the run nests under a conductor
 }) {
     const focusId = useAtomValue(model.focusIdAtom);
     const now = useAtomValue(model.nowAtom);
@@ -1220,12 +1309,13 @@ function FinalRow({
             data-final-tone={view.tone}
             onClick={select}
             onContextMenu={onContextMenu}
+            style={{ paddingLeft: levelPad(1 + depth) }}
             className={cn(
-                "relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[7px] pl-[28px] pr-[11px] transition-colors duration-[140ms]",
+                "relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[7px] pr-[11px] transition-colors duration-[140ms]",
                 selected ? "bg-accentbg" : "hover:bg-surface-hover"
             )}
         >
-            <Guides depth={1} />
+            <Guides depth={1 + depth} />
             <Slot>
                 {view.tone === "pass" ? (
                     <Check size={11} aria-hidden className="text-success" />
@@ -1247,24 +1337,27 @@ function FinalRow({
     );
 }
 
-// The fold holding a run's done workers or its not-yet-started tasks.
+// The fold holding a run's done workers or its not-yet-started tasks, or a conductor's landed runs.
 function FoldRow({
     glyph,
     label,
     open,
     onToggle,
+    depth = 0,
 }: {
     glyph: React.ReactNode;
     label: string;
     open: boolean;
     onToggle: () => void;
+    depth?: number; // its run's own depth: 1 while the run nests under a conductor
 }) {
     return (
         <div
             onClick={onToggle}
-            className="relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[6px] pl-[28px] pr-[11px] font-mono text-[10.5px] text-ink-mid hover:bg-surface-hover hover:text-secondary"
+            style={{ paddingLeft: levelPad(1 + depth) }}
+            className="relative flex cursor-pointer items-center gap-[9px] rounded-[9px] py-[6px] pr-[11px] font-mono text-[10.5px] text-ink-mid hover:bg-surface-hover hover:text-secondary"
         >
-            <Guides depth={1} />
+            <Guides depth={1 + depth} />
             <Slot>{glyph}</Slot>
             {label}
             <span className="ml-auto flex text-muted">
@@ -1535,6 +1628,34 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                     />
                                 );
                                 break;
+                            case "conductor":
+                                key = r.agent.id;
+                                body = (
+                                    <ParentRow
+                                        model={model}
+                                        agent={r.agent}
+                                        conductor={{
+                                            effort: r.effort,
+                                            open: r.open,
+                                            runs: r.runs,
+                                            agents: r.agents,
+                                            attn: r.attn,
+                                            runsLive: r.runsLive,
+                                        }}
+                                    />
+                                );
+                                break;
+                            case "landed":
+                                key = `landed-${r.conductorId}`;
+                                body = (
+                                    <FoldRow
+                                        glyph={<Check size={11} aria-hidden className="text-success" />}
+                                        label={`${r.count} ${r.count === 1 ? "run" : "runs"} landed`}
+                                        open={r.open}
+                                        onToggle={() => toggleConductorLandedOpen(r.conductorId)}
+                                    />
+                                );
+                                break;
                             case "lead":
                                 key = r.agent.id;
                                 body = (
@@ -1542,12 +1663,13 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         model={model}
                                         agent={r.agent}
                                         lead={{ run: r.run, open: r.open, live: r.live }}
+                                        depth={r.depth}
                                     />
                                 );
                                 break;
                             case "run":
                                 key = `run-${r.run.runId}`;
-                                body = <RunRow model={model} run={r.run} open={r.open} live={r.live} />;
+                                body = <RunRow model={model} run={r.run} open={r.open} live={r.live} depth={r.depth} />;
                                 break;
                             case "worker":
                                 key = r.agent?.id ?? `task-${r.run.runId}-${r.task.id}`;
@@ -1560,6 +1682,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         gate={r.gate}
                                         nested={r.nested}
                                         focusKey={rowFocusKey(r)}
+                                        depth={r.depth}
                                         extras={
                                             r.nested ? undefined : { count: r.extras ?? 0, open: r.extrasOpen ?? false }
                                         }
@@ -1576,13 +1699,22 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         outcome={r.outcome}
                                         lens={r.lens}
                                         round={r.round}
+                                        depth={r.depth}
                                     />
                                 );
                                 break;
                             case "final":
                                 // the stage's own key before a verifier stands for it, then the session's
                                 key = r.agent?.id ?? `final-${r.run.runId}`;
-                                body = <FinalRow model={model} run={r.run} agent={r.agent} focusKey={rowFocusKey(r)} />;
+                                body = (
+                                    <FinalRow
+                                        model={model}
+                                        run={r.run}
+                                        agent={r.agent}
+                                        focusKey={rowFocusKey(r)}
+                                        depth={r.depth}
+                                    />
+                                );
                                 break;
                             case "done":
                                 key = `done-${r.run.runId}`;
@@ -1592,6 +1724,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         label={doneFoldLabel(r)}
                                         open={r.open}
                                         onToggle={() => toggleRunDoneOpen(r.run.runId, r.open, r.count)}
+                                        depth={r.depth}
                                     />
                                 );
                                 break;
@@ -1605,6 +1738,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         label={`${r.count} queued`}
                                         open={r.open}
                                         onToggle={() => toggleRunQueuedOpen(r.run.runId)}
+                                        depth={r.depth}
                                     />
                                 );
                                 break;
@@ -1615,6 +1749,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                         return (
                             <motion.div
                                 key={key}
+                                data-tree-row={r.kind}
                                 layout="position"
                                 variants={cardVariants}
                                 initial={entranceIds.has(key) ? "initial" : false}

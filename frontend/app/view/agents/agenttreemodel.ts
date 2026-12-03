@@ -10,6 +10,7 @@
 import { displayAgeMs, formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalRowFocusId, finalStageView } from "./finalstage";
+import { bareEffortId } from "./initiativecards";
 import {
     allEndedPlanReviewers,
     BRAINSTORM_JUDGE_ROLE,
@@ -29,6 +30,7 @@ import {
     type Lineage,
     type RunInfo,
 } from "./runlineage";
+import { runComplete } from "./runmodel";
 
 export const UNGROUPED_PROJECT = "ungrouped";
 
@@ -39,10 +41,27 @@ export type AgentTreeRow =
     // a builder check's reviewer or a judge under the brainstorming agent that started it; `stageRole` is which, and
     // `state` is that agent's record of it
     | { kind: "check"; agent: AgentVM; project: string; stageRole: string; state: BuilderCheckRecord["state"] }
-    // an orchestrator lead; `live` counts its workers that are not done
-    | { kind: "lead"; agent: AgentVM; project: string; run: RunInfo; open: boolean; live: number }
+    // a session driving an autonomous initiative, with the runs it works and the agents it started beneath it.
+    // `runs` counts its live and landed runs, `agents` the agents it started, `attn` what asks under it (its own ask
+    // aside), and `runsLive` whether a run under it has not landed
+    | {
+          kind: "conductor";
+          agent: AgentVM;
+          project: string;
+          effort: EffortSummary;
+          open: boolean;
+          runs: number;
+          agents: number;
+          attn: number;
+          runsLive: boolean;
+      }
+    // the fold of a conductor's landed runs, last under it
+    | { kind: "landed"; project: string; conductorId: string; count: number; open: boolean }
+    // an orchestrator lead; `live` counts its workers that are not done. A run's rows carry `depth` 1 while the run
+    // nests under a conductor, else none
+    | { kind: "lead"; agent: AgentVM; project: string; run: RunInfo; open: boolean; live: number; depth?: number }
     // a run whose workers are in the roster but whose lead is not: a plan-path run before its first lead
-    | { kind: "run"; project: string; run: RunInfo; open: boolean; live: number }
+    | { kind: "run"; project: string; run: RunInfo; open: boolean; live: number; depth?: number }
     // a task's worker; a done task whose session is gone has no agent. `extras` counts the task's other tabs (its
     // reviewer, an earlier attempt), listed as `nested` rows beneath it while `extrasOpen`. `gate` is a done lane
     // tip's merge gate line (mergeGateLine) while it waits to merge
@@ -56,6 +75,7 @@ export type AgentTreeRow =
           nested?: boolean;
           extras?: number;
           extrasOpen?: boolean;
+          depth?: number;
       }
     // a session the engine started to judge the whole run: its plan reviewer, its final verifier. `outcome` is its
     // verdict once it has one; `lens` is a plan reviewer's, and `round` its round when the review had more than one
@@ -68,9 +88,10 @@ export type AgentTreeRow =
           outcome?: StageOutcome;
           lens?: string;
           round?: number;
+          depth?: number;
       }
     // the run's final stage, one per run: `agent` is the current round's verifier session while it is in the roster
-    | { kind: "final"; project: string; run: RunInfo; agent?: AgentVM }
+    | { kind: "final"; project: string; run: RunInfo; agent?: AgentVM; depth?: number }
     // the fold of what finished: `count` done tasks (`landed` of them merged), the tasks settled without landing
     // (`skipped`, `cancelled`), and `stages` stages with a verdict, the passed final stage included, `planReviews` of
     // them plan review sessions
@@ -85,20 +106,29 @@ export type AgentTreeRow =
           stages: number;
           planReviews: number;
           open: boolean;
+          depth?: number;
       }
-    | { kind: "queued"; project: string; run: RunInfo; count: number; open: boolean };
+    | { kind: "queued"; project: string; run: RunInfo; count: number; open: boolean; depth?: number };
 
 // TreeFolds is what the human folded: runs whose workers are hidden, runs whose done or queued tasks are listed,
 // and tasks (by taskFoldKey) whose other tabs are listed. A done fold is keyed to how many tasks were done when it
 // opened, so the next landing closes it: left open, every landing would push the run's live workers further down.
+// `collapsed` also holds conductors (by tab id) whose runs are hidden, and `landedOpen` those whose landed runs are listed.
 export interface TreeFolds {
     collapsed: ReadonlySet<string>;
     doneOpen: ReadonlyMap<string, number>;
     queuedOpen: ReadonlySet<string>;
     extrasOpen: ReadonlySet<string>;
+    landedOpen: ReadonlySet<string>;
 }
 
-const NO_FOLDS: TreeFolds = { collapsed: new Set(), doneOpen: new Map(), queuedOpen: new Set(), extrasOpen: new Set() };
+const NO_FOLDS: TreeFolds = {
+    collapsed: new Set(),
+    doneOpen: new Map(),
+    queuedOpen: new Set(),
+    extrasOpen: new Set(),
+    landedOpen: new Set(),
+};
 
 export function taskFoldKey(runId: string, taskId: string): string {
     return `${runId}:${taskId}`;
@@ -118,10 +148,10 @@ function splitTaskTabs(task: TaskNode, agents: AgentVM[]): { primary?: AgentVM; 
     return { primary, extras };
 }
 
-type TopItem =
-    | { kind: "parent"; agent: AgentVM; project: string }
+type RunItem =
     | { kind: "lead"; agent: AgentVM; project: string; run: RunInfo }
     | { kind: "run"; project: string; run: RunInfo };
+type TopItem = { kind: "parent"; agent: AgentVM; project: string } | RunItem;
 
 // A worker waits on the human only when the human holds its question; one asking its lead does not. With
 // no digest yet, asking is the only signal there is.
@@ -224,11 +254,12 @@ const stageGroup = (s: JudgedStage) => (s.stageRole === PLAN_REVIEWER_ROLE ? 0 :
 const failedRank = (s: JudgedStage) => (s.outcome === "failed" ? 0 : 1);
 
 function runRows(
-    item: Extract<TopItem, { kind: "lead" | "run" }>,
+    item: RunItem,
     workers: Map<string, AgentVM[]>,
     stages: StageAgent[],
     folds: TreeFolds,
-    focusId: string | undefined
+    focusId: string | undefined,
+    depth?: number
 ): { rows: AgentTreeRow[]; members: number; attn: number } {
     const { run, project } = item;
     const tasks = run.dag?.tasks ?? [];
@@ -361,18 +392,21 @@ function runRows(
     const attn = live.filter((t) => workerNeedsYou(run, t.id, workers.get(t.id)?.[0])).length;
     const agents =
         live.filter((t) => workers.has(t.id)).length + judging.length + (finalRunning && verifier != null ? 1 : 0);
-    return { rows, members: agents, attn };
+    return { rows: depth ? rows.map((r) => ({ ...r, depth })) : rows, members: agents, attn };
 }
 
 /** Pure: roster -> [group, ...rows] per project. Projects appear in the roster's first-seen order; top-level
  *  rows within a group follow the roster (the session sidebar's order, which does not move when an agent parks),
  *  pinned agents first. A run's workers follow its lead in plan order, and a run with no lead in the roster takes
- *  the place of its first worker. `count` is the group's visible agents, done workers aside; `attn` is how many wait on the human. */
+ *  the place of its first worker. A conductor (an agent whose tab id keys `conductors`) lays out its autonomous runs
+ *  on its initiative and the agents it started beneath it, in its own group. `count` is the group's visible agents,
+ *  done workers aside; `attn` is how many wait on the human. */
 export function buildAgentTree(
     agents: AgentVM[],
     lineage: Lineage = NO_LINEAGE,
     folds: TreeFolds = NO_FOLDS,
-    focusId?: string
+    focusId?: string,
+    conductors: Record<string, EffortSummary> = {}
 ): AgentTreeRow[] {
     const leads = new Map<string, AgentVM>();
     const workers = new Map<string, Map<string, AgentVM[]>>();
@@ -483,6 +517,27 @@ export function buildAgentTree(
         }
     }
 
+    // a conductor's autonomous runs on its initiative nest under it, by the initiative the run names: a run's
+    // effortref survives the seal that detaches its chunk, so a landed run stays linked
+    const conductorOf = new Map<string, AgentVM>(); // by the initiative's bare oid
+    for (const a of agents) {
+        const effort = conductors[a.id];
+        const oid = effort ? bareEffortId(effort.oref) : undefined;
+        if (oid && !conductorOf.has(oid) && isPlain(a) && !nestsUnder.has(a.id)) {
+            conductorOf.set(oid, a);
+        }
+    }
+    const conductorIds = new Set([...conductorOf.values()].map((a) => a.id));
+    const nestedRuns = new Map<string, RunItem[]>(); // by the conductor's id, in roster order
+    const placeRun = (item: RunItem) => {
+        const c = item.run.autonomous && item.run.effortOid ? conductorOf.get(bareEffortId(item.run.effortOid)) : null;
+        if (c == null) {
+            push(item);
+            return;
+        }
+        nestedRuns.set(c.id, [...(nestedRuns.get(c.id) ?? []), item]);
+    };
+
     const placedRuns = new Set<string>();
     for (const a of agents) {
         const role = lineage.roles[a.id];
@@ -491,14 +546,19 @@ export function buildAgentTree(
         }
         if (role?.kind === "lead" && leads.get(role.runId) === a) {
             placedRuns.add(role.runId);
-            push({ kind: "lead", agent: a, project: projectOf(a) || UNGROUPED_PROJECT, run: lineage.runs[role.runId] });
+            placeRun({
+                kind: "lead",
+                agent: a,
+                project: projectOf(a) || UNGROUPED_PROJECT,
+                run: lineage.runs[role.runId],
+            });
         } else if ((role?.kind === "worker" || role?.kind === "stage") && lineage.runs[role.leadRunId]) {
             if (leads.has(role.leadRunId) || placedRuns.has(role.leadRunId)) {
                 continue;
             }
             placedRuns.add(role.leadRunId);
             const run = lineage.runs[role.leadRunId];
-            push({ kind: "run", project: run.project || UNGROUPED_PROJECT, run });
+            placeRun({ kind: "run", project: run.project || UNGROUPED_PROJECT, run });
         } else if (a.runId != null && checkOwners.has(a.runId)) {
             const { owner, stageRole, state } = checkOwners.get(a.runId);
             checks.set(owner.id, [...(checks.get(owner.id) ?? []), { agent: a, stageRole, state }]);
@@ -507,42 +567,93 @@ export function buildAgentTree(
         }
     }
 
+    // what a top-level item lays out: its rows, and the agents it counts and the asks among them for its group
+    type Laid = { rows: AgentTreeRow[]; count: number; attn: number };
+    const asking = (a: AgentVM) => a.state === "asking";
+    const sum = (laid: Laid[], key: "count" | "attn") => laid.reduce((n, l) => n + l[key], 0);
+    const checkRows = (agent: AgentVM, project: string) =>
+        (checks.get(agent.id) ?? []).map((n) => ({ kind: "check" as const, project, ...n }));
+    // an agent, its checks, then the workers it started, each a level deeper
+    const agentRows = (agent: AgentVM, project: string, depth: number): Laid => {
+        const own = checkRows(agent, project);
+        const started = (workersOf.get(agent.id) ?? []).map((w) => agentRows(w, project, depth + 1));
+        const members = [agent, ...own.map((c) => c.agent)];
+        return {
+            rows: [
+                depth > 0 ? { kind: "parent", agent, project, depth } : { kind: "parent", agent, project },
+                ...own,
+                ...started.flatMap((s) => s.rows),
+            ],
+            count: members.length + sum(started, "count"),
+            attn: members.filter(asking).length + sum(started, "attn"),
+        };
+    };
+    const runLaid = (item: RunItem, depth?: number): Laid => {
+        const r = runRows(
+            item,
+            workers.get(item.run.runId) ?? new Map(),
+            stages.get(item.run.runId) ?? [],
+            folds,
+            focusId,
+            depth
+        );
+        const lead = item.kind === "lead" ? item.agent : undefined;
+        return { rows: r.rows, count: r.members + (lead ? 1 : 0), attn: r.attn + (lead && asking(lead) ? 1 : 0) };
+    };
+    // a conductor, its checks, its live runs, the agents it started, then the fold of its landed runs: a landed fold
+    // last never pushes the live rows down as it opens
+    const conductorRows = (agent: AgentVM, project: string): Laid => {
+        const own = checkRows(agent, project);
+        const runs = (nestedRuns.get(agent.id) ?? []).map((item) => ({
+            landed: runComplete(item.run),
+            laid: runLaid({ ...item, project }, 1),
+        }));
+        const live = runs.filter((r) => !r.landed).map((r) => r.laid);
+        const landed = runs.filter((r) => r.landed).map((r) => r.laid);
+        const started = (workersOf.get(agent.id) ?? []).map((w) => agentRows(w, project, 1));
+        const under = [...live, ...landed, ...started];
+        const attn = own.filter((c) => asking(c.agent)).length + sum(under, "attn");
+        const open = !folds.collapsed.has(agent.id);
+        const rows: AgentTreeRow[] = [
+            {
+                kind: "conductor",
+                agent,
+                project,
+                effort: conductors[agent.id],
+                open,
+                runs: runs.length,
+                agents: started.length,
+                attn,
+                runsLive: live.length > 0,
+            },
+        ];
+        if (open) {
+            rows.push(...own, ...live.flatMap((l) => l.rows), ...started.flatMap((s) => s.rows));
+            if (landed.length > 0) {
+                const landedOpen = folds.landedOpen.has(agent.id);
+                rows.push({ kind: "landed", project, conductorId: agent.id, count: landed.length, open: landedOpen });
+                if (landedOpen) {
+                    rows.push(...landed.flatMap((l) => l.rows));
+                }
+            }
+        }
+        return { rows, count: 1 + own.length + sum(under, "count"), attn: attn + (asking(agent) ? 1 : 0) };
+    };
+
     const isPinned = (item: TopItem) => item.kind !== "run" && item.agent.pinned === true;
     const rows: AgentTreeRow[] = [];
     for (const g of groups) {
-        const body: AgentTreeRow[] = [];
-        let count = 0;
-        let attn = 0;
-        for (const item of [...g.items.filter(isPinned), ...g.items.filter((i) => !isPinned(i))]) {
-            if (item.kind === "parent") {
-                const pushAgent = (agent: AgentVM, depth: number) => {
-                    const nested = checks.get(agent.id) ?? [];
-                    body.push(
-                        depth > 0 ? { ...item, agent, depth } : item,
-                        ...nested.map((n) => ({ kind: "check" as const, project: g.project, ...n }))
-                    );
-                    const members = [agent, ...nested.map((n) => n.agent)];
-                    count += members.length;
-                    attn += members.filter((a) => a.state === "asking").length;
-                    for (const w of workersOf.get(agent.id) ?? []) {
-                        pushAgent(w, depth + 1);
-                    }
-                };
-                pushAgent(item.agent, 0);
-                continue;
-            }
-            const r = runRows(
-                item,
-                workers.get(item.run.runId) ?? new Map(),
-                stages.get(item.run.runId) ?? [],
-                folds,
-                focusId
-            );
-            body.push(...r.rows);
-            count += r.members + (item.kind === "lead" ? 1 : 0);
-            attn += r.attn + (item.kind === "lead" && item.agent.state === "asking" ? 1 : 0);
-        }
-        rows.push({ kind: "group", project: g.project, count, attn }, ...body);
+        const laid = [...g.items.filter(isPinned), ...g.items.filter((i) => !isPinned(i))].map((item) =>
+            item.kind !== "parent"
+                ? runLaid(item)
+                : conductorIds.has(item.agent.id)
+                  ? conductorRows(item.agent, g.project)
+                  : agentRows(item.agent, g.project, 0)
+        );
+        rows.push(
+            { kind: "group", project: g.project, count: sum(laid, "count"), attn: sum(laid, "attn") },
+            ...laid.flatMap((l) => l.rows)
+        );
     }
     return rows;
 }
@@ -563,6 +674,7 @@ export function workerRowTone(task: TaskNode): "error" | "warning" | undefined {
 export function rowFocusKey(row: AgentTreeRow): string | undefined {
     switch (row.kind) {
         case "parent":
+        case "conductor":
         case "check":
         case "lead":
         case "stage":

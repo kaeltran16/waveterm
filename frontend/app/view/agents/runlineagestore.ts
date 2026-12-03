@@ -40,6 +40,7 @@ export const treeFoldsAtom = atom<TreeFolds>({
     doneOpen: new Map<string, number>(),
     queuedOpen: new Set<string>(),
     extrasOpen: new Set<string>(),
+    landedOpen: new Set<string>(),
 }) as PrimitiveAtom<TreeFolds>;
 
 function toggled(set: ReadonlySet<string>, id: string): Set<string> {
@@ -69,6 +70,14 @@ export function toggleRunDoneOpen(runId: string, open: boolean, doneCount: numbe
 
 export function toggleRunQueuedOpen(runId: string): void {
     globalStore.set(treeFoldsAtom, (f) => ({ ...f, queuedOpen: toggled(f.queuedOpen, runId) }));
+}
+
+export function toggleConductorCollapsed(tabId: string): void {
+    globalStore.set(treeFoldsAtom, (f) => ({ ...f, collapsed: toggled(f.collapsed, tabId) }));
+}
+
+export function toggleConductorLandedOpen(tabId: string): void {
+    globalStore.set(treeFoldsAtom, (f) => ({ ...f, landedOpen: toggled(f.landedOpen, tabId) }));
 }
 
 export function toggleTaskExtrasOpen(runId: string, taskId: string): void {

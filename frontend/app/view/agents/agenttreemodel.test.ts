@@ -13,6 +13,7 @@ import {
     UNGROUPED_PROJECT,
     workerRowTone,
     type AgentTreeRow,
+    type TreeFolds,
 } from "./agenttreemodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalRowFocusId } from "./finalstage";
@@ -190,6 +191,7 @@ describe("rowFocusKey and treeFocusOrder", () => {
             doneOpen: new Map<string, number>(),
             queuedOpen: new Set<string>(),
             extrasOpen: new Set<string>(),
+            landedOpen: new Set<string>(),
         };
         expect(treeFocusOrder(buildAgentTree(agents, lineage, folds), [])).toEqual(["lead", "solo"]);
     });
@@ -415,8 +417,11 @@ describe("buildAgentTree with run lineage", () => {
                     return `stage:${r.stageRole}:${r.agent.id}${r.lens ? `@${r.lens}` : ""}${r.outcome ? `:${r.outcome}` : ""}`;
                 case "final":
                     return `final:${r.agent?.id ?? "-"}`;
-                default:
+                case "lead":
+                case "run":
                     return `${r.kind}:${r.run.runId}:${r.live}`;
+                default:
+                    return r.kind;
             }
         });
 
@@ -578,6 +583,7 @@ describe("buildAgentTree with run lineage", () => {
                 doneOpen: new Map([["run-1", 2]]),
                 queuedOpen: new Set<string>(),
                 extrasOpen: new Set<string>(),
+                landedOpen: new Set<string>(),
             };
             const rows = buildAgentTree(agents, lineage([r], roles), folds);
             expect(shape(rows)).toEqual([
@@ -650,6 +656,7 @@ describe("buildAgentTree with run lineage", () => {
                         doneOpen: new Map([["run-1", 0]]),
                         queuedOpen: new Set<string>(),
                         extrasOpen: new Set<string>(),
+                        landedOpen: new Set<string>(),
                     }
                 );
                 expect(shape(rows).filter((s) => s.startsWith("stage:"))).toEqual([
@@ -680,6 +687,7 @@ describe("buildAgentTree with run lineage", () => {
                     doneOpen: new Map([["run-1", 0]]),
                     queuedOpen: new Set<string>(),
                     extrasOpen: new Set<string>(),
+                    landedOpen: new Set<string>(),
                 };
 
                 it("reads every row of a review the human accepted as accepted by you, in plan review words", () => {
@@ -862,6 +870,7 @@ describe("buildAgentTree with run lineage", () => {
             doneOpen: new Map([["run-1", count]]),
             queuedOpen: new Set<string>(),
             extrasOpen: new Set<string>(),
+            landedOpen: new Set<string>(),
         });
         const staged = (tasks: TaskNode[], status: string, final?: FinalStage) => {
             const r = run("run-1", tasks);
@@ -1095,7 +1104,13 @@ describe("buildAgentTree with run lineage", () => {
                 lead: { kind: "lead", runId: "run-1" },
                 w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
             }),
-            { collapsed: new Set(), doneOpen: new Map(), queuedOpen: new Set(), extrasOpen: new Set(["run-1:t-1"]) }
+            {
+                collapsed: new Set(),
+                doneOpen: new Map(),
+                queuedOpen: new Set(),
+                extrasOpen: new Set(["run-1:t-1"]),
+                landedOpen: new Set(),
+            }
         );
         expect(rows.find((x) => x.kind === "worker")).toMatchObject({ extras: 0, extrasOpen: false });
     });
@@ -1142,7 +1157,13 @@ describe("buildAgentTree with run lineage", () => {
                 lead: { kind: "lead", runId: "run-1" },
                 w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
             }),
-            { collapsed: new Set(), doneOpen: new Map(), queuedOpen: new Set(["run-1"]), extrasOpen: new Set() }
+            {
+                collapsed: new Set(),
+                doneOpen: new Map(),
+                queuedOpen: new Set(["run-1"]),
+                extrasOpen: new Set(),
+                landedOpen: new Set(),
+            }
         );
         expect(shape(rows)).toEqual([
             "group:waveterm:2:0",
@@ -1162,7 +1183,13 @@ describe("buildAgentTree with run lineage", () => {
                 lead: { kind: "lead", runId: "run-1" },
                 w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
             }),
-            { collapsed: new Set(), doneOpen: new Map([["run-1", 2]]), queuedOpen: new Set(), extrasOpen: new Set() }
+            {
+                collapsed: new Set(),
+                doneOpen: new Map([["run-1", 2]]),
+                queuedOpen: new Set(),
+                extrasOpen: new Set(),
+                landedOpen: new Set(),
+            }
         );
         expect(shape(rows)).toEqual([
             "group:waveterm:1:0",
@@ -1189,6 +1216,7 @@ describe("buildAgentTree with run lineage", () => {
                     doneOpen: new Map([["run-1", 1]]),
                     queuedOpen: new Set(),
                     extrasOpen: new Set(),
+                    landedOpen: new Set(),
                 },
                 focusId
             );
@@ -1217,7 +1245,13 @@ describe("buildAgentTree with run lineage", () => {
                 lead: { kind: "lead", runId: "run-1" },
                 w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
             }),
-            { collapsed: new Set(["run-1"]), doneOpen: new Map(), queuedOpen: new Set(), extrasOpen: new Set() }
+            {
+                collapsed: new Set(["run-1"]),
+                doneOpen: new Map(),
+                queuedOpen: new Set(),
+                extrasOpen: new Set(),
+                landedOpen: new Set(),
+            }
         );
         expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1:1"]);
     });
@@ -1307,7 +1341,13 @@ describe("buildAgentTree with run lineage", () => {
                 { ...agent("worker", "idle", ""), runId: "work-run" },
             ],
             lineage([reviewing()], reviewRoles),
-            { collapsed: new Set(), doneOpen: new Map(), queuedOpen: new Set(), extrasOpen: new Set(["run-1:t-1"]) }
+            {
+                collapsed: new Set(),
+                doneOpen: new Map(),
+                queuedOpen: new Set(),
+                extrasOpen: new Set(["run-1:t-1"]),
+                landedOpen: new Set(),
+            }
         );
         expect(shape(rows)).toEqual([
             "group:waveterm:2:0",
@@ -1342,7 +1382,13 @@ describe("buildAgentTree with run lineage", () => {
                 lead: { kind: "lead", runId: "run-1" },
                 reviewer: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
             }),
-            { collapsed: new Set(), doneOpen: new Map([["run-1", 1]]), queuedOpen: new Set(), extrasOpen: new Set() }
+            {
+                collapsed: new Set(),
+                doneOpen: new Map([["run-1", 1]]),
+                queuedOpen: new Set(),
+                extrasOpen: new Set(),
+                landedOpen: new Set(),
+            }
         );
         expect(shape(rows)).toEqual(["group:waveterm:1:0", "lead:run-1:0", "done:1:true", "worker:t-1:-:+1>"]);
     });
@@ -1505,5 +1551,197 @@ describe("doneFoldLabel", () => {
         expect(doneFoldLabel({ count: 0, landed: 0, skipped: 0, cancelled: 0, stages: 1, planReviews: 1 })).toBe(
             "1 plan review"
         );
+    });
+});
+
+describe("buildAgentTree with a conductor", () => {
+    const EFFORT = { oref: "effort:e-1", title: "Initiative", status: "active", done: 0, total: 0 } as EffortSummary;
+    const CONDUCTORS = { cond: EFFORT };
+    const task = (id: string, state: string): TaskNode => ({ id, label: id, state }) as TaskNode;
+    const dag = (runId: string, tasks: TaskNode[], status: string) =>
+        ({ oid: `dag-${runId}`, runid: runId, tasks, status }) as TaskGroup;
+    const live = (runId: string, extra: Partial<RunInfo> = {}): RunInfo => ({
+        runId,
+        channelId: "ch",
+        title: runId,
+        project: "waveterm",
+        autonomous: true,
+        effortOid: "e-1",
+        dag: dag(runId, [task("t-1", "running"), task("t-2", "running")], "running"),
+        ...extra,
+    });
+    const landed = (runId: string): RunInfo =>
+        live(runId, {
+            status: "done",
+            land: { state: "landed" } as RunLand,
+            dag: dag(runId, [task("t-1", "done")], "done"),
+        });
+    const agent = (id: string, state: AgentVM["state"] = "working", extra: Partial<AgentVM> = {}): AgentVM => ({
+        ...vm(id, state),
+        project: "waveterm",
+        ...extra,
+    });
+    const lineage = (runs: RunInfo[], roles: Lineage["roles"]): Lineage => ({
+        roles,
+        runs: Object.fromEntries(runs.map((r) => [r.runId, r])),
+    });
+    const folds = (f: Partial<TreeFolds> = {}): TreeFolds => ({
+        collapsed: new Set(),
+        doneOpen: new Map(),
+        queuedOpen: new Set(),
+        extrasOpen: new Set(),
+        landedOpen: new Set(),
+        ...f,
+    });
+    const shape = (rows: AgentTreeRow[]) =>
+        rows.map((r) => {
+            switch (r.kind) {
+                case "group":
+                    return `group:${r.project}:${r.count}:${r.attn}`;
+                case "conductor":
+                    return `conductor:${r.agent.id}:${r.runs}r:${r.agents}a:${r.attn}:${r.runsLive ? "live" : "idle"}:${r.open ? "open" : "closed"}`;
+                case "landed":
+                    return `landed:${r.conductorId}:${r.count}:${r.open ? "open" : "closed"}`;
+                case "parent":
+                    return `parent:${r.agent.id}@${r.depth ?? 0}`;
+                case "check":
+                    return `check:${r.agent.id}`;
+                case "lead":
+                case "run":
+                    return `${r.kind}:${r.run.runId}@${r.depth ?? 0}`;
+                case "worker":
+                    return `worker:${r.task.id}@${r.depth ?? 0}`;
+                default:
+                    return `${r.kind}@${r.depth ?? 0}`;
+            }
+        });
+
+    // a conductor, its live run (two workers), an agent it started with a worker of its own, its landed run, and the
+    // user's own run
+    const ROSTER = (state: Partial<Record<string, AgentVM["state"]>> = {}) => [
+        agent("cond", state.cond),
+        agent("lead1", state.lead1),
+        agent("w1", state.w1),
+        agent("w2"),
+        agent("s1", state.s1, { parentTabId: "cond" }),
+        agent("s2", state.s2, { parentTabId: "s1" }),
+        agent("lead2", "idle"),
+        agent("ulead"),
+        agent("uw"),
+    ];
+    const LINEAGE = lineage(
+        [live("run-1"), landed("run-2"), live("run-3", { autonomous: undefined, effortOid: undefined })],
+        {
+            lead1: { kind: "lead", runId: "run-1" },
+            w1: { kind: "worker", leadRunId: "run-1", taskId: "t-1" },
+            w2: { kind: "worker", leadRunId: "run-1", taskId: "t-2" },
+            lead2: { kind: "lead", runId: "run-2" },
+            ulead: { kind: "lead", runId: "run-3" },
+            uw: { kind: "worker", leadRunId: "run-3", taskId: "t-1" },
+        }
+    );
+
+    it("nests its live runs, then the agents it started, then a landed fold", () => {
+        expect(shape(buildAgentTree(ROSTER(), LINEAGE, folds(), undefined, CONDUCTORS))).toEqual([
+            "group:waveterm:9:0",
+            "conductor:cond:2r:1a:0:live:open",
+            "lead:run-1@1",
+            "worker:t-1@1",
+            "worker:t-2@1",
+            "parent:s1@1",
+            "parent:s2@2",
+            "landed:cond:1:closed",
+            "lead:run-3@0",
+            "worker:t-1@0",
+            "worker:t-2@0",
+        ]);
+    });
+
+    it("lists the landed runs under the opened fold", () => {
+        const rows = buildAgentTree(ROSTER(), LINEAGE, folds({ landedOpen: new Set(["cond"]) }), undefined, CONDUCTORS);
+        expect(shape(rows).slice(7, 10)).toEqual(["landed:cond:1:open", "lead:run-2@1", "done@1"]);
+    });
+
+    it("steps the focus through the conductor but not its landed fold", () => {
+        const rows = buildAgentTree(ROSTER(), LINEAGE, folds(), undefined, CONDUCTORS);
+        expect(treeFocusOrder(rows, [])).toEqual(["cond", "lead1", "w1", "w2", "s1", "s2", "ulead", "uw"]);
+        expect(rowFocusKey(rows.find((r) => r.kind === "landed"))).toBeUndefined();
+    });
+
+    it("folds to its own row, counting what asks under it and leaving the group's totals as they were", () => {
+        const asking = ROSTER({ cond: "asking", lead1: "asking", w1: "asking", s2: "asking" });
+        const roster = [
+            { ...asking[0], builderCheck: { state: "reading" as const, ts: 1, runId: "chk-1" } },
+            ...asking.slice(1, 7),
+            agent("rv", "asking", { runId: "chk-1" }),
+        ];
+        const open = buildAgentTree(roster, LINEAGE, folds(), undefined, CONDUCTORS);
+        const folded = buildAgentTree(roster, LINEAGE, folds({ collapsed: new Set(["cond"]) }), undefined, CONDUCTORS);
+        expect(shape(folded)).toEqual(["group:waveterm:8:5", "conductor:cond:2r:1a:4:live:closed"]);
+        expect(open[0]).toEqual(folded[0]);
+    });
+
+    it("keeps its own check rows right under it, before its runs", () => {
+        const rows = buildAgentTree(
+            [
+                agent("lead1"),
+                agent("rv", "working", { runId: "chk-1" }),
+                agent("cond", "idle", { builderCheck: { state: "reading", ts: 1, runId: "chk-1" } }),
+                agent("w1"),
+            ],
+            LINEAGE,
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:4:0",
+            "conductor:cond:1r:0a:0:live:open",
+            "check:rv",
+            "lead:run-1@1",
+            "worker:t-1@1",
+            "worker:t-2@1",
+        ]);
+    });
+
+    it("nests a run with no lead in the roster as a run row in the conductor's group", () => {
+        const r = live("run-5", { project: "loom", dag: dag("run-5", [task("t-1", "running")], "running") });
+        const rows = buildAgentTree(
+            [agent("cond", "idle"), agent("g1", "working", { project: "" })],
+            lineage([r], { g1: { kind: "worker", leadRunId: "run-5", taskId: "t-1" } }),
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:2:0",
+            "conductor:cond:1r:0a:0:live:open",
+            "run:run-5@1",
+            "worker:t-1@1",
+        ]);
+    });
+
+    it("reads idle with only landed runs under it, matching an initiative oref given bare", () => {
+        const rows = buildAgentTree([agent("cond", "idle"), agent("lead2", "idle")], LINEAGE, folds(), undefined, {
+            cond: { ...EFFORT, oref: "e-1" },
+        });
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "conductor:cond:1r:0a:0:idle:open", "landed:cond:1:closed"]);
+    });
+
+    it("leaves a non-autonomous run on its initiative at the top", () => {
+        const human = live("run-4", { autonomous: false, dag: dag("run-4", [], "running") });
+        const rows = buildAgentTree(
+            [agent("cond", "idle"), agent("hlead")],
+            lineage([human], { hlead: { kind: "lead", runId: "run-4" } }),
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "conductor:cond:0r:0a:0:idle:open", "lead:run-4@0"]);
+    });
+
+    it("leaves its runs at the top while the conductor's tab is not in the roster", () => {
+        const rows = buildAgentTree([agent("lead1"), agent("w1")], LINEAGE, folds(), undefined, CONDUCTORS);
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1@0", "worker:t-1@0", "worker:t-2@0"]);
     });
 });
