@@ -44,7 +44,7 @@ const PHONE_BOARD = [
         rows: [
             {
                 name: "fix-tree-row",
-                chip: "asking · 4m",
+                chip: "asking you · 4m",
                 header: "Progress",
                 text: "Keep the conductor row's progress bar when the initiative has no runs yet?",
                 note: "3 options",
@@ -78,7 +78,7 @@ const PHONE_BOARD = [
         rows: [
             {
                 name: "parser-pipeline",
-                chip: "permission · 1m",
+                chip: "needs approval · 1m",
                 header: "",
                 text: "python generate.py --all --out parsers/",
                 note: "",
@@ -270,7 +270,7 @@ export const remotePhone = phoneScenario("remote-phone", "main", async (p) => {
     const desk = more.sections.at(-1);
     rec(
         "7. A question from an unlisted agent and a check-in with no conductor have rows with no chat; the rest is for the desk",
-        worker?.chip === "asking · 26m" &&
+        worker?.chip === "asking you · 26m" &&
             worker.note === "2 questions" &&
             !worker.chat &&
             rewrite?.chip === "check-in · 11m" &&

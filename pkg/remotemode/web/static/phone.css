@@ -202,7 +202,7 @@ input {
     color: var(--color-ink-mid);
     overflow-wrap: anywhere;
 }
-/* a command is approved from here, so all of it shows; a plan is read in the chat */
+/* a command is approved from here, so all of it shows */
 .row-command {
     padding: 8px 10px;
     border-radius: 6px;
@@ -215,11 +215,24 @@ input {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
-.row-command[data-kind="plan"] span {
+/* a plan is read whole in the chat; its row keeps the start, drawn as the chat draws it */
+.row-plan {
+    padding: 10px 12px;
+    border-radius: 6px;
+    border: 1px solid var(--color-border);
+    background: var(--color-surface-code);
+}
+/* line-clamp needs a box, and .reply (chat.css) is a flex column; the padding sits outside so no cut line shows */
+.row-plan .reply {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 8;
     overflow: hidden;
+    font-size: 13.5px;
+    line-height: 1.45;
+}
+.row-plan .reply > * + * {
+    margin-top: 6px;
 }
 .waiting-row .btn {
     background: none;
@@ -278,23 +291,7 @@ input {
     flex: none;
     font-family: var(--font-mono);
     font-size: 11px;
-    color: var(--color-warning);
-}
-.meta-age.quiet {
     color: var(--color-muted);
-}
-.rt-dot {
-    width: 8px;
-    height: 8px;
-    flex: none;
-    border-radius: 9999px;
-    background: var(--color-rt-terminal);
-}
-.rt-dot[data-rt="claude"] {
-    background: var(--color-rt-claude);
-}
-.rt-dot[data-rt="pi"] {
-    background: var(--color-rt-pi);
 }
 .qheader {
     align-self: flex-start;
@@ -408,11 +405,28 @@ input {
     background: var(--color-surface-code);
 }
 .fold summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     min-height: 44px;
     padding: 12px;
     font-size: 13px;
     color: var(--color-secondary);
     cursor: pointer;
+    list-style: none;
+}
+.fold summary::-webkit-details-marker {
+    display: none;
+}
+.fold summary span {
+    flex: 1;
+}
+.fold summary svg {
+    flex: none;
+    color: var(--color-muted);
+}
+.fold[open] summary svg {
+    transform: rotate(180deg);
 }
 .fold-body {
     padding: 0 12px 12px;

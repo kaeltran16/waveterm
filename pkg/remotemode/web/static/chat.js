@@ -104,7 +104,6 @@ export function openChat(root, tab, ui) {
         return h(
             "div",
             { class: "chat-title" },
-            h("span", { class: "rt-dot", "data-rt": a?.runtime || "none", "aria-hidden": "true" }),
             h("span", { class: "chat-name" }, a?.name ?? ""),
             a?.project ? h("span", { class: "meta-project" }, a.project) : null
         );
@@ -168,23 +167,23 @@ export function openChat(root, tab, ui) {
                     "button",
                     {
                         type: "button",
-                        class: "btn btn-primary",
-                        disabled: st.sending || st.answered === p.id,
-                        "data-chat-approve": true,
-                        onclick: () => act("approve", { permid: p.id }),
-                    },
-                    "Approve"
-                ),
-                h(
-                    "button",
-                    {
-                        type: "button",
                         class: "btn",
                         disabled: st.sending || st.answered === p.id,
                         "data-chat-deny": true,
                         onclick: () => deny(p.id),
                     },
                     "Deny"
+                ),
+                h(
+                    "button",
+                    {
+                        type: "button",
+                        class: "btn btn-primary",
+                        disabled: st.sending || st.answered === p.id,
+                        "data-chat-approve": true,
+                        onclick: () => act("approve", { permid: p.id }),
+                    },
+                    "Approve"
                 )
             )
         );

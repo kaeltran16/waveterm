@@ -69,14 +69,17 @@ describe("countsLine", () => {
 
 describe("rowStateLabel", () => {
     it.each([
+        [{ state: "asking", since: 4 * MIN, waiting: true }, "asking you · 4m"],
         [{ state: "asking", since: 4 * MIN }, "asking · 4m"],
-        [{ state: "check-in", since: 9 * MIN }, "check-in · 9m"],
+        [{ state: "permission", since: 1 * MIN, waiting: true }, "needs approval · 1m"],
+        [{ state: "input", since: 3 * MIN, waiting: true }, "needs input · 3m"],
+        [{ state: "check-in", since: 9 * MIN, waiting: true }, "check-in · 9m"],
         [{ state: "idle", since: 40 * MIN }, "idle · 40m"],
         [{ state: "working", since: 4 * MIN }, "working"],
         [{ state: "idle", since: null }, "idle"],
-    ])("%j reads %s", ({ state, since }, want) => {
+    ])("%j reads %s", ({ state, since, waiting = false }, want) => {
         const now = 1_800_000_000_000;
-        expect(rowStateLabel(row({ state, since: since === null ? 0 : now - since }), now)).toBe(want);
+        expect(rowStateLabel(row({ state, waiting, since: since === null ? 0 : now - since }), now)).toBe(want);
     });
 });
 

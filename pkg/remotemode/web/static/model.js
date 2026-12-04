@@ -44,9 +44,23 @@ export function countsLine({ projects }) {
     return parts.length ? parts.join(" · ") : "No live agents";
 }
 
-/** A row's state chip, e.g. "asking · 4m". A working agent's turn has no age worth reading. */
+const STATE_WORDS = { permission: "needs approval", input: "needs input" };
+
+/**
+ * The words for an agent's state, the same in the list, the chat and the answer sheet. An agent asking its lead,
+ * not the owner, is only "asking".
+ */
+export function stateWord(state, forOwner = true) {
+    if (state === "asking") {
+        return forOwner ? "asking you" : "asking";
+    }
+    return STATE_WORDS[state] ?? state;
+}
+
+/** A row's state chip, e.g. "asking you · 4m". A working agent's turn has no age worth reading. */
 export function rowStateLabel(row, now) {
-    return row.state === "working" || !(row.since > 0) ? row.state : `${row.state} · ${formatAge(now - row.since)}`;
+    const word = stateWord(row.state, row.waiting);
+    return row.state === "working" || !(row.since > 0) ? word : `${word} · ${formatAge(now - row.since)}`;
 }
 
 /** What a press in the list that Arc did not take says; status is null when Arc did not answer at all. */

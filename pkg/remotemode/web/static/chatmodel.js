@@ -2,7 +2,7 @@
 // it; chat.js and transcript.js draw from it. The transcript is the desk's own layout (projectors.js).
 
 import { parseMarkdown } from "./markdown.js";
-import { formatAge } from "./model.js";
+import { formatAge, stateWord } from "./model.js";
 import {
     actionCommand,
     extractSubagentSpawns,
@@ -352,11 +352,9 @@ export function headerStateLabel(agent, now) {
         case "idle":
             return age ? `idle · replied ${age} ago` : "idle";
         case "permission":
-            return withAge("needs approval", age, " · ");
         case "input":
-            return withAge("needs input", age, " · ");
         case "asking":
-            return withAge("asking you", age, " · ");
+            return withAge(stateWord(agent.state), age, " · ");
         default:
             return withAge(agent.state, age);
     }

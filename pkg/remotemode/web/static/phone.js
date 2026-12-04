@@ -15,8 +15,10 @@ import {
     rowStateLabel,
     shownWord,
     splitRecommended,
+    stateWord,
     viewState,
 } from "./model.js";
+import { transcriptView } from "./transcript.js";
 
 const REFRESH_MS = 10 * 1000;
 const LAST_REACHED_KEY = "arc-remote.lastReached";
@@ -30,6 +32,7 @@ const GONE_NOTICE = "That question was already answered or withdrawn, so nothing
 const ICON_CHEVRON_RIGHT = '<path d="M9 6l6 6-6 6"></path>';
 const ICON_CHEVRON_LEFT = '<path d="M15 6l-6 6 6 6"></path>';
 const ICON_CHECK = '<path d="M5 12l5 5 9-10"></path>';
+const ICON_CHEVRON_DOWN = '<path d="M6 9l6 6 6-6"></path>';
 
 const app = document.getElementById("app");
 const state = {
@@ -81,6 +84,9 @@ function icon(paths, size, strokeWidth = 2) {
     svg.innerHTML = paths;
     return svg;
 }
+
+// the chat's markdown, so a plan reads the same in its row as in the chat; nothing in a row opens
+const { markdown } = transcriptView({ h, icon }, new Set(), () => {});
 
 function age(since) {
     return since > 0 ? formatAge(Date.now() - since) : "";
@@ -174,11 +180,35 @@ function listHeader(sub) {
     );
 }
 
-function backHeader() {
+// the chat's header, so the answer sheet and the chat read alike; once answered it no longer says asking
+function answerHeader(q, answered = false) {
+    const waited = age(q.waitingsince);
     return h(
         "header",
-        { class: "back-head" },
-        h("button", { type: "button", class: "link", onclick: backToList }, icon(ICON_CHEVRON_LEFT, 16), "Agents")
+        { class: "back-head chat-head" },
+        h(
+            "button",
+            { type: "button", class: "icon-btn", "aria-label": "Back to the list", onclick: backToList },
+            icon(ICON_CHEVRON_LEFT, 18)
+        ),
+        h(
+            "div",
+            { class: "chat-who" },
+            h(
+                "div",
+                { class: "chat-title" },
+                h("span", { class: "chat-name" }, q.source),
+                q.project ? h("span", { class: "meta-project" }, q.project) : null
+            ),
+            answered
+                ? null
+                : h(
+                      "div",
+                      { class: "state-line", "data-state": "asking" },
+                      h("span", { class: "state-dot", "aria-hidden": "true" }),
+                      waited ? `${stateWord("asking")} · ${waited}` : stateWord("asking")
+                  )
+        )
     );
 }
 
@@ -234,23 +264,10 @@ function noticeLine() {
     return state.notice ? h("div", { class: "notice", role: "status" }, state.notice) : null;
 }
 
-function metaRow(q) {
-    const waited = age(q.waitingsince);
-    return h(
-        "span",
-        { class: "meta" },
-        h("span", { class: "rt-dot", "data-rt": q.runtime || "none", "aria-hidden": "true" }),
-        h("span", { class: "meta-agent" }, q.source),
-        q.project ? h("span", { class: "meta-project" }, q.project) : null,
-        waited ? h("span", { class: "meta-age" }, `waiting ${waited}`) : null
-    );
-}
-
 function rowMeta(row) {
     return h(
         "span",
         { class: "meta" },
-        h("span", { class: "rt-dot", "data-rt": row.runtime || "none", "aria-hidden": "true" }),
         h("span", { class: "meta-agent" }, row.name),
         h(
             "span",
@@ -348,7 +365,8 @@ function permissionBlock(agent) {
     return [
         // a command is its own line, and an edit's line already ends in the path
         p.kind === "command" ? null : h("span", { class: "row-text" }, agent.line),
-        p.kind === "edit" ? null : h("span", { class: "row-command", "data-kind": p.kind }, h("span", null, p.text)),
+        p.kind === "plan" ? h("div", { class: "row-plan" }, markdown(p.text)) : null,
+        p.kind === "edit" || p.kind === "plan" ? null : h("span", { class: "row-command" }, p.text),
         pressRow(p.id, [
             ["Deny", answer("deny")],
             ["Approve", answer("approve")],
@@ -427,7 +445,7 @@ function shownRow(s) {
             { class: "meta" },
             h("span", { class: "word" }, shownWord(s.kind)),
             s.project ? h("span", { class: "meta-project" }, s.project) : null,
-            s.waitingsince > 0 ? h("span", { class: "meta-age quiet" }, age(s.waitingsince)) : null
+            s.waitingsince > 0 ? h("span", { class: "meta-age" }, age(s.waitingsince)) : null
         ),
         h("div", { class: "shown-title" }, s.title),
         s.reason ? reasonBlock(s) : null,
@@ -596,7 +614,7 @@ function foldFor(question) {
     return h(
         "details",
         { class: "fold" },
-        h("summary", null, summary),
+        h("summary", null, h("span", null, summary), icon(ICON_CHEVRON_DOWN, 14)),
         h(
             "div",
             { class: "fold-body" },
@@ -712,8 +730,8 @@ function answerView() {
     });
     sync();
     return [
-        backHeader(),
-        h("main", { class: "main main-answer" }, metaRow(q), blocks, sendError),
+        answerHeader(q),
+        h("main", { class: "main main-answer" }, blocks, sendError),
         h("footer", { class: "foot" }, send),
     ];
 }
@@ -761,11 +779,10 @@ async function sendAnswer(button, errorLine) {
 function sentView() {
     const { q, text } = state.sent;
     return [
-        backHeader(),
+        answerHeader(q, true),
         h(
             "main",
             { class: "main main-answer" },
-            metaRow(q),
             q.questions.map((question) => h("div", { class: "qblock" }, questionHead(question))),
             h(
                 "div",
