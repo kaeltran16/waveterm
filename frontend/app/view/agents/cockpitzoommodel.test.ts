@@ -23,6 +23,7 @@ const wait = (over: Partial<RunWait>): RunWait => ({
     why: null,
     minutesLeft: null,
     conductorName: "conductor",
+    since: 0,
     ...over,
 });
 const effort = (oid: string, labels: string[]) => ({ oid, chunks: labels.map((label) => ({ label })) }) as Effort;

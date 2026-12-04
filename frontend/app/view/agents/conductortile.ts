@@ -61,21 +61,32 @@ export function chunkParts(effort: EffortSummary): RowDot[] {
     );
 }
 
+const AUTONOMY_WORDS: Record<string, string> = {
+    usage: "Usage limit",
+    stopped: "Stopping",
+    review: "Review",
+    done: "Done",
+};
+
+// the word an autonomy state puts in a header where the session's own would not say it; null for the rest
+export function autonomyWord(state: string | undefined): string | null {
+    return AUTONOMY_WORDS[state ?? ""] ?? null;
+}
+
 export function conductorTile(effort: EffortSummary, runs: Run[]): ConductorTileModel {
     const a = effort.autonomy;
     const base: ConductorTileModel = {
         title: effort.title,
         project: effort.project,
-        word: null,
+        word: autonomyWord(a?.state),
         since: null,
         control: null,
         card: null,
     };
     switch (a?.state) {
         case "auto":
-            return { ...base, control: "pause" };
         case "usage":
-            return { ...base, word: "Usage limit", control: "pause" };
+            return { ...base, control: "pause" };
         case "paused":
             return {
                 ...base,
@@ -97,12 +108,6 @@ export function conductorTile(effort: EffortSummary, runs: Run[]): ConductorTile
                     detail: `check-in · ${effort.title}`,
                 },
             };
-        case "stopped":
-            return { ...base, word: "Stopping" };
-        case "review":
-            return { ...base, word: "Review" };
-        case "done":
-            return { ...base, word: "Done" };
     }
     return base;
 }

@@ -38,6 +38,7 @@ const yours = (runId: string): RunWait => ({
     why: "timer",
     minutesLeft: null,
     conductorName: null,
+    since: 0,
 });
 
 const digest = (done: number, total: number): DagStatusDigest =>

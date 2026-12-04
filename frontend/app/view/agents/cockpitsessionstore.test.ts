@@ -326,11 +326,11 @@ describe("a conductor's tile", () => {
         globalStore.set(devMockEffortsAtom, auto as EffortSummary[]);
         const { model } = fakeModel([{ ...det("idle"), id: "con", transcriptPath: "C:\t\fresh.jsonl" }]);
         loaded({ c1: [run("r1", { conductoreffort: "e1", origintranscript: TRANSCRIPT })] });
-        globalStore.set(attentionAtom, [item({ key: "w", runid: "r1", channelid: "c1" })]);
+        globalStore.set(attentionAtom, [item({ key: "w", runid: "r1", channelid: "c1", waitingsince: 42 })]);
         const tile = () => globalStore.get(cockpitViewAtomFor(model)).sessions[0]?.state;
         const start = Date.now();
         stepCockpit(model, start);
-        expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "conductor", minutesLeft: 5 });
+        expect(globalStore.get(runWaitAtom("r1"))).toMatchObject({ owner: "conductor", minutesLeft: 5, since: 42 });
         expect(tile()).toBe("watching");
         stepCockpit(model, start + 5 * 60_000);
         expect(tile()).toBe("turn");

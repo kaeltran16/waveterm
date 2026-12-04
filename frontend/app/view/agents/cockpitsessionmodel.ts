@@ -30,6 +30,8 @@ export interface RunWait {
     why: WaitWhy | null;
     minutesLeft: number | null;
     conductorName: string | null;
+    // when the wait opened: its attention item's waitingsince
+    since: number;
 }
 
 // a session as the wait rules read it
@@ -457,6 +459,7 @@ export function runWaitOf(
         why: v.why,
         minutesLeft: v.minutesLeft,
         conductorName: read.kind === "live" ? read.name : (track?.conductorName ?? null),
+        since: item.waitingsince,
     };
 }
 
