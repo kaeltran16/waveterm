@@ -129,12 +129,13 @@ func seedSession(t *testing.T, f *lifeFakes, running bool) (tabId, blockId strin
 	tabId, blockId = seedWorker(t,
 		waveobj.MetaMapType{metaTabHarness: "claude", waveobj.MetaKey_SessionConductor: "effort:e-1"},
 		waveobj.MetaMapType{
-			waveobj.MetaKey_Controller: controller,
-			waveobj.MetaKey_CmdCwd:     t.TempDir(),
-			waveobj.MetaKey_CmdArgs:    []string{"--resume", "sess-old", "--permission-mode", "bypassPermissions", "go on"},
-			waveobj.MetaKey_CmdEnv:     map[string]any{consult.PromptCacheTTLEnv: consult.ShortSessionCacheTTL},
-			MetaSessionId:              "sess-old",
-			"agent:baseargs":           []string{"--permission-mode", "bypassPermissions"},
+			waveobj.MetaKey_Controller:          controller,
+			waveobj.MetaKey_CmdCwd:              t.TempDir(),
+			waveobj.MetaKey_CmdArgs:             []string{"--resume", "sess-old", "--permission-mode", "bypassPermissions", "go on"},
+			waveobj.MetaKey_CmdEnv:              map[string]any{consult.PromptCacheTTLEnv: consult.ShortSessionCacheTTL},
+			MetaSessionId:                       "sess-old",
+			waveobj.MetaKey_AgentTranscriptPath: "/t/sess-old.jsonl",
+			"agent:baseargs":                    []string{"--permission-mode", "bypassPermissions"},
 		})
 	f.running[blockId] = running
 	return tabId, blockId
@@ -172,6 +173,14 @@ func TestRestartSessionStartsANewSessionInTheSameTab(t *testing.T) {
 			}
 			f.running[blockId] = true
 			if running {
+				// the replaced session's SessionEnd, heard after the new session started
+				oref := waveobj.MakeORef(waveobj.OType_Block, blockId).String()
+				if !ReplacedSessionEnd(&baseds.AgentStatusData{ORef: oref, Ended: true, TranscriptPath: "/t/sess-old.jsonl"}) {
+					t.Error("the replaced session's late end was taken as the block's")
+				}
+				if ReplacedSessionEnd(&baseds.AgentStatusData{ORef: oref, Ended: true, TranscriptPath: "/t/sess-new.jsonl"}) {
+					t.Error("the new session's own end was taken as the replaced one's")
+				}
 				// the replaced process's exit, heard after the re-arm
 				jarvis.AgentExitHook(context.Background(), tabId, blockId)
 				if !armed(t, blockId) {

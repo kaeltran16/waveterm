@@ -188,7 +188,7 @@ func outOfTurnStatus(ev *wps.WaveEvent) bool {
 // publishEvent is EventPublishCommand past its caller check, which a test cannot satisfy.
 func publishEvent(ctx context.Context, data wps.WaveEvent) {
 	retirePermissions(&data)
-	if data.Event == wps.Event_AgentStatus && (staleAgentStatus(&data) || outOfTurnStatus(&data)) {
+	if data.Event == wps.Event_AgentStatus && (staleAgentStatus(&data) || outOfTurnStatus(&data) || replacedSessionEnd(&data)) {
 		return
 	}
 	if data.Event == wps.Event_AgentStatus {
@@ -206,6 +206,17 @@ func publishEvent(ctx context.Context, data wps.WaveEvent) {
 		noteWorkerStatus(ctx, &data)
 		noteConductorStatus(ctx, &data)
 	}
+}
+
+// replacedSessionEnd reports the late end of a session a fresh one replaced in its block, which staleAgentStatus cannot
+// order when the replaced session's hook started after the new session's first report.
+func replacedSessionEnd(ev *wps.WaveEvent) bool {
+	var data baseds.AgentStatusData
+	if utilfn.ReUnmarshal(&data, ev.Data) != nil || !agentworker.ReplacedSessionEnd(&data) {
+		return false
+	}
+	log.Printf("agent status: dropped the end of %s's replaced session %s\n", data.ORef, data.TranscriptPath)
+	return true
 }
 
 // noteWorkerStatus hands a status to the workers' lifecycle. Events arrive over the RPC wire with Data as a raw JSON

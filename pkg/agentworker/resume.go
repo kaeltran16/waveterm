@@ -89,6 +89,10 @@ func RestartSession(ctx context.Context, tabId, prompt string) error {
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
 	if shellRunning(block.OID) {
+		// before the stop: the replaced session's end can be reported while the stop waits on its process
+		if transcript := block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, ""); transcript != "" {
+			replacedTranscripts.Store(block.OID, transcript)
+		}
 		if err := stopLocked(ctx, tabId, false); err != nil {
 			return err
 		}
@@ -103,6 +107,23 @@ func RestartSession(ctx context.Context, tabId, prompt string) error {
 		logErr("recording the new session %s of %s (a resume would reopen the old one): %v", sessionId, tabId, err)
 	}
 	return nil
+}
+
+// replacedTranscripts holds, per block, the transcript of the running session RestartSession replaced.
+var replacedTranscripts sync.Map
+
+// ReplacedSessionEnd reports a session end from a session RestartSession replaced while it ran. Its SessionEnd hook
+// can land after the new session started, and taken as the block's end it would read the running session as ended.
+func ReplacedSessionEnd(data *baseds.AgentStatusData) bool {
+	if !data.Ended || data.TranscriptPath == "" {
+		return false
+	}
+	oref, err := waveobj.ParseORef(data.ORef)
+	if err != nil || oref.OType != waveobj.OType_Block {
+		return false
+	}
+	replaced, ok := replacedTranscripts.Load(oref.OID)
+	return ok && replaced == data.TranscriptPath
 }
 
 // loadAgent is an agent tab and its block, refused when the block may not start where it runs.
