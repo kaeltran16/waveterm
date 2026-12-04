@@ -10,7 +10,10 @@ import { finalStageRunId } from "./finalstage";
 import { endedVerifierOf, isEndedWorkerId, type Lineage } from "./runlineage";
 import type { SessionSection } from "./sessiontabmodel";
 
-export type RunView = "tasks" | "activity" | "graph";
+export type RunView = "tasks" | "activity" | "graph" | "settings";
+
+// Hub's pane, which has no agent: its tabs live under this key beside every agent's
+export const HUB_PANE = "hub";
 
 // the Graph view's mode, its one selected task, and the Focus back trail; kept on the tab so a view swap keeps it
 export type RunGraphState = { mode: "lanes" | "focus"; focus: string | null; trail: string[] };
@@ -24,8 +27,10 @@ export type WorkspaceTab =
     | { kind: "file"; path: string; line: number | null }
     // selected: the absolute path of the shown doc; null is the newest
     | { kind: "docs"; selected: string | null }
-    // open: the 1-based chunk whose notes are open; undefined is the first active chunk, null is none
-    | { kind: "initiative"; effortId: string; open?: number | null }
+    // open: the 1-based chunk whose notes are open; undefined is the first active chunk, null is none. Hub's tab only:
+    // view, undefined being Timeline with a conductor and Plan without; showAdded marks on Plan the chunks added since
+    // handoff (the band's "what it added")
+    | { kind: "initiative"; effortId: string; open?: number | null; view?: "timeline" | "plan"; showAdded?: boolean }
     | { kind: "brainstorm" }
     | { kind: "canvas" }
     // the newest /judge of the agent's session (judgepane.tsx)
@@ -38,7 +43,12 @@ export type WorkspaceTab =
     // verifier's run id whose row opened it, which marks its round as that session's
     | { kind: "final"; runId: string; round: number | null; session?: string }
     // Claude's session dialogs, one tab per agent, on the section shown
-    | { kind: "session"; section: SessionSection };
+    | { kind: "session"; section: SessionSection }
+    // Hub's rest tab: what moved since you last looked
+    | { kind: "history" }
+    | { kind: "record"; dossierId: string }
+    // a channel's new-run launcher, while it has no run
+    | { kind: "launcher"; channelId: string };
 
 // unseen: the keys of tabs that joined behind the active one and have not been shown since
 export type WorkspaceState = {
@@ -79,6 +89,10 @@ export function tabKey(tab: WorkspaceTab): string {
             return `task:${tab.runId}:${tab.taskId}`;
         case "final":
             return `final:${tab.runId}`;
+        case "record":
+            return `record:${tab.dossierId}`;
+        case "launcher":
+            return `launcher:${tab.channelId}`;
         default:
             return tab.kind;
     }
@@ -115,10 +129,13 @@ export function addTab(state: WorkspaceState, tab: WorkspaceTab): WorkspaceState
     return { ...state, tabs: has ? state.tabs : [...state.tabs, tab], unseen };
 }
 
-// closing the active tab activates its right neighbour, else its left; the pane goes with its last tab
+const HISTORY_KEY = "history";
+
+// closing the active tab activates its right neighbour, else its left; the pane goes with its last tab. History never
+// closes: it is what Hub's pane falls back to
 export function closeTab(state: WorkspaceState, key: string): WorkspaceState {
     const at = state.tabs.findIndex((t) => tabKey(t) === key);
-    if (at < 0) {
+    if (at < 0 || key === HISTORY_KEY) {
         return state;
     }
     const tabs = state.tabs.filter((_, i) => i !== at);
@@ -231,6 +248,12 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return "Session";
         case "judge":
             return "Judge";
+        case "history":
+            return "History";
+        case "record":
+            return name ? `Record · ${name}` : "Record";
+        case "launcher":
+            return name ? `New run · ${name}` : "New run";
     }
 }
 
@@ -275,8 +298,11 @@ export function seedConductor(state: WorkspaceState, effortId: string): Workspac
     return { ...s, tabs: [s.tabs[at], ...s.tabs.filter((_, i) => i !== at)] };
 }
 
-// the conductor's own Initiative tab stays while it conducts: its pane has no close for it
+// the conductor's own Initiative tab stays while it conducts, and Hub's History always: the pane has no close for them
 export function tabFixed(tab: WorkspaceTab, conductorEffortId: string | null): boolean {
+    if (tab.kind === "history") {
+        return true;
+    }
     return tab.kind === "initiative" && conductorEffortId != null && tab.effortId === conductorEffortId;
 }
 

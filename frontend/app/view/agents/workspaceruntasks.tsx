@@ -166,8 +166,10 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
                                             model
                                         )
                                     }
-                                    onOpenChanges={(selected) =>
-                                        openBeside(model, agent.id, { kind: "changes", selected })
+                                    onOpenChanges={
+                                        agent
+                                            ? (selected) => openBeside(model, agent.id, { kind: "changes", selected })
+                                            : undefined
                                     }
                                 />
                             }
@@ -573,7 +575,8 @@ export function TaskActions({
     task: TaskNode;
     changes: string | null;
     onOpenAgent: () => void;
-    onOpenChanges: (selected: string) => void;
+    // absent where no agent's Changes tab can open (Hub's pane)
+    onOpenChanges?: (selected: string) => void;
     trailing?: ReactNode;
 }) {
     // a task not dispatched has no agent to open
@@ -591,7 +594,7 @@ export function TaskActions({
             >
                 Open agent <ArrowUpRight size={11} strokeWidth={2.2} aria-hidden />
             </button>
-            {changes != null ? (
+            {changes != null && onOpenChanges != null ? (
                 <button type="button" data-open-changes onClick={() => onOpenChanges(changes)} className={ACTION}>
                     Open changes
                 </button>

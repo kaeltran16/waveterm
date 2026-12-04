@@ -247,6 +247,9 @@ import { HUB_LAYOUT_SCENARIOS } from "./scenarios-hub-layout.mjs";
 import { HUB_WAITING_SCENARIOS } from "./scenarios-hub-waiting.mjs";
 import { HUB_INITIATIVES_SCENARIOS } from "./scenarios-hub-initiatives.mjs";
 import { HUB_RUNS_SCENARIOS } from "./scenarios-hub-runs.mjs";
+import { HUB_PANE_SCENARIOS } from "./scenarios-hub-pane.mjs";
+import { HUB_TIMELINE_SCENARIOS } from "./scenarios-hub-timeline.mjs";
+import { HUB_PLAN_SCENARIOS } from "./scenarios-hub-plan.mjs";
 
 
 export const SCENARIOS = [
@@ -478,6 +481,9 @@ export const SCENARIOS = [
     ...HUB_WAITING_SCENARIOS,
     ...HUB_INITIATIVES_SCENARIOS,
     ...HUB_RUNS_SCENARIOS,
+    ...HUB_PANE_SCENARIOS,
+    ...HUB_TIMELINE_SCENARIOS,
+    ...HUB_PLAN_SCENARIOS,
     // last: its fixture roster stands in for the live one until its teardown reloads
     agentComposer,
 ];

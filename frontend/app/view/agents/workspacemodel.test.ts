@@ -35,6 +35,7 @@ const file = (path: string, line: number | null): WorkspaceTab => ({ kind: "file
 const changes: WorkspaceTab = { kind: "changes", selected: null };
 const docs = (selected: string | null): WorkspaceTab => ({ kind: "docs", selected });
 const initiative = (effortId: string, open?: number | null): WorkspaceTab => ({ kind: "initiative", effortId, open });
+const history: WorkspaceTab = { kind: "history" };
 
 function withTabs(...tabs: WorkspaceTab[]): WorkspaceState {
     return tabs.reduce(openTab, EMPTY_WORKSPACE);
@@ -64,6 +65,12 @@ describe("tabKey", () => {
             "initiative:e1",
             "initiative:e2",
         ]);
+    });
+
+    it("keys Hub's one History tab, a Record tab per record and a Launcher tab per channel", () => {
+        expect(tabKey(history)).toBe("history");
+        expect(tabKey({ kind: "record", dossierId: "d1" })).toBe("record:d1");
+        expect(tabKey({ kind: "launcher", channelId: "c1" })).toBe("launcher:c1");
     });
 });
 
@@ -156,6 +163,12 @@ describe("closeTab", () => {
     it("changes nothing for an unknown key", () => {
         const s = withTabs(run("r1"));
         expect(closeTab(s, "canvas")).toBe(s);
+    });
+
+    it("refuses History, so Hub's pane keeps it and falls back to it", () => {
+        const s = withTabs(history, run("r1"));
+        expect(closeTab(s, "history")).toBe(s);
+        expect(closeTab(s, "run:r1")).toMatchObject({ tabs: [history], active: "history" });
     });
 });
 
@@ -554,6 +567,7 @@ describe("tabFixed", () => {
         ["another initiative in a conductor's pane", initiative("e2"), "e1", false],
         ["another tab in a conductor's pane", file("a.ts", null), "e1", false],
         ["an initiative in a pane that is no conductor's", initiative("e1"), null, false],
+        ["Hub's History", history, null, true],
     ])("%s", (_what, tab, conductorEffort, fixed) => {
         expect(tabFixed(tab, conductorEffort)).toBe(fixed);
     });

@@ -40,8 +40,8 @@ export function FocusCentreCard({
     live?: DiffStats;
     run: RunInfo;
     onOpenAgent: () => void;
-    // "" selects no file: the live worker's whole diff
-    onOpenChanges: (selected: string) => void;
+    // "" selects no file: the live worker's whole diff. Absent in Hub's pane, which has no Changes tab
+    onOpenChanges?: (selected: string) => void;
 }) {
     const v = focusCardView({ task, waitsOn, finished, ask, evidence, live });
     return (

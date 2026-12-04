@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The workspace pane's state: one in-memory record per agent, so its tabs survive switching agents and a flip to the
-// terminal, and one persisted width, a layout preference like the window's other splits.
+// The workspace pane's state: one in-memory record per pane key (an agent's id, or HUB_PANE for Hub's), so its tabs
+// survive switching agents, surfaces and a flip to the terminal, and a persisted width per host, a layout preference
+// like the window's other splits.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
@@ -39,18 +40,18 @@ import {
 
 const workspaceAtoms = new Map<string, PrimitiveAtom<WorkspaceState>>();
 
-function stateAtom(agentId: string): PrimitiveAtom<WorkspaceState> {
-    let a = workspaceAtoms.get(agentId);
+function stateAtom(paneKey: string): PrimitiveAtom<WorkspaceState> {
+    let a = workspaceAtoms.get(paneKey);
     if (a == null) {
         a = atom(EMPTY_WORKSPACE);
-        workspaceAtoms.set(agentId, a);
+        workspaceAtoms.set(paneKey, a);
     }
     return a;
 }
 
 // read-only to callers: every change goes through a transition below
-export function workspaceAtom(agentId: string): Atom<WorkspaceState> {
-    return stateAtom(agentId);
+export function workspaceAtom(paneKey: string): Atom<WorkspaceState> {
+    return stateAtom(paneKey);
 }
 
 // getOnInit: the pane's first frame reads the stored width rather than jumping to it from the default
@@ -58,87 +59,92 @@ export const workspaceWidthAtom = atomWithStorage<number>("agent.workspace.width
     getOnInit: true,
 });
 
-function apply(agentId: string, step: (s: WorkspaceState) => WorkspaceState): void {
-    const a = stateAtom(agentId);
+// apart from the Agent pane's: that one is fitted against a transcript, Hub's against the index
+export const hubWorkspaceWidthAtom = atomWithStorage<number>("hub.workspace.width", DEFAULT_PANE_PX, undefined, {
+    getOnInit: true,
+});
+
+function apply(paneKey: string, step: (s: WorkspaceState) => WorkspaceState): void {
+    const a = stateAtom(paneKey);
     globalStore.set(a, step(globalStore.get(a)));
 }
 
 // a transition decided elsewhere (judgemodel's applyJudgeArrival)
-export function stepWorkspace(agentId: string, step: (s: WorkspaceState) => WorkspaceState): void {
-    apply(agentId, step);
+export function stepWorkspace(paneKey: string, step: (s: WorkspaceState) => WorkspaceState): void {
+    apply(paneKey, step);
 }
 
 // a conductor's pane refuses a run's own views (conductorRefuses), whoever opens them
-function refused(agentId: string, tab: WorkspaceTab): boolean {
-    return conductorRefuses(tab) && isConductor(agentId);
+function refused(paneKey: string, tab: WorkspaceTab): boolean {
+    return conductorRefuses(tab) && isConductor(paneKey);
 }
 
-function isConductor(agentId: string): boolean {
-    return globalStore.get(conductorsAtom)[agentId] != null;
+function isConductor(paneKey: string): boolean {
+    return globalStore.get(conductorsAtom)[paneKey] != null;
 }
 
-export function openWorkspaceTab(agentId: string, tab: WorkspaceTab): void {
-    if (!refused(agentId, tab)) {
-        apply(agentId, (s) => openTab(s, tab));
+export function openWorkspaceTab(paneKey: string, tab: WorkspaceTab): void {
+    if (!refused(paneKey, tab)) {
+        apply(paneKey, (s) => openTab(s, tab));
     }
 }
 
 // what auto-open brings at a turn's end (autoopenmodel.ts); returns the pane it leaves
-export function addArrivals(agentId: string, arrived: Arrival[]): WorkspaceState {
-    const allowed = arrived.filter((a) => !refused(agentId, a.tab));
-    apply(agentId, (s) => applyArrivals(s, allowed));
-    return globalStore.get(stateAtom(agentId));
+export function addArrivals(paneKey: string, arrived: Arrival[]): WorkspaceState {
+    const allowed = arrived.filter((a) => !refused(paneKey, a.tab));
+    apply(paneKey, (s) => applyArrivals(s, allowed));
+    return globalStore.get(stateAtom(paneKey));
 }
 
-// a board lives in one Board tab: a join takes its row out of every other agent's and adds it to this agent's, which
+// a board lives in one Board tab: a join takes its row out of every other pane's and adds it to this agent's, which
 // joins behind the active tab, unseen. State only, so an agent shown as Terminal joins too and the pane shows it in
 // Rendered. Nothing remembers a closed tab, so the next join brings it back with that board alone
-export function joinWorkspaceBoard(agentId: string, ref: BoardRef): void {
+export function joinWorkspaceBoard(paneKey: string, ref: BoardRef): void {
     for (const other of workspaceAtoms.keys()) {
-        if (other !== agentId) {
+        if (other !== paneKey) {
             apply(other, (s) => dropBoard(s, ref.boardId));
         }
     }
-    apply(agentId, (s) => joinBoard(s, ref));
+    apply(paneKey, (s) => joinBoard(s, ref));
 }
 
 // a join from outside the pane (`wsh view`): behind the active tab, unseen. A doc pushed to an existing Docs tab is
 // also its selection, even while that tab is active, since the push is what asks to show it
-export function pushWorkspaceTab(agentId: string, tab: WorkspaceTab): void {
-    if (refused(agentId, tab)) {
+export function pushWorkspaceTab(paneKey: string, tab: WorkspaceTab): void {
+    if (refused(paneKey, tab)) {
         return;
     }
-    apply(agentId, (s) => addTab(s, tab));
+    apply(paneKey, (s) => addTab(s, tab));
     if (tab.kind === "docs" && tab.selected != null) {
-        apply(agentId, (s) => updateTab(s, tabKey(tab), { selected: tab.selected }));
+        apply(paneKey, (s) => updateTab(s, tabKey(tab), { selected: tab.selected }));
     }
 }
 
-export function closeWorkspaceTab(agentId: string, key: string): void {
-    apply(agentId, (s) => closeTab(s, key));
+export function closeWorkspaceTab(paneKey: string, key: string): void {
+    apply(paneKey, (s) => closeTab(s, key));
 }
 
-export function activateWorkspaceTab(agentId: string, key: string): void {
-    apply(agentId, (s) => activateTab(s, key));
+export function activateWorkspaceTab(paneKey: string, key: string): void {
+    apply(paneKey, (s) => activateTab(s, key));
 }
 
-export function updateWorkspaceTab(agentId: string, key: string, patch: Partial<WorkspaceTab>): void {
-    apply(agentId, (s) => updateTab(s, key, patch));
+export function updateWorkspaceTab(paneKey: string, key: string, patch: Partial<WorkspaceTab>): void {
+    apply(paneKey, (s) => updateTab(s, key, patch));
 }
 
-export function setWorkspaceCollapsed(agentId: string, collapsed: boolean): void {
-    apply(agentId, (s) => setCollapsed(s, collapsed));
+export function setWorkspaceCollapsed(paneKey: string, collapsed: boolean): void {
+    apply(paneKey, (s) => setCollapsed(s, collapsed));
 }
 
 // false, and no change, with no tabs, so a key binding can pass the key on
-export function toggleWorkspaceCollapsed(agentId: string): boolean {
-    const before = globalStore.get(stateAtom(agentId));
-    apply(agentId, toggleCollapsed);
-    return globalStore.get(stateAtom(agentId)) !== before;
+export function toggleWorkspaceCollapsed(paneKey: string): boolean {
+    const before = globalStore.get(stateAtom(paneKey));
+    apply(paneKey, toggleCollapsed);
+    return globalStore.get(stateAtom(paneKey)) !== before;
 }
 
-export function setWorkspaceExpanded(agentId: string, expanded: boolean): void {
-    apply(agentId, (s) => setExpanded(s, expanded));
+export function setWorkspaceExpanded(paneKey: string, expanded: boolean): void {
+    apply(paneKey, (s) => setExpanded(s, expanded));
 }
 
 // whether the agent's center has the workspace pane beside it (transcriptLook): a roster agent that canRender accepts,

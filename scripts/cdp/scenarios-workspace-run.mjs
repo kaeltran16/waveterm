@@ -200,7 +200,7 @@ export const workspaceRun = {
                 t.line === MAIN_LINE &&
                 t.spend === MAIN_SPEND &&
                 JSON.stringify(t.strip) === JSON.stringify(MAIN_DOTS) &&
-                JSON.stringify(t.views) === JSON.stringify(["Tasks8", "Activity23", "Graph"]) &&
+                JSON.stringify(t.views) === JSON.stringify(["Tasks8", "Activity23", "Graph", "Settings"]) &&
                 t.view === "tasks" &&
                 t.indicator === "tasks" &&
                 !t.needs &&

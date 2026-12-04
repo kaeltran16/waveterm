@@ -1,9 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The workspace pane's Run tab: a run's head (title, state, the Tasks | Activity | Graph control, the facts and spend
-// lines, the task strip), then the chosen view, the choice kept on the tab. Each view is its own file
-// (workspaceruntasks, workspacerunactivity, workspacerungraph); workspaceruntabmodel.ts derives what the head says.
+// The workspace pane's Run tab: a run's head (title, state, the Tasks | Activity | Graph | Settings control, the facts
+// and spend lines, the task strip), then the chosen view, the choice kept on the tab. Each view is its own file
+// (workspaceruntasks, workspacerunactivity, workspacerungraph, workspacerunsettings); workspaceruntabmodel.ts derives
+// what the head says.
 
 import { morphTransition } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
@@ -24,6 +25,7 @@ import { tabKey, type RunView, type WorkspaceTab } from "./workspacemodel";
 import { ActivityView } from "./workspacerunactivity";
 import { GraphView } from "./workspacerungraph";
 import { dagFocusTask } from "./workspacerungraphmodel";
+import { RunSettingsView } from "./workspacerunsettings";
 import {
     headStrip,
     runHead,
@@ -36,9 +38,11 @@ import {
 import { TasksView } from "./workspaceruntasks";
 import { updateWorkspaceTab } from "./workspacestore";
 
+// agent: the agent whose pane holds the tab, null in Hub's, where nothing opens that agent's Changes tab
 type RunTabProps = {
     model: AgentsViewModel;
-    agent: AgentVM;
+    paneKey: string;
+    agent: AgentVM | null;
     tab: Extract<WorkspaceTab, { kind: "run" }>;
 };
 
@@ -49,6 +53,7 @@ const VIEWS: { view: RunView; label: string; count?: keyof RunTabCounts }[] = [
     { view: "tasks", label: "Tasks", count: "tasks" },
     { view: "activity", label: "Activity", count: "activity" },
     { view: "graph", label: "Graph" },
+    { view: "settings", label: "Settings" },
 ];
 
 const HEAD_DOT: Record<RunHeadView["state"]["tone"], string> = {
@@ -60,7 +65,7 @@ const HEAD_DOT: Record<RunHeadView["state"]["tone"], string> = {
 const FACT_LINE = "truncate font-mono text-[11px] text-muted";
 
 // the run by its id: loading and not-found say so, rather than an empty tab
-export function RunTab({ model, agent, tab }: RunTabProps) {
+export function RunTab({ model, paneKey, agent, tab }: RunTabProps) {
     const { run, loaded } = useRunInfo(tab.runId);
     if (run == null) {
         return (
@@ -69,16 +74,16 @@ export function RunTab({ model, agent, tab }: RunTabProps) {
             </div>
         );
     }
-    return <RunTabBody model={model} agent={agent} tab={tab} run={run} />;
+    return <RunTabBody model={model} paneKey={paneKey} agent={agent} tab={tab} run={run} />;
 }
 
-function RunTabBody({ model, agent, tab, run }: RunTabProps & { run: RunInfo }) {
+function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: RunInfo }) {
     const now = useAtomValue(model.nowAtom);
     const asks = useRunAsks(run);
     const events = useChildAskRefresh(run.channelId, run.runId);
     const counts = runTabCounts(run, events);
-    const pick = (view: RunView) => updateWorkspaceTab(agent.id, tabKey(tab), { view });
-    const props: RunViewProps = { model, agent, tab, run, asks, events };
+    const pick = (view: RunView) => updateWorkspaceTab(paneKey, tabKey(tab), { view });
+    const props: RunViewProps = { model, paneKey, agent, tab, run, asks, events };
     const dag = run.dag;
     // on the focused task while the graph is in Focus. Through the router: the modal is mounted on Jarvis, not here,
     // so setting its state alone opened nothing
@@ -103,8 +108,10 @@ function RunTabBody({ model, agent, tab, run }: RunTabProps & { run: RunInfo }) 
                     <TasksView {...props} />
                 ) : tab.view === "activity" ? (
                     <ActivityView {...props} />
-                ) : (
+                ) : tab.view === "graph" ? (
                     <GraphView {...props} />
+                ) : (
+                    <RunSettingsView {...props} />
                 )}
             </ViewSwap>
         </div>

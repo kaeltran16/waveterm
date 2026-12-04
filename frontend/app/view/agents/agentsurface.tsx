@@ -57,7 +57,7 @@ import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { paneShape } from "./workspacemodel";
 import { WorkspacePane } from "./workspacepane";
-import { seedConductorRow, seedFinishedRow, workspaceAtom } from "./workspacestore";
+import { seedConductorRow, seedFinishedRow, workspaceAtom, workspaceWidthAtom } from "./workspacestore";
 
 export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: string }) {
     const focusId = useAtomValue(model.focusIdAtom);
@@ -359,9 +359,11 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                         <WorkspacePane
                             key={`workspace-${paneOpens.n}`}
                             model={model}
+                            paneKey={agent.id}
                             agent={agent}
                             ws={ws}
                             availablePx={rowRect?.width ?? null}
+                            widthAtom={workspaceWidthAtom}
                         />
                     ) : null}
                 </AnimatePresence>
