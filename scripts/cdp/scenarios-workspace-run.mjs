@@ -56,6 +56,23 @@ const FINAL_WAITS = "waits for every task";
 const MAIN_WORDS = ["", "verifying ", "asked the lead", "", "reviewing", "failed", "waits on t-3, t-4", "queued"];
 const PLAN_REVIEW_MS = 3 * 60_000;
 const PLAN_REVIEW_TIME = "3m";
+// done-body's filed report and sealed evidence; the Done board's digest has 41m of worker time and no plan shape
+const DONE_REPORT_TITLE = "stats dedupe landed";
+const DONE_REPORT = `# Run report: ${DONE_REPORT_TITLE}\n\nDAG 1: 8/8 tasks done.\n\n## Landed\n- 4c1e9a2 t-1 per-host counters\n`;
+const DONE_EVIDENCE = {
+    capturedts: 1,
+    hash: "h",
+    addtotal: 184,
+    deltotal: 12,
+    runtimems: 0,
+    durationms: 31 * 60_000,
+    files: [
+        { path: "internal/stats/counters.go", add: 120, del: 4 },
+        { path: "internal/stats/counters_test.go", add: 64, del: 8 },
+    ],
+    verifs: [{ result: "pass" }, { result: "pass" }, { result: "fail" }],
+};
+const DONE_EVIDENCE_LINES = ["31m wall · 41m worker time", "+184 −12 across 2 files", "verification: 2 passed, 1 failed"];
 // the Tasks view's box as drawn: its stage rows, and per task row its dot, whether it pulses, and its state word
 const readTasks = (h) =>
     page(
@@ -602,6 +619,61 @@ export const workspaceRun = {
                 !s.lightRow &&
                 JSON.stringify(s.buttons) === JSON.stringify(["Copy run id", "Use for new runs"]);
             return [ok, s];
+        });
+
+        // the Done board's run has no report and no evidence yet: the body reads sealing. The run then gets a filed
+        // report, then evidence in place of it, each a newer version of the run object; a live run shows neither
+        await step("done-body: a done run shows Sealing, then its filed report's structured face, then its sealed evidence above the task rows; a live run shows neither", async () => {
+            await pickView(h, "tasks");
+            const read = () =>
+                h.ev(`(() => {
+                    const run = document.querySelector("[data-workspace-run]");
+                    const done = run?.querySelector("[data-workspace-run-done]");
+                    const tasks = run?.querySelector("[data-workspace-run-tasks]");
+                    return {
+                        body: done?.dataset.workspaceRunDone ?? null,
+                        above: done != null && tasks != null && (done.compareDocumentPosition(tasks) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+                        sealing: done?.querySelector("[data-workspace-run-done-sealing]")?.innerText.trim() ?? null,
+                        face: done?.querySelector("[data-jarvis-run-report-face]")?.dataset.jarvisRunReportFace ?? null,
+                        title: done?.querySelector("[data-jarvis-run-report]")?.innerText.includes(${JSON.stringify(DONE_REPORT_TITLE)}) ?? false,
+                        lines: [...(done?.querySelectorAll("[data-evidence-lines] > span") ?? [])].map((s) => s.innerText),
+                    };
+                })()`);
+            const putRun = (patch) => {
+                ctx.version += 1;
+                return page(
+                    h,
+                    `const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
+                    const { report: _r, evidence: _e, ...rest } = run;
+                    WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: { ...rest, ...${JSON.stringify(patch)}, version: ${ctx.version} } });
+                    return true;`
+                );
+            };
+            const sealing = await read();
+            await putRun({ report: DONE_REPORT });
+            await polishWaitFor(h, `document.querySelector('[data-workspace-run] [data-jarvis-run-report-face="structured"]') != null`, WAIT_MS);
+            const report = await read();
+            await h.shot(SHOT(15, "done-report"));
+            await putRun({ evidence: DONE_EVIDENCE });
+            await polishWaitFor(h, `document.querySelector("[data-workspace-run] [data-evidence-block]") != null`, WAIT_MS);
+            const evidence = await read();
+            await h.shot(SHOT(16, "done-evidence"));
+            await reseed(h, ctx, { now: ctx.now });
+            await polishNap(SETTLE_MS);
+            const live = await read();
+            const ok =
+                sealing.body === "evidence" &&
+                sealing.sealing === "Sealing this run's evidence…" &&
+                report.body === "report" &&
+                report.above &&
+                report.face === "structured" &&
+                report.title &&
+                evidence.body === "evidence" &&
+                evidence.above &&
+                evidence.sealing === null &&
+                JSON.stringify(evidence.lines) === JSON.stringify(DONE_EVIDENCE_LINES) &&
+                live.body === null;
+            return [ok, { sealing, report, evidence, live }];
         });
 
         return steps;

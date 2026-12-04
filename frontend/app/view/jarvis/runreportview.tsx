@@ -25,7 +25,7 @@ const DOT: Record<ReportItem["dot"], string> = {
     muted: "bg-ink-mid",
 };
 
-// memoized: the run sheet re-renders on the 1s clock, and a long report's rows are worth skipping when the run is unchanged
+// memoized: the run tab re-renders on the 1s clock, and a long report's rows are worth skipping when the run is unchanged
 export const RunReportView = memo(function RunReportView({
     model,
     run,

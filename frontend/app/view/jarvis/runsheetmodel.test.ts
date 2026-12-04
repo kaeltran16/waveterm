@@ -10,6 +10,7 @@ import {
     configNote,
     doneBody,
     doneBodyHasDiff,
+    evidenceLines,
     finalStageEndable,
     finalStageRerunnable,
     launcherReading,
@@ -282,5 +283,49 @@ describe("waitingQuestion", () => {
         const working = lead({ state: "working" });
         expect(waitingQuestion(run(withLead), [working], [])).toBeNull();
         expect(waitingQuestion(run(withLead), [working], [ask({ owner: "lead" })])).toBeNull();
+    });
+});
+
+describe("evidenceLines", () => {
+    const ev = (over: Partial<RunEvidence> = {}): RunEvidence =>
+        ({ capturedts: 1, hash: "h", addtotal: 0, deltotal: 0, runtimems: 0, durationms: 0, ...over }) as RunEvidence;
+    const digest = (over: Partial<DagStatusDigest> = {}): DagStatusDigest =>
+        ({ report: { workerms: 0, answered: 0, forwarded: 0 }, ...over }) as DagStatusDigest;
+    it.each([
+        {
+            name: "a run with no digest reads its changes and no verification",
+            ev: ev({ addtotal: 3, deltotal: 1, files: [{ path: "a.go" } as EvidenceFile] }),
+            digest: undefined,
+            want: ["+3 −1 across 1 file", "verification: none recorded"],
+        },
+        {
+            name: "a linked run leads with its shape, wall and worker time",
+            ev: ev({
+                durationms: 125_000,
+                files: [{ path: "a" }, { path: "b" }] as EvidenceFile[],
+                verifs: [{ result: "pass" }, { result: "fail" }, { result: "pass" }] as EvidenceVerif[],
+            }),
+            digest: digest({
+                shape: { tasks: 4, lanes: 2, longestchain: 3 },
+                report: { workerms: 3_600_000, answered: 0, forwarded: 0 },
+            }),
+            want: [
+                "4 tasks · 2 lanes · 2m wall · 1h0m worker time",
+                "+0 −0 across 2 files",
+                "verification: 2 passed, 1 failed",
+            ],
+        },
+        {
+            name: "unknown verifications and an unverified landing each add their words",
+            ev: ev({ verifs: [{ result: "" }] as EvidenceVerif[] }),
+            digest: digest({ report: { workerms: 0, answered: 0, forwarded: 0, unverified: true } }),
+            want: [
+                "+0 −0 across 0 files",
+                "verification: 0 passed, 0 failed, 1 unknown",
+                "unverified: a landed commit has no test attributed",
+            ],
+        },
+    ])("$name", ({ ev, digest, want }) => {
+        expect(evidenceLines(ev, digest)).toEqual(want);
     });
 });

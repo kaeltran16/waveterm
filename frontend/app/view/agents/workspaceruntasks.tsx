@@ -1,9 +1,10 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Run tab's Tasks view: one box of step rows, Plan review, a row per task in plan order, Final verification. A
-// task's row opens to its body: what it came to, its open question, its files and answered questions, a running
-// worker's latest steps, and Open agent / Open changes. What each says is workspaceruntabmodel.ts'.
+// The Run tab's Tasks view: a finished run's report or evidence (workspacerundone.tsx), then one box of step rows,
+// Plan review, a row per task in plan order, Final verification. A task's row opens to its body: what it came to, its
+// open question, its files and answered questions, a running worker's latest steps, and Open agent / Open changes.
+// What each says is workspaceruntabmodel.ts'.
 
 import { useChangeFlash, useLastShown } from "@/app/element/motionhooks";
 import { changeFlashClass, easeFluidCss, MOTION } from "@/app/element/motiontokens";
@@ -30,6 +31,7 @@ import { runFinished, type RunInfo } from "./runlineage";
 import { loadRunTranscriptPath, runTranscriptPathsAtom } from "./runlineagestore";
 import { AddsDels, StepBox } from "./steprows";
 import { TurnChevron } from "./tooldetailbody";
+import { RunDoneBody } from "./workspacerundone";
 import type { RunViewProps } from "./workspaceruntab";
 import {
     finalRow,
@@ -111,6 +113,7 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
         return (
             <div className="flex flex-col gap-[10px] px-[18px] py-[14px]">
                 {waitAt("top")}
+                <RunDoneBody model={model} info={run} />
                 <span className="text-[12.5px] text-muted">No plan submitted yet, so there are no tasks.</span>
             </div>
         );
@@ -127,6 +130,7 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     return (
         <div className="px-[18px] pb-[18px] pt-[4px]">
             {waitAt("top")}
+            <RunDoneBody model={model} info={run} />
             <div
                 data-workspace-run-tasks
                 className="flex flex-col divide-y divide-edge-faint overflow-hidden rounded-[10px] border border-edge-mid"

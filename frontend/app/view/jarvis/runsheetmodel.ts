@@ -7,6 +7,7 @@
 
 import type { AgentVM } from "../agents/agentsviewmodel";
 import { userOwnedAsks } from "../agents/childaskmodel";
+import { verifCounts } from "../agents/runcompletion";
 import { isTerminal, leadAsker, leadWorker } from "../agents/runmodel";
 import { formatElapsed } from "../orchestrate/dagdigest";
 import {
@@ -178,4 +179,27 @@ export function doneBody(run: Pick<Run, "status" | "report">): "report" | "evide
 export function doneBodyHasDiff(run: Pick<Run, "status" | "report" | "evidence">): boolean {
     const body = doneBody(run);
     return body === "report" || (body === "evidence" && run.evidence != null);
+}
+
+// a done run's sealed evidence as the evidence body prints it: shape and times, lines changed, verification, and
+// the unverified warning. digest is the linked run's dag digest, absent for a run without a graph.
+export function evidenceLines(ev: RunEvidence, digest: DagStatusDigest | undefined): string[] {
+    const files = ev.files ?? [];
+    const verifs = ev.verifs ?? [];
+    const counts = verifCounts(verifs);
+    const shape = digest?.shape;
+    return [
+        [
+            shape != null ? `${shape.tasks} tasks · ${shape.lanes} lanes` : null,
+            ev.durationms ? `${formatElapsed(ev.durationms)} wall` : null,
+            digest?.report?.workerms ? `${formatElapsed(digest.report.workerms)} worker time` : null,
+        ]
+            .filter(Boolean)
+            .join(" · "),
+        `+${ev.addtotal} −${ev.deltotal} across ${files.length} ${files.length === 1 ? "file" : "files"}`,
+        verifs.length > 0
+            ? `verification: ${counts.pass} passed, ${counts.fail} failed${counts.unknown ? `, ${counts.unknown} unknown` : ""}`
+            : "verification: none recorded",
+        digest?.report?.unverified ? "unverified: a landed commit has no test attributed" : null,
+    ].filter((l): l is string => !!l);
 }
