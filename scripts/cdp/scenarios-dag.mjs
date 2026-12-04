@@ -584,10 +584,8 @@ async function dagLifecycleWaysIn(h, ctx, rec, runId, dagId) {
 const TAB_RUN_ID = `(document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')?.getAttribute("data-workspace-run") ?? null)`;
 const HIDDEN_RUN_STATE = `
     const S = await mod("app/store/jotaiStore.ts");
-    const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
     const C = await mod("app/view/agents/channelsstore.ts");
     return {
-        active: S.globalStore.get(J.activeRunIdAtom),
         listed: S.globalStore.get(C.activeChannelRunsAtom).map((r) => r.id),
     };
 `;

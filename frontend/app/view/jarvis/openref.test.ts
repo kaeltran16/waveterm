@@ -64,7 +64,7 @@ import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
 import { effortDetailAtom } from "./effortstore";
 import { hubNarrowAtom, openHubTab } from "./jarvisstore";
-import { activeRunIdAtom, recordDetailAtom } from "./jarvissubjectstore";
+import { recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
     landOnBoardsFrom,
@@ -127,7 +127,6 @@ beforeEach(() => {
     stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
     globalStore.set(hubNarrowAtom, false);
     globalStore.set(pendingDecisionAnchorAtom, null);
-    globalStore.set(activeRunIdAtom, {});
     globalStore.set(recordDetailAtom, {});
     globalStore.set(effortDetailAtom, new Map());
     globalStore.set(peekItemAtom, null);
@@ -1054,7 +1053,6 @@ describe("brainstorm landing", () => {
 function selections(model: AgentsViewModel) {
     return {
         hub: globalStore.get(workspaceAtom(HUB_PANE)),
-        runIds: globalStore.get(activeRunIdAtom),
         channel: globalStore.get(activeChannelIdAtom),
         anchor: globalStore.get(pendingDecisionAnchorAtom),
         focus: globalStore.get(model.focusIdAtom),
@@ -1065,7 +1063,6 @@ function selections(model: AgentsViewModel) {
 // priors that are not the defaults, so a write of the default would still show
 function seedSelections(model: AgentsViewModel): void {
     stepWorkspace(HUB_PANE, () => ({ ...EMPTY_WORKSPACE, tabs: [{ kind: "history" }], active: "history" }));
-    globalStore.set(activeRunIdAtom, { "c-prior": "r-prior" });
     globalStore.set(activeChannelIdAtom, "c-prior");
     globalStore.set(pendingDecisionAnchorAtom, "dec-prior");
     globalStore.set(model.focusIdAtom, "t0");

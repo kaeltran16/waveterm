@@ -1,8 +1,8 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Jarvis surface's per-kind stores: a record's detail, scope and runs, a channel's active run and draft, and the
-// last record persisted for Hub's boot restore. Module-scope so they survive the surface unmount on nav switch, and
+// The Jarvis surface's per-kind stores: a record's detail, scope and runs, and the last record persisted for Hub's
+// boot restore. Module-scope so they survive the surface unmount on nav switch, and
 // each stays the single source of truth for its own detail.
 
 import { globalStore } from "@/app/store/jotaiStore";
@@ -75,11 +75,6 @@ export async function reloadRecordScope(dossierId: string): Promise<void> {
     globalStore.set(recordRunsAtom, { ...globalStore.get(recordRunsAtom), [dossierId]: runs });
 }
 
-// keyed by channel id: each channel returns to the run it was showing
-export const activeRunIdAtom = atom<Record<string, string | undefined>>({}) as PrimitiveAtom<
-    Record<string, string | undefined>
->;
-
 // A record's detail, keyed by dossier id — the ONLY cache of it. Both readers use this: the record
 // subject (the record the user selected) and a channel's record band (the record its run is attributed
 // to, usually a different one). It was two atoms, and only one of them was invalidated on write, so
@@ -105,11 +100,6 @@ function setRecordDetailError(dossierId: string, error: string | null): void {
     const next = { ...prev };
     delete next[dossierId];
     globalStore.set(recordDetailErrorAtom, next);
-}
-
-export function setActiveRunId(channelId: string, runId: string | undefined): void {
-    const prev = globalStore.get(activeRunIdAtom);
-    globalStore.set(activeRunIdAtom, { ...prev, [channelId]: runId });
 }
 
 // The cache-guarded read: a band that opens the same record twice must not refetch it. Every mutation
