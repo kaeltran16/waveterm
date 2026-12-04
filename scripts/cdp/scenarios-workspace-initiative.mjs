@@ -1,5 +1,7 @@
 // Scenario `workspace-initiative`: the workspace pane's Initiative tab (Tasks 1 and 4 of
-// docs/superpowers/plans/2026-11-20-workspace-surfaces.md; spec 2026-11-20-workspace-surfaces-design.md). The roster is a
+// docs/superpowers/plans/2026-11-20-workspace-surfaces.md; spec 2026-11-20-workspace-surfaces-design.md), drawn as the
+// initiative's overview (docs/superpowers/plans/2026-12-04-conductor-pane.md): chunks in groups, each with a marker
+// and no status word. The roster is a
 // fixture claude agent backed by a real tab with no controller, in the Rendered view, tagged with a real initiative made
 // over RPC: 9 chunks, 6 done, chunk 6 active with 5 notes, the rest pending. Its transcript holds a `wsh effort chunk status ... done`
 // card. The steps click the header's initiative chip and the card's Open link, toggle a chunk's notes, change a chunk
@@ -57,6 +59,8 @@ const OTHER = 1;
 // the pending chunk the refresh step finishes
 const REFRESHED = 5;
 
+const PENDING = [5, 8];
+
 const label = (n) => CHUNKS[n - 1];
 
 const page = (h, body) =>
@@ -85,7 +89,11 @@ const READ_BODY = `const body = ${BODY};
         notesShown: rows.filter((r) => notesOf(r) != null).map((r) => Number(r.getAttribute("data-workspace-initiative-chunk"))),
         notes: open.length === 1 ? notesOf(open[0])?.querySelectorAll(":scope > div").length ?? 0 : -1,
         older: open.length === 1 ? notesOf(open[0])?.querySelector("[data-workspace-initiative-older]")?.textContent.trim() ?? null : null,
-        statuses: rows.map((r) => r.querySelector("[data-workspace-initiative-status]")?.textContent.trim() ?? null),
+        markers: Object.fromEntries(rows.map((r) => [r.getAttribute("data-workspace-initiative-chunk"), r.getAttribute("data-overview-marker")])),
+        groups: Object.fromEntries([...(body?.querySelectorAll("[data-overview-group]") ?? [])].map((g) => [
+            g.getAttribute("data-overview-group"),
+            [...g.querySelectorAll("[data-workspace-initiative-chunk]")].map((r) => Number(r.getAttribute("data-workspace-initiative-chunk"))),
+        ])),
     };`;
 
 export const workspaceInitiative = {
@@ -169,7 +177,7 @@ export const workspaceInitiative = {
         const read = () => page(h, READ_BODY);
         const tabsOf = () => page(h, `return { tabs: ws(${A}).tabs.map((t) => t.kind), active: ws(${A}).active, tabOpen: ws(${A}).tabs.find((t) => t.kind === "initiative")?.open };`);
 
-        await step("initiative from header chip: a plain click opens the tab beside the transcript, the active chunk's 3 latest notes open", async () => {
+        await step("initiative from header chip: a plain click opens the tab beside the transcript, chunks in In progress / Next / Done with their markers, the active chunk's 3 latest notes open", async () => {
             await h.ev(`${CHIP}.click()`);
             const drawn = await polishWaitFor(h, `${BODY}?.querySelector("[data-workspace-initiative-progress]") != null`, WAIT_MS);
             await polishNap(SETTLE_MS);
@@ -196,6 +204,12 @@ export const workspaceInitiative = {
                 f.progress === `${DONE.length} of 9 chunks done` &&
                 f.segments === 9 &&
                 f.rows === 9 &&
+                f.groups["In progress"]?.join(",") === String(ACTIVE) &&
+                f.groups.Next?.join(",") === PENDING.join(",") &&
+                f.groups.Done?.join(",") === DONE.join(",") &&
+                f.markers[ACTIVE] === "dot" &&
+                PENDING.every((n) => f.markers[n] === "ring") &&
+                DONE.every((n) => f.markers[n] === "check") &&
                 f.open.length === 1 &&
                 f.open[0] === ACTIVE &&
                 f.notes === 3 &&
@@ -270,34 +284,36 @@ export const workspaceInitiative = {
                 author: "agent",
                 ops: [{ op: "setChunkStatus", chunk: label(REFRESHED), status: "done" }],
             });
-            const moved = await polishWaitFor(
-                h,
-                `${chunkSel(REFRESHED)}?.querySelector("[data-workspace-initiative-status]")?.textContent.trim() === "done"`,
-                WAIT_MS
-            );
+            const moved = await polishWaitFor(h, `${chunkSel(REFRESHED)}?.getAttribute("data-overview-marker") === "check"`, WAIT_MS);
             const f = { ...(await read()), sameDocument: await h.ev(`window.__wiNoReload === true`) };
-            const ok = moved && f.sameDocument && f.progress === `${DONE.length + 1} of 9 chunks done` && f.rows === 9;
+            const ok =
+                moved &&
+                f.sameDocument &&
+                f.progress === `${DONE.length + 1} of 9 chunks done` &&
+                f.rows === 9 &&
+                f.groups.Done?.includes(REFRESHED) &&
+                f.groups.Next?.join(",") === PENDING.filter((n) => n !== REFRESHED).join(",");
             return [ok, { moved, ...f }];
         });
 
-        await step("initiative narrow: at a 360px pane no status words show and every chunk row does", async () => {
+        await step("initiative narrow: at a 360px pane every chunk row shows, none wider than the pane", async () => {
             await page(h, `globalStore.set(W.workspaceWidthAtom, ${NARROW_PX}); return true;`);
             await polishNap(SETTLE_MS);
             const f = await h.ev(`(() => {
                 const body = ${BODY};
                 const list = body?.querySelector('[role="list"]')?.getBoundingClientRect();
                 const rows = [...(body?.querySelectorAll("[data-workspace-initiative-chunk]") ?? [])].map((r) => r.getBoundingClientRect());
-                const words = [...(body?.querySelectorAll("[data-workspace-initiative-status]") ?? [])];
+                const right = body?.getBoundingClientRect().right ?? 0;
                 return {
                     width: Math.round(body?.getBoundingClientRect().width ?? 0),
                     rows: rows.length,
                     rowsInside: list ? rows.filter((r) => r.height > 0 && r.top >= list.top - 1 && r.bottom <= list.bottom + 1).length : -1,
-                    wordsShown: words.filter((w) => getComputedStyle(w).display !== "none").length,
+                    rowsWide: rows.filter((r) => r.right > right + 1).length,
                 };
             })()`);
             await h.shot("cdp-shots/workspace-initiative-narrow.png");
             await page(h, `globalStore.set(W.workspaceWidthAtom, ${DEFAULT_PX}); return true;`);
-            const ok = f.width > 0 && f.width <= NARROW_PX && f.rows === 9 && f.rowsInside === 9 && f.wordsShown === 0;
+            const ok = f.width > 0 && f.width <= NARROW_PX && f.rows === 9 && f.rowsInside === 9 && f.rowsWide === 0;
             return [ok, f];
         });
 
