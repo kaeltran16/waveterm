@@ -48,6 +48,10 @@ const DOT_TONE: Record<AutonomyBand["tone"], string> = {
 const PRIMARY_BTN =
     "cursor-pointer rounded-[6px] border border-accent/45 bg-accentbg px-[9px] py-[3px] text-[10.5px] font-semibold text-accent-soft hover:text-accent-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
+// quieter than SMALL_BTN at rest, red on hover like the footer's Delete
+const LEAVE_BTN =
+    "flex-none cursor-pointer rounded-[6px] border border-border bg-transparent px-2 py-[3px] font-mono text-[10.5px] font-semibold text-ink-mid hover:border-error/50 hover:text-error focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-50";
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 // what the initiative has spent, scanned once per opened initiative over the days since it was created
@@ -180,6 +184,18 @@ export function AutonomyBandView({
                 {band.when !== "" ? (
                     <span className="flex-none font-mono text-[10.5px] text-muted">{band.when}</span>
                 ) : null}
+                {/* set apart from the everyday controls: it closes a live session once the undo window passes */}
+                <button
+                    type="button"
+                    disabled={busy}
+                    data-jarvis-autonomy-leave
+                    title="Leave conductor mode: the conductor's tab closes, its workers keep running"
+                    onClick={leave}
+                    className={LEAVE_BTN}
+                >
+                    Make manual
+                </button>
+                <span aria-hidden className="h-3.5 w-px flex-none bg-edge-strong" />
                 {conductorTab != null ? (
                     <button
                         type="button"
@@ -193,16 +209,6 @@ export function AutonomyBandView({
                         Go to it
                     </button>
                 ) : null}
-                <button
-                    type="button"
-                    disabled={busy}
-                    data-jarvis-autonomy-leave
-                    title="Leave conductor mode: the conductor's tab closes, its workers keep running"
-                    onClick={leave}
-                    className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
-                >
-                    Make manual
-                </button>
                 {/* the control swapping steps forward, as a sequence does (moment 10) */}
                 <StepSwap stepKey={a.state} dir={1} className="flex flex-none items-center gap-[6px]">
                     {band.controls.map((c) => (

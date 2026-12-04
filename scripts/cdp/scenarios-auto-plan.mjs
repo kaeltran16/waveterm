@@ -261,6 +261,10 @@ export const autoPlan = {
                 sent.push(data);
                 return {};
             };
+            const leaveBtn = document.querySelector("[data-jarvis-autonomy-band] [data-jarvis-autonomy-leave]");
+            const goBtn = document.querySelector("[data-jarvis-autonomy-band] [data-jarvis-autonomy-go]");
+            // it closes a session, so it must not read like Go to it beside it
+            const distinct = leaveBtn != null && goBtn != null && getComputedStyle(leaveBtn).color !== getComputedStyle(goBtn).color;
             const press = () => document.querySelector("[data-jarvis-autonomy-band] [data-jarvis-autonomy-leave]")?.click();
             const toast = () => document.querySelector("[data-jarvis-brief-toast]");
             press();
@@ -276,14 +280,15 @@ export const autoPlan = {
             // the first toast is still leaving, so read the one that follows it
             const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
             await until(() => toasts().some((t) => t.startsWith("Manual")), 2000);
-            return { offered, afterUndo, sent, done: toasts().find((t) => t.startsWith("Manual")) ?? toasts().join(" | ") };
+            return { distinct, offered, afterUndo, sent, done: toasts().find((t) => t.startsWith("Manual")) ?? toasts().join(" | ") };
         `);
         await h.shot("cdp-shots/auto-plan-8-manual.png");
         await releaseRpc(h, "EffortAutoCommand");
         steps.push({
-            step: "8. Make manual offers Undo and sends nothing when undone; past the window it sends leave for the initiative and names the branch it keeps",
+            step: "8. Make manual reads apart from Go to it, offers Undo and sends nothing when undone; past the window it sends leave for the initiative and names the branch it keeps",
             ok:
-                manual?.offered.includes("Making manual") &&
+                manual?.distinct === true &&
+                manual.offered.includes("Making manual") &&
                 manual.afterUndo === 0 &&
                 manual.done.startsWith("Manual · branch wave/") &&
                 !manual.done.includes("undefined") &&
