@@ -16,43 +16,6 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// stubLeadTabDelete makes DeleteTab queue the workspace and tab updates it would, then return err.
-func stubLeadTabDelete(t *testing.T, err error) *[]waveobj.UpdatesRtnType {
-	t.Helper()
-	oldDelete, oldSend := deleteTab, sendLeadTabUpdates
-	restoreAfterStages(t, func() { deleteTab, sendLeadTabUpdates = oldDelete, oldSend })
-	deleteTab = func(ctx context.Context, workspaceId, tabId string, _ bool) (string, error) {
-		waveobj.ContextAddUpdate(ctx, waveobj.WaveObjUpdate{UpdateType: waveobj.UpdateType_Update, OType: waveobj.OType_Workspace, OID: workspaceId})
-		waveobj.ContextAddUpdate(ctx, waveobj.WaveObjUpdate{UpdateType: waveobj.UpdateType_Delete, OType: waveobj.OType_Tab, OID: tabId})
-		return "", err
-	}
-	var sent []waveobj.UpdatesRtnType
-	sendLeadTabUpdates = func(u waveobj.UpdatesRtnType) { sent = append(sent, u) }
-	return &sent
-}
-
-// the app drops a tab only on a broadcast workspace update; without one the closed lead stays a frozen row
-func TestDeleteLeadTabBroadcastsTheWorkspaceChange(t *testing.T) {
-	sent := stubLeadTabDelete(t, nil)
-	if err := deleteLeadTab(context.Background(), "ws-1", "lead-tab"); err != nil {
-		t.Fatal(err)
-	}
-	if len(*sent) != 1 || len((*sent)[0]) != 2 {
-		t.Fatalf("want one broadcast of the workspace and tab updates, got %+v", *sent)
-	}
-}
-
-// a DeleteTab that fails part-way may already have closed the blocks, so what it did is still broadcast
-func TestDeleteLeadTabBroadcastsAfterAFailure(t *testing.T) {
-	sent := stubLeadTabDelete(t, errors.New("boom"))
-	if err := deleteLeadTab(context.Background(), "ws-1", "lead-tab"); err == nil {
-		t.Fatal("the delete error must be returned")
-	}
-	if len(*sent) != 1 {
-		t.Fatalf("want the partial updates broadcast, got %d broadcasts", len(*sent))
-	}
-}
-
 // stubBlockShellStatus fakes the block controller's process status, "" meaning it has no controller.
 func stubBlockShellStatus(t *testing.T, status string) {
 	t.Helper()
@@ -162,7 +125,7 @@ func TestShouldCloseBoundedLeadThatHasNoDag(t *testing.T) {
 // (run 5d361309). A terminal run says the work is done, not that the turn is over.
 func TestMaybeCloseOrchestratorLeadKeepsATabWhoseLeadIsStillRunning(t *testing.T) {
 	stubBlockShellStatus(t, blockcontroller.Status_Running)
-	sent := stubLeadTabDelete(t, nil)
+	deleted := stubTabDeletes(t, "")
 	owner, g := deadLeadFixture(t)
 	owner.Status = jarvis.RunStatus_Done
 
@@ -170,8 +133,8 @@ func TestMaybeCloseOrchestratorLeadKeepsATabWhoseLeadIsStillRunning(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok || len(*sent) != 0 {
-		t.Fatalf("a mid-turn lead's tab must survive: closed=%v broadcasts=%d", ok, len(*sent))
+	if ok || len(*deleted) != 0 {
+		t.Fatalf("a mid-turn lead's tab must survive: closed=%v deletes=%d", ok, len(*deleted))
 	}
 }
 
@@ -181,7 +144,7 @@ func TestMaybeCloseOrchestratorLeadKeepsATabWhoseLeadIsStillRunning(t *testing.T
 // lose — leaving the tab behind exactly as before.
 func TestCloseOrchestratorLeadOnExitClosesABoundedLeadDespiteAStaleRunningStatus(t *testing.T) {
 	stubBlockShellStatus(t, blockcontroller.Status_Running)
-	sent := stubLeadTabDelete(t, nil)
+	deleted := stubTabDeletes(t, "")
 	owner, _ := deadLeadFixture(t)
 	owner.Status = jarvis.RunStatus_Done
 
@@ -189,14 +152,14 @@ func TestCloseOrchestratorLeadOnExitClosesABoundedLeadDespiteAStaleRunningStatus
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ok || len(*sent) != 1 {
-		t.Fatalf("a bounded run's lead tab must be collected on exit: closed=%v broadcasts=%d", ok, len(*sent))
+	if !ok || len(*deleted) != 1 {
+		t.Fatalf("a bounded run's lead tab must be collected on exit: closed=%v deletes=%d", ok, len(*deleted))
 	}
 }
 
 // keeponexit exists for exactly this: a lead that exits while its dag still has work keeps its tab.
 func TestCloseOrchestratorLeadOnExitKeepsALeadWhoseDagStillRuns(t *testing.T) {
-	sent := stubLeadTabDelete(t, nil)
+	deleted := stubTabDeletes(t, "")
 	owner, g := deadLeadFixture(t)
 	owner.Status = jarvis.RunStatus_Done
 	g.Status = DagStatus_Running
@@ -206,8 +169,8 @@ func TestCloseOrchestratorLeadOnExitKeepsALeadWhoseDagStillRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok || len(*sent) != 0 {
-		t.Fatalf("children still need the tab: closed=%v broadcasts=%d", ok, len(*sent))
+	if ok || len(*deleted) != 0 {
+		t.Fatalf("children still need the tab: closed=%v deletes=%d", ok, len(*deleted))
 	}
 }
 
@@ -226,15 +189,15 @@ func TestCloseLeadIfTurnFinishedRun(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			sent := stubLeadTabDelete(t, nil)
+			deleted := stubTabDeletes(t, "")
 			owner, _ := deadLeadFixture(t)
 			owner.Status, owner.StatusTs = jarvis.RunStatus_Done, tc.statusTs
 			ok, err := closeLeadIfTurnFinishedRun(context.Background(), owner, nil, turnStart)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ok != tc.want || (len(*sent) == 1) != tc.want {
-				t.Fatalf("closed=%v broadcasts=%d, want closed=%v", ok, len(*sent), tc.want)
+			if ok != tc.want || (len(*deleted) == 1) != tc.want {
+				t.Fatalf("closed=%v deletes=%d, want closed=%v", ok, len(*deleted), tc.want)
 			}
 		})
 	}
@@ -285,8 +248,8 @@ func childTabsFixture(t *testing.T, leadStatus string, childStatuses ...string) 
 // stubTabDeletes records each tab the deletion seam is asked to delete, failing the delete of failTab.
 func stubTabDeletes(t *testing.T, failTab string) *[]string {
 	t.Helper()
-	oldDelete, oldSend := deleteTab, sendLeadTabUpdates
-	t.Cleanup(func() { deleteTab, sendLeadTabUpdates = oldDelete, oldSend })
+	oldDelete := deleteTab
+	restoreAfterStages(t, func() { deleteTab = oldDelete })
 	var deleted []string
 	deleteTab = func(_ context.Context, _, tabId string, _ bool) (string, error) {
 		deleted = append(deleted, tabId)
@@ -295,7 +258,6 @@ func stubTabDeletes(t *testing.T, failTab string) *[]string {
 		}
 		return "", nil
 	}
-	sendLeadTabUpdates = func(waveobj.UpdatesRtnType) {}
 	return &deleted
 }
 

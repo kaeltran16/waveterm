@@ -110,7 +110,8 @@ var agentsCloseCmd = &cobra.Command{
 	Long: `Close the tab of a worker you started with 'wsh agents start', once you have read its answer and are
 finished with it, instead of leaving it for Arc to close later. Only the agent that started a worker closes
 it, and only once it has stopped with nothing left to deliver: no notice owed or held, no unacknowledged
-orphan answer and no worker tab of its own. The error says what keeps it open.`,
+orphan answer and no worker tab of its own. The error says what keeps it open. Closing it also detaches it
+from the initiative chunk it was attached to; the chunk keeps its status.`,
 	Args:    cobra.ExactArgs(1),
 	PreRunE: preRunSetupRpcClient,
 	RunE:    agentsCloseRun,
@@ -265,8 +266,13 @@ func agentsCloseRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	return wshclient.AgentsCloseCommand(RpcClient, wshrpc.CommandAgentsCloseData{Tab: args[0], FromORef: from.String()},
+	err = wshclient.AgentsCloseCommand(RpcClient, wshrpc.CommandAgentsCloseData{Tab: args[0], FromORef: from.String()},
 		&wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
+	if err != nil {
+		return err
+	}
+	fmt.Printf("closed worker %s\n", args[0])
+	return nil
 }
 
 func agentsSendRun(cmd *cobra.Command, args []string) error {
