@@ -32,12 +32,13 @@ const (
 
 // OwnerInfo is what the server knows about an owner that the registry does not.
 type OwnerInfo struct {
-	Kind    string // wshrpc.ResMonOwner_*
-	Label   string // the tab name; for a run worker or command, the run's title
-	RunId   string // the orchestrator run a worker or command belongs to
-	Role    string // its place in that run: "Lead", "Task 2", "Task 2 Verify"
-	Runtime string // claude | pi | ""
-	Agent   bool   // the block's tab has session:agent: decides the core rule
+	Kind     string // wshrpc.ResMonOwner_*
+	Label    string // the tab name; for a run worker or command, the run's title; under a conductor, the initiative's
+	RunId    string // the orchestrator run a worker or command belongs to
+	EffortId string // the autonomous initiative whose conductor, or a worker under it, owns the tab
+	Role     string // its place in that run: "Lead", "Task 2", "Task 2 Verify"; under a conductor, "Conductor" or the worker's task
+	Runtime  string // claude | pi | ""
+	Agent    bool   // the block's tab has session:agent: decides the core rule
 }
 
 type Resolver func(ctx context.Context, o jobobject.Owner) OwnerInfo

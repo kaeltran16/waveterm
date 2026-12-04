@@ -4,10 +4,13 @@
 package wshserver
 
 import (
+	"cmp"
 	"context"
 	"log"
 	"strings"
 
+	"github.com/wavetermdev/waveterm/pkg/conductor"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/resmon"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
@@ -19,7 +22,10 @@ import (
 const (
 	resMonClosedTab   = "Closed tab"
 	resMonRunFallback = "Orchestrator run" // runTitle's fallback in frontend/app/view/agents/runlineage.ts
+	// an initiative whose file is gone or unreadable
+	resMonConductorFallback = "Autonomous initiative"
 
+	resMonRoleConductor    = "Conductor"
 	resMonRoleLead         = "Lead"
 	resMonRoleWorker       = "Worker"
 	resMonRoleReviewer     = "Reviewer"
@@ -84,8 +90,26 @@ func resolveResMonOwner(ctx context.Context, o jobobject.Owner) resmon.OwnerInfo
 	if run, _, ok := ownerRunForBlock(ctx, "block:"+o.Id); ok {
 		info.Kind = wshrpc.ResMonOwner_RunWorker
 		info.Label, info.RunId, info.Role = resMonWorkerPlace(ctx, run)
+	} else if effortId, ok := conductor.EffortOf(ctx, "block:"+o.Id); ok {
+		info.EffortId = effortId
+		info.Label, info.Role = resMonConductorPlace(ctx, effortId, tab)
 	}
 	return info
+}
+
+// resMonConductorPlace is the initiative's title, and the tab's role under its conductor: the conductor itself, or
+// a worker by its tab name (the task it was started for).
+func resMonConductorPlace(ctx context.Context, effortId string, tab *waveobj.Tab) (title, role string) {
+	title = resMonConductorFallback
+	if e, err := effortstore.Get(ctx, effortId); err != nil {
+		log.Printf("resmon: loading initiative %s: %v", effortId, err)
+	} else if t := strings.TrimSpace(e.Title); t != "" {
+		title = t
+	}
+	if tab.Meta.HasKey(waveobj.MetaKey_SessionConductor) {
+		return title, resMonRoleConductor
+	}
+	return title, cmp.Or(strings.TrimSpace(tab.Name), resMonRoleWorker)
 }
 
 func resMonTask(id string) string {

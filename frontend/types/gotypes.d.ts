@@ -3690,6 +3690,7 @@ declare global {
         ownerid?: string;
         label: string;
         runid?: string;
+        effortid?: string;
         role?: string;
         runtime?: string;
         killable: boolean;

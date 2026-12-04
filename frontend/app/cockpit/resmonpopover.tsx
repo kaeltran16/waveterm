@@ -14,7 +14,7 @@ import { liveAgentBaseAtom, liveTerminalsAtom } from "@/app/view/agents/liveagen
 import { RuntimeMark } from "@/app/view/agents/runtimemark";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { AppWindow, ChevronRight, CircleAlert, SquareTerminal, Workflow, X } from "lucide-react";
+import { AppWindow, ChevronRight, CircleAlert, Compass, SquareTerminal, Workflow, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
     fmtAge,
@@ -140,17 +140,21 @@ const ICON_SLOT = "flex h-[13px] w-[13px] shrink-0 items-center justify-center";
 
 function RuntimeIcon({ runtime }: { runtime: string | undefined }) {
     if (!runtime) {
-        return <SquareTerminal size={ICON} strokeWidth={2} aria-hidden className="text-ink-mid" />;
+        return <SquareTerminal size={ICON} strokeWidth={2} aria-hidden className="text-accent" />;
     }
     return <RuntimeMark runtime={runtime} imageClassName="h-[13px] w-[13px]" className="text-[11px] leading-none" />;
 }
 
 function ViewIcon({ v }: { v: ResMonView }) {
     if (v.kind === "arc") {
-        return <AppWindow size={ICON} strokeWidth={2} aria-hidden className="text-secondary" />;
+        return <AppWindow size={ICON} strokeWidth={2} aria-hidden className="text-accent" />;
     }
     if (v.kind === "run") {
-        return <Workflow size={ICON} strokeWidth={2} aria-hidden className="text-ink-mid" />;
+        return <Workflow size={ICON} strokeWidth={2} aria-hidden className="text-accent" />;
+    }
+    // the Agent tree's conductor mark
+    if (v.kind === "conductor") {
+        return <Compass size={ICON} strokeWidth={2} aria-hidden className="text-accent" />;
     }
     return <RuntimeIcon runtime={v.runtime} />;
 }
@@ -245,7 +249,13 @@ function MemberBlock({
                     <span className={ICON_SLOT}>
                         <RuntimeIcon runtime={m.g.ownerkind === "runcmd" ? undefined : m.g.runtime} />
                     </span>
-                    <span className="whitespace-nowrap text-[12px] font-semibold text-secondary">{m.role}</span>
+                    {/* a conductor's worker is named by its task: a short role keeps its width, a long one is capped */}
+                    <span
+                        title={m.role}
+                        className="max-w-[45%] shrink-0 truncate text-[12px] font-semibold text-secondary"
+                    >
+                        {m.role}
+                    </span>
                     <span className="truncate font-mono text-[11px] text-ink-mid">{memberCommand(m)}</span>
                     {m.folded.length > 0 && (
                         <span

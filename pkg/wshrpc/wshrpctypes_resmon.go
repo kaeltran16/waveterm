@@ -30,13 +30,14 @@ const (
 type CommandResMonSnapshotData struct{}
 
 type ResMonGroup struct {
-	Key       string        `json:"key"`               // "arc", or "job:<rootpid>:<root createts>"; stable for the job's life
-	OwnerKind string        `json:"ownerkind"`         // ResMonOwner_*
-	OwnerId   string        `json:"ownerid,omitempty"` // block id (agenttab, runworker), run id (runcmd), "" for arc
-	Label     string        `json:"label"`             // the tab name; the run's title for a run worker or command
-	RunId     string        `json:"runid,omitempty"`   // the orchestrator run of a run worker or command: the popover groups by it
-	Role      string        `json:"role,omitempty"`    // a run member's place in its run: "Lead", "Task 2", "Task 2 Verify"
-	Runtime   string        `json:"runtime,omitempty"` // claude | pi: the tab's session:agent, for the swatch
+	Key       string        `json:"key"`                // "arc", or "job:<rootpid>:<root createts>"; stable for the job's life
+	OwnerKind string        `json:"ownerkind"`          // ResMonOwner_*
+	OwnerId   string        `json:"ownerid,omitempty"`  // block id (agenttab, runworker), run id (runcmd), "" for arc
+	Label     string        `json:"label"`              // the tab name; the run's title for a run worker or command; the initiative's title under a conductor
+	RunId     string        `json:"runid,omitempty"`    // the orchestrator run of a run worker or command: the popover groups by it
+	EffortId  string        `json:"effortid,omitempty"` // the autonomous initiative of a conductor's tab or a worker under it: the popover groups by it
+	Role      string        `json:"role,omitempty"`     // a run member's place in its run: "Lead", "Task 2", "Task 2 Verify"; "Conductor" or a worker's task
+	Runtime   string        `json:"runtime,omitempty"`  // claude | pi: the tab's session:agent, for the swatch
 	Killable  bool          `json:"killable"`
 	Cpu       float64       `json:"cpu"`
 	Mem       int64         `json:"mem"`

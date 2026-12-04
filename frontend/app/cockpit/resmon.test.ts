@@ -108,6 +108,22 @@ const verify = group(
     { runid: "r1", role: "Verify", cpu: 1, mem: 10 * MB }
 );
 
+const conductor = group(
+    "job:30100:1",
+    "agenttab",
+    "Cache rework",
+    [proc(30100, 0, "claude.exe", { tag: "agent", createts: 10 }), proc(30140, 1, "bash.exe")],
+    { effortid: "e1", role: "Conductor", runtime: "claude", cpu: 4, mem: 20 * MB }
+);
+
+const conductorWorker = group(
+    "job:30200:1",
+    "agenttab",
+    "Cache rework",
+    [proc(30200, 0, "claude.exe", { tag: "agent", createts: 20 })],
+    { effortid: "e1", role: "Split the cache reader", runtime: "claude", cpu: 1, mem: 10 * MB }
+);
+
 const snap = (extra: Partial<ResMonSnapshotData> = {}): ResMonSnapshotData => ({
     supported: true,
     ready: true,
@@ -203,6 +219,11 @@ describe("buildViews", () => {
         expect(run).toMatchObject({ label: "cache-miss notice", cpu: 3, mem: 30 * MB, procs: 7 });
         expect(run.members.map((m) => m.role)).toEqual(["Task 2", "Verify"]);
     });
+    it("groups a conductor and the workers under it into one view by initiative, in the order they started", () => {
+        const [, cv] = buildViews([arc, conductorWorker, conductor]);
+        expect(cv).toMatchObject({ key: "effort:e1", kind: "conductor", label: "Cache rework", cpu: 5, procs: 3 });
+        expect(cv.members.map((m) => m.role)).toEqual(["Conductor", "Split the cache reader"]);
+    });
     it("orders a run's members by when they started", () => {
         const late = group(
             "job:9:1",
@@ -289,8 +310,16 @@ describe("headers and member lines", () => {
         expect(viewHeader(solo, undefined).detail).toBe("Run · 1 agent · 5 processes");
         expect(viewHeader(arcView, undefined)).toEqual({ title: "Arc", detail: "App, read-only · 2 processes" });
     });
+    it("titles a conductor by its initiative and counts the conductor and its workers as agents", () => {
+        const cv = buildViews([conductor, conductorWorker])[0];
+        expect(viewHeader(cv, "ignored")).toEqual({
+            title: "Cache rework",
+            detail: "Conductor · 2 agents · 3 processes",
+        });
+    });
     it("sums up runs, tabs and processes, leaving out a kind with none", () => {
         expect(viewsSummary(views)).toBe("1 run · 1 agent tab · 16 processes");
+        expect(viewsSummary(buildViews([arc, conductor]))).toBe("1 conductor · 4 processes");
         expect(viewsSummary([arcView])).toBe("2 processes");
     });
     it("shows an agent by its runtime and a command by its command line", () => {

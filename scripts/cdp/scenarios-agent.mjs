@@ -1809,6 +1809,24 @@ function resmonFixture(now = Date.now()) {
     };
 }
 
+const RESMON_CONDUCTOR_KEY = "effort:e-1";
+
+// an autonomous initiative's conductor and one worker it started: two tabs, one view
+function resmonConductorGroups(now) {
+    const place = (role) => ({ effortid: "e-1", role });
+    return [
+        { ...resmonGroup("job:30100", "agenttab", "Cache rework", "claude", true, resmonRows(now, [
+            [30100, 0, "claude.exe", "", 0.4, 352, { tag: "agent", ageMin: 70 }],
+            [30108, 1, "conhost.exe", "", 0.0, 9, { tag: "console", ageMin: 70 }],
+            [30140, 1, "bash.exe", "-c wsh runs wait", 0.0, 6, { ageMin: 3 }],
+        ])), ...place("Conductor") },
+        { ...resmonGroup("job:30200", "agenttab", "Cache rework", "claude", true, resmonRows(now, [
+            [30200, 0, "claude.exe", "", 2.3, 410, { tag: "agent", ageMin: 12 }],
+            [30208, 1, "conhost.exe", "", 0.0, 9, { tag: "console", ageMin: 12 }],
+        ])), ...place("Split the cache reader") },
+    ];
+}
+
 const resmonSet = (h, snap) => h.ev(`window.__resmonFixture.set(${JSON.stringify(snap)})`);
 const resmonArm = (h, outcome) => h.ev(`window.__resmonFixture.killOutcome(${JSON.stringify(outcome)})`);
 const resmonClick = (expr) => `(() => { const el = ${expr}; if (!el) return false; el.click(); return true; })()`;
@@ -2298,6 +2316,29 @@ export const resmonMain = {
         await shot("8-outside-click");
         rec("8. a click outside the popover and the readout closes it", reopened && gone8,
             `reopened=${reopened} closed=${gone8}`);
+
+        const conducted = resmonFixture();
+        conducted.groups.push(...resmonConductorGroups(Date.now()));
+        await resmonSet(h, conducted);
+        await h.ev(resmonClick(resmonReadout(RESMON_FOOTER)));
+        await resmonNap(RESMON_REVEAL_MS);
+        await h.ev(resmonClick(resmonChevron(RESMON_CONDUCTOR_KEY)));
+        await resmonNap(200);
+        const s9 = await resmonPopover(h);
+        const cv = s9?.groups.find((g) => g.key === RESMON_CONDUCTOR_KEY);
+        const compass = await h.ev(`!!document.querySelector('[data-resmon-group="${RESMON_CONDUCTOR_KEY}"] button[aria-expanded] svg.lucide-compass')`);
+        await h.ev(`document.querySelector('[data-resmon-group="${RESMON_CONDUCTOR_KEY}"]')?.scrollIntoView({ block: "end" })`);
+        await resmonNap(200);
+        await shot("9-conductor");
+        rec("9. a conductor and the workers under it share one view under the conductor mark, titled by the initiative, members by role in start order",
+            compass && s9?.groups.filter((g) => g.header.includes("Cache rework")).length === 1 &&
+                /Cache rework\s*Conductor · 2 agents · 5 processes/.test(cv?.header ?? "") &&
+                cv?.members.map((m) => m.role).join(",") === "Conductor,Split the cache reader" &&
+                s9.text.includes("2 runs · 1 conductor · 2 agent tabs · 36 processes"),
+            JSON.stringify({ compass, cv, text: s9?.text.slice(0, 120) }));
+        await resmonBlur(h);
+        await resmonKey(h, ctx, "Escape");
+        await resmonNap(RESMON_REVEAL_MS);
         return steps;
     },
     teardown: resmonTeardown,

@@ -102,16 +102,17 @@ export function readout(s: ResMonSnapshotData | null): {
 // one member of a view: a backend group (one job owner) with its core processes folded into one line
 export interface ResMonMember {
     g: ResMonGroup; // the kill owner; confirms and notes are keyed by g.key
-    role: string; // "Lead", "Task 2", "Task 2 Verify"; a tab's "Agent" or "Shell"
+    role: string; // "Lead", "Task 2", "Task 2 Verify"; "Conductor" or a worker's task; a tab's "Agent" or "Shell"
     head: ProcessInfo | null; // the core row the member's line stands for: the agent, else the shell
     folded: ProcessInfo[]; // the other core rows (launcher, console, agentctl), counted in the member's line
     kids: ProcessInfo[]; // what the member started, depth from 0 under the core
 }
 
-// what the popover draws as one collapsible block: Arc, one orchestrator run, or one tab
+// what the popover draws as one collapsible block: Arc, one orchestrator run, one conductor with the workers under
+// it, or one tab
 export interface ResMonView {
     key: string;
-    kind: "arc" | "run" | "tab";
+    kind: "arc" | "run" | "conductor" | "tab";
     label: string;
     runtime?: string;
     cpu: number;
@@ -159,15 +160,26 @@ function startedAt(m: ResMonMember): number {
     return m.g.rows[0]?.createts ?? 0;
 }
 
-// Arc first however low its CPU, then by CPU, ties by label; a run's members in the order they started
+function viewPlace(g: ResMonGroup): { key: string; kind: ResMonView["kind"] } {
+    if (g.key === ARC_KEY) {
+        return { key: g.key, kind: "arc" };
+    }
+    if (RUN_KINDS.has(g.ownerkind)) {
+        return { key: `run:${g.runid || g.key}`, kind: "run" };
+    }
+    if (g.effortid) {
+        return { key: `effort:${g.effortid}`, kind: "conductor" };
+    }
+    return { key: g.key, kind: "tab" };
+}
+
+// Arc first however low its CPU, then by CPU, ties by label; a run's or conductor's members in the order they started
 export function buildViews(groups: ResMonGroup[]): ResMonView[] {
     const views = new Map<string, ResMonView>();
     for (const g of groups) {
-        const run = RUN_KINDS.has(g.ownerkind);
-        const key = run ? `run:${g.runid || g.key}` : g.key;
+        const { key, kind } = viewPlace(g);
         let v = views.get(key);
         if (v == null) {
-            const kind = g.key === ARC_KEY ? "arc" : run ? "run" : "tab";
             v = { key, kind, label: g.label, runtime: g.runtime, cpu: 0, mem: 0, procs: 0, arcRows: [], members: [] };
             views.set(key, v);
         }
@@ -204,9 +216,15 @@ function plural(n: number, word: string): string {
 
 // the popover's subtitle: what is running, not the backend's owner count
 export function viewsSummary(views: ResMonView[]): string {
-    const runs = views.filter((v) => v.kind === "run").length;
-    const tabs = views.filter((v) => v.kind === "tab").length;
-    const parts = [runs > 0 && plural(runs, "run"), tabs > 0 && plural(tabs, "agent tab")].filter(Boolean);
+    const count = (kind: ResMonView["kind"]) => views.filter((v) => v.kind === kind).length;
+    const runs = count("run");
+    const conductors = count("conductor");
+    const tabs = count("tab");
+    const parts = [
+        runs > 0 && plural(runs, "run"),
+        conductors > 0 && plural(conductors, "conductor"),
+        tabs > 0 && plural(tabs, "agent tab"),
+    ].filter(Boolean);
     return [...parts, processes(views.reduce((n, v) => n + v.procs, 0))].join(" · ");
 }
 
@@ -226,7 +244,8 @@ const KIND_NOUNS: Record<string, string> = {
 
 // a tab's label is its tab name, which is the project for every tab launched in one, so the Agent tree's name
 // for it (custom name, else the agent's ai-title) leads and the project moves to the detail. A run is titled by
-// its run title and counts its agents and plan commands.
+// its run title and counts its agents and plan commands; a conductor by its initiative's title, counting the
+// conductor and its workers as agents.
 export function viewHeader(v: ResMonView, treeName: string | undefined): { title: string; detail: string } {
     const procs = processes(v.procs);
     if (v.kind === "arc") {
@@ -237,6 +256,9 @@ export function viewHeader(v: ResMonView, treeName: string | undefined): { title
         const agents = v.members.length - cmds;
         const parts = [agents > 0 && plural(agents, "agent"), cmds > 0 && plural(cmds, "command")].filter(Boolean);
         return { title: v.label, detail: ["Run", ...parts, procs].join(" · ") };
+    }
+    if (v.kind === "conductor") {
+        return { title: v.label, detail: ["Conductor", plural(v.members.length, "agent"), procs].join(" · ") };
     }
     const name = treeName?.trim();
     if (!name) {
@@ -478,8 +500,8 @@ function askKill(ui: ResMonUi, views: ResMonView[], at: string | undefined): Res
     return { ...ui, cursor, confirm: { kind: "row", key, pid: l.row.pid }, notes: withoutNote(ui.notes, key) };
 }
 
-// a member's line or one of its rows names the member; a tab's header names its only one. A run's header names
-// none: a kill across every worker of a run is too easy to send by mistake
+// a member's line or one of its rows names the member; a tab's header names its only one. A run's or conductor's
+// header names none: a kill across every worker is too easy to send by mistake
 function lineMember(l: ResMonLine | null): ResMonMember | null {
     if (l == null) {
         return null;
