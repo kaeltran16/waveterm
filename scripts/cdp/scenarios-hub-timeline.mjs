@@ -1,5 +1,466 @@
 // hub-timeline: Hub's Initiative tab, its head and Timeline (Task 8 of
 // docs/superpowers/plans/2026-12-04-conductor-dashboard.md; spec 2026-12-04-conductor-dashboard-design.md). Boards
 // HubPane, HubPaused, InitTimeline.
+//
+// Hub on the `hub` briefing fixture, with the `conductors` cockpit fixture's roster and runs (as conductor-pane loads
+// them) and one held run added beside its retry. That fixture holds effort summaries only, so the two initiatives'
+// full Effort details, notes and events included, are built here and seeded into effortDetailAtom (the tab's refetch
+// of a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark (briefingCursorAtom) is set an
+// hour back, so what moved since is fresh; teardown puts the user's mark back.
+//
+// Steps: timeline (board HubPane), nothing-fresh, paused (board HubPaused), alone-600 (board InitTimeline), open-run,
+// chunk-link.
 
-export const HUB_TIMELINE_SCENARIOS = [];
+import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
+import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
+
+const NAME = "hub-timeline";
+const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
+const WAIT_MS = 10_000;
+// longer than a card's entrance and a view swap
+const SETTLE_MS = 700;
+const PANE_PX = 600;
+const WIDTH_KEY = "hub.workspace.width";
+const CURSOR_KEY = "jarvis.briefing.lastseen";
+const HUB_PANE = "hub";
+const MIN = 60_000;
+const SEEN_AGO = 60 * MIN;
+const COND = "cond-work";
+const PAUSED_COND = "cond-paused";
+const WORKER = "cond-work-agent";
+const LIVE_TITLE = "Pause gate on run and worker starts";
+const LANDED_TITLES = ["Conductor session per initiative", "Autonomy states on the effort", "Pause and resume commands"];
+const WORKER_CHUNK = "Read the lane merge flake logs";
+const PAUSED_RUN_TITLE = "Lane merge flake";
+const PARKED = ["Check-in card copy", "Retry budget for the lane merge"];
+const HELD_OID = "c0d0b001-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+const BRANCH = "arc/conductor-mode";
+const OLD_WORKER = "c0d0b002-old-worker";
+// a run the conductor started that no chunk names: the timeline reads every loaded run, not the chunks' workrefs
+const LOOSE_OID = "c0d0b004-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+// the channel the fixture's runs are loaded under, apart from any real one
+const RUN_CHANNEL = "c0d0b003-hub-timeline-runs";
+
+function fixture(now) {
+    const f = COCKPIT_FIXTURES.conductors(now);
+    const summaryOf = (cond) => f.efforts.find((e) => e.autonomy.conductor === `tab:${cond}`);
+    const leadRun = (title) => f.runs.find((r) => r.title === title && r.mode === "orchestrator");
+    const live = leadRun(LIVE_TITLE);
+    const held = {
+        ...live,
+        oid: HELD_OID,
+        id: HELD_OID,
+        dagoref: undefined,
+        phases: [],
+        status: "done",
+        land: { state: "held", reason: `Held at submit: the engine refused the run's spec path. Retried as ${live.oid.slice(0, 8)}.` },
+        createdts: now - 55 * MIN,
+        completedts: now - 42 * MIN,
+    };
+    const loose = {
+        ...held,
+        oid: LOOSE_OID,
+        id: LOOSE_OID,
+        title: "Spike the pause gate's lock",
+        status: "failed",
+        land: undefined,
+        createdts: now - 150 * MIN,
+        completedts: now - 140 * MIN,
+    };
+    return {
+        ...f,
+        runs: [...f.runs, held, loose],
+        work: summaryOf(COND),
+        paused: summaryOf(PAUSED_COND),
+        live,
+        held,
+        landed: LANDED_TITLES.map(leadRun),
+        pausedRun: leadRun(PAUSED_RUN_TITLE),
+    };
+}
+
+const oidOf = (summary) => summary.oref.slice("effort:".length);
+const runRef = (r) => ({ kind: "run", oref: `run:${r.oid}`, ts: r.createdts });
+const note = (ts, text) => ({ ts, text, author: "agent" });
+const chunk = (label, status, over = {}) => ({ label, status, updatedts: Date.now(), ...over });
+
+function effortOf(summary, now, { chunks, events, autonomy }) {
+    return {
+        otype: "effort",
+        oid: oidOf(summary),
+        version: 1,
+        meta: {},
+        title: summary.title,
+        project: "waveterm",
+        status: "active",
+        chunks,
+        events,
+        autonomy: { harness: "claude", landing: "branch", handoffts: now - 240 * MIN, branch: BRANCH, ...summary.autonomy, ...autonomy },
+        createdts: now - 300 * MIN,
+        updatedts: now,
+    };
+}
+
+// board HubPane: three landed chunks, the held run's chunk retried as the live run, the worker's chunk, two pending
+function working(f, now) {
+    const retried = `Retried the pause gate as ${f.live.oid.slice(0, 8)}: the spec path is fixed.`;
+    const chunks = [
+        ...f.landed.map((r, i) =>
+            chunk(LANDED_TITLES[i], "done", { workrefs: [runRef(r)], notes: [note(r.completedts - MIN, "Spec approved; the build run started.")] })
+        ),
+        chunk(LIVE_TITLE, "active", {
+            workrefs: [runRef(f.held), runRef(f.live)],
+            notes: [note(now - 41 * MIN, retried)],
+        }),
+        chunk(WORKER_CHUNK, "active", {
+            workrefs: [{ kind: "agent", oref: `agent:${WORKER}`, ts: now - 8 * MIN }],
+            notes: [note(now - 7 * MIN, "Put the flake logs to a worker: it reads them while the gate run builds.")],
+        }),
+        chunk("Lane merge flake", "pending"),
+        chunk("Conductor guide in the docs", "pending"),
+    ];
+    const events = [
+        ...f.landed.map((r, i) => ({ ts: r.completedts, kind: "chunk-done", label: LANDED_TITLES[i] })),
+        { ts: now - 100 * MIN, kind: "worker-started", label: "Lane merge flake", text: `${OLD_WORKER} Reproduce the lane merge flake` },
+        { ts: now - 80 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · The flake is a lock race in the lane merge.` },
+        { ts: now - 8 * MIN, kind: "worker-started", label: WORKER_CHUNK, text: `${WORKER} ${WORKER_CHUNK}` },
+    ];
+    return effortOf(f.work, now, { chunks, events, autonomy: { state: "auto", baseline: 7 } });
+}
+
+// board HubPaused: paused by you, two chunks parked, the paused entry on the feed
+function paused(f, now) {
+    const parkedAt = [now - 30 * MIN, now - 25 * MIN];
+    const chunks = [
+        chunk("Reproduce the flake", "done"),
+        chunk("Attention cards in Hub", "done"),
+        chunk(PAUSED_RUN_TITLE, "active", { workrefs: [runRef(f.pausedRun)] }),
+        ...PARKED.map((label, i) =>
+            chunk(label, "blocked", { notes: [note(parkedAt[i], "marked blocked · Needs your call before it goes on.")] })
+        ),
+        chunk("Docs for the attention cards", "pending"),
+    ];
+    const events = [
+        ...PARKED.map((label, i) => ({ ts: parkedAt[i], kind: "chunk-status", label })),
+        { ts: now - 18 * MIN, kind: "auto-paused" },
+    ];
+    return effortOf(f.paused, now, { chunks, events, autonomy: { state: "paused", pausedfrom: "auto", pausedts: now - 18 * MIN, baseline: 6 } });
+}
+
+const putObjects = (h, objs) =>
+    agentPage(
+        h,
+        `for (const o of ${JSON.stringify(objs)}) WOS.updateWaveObject({ updatetype: "update", otype: o.otype, oid: o.oid, obj: o });
+        return true;`
+    );
+
+const seedDetail = (h, efforts) =>
+    agentPage(
+        h,
+        `const E = await mod("app/view/jarvis/effortstore.ts");
+        const next = new Map(globalStore.get(E.effortDetailAtom));
+        for (const e of ${JSON.stringify(efforts)}) next.set("effort:" + e.oid, e);
+        globalStore.set(E.effortDetailAtom, next);
+        return true;`
+    );
+
+// the timeline reads every loaded run, as the Cockpit loads them by channel; a refresh replaces only the channels it
+// fetched, so the fixture's survives it
+const seedRuns = (h, runs) =>
+    agentPage(
+        h,
+        `const C = await mod("app/view/agents/cockpitsessionstore.ts");
+        globalStore.set(C.cockpitRunsAtom, (prev) => ({
+            byChannel: { ...prev.byChannel, ${JSON.stringify(RUN_CHANNEL)}: ${JSON.stringify(runs)} },
+            fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(RUN_CHANNEL)}: Date.now() },
+            loadedAt: prev.loadedAt ?? Date.now(),
+        }));
+        return true;`
+    );
+
+const setCursor = (h, ts) =>
+    agentPage(
+        h,
+        `const B = await mod("app/view/jarvis/briefingstore.ts");
+        globalStore.set(B.briefingCursorAtom, ${ts});
+        return true;`
+    );
+
+const clearStartErrors = (h, f) =>
+    agentPage(
+        h,
+        `const K = await mod("app/view/agents/agentcontrollerstore.ts");
+        for (const b of ${JSON.stringify((f?.agents ?? []).map((a) => a.blockId))}) globalStore.set(K.getStartErrorAtom(b), undefined);
+        return true;`
+    );
+
+const openTab = (h, effortId) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        W.openWorkspaceTab(${JSON.stringify(HUB_PANE)}, { kind: "initiative", effortId: ${JSON.stringify(effortId)} });
+        return true;`
+    );
+
+const tabOf = (h, effortId) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        const s = globalStore.get(W.workspaceAtom(${JSON.stringify(HUB_PANE)}));
+        return { active: s.active, tab: s.tabs.find((t) => t.kind === "initiative" && t.effortId === ${JSON.stringify(effortId)}) ?? null };`
+    );
+
+// the tab as it draws: head, band, parked cards, pinned lines, the switch and the feed in order
+const READ = `(() => {
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const body = document.querySelector("[data-hub-initiative-view]");
+    if (body == null) return null;
+    const feed = body.querySelector("[data-hub-timeline]");
+    const rect = body.getBoundingClientRect();
+    const overflow = [...body.querySelectorAll("*")].some((el) => el.getBoundingClientRect().right > rect.right + 1);
+    return {
+        oid: body.dataset.hubInitiative,
+        view: body.dataset.hubInitiativeView,
+        width: Math.round(rect.width),
+        overflow,
+        badge: flat(body.querySelector("[data-workspace-initiative-badge]")),
+        progress: flat(body.querySelector("[data-workspace-initiative-progress]")),
+        band: body.querySelector("[data-jarvis-autonomy-band]")?.dataset.jarvisAutonomyBand ?? null,
+        controls: [...body.querySelectorAll("[data-jarvis-autonomy-control]")].map((c) => c.dataset.jarvisAutonomyControl),
+        parked: [...body.querySelectorAll("[data-hub-initiative-parked]")].map((c) => ({
+            n: Number(c.dataset.hubInitiativeParked), text: flat(c), unblock: c.querySelector("[data-hub-initiative-unblock]") != null,
+        })),
+        pins: [...body.querySelectorAll("[data-hub-timeline-pin]")].map((p) => ({ kind: p.dataset.hubTimelinePin, text: flat(p) })),
+        switch: [...body.querySelectorAll("[data-hub-initiative-switch]")].map((s) => ({
+            view: s.dataset.hubInitiativeSwitch, selected: s.getAttribute("aria-selected") === "true", text: flat(s),
+        })),
+        newLabel: flat(body.querySelector("[data-hub-initiative-new]")) || null,
+        feed: feed == null ? null : [...feed.children].filter((c) => c.dataset.hubTimelineEntry != null).map((c) => ({
+            kind: c.dataset.hubTimelineEntry,
+            isNew: c.dataset.hubTimelineNew != null,
+            divider: c.querySelector("[data-hub-timeline-divider]") != null,
+            state: c.querySelector("[data-hub-timeline-card]")?.dataset.hubTimelineState ?? null,
+            chunk: c.querySelector("[data-hub-timeline-chunk]")?.dataset.hubTimelineChunk ?? null,
+            text: flat(c),
+        })),
+    };
+})()`;
+
+const read = (h) => h.ev(READ);
+const waitRead = (h, test) => agentPage(h, `return until(() => { const o = ${READ}; return o != null && (${test})(o); }, ${WAIT_MS});`);
+
+export const HUB_TIMELINE_SCENARIOS = [
+    {
+        name: NAME,
+        surface: "jarvis",
+        async arrange(h) {
+            const ctx = {};
+            try {
+                const now = Date.now();
+                const f = fixture(now);
+                ctx.f = f;
+                ctx.now = now;
+                await openHub(h);
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    const B = await mod("app/view/jarvis/briefingstore.ts");
+                    if (!("__hubTimelinePrev" in window)) window.__hubTimelinePrev = {
+                        width: { atom: globalStore.get(W.hubWorkspaceWidthAtom), stored: localStorage.getItem(${JSON.stringify(WIDTH_KEY)}) },
+                        cursor: { atom: globalStore.get(B.briefingCursorAtom), stored: localStorage.getItem(${JSON.stringify(CURSOR_KEY)}) },
+                    };
+                    globalStore.set(W.hubWorkspaceWidthAtom, ${PANE_PX});
+                    globalStore.set(B.briefingCursorAtom, ${now - SEEN_AGO});
+                    return true;`
+                );
+                // dags before runs, and both before the roster, so the lineage reads them from the first frame
+                await putObjects(h, [...f.dags, ...f.runs]);
+                await seedRuns(h, f.runs);
+                await setRoster(h, f.agents);
+                await seedDetail(h, [working(f, now), paused(f, now)]);
+                // wavesrv refuses a fixture block's controller start; its start error would tone a row
+                await agentPage(h, `await nap(1500); return true;`);
+                await clearStartErrors(h, f);
+                await openTab(h, oidOf(f.work));
+                if (!(await waitRead(h, `(o) => o.oid === ${JSON.stringify(oidOf(f.work))} && (o.feed?.length ?? 0) > 0`))) {
+                    throw new Error(`Hub's pane never drew the initiative's Timeline: ${JSON.stringify(await read(h))}`);
+                }
+            } catch (e) {
+                ctx.arrangeError = String(e?.message ?? e);
+            }
+            return ctx;
+        },
+        async assert(h, ctx) {
+            const steps = [];
+            const rec = (step, ok, detail) => steps.push({ step, ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
+            if (ctx.arrangeError != null) {
+                rec(`${NAME}: arrange`, false, ctx.arrangeError);
+                return steps;
+            }
+            const step = async (name, fn) => {
+                try {
+                    const [ok, detail] = await fn();
+                    rec(name, ok, detail);
+                } catch (err) {
+                    rec(name, false, `threw: ${err?.message ?? err}`);
+                }
+            };
+            const { f } = ctx;
+            const workId = oidOf(f.work);
+            const pausedId = oidOf(f.paused);
+
+            await step(`${NAME}: timeline`, async () => {
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                const o = await read(h);
+                await h.shot(SHOT(1, "timeline"));
+                const feed = o?.feed ?? [];
+                const held = feed.findIndex((e) => e.kind === "run" && e.state === "held");
+                const retry = held > 0 ? feed[held - 1] : null;
+                const divider = feed.findIndex((e) => e.divider);
+                const fresh = feed.filter((e) => e.isNew).length;
+                const loose = feed.some((e) => e.kind === "run" && e.state === "failed" && e.text.includes(LOOSE_OID.slice(0, 8)));
+                const ok =
+                    o?.view === "timeline" &&
+                    o.badge !== "" &&
+                    o.band === "auto" &&
+                    o.pins.some((p) => p.kind === "run" && p.text.includes(LIVE_TITLE)) &&
+                    o.pins.some((p) => p.kind === "agent" && p.text.includes(WORKER_CHUNK)) &&
+                    held > 0 &&
+                    loose &&
+                    retry?.kind === "call" &&
+                    retry.text.includes("Retried the pause gate") &&
+                    divider > 0 &&
+                    // fresh above the divider, seen below it, and the switch counts the fresh ones
+                    feed.slice(0, divider).every((e) => e.isNew) &&
+                    feed.slice(divider).every((e) => !e.isNew) &&
+                    fresh === divider &&
+                    o.newLabel === `${fresh} new` &&
+                    o.switch.find((s) => s.view === "timeline")?.selected === true;
+                return [ok, { view: o?.view, band: o?.band, pins: o?.pins, held, loose, retry, divider, fresh, newLabel: o?.newLabel, feed: feed.map((e) => `${e.isNew ? "*" : " "}${e.kind}:${e.state ?? ""}`) }];
+            });
+
+            await step(`${NAME}: nothing-fresh`, async () => {
+                // the mark past every entry: nothing is fresh, so no divider, no new marks and no count
+                await setCursor(h, Date.now());
+                const quiet = await waitRead(h, `(o) => (o.feed?.length ?? 0) > 0 && o.newLabel == null && o.feed.every((e) => !e.isNew && !e.divider)`);
+                const o = await read(h);
+                const marks = await h.ev(`document.querySelectorAll("[data-hub-initiative-view] [data-hub-timeline-divider], [data-hub-initiative-view] [data-hub-timeline-new], [data-hub-initiative-view] [data-hub-initiative-new]").length`);
+                await setCursor(h, ctx.now - SEEN_AGO);
+                const back = await waitRead(h, `(o) => o.newLabel != null`);
+                const ok = quiet && marks === 0 && back;
+                return [ok, { quiet, marks, back, newLabel: o?.newLabel, feed: (o?.feed ?? []).map((e) => `${e.isNew ? "*" : " "}${e.divider ? "|" : ""}${e.kind}`) }];
+            });
+
+            await step(`${NAME}: paused`, async () => {
+                await openTab(h, pausedId);
+                const drew = await waitRead(h, `(o) => o.oid === ${JSON.stringify(pausedId)} && o.band === "paused"`);
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                const o = await read(h);
+                await h.shot(SHOT(2, "paused"));
+                const ok =
+                    drew &&
+                    o.controls.includes("resume") &&
+                    !o.controls.includes("pause") &&
+                    o.parked.length === 2 &&
+                    o.parked.every((c) => c.unblock) &&
+                    PARKED.every((label) => o.parked.some((c) => c.text.includes(label))) &&
+                    (o.feed ?? []).some((e) => e.kind === "paused" && e.text.includes("Resume is in the band"));
+                return [ok, { drew, controls: o?.controls, parked: o?.parked, feed: (o?.feed ?? []).map((e) => e.kind) }];
+            });
+
+            await step(`${NAME}: alone-600`, async () => {
+                await openTab(h, workId);
+                const drew = await waitRead(h, `(o) => o.oid === ${JSON.stringify(workId)}`);
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                const o = await read(h);
+                await h.shot(SHOT(3, "alone-600"));
+                // the pane at its stored 600px, its border and resize edge aside, and nothing wider than the tab
+                const ok = drew && Math.abs(o.width - PANE_PX) <= 4 && !o.overflow;
+                return [ok, { drew, width: o?.width, overflow: o?.overflow }];
+            });
+
+            await step(`${NAME}: open-run`, async () => {
+                const clicked = await agentPage(
+                    h,
+                    `const card = document.querySelector("[data-hub-initiative-view] [data-hub-timeline-card=run][data-hub-timeline-state=held]");
+                    const open = card?.querySelector("[data-hub-timeline-open=run]");
+                    open?.click();
+                    return open != null;`
+                );
+                const active = await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    await until(() => globalStore.get(W.workspaceAtom(${JSON.stringify(HUB_PANE)})).active === ${JSON.stringify(`run:${HELD_OID}`)}, ${WAIT_MS});
+                    const s = globalStore.get(W.workspaceAtom(${JSON.stringify(HUB_PANE)}));
+                    return { active: s.active, tab: s.tabs.find((t) => t.kind === "run" && t.runId === ${JSON.stringify(HELD_OID)}) ?? null };`
+                );
+                const ok = clicked && active.active === `run:${HELD_OID}` && active.tab != null;
+                return [ok, { clicked, ...active }];
+            });
+
+            await step(`${NAME}: chunk-link`, async () => {
+                await openTab(h, workId);
+                await waitRead(h, `(o) => o.oid === ${JSON.stringify(workId)} && o.view === "timeline"`);
+                const clicked = await agentPage(
+                    h,
+                    `const link = document.querySelector("[data-hub-initiative-view] [data-hub-timeline] [data-hub-timeline-chunk]");
+                    link?.click();
+                    return link?.dataset.hubTimelineChunk ?? null;`
+                );
+                const changed = await waitRead(h, `(o) => o.view === "plan"`);
+                const t = await tabOf(h, workId);
+                const ok = clicked != null && changed && t.tab?.view === "plan" && t.tab.open === Number(clicked);
+                return [ok, { clicked, changed, tab: t.tab }];
+            });
+            return steps;
+        },
+        async teardown(h, ctx) {
+            const step = async (what, fn) => {
+                try {
+                    await fn();
+                } catch (e) {
+                    console.error(`${NAME} teardown: ${what} failed: ${e?.message ?? e}`);
+                }
+            };
+            const f = ctx.f;
+            await step("clear the fixture state", () =>
+                agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    const B = await mod("app/view/jarvis/briefingstore.ts");
+                    const E = await mod("app/view/jarvis/effortstore.ts");
+                    const ids = ${JSON.stringify(f != null ? [oidOf(f.work), oidOf(f.paused)] : [])};
+                    for (const id of ids) W.closeWorkspaceTab(${JSON.stringify(HUB_PANE)}, "initiative:" + id);
+                    W.closeWorkspaceTab(${JSON.stringify(HUB_PANE)}, ${JSON.stringify(`run:${HELD_OID}`)});
+                    const C = await mod("app/view/agents/cockpitsessionstore.ts");
+                    globalStore.set(C.cockpitRunsAtom, (prev) => {
+                        const { [${JSON.stringify(RUN_CHANNEL)}]: _r, ...byChannel } = prev.byChannel;
+                        const { [${JSON.stringify(RUN_CHANNEL)}]: _f, ...fetchedAt } = prev.fetchedAt;
+                        return { ...prev, byChannel, fetchedAt };
+                    });
+                    const cache = new Map(globalStore.get(E.effortDetailAtom));
+                    for (const id of ids) cache.delete("effort:" + id);
+                    globalStore.set(E.effortDetailAtom, cache);
+                    const restore = (atom, key, p) => {
+                        globalStore.set(atom, p.atom);
+                        if (p.stored == null) localStorage.removeItem(key); else localStorage.setItem(key, p.stored);
+                    };
+                    if ("__hubTimelinePrev" in window) {
+                        const p = window.__hubTimelinePrev;
+                        restore(W.hubWorkspaceWidthAtom, ${JSON.stringify(WIDTH_KEY)}, p.width);
+                        restore(B.briefingCursorAtom, ${JSON.stringify(CURSOR_KEY)}, p.cursor);
+                        delete window.__hubTimelinePrev;
+                    }
+                    for (const o of ${JSON.stringify(f != null ? [...f.runs, ...f.dags].map((o) => [o.otype, o.oid]) : [])}) {
+                        WOS.updateWaveObject({ updatetype: "delete", otype: o[0], oid: o[1] });
+                    }
+                    return true;`
+                )
+            );
+            await step("restore the roster", () => restoreRoster(h));
+            await step("clear start errors", () => clearStartErrors(h, f));
+            await step("leave the hub fixture", () => leaveHub(h));
+        },
+    },
+];

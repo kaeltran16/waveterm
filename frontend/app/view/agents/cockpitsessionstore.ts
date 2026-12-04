@@ -88,7 +88,7 @@ interface RunIndex {
     byId: Map<string, Run>;
 }
 
-const runIndexAtom: Atom<RunIndex> = atom((get) => {
+export const runIndexAtom: Atom<RunIndex> = atom((get) => {
     const runs: Run[] = [];
     const byId = new Map<string, Run>();
     for (const list of Object.values(get(byChannelAtom))) {

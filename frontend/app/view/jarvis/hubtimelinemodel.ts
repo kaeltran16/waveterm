@@ -125,7 +125,8 @@ function calls(e: Effort): TimelineEntry[] {
     );
 }
 
-const ofInitiative = (run: Run, e: Effort) => run.conductoreffort === e.oid || run.effortref?.effortoid === e.oid;
+export const ofInitiative = (run: Run, effortOid: string) =>
+    run.conductoreffort === effortOid || run.effortref?.effortoid === effortOid;
 const runEnded = (run: Run) => isTerminal(run.status) && run.land?.state !== "pending";
 
 function runChunk(e: Effort, run: Run): number | null {
@@ -312,7 +313,7 @@ function autonomyEntries(events: EffortEvent[]): TimelineEntry[] {
 export function hubTimeline(i: TimelineInput): HubTimeline {
     const e = i.effort;
     const events = e.events ?? [];
-    const runs = i.runs.filter((r) => ofInitiative(r, e));
+    const runs = i.runs.filter((r) => ofInitiative(r, e.oid));
     const entries = [...calls(e), ...runs.flatMap((r) => runEntries(e, r))];
     const pinned = runs.filter((r) => !runEnded(r)).map((r) => runPin(e, r, i));
     // a manual initiative's timeline holds its notes and its runs only

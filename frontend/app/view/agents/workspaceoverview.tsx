@@ -92,7 +92,7 @@ function runReadsAtom(model: AgentsViewModel, runIds: string[]) {
     });
 }
 
-function useOverview(model: AgentsViewModel, effort: Effort): InitiativeOverview {
+export function useOverview(model: AgentsViewModel, effort: Effort): InitiativeOverview {
     const runKey = [
         ...new Set(
             effort.chunks
@@ -190,7 +190,7 @@ export function InitiativeOverviewView({
     );
 }
 
-function Header({ o }: { o: InitiativeOverview }) {
+export function Header({ o }: { o: InitiativeOverview }) {
     return (
         <div className="flex flex-none flex-col gap-[9px]">
             <TitleRow title={o.title} badge={o.badge} />
