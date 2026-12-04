@@ -51,6 +51,8 @@ export type OfferInput = {
     hasChanges: boolean;
     // the run the agent leads: its own, so it counts from the lead's first turn, whenever the run started
     leadRun: string | null;
+    // a conductor's runs and diffs live on its runs' rows, so its pane gets neither
+    conductor: boolean;
 };
 
 export function offers(input: OfferInput): Arrival[] {
@@ -72,11 +74,11 @@ export function offers(input: OfferInput): Arrival[] {
     const started = start != null && (start.ts ?? 0) > input.since ? startedRun(start) : null;
     // a quick run's agent has its own row in the tree and its transcript is the run, so it opens no Run tab here
     const runId = input.leadRun ?? (started != null && started.mode !== QUICK_MODE ? started.id : null);
-    if (runId != null) {
+    if (runId != null && !input.conductor) {
         out.push({ kind: "run", id: runId, tab: { kind: "run", runId, view: "tasks" } });
     }
     // a lead's checkout is its run's tree, so its diff is the workers' work, which the run tab already shows
-    const ownDiff = input.leadRun == null;
+    const ownDiff = input.leadRun == null && !input.conductor;
     if (ownDiff && input.hasChanges && input.lastEditMs != null && input.lastEditMs > input.since) {
         out.push({ kind: "changes", id: `${input.lastEditMs}`, tab: { kind: "changes", selected: null } });
     }

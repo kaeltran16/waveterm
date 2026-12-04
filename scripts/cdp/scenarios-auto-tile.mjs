@@ -22,7 +22,7 @@
 // progress and the check-in one only chunks that wake later. Its steps: main (Now and Next at a wide tile beside a
 // lead's and an ordinary one), paused (Nothing in progress, no working part), wake (Next with its wake), narrow (the
 // short counts, no stage or wake, long names cut on one line), selected (the footer unchanged), open-initiative (a
-// click on the chunk count zooms with the initiative tab), waits-on-you and flash (the run's wait turning yours, the
+// click on the chunk count zooms with the initiative tab and no Run tab), waits-on-you and flash (the run's wait turning yours, the
 // footer washing once), chunk-lands (the next chunk slides up into Now as the count rolls and the bar eases),
 // reduced-motion (the same changes land at once, and no wash).
 
@@ -616,7 +616,10 @@ export const AUTO_TILE_SCENARIOS = [
                     return [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[data-workspace-tab-indicator]"))?.dataset.workspaceTab ?? null;
                 };
                 const ok = await until(() => activeTab() === ${JSON.stringify(initiativeTab)}, ${WAIT_MS});
-                return { ok, zoom: globalStore.get(C.cockpitZoomAtom), active: activeTab(),
+                // the zoom's second pass, after the initiatives load, adds no Run tab either
+                await nap(500);
+                const tabs = [...(document.querySelector("[data-cockpit-zoom]")?.querySelectorAll("[data-workspace-tab]") ?? [])].map((t) => t.dataset.workspaceTab);
+                return { ok, tabs, zoom: globalStore.get(C.cockpitZoomAtom), active: activeTab(),
                     cursor: globalStore.get(agentsModel().cursorIdAtom), lifted: document.querySelector("[data-tile-lifted]") != null };`
             );
             await h.shot(SHOT(12, "open-initiative"));
@@ -629,8 +632,9 @@ export const AUTO_TILE_SCENARIOS = [
             );
             await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_WIDE);
             rec(
-                "open-initiative: a click on the conductor's chunk count zooms it with its initiative tab active, without selecting or lifting the tile",
+                "open-initiative: a click on the conductor's chunk count zooms it with its initiative tab active and no Run tab, without selecting or lifting the tile",
                 openedInit?.ok === true &&
+                    !openedInit.tabs.some((t) => t.startsWith("run:")) &&
                     openedInit.zoom === ID.work &&
                     openedInit.cursor === ID.paused &&
                     openedInit.lifted === false,

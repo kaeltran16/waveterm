@@ -5,8 +5,8 @@
 // into the object store, as loadDevMockRoster does at boot. Conductor tabs are named as the conductor names them
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
-// Steps: main, main-acting, main-menu, main-close, main-landed, main-fold, main-focus-seeds, main-open-beside, main-open, states,
-// cases-asking, cases-long, cases-leadless, gone.
+// Steps: main, main-acting, main-menu, main-close, main-landed, main-fold, main-focus-seeds, main-open-beside,
+// pane-no-run-tabs, pane-file-joins, main-open, states, cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -393,6 +393,67 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 return { seeded, reseeded, tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
             );
             await h.shot(SHOT(5, "main-open-beside"));
+            // pane-no-run-tabs: the conductor's pane refuses a pushed Run tab, and openBeside with one lands on the
+            // run's lead row instead. pane-file-joins: a File tab joins after the Initiative tab, closable
+            const paneRun = f.runs.find((r) => r.effortref?.effortoid && r.title === e.activechunk);
+            const PANE_TABS = `[...document.querySelectorAll("[data-workspace-tab]")].map((el) => ({ key: el.dataset.workspaceTab, close: el.querySelector("[data-workspace-tab-close]") != null }))`;
+            const noRun = await agentPage(
+                h,
+                `const W = await mod("app/view/agents/workspacestore.ts");
+                const model = agentsModel();
+                const cond = ${JSON.stringify(COND)};
+                const run = { kind: "run", runId: ${JSON.stringify(paneRun?.oid)}, view: "tasks" };
+                const before = ${PANE_TABS};
+                W.pushWorkspaceTab(cond, run);
+                await nap(300);
+                const pushed = ${PANE_TABS};
+                const opened = W.openBeside(model, cond, run);
+                const focused = await until(() => globalStore.get(model.focusIdAtom) === ${JSON.stringify(LIVE_LEAD)}, ${WAIT_MS});
+                // the surface's swap to the lead settles before the shot
+                await nap(800);
+                return { before, pushed, opened, focused, store: globalStore.get(W.workspaceAtom(cond)).tabs.map((t) => t.kind) };`
+            );
+            await h.shot(SHOT(5, "pane-no-run-tabs"));
+            const initiativeKey = `initiative:${oid}`;
+            rec(
+                "pane-no-run-tabs: cond-work in Rendered view shows its pane with the Initiative tab first and no close control on it; a pushed Run tab adds none, and openBeside with its live run's tab adds none and focuses that run's lead row",
+                noRun?.before?.[0]?.key === initiativeKey &&
+                    noRun.before[0].close === false &&
+                    noRun.pushed[0]?.key === initiativeKey &&
+                    !noRun.pushed.some((t) => t.key.startsWith("run:")) &&
+                    !noRun.store.includes("run") &&
+                    noRun.opened === true &&
+                    noRun.focused === true,
+                JSON.stringify(noRun)
+            );
+            const fileJoins = await agentPage(
+                h,
+                `const W = await mod("app/view/agents/workspacestore.ts");
+                const cond = ${JSON.stringify(COND)};
+                document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
+                await until(() => globalStore.get(agentsModel().focusIdAtom) === cond, ${WAIT_MS});
+                W.pushWorkspaceTab(cond, { kind: "file", path: "README.md", line: null });
+                await until(() => document.querySelector('[data-workspace-tab="file:README.md"]') != null, ${WAIT_MS});
+                // the refocused pane's tabs settle in before the shot
+                await nap(800);
+                return ${PANE_TABS};`
+            );
+            await h.shot(SHOT(5, "pane-file-joins"));
+            await agentPage(
+                h,
+                `const W = await mod("app/view/agents/workspacestore.ts");
+                W.closeWorkspaceTab(${JSON.stringify(COND)}, "file:README.md");
+                return true;`
+            );
+            rec(
+                "pane-file-joins: a pushed File tab sits after the Initiative tab, which stays first with no close, and the File tab has one",
+                fileJoins?.length === 2 &&
+                    fileJoins[0].key === initiativeKey &&
+                    fileJoins[0].close === false &&
+                    fileJoins[1].key === "file:README.md" &&
+                    fileJoins[1].close === true,
+                JSON.stringify(fileJoins)
+            );
             await agentPage(
                 h,
                 `const R = await mod("app/view/agents/renderedmode.ts");

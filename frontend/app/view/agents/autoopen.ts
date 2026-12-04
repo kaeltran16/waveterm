@@ -46,7 +46,9 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
     const role = useAtomValue(model.lineageAtom).roles[agent.id];
     const leadRun = role?.kind === "lead" ? role.runId : null;
     const lastEditMs = block?.meta?.["agent:lasteditts"] ?? null;
-    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
+    const conducted = useAtomValue(conductorsAtom)[agent.id];
+    const conductor = conducted != null;
+    const autonomy = conducted?.autonomy?.state;
     const wait = brainstormWaitOf(bs, agent, autonomy)?.key ?? null;
     const working = agent.state === "working";
     const offered = useMemo(
@@ -69,8 +71,9 @@ export function useAutoOpen(model: AgentsViewModel, agent: AgentVM, entries: Age
                 lastEditMs,
                 hasChanges,
                 leadRun,
+                conductor,
             }),
-        [entries, bs, wait, canvas, lastEditMs, hasChanges, leadRun]
+        [entries, bs, wait, canvas, lastEditMs, hasChanges, leadRun, conductor]
     );
     useEffect(() => {
         if (working || surface !== "agent" || !rendersNow(model, agent.id)) {

@@ -258,6 +258,28 @@ export function finishedRowTabs(id: string, lineage: Lineage): WorkspaceTab[] {
     ];
 }
 
+// a conductor's pane holds the initiative it conducts, never a run's own views: those live on the run's lead row
+export function conductorRefuses(tab: WorkspaceTab): tab is Extract<WorkspaceTab, { kind: "run" | "task" | "final" }> {
+    return tab.kind === "run" || tab.kind === "task" || tab.kind === "final";
+}
+
+// a conductor's pane: its initiative first (a held one moved there, keeping its open chunk), its run, task and final
+// tabs gone. The initiative shows when the pane showed nothing or a dropped tab, else joins unseen
+export function seedConductor(state: WorkspaceState, effortId: string): WorkspaceState {
+    const kept = state.tabs.filter(conductorRefuses).reduce((s, t) => closeTab(s, tabKey(t)), state);
+    const tab: WorkspaceTab = { kind: "initiative", effortId };
+    const key = tabKey(tab);
+    const held = kept.tabs.some((t) => tabKey(t) === key);
+    const s = kept.active !== state.active ? openTab(kept, tab) : held ? kept : addTab(kept, tab);
+    const at = s.tabs.findIndex((t) => tabKey(t) === key);
+    return { ...s, tabs: [s.tabs[at], ...s.tabs.filter((_, i) => i !== at)] };
+}
+
+// the conductor's own Initiative tab stays while it conducts: its pane has no close for it
+export function tabFixed(tab: WorkspaceTab, conductorEffortId: string | null): boolean {
+    return tab.kind === "initiative" && conductorEffortId != null && tab.effortId === conductorEffortId;
+}
+
 export const TAB_GAP_PX = 2;
 
 // decided from every tab's full width, never the compacted ones, so dropping to icons cannot flip the decision back;

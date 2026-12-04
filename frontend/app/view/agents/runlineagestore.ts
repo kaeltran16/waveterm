@@ -80,6 +80,16 @@ export function toggleConductorLandedOpen(tabId: string): void {
     globalStore.set(treeFoldsAtom, (f) => ({ ...f, landedOpen: toggled(f.landedOpen, tabId) }));
 }
 
+// opens what hides a row beneath a conductor: the conductor's own fold, and its landed fold when the row is in it
+export function revealUnderConductor(conductorId: string, landed: boolean): void {
+    globalStore.set(treeFoldsAtom, (f) => {
+        const collapsed = new Set(f.collapsed);
+        collapsed.delete(conductorId);
+        const landedOpen = landed ? new Set(f.landedOpen).add(conductorId) : f.landedOpen;
+        return { ...f, collapsed, landedOpen };
+    });
+}
+
 export function toggleTaskExtrasOpen(runId: string, taskId: string): void {
     globalStore.set(treeFoldsAtom, (f) => ({ ...f, extrasOpen: toggled(f.extrasOpen, taskFoldKey(runId, taskId)) }));
 }

@@ -17,6 +17,8 @@ import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { cockpitViewAtomFor, runWaitAtom } from "./cockpitsessionstore";
 import { zoomTabs, type ZoomTabs } from "./cockpitzoommodel";
+import { conductorsAtom } from "./conductorstore";
+import { bareEffortId } from "./initiativecards";
 import { canRender } from "./renderedmode";
 import { RenderedView } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
@@ -26,6 +28,7 @@ import {
     activateWorkspaceTab,
     openWorkspaceTab,
     pushWorkspaceTab,
+    seedConductorRow,
     updateWorkspaceTab,
     workspaceAtom,
 } from "./workspacestore";
@@ -62,6 +65,11 @@ function useZoomTabs(model: AgentsViewModel, agentId: string, tab: WorkspaceTab 
         const first = decide();
         if (first == null) {
             return;
+        }
+        // a conductor zoomed before its first focus on the Agent surface: its initiative still comes first
+        const conducted = globalStore.get(conductorsAtom)[agentId];
+        if (conducted != null) {
+            seedConductorRow(agentId, bareEffortId(conducted.oref));
         }
         applyZoomTabs(agentId, first, tab == null);
         if (tab != null) {

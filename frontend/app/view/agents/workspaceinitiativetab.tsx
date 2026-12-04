@@ -7,11 +7,9 @@ import { cardVariants, CHANGE_FLASH_MS, changeFlashClass, composerReveal } from 
 import { PaneReveal } from "@/app/element/panereveal";
 import type { ChunkTone } from "@/app/view/jarvis/effortmodel";
 import { effortDetailAtom, loadEffortDetail } from "@/app/view/jarvis/effortstore";
-import { openTarget } from "@/app/view/jarvis/openref";
-import { ChunkSegments, SEGMENT_FILL } from "@/app/view/jarvis/peek/chunksegments";
+import { SEGMENT_FILL } from "@/app/view/jarvis/peek/chunksegments";
 import { ALWAYS_REFETCH } from "@/app/view/jarvis/peek/peekeffort";
-import { effortPeekModel } from "@/app/view/jarvis/peek/peekeffortmodel";
-import { cn, fireAndForget } from "@/util/util";
+import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -24,7 +22,6 @@ import { kickoffChunkHead, kickoffView, tabBadge } from "./kickoffmodel";
 import {
     chunkAside,
     goneChunks,
-    heldTo,
     initiativeChunkRows,
     initiativeGone,
     kickoffFooter,
@@ -33,9 +30,10 @@ import {
     whatsLeftLine,
     type InitiativeChunkRow,
 } from "./workspaceinitiativemodel";
-import { HeldToFold, KickoffFooter, KickoffNote, KickoffRecord } from "./workspacekickoff";
+import { KickoffFooter, KickoffNote, KickoffRecord } from "./workspacekickoff";
 import { tabKey, type WorkspaceTab } from "./workspacemodel";
-import { closeWorkspaceTab, openWorkspaceTab, updateWorkspaceTab } from "./workspacestore";
+import { InitiativeOverviewView, TitleRow } from "./workspaceoverview";
+import { closeWorkspaceTab, updateWorkspaceTab } from "./workspacestore";
 
 // the row's label and status word by tone: the active chunk reads brightest, a parked one in warning
 const LABEL_INK: Partial<Record<ChunkTone, string>> = { active: "text-ink-hi" };
@@ -49,8 +47,8 @@ const STATUS_INK: Partial<Record<ChunkTone, string>> = {
 const JUST_ADDED = "just added";
 const REMOVED = "removed";
 
-// The workspace pane's Initiative tab: the agent's initiative plan, read-only, except in the conductor's own session
-// during the kickoff, where it holds the kickoff (workspacekickoff.tsx). The effort:update sync mounted in the shell
+// The workspace pane's Initiative tab: the initiative's overview (workspaceoverview.tsx), read-only, except in the
+// conductor's own session during the kickoff, where it holds the kickoff (workspacekickoff.tsx). The effort:update sync mounted in the shell
 // keeps the cached detail current and drops a deleted one; this tab only loads it once, past any cache.
 export function InitiativeTab({
     model,
@@ -123,69 +121,7 @@ export function InitiativeTab({
             />
         );
     }
-    const m = effortPeekModel(effort);
-    const held = heldTo(effort);
-    return (
-        <div
-            data-workspace-initiative={tab.effortId}
-            className="@container flex min-h-0 flex-1 flex-col gap-[14px] px-[18px] py-[16px]"
-        >
-            <TitleRow title={m.title} badge={tabBadge(effort)} />
-            {held != null ? (
-                <HeldToFold
-                    held={held}
-                    onOpenFile={(path) => openWorkspaceTab(agent.id, { kind: "file", path, line: null })}
-                />
-            ) : null}
-            <div className="flex flex-none flex-col gap-[7px]">
-                <div className="flex items-baseline gap-2">
-                    <span data-workspace-initiative-progress className="text-[12.5px] font-semibold text-secondary">
-                        {m.progress}
-                    </span>
-                    <span className="flex-1" />
-                    {m.project ? <span className="font-mono text-[10.5px] text-muted">{m.project}</span> : null}
-                </div>
-                <ChunkSegments segments={m.segments} />
-            </div>
-            <div
-                role="list"
-                aria-label="Chunks"
-                className="flex min-h-0 flex-1 flex-col overflow-y-auto rounded-[9px] border border-border bg-surface-code"
-            >
-                {rows.map((r) => (
-                    <ChunkRow key={r.n} row={r} open={open === r.n} onToggle={() => toggle(r.n)} />
-                ))}
-            </div>
-            <div className="flex flex-none items-center gap-2">
-                <span className="text-[11.5px] text-muted">Read-only. Ask the agent to change it.</span>
-                <span className="flex-1" />
-                <button
-                    type="button"
-                    data-workspace-initiative-hub
-                    onClick={() => fireAndForget(() => openTarget(model, { kind: "effort", effortId: tab.effortId }))}
-                    className="cursor-pointer text-[12px] font-semibold text-accent-soft hover:text-foreground"
-                >
-                    Open in Hub
-                </button>
-            </div>
-        </div>
-    );
-}
-
-function TitleRow({ title, badge }: { title: string; badge: string }) {
-    return (
-        <div className="flex flex-none items-center gap-[10px] @max-[420px]:gap-2">
-            <span className="min-w-0 flex-1 truncate text-[15.5px] font-semibold text-ink-hi @max-[420px]:text-[15px]">
-                {title}
-            </span>
-            <span
-                data-workspace-initiative-badge
-                className="flex-none rounded-[6px] border border-border bg-surface-raised px-2 py-[2px] font-mono text-[10.5px] font-semibold text-accent-soft"
-            >
-                {badge}
-            </span>
-        </div>
-    );
+    return <InitiativeOverviewView model={model} agent={agent} effort={effort} open={open} onToggle={toggle} />;
 }
 
 // the chunk labels that joined after the list first drew, each held for one wash (moment 14)

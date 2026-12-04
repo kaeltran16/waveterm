@@ -15,8 +15,10 @@ import {
     openTab,
     paneShape,
     paneWidth,
+    seedConductor,
     setCollapsed,
     setExpanded,
+    tabFixed,
     tabKey,
     tabLabel,
     tabWaiting,
@@ -504,5 +506,55 @@ describe("finishedRowTabs", () => {
         ["an ended id the lineage has not placed yet: nothing", "ended:r9:t-1", []],
     ])("%s", (_what, id, want) => {
         expect(finishedRowTabs(id, lineage)).toEqual(want);
+    });
+});
+
+describe("seedConductor", () => {
+    const task: WorkspaceTab = { kind: "task", runId: "r1", taskId: "t-1" };
+    const final: WorkspaceTab = { kind: "final", runId: "r1", round: null };
+
+    it.each<[string, WorkspaceState, WorkspaceTab[], string]>([
+        ["an empty pane opens the initiative", EMPTY_WORKSPACE, [initiative("e1")], "initiative:e1"],
+        [
+            "drops run, task and final tabs, the initiative taking the shown run's place",
+            withTabs(file("a.ts", null), task, final, run("r1")),
+            [initiative("e1"), file("a.ts", null)],
+            "initiative:e1",
+        ],
+        [
+            "moves a held initiative first with its open chunk, leaving the shown tab shown",
+            withTabs(docs(null), initiative("e1", 3), file("a.ts", null)),
+            [initiative("e1", 3), docs(null), file("a.ts", null)],
+            "file:a.ts",
+        ],
+        [
+            "a pane of only run tabs leaves the initiative alone",
+            withTabs(run("r1"), task),
+            [initiative("e1")],
+            "initiative:e1",
+        ],
+    ])("%s", (_what, before, tabs, active) => {
+        const s = seedConductor(before, "e1");
+        expect(s.tabs).toEqual(tabs);
+        expect(s.active).toBe(active);
+        expect(s.unseen).toEqual([]);
+    });
+
+    it("joins a new initiative behind a shown tab that stays, unseen", () => {
+        const s = seedConductor(withTabs(file("a.ts", null)), "e1");
+        expect(s.tabs).toEqual([initiative("e1"), file("a.ts", null)]);
+        expect(s.active).toBe("file:a.ts");
+        expect(s.unseen).toEqual(["initiative:e1"]);
+    });
+});
+
+describe("tabFixed", () => {
+    it.each<[string, WorkspaceTab, string | null, boolean]>([
+        ["the conductor's own initiative", initiative("e1"), "e1", true],
+        ["another initiative in a conductor's pane", initiative("e2"), "e1", false],
+        ["another tab in a conductor's pane", file("a.ts", null), "e1", false],
+        ["an initiative in a pane that is no conductor's", initiative("e1"), null, false],
+    ])("%s", (_what, tab, conductorEffort, fixed) => {
+        expect(tabFixed(tab, conductorEffort)).toBe(fixed);
     });
 });

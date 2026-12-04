@@ -45,6 +45,7 @@ function input(over: Partial<OfferInput> = {}): OfferInput {
         lastEditMs: null,
         hasChanges: false,
         leadRun: null,
+        conductor: false,
         ...over,
     };
 }
@@ -118,6 +119,13 @@ describe("offers", () => {
         const own = [{ kind: "run", id: "r-lead", tab: { kind: "run", runId: "r-lead", view: "tasks" } }];
         expect(offers(input({ leadRun: "r-lead", lastEditMs: AFTER, hasChanges: true }))).toEqual(own);
         expect(offers(input({ leadRun: "r-lead", entries: [bash(START, STARTED)] }))).toEqual(own);
+    });
+
+    it("offers a conductor neither the run it started nor its changes, and still its brainstorm", () => {
+        const bs = { path: "/p/bs.json", modifiedMs: AFTER, wait: "3", run: null, kickoff: "e-7" };
+        const turn = { entries: [bash(START, STARTED)], lastEditMs: AFTER, hasChanges: true, brainstorm: bs };
+        expect(kinds(offers(input({ ...turn, conductor: true })))).toEqual(["brainstorm"]);
+        expect(kinds(offers(input(turn)))).toEqual(["brainstorm", "run", "changes"]);
     });
 });
 
