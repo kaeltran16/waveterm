@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -77,6 +78,80 @@ func CloseOrchestratorLeadOnExit(ctx context.Context, run *waveobj.Run, dag *wav
 	}
 	closeChildTabs(ctx, run, dag)
 	return closeLeadTab(ctx, run)
+}
+
+// CloseLeadAtTurnEnd closes a finished orchestrator run's lead tab when the lead's turn that finished it ends.
+// An interactive lead never exits on its own, so leaving the close to its exit (CloseOrchestratorLeadOnExit)
+// kept every finished lead idle in its tab, each holding ~500 MB, until someone killed it. Only the turn the run
+// finished in closes it: a lead the human prompts afterwards has a later turn start and keeps its tab.
+func CloseLeadAtTurnEnd(ctx context.Context, data *baseds.AgentStatusData) {
+	// a mid-turn compaction's SessionStart does not end the turn; an exit is CloseOrchestratorLeadOnExit's
+	if data == nil || data.State != baseds.AgentState_Idle || data.Hook == baseds.AgentHook_SessionStart {
+		return
+	}
+	tabId, turnStart := statusTurn(ctx, data.ORef)
+	if turnStart == 0 {
+		return
+	}
+	m := jarvis.ResolveRunWorkerFromMeta(ctx, "tab:"+tabId)
+	if m == nil || RunTabID(m.Run) != tabId {
+		return
+	}
+	var dag *waveobj.TaskGroup
+	if m.Run.DagORef != "" {
+		g, err := wstore.GetDag(ctx, m.Run.DagORef)
+		if err != nil {
+			return // the dag decides whether children still need the tab; unreadable means leave it
+		}
+		dag = g
+	}
+	if _, err := closeLeadIfTurnFinishedRun(ctx, m.Run, dag, turnStart); err != nil {
+		log.Printf("closing lead tab for run %s at its turn end: %v", m.Run.ID, err)
+	}
+}
+
+// closeLeadIfTurnFinishedRun closes the lead tab when the run went terminal at or after turnStart, the start of
+// the turn that just ended. A run from before StatusTs existed has no time to compare and keeps its tab.
+func closeLeadIfTurnFinishedRun(ctx context.Context, run *waveobj.Run, dag *waveobj.TaskGroup, turnStart int64) (bool, error) {
+	if run.StatusTs == 0 || run.StatusTs < turnStart {
+		return false, nil
+	}
+	return CloseOrchestratorLeadOnExit(ctx, run, dag)
+}
+
+// statusTurn is the tab an agent status names and the start of its block's latest turn, 0 when unknown (a
+// harness that does not stamp it, or an unreadable block). A status names its block or its tab.
+func statusTurn(ctx context.Context, orefStr string) (string, int64) {
+	oref, err := waveobj.ParseORef(orefStr)
+	if err != nil {
+		return "", 0
+	}
+	var block *waveobj.Block
+	tabId := ""
+	switch oref.OType {
+	case waveobj.OType_Block:
+		block, err = wstore.DBGet[*waveobj.Block](ctx, oref.OID)
+		if err != nil || block == nil {
+			return "", 0
+		}
+		tabRef, err := waveobj.ParseORef(block.ParentORef)
+		if err != nil || tabRef.OType != waveobj.OType_Tab {
+			return "", 0
+		}
+		tabId = tabRef.OID
+	case waveobj.OType_Tab:
+		tab, err := wstore.DBGet[*waveobj.Tab](ctx, oref.OID)
+		if err != nil || tab == nil || len(tab.BlockIds) == 0 {
+			return "", 0
+		}
+		tabId = oref.OID
+		if block, err = wstore.DBGet[*waveobj.Block](ctx, tab.BlockIds[0]); err != nil || block == nil {
+			return "", 0
+		}
+	default:
+		return "", 0
+	}
+	return tabId, int64(block.Meta.GetInt(waveobj.MetaKey_AgentTurnStartTs, 0))
 }
 
 // closeChildTabs deletes the tab of every child run of a finished run's dag (tasks, reviewers, stage roles),

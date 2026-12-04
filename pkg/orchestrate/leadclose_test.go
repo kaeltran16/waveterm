@@ -211,6 +211,35 @@ func TestCloseOrchestratorLeadOnExitKeepsALeadWhoseDagStillRuns(t *testing.T) {
 	}
 }
 
+// an interactive lead never exits, so a finished run's lead is closed at the end of the turn that finished it
+// (seven idle leads held ~3.9 GB for hours); a turn the human starts afterwards is theirs and keeps the tab
+func TestCloseLeadIfTurnFinishedRun(t *testing.T) {
+	const turnStart = 1_000
+	tests := []struct {
+		name     string
+		statusTs int64
+		want     bool
+	}{
+		{"the run finished during this turn", turnStart + 1, true},
+		{"a follow-up turn started after the run finished", turnStart - 1, false},
+		{"a run stored before StatusTs existed", 0, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sent := stubLeadTabDelete(t, nil)
+			owner, _ := deadLeadFixture(t)
+			owner.Status, owner.StatusTs = jarvis.RunStatus_Done, tc.statusTs
+			ok, err := closeLeadIfTurnFinishedRun(context.Background(), owner, nil, turnStart)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ok != tc.want || (len(*sent) == 1) != tc.want {
+				t.Fatalf("closed=%v broadcasts=%d, want closed=%v", ok, len(*sent), tc.want)
+			}
+		})
+	}
+}
+
 // childTabsFixture is deadLeadFixture plus one child run per status, each in its own tab, all in a fresh
 // workspace that holds the lead's tab and every child's except a "gone" one. blockShellStatus answers by
 // block: the lead's with leadStatus, each child's with its own. It returns the child tab ids by status.

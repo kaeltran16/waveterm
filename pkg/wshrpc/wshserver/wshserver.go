@@ -201,6 +201,7 @@ func publishEvent(ctx context.Context, data wps.WaveEvent) {
 		// after the publish: the wake adapter re-reads the lead's state from event history, which has
 		// to hold this event already
 		orchestrate.NoteLeadStatus(ctx, &data)
+		noteLeadTurnEnded(ctx, &data)
 		noteAgentTurnEnded(ctx, &data)
 		noteBoardForwardStatus(&data)
 		noteWorkerStatus(ctx, &data)
@@ -227,6 +228,17 @@ func noteWorkerStatus(ctx context.Context, ev *wps.WaveEvent) {
 		return
 	}
 	agentworker.NoteStatus(ctx, &data)
+}
+
+// noteLeadTurnEnded closes a finished run's lead tab at the end of the turn that finished it. Off the publish path:
+// the close stops the lead's shell, whose hook is the caller still waiting on this publish.
+func noteLeadTurnEnded(ctx context.Context, ev *wps.WaveEvent) {
+	var data baseds.AgentStatusData
+	if utilfn.ReUnmarshal(&data, ev.Data) != nil || data.State != baseds.AgentState_Idle {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	go orchestrate.CloseLeadAtTurnEnd(ctx, &data)
 }
 
 // noteConductorStatus hands a status to the conductor, decoded as noteWorkerStatus does.

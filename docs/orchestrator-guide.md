@@ -1556,6 +1556,9 @@ Seen live on 2026-09-17 and 18 or confirmed in code; none block a run.
 
   **Fixed in `89dd3705`:** `MaybeCloseOrchestratorLead` now refuses to delete a tab whose lead process is
   still alive, and `CloseOrchestratorLeadOnExit` collects it from the lead's own exit hook instead. A
-  terminal run says the work is done, not that the turn is over; only the process says that. The advice
+  terminal run says the work is done, not that the turn is over; only the process says that. But an
+  interactive lead never exits on its own, so that left every finished lead idle in its tab (~500 MB
+  each) until killed. `CloseLeadAtTurnEnd` now closes the tab when the turn the run finished in ends; a lead
+  the human prompts again afterwards has a later turn start and keeps its tab. The advice
   still stands on its own merits, though: tell a lead to do every tracker update and write its report before
   it runs `complete`, because `complete` seals the evidence from what it can see at that moment.
