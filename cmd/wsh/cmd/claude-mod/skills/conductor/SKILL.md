@@ -100,8 +100,8 @@ Size each chunk and give it the workflow that fits:
 
 | Chunk | Workflow |
 |---|---|
-| A design question to settle | A worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
-| A mockup to draw | A worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
+| A design question to settle | A brainstorm worker: a worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
+| A mockup to draw | A design worker: a worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
 | A single change | A one-task plan file in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. |
 | A bounded chunk | `wsh runs start "<brief>" --mode orchestrator --autonomous --effort <effort> --chunk "<label>"`. Its lead reads the code to plan and makes and records the design calls itself. |
 | A cross-cutting chunk | Your harness's own in-process fork (in Claude Code, a forked subagent that inherits your conversation) writes the spec at `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; then `wsh runs start "<brief>" --mode orchestrator --spec <spec> --autonomous --effort <effort> --chunk "<label>"`. On pi, which has no such fork, it is a bounded chunk whose lead designs. |
@@ -128,6 +128,9 @@ Size each chunk and give it the workflow that fits:
 Start one with `wsh agents start --file <brief>`; read it with `wsh agents read <tab>`, answer with
 `wsh agents send <tab> "<line>"`. Every worker brief says:
 
+- on its first line, its name, under 48 characters: the chunk and the worker's kind, by the skill it runs
+  (`Remaining noise: brainstorm worker`). Arc names the worker's tab from that line for good, and quotes it in
+  every notice you get from it;
 - ask in your terminal and end your turn on the question; never through AskUserQuestion (a worker stopped on
   such a prompt sends you no notice, and its question goes to the user instead);
 - for a brainstorm or design worker: the kickoff file's absolute path, and to write it into its
