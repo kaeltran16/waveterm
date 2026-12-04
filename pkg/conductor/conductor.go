@@ -19,8 +19,10 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wconfig"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -123,10 +125,14 @@ var errNotPausable = errors.New("not pausable")
 // tabClosed settles the initiative whose conductor's tab is closing. A conductor at rest leaves it running: the next
 // line owed opens a new one (replaceLocked). One closed at work pauses it, so it reads as stopped and Resume starts a
 // new conductor. One waiting on the user (a check-in, a stop, a review) stays: their answer starts the new one.
+// A closing worker of a conductor leaves its chunk first (detachWorker).
 func tabClosed(ctx context.Context, tabId string) {
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
 	if err != nil || tab == nil {
 		return
+	}
+	if oid := workerEffort(ctx, tab); oid != "" {
+		detachWorker(ctx, oid, tabId)
 	}
 	oid := effortstore.BareOID(tab.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
 	if oid == "" {
@@ -162,11 +168,7 @@ func tabClosed(ctx context.Context, tabId string) {
 // workFinished reports a conductor's worker whose work is settled: its initiative is finished, or the chunk it is
 // attached to is done, skipped or deferred. A worker on no chunk keeps the stopped sweep's timeout.
 func workFinished(ctx context.Context, tab *waveobj.Tab) bool {
-	parent, err := wstore.DBGet[*waveobj.Tab](ctx, agentworker.ParentOf(tab))
-	if err != nil || parent == nil {
-		return false
-	}
-	oid := effortstore.BareOID(parent.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
+	oid := workerEffort(ctx, tab)
 	if oid == "" {
 		return false
 	}
@@ -179,12 +181,51 @@ func workFinished(ctx context.Context, tab *waveobj.Tab) bool {
 	}
 	for _, c := range e.Chunks {
 		for _, w := range c.WorkRefs {
-			if w.Kind == "agent" && sameTab(strings.TrimPrefix(w.ORef, "agent:"), tab.OID) {
+			if workerRef(w, tab.OID) {
 				return c.Status == "done" || c.Status == "skipped" || c.Status == "deferred"
 			}
 		}
 	}
 	return false
+}
+
+// workerEffort names the initiative of a conductor's worker: its parent's, when the parent is a conductor.
+func workerEffort(ctx context.Context, tab *waveobj.Tab) string {
+	parent, err := wstore.DBGet[*waveobj.Tab](ctx, agentworker.ParentOf(tab))
+	if err != nil || parent == nil {
+		return ""
+	}
+	return effortstore.BareOID(parent.Meta.GetString(waveobj.MetaKey_SessionConductor, ""))
+}
+
+// workerRef reports a chunk workref that attaches the worker in tab tabId.
+func workerRef(w waveobj.ChunkWorkRef, tabId string) bool {
+	return w.Kind == "agent" && sameTab(strings.TrimPrefix(w.ORef, "agent:"), tabId)
+}
+
+var errNotAttached = errors.New("not attached")
+
+// detachWorker drops a closing worker's workrefs, whatever its chunk's status: a closed tab works no chunk, so a ref
+// left behind is an orphan the cockpit still reads as a worker on it. The chunk keeps its status and gains the
+// detach note, as for a sealed run (jarvisstate.DetachRunFromChunk).
+func detachWorker(ctx context.Context, oid, tabId string) {
+	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		var ops []wshrpc.EffortOp
+		for _, c := range e.Chunks {
+			for _, w := range c.WorkRefs {
+				if workerRef(w, tabId) {
+					ops = append(ops, wshrpc.EffortOp{Op: "detachWork", Chunk: c.Label, Kind: w.Kind, ORef: w.ORef})
+				}
+			}
+		}
+		if len(ops) == 0 {
+			return errNotAttached
+		}
+		return jarvis.ApplyEffortOps(e, ops, "", nowMs())
+	})
+	if err != nil && !errors.Is(err, errNotAttached) {
+		log.Printf("conductor: detaching closed worker %s from initiative %s: %v", tabId, oid, err)
+	}
 }
 
 // sameTab matches an attached tab id, full or the short form `wsh agents list` prints, to a tab's id.

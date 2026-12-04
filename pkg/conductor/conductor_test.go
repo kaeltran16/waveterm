@@ -344,3 +344,46 @@ func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
 		})
 	}
 }
+
+// a closed worker works no chunk: `wsh agents close` while its chunk stays open left its workref behind, an orphan
+// the cockpit still read as a worker on the chunk
+func TestClosingAWorkerDetachesItFromItsChunk(t *testing.T) {
+	for _, shortRef := range []bool{false, true} {
+		t.Run(map[bool]string{false: "attached by its id", true: "attached by its short id"}[shortRef], func(t *testing.T) {
+			ctx := context.Background()
+			oid := uuid.NewString()
+			parentTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
+			workerTab, _ := seedTab(t, waveobj.MetaMapType{agentworker.MetaParentTab: parentTab})
+			ref := workerTab
+			if shortRef {
+				ref = workerTab[:runIdLen]
+			}
+			runRef := waveobj.ChunkWorkRef{Kind: "run", ORef: "run:" + uuid.NewString()}
+			e := &waveobj.Effort{OID: oid, Title: "x", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + parentTab},
+				Chunks: []waveobj.EffortChunk{{Label: "design", Status: "active", WorkRefs: []waveobj.ChunkWorkRef{{Kind: "agent", ORef: "agent:" + ref}, runRef}}}}
+			if err := effortstore.Create(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws.TabIds = append(ws.TabIds, parentTab, workerTab)
+			if err := wstore.DBUpdate(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := wcore.DeleteTab(ctx, ws.OID, workerTab, false); err != nil {
+				t.Fatal(err)
+			}
+			got, err := effortstore.Get(ctx, oid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := got.Chunks[0]
+			if c.Status != "active" || len(c.WorkRefs) != 1 || c.WorkRefs[0].ORef != runRef.ORef {
+				t.Fatalf("want the chunk still active with only the run attached, got status %q refs %+v", c.Status, c.WorkRefs)
+			}
+		})
+	}
+}

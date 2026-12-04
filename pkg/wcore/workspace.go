@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -264,10 +265,20 @@ var WorkerTabCloseHook func(ctx context.Context, tabId string)
 // settle as orphans. Injected to keep wcore free of an agentworker import.
 var AgentTabCloseHook func(ctx context.Context, tabId string)
 
+// sendTabUpdates broadcasts what a DeleteTab changed. A var so a test needs no event broker.
+var sendTabUpdates = func(updates waveobj.UpdatesRtnType) { wps.Broker.SendUpdateEvents(updates) }
+
 // Must delete all blocks individually first.
 // recursive: if true, will recursively close parent window, workspace, if they are empty.
 // Returns new active tab id, error.
+// The app drops a tab only on a broadcast workspace update, so a caller that collects no updates of its own (every
+// backend close: a worker, a lead, a sweep) gets them broadcast here, also after a failure part-way, since the
+// blocks already closed are gone. A caller that collects them (a service) broadcasts them itself.
 func DeleteTab(ctx context.Context, workspaceId string, tabId string, recursive bool) (string, error) {
+	if waveobj.ContextGetUpdates(ctx) == nil {
+		ctx = waveobj.ContextWithUpdates(ctx)
+		defer func() { sendTabUpdates(waveobj.ContextGetUpdatesRtn(ctx)) }()
+	}
 	ws, _ := wstore.DBGet[*waveobj.Workspace](ctx, workspaceId)
 	if ws == nil {
 		return "", fmt.Errorf("workspace not found: %q", workspaceId)
