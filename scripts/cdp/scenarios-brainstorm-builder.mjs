@@ -629,10 +629,10 @@ export default function (kit) {
                     { opened, ...bsBrief(s3), back: s3.back, builder: s3.builder.slice(0, 80) }
                 );
                 // 3a. the check's review keeps a part's mockups: the guess row opens to its board chip and spike; the chip,
-                // and o with the cursor on the row, open the window scoped to the part
+                // and o with the cursor on the row, open the window on the part's board
                 const ROLE_ROW = `${BS_PANE}?.querySelector('[data-brainstorm-review-row="role"]')`;
                 const ROLE_CHIP = `${ROLE_ROW}?.querySelector('[data-brainstorm-board-chip="${BOARD}"]')`;
-                // the scoped window as drawn: where it came from, its tabs, the board shown and its served src
+                // the window as drawn: its source label (none with no question open), tabs, band and the board's served src
                 const roleWin = `(() => {
                     const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
                     const w = ${BS_WIN};
@@ -640,15 +640,15 @@ export default function (kit) {
                     return {
                         source: [...(w.querySelector("[data-canvas-scope-source]")?.children ?? [])].map(flat),
                         tabs: [...w.querySelectorAll('[role="tab"]')].map(flat),
-                        band: w.querySelector("[data-brainstorm-band]")?.getAttribute("data-brainstorm-band") ?? null,
+                        band: w.querySelector("[data-brainstorm-band]") != null,
                         src: w.querySelector('[data-canvas-frame="${BOARD}"] iframe')?.getAttribute("src") ?? "",
                     };
                 })()`;
                 const roleScoped = (w) =>
                     w != null &&
-                    JSON.stringify(w.source) === JSON.stringify(["Part", PART.role.title]) &&
-                    JSON.stringify(w.tabs) === JSON.stringify([BOARD.replace(/\.dc\.html$/, "")]) &&
-                    w.band === "part";
+                    w.source.length === 0 &&
+                    JSON.stringify(w.tabs) === JSON.stringify([PART.role.title]) &&
+                    !w.band;
                 const toggled = await h.ev(`(() => {
                     const t = ${ROLE_ROW}?.querySelector("[data-brainstorm-review-toggle]");
                     if (!t) return "missing";
@@ -677,7 +677,7 @@ export default function (kit) {
                 const keyClosed = await bsCloseWindow(h);
                 await polishWaitFor(h, `!${BS_WIN}`, 3000);
                 rec(
-                    `3a. in the check's review, the row of a part with a board opens to its board chip, no iframe, and its spike link under the canvas folder; the chip opens the canvas window scoped to the part, and o with the cursor on the row opens the same window (${oVia === "keys" ? "a real key" : "a keydown on the document: CDP keys did not reach the page"})`,
+                    `3a. in the check's review, the row of a part with a board opens to its board chip, no iframe, and its spike link under the canvas folder; the chip opens the canvas window with the part's title as its one tab, no source and no band, and o with the cursor on the row opens the same window (${oVia === "keys" ? "a real key" : "a keydown on the document: CDP keys did not reach the page"})`,
                     toggled === "clicked" &&
                         chipShown &&
                         rowFrames === 0 &&
