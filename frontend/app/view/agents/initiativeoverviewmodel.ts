@@ -277,11 +277,11 @@ function agentAskCards(i: OverviewInput): WaitCard[] {
 
 function cardsOf(i: OverviewInput, rows: { tone: ChunkTone; row: OverviewRow }[]): WaitCard[] {
     const a = i.effort.autonomy;
-    const cards = [...askCards(i)];
+    const cards: WaitCard[] = [];
     if (a?.state === "paused") {
         cards.push({ kind: "paused", since: a.pausedts ?? null });
     }
-    cards.push(...parkedCards(rows), ...agentAskCards(i));
+    cards.push(...askCards(i), ...parkedCards(rows), ...agentAskCards(i));
     if (a?.state === "checkin") {
         cards.push({ kind: "checkin", from: a.baseline ?? 0, to: i.effort.chunks.length });
     }

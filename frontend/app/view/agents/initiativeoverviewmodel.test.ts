@@ -234,7 +234,7 @@ describe("initiativeOverview: work lines", () => {
 });
 
 describe("initiativeOverview: cards", () => {
-    it("orders what waits on you: run asks, paused, parked chunks, the conductor's asking agents", () => {
+    it("orders what waits on you: paused, run asks, parked chunks, the conductor's asking agents", () => {
         const e = effort(
             [
                 chunk("Footer", "active", { workrefs: [runRef("r2")] }),
@@ -266,6 +266,7 @@ describe("initiativeOverview: cards", () => {
             })
         );
         expect(o.cards).toEqual([
+            { kind: "paused", since: NOW - 30 * MIN },
             {
                 kind: "ask",
                 n: 2,
@@ -274,7 +275,6 @@ describe("initiativeOverview: cards", () => {
                 since: NOW - 3 * MIN,
                 ref: runRef("r1"),
             },
-            { kind: "paused", since: NOW - 30 * MIN },
             { kind: "parked", n: 3, chunk: "Resmon", text: "Parked: needs your call on the layout" },
             { kind: "agent-ask", agentId: "w1", n: 2, chunk: "Manual", text: "Allow the migration?", since: NOW - MIN },
         ]);
