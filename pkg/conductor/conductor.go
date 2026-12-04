@@ -131,6 +131,8 @@ func tabClosed(ctx context.Context, tabId string) {
 	if err != nil || tab == nil {
 		return
 	}
+	// before the detach, so the end still names the chunk it worked
+	workerEnded(ctx, tab, jarvis.WorkerEnd_Closed, "")
 	if oid := workerEffort(ctx, tab); oid != "" {
 		detachWorker(ctx, oid, tabId)
 	}
@@ -155,7 +157,7 @@ func tabClosed(ctx context.Context, tabId string) {
 			e.Autonomy.Conductor, e.Autonomy.Workspace = "", workspaceId
 			return nil
 		}
-		if _, err := effortauto.Apply(e.Autonomy, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil {
+		if _, err := effortauto.ApplyTo(e, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil {
 			return errNotPausable
 		}
 		return nil
@@ -226,6 +228,52 @@ func detachWorker(ctx context.Context, oid, tabId string) {
 	if err != nil && !errors.Is(err, errNotAttached) {
 		log.Printf("conductor: detaching closed worker %s from initiative %s: %v", tabId, oid, err)
 	}
+}
+
+// workerStarted records a conductor's worker's start on its initiative.
+func workerStarted(ctx context.Context, initiative, tabId, name string) {
+	oid := effortstore.BareOID(initiative)
+	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_WorkerStarted, "", tabId+" "+name, nowMs())
+		return nil
+	})
+	if err != nil {
+		log.Printf("conductor: recording worker %s's start on initiative %s: %v", tabId, oid, err)
+	}
+}
+
+var errEndRecorded = errors.New("end recorded")
+
+// workerEnded records the end of a conductor's worker (one stamped agentworker.MetaWorkerInitiative) on its
+// initiative, once: a worker that settled and later closes ended at its settle. It names the chunk the worker is
+// attached to. A worker started before Arc recorded workers has no stamp, and no end.
+func workerEnded(ctx context.Context, tab *waveobj.Tab, outcome, answer string) {
+	oid := effortstore.BareOID(tab.Meta.GetString(agentworker.MetaWorkerInitiative, ""))
+	if oid == "" {
+		return
+	}
+	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		if jarvis.WorkerEndRecorded(e, tab.OID) {
+			return errEndRecorded
+		}
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_WorkerEnded, attachedChunk(e, tab.OID), jarvis.WorkerEndedText(tab.OID, outcome, answer), nowMs())
+		return nil
+	})
+	if err != nil && !errors.Is(err, errEndRecorded) && !errors.Is(err, wstore.ErrNotFound) {
+		log.Printf("conductor: recording worker %s's end on initiative %s: %v", tab.OID, oid, err)
+	}
+}
+
+// attachedChunk is the label of the chunk the worker in tabId is attached to, "" when none.
+func attachedChunk(e *waveobj.Effort, tabId string) string {
+	for _, c := range e.Chunks {
+		for _, w := range c.WorkRefs {
+			if workerRef(w, tabId) {
+				return c.Label
+			}
+		}
+	}
+	return ""
 }
 
 // sameTab matches an attached tab id, full or the short form `wsh agents list` prints, to a tab's id.

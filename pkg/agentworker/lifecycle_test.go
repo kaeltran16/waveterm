@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -374,6 +375,58 @@ func TestNoticeHeldForAParentWithNoProcessIsDeliveredOnceWhenItRuns(t *testing.T
 	}
 	if armed(t, workerBlock) {
 		t.Error("the worker is still armed after its held notice went out")
+	}
+}
+
+// a conductor's worker that settles is heard ended once, with its outcome and its turn's whole answer
+func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
+	const running, noProcess, gone = "running", "with no process", "gone"
+	const answer = "Fixed the parser.\nThe details follow."
+	cases := []struct {
+		name, parent string
+		stamped      bool
+		want         string
+	}{
+		{"its notice delivered", running, true, "done|" + answer},
+		{"its notice held", noProcess, true, "done|" + answer},
+		{"its parent gone", gone, true, "orphaned|" + answer},
+		{"not a conductor's worker", running, false, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeLife(t)
+			var got []string
+			prev := WorkerEnded
+			WorkerEnded = func(_ context.Context, tab *waveobj.Tab, outcome, answer string) {
+				got = append(got, outcome+"|"+answer)
+			}
+			t.Cleanup(func() { WorkerEnded = prev })
+			parentTab := uuid.NewString()
+			if c.parent != gone {
+				var parentBlock string
+				parentTab, parentBlock = f.agent(t, "", false)
+				f.running[parentBlock] = c.parent == running
+			}
+			workerTab, workerBlock := f.agent(t, parentTab, true)
+			if c.stamped {
+				if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Tab, workerTab), waveobj.MetaMapType{MetaWorkerInitiative: "effort:eff-1"}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			transcript := workerTranscript(t, workerBlock)
+
+			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+			appendAnswerText(t, transcript, f.now, answer)
+			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+			var want []string
+			if c.want != "" {
+				want = []string{c.want}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("heard %q, want %q", got, want)
+			}
+		})
 	}
 }
 

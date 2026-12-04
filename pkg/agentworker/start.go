@@ -30,6 +30,14 @@ import (
 
 const metaTabProject = "session:project"
 
+// MetaWorkerInitiative is tab meta on a conductor's worker: its conductor's initiative ("effort:<oid>"), so its end is
+// recorded there even once the conductor's tab is gone.
+const MetaWorkerInitiative = "agent:initiative"
+
+// WorkerStarted, when set (by pkg/conductor, which imports this package), hears a worker started under a conductor:
+// initiative is the conductor's, as MetaWorkerInitiative holds it.
+var WorkerStarted func(ctx context.Context, initiative, tabId, name string)
+
 // workerNameMax caps a worker's name in runes, so it fits a tab and a tree row.
 const workerNameMax = 48
 
@@ -75,22 +83,30 @@ func Start(ctx context.Context, data wshrpc.CommandAgentsStartData) (*wshrpc.Com
 	// the tab's name is the one its notices and wsh agents list show; session:label is the tree's and the cockpit's,
 	// which outlives a reload as the agent's own title does not
 	name := workerName(data.Prompt)
+	tabMeta := waveobj.MetaMapType{
+		metaTabHarness:               launch.Harness,
+		metaTabProject:               parent.tab.Meta.GetString(metaTabProject, ""),
+		waveobj.MetaKey_SessionLabel: name,
+		MetaParentTab:                parent.tab.OID,
+	}
+	initiative := parent.tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "")
+	if initiative != "" {
+		tabMeta[MetaWorkerInitiative] = initiative
+	}
 	tabId, err := launchTab(ctx, tabLaunch{
 		spec: jarvis.AgentTabSpec{
 			WorkspaceId: parent.workspaceId,
 			TabName:     name,
-			TabMeta: waveobj.MetaMapType{
-				metaTabHarness:               launch.Harness,
-				metaTabProject:               parent.tab.Meta.GetString(metaTabProject, ""),
-				waveobj.MetaKey_SessionLabel: name,
-				MetaParentTab:                parent.tab.OID,
-			},
-			BlockMeta: workerBlockMeta(launch, cwd, sessionId, prompt),
+			TabMeta:     tabMeta,
+			BlockMeta:   workerBlockMeta(launch, cwd, sessionId, prompt),
 		},
 		cwd: cwd, parentCwd: parent.cwd, branch: data.Worktree, harness: launch.Harness,
 	})
 	if err != nil {
 		return nil, err
+	}
+	if initiative != "" && WorkerStarted != nil {
+		WorkerStarted(ctx, initiative, tabId, name)
 	}
 	return &wshrpc.CommandAgentsStartRtnData{TabId: tabId, Harness: launch.Harness, Cwd: cwd}, nil
 }

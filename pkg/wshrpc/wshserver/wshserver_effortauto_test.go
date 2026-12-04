@@ -19,6 +19,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -282,6 +283,22 @@ func TestAddChunkRaisesTheCheckIn(t *testing.T) {
 	if s := mustEffort(t, e.OID).Autonomy.State; s != waveobj.EffortAuto_CheckIn {
 		t.Fatalf("the 24th chunk left state %s", s)
 	}
+	want := []string{"checkin-raised|6 12", "checkin-answered|keep going", "checkin-raised|12 24"}
+	if got := initiativeEvents(t, e.OID); !slices.Equal(got, want) {
+		t.Fatalf("events %q, want %q", got, want)
+	}
+}
+
+// initiativeEvents are the initiative's timeline events Arc recorded, as "kind|text"
+func initiativeEvents(t *testing.T, oid string) []string {
+	t.Helper()
+	var out []string
+	for _, ev := range mustEffort(t, oid).Events {
+		if jarvis.IsInitiativeEvent(ev.Kind) {
+			out = append(out, ev.Kind+"|"+ev.Text)
+		}
+	}
+	return out
 }
 
 func TestPauseAndResumeOweTheResumedLine(t *testing.T) {
@@ -305,6 +322,10 @@ func TestPauseAndResumeOweTheResumedLine(t *testing.T) {
 	}
 	if !slices.Equal(*posted, []string{"initiative: resumed"}) {
 		t.Fatalf("posted %q", *posted)
+	}
+	// the refused second pause records nothing
+	if got, want := initiativeEvents(t, e.OID), []string{"auto-paused|", "auto-resumed|"}; !slices.Equal(got, want) {
+		t.Fatalf("events %q, want %q", got, want)
 	}
 }
 

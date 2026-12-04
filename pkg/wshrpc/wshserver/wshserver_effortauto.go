@@ -123,7 +123,7 @@ func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, 
 			return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
 		}
 		f.Chunks, f.Now = len(e.Chunks), time.Now().UnixMilli()
-		line, err := effortauto.Apply(e.Autonomy, action, f)
+		line, err := effortauto.ApplyTo(e, action, f)
 		if err != nil {
 			return err
 		}

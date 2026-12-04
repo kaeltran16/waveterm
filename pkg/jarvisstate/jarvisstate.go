@@ -218,6 +218,9 @@ func Timeline(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, decisio
 			continue
 		}
 		for _, ev := range e.Events {
+			if jarvis.IsInitiativeEvent(ev.Kind) {
+				continue
+			}
 			detail := ev.Text
 			if ev.Label != "" {
 				detail = ev.Label + " · " + detail

@@ -142,7 +142,7 @@ func (ws *WshServer) EffortMutateCommand(ctx context.Context, data wshrpc.Comman
 		}
 		if e.Autonomy != nil {
 			if slices.ContainsFunc(data.Ops, func(op wshrpc.EffortOp) bool { return op.Op == "addChunk" }) {
-				effortauto.NoteChunks(e.Autonomy, len(e.Chunks), now)
+				effortauto.NoteChunks(e, now)
 			}
 			if e.Autonomy.State != waveobj.EffortAuto_Done && !byConductor {
 				owed = effortauto.Unblocked(before, e.Chunks)

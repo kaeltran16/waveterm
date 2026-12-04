@@ -132,35 +132,76 @@ func TestStartRefusesAnInitiativeAlreadyInTheMode(t *testing.T) {
 	}
 }
 
-// the doubling check-in, then keep going, then the next doubling
+// the doubling check-in, then keep going, then the next doubling, each recorded on the initiative
 func TestNoteChunksRaisesTheCheckInAtEachDoubling(t *testing.T) {
 	a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 6}
+	e := &waveobj.Effort{Autonomy: &a}
+	noteChunks := func(total int) bool {
+		e.Chunks = make([]waveobj.EffortChunk, total)
+		return NoteChunks(e, now)
+	}
 	for total := 7; total <= 11; total++ {
-		if NoteChunks(&a, total, now) || a.State != waveobj.EffortAuto_Auto {
+		if noteChunks(total) || a.State != waveobj.EffortAuto_Auto {
 			t.Fatalf("%d chunks raised the check-in", total)
 		}
 	}
-	if !NoteChunks(&a, 12, now) || a.State != waveobj.EffortAuto_CheckIn || a.CheckInTs != now {
+	if !noteChunks(12) || a.State != waveobj.EffortAuto_CheckIn || a.CheckInTs != now {
 		t.Fatalf("the 12th chunk left %+v", a)
 	}
 	if GateStart(&a) == nil {
 		t.Fatal("a check-in allows starts")
 	}
-	if _, err := Apply(&a, Action_KeepGoing, Facts{Chunks: 12, Now: now}); err != nil {
+	if _, err := ApplyTo(e, Action_KeepGoing, Facts{Chunks: 12, Now: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := GateStart(&a); err != nil {
 		t.Fatalf("keep going still refuses starts: %v", err)
 	}
-	if NoteChunks(&a, 23, now) {
+	if noteChunks(23) {
 		t.Fatal("the 23rd chunk raised the check-in")
 	}
-	if !NoteChunks(&a, 24, now) || a.State != waveobj.EffortAuto_CheckIn {
+	if !noteChunks(24) || a.State != waveobj.EffortAuto_CheckIn {
 		t.Fatalf("the 24th chunk left %+v", a)
 	}
-	paused := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Baseline: 6}
-	if NoteChunks(&paused, 12, now) {
+	want := []waveobj.EffortEvent{
+		{Ts: now, Kind: "checkin-raised", Text: "6 12"},
+		{Ts: now, Kind: "checkin-answered", Text: "keep going"},
+		{Ts: now, Kind: "checkin-raised", Text: "12 24"},
+	}
+	if !reflect.DeepEqual(e.Events, want) {
+		t.Fatalf("events %+v, want %+v", e.Events, want)
+	}
+	paused := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Baseline: 6}, Chunks: make([]waveobj.EffortChunk, 12)}
+	if NoteChunks(paused, now) || len(paused.Events) != 0 {
 		t.Fatal("a paused initiative raised the check-in")
+	}
+}
+
+// the actions the timeline tells record one event each; a refused one records none
+func TestApplyToRecordsTheActionsEvent(t *testing.T) {
+	cases := []struct {
+		action, from string
+		want         []waveobj.EffortEvent
+	}{
+		{Action_Pause, waveobj.EffortAuto_Auto, []waveobj.EffortEvent{{Ts: now, Kind: "auto-paused"}}},
+		{Action_Resume, waveobj.EffortAuto_Paused, []waveobj.EffortEvent{{Ts: now, Kind: "auto-resumed"}}},
+		{Action_KeepGoing, waveobj.EffortAuto_CheckIn, []waveobj.EffortEvent{{Ts: now, Kind: "checkin-answered", Text: "keep going"}}},
+		{Action_Stop, waveobj.EffortAuto_CheckIn, []waveobj.EffortEvent{{Ts: now, Kind: "checkin-answered", Text: "stop"}}},
+		{Action_Finish, waveobj.EffortAuto_Auto, nil},
+		{Action_Pause, waveobj.EffortAuto_Paused, nil},
+		{Action_Resume, waveobj.EffortAuto_Auto, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.action+" from "+c.from, func(t *testing.T) {
+			e := &waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: c.from, PausedFrom: waveobj.EffortAuto_Auto}}
+			_, err := ApplyTo(e, c.action, Facts{Now: now})
+			if refused := c.want == nil && c.action != Action_Finish; refused != (err != nil) {
+				t.Fatalf("err = %v, want refused = %v", err, refused)
+			}
+			if !reflect.DeepEqual(e.Events, c.want) {
+				t.Fatalf("events %+v, want %+v", e.Events, c.want)
+			}
+		})
 	}
 }
 

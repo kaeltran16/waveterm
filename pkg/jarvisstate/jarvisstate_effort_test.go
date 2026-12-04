@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
 func TestTimelineEffortEventsFoldChunkLabel(t *testing.T) {
@@ -118,5 +119,28 @@ func TestEffortSummaryCarriesAutonomyWithoutPending(t *testing.T) {
 	}
 	if EffortSummaryOf(&waveobj.Effort{OID: "plain"}).Autonomy != nil {
 		t.Error("an ordinary initiative's summary has autonomy")
+	}
+}
+
+func TestTimelineAndDeltaLeaveOutInitiativeEvents(t *testing.T) {
+	eff := &waveobj.Effort{
+		OID: "eff-1", Title: "Scenario gate clearance",
+		Events: []waveobj.EffortEvent{
+			{Ts: 100, Kind: "auto-paused"},
+			{Ts: 110, Kind: "auto-resumed"},
+			{Ts: 120, Kind: "checkin-raised", Text: "4 8"},
+			{Ts: 130, Kind: "checkin-answered", Text: "keep going"},
+			{Ts: 140, Kind: "worker-started", Text: "tab-1 fix the parser"},
+			{Ts: 150, Kind: "chunk-done", Label: "Phase 3", Text: "marked done"},
+			{Ts: 160, Kind: "worker-ended", Label: "Phase 3", Text: "tab-1 done"},
+		},
+	}
+	for name, evs := range map[string][]wshrpc.TimelineEvent{
+		"Timeline": Timeline(nil, nil, nil, nil, []*waveobj.Effort{eff}, 0),
+		"Delta":    Delta(0, nil, nil, nil, nil, nil, []*waveobj.Effort{eff}),
+	} {
+		if len(evs) != 1 || evs[0].Kind != "chunk-done" {
+			t.Errorf("%s = %+v, want only the chunk-done event", name, evs)
+		}
 	}
 }

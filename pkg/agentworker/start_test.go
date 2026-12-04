@@ -315,6 +315,57 @@ func TestStartThatFailsReleasesItsClaim(t *testing.T) {
 	}
 }
 
+// a conductor's worker is stamped with its initiative and heard once; any other agent's worker is neither
+func TestStartUnderAConductorTellsItsInitiative(t *testing.T) {
+	cases := []struct {
+		name, conductor string
+	}{
+		{"under a conductor", "effort:eff-1"},
+		{"under another agent", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHome(t)
+			isolateGate(t)
+			stubStart(t, nil)
+			type heard struct{ initiative, tabId, name string }
+			var got []heard
+			prev := WorkerStarted
+			WorkerStarted = func(_ context.Context, initiative, tabId, name string) {
+				got = append(got, heard{initiative, tabId, name})
+			}
+			t.Cleanup(func() { WorkerStarted = prev })
+			parent := seedParent(t, baseds.AgentStatusData{Agent: "claude", State: baseds.AgentState_Working, Cwd: t.TempDir()}, "proj", "")
+			ctx := context.Background()
+			if c.conductor != "" {
+				if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Tab, parent.tabId), waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: c.conductor}, false); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			rtn, err := Start(ctx, wshrpc.CommandAgentsStartData{FromORef: parent.blockORef(), Prompt: "fix the parser\nthen test it"})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, rtn.TabId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: tab.BlockIds[0]})
+			if stamp := tab.Meta.GetString(MetaWorkerInitiative, ""); stamp != c.conductor {
+				t.Errorf("stamped %q, want %q", stamp, c.conductor)
+			}
+			var want []heard
+			if c.conductor != "" {
+				want = []heard{{c.conductor, rtn.TabId, "fix the parser"}}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("heard %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
 func TestStartSessionOpensAnUnparentedSessionWithPermissionsSkipped(t *testing.T) {
 	isolateHome(t)
 	isolateGate(t)

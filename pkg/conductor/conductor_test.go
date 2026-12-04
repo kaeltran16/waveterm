@@ -6,6 +6,8 @@ package conductor
 import (
 	"context"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,6 +230,10 @@ func TestClosingTheConductorsTab(t *testing.T) {
 			if c.wantState == waveobj.EffortAuto_Paused && e.Autonomy.PausedFrom != c.state {
 				t.Fatalf("paused from %q, want %q", e.Autonomy.PausedFrom, c.state)
 			}
+			paused := slices.IndexFunc(e.Events, func(ev waveobj.EffortEvent) bool { return ev.Kind == "auto-paused" }) >= 0
+			if want := c.wantState == waveobj.EffortAuto_Paused; paused != want {
+				t.Fatalf("auto-paused recorded = %v, want %v (events %+v)", paused, want, e.Events)
+			}
 			if open := e.Autonomy.Conductor == "" && e.Autonomy.Workspace == ws.OID; open != c.wantOpen {
 				t.Fatalf("conductor %q, workspace %q: open to a new conductor = %v, want %v", e.Autonomy.Conductor, e.Autonomy.Workspace, open, c.wantOpen)
 			}
@@ -386,4 +392,85 @@ func TestClosingAWorkerDetachesItFromItsChunk(t *testing.T) {
 			}
 		})
 	}
+}
+
+// a conductor's worker's start and its one end land on the initiative; the end names the chunk it worked
+func TestConductorsWorkerEventsOnItsInitiative(t *testing.T) {
+	cases := []struct {
+		name    string
+		stamped bool
+		settle  bool // its turn settles before its tab closes
+		want    []waveobj.EffortEvent
+	}{
+		{"settled, then closed", true, true, []waveobj.EffortEvent{{Kind: "worker-ended", Label: "design", Text: "<tab> done · Fixed the parser."}}},
+		{"closed before it settled", true, false, []waveobj.EffortEvent{{Kind: "worker-ended", Label: "design", Text: "<tab> closed"}}},
+		{"started before Arc recorded workers", false, true, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			oid := uuid.NewString()
+			parentTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
+			meta := waveobj.MetaMapType{agentworker.MetaParentTab: parentTab}
+			if c.stamped {
+				meta[agentworker.MetaWorkerInitiative] = "effort:" + oid
+			}
+			workerTab, _ := seedTab(t, meta)
+			e := &waveobj.Effort{OID: oid, Title: "x", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + parentTab},
+				Chunks: []waveobj.EffortChunk{{Label: "design", Status: "active", WorkRefs: []waveobj.ChunkWorkRef{{Kind: "agent", ORef: "agent:" + workerTab}}}}}
+			if err := effortstore.Create(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws.TabIds = append(ws.TabIds, parentTab, workerTab)
+			if err := wstore.DBUpdate(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, workerTab)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if c.settle {
+				agentworker.WorkerEnded(ctx, tab, "done", "Fixed the parser.\nThe details follow.")
+			}
+			if _, err := wcore.DeleteTab(ctx, ws.OID, workerTab, false); err != nil {
+				t.Fatal(err)
+			}
+			var got []waveobj.EffortEvent
+			for _, ev := range mustGet(t, oid).Events {
+				if ev.Kind == "worker-ended" {
+					got = append(got, waveobj.EffortEvent{Kind: ev.Kind, Label: ev.Label, Text: strings.Replace(ev.Text, workerTab, "<tab>", 1)})
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("ends %+v, want %+v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestConductorsWorkerStartLandsOnItsInitiative(t *testing.T) {
+	ctx := context.Background()
+	oid := uuid.NewString()
+	if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x", Chunks: []waveobj.EffortChunk{{Label: "design"}}}); err != nil {
+		t.Fatal(err)
+	}
+	agentworker.WorkerStarted(ctx, "effort:"+oid, "tab-1", "fix the parser")
+	evs := mustGet(t, oid).Events
+	if n := len(evs); n == 0 || evs[n-1].Kind != "worker-started" || evs[n-1].Text != "tab-1 fix the parser" || evs[n-1].Ts == 0 {
+		t.Fatalf("events %+v, want a stamped worker-started naming the tab and the worker", evs)
+	}
+}
+
+func mustGet(t *testing.T, oid string) *waveobj.Effort {
+	t.Helper()
+	e, err := effortstore.Get(context.Background(), oid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
 }
