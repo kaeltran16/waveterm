@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -32,7 +33,7 @@ import (
 const brainstormPollEvery = 5 * time.Second
 
 const (
-	brainstormReading  = "reading"
+	brainstormReading  = brainstormcheck.StateReading
 	brainstormAnswered = "answered"
 	brainstormFailed   = "failed"
 	brainstormStopped  = "stopped"
@@ -56,6 +57,10 @@ func asSentence(reason string) string {
 
 // launchBrainstormSession starts a builder check's reviewer or a judge. A var so tests spawn no worker.
 var launchBrainstormSession = orchestrate.LaunchJudgingSession
+
+// backgroundEndedSilently settles a worker standing by on a session that ended without a line to it. A var so tests
+// see the call.
+var backgroundEndedSilently = agentworker.BackgroundEndedSilently
 
 // readBrainstormRun reads a session's run. A var so tests can script it.
 var readBrainstormRun = wstore.GetRun
@@ -395,8 +400,12 @@ func failBrainstormSession(ctx context.Context, s brainstormSession, reason stri
 	if err := setBrainstormRecord(ctx, s.Kind, s.TabId, brainstormFailed, time.Now().UnixMilli(), s.RunId, s.ChannelId, reason); err != nil {
 		log.Printf("%s: %v", s.Kind.what, err)
 	}
-	if s.Kind.failLine != nil && s.BlockId != "" {
+	switch {
+	case s.Kind.failLine != nil && s.BlockId != "":
 		deliverAgentMessage(s.BlockId, s.Kind.failLine(reason))
+	case s.Kind.failLine == nil:
+		// no line opens a turn, so a worker standing by on this session settles now
+		backgroundEndedSilently(ctx, s.TabId)
 	}
 }
 

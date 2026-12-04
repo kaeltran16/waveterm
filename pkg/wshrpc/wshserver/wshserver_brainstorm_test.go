@@ -305,6 +305,10 @@ func TestBuilderCheckLostRunStopsAndFails(t *testing.T) {
 	oldStop := stopStageSession
 	stopStageSession = func(r waveobj.Run) { stopped = append(stopped, r.ID) }
 	t.Cleanup(func() { stopStageSession = oldStop })
+	var endedSilently []string
+	oldEnded := backgroundEndedSilently
+	backgroundEndedSilently = func(_ context.Context, tabId string) { endedSilently = append(endedSilently, tabId) }
+	t.Cleanup(func() { backgroundEndedSilently = oldEnded })
 
 	now := time.Now().UnixMilli()
 	c := brainstormSession{Kind: builderCheckKind, TabId: tabId, BlockId: blockId, File: file, RunId: run.ID, ChannelId: ch.OID,
@@ -314,6 +318,10 @@ func TestBuilderCheckLostRunStopsAndFails(t *testing.T) {
 	}
 	if len(stopped) != 1 || stopped[0] != run.ID {
 		t.Fatalf("stopped %v, want the reviewer's run %s", stopped, run.ID)
+	}
+	// its failure sends no line, so a worker standing by on it is settled here
+	if len(endedSilently) != 1 || endedSilently[0] != tabId {
+		t.Fatalf("settled %v silently, want the agent's tab %s", endedSilently, tabId)
 	}
 	meta := tabMeta(t, ctx, tabId)
 	if meta.GetString(waveobj.MetaKey_BrainstormCheckState, "") != brainstormFailed ||
