@@ -1604,7 +1604,7 @@ describe("buildAgentTree with a conductor", () => {
                 case "parent":
                     return `parent:${r.agent.id}@${r.depth ?? 0}`;
                 case "check":
-                    return `check:${r.agent.id}`;
+                    return `check:${r.agent.id}@${r.depth ?? 0}`;
                 case "lead":
                 case "run":
                     return `${r.kind}:${r.run.runId}@${r.depth ?? 0}`;
@@ -1693,10 +1693,36 @@ describe("buildAgentTree with a conductor", () => {
         expect(shape(rows)).toEqual([
             "group:waveterm:4:0",
             "conductor:cond:1r:0a:0:live:open",
-            "check:rv",
+            "check:rv@0",
             "lead:run-1@1",
             "worker:t-1@1",
             "worker:t-2@1",
+        ]);
+    });
+
+    it("nests a started agent's check and judge a level under that agent", () => {
+        const rows = buildAgentTree(
+            [
+                agent("cond", "idle"),
+                agent("s1", "idle", {
+                    parentTabId: "cond",
+                    builderCheck: { state: "reading", ts: 1, runId: "chk-1" },
+                    brainstormJudge: { state: "reading", ts: 1, runId: "jdg-1" },
+                }),
+                agent("rv", "working", { runId: "chk-1" }),
+                agent("jd", "working", { runId: "jdg-1" }),
+            ],
+            lineage([], {}),
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:4:0",
+            "conductor:cond:0r:1a:0:idle:open",
+            "parent:s1@1",
+            "check:rv@1",
+            "check:jd@1",
         ]);
     });
 

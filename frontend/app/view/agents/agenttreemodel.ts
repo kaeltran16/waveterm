@@ -38,9 +38,16 @@ export type AgentTreeRow =
     | { kind: "group"; project: string; count: number; attn: number }
     // `depth` is how many agent-started workers deep it nests under a top-level agent; 0 or absent at the top
     | { kind: "parent"; agent: AgentVM; project: string; depth?: number }
-    // a builder check's reviewer or a judge under the brainstorming agent that started it; `stageRole` is which, and
-    // `state` is that agent's record of it
-    | { kind: "check"; agent: AgentVM; project: string; stageRole: string; state: BuilderCheckRecord["state"] }
+    // a builder check's reviewer or a judge under the brainstorming agent that started it; `stageRole` is which,
+    // `state` is that agent's record of it, and `depth` is that agent's
+    | {
+          kind: "check";
+          agent: AgentVM;
+          project: string;
+          stageRole: string;
+          state: BuilderCheckRecord["state"];
+          depth?: number;
+      }
     // a session driving an autonomous initiative, with the runs it works and the agents it started beneath it.
     // `runs` counts its live and landed runs, `agents` the agents it started, `attn` what asks under it (its own ask
     // aside), and `runsLive` whether a run under it has not landed
@@ -571,11 +578,16 @@ export function buildAgentTree(
     type Laid = { rows: AgentTreeRow[]; count: number; attn: number };
     const asking = (a: AgentVM) => a.state === "asking";
     const sum = (laid: Laid[], key: "count" | "attn") => laid.reduce((n, l) => n + l[key], 0);
-    const checkRows = (agent: AgentVM, project: string) =>
-        (checks.get(agent.id) ?? []).map((n) => ({ kind: "check" as const, project, ...n }));
+    const checkRows = (agent: AgentVM, project: string, depth = 0) =>
+        (checks.get(agent.id) ?? []).map((n) => ({
+            kind: "check" as const,
+            project,
+            ...n,
+            ...(depth ? { depth } : {}),
+        }));
     // an agent, its checks, then the workers it started, each a level deeper
     const agentRows = (agent: AgentVM, project: string, depth: number): Laid => {
-        const own = checkRows(agent, project);
+        const own = checkRows(agent, project, depth);
         const started = (workersOf.get(agent.id) ?? []).map((w) => agentRows(w, project, depth + 1));
         const members = [agent, ...own.map((c) => c.agent)];
         return {

@@ -1646,6 +1646,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                         stageRole={r.stageRole}
                                         outcome={CHECK_OUTCOME[r.state]}
                                         verdict={r.state}
+                                        depth={r.depth}
                                     />
                                 );
                                 break;
