@@ -1,15 +1,11 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Brief's record peek. In the three-pane composition a record is a subject on the Stage; the Brief has
-// no Stage, so this is where a record oref lands (see openref.ts's task arm).
-//
-// It shows what is running against the record, what you set it to, and its decision log: the peek is the
-// record's only home, so the log is read and added to here.
+// A record's body: what is running against it, what you set it to, and its decision log, read and added to here.
+// Hub's record tab (hubrecordtab.tsx), where a record oref lands, and the avatar popup's record item both render it.
 //
 // Everything shown is derived in briefpeek.ts. RecordPeekBody mounts it, loads the two caches it reads, and
-// owns the status write on it, including the terminal-status question, which both hosts ask in place; the
-// Brief's modal and the avatar popup's record item both render it.
+// owns the status write on it, including the terminal-status question, which both hosts ask in place.
 
 import { AutoHeight } from "@/app/element/autoheight";
 import { useChangeFlash } from "@/app/element/motionhooks";
@@ -17,7 +13,6 @@ import { changeFlashClass, MOTION } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { Skeleton, SkeletonLine } from "@/app/element/skeleton";
 import { ViewSwap } from "@/app/element/viewswap";
-import { ModalShell } from "@/app/modals/modalshell";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { channelMessagesAtom, channelsAtom } from "@/app/view/agents/channelsstore";
@@ -25,8 +20,8 @@ import { harnessesAtom } from "@/app/view/agents/harnessstore";
 import { fleetCounts } from "@/app/view/agents/jarviscards";
 import type { RunStatusTone } from "@/app/view/agents/runmodel";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue, useSetAtom } from "jotai";
-import { Check, ChevronDown, ChevronUp, Waypoints, X } from "lucide-react";
+import { useAtomValue } from "jotai";
+import { Check, ChevronDown, ChevronUp, Waypoints } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
     buildRecordPeek,
@@ -38,7 +33,6 @@ import {
 import { BODY_LINK, MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { DecisionLog } from "./decisionlog";
 import { fleetForRecord } from "./fleetscope";
-import { briefGraphRecordAtom, briefPeekRecordAtom, graphPeekOpenAtom } from "./jarvisstore";
 import {
     loadRecordDetail,
     loadRecordScope,
@@ -46,11 +40,10 @@ import {
     recordDetailErrorAtom,
     recordRunsAtom,
 } from "./jarvissubjectstore";
-import { openAddress, openOrPeekAddress, type OpenGesture } from "./openref";
+import { openAddress } from "./openref";
 import { closePeek } from "./peekstore";
 import { pendingDecisionAnchorAtom } from "./petstore";
 import { setDossierStatus } from "./recordactions";
-import { forgetOrigin, passReturn, returnToOrigin } from "./returnsurface";
 
 // Same vocabulary and same tones as taskdetail.tsx's chip, on purpose: the status is the one field scanned
 // before anything else is read, and a record that reads "paused" in one place and grey in another is the
@@ -82,9 +75,9 @@ const CONFIRM_BTN = cn(SMALL_BTN, "flex-none px-[9px] text-[11px]");
 // photograph. It lives here rather than in that module because the module is imported only in a dev build.
 export const heldRecordLoads = new Set<string>();
 
-// The body's host. The Brief's modal is a destination, so its run links peek on Ctrl+click; the avatar popup is
-// itself a peek, and a link inside one is a plain open (depth 1).
-type Place = "brief" | "popup";
+// The body's host. The avatar popup is itself a peek, and a link inside one is a plain open (depth 1) that leaves it.
+// The record tab stays open behind what a link opens, so a link is a plain open and leaves nothing to close.
+export type Place = "popup" | "tab";
 
 // The current status is a label, not a control: there is nothing for it to do, and dressing it as a button
 // would be the same lie as camouflaging a real one. A terminal pick waiting on its confirm keeps its colour.
@@ -97,7 +90,10 @@ function StatusToggle({
     pending: string | null;
     onPick: (status: string) => void;
 }) {
-    const shown = rows.find((r) => r.status === pending) ?? rows.find((r) => r.current);
+    const current = rows.find((r) => r.current);
+    const shown = rows.find((r) => r.status === pending) ?? current;
+    // the write landing washes the new current status once (moment 14); opening the record does not
+    const flash = useChangeFlash(current?.status);
     return (
         <div className="flex flex-none items-center gap-2 px-[18px] pt-[14px]">
             <div
@@ -113,7 +109,12 @@ function StatusToggle({
                             <span
                                 key={row.status}
                                 data-jarvis-peek-status={row.status}
-                                className={cn(SEGMENT, "inline-flex items-center gap-[5px] bg-surface-selected", fg)}
+                                className={cn(
+                                    SEGMENT,
+                                    "inline-flex items-center gap-[5px] bg-surface-selected",
+                                    fg,
+                                    flash && changeFlashClass
+                                )}
                             >
                                 <Check size={11} strokeWidth={2.4} />
                                 {row.label}
@@ -156,22 +157,6 @@ async function openFromPopup(model: AgentsViewModel, address: string): Promise<v
     }
 }
 
-// The modal sits above both places a run lands (z-70 over the sheet's z-20 and the peek's z-65), so it steps aside
-// once the run lands, or the run would sit out of sight behind it; a failed open keeps it up behind the toast.
-async function openFromBrief(model: AgentsViewModel, address: string, e: OpenGesture): Promise<void> {
-    const peeked = e.ctrlKey;
-    const result = await openOrPeekAddress(model, address, e);
-    if (!result.ok) {
-        return;
-    }
-    globalStore.set(briefPeekRecordAtom, null);
-    if (peeked) {
-        forgetOrigin();
-    } else {
-        passReturn("record", "sheet");
-    }
-}
-
 function RunRowView({ row, model, place }: { row: PeekRunRow; model: AgentsViewModel; place: Place }) {
     const address = "run:" + row.runId;
     return (
@@ -179,11 +164,10 @@ function RunRowView({ row, model, place }: { row: PeekRunRow; model: AgentsViewM
             type="button"
             data-jarvis-peek-row="run"
             data-jarvis-peek-run={row.runId}
-            data-peek={place === "brief" ? true : undefined}
-            onClick={(e) =>
-                place === "brief"
-                    ? fireAndForget(() => openFromBrief(model, address, e))
-                    : fireAndForget(() => openFromPopup(model, address))
+            onClick={() =>
+                place === "popup"
+                    ? fireAndForget(() => openFromPopup(model, address))
+                    : fireAndForget(() => openAddress(model, address))
             }
             className="grid w-full cursor-pointer grid-cols-[74px_minmax(0,1fr)_150px_118px] items-center gap-3 border-b border-edge-faint px-3 py-2 text-left last:border-b-0 hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
         >
@@ -243,19 +227,6 @@ function InlineConfirm({
     );
 }
 
-function CloseButton({ onClose }: { onClose: () => void }) {
-    return (
-        <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="-mt-1 flex h-7 w-7 flex-none cursor-pointer items-center justify-center rounded-[7px] text-muted hover:bg-surface-hover hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-            <X size={15} strokeWidth={2} />
-        </button>
-    );
-}
-
 // the runs table while the record's scope read is in flight: three rows of varied length, read as rows
 const RUN_SKELETON_WIDTHS = ["w-[72%]", "w-[58%]", "w-[66%]"];
 
@@ -277,15 +248,12 @@ export function RecordPeekBody({
     recordId,
     place,
     onMap,
-    onClose,
 }: {
     model: AgentsViewModel;
     recordId: string;
     place: Place;
     // the map button's exit; each host leaves its own way
     onMap: () => void;
-    // the header's close; the popup draws its own header and passes none
-    onClose?: () => void;
 }) {
     const details = useAtomValue(recordDetailAtom);
     const readErrors = useAtomValue(recordDetailErrorAtom);
@@ -425,7 +393,7 @@ export function RecordPeekBody({
                         onCancel={() => setAsking(null)}
                     />
                 ) : null}
-                <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-[18px] pt-4 pb-[18px]">
+                <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-[18px] pt-4 pb-[18px]">
                     {peek.body != null ? (
                         <div className="flex flex-col gap-1.5">
                             {/* the objective is one clamped text, not a pane that mounts, so its height follows
@@ -526,49 +494,14 @@ export function RecordPeekBody({
     }
 
     return (
-        <div data-jarvis-peek-record={recordId} className="flex min-h-0 flex-col">
+        <div data-jarvis-peek-record={recordId} className="flex min-h-0 flex-1 flex-col">
             <div className="flex min-w-0 flex-none items-start gap-2.5 border-b border-border py-[15px] pl-[18px] pr-3">
                 {title}
                 {peek != null ? (
                     <span className={cn("flex-none pt-[3px]", MONO_FAINT)}>{peek.updatedLabel}</span>
                 ) : null}
-                {onClose != null ? <CloseButton onClose={onClose} /> : null}
             </div>
             {body}
         </div>
-    );
-}
-
-export function BriefPeek({ model }: { model: AgentsViewModel }) {
-    const recordId = useAtomValue(briefPeekRecordAtom);
-    const setRecordId = useSetAtom(briefPeekRecordAtom);
-
-    const close = () => {
-        setRecordId(null);
-        returnToOrigin("record");
-    };
-    // The peek's one exit. It closes the peek first: the graph peek is an overlay on the surface, and leaving the
-    // record modal up over it would stack two modals, both claiming Escape.
-    const openMap = () => {
-        if (recordId == null) return;
-        globalStore.set(briefGraphRecordAtom, recordId);
-        forgetOrigin();
-        setRecordId(null);
-        globalStore.set(graphPeekOpenAtom, true);
-    };
-
-    return (
-        <ModalShell
-            open={recordId != null}
-            onClose={close}
-            align="center"
-            className="flex max-h-[86vh] w-[640px] max-w-full flex-col"
-        >
-            <div data-jarvis-brief-band="peek" className="flex min-h-0 flex-col">
-                {recordId != null ? (
-                    <RecordPeekBody model={model} recordId={recordId} place="brief" onMap={openMap} onClose={close} />
-                ) : null}
-            </div>
-        </ModalShell>
     );
 }

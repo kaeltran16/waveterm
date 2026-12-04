@@ -5,7 +5,6 @@ import { modalBackdrop, modalPanel } from "@/app/element/motiontokens";
 import { focusTrapTarget, takeModalFocus } from "@/app/modals/modalfocus";
 import { registerModal } from "@/app/modals/modalstack";
 import { useWaveObjectValue } from "@/app/store/wos";
-import { briefSheetVisibleAtom } from "@/app/view/jarvis/briefsheet";
 import { GraphSkeleton } from "@/app/view/jarvis/graphskeleton";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
@@ -37,7 +36,6 @@ export function DagModal() {
     const panelRef = useRef<HTMLDivElement>(null);
     const open = state != null;
     const layout = useTimelineLayout();
-    const sheetVisible = useAtomValue(briefSheetVisibleAtom);
 
     // the modal's state is global but the surface hosting it unmounts on switch
     useEffect(() => dismissDagModal, []);
@@ -65,9 +63,7 @@ export function DagModal() {
         return () => window.removeEventListener("keydown", onKey);
     }, [open]);
 
-    // on the modal stack, so the run sheet's shell underneath yields Escape. Re-registered, and focus re-taken,
-    // whenever the sheet behind shows: the sheet registers once its face loads, which can be after this opened
-    // (an address opens both in one tick), and that would leave the sheet on top.
+    // on the modal stack, so whatever is underneath yields Escape
     useEffect(() => {
         if (!open) return;
         const unregister = registerModal(DAG_MODAL_ID);
@@ -76,7 +72,7 @@ export function DagModal() {
             unregister();
             restore();
         };
-    }, [open, sheetVisible]);
+    }, [open]);
 
     return (
         <AnimatePresence>

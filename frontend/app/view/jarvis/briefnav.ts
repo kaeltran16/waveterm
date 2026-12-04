@@ -6,7 +6,7 @@
 
 import type { ListNavController } from "@/app/store/keybindings/listnav";
 import type { BehindLineModel } from "./briefbehindline";
-import { filterCount, filterLines, lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
+import { filterCount, filterLines, lineOpenTarget, type LineTarget } from "./briefrows";
 import { waitingTray, type WaitingTray } from "./briefwaitingtray";
 import { expandableORef, type TrackerRow } from "./inlinetracker";
 
@@ -74,52 +74,6 @@ export function trayRows(input: Parameters<typeof waitingTray>[0], query: string
 }
 export type TrayRows = ReturnType<typeof trayRows>;
 
-export type RunNav = { lines: BriefLine[]; cursorId: string | undefined };
-
-/**
- * With a run sheet open on a run of the published list, j/k step the sheet through that list (design
- * L1830): the rows are the ones its n / N counts, and landing on one opens it. The cursor moves with it, the
- * Brief's own or History's, so closing the sheet leaves it on the run last shown. null when the sheet is closed
- * or shows a run outside the list.
- */
-export function runNavLines(input: {
-    sheetOpen: boolean;
-    stageRun: { id: string; status: string } | null | undefined;
-    runList: string[];
-    shippedLines: BriefLine[];
-    sessionLines: BriefLine[];
-}): RunNav | null {
-    const { stageRun, runList } = input;
-    if (!input.sheetOpen || stageRun == null || !runList.includes(stageRun.id)) {
-        return null;
-    }
-    const inList = new Set(runList);
-    const shippedList = stageRun.status === "done";
-    const oidOf = (l: BriefLine) =>
-        shippedList
-            ? l.target != null && "oref" in l.target
-                ? l.target.oref.replace(/^run:/, "")
-                : ""
-            : (l.runOid ?? "");
-    const lines = (shippedList ? input.shippedLines : input.sessionLines).filter((l) => inList.has(oidOf(l)));
-    return { lines, cursorId: lines.find((l) => oidOf(l) === stageRun.id)?.id };
-}
-
-// The fold that hides a run the sheet stepped onto ("shipped" is a closed day in History), so landing on it draws
-// it and closing the sheet leaves the cursor on a drawn row. null when it is already drawn.
-export function runNavFold(
-    line: BriefLine & { stale?: boolean },
-    drawnIds: Set<string>
-): "shipped" | "stale" | "more" | null {
-    if (drawnIds.has(line.id)) {
-        return null;
-    }
-    if (line.group === "shipped") {
-        return "shipped";
-    }
-    return line.stale === true ? "stale" : "more";
-}
-
 export type CursorAction =
     | { kind: "select-chunk"; id: string }
     | { kind: "toggle-initiative"; id: string }
@@ -148,49 +102,24 @@ export function cursorAction(row: TrackerRow | null): CursorAction {
 }
 
 /**
- * The Brief's list-nav controller: j/k across every region in render order, or over the open popover's rows
- * alone (the Waiting tray's, History's), and Enter opens the row under the cursor. Enter is left alone while a
- * sheet is open, because the sheet's own Enter (an ask's submit) is the one on screen, and on a row that opens
- * nothing, so the key passes through. With a run sheet open on the published run list, j/k walk that list instead
- * and open each run they land on.
+ * The Brief's list-nav controller: j/k across every region in render order, or over the open Waiting tray's rows
+ * alone, and Enter opens the row under the cursor. Enter is left alone on a row that opens nothing, so the key
+ * passes through.
  */
 export function briefListNav(input: {
-    runNav: RunNav | null;
     navIds: string[];
     cursor: string | undefined;
     setCursor: (id: string) => void;
-    openLine: (target: LineTarget) => void;
-    // opens the fold a run-nav landing sits behind (runNavFold)
-    revealLine: (line: BriefLine) => void;
-    sheetOpen: boolean;
     cursorRow: TrackerRow | null;
     activate: () => void;
     cursorTarget: LineTarget;
 }): ListNavController {
-    const { runNav, setCursor } = input;
-    if (runNav != null) {
-        return {
-            surface: "jarvis",
-            navigableIds: runNav.lines.map((l) => l.id),
-            cursorId: runNav.cursorId,
-            setCursor: (id: string) => {
-                const line = runNav.lines.find((l) => l.id === id);
-                if (line != null) {
-                    input.revealLine(line);
-                }
-                setCursor(id);
-                if (line?.target != null) {
-                    input.openLine(line.target);
-                }
-            },
-        };
-    }
     return {
         surface: "jarvis",
         navigableIds: input.navIds,
         cursorId: input.cursor,
-        setCursor,
-        activate: input.sheetOpen || input.cursorRow == null ? undefined : input.activate,
-        peekTarget: input.sheetOpen ? undefined : () => lineOpenTarget(input.cursorTarget),
+        setCursor: input.setCursor,
+        activate: input.cursorRow == null ? undefined : input.activate,
+        peekTarget: () => lineOpenTarget(input.cursorTarget),
     };
 }

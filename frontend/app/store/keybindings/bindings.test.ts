@@ -39,7 +39,6 @@ import {
 } from "@/app/view/agents/canvasstore";
 import { escapeCanvasWindow } from "@/app/view/agents/canvaswindow";
 import { OTHER_TAB, windowTab } from "@/app/view/agents/canvaswindowmodel";
-import { activeChannelRunsAtom } from "@/app/view/agents/channelsstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { registerCommentSend } from "@/app/view/agents/commentsend";
 import { compareCwd, refreshCompare } from "@/app/view/agents/comparestore";
@@ -64,10 +63,12 @@ import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { changesAtAtom, changesPatchAtom } from "@/app/view/agents/workspacechangesstore";
+import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
     closeWorkspaceTab,
     openWorkspaceTab,
     setWorkspaceCollapsed,
+    stepWorkspace,
     workspaceAtom,
 } from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, registerBoardEscape } from "@/app/view/boards/boardstore";
@@ -87,13 +88,13 @@ import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
 import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
 import {
     briefGraphRecordAtom,
-    briefPeekRecordAtom,
     chunkMoveAtom,
     graphPeekOpenAtom,
+    hubNarrowAtom,
     noteChunkAtom,
+    openHubTab,
     trackerMenuAtom,
 } from "@/app/view/jarvis/jarvisstore";
-import { activeRunIdAtom, activeSubjectAtom } from "@/app/view/jarvis/jarvissubjectstore";
 import { peekTarget } from "@/app/view/jarvis/openref";
 import { itemKeyCommand } from "@/app/view/jarvis/peekitemmodel";
 import { peekKeyCommand } from "@/app/view/jarvis/petpeekmodel";
@@ -104,7 +105,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     buildAgentBindings,
     buildCanvasWindowBindings,
-    buildChannelsAskBindings,
     buildCockpitBindings,
     buildCodeBindings,
     buildFilesBindings,
@@ -333,18 +333,12 @@ describe("Escape back to the Cockpit", () => {
         expect(b.when!(ctx("files"))).toBe(true);
     });
 
-    // The Brief mounts two overlays that take Escape themselves and were missing from this list, so one
-    // press both closed the overlay and left the surface — and because the overlay's owner state was never
-    // cleared, returning to the Brief showed it open again. The peek is the Brief's only record
-    // destination, and the DAG modal is reachable from its run sheet.
-    it("yields to the Brief's record peek and DAG modal", () => {
+    // The DAG modal takes Escape itself, so one press must not both close it and leave the surface
+    it("yields to the DAG modal", () => {
         const b = backHome();
         globalStore.set(graphPeekOpenAtom, false);
         globalStore.set(autonomyPanelOpenAtom, false);
         globalStore.set(petPeekOpenAtom, false);
-        globalStore.set(briefPeekRecordAtom, "task-a");
-        expect(b.when!(ctx("jarvis"))).toBe(false);
-        globalStore.set(briefPeekRecordAtom, null);
         globalStore.set(dagModalStateAtom, {
             kind: "live",
             dagOref: "dag:run-1",
@@ -707,7 +701,7 @@ describe("jarvis surface bindings", () => {
 
     it("suppresses the surface keys while the graph peek owns the surface", () => {
         globalStore.set(graphPeekOpenAtom, true);
-        for (const id of ["jarvis:new-run", "jarvis:record-band", "jarvis:next-run"]) {
+        for (const id of ["jarvis:new-run", "jarvis:pane-next", "jarvis:pane-close"]) {
             expect(byId(id).when!(jarvisCtx)).toBe(false);
         }
         globalStore.set(graphPeekOpenAtom, false);
@@ -727,45 +721,8 @@ describe("jarvis surface bindings", () => {
         for (const b of buildJarvisBindings()) {
             expect(b.when!({ ...jarvisCtx, surface: "cockpit" })).toBe(false);
             expect(b.when!({ ...jarvisCtx, modalOpen: true })).toBe(false);
-        }
-        // ...except the composer's own Escape, which exists *because* focus is in a field
-        expect(byId("jarvis:blur-composer").when!({ ...jarvisCtx, editable: true })).toBe(true);
-        for (const b of buildJarvisBindings().filter((x) => x.id !== "jarvis:blur-composer")) {
             expect(b.when!({ ...jarvisCtx, editable: true })).toBe(false);
         }
-    });
-
-    it("steps the selected channel's runs with Shift:j / Shift:k, clamped at both ends", () => {
-        globalStore.set(graphPeekOpenAtom, false);
-        globalStore.set(activeSubjectAtom, { kind: "channel", id: "ch1" });
-        globalStore.set(activeChannelRunsAtom, [
-            { id: "r1", status: "running" },
-            { id: "r2", status: "running" },
-        ] as any);
-        globalStore.set(activeRunIdAtom, { ch1: "r1" });
-        const next = byId("jarvis:next-run");
-        const prev = byId("jarvis:prev-run");
-        expect(next.keys).toBe("Shift:j");
-        expect(prev.keys).toBe("Shift:k");
-
-        next.run(jarvisCtx);
-        expect(globalStore.get(activeRunIdAtom)["ch1"]).toBe("r2");
-        next.run(jarvisCtx); // clamped at the end
-        expect(globalStore.get(activeRunIdAtom)["ch1"]).toBe("r2");
-        prev.run(jarvisCtx);
-        expect(globalStore.get(activeRunIdAtom)["ch1"]).toBe("r1");
-    });
-
-    it("passes the run keys through when the subject is not a channel, or has nothing to switch", () => {
-        globalStore.set(graphPeekOpenAtom, false);
-        globalStore.set(activeSubjectAtom, { kind: "dossier", id: "d1" });
-        expect(byId("jarvis:next-run").run(jarvisCtx)).toBe(false);
-
-        globalStore.set(activeSubjectAtom, { kind: "channel", id: "ch1" });
-        globalStore.set(activeChannelRunsAtom, [{ id: "r1", status: "running" }] as any);
-        expect(byId("jarvis:next-run").run(jarvisCtx)).toBe(false); // a single run is not a switch
-        globalStore.set(activeChannelRunsAtom, []);
-        globalStore.set(activeSubjectAtom, null);
     });
 });
 
@@ -1482,7 +1439,7 @@ describe("agent canvas mode keys", () => {
 
     it("the surface switch still works on other surfaces while an agent is in canvas mode", () => {
         setCanvasMode("a1", "canvas", 1);
-        expect(active("surface:next", { ...nav, surface: "jarvis" })).toBe(true);
+        expect(active("surface:next", { ...nav, surface: "sessions" })).toBe(true);
     });
 
     it("board keys wait for the board to load", () => {
@@ -1857,7 +1814,6 @@ describe("the open avatar popup keeps its keys on every surface", () => {
             ...buildCodeBindings(stubModel()),
             ...buildJarvisBindings(),
             ...buildJarvisGraphBindings(),
-            ...buildChannelsAskBindings(model, { current: { id: "agent-tab" } as any }),
         ];
         globalStore.set(petPeekOpenAtom, true);
         const claimed: string[] = [];
@@ -2203,15 +2159,13 @@ describe("global bindings", () => {
             globalStore.set(trackerMenuAtom, null);
         });
 
-        it("a record or graph peek left open on Jarvis does not hold Escape on other surfaces", () => {
+        it("a graph peek left open on Jarvis does not hold Escape on other surfaces", () => {
             const b = build().find("surface:back-home");
-            globalStore.set(briefPeekRecordAtom, "rec-1");
             globalStore.set(graphPeekOpenAtom, true);
             for (const s of ["sessions", "files", "usage", "code"] as const) {
                 expect(b.when!(at(s))).toBe(true);
             }
             expect(b.when!(at("jarvis"))).toBe(false);
-            globalStore.set(briefPeekRecordAtom, null);
             globalStore.set(graphPeekOpenAtom, false);
         });
 
@@ -2270,56 +2224,6 @@ describe("list-nav bindings, edge cases", () => {
     });
 });
 
-describe("Brief answer keys", () => {
-    const jarvis: KeyContext = { surface: "jarvis", editable: false, modalOpen: false, leader: null };
-    const agent = {
-        id: "w1",
-        state: "asking",
-        ask: { askId: "a1", questions: [{ header: "h", question: "q", options: [{ label: "A" }, { label: "B" }] }] },
-    } as any;
-    const build = (current: any = agent) => {
-        const model = {
-            answerTabAtom: atom<Record<string, number>>({}),
-            answerSelAtom: atom({}),
-            answerTextAtom: atom({}),
-            toggleAnswer: vi.fn(),
-            submitAnswer: vi.fn(),
-        } as any;
-        return { model, bindings: buildChannelsAskBindings(model, { current }) };
-    };
-
-    it("binds the digits 1 to 9, hidden from the palette, and Enter to submit", () => {
-        const { bindings } = build();
-        const digits = bindings.slice(0, 9);
-        expect(digits.map((b) => [b.id, b.keys, b.paletteHidden])).toEqual(
-            Array.from({ length: 9 }, (_, i) => [`channels:answer-${i + 1}`, String(i + 1), true])
-        );
-        const submit = bindings.find((b) => b.id === "channels:submit")!;
-        expect(bindings).toHaveLength(10);
-        expect(submit.keys).toBe("Enter");
-        expect(submit.paletteHidden).toBe(true);
-    });
-
-    it("is live only on the Jarvis surface, out of a field and a modal, with an asking worker published", () => {
-        const { bindings } = build();
-        const when = bindings[0].when!;
-        expect(when(jarvis)).toBe(true);
-        expect(when({ ...jarvis, surface: "cockpit" })).toBe(false);
-        expect(when({ ...jarvis, editable: true })).toBe(false);
-        expect(when({ ...jarvis, modalOpen: true })).toBe(false);
-        expect(build(null).bindings[0].when!(jarvis)).toBe(false);
-    });
-
-    it("toggles the option the digit names, and lets a digit past the last option pass", () => {
-        const { model, bindings } = build();
-        bindings[1].run(jarvis);
-        expect(model.toggleAnswer).toHaveBeenCalledOnce();
-        expect(model.toggleAnswer).toHaveBeenCalledWith("w1", 0, 1);
-        expect(bindings[2].run(jarvis)).toBe(false);
-        expect(model.toggleAnswer).toHaveBeenCalledOnce();
-    });
-});
-
 describe("Jarvis keys, the surface's own controls", () => {
     const jarvis: KeyContext = { surface: "jarvis", editable: false, modalOpen: false, leader: null };
     const find = (id: string) => buildJarvisBindings().find((b) => b.id === id)!;
@@ -2330,9 +2234,8 @@ describe("Jarvis keys, the surface's own controls", () => {
         globalStore.set(noteChunkAtom, null);
         globalStore.set(trackerMenuAtom, null);
         globalStore.set(chunkMoveAtom, null);
-        globalStore.set(activeSubjectAtom, null);
-        globalStore.set(activeChannelRunsAtom, []);
-        globalStore.set(activeRunIdAtom, {});
+        globalStore.set(hubNarrowAtom, false);
+        stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
     });
 
     it("closing the Chunk sidebar is live only on the Jarvis surface, with a note open and no plan menu", () => {
@@ -2368,34 +2271,84 @@ describe("Jarvis keys, the surface's own controls", () => {
         expect(globalStore.get(trackerMenuAtom)).toBeNull();
     });
 
-    describe("run switching", () => {
-        const channel = () => globalStore.set(activeSubjectAtom, { kind: "channel", id: "ch1" });
-        const runs = (...rows: [string, string][]) =>
-            globalStore.set(activeChannelRunsAtom, rows.map(([id, status]) => ({ id, status })) as any);
+    describe("Hub's pane", () => {
+        const hub = () => globalStore.get(workspaceAtom(HUB_PANE));
+        // History, then two runs, the last one shown
+        const twoRuns = () => {
+            openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+            openHubTab({ kind: "run", runId: "r2", view: "tasks" });
+        };
 
-        it("passes the key when the subject is not a channel, even if runs are loaded", () => {
-            globalStore.set(activeSubjectAtom, { kind: "dossier", id: "d1" });
-            runs(["r1", "running"], ["r2", "running"]);
-            expect(find("jarvis:next-run").run(jarvis)).toBe(false);
-            expect(globalStore.get(activeRunIdAtom)).toEqual({});
+        it.each([
+            ["jarvis:pane-next", "]", "history"],
+            ["jarvis:pane-prev", "[", "run:r1"],
+        ])("%s (%s) steps Hub's tabs, wrapping, to %s", (id, keys, active) => {
+            twoRuns();
+            expect(find(id).keys).toBe(keys);
+            expect(find(id).run(jarvis)).toBeUndefined();
+            expect(hub().active).toBe(active);
         });
 
-        it("passes the key for a lone finished run instead of selecting it", () => {
-            channel();
-            runs(["r1", "done"]);
-            expect(find("jarvis:next-run").run(jarvis)).toBe(false);
-            expect(globalStore.get(activeRunIdAtom)).toEqual({});
+        it("x closes the shown tab, and passes the key on History, which never closes", () => {
+            twoRuns();
+            const close = find("jarvis:pane-close");
+            expect(close.keys).toBe("x");
+            expect(close.run(jarvis)).toBeUndefined();
+            expect(hub().tabs.map((t) => t.kind)).toEqual(["history", "run"]);
+            expect(hub().active).toBe("run:r1");
+            close.run(jarvis);
+            expect(hub().active).toBe("history");
+            expect(close.run(jarvis)).toBe(false);
+            expect(hub().tabs).toEqual([{ kind: "history" }]);
         });
 
-        it("passes the key at either end of the list, and switches with no result in between", () => {
-            channel();
-            runs(["r1", "running"], ["r2", "running"]);
-            globalStore.set(activeRunIdAtom, { ch1: "r2" });
-            expect(find("jarvis:next-run").run(jarvis)).toBe(false);
-            expect(find("jarvis:prev-run").run(jarvis)).toBeUndefined();
-            expect(globalStore.get(activeRunIdAtom)).toEqual({ ch1: "r1" });
-            expect(find("jarvis:prev-run").run(jarvis)).toBe(false);
-            expect(globalStore.get(activeRunIdAtom)).toEqual({ ch1: "r1" });
+        it("d collapses the pane to its strip and restores it", () => {
+            twoRuns();
+            const d = find("jarvis:pane-toggle");
+            expect(d.keys).toBe("d");
+            d.run(jarvis);
+            expect(hub().collapsed).toBe(true);
+            d.run(jarvis);
+            expect(hub().collapsed).toBe(false);
+        });
+
+        // narrow, the pane is its strip unless expanded over the index
+        it("narrow, d and a step expand the pane over the index, and d returns it to the strip", () => {
+            twoRuns();
+            globalStore.set(hubNarrowAtom, true);
+            find("jarvis:pane-toggle").run(jarvis);
+            expect(hub().expanded).toBe(true);
+            find("jarvis:pane-toggle").run(jarvis);
+            expect(hub().expanded).toBe(false);
+            find("jarvis:pane-next").run(jarvis);
+            expect(hub().expanded).toBe(true);
+        });
+
+        it("leaves an agent's pane alone", () => {
+            twoRuns();
+            openWorkspaceTab("agent-1", { kind: "run", runId: "r9", view: "tasks" });
+            find("jarvis:pane-close").run(jarvis);
+            find("jarvis:pane-next").run(jarvis);
+            expect(globalStore.get(workspaceAtom("agent-1")).active).toBe("run:r9");
+            closeWorkspaceTab("agent-1", "run:r9");
+        });
+
+        it.each(["jarvis:pane-next", "jarvis:pane-prev", "jarvis:pane-close", "jarvis:pane-toggle"])(
+            "%s stands down while a plan menu is open",
+            (id) => {
+                globalStore.set(trackerMenuAtom, "menu-1");
+                expect(find(id).when!(jarvis)).toBe(false);
+                globalStore.set(trackerMenuAtom, null);
+                expect(find(id).when!(jarvis)).toBe(true);
+            }
+        );
+
+        // on Hub [ ] step the pane's tabs, never the surfaces
+        it("the surface switch stands down on Jarvis", () => {
+            const global = buildGlobalBindings({ surfaceAtom: atom<SurfaceKey>("jarvis") } as any);
+            for (const id of ["surface:next", "surface:prev"]) {
+                expect(global.find((b) => b.id === id)!.when!(jarvis)).toBe(false);
+            }
         });
     });
 
@@ -2424,7 +2377,6 @@ describe("Jarvis keys, the surface's own controls", () => {
             ["jarvis:new-run", "[data-new-run]"],
             ["jarvis:new-initiative", "[data-jarvis-new-initiative]"],
             ["jarvis:work-on", '[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]'],
-            ["jarvis:record-band", "[data-jarvis-band-toggle]"],
         ])("%s clicks %s, and passes the key when it is not drawn", (id, selector) => {
             const click = vi.fn();
             const querySelector = vi.fn(() => ({ click }));
@@ -2436,14 +2388,6 @@ describe("Jarvis keys, the surface's own controls", () => {
             vi.stubGlobal("document", { querySelector: () => null });
             expect(find(id).run(jarvis)).toBe(false);
         });
-    });
-
-    it("the composer's Escape is live only on the Jarvis surface, inside a field, and hidden from the palette", () => {
-        const b = find("jarvis:blur-composer");
-        expect(b.paletteHidden).toBe(true);
-        expect(b.when!({ ...jarvis, editable: true })).toBe(true);
-        expect(b.when!({ ...jarvis, surface: "cockpit", editable: true })).toBe(false);
-        expect(b.when!({ ...jarvis, editable: true, modalOpen: true })).toBe(false);
     });
 });
 

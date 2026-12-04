@@ -293,7 +293,6 @@ export function revealChanges(input: {
 }
 
 export type RevealDeps = {
-    closeSheet: () => void;
     // makes the initiative's row drawn (revealChanges)
     showInitiative: (effortOref: string) => void;
     openInitiative: (lineId: string) => void;
@@ -317,7 +316,6 @@ export async function openChunkInPlan(
     notes = false
 ): Promise<void> {
     const lineId = initiativeLineId(effortOref);
-    deps.closeSheet();
     deps.showInitiative(effortOref);
     deps.openInitiative(lineId);
     deps.setCursor(chunkRowId(lineId, chunk));

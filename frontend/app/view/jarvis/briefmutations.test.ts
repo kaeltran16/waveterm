@@ -466,7 +466,6 @@ describe("openChunkInPlan", () => {
         return {
             calls,
             deps: {
-                closeSheet: vi.fn(() => void calls.push("close")),
                 showInitiative: vi.fn((oref: string) => void calls.push("show " + oref)),
                 openNotes: vi.fn((id: string) => void calls.push("notes " + id)),
                 openInitiative: vi.fn((id: string) => void calls.push("open " + id)),
@@ -500,7 +499,6 @@ describe("openChunkInPlan", () => {
         const { calls, deps } = revealDeps(plan);
         await openChunkInPlan(deps, OREF, "c");
         expect(calls).toEqual([
-            "close",
             "show " + OREF,
             "open " + LINE,
             "cursor " + chunkRowId(LINE, "c"),

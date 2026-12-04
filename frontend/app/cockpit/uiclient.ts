@@ -18,8 +18,9 @@ import { parseBrainstorm } from "@/app/view/agents/brainstormmodel";
 import { tauriBrainstormIO } from "@/app/view/agents/brainstormpoller";
 import { getBrainstorm } from "@/app/view/agents/brainstormstore";
 import { getCanvas } from "@/app/view/agents/canvasstore";
+import { HUB_PANE, tabKey } from "@/app/view/agents/workspacemodel";
+import { workspaceAtom } from "@/app/view/agents/workspacestore";
 import { parseAddress } from "@/app/view/jarvis/address";
-import { briefPeekRecordAtom } from "@/app/view/jarvis/jarvisstore";
 import { activeRunIdAtom, activeSubjectAtom } from "@/app/view/jarvis/jarvissubjectstore";
 import { openAddress } from "@/app/view/jarvis/openref";
 import {
@@ -42,6 +43,13 @@ import {
 
 // a reveal's failure belongs to the worker that asked, not in a toast at the user
 const reportNothing = () => {};
+
+// the record Hub's pane shows, which is the Hub's record selection
+function hubRecordId(): string | null {
+    const ws = globalStore.get(workspaceAtom(HUB_PANE));
+    const tab = ws.tabs.find((t) => tabKey(t) === ws.active);
+    return tab?.kind === "record" ? tab.dossierId : null;
+}
 
 class CockpitUiClient extends WshClient {
     model: AgentsViewModel;
@@ -149,7 +157,7 @@ class CockpitUiClient extends WshClient {
             focusId: globalStore.get(this.model.focusIdAtom),
             subject: globalStore.get(activeSubjectAtom),
             activeRunIds: globalStore.get(activeRunIdAtom),
-            peekRecordId: globalStore.get(briefPeekRecordAtom),
+            peekRecordId: hubRecordId(),
         };
     }
 

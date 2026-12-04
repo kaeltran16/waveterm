@@ -11,10 +11,9 @@
 // with whatever the projection's caps hid stated separately as "+N more" — so no line here can claim
 // more work than the surface is showing.
 //
-// The record peek is here (BriefPeek, opened by a record oref) and the palette extends the app's own. Every
-// row is one line that opens its sheet in a click (briefrows.ts), because the sheet is where the actions
-// live; a region's overflow and its folded stale runs open in place. The steer-only composer lives in the
-// run sheet's footer (briefcomposer.tsx).
+// Beside the index sits Hub's workspace pane (HUB_PANE), the one right side: History is its rest tab, and every row
+// opens its tab there in a click (briefrows.ts, through openref.ts). A region's overflow and its folded stale runs
+// open in place. The palette extends the app's own.
 //
 // One presentation rule runs through the whole file and decides every border below: a bordered chip is
 // the control recipe, a borderless one is a label. Dressing something inert as a control and camouflaging
@@ -27,6 +26,7 @@
 import { openFileInCode } from "@/app/cockpit/openfilestore";
 import { computeEntrances, initialEntranceState, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { Skeleton } from "@/app/element/skeleton";
+import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
 import { atoms } from "@/app/store/global-atoms";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildJarvisBindings } from "@/app/store/keybindings/bindings";
@@ -38,6 +38,9 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { channelsAtom, loadChannels } from "@/app/view/agents/channelsstore";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
+import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
+import { WorkspacePane } from "@/app/view/agents/workspacepane";
+import { hubWorkspaceWidthAtom, setWorkspaceExpanded, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { DagModal } from "@/app/view/orchestrate/dagmodal";
 import { setDagModalAgentsContext } from "@/app/view/orchestrate/dagmodalstate";
 import { cn, fireAndForget } from "@/util/util";
@@ -45,7 +48,7 @@ import { atom, useAtom, useAtomValue, useSetAtom, type PrimitiveAtom } from "jot
 import { TriangleAlert, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { BehindHistory, BehindLine, briefTrayOpenAtom } from "./briefbehind";
+import { BehindLine, briefTrayOpenAtom } from "./briefbehind";
 import { behindLine, type BehindLineModel } from "./briefbehindline";
 import { useBehindDwell } from "./briefdwell";
 import { briefFleet } from "./brieffleet";
@@ -80,16 +83,7 @@ import {
     type EffortWrites,
     type MutationDeps,
 } from "./briefmutations";
-import {
-    briefListNav,
-    cursorAction,
-    historyRows,
-    resolveBriefCursor,
-    runNavFold,
-    runNavLines,
-    trayRows,
-} from "./briefnav";
-import { BriefPeek } from "./briefpeekview";
+import { briefListNav, cursorAction, historyRows, resolveBriefCursor, trayRows } from "./briefnav";
 import { REGIONS, showInitiativeMenu, type RegionId } from "./briefprimitives";
 import { BriefProfileModal } from "./briefprofileview";
 import { ackAll, actOnQueue, openQueueRow, startAutonomy, type QueueActionDeps } from "./briefqueueactions";
@@ -113,7 +107,6 @@ import {
 } from "./briefrows";
 import { liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
 import { RunsRegion } from "./briefruns";
-import { BriefSheet } from "./briefsheet";
 import { REGION_LABEL } from "./briefstyle";
 import { BriefToastView } from "./brieftoast";
 import { BriefToolbar } from "./brieftoolbar";
@@ -154,6 +147,7 @@ import {
 import { freshKeys } from "./freshrows";
 import { type PeekFocus } from "./graphfocus";
 import { GraphPeek } from "./graphpeek";
+import { hubHistoryAtom } from "./hubhistorytab";
 import { initiativeResume, type InitiativeResume } from "./initiativework";
 import { briefLaunchCommand, workOnInitiative } from "./initiativeworkaction";
 import { expandableORef, trackerNavIds, trackerRows, type DetailRow, type TrackerRow } from "./inlinetracker";
@@ -161,25 +155,25 @@ import type { TrackerEdits } from "./inlinetrackerview";
 import {
     briefEffortIndexAtom,
     briefGraphRecordAtom,
-    briefPeekRecordAtom,
     briefProfileAtom,
     briefRevealChunkAtom,
-    briefRunListAtom,
-    briefSheetOpenAtom,
     chunkMoveAtom,
     closeGraphPeek,
     graphPeekOpenAtom,
+    hubNarrowAtom,
     lastRowRenameAtom,
     noteChunkAtom,
+    openHubTab,
     readingNoteAtom,
+    seedHubHistory,
+    showHubHistory,
 } from "./jarvisstore";
-import { clearSubject, persistedSubjectAtom, stageRunAtom } from "./jarvissubjectstore";
+import { persistedSubjectAtom } from "./jarvissubjectstore";
 import { JiraCheckDialog } from "./jiracheckdialog";
 import { openOrPeek, openOrPeekAddress } from "./openref";
 import { LAND_TIMEOUT_MS } from "./petactrun";
 import { dismissPetBubble } from "./petstore";
 import { AVATAR_SURFACE_REACH_PX } from "./petview";
-import { forgetOrigin } from "./returnsurface";
 import { loadTaskList, taskListAtom } from "./tasksstore";
 
 // module scope, not useState: a j/k cursor that reset on every glance at another surface would be worse
@@ -212,7 +206,6 @@ const briefOpenGroupsAtom = atom<Set<string>>(new Set<string>());
 const briefFoldedOpenAtom = atom(false);
 
 // stable empties, so a region with no rows does not churn the memos that read it
-const NO_LINES: BriefLine[] = [];
 const NO_HISTORY: BehindLineModel["history"] = { since: [], earlierToday: [], days: [] };
 
 // the effortstore writes the mutation layer goes through, and the RPCs Waiting's in-place buttons send
@@ -291,9 +284,9 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         loadChannels();
     }, []);
 
-    // Boot restore, Brief edition. A stored record lands on the record peek; a stored channel is forgotten
-    // (briefrestore.ts). One-shot: this
-    // surface unmounts on every nav switch, and a restore that re-ran would re-open a peek the user had closed.
+    // Boot restore, Brief edition. A stored record opens its tab; a stored channel is forgotten (briefrestore.ts).
+    // One-shot: this surface unmounts on every nav switch, and a restore that re-ran would re-open a tab the user had
+    // closed.
     const storedSubject = useAtomValue(persistedSubjectAtom);
     const channels = useAtomValue(channelsAtom);
     const dossiers = useAtomValue(taskListAtom);
@@ -312,7 +305,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         }
         consumeRestore(true);
         if (plan.action === "record") {
-            globalStore.set(briefPeekRecordAtom, plan.id);
+            openHubTab({ kind: "record", dossierId: plan.id });
             return;
         }
         globalStore.set(persistedSubjectAtom, null);
@@ -320,6 +313,30 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
 
     // the visit ack waits on the Behind you line being read, not loaded (briefdwell.ts)
     const setBehindEl = useBehindDwell(snapshot?.complete === true, snapshot?.queryStartedAt);
+
+    // Hub's workspace pane: History first, its rest state. A row that would leave the index under its minimum beside
+    // the pane at its width draws the pane as its strip, and an open expands it over the index
+    useEffect(seedHubHistory, []);
+    const hubWs = useAtomValue(workspaceAtom(HUB_PANE));
+    const hubPanePx = useAtomValue(hubWorkspaceWidthAtom);
+    const [rowRef, , rowRect] = useDimensionsWithCallbackRef<HTMLDivElement>();
+    const rowPx = rowRect?.width ?? null;
+    const narrow = rowPx != null && rowPx - paneWidth(hubPanePx, Number.POSITIVE_INFINITY) < MIN_TRANSCRIPT_PX;
+    useEffect(() => {
+        globalStore.set(hubNarrowAtom, narrow);
+    }, [narrow]);
+    const hubShape = narrow && !hubWs.expanded ? "strip" : paneShape(hubWs);
+    // narrow, closing a tab returns the pane to its strip
+    const hubTabCount = hubWs.tabs.length;
+    const lastTabCount = useRef(hubTabCount);
+    useEffect(() => {
+        if (narrow && hubTabCount < lastTabCount.current) {
+            setWorkspaceExpanded(HUB_PANE, false);
+        }
+        lastTabCount.current = hubTabCount;
+    }, [narrow, hubTabCount]);
+    const activeHubTab = hubWs.tabs.find((t) => tabKey(t) === hubWs.active);
+    const openRunId = activeHubTab?.kind === "run" ? activeHubTab.runId : undefined;
 
     const agents = fixture != null ? BRIEFING_FIXTURES[fixture].agents : liveAgents;
     // the plan-gate modal reads the roster out of this atom, and the Stage was its only writer
@@ -499,17 +516,12 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     // j/k can never land on a row the filter hid.
     const [only, setOnly] = useState<RegionId | null>(null);
     const [staleOpen, setStaleOpen] = useAtom(briefStaleOpenAtom);
-    const [historyOpen, setHistoryOpen] = useState(false);
     // the one earlier day History has open, by its chip's label
     const [historyDay, setHistoryDay] = useState<string | null>(null);
     const [trayOpen, setTrayOpen] = useAtom(briefTrayOpenAtom);
     // the atom outlives the surface, and coming back to the Hub should not find the tray still over it
     useEffect(() => () => setTrayOpen(false), [setTrayOpen]);
-    const toggleOnly = (id: RegionId) => {
-        // one region alone hides the Behind you line, and an open History with it
-        setHistoryOpen(false);
-        setOnly((cur) => (cur === id ? null : id));
-    };
+    const toggleOnly = (id: RegionId) => setOnly((cur) => (cur === id ? null : id));
     // leaving the Brief or the app inside the window still performs the delete the user did not undo;
     // beforeunload is best-effort, the RPCs are already in flight when the page goes
     useEffect(() => {
@@ -624,9 +636,9 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     }, [view.visible, openInitiative, openEffort, openEffortORef, openCard, stageOverrides, pendingDeletes]);
 
     const [storedCursor, setStoredCursor] = useAtom(briefCursorAtom);
-    // An open popover's rows are all j/k walks. They keep a cursor of their own, so opening one does not lose the
-    // place in the regions under it.
-    const popoverLines = trayOpen ? tray.drawn : historyOpen ? history.drawn : null;
+    // The open Waiting tray's rows are all j/k walks. They keep a cursor of their own, so opening it does not lose
+    // the place in the regions under it.
+    const popoverLines = trayOpen ? tray.drawn : null;
     const [popoverCursor, setPopoverCursor] = useState<string | undefined>(undefined);
     const navIds = useMemo(() => popoverLines?.map((l) => l.id) ?? tracker.navIds, [popoverLines, tracker.navIds]);
     const cursor = resolveBriefCursor(navIds, popoverLines != null ? popoverCursor : storedCursor);
@@ -744,7 +756,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             setCursor(to.cursorId);
         };
     };
-    const sheetOpen = useAtomValue(briefSheetOpenAtom);
     // a click hands its event over, so Ctrl peeks the row's target instead
     const openLine = useCallback(
         (target: LineTarget, e?: React.MouseEvent) => {
@@ -773,11 +784,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             fireAndForget(async () => {
                 await openChunkInPlan(
                     {
-                        closeSheet: () => {
-                            globalStore.set(briefSheetOpenAtom, false);
-                            clearSubject();
-                            forgetOrigin();
-                        },
                         showInitiative: (oref) => {
                             const change = revealChanges({ ...initiatives, oref, showArchived, query, only });
                             if (change.clearProject) {
@@ -864,16 +870,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             queueDeps.openLine(item.line.target);
         }
     };
-    // opening a History row closes it, since what opens lands over it; a Ctrl click only peeks
-    const openBehind = useCallback(
-        (target: LineTarget, e?: React.MouseEvent) => {
-            if (!e?.ctrlKey) {
-                setHistoryOpen(false);
-            }
-            openLine(target, e);
-        },
-        [openLine]
-    );
     const cursorRow = useMemo<TrackerRow | null>(() => {
         if (popoverLines == null) {
             return tracker.rows.find((r) => r.id === cursor) ?? null;
@@ -903,82 +899,16 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             if (item != null) {
                 openWaiting(item);
             } else {
-                openBehind(act.target);
+                openLine(act.target);
             }
         }
-    }, [cursorRow, tray, openWaiting, openBehind, setNoteChunk, setReadingNote, toggleInitiative]);
-    const stageRun = useAtomValue(stageRunAtom);
-    const runList = useAtomValue(briefRunListAtom);
-    // The run sheet steps through every run, not only the drawn ones: History's closed days, and Runs' live rows
-    // past the cap and its stale ones. The query still applies, so every run it lands on can be drawn by opening
-    // the fold that hides it.
-    const runNavSource = useMemo(() => {
-        if (model_ == null) {
-            return { sessions: NO_LINES, shipped: NO_LINES };
-        }
-        const now = Date.now();
-        const all = sessionWindow(runKindLegs(model_, runKind), true, now).rows.map((r) => sessionLine(r, now));
-        return { sessions: filterLines(all, query), shipped: history.runs };
-    }, [model_, runKind, history, query]);
-    // with a run sheet open on the published run list, j/k step the sheet through that list (briefnav.ts)
-    const runNav = useMemo(
-        () =>
-            runNavLines({
-                sheetOpen,
-                stageRun,
-                runList,
-                shippedLines: runNavSource.shipped,
-                sessionLines: runNavSource.sessions,
-            }),
-        [sheetOpen, stageRun, runList, runNavSource]
-    );
-    // a landing on a run behind a fold opens that fold, so closing the sheet leaves the cursor on a drawn row
-    const drawnRunIds = useMemo(
-        () => new Set([...view.sessionLines, ...history.drawn].map((l) => l.id)),
-        [view.sessionLines, history]
-    );
-    const revealRunLine = useCallback(
-        (line: BriefLine) => {
-            const fold = runNavFold(line, drawnRunIds);
-            if (fold === "shipped") {
-                setHistoryDay(history.days.find((d) => d.lines.some((l) => l.id === line.id))?.label ?? null);
-            } else if (fold === "stale") {
-                setStaleOpen(true);
-            } else if (fold === "more") {
-                setExpanded((prev) => ({ ...prev, sessions: true }));
-            }
-        },
-        [drawnRunIds, history, setStaleOpen, setExpanded]
-    );
+    }, [cursorRow, tray, openWaiting, openLine, setNoteChunk, setReadingNote, toggleInitiative]);
     // memoized because the controller is registered per identity. Typing never reaches here: list keys
     // are off in a field.
     useSurfaceListNav(
         useMemo<ListNavController>(
-            () =>
-                briefListNav({
-                    runNav,
-                    navIds,
-                    cursor,
-                    setCursor,
-                    openLine,
-                    revealLine: revealRunLine,
-                    sheetOpen,
-                    cursorRow,
-                    activate: activateCursor,
-                    cursorTarget,
-                }),
-            [
-                runNav,
-                navIds,
-                cursor,
-                setCursor,
-                openLine,
-                revealRunLine,
-                sheetOpen,
-                cursorRow,
-                activateCursor,
-                cursorTarget,
-            ]
+            () => briefListNav({ navIds, cursor, setCursor, cursorRow, activate: activateCursor, cursorTarget }),
+            [navIds, cursor, setCursor, cursorRow, activateCursor, cursorTarget]
         )
     );
     useEffect(scrollToCursor, [cursor]);
@@ -1002,8 +932,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const projectCount = workProjectCount(snapshot?.state.projects?.map((p) => p.project) ?? [], projects ?? {});
     const liveN = view.sessionLines.filter((l) => !l.stale).length;
 
-    // the run sheet mounts outside the Brief's snapshot, so the Brief publishes what its ↳ chunk line and
-    // its n / N position read
+    // History names a run's initiative from the efforts the Brief has
     useEffect(() => {
         globalStore.set(
             briefEffortIndexAtom,
@@ -1060,19 +989,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     : undefined,
         });
     };
-    useEffect(() => {
-        globalStore.set(
-            briefRunListAtom,
-            stageRun != null && stageRun.status === "done"
-                ? runNavSource.shipped.flatMap((l) =>
-                      l.target != null && "oref" in l.target ? [l.target.oref.replace(/^run:/, "")] : []
-                  )
-                : runNavSource.sessions.flatMap((l) => (l.runOid ? [l.runOid] : []))
-        );
-    }, [stageRun, runNavSource]);
-
-    // the run sheet's ↳ chunk line reveals through the same handler, published because the sheet mounts
-    // outside the Brief
+    // a chunk reveal from outside the Brief goes through the same handler
     const setRevealChunk = useSetAtom(briefRevealChunkAtom);
     useEffect(() => {
         setRevealChunk(() => revealChunk);
@@ -1082,6 +999,27 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const loadFailed = snapshot == null && error != null;
     const staleSnapshot = snapshot != null && error != null;
     const missingLegs = model_?.health.missingLegs ?? [];
+    // History, published for the pane's History tab, which mounts outside this render
+    const runsMissing = missingLegs.includes("Runs");
+    useEffect(() => {
+        globalStore.set(
+            hubHistoryAtom,
+            behind == null
+                ? null
+                : {
+                      behind,
+                      rows: history,
+                      runsMissing,
+                      filtering,
+                      openDay: historyDay,
+                      onDay: setHistoryDay,
+                      cursor: undefined,
+                      onOpen: openLine,
+                  }
+        );
+    }, [behind, history, runsMissing, filtering, historyDay, openLine]);
+    useEffect(() => () => globalStore.set(hubHistoryAtom, null), []);
+
     // "Where we were" closes once the rows are in use, on input only: the cursor's own scrollIntoView scrolls the
     // container too, on mount and on every cursor move, and that is not the user moving on
     const dismissResume = () => dismissPetBubble("resume");
@@ -1162,9 +1100,9 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     </motion.div>
                 ) : null}
             </AnimatePresence>
-            {/* @container, not a media query: the sidebar's width rule is about how much SURFACE the
-                index has left, and the window is not the surface. */}
-            <div className="@container relative flex min-h-0 flex-1">
+            {/* @container, not a media query: the chunk sidebar's width rule is about how much SURFACE the index has
+                left, and the window is not the surface. The pane measures the same row. */}
+            <div ref={rowRef} className="@container relative flex min-h-0 flex-1">
                 <div
                     data-jarvis-brief-scroll
                     // the pet sits over the bottom-right corner: the rows end with its reach of room, so any
@@ -1174,10 +1112,10 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     onTouchMove={dismissResume}
                     onPointerDown={dismissResume}
                     onKeyDown={dismissResume}
+                    // expanded, the pane covers the index, which stays laid out so its scroll and cursor hold
                     className={cn(
-                        "flex min-h-0 flex-1 flex-col gap-[22px] overflow-y-auto px-[22px] pt-4",
-                        // the sidebar docks only in the wide band; below it, it floats over the index
-                        selectedChunk != null && "@min-[1281px]:pr-[480px]"
+                        "flex min-h-0 min-w-0 flex-col gap-[22px] overflow-y-auto px-[22px] pt-4",
+                        hubShape === "expanded" ? "invisible absolute inset-0" : "flex-1"
                     )}
                     aria-live="polite"
                 >
@@ -1243,20 +1181,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                         behind={behind}
                                         runsMissing={missingLegs.includes("Runs")}
                                         onOpenLatest={openLine}
-                                        historyOpen={historyOpen}
-                                        onHistory={setHistoryOpen}
-                                        history={
-                                            <BehindHistory
-                                                behind={behind}
-                                                rows={history}
-                                                runsMissing={missingLegs.includes("Runs")}
-                                                filtering={filtering}
-                                                openDay={historyDay}
-                                                onDay={setHistoryDay}
-                                                cursor={cursor}
-                                                onOpen={openBehind}
-                                            />
-                                        }
+                                        historyShown={hubWs.active === "history"}
+                                        onHistory={showHubHistory}
                                     />
                                 ) : null}
                                 {view.shows("initiatives") ? (
@@ -1370,8 +1296,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                                         entering={entering}
                                         fresh={freshSessions}
                                         cursor={cursor}
-                                        sheetOpen={sheetOpen}
-                                        stageRunId={stageRun?.id}
+                                        sheetOpen={openRunId != null}
+                                        stageRunId={openRunId}
                                         openLine={openLine}
                                         onOpenChunk={revealChunk}
                                         staleCount={staleCount}
@@ -1386,6 +1312,17 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         ) : null}
                     </AnimatePresence>
                 </div>
+                {hubWs.tabs.length > 0 ? (
+                    <WorkspacePane
+                        model={model}
+                        paneKey={HUB_PANE}
+                        agent={null}
+                        ws={hubWs}
+                        availablePx={rowPx}
+                        widthAtom={hubWorkspaceWidthAtom}
+                        narrow={narrow}
+                    />
+                ) : null}
                 <BriefChunkPane
                     model={model}
                     initiative={openEffort?.title ?? ""}
@@ -1404,14 +1341,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 />
                 <BriefToastView />
             </div>
-            {/* the Brief's destination for a record address: openref.ts's record landing sets the atom this reads.
-                Mounted here rather than beside the surface switch because it is the Brief's own overlay —
-                the three-pane composition opens a record on the Stage instead. */}
-            <BriefPeek model={model} />
-            {/* The same overlay the Stage used to mount, with the Brief's own exits. canOpenRuns is true
-                now that a run has a destination: openref.ts's run landing opens the channel's detail sheet, which
-                is where the run body and its gate live. A graph-selected record closes into the record
-                peek. */}
+            {/* The same overlay the Stage used to mount, with the Brief's own exits: a run or a graph-selected record
+                opens its tab in Hub's pane. */}
             <AnimatePresence>
                 {graphOpen ? (
                     <GraphPeek
@@ -1419,14 +1350,11 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         model={model}
                         focus={graphFocus}
                         canOpenRuns
-                        onOpenRecord={(id) => globalStore.set(briefPeekRecordAtom, id)}
+                        onOpenRecord={(id) => openHubTab({ kind: "record", dossierId: id })}
                         onClose={closeGraphPeek}
                     />
                 ) : null}
             </AnimatePresence>
-            {/* B4's detail sheet, now drawing the surface's active subject: a channel's run body (or its
-                launcher), or an initiative's chunk detail. */}
-            <BriefSheet model={model} />
             {/* keyed by project so an open on a named project starts there, not on the last one picked */}
             <BriefProfileModal
                 key={profileTarget ?? ""}

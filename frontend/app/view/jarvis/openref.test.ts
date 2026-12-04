@@ -47,7 +47,8 @@ import { activeChannelIdAtom } from "../agents/channelsstore";
 import { memorySelectedAtom } from "../agents/memorystore";
 import { viewModeAtom } from "../agents/renderedmode";
 import { setupTabAtom } from "../agents/setupstore";
-import { closeWorkspaceTab, workspaceAtom } from "../agents/workspacestore";
+import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceTab } from "../agents/workspacemodel";
+import { closeWorkspaceTab, stepWorkspace, workspaceAtom } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
 import {
     boardsBackAtom,
@@ -62,7 +63,7 @@ import { dagModalStateAtom, dismissDagModal } from "../orchestrate/dagmodalstate
 import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
 import { effortDetailAtom } from "./effortstore";
-import { briefPeekRecordAtom, briefSheetOpenAtom } from "./jarvisstore";
+import { hubNarrowAtom } from "./jarvisstore";
 import { activeRunIdAtom, activeSubjectAtom, recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
@@ -80,6 +81,20 @@ import { pendingDecisionAnchorAtom, petPeekOpenAtom } from "./petstore";
 import { taskListAtom, tasksErrorAtom } from "./tasksstore";
 
 const objects = new Map<string, unknown>();
+
+const HISTORY: WorkspaceTab = { kind: "history" };
+
+function hubPane() {
+    return globalStore.get(workspaceAtom(HUB_PANE));
+}
+
+// Hub's tabs and the one shown; History always leads
+function hubTabs() {
+    const ws = hubPane();
+    return { tabs: ws.tabs, active: ws.active };
+}
+
+const runTab = (runId: string): WorkspaceTab => ({ kind: "run", runId, view: "tasks" });
 
 function makeModel(roster: string[] = [], terminals: string[] = []): AgentsViewModel {
     const vm = (id: string) => ({ id, name: id, task: "", state: "working", blockId: `block-${id}` }) as AgentVM;
@@ -109,8 +124,8 @@ beforeEach(() => {
     rpc.EffortGetCommand.mockResolvedValue({ effort: null });
     globalStore.set(taskListAtom, null);
     globalStore.set(tasksErrorAtom, null);
-    globalStore.set(briefPeekRecordAtom, null);
-    globalStore.set(briefSheetOpenAtom, false);
+    stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
+    globalStore.set(hubNarrowAtom, false);
     globalStore.set(pendingDecisionAnchorAtom, null);
     globalStore.set(activeSubjectAtom, null);
     globalStore.set(activeRunIdAtom, {});
@@ -123,15 +138,67 @@ beforeEach(() => {
 });
 
 describe("run and channel landings", () => {
-    it("lands a run on its channel's sheet, on that run", async () => {
+    it("lands a run as its tab in Hub's pane, behind History", async () => {
         const model = makeModel();
         objects.set("run:r1", { oid: "r1", channeloid: "c1" });
         objects.set("channel:c1", { oid: "c1" });
         expect(await openTarget(model, { kind: "run", runId: "r1" })).toEqual({ ok: true });
-        expect(globalStore.get(activeSubjectAtom)).toEqual({ kind: "channel", id: "c1" });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("r1");
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(true);
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r1")], active: "run:r1" });
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
+    });
+
+    it("activates a run's tab on a second open rather than adding another", async () => {
+        const model = makeModel();
+        objects.set("run:r1", { oid: "r1", channeloid: "c1" });
+        objects.set("run:r2", { oid: "r2", channeloid: "c1" });
+        objects.set("channel:c1", { oid: "c1" });
+        await openAddress(model, "run:r1");
+        await openAddress(model, "run:r2");
+        expect(await openAddress(model, "run:r1")).toEqual({ ok: true });
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r1"), runTab("r2")], active: "run:r1" });
+    });
+
+    it.each([
+        ["names", "r1", [{ id: "r2", createdts: 2 }], "run:r1"],
+        [
+            "has newest",
+            undefined,
+            [
+                { id: "r-old", createdts: 1 },
+                { id: "r-new", createdts: 2 },
+            ],
+            "run:r-new",
+        ],
+        ["has none: its launcher", undefined, [], "launcher:c1"],
+    ])("lands a channel on the run it %s", async (_name, runId, runs, active) => {
+        const model = makeModel();
+        objects.set("channel:c1", { oid: "c1" });
+        rpc.GetChannelRunsCommand.mockResolvedValue({ runs });
+        expect(await openTarget(model, { kind: "channel", channelId: "c1", runId })).toEqual({ ok: true });
+        expect(hubPane().active).toBe(active);
+        expect(hubPane().tabs).toHaveLength(2);
+        expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
+    });
+
+    // the pane is only its strip beside an index under its minimum, so an open shows over the index
+    it("expands the pane over the index when the window holds only its strip", async () => {
+        const model = makeModel();
+        objects.set("run:r1", { oid: "r1", channeloid: "c1" });
+        objects.set("channel:c1", { oid: "c1" });
+        globalStore.set(hubNarrowAtom, true);
+        await openTarget(model, { kind: "run", runId: "r1" });
+        expect(hubPane().expanded).toBe(true);
+    });
+
+    // Hub's pane is apart from every agent's, both ways
+    it("leaves an agent's pane alone, and an agent's open leaves Hub's alone", async () => {
+        const model = makeModel();
+        objects.set("run:r1", { oid: "r1", channeloid: "c1" });
+        objects.set("channel:c1", { oid: "c1" });
+        await openTarget(model, { kind: "run", runId: "r1" });
+        expect(globalStore.get(workspaceAtom("a1")).tabs).toEqual([]);
+        stepWorkspace("a1", (s) => ({ ...s, tabs: [runTab("r9")], active: "run:r9" }));
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r1")], active: "run:r1" });
     });
 
     it("reports a missing run and leaves the user where they were", async () => {
@@ -150,7 +217,7 @@ describe("run and channel landings", () => {
             reason: "unavailable",
             message: "That run has no channel to open it in",
         });
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
+        expect(hubPane().tabs).toEqual([]);
     });
 
     it("reports a channel that no longer exists", async () => {
@@ -179,8 +246,7 @@ describe("run and channel landings", () => {
     });
 });
 
-// a run hidden from the lists (isEngineChild) opens where its owner's sheet is, never on whatever run the channel
-// falls back to
+// a run hidden from the lists (isEngineChild) opens as its owner's tab, never as whatever run the channel falls back to
 describe("hidden run landings", () => {
     beforeEach(() => {
         objects.set("channel:c1", { oid: "c1" });
@@ -188,23 +254,20 @@ describe("hidden run landings", () => {
         objects.set("dag:d1", { oid: "d1", runid: "lead", channelid: "c1", tasks: [{ id: "t-1", runid: "w1" }] });
     });
 
-    it("opens a stage session's run on its dag owner's sheet", async () => {
+    it("opens a stage session's run as its dag owner's tab", async () => {
         const model = makeModel();
         objects.set("run:v1", { oid: "v1", channeloid: "c1", mode: "quick", dagoref: "d1", stagerole: "verifier" });
         expect(await openTarget(model, { kind: "run", runId: "v1" })).toEqual({ ok: true });
-        expect(globalStore.get(activeSubjectAtom)).toEqual({ kind: "channel", id: "c1" });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("lead");
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(true);
+        expect(hubPane().active).toBe("run:lead");
     });
 
-    it("opens a run that is not an engine child on its own sheet, a dag's lead included", async () => {
+    it("opens a run that is not an engine child as its own tab, a dag's lead included", async () => {
         const model = makeModel();
         expect(await openTarget(model, { kind: "run", runId: "lead" })).toEqual({ ok: true });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("lead");
+        expect(hubPane().active).toBe("run:lead");
     });
 
-    // its own sheet offers Open in the run's DAG on its task (dag-lifecycle step 10)
-    it("keeps a task child, worker or reviewer, on its own sheet", async () => {
+    it("keeps a task child, worker or reviewer, on its own tab", async () => {
         const model = makeModel();
         objects.set("run:w1", { oid: "w1", channeloid: "c1", mode: "quick", dagoref: "d1", taskid: "t-1" });
         objects.set("run:rv1", {
@@ -216,26 +279,24 @@ describe("hidden run landings", () => {
             review: true,
         });
         expect(await openTarget(model, { kind: "run", runId: "w1" })).toEqual({ ok: true });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("w1");
+        expect(hubPane().active).toBe("run:w1");
         expect(await openTarget(model, { kind: "run", runId: "rv1" })).toEqual({ ok: true });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("rv1");
+        expect(hubPane().active).toBe("run:rv1");
     });
 
-    // the channel's run list leaves brainstorm sessions out, so selecting one landed on another run's sheet
+    // the channel's run list leaves brainstorm sessions out, so selecting one landed on another run
     it.each([
         ["a brainstorm judge", { stagerole: "brainstorm-judge" }],
         ["a stage session whose dag is gone", { stagerole: "verifier", dagoref: "d-gone" }],
-    ])("refuses %s, which has no owner sheet, and selects nothing", async (_name, fields) => {
+    ])("refuses %s, which has no owner tab, and opens nothing", async (_name, fields) => {
         const model = makeModel();
         objects.set("run:j1", { oid: "j1", channeloid: "c1", mode: "quick", ...fields });
         expect(await openTarget(model, { kind: "run", runId: "j1" })).toEqual({
             ok: false,
             reason: "unavailable",
-            message: "That run is part of another run and has no sheet of its own",
+            message: "That run is part of another run and has no tab of its own",
         });
-        expect(globalStore.get(activeSubjectAtom)).toBeNull();
-        expect(globalStore.get(activeRunIdAtom)).toEqual({});
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
+        expect(hubPane().tabs).toEqual([]);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
     });
 });
@@ -243,15 +304,13 @@ describe("hidden run landings", () => {
 describe("dag landing", () => {
     afterEach(() => dismissDagModal());
 
-    // the dag names its owner, so the sheet underneath is the owner's whichever run asked
-    it("opens the owner run's sheet and the modal on the dag, with the task selected", async () => {
+    // the dag names its owner, so the tab underneath is the owner's whichever run asked
+    it("opens the owner run's tab and the modal on the dag, with the task selected", async () => {
         const model = makeModel();
         objects.set("dag:d1", { oid: "d1", runid: "r1", channelid: "c1" });
         objects.set("channel:c1", { oid: "c1" });
         expect(await openTarget(model, { kind: "dag", dagId: "d1", taskId: "t-2" })).toEqual({ ok: true });
-        expect(globalStore.get(activeSubjectAtom)).toEqual({ kind: "channel", id: "c1" });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBe("r1");
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(true);
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r1")], active: "run:r1" });
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
         expect(globalStore.get(dagModalStateAtom)).toEqual({ kind: "live", dagOref: "dag:d1", error: "" });
         expect(globalStore.get(selectedTaskIdAtom)).toBe("t-2");
@@ -273,7 +332,7 @@ describe("dag landing", () => {
             reason: "unavailable",
             message: "That DAG no longer exists",
         });
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
+        expect(hubPane().tabs).toEqual([]);
         expect(globalStore.get(dagModalStateAtom)).toBeNull();
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
     });
@@ -311,13 +370,16 @@ describe("agent landing", () => {
 });
 
 describe("record landing", () => {
-    it("opens a decision's record in the peek with the decision anchored", async () => {
+    it("opens a decision's record as its tab with the decision anchored", async () => {
         const model = makeModel();
         globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]);
         expect(await openAddress(model, "task:task-a", { sourceType: "decision", anchor: "dec-1" })).toEqual({
             ok: true,
         });
-        expect(globalStore.get(briefPeekRecordAtom)).toBe("task-a");
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "record", dossierId: "task-a" }],
+            active: "record:task-a",
+        });
         expect(globalStore.get(pendingDecisionAnchorAtom)).toBe("dec-1");
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
         expect(rpc.ListTaskDossiersCommand).not.toHaveBeenCalled();
@@ -351,7 +413,7 @@ describe("record landing", () => {
             message: "That record no longer exists",
         });
         expect(rpc.ListTaskDossiersCommand).toHaveBeenCalled();
-        expect(globalStore.get(briefPeekRecordAtom)).toBeNull();
+        expect(hubPane().tabs).toEqual([]);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
     });
 
@@ -361,7 +423,7 @@ describe("record landing", () => {
         globalStore.set(taskListAtom, [{ id: "old" } as SpaceSummary]);
         rpc.ListTaskDossiersCommand.mockResolvedValue({ dossiers: [{ id: "old" }, { id: "task-new" }] });
         expect(await openAddress(model, "task:task-new")).toEqual({ ok: true });
-        expect(globalStore.get(briefPeekRecordAtom)).toBe("task-new");
+        expect(hubPane().active).toBe("record:task-new");
     });
 
     it("reports a list that failed to load as a failure, not as a missing record", async () => {
@@ -373,12 +435,12 @@ describe("record landing", () => {
         expect("reason" in result ? result.message : "").toContain("record task-a");
     });
 
-    it("a record target opens the Brief peek", async () => {
+    it("a record target loads the record and opens its tab", async () => {
         const model = makeModel();
         globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]);
         rpc.GetDossierCommand.mockResolvedValue({ id: "task-a", status: "active", decisions: [] });
         expect(await openTarget(model, { kind: "record", dossierId: "task-a" })).toEqual({ ok: true });
-        expect(globalStore.get(briefPeekRecordAtom)).toBe("task-a");
+        expect(hubPane().active).toBe("record:task-a");
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
         await vi.waitFor(() => expect(globalStore.get(recordDetailAtom)["task-a"]).toBeDefined());
     });
@@ -426,16 +488,18 @@ describe("memory note landing", () => {
 });
 
 describe("effort landing", () => {
-    it("opens the initiative's sheet", async () => {
+    it("opens the initiative's tab in Hub's pane", async () => {
         const model = makeModel();
         rpc.EffortGetCommand.mockResolvedValue({ effort: { oid: "e-1" } });
         expect(await openAddress(model, "effort:e-1")).toEqual({ ok: true });
-        expect(globalStore.get(activeSubjectAtom)).toEqual({ kind: "effort", id: "e-1" });
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(true);
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "initiative", effortId: "e-1" }],
+            active: "initiative:e-1",
+        });
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
     });
 
-    it("reports an initiative the store cannot find, instead of opening an empty sheet", async () => {
+    it("reports an initiative the store cannot find, instead of opening an empty tab", async () => {
         const model = makeModel();
         rpc.EffortGetCommand.mockRejectedValue(new Error("effort e-gone: not found"));
         expect(await openAddress(model, "effort:e-gone")).toEqual({
@@ -443,8 +507,7 @@ describe("effort landing", () => {
             reason: "unavailable",
             message: "That initiative no longer exists",
         });
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
-        expect(globalStore.get(activeSubjectAtom)).toBeNull();
+        expect(hubPane().tabs).toEqual([]);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
     });
 
@@ -455,7 +518,7 @@ describe("effort landing", () => {
             reason: "unavailable",
             message: "That initiative no longer exists",
         });
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
+        expect(hubPane().tabs).toEqual([]);
     });
 });
 
@@ -537,14 +600,13 @@ describe("a newer open", () => {
         slow.resolve({ oid: "r-slow", channeloid: "c1" });
         expect(await first).toEqual({ ok: false, reason: "superseded", message: "" });
         expect(globalStore.get(model.surfaceAtom)).toBe("agent");
-        expect(globalStore.get(briefSheetOpenAtom)).toBe(false);
+        expect(hubPane().tabs).toEqual([]);
         expect(rpc.GetChannelRunsCommand).not.toHaveBeenCalled();
         expect(pushToast).not.toHaveBeenCalled();
     });
 
-    it("supersedes a run landing while it selects its channel, leaving the newer sheet alone", async () => {
+    it("supersedes a launcher landing while it selects its channel, leaving the newer tab alone", async () => {
         const model = makeModel();
-        objects.set("run:r1", { oid: "r1", channeloid: "c1" });
         // the first channel load is the lookup, the second is selectChannel's: hold only the select
         const channel = deferred<unknown>();
         let channelLoads = 0;
@@ -554,14 +616,16 @@ describe("a newer open", () => {
                 : Promise.resolve(oref === "channel:c1" ? { oid: "c1" } : (objects.get(oref) ?? null))
         );
         rpc.EffortGetCommand.mockResolvedValue({ effort: { oid: "e-1" } });
-        const first = openTarget(model, { kind: "run", runId: "r1" });
+        const first = openTarget(model, { kind: "channel", channelId: "c1" });
         await vi.waitFor(() => expect(channelLoads).toBe(2));
         expect(await openAddress(model, "effort:e-1")).toEqual({ ok: true });
 
         channel.resolve({ oid: "c1" });
         expect(await first).toEqual({ ok: false, reason: "superseded", message: "" });
-        expect(globalStore.get(activeSubjectAtom)).toEqual({ kind: "effort", id: "e-1" });
-        expect(globalStore.get(activeRunIdAtom)["c1"]).toBeUndefined();
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "initiative", effortId: "e-1" }],
+            active: "initiative:e-1",
+        });
     });
 
     it("includes a click on an address nothing can open", async () => {
@@ -958,11 +1022,10 @@ describe("brainstorm landing", () => {
 // every atom an open writes to land somewhere; a peek must leave each one where it was
 function selections(model: AgentsViewModel) {
     return {
-        sheetOpen: globalStore.get(briefSheetOpenAtom),
+        hub: globalStore.get(workspaceAtom(HUB_PANE)),
         subject: globalStore.get(activeSubjectAtom),
         runIds: globalStore.get(activeRunIdAtom),
         channel: globalStore.get(activeChannelIdAtom),
-        record: globalStore.get(briefPeekRecordAtom),
         anchor: globalStore.get(pendingDecisionAnchorAtom),
         focus: globalStore.get(model.focusIdAtom),
         surface: globalStore.get(model.surfaceAtom),
@@ -971,11 +1034,10 @@ function selections(model: AgentsViewModel) {
 
 // priors that are not the defaults, so a write of the default would still show
 function seedSelections(model: AgentsViewModel): void {
-    globalStore.set(briefSheetOpenAtom, false);
+    stepWorkspace(HUB_PANE, () => ({ ...EMPTY_WORKSPACE, tabs: [{ kind: "history" }], active: "history" }));
     globalStore.set(activeSubjectAtom, { kind: "channel", id: "c-prior" });
     globalStore.set(activeRunIdAtom, { "c-prior": "r-prior" });
     globalStore.set(activeChannelIdAtom, "c-prior");
-    globalStore.set(briefPeekRecordAtom, "task-prior");
     globalStore.set(pendingDecisionAnchorAtom, "dec-prior");
     globalStore.set(model.focusIdAtom, "t0");
     globalStore.set(model.surfaceAtom, "code");

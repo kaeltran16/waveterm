@@ -7,10 +7,9 @@
 // asking whether they were one thing. They are: a project is what you pick, a goal is what you write, and
 // the channel underneath is storage that resolves by path or gets minted (newrun.resolveChannelTarget).
 //
-// The launcher's own controls are here too, not a reduced copy of them. They used to live only on the
-// sheet, which renders the launcher while a project has never run and the run body forever after
-// (briefsheetmodel: body is "run" once a run exists) — so after the first launch there was no reachable
-// way to say "not this time", and every run silently took the profile's shape. The window lays them out in
+// The launcher's own controls are here too, not a reduced copy of them. They used to live only on the run
+// sheet, which showed the launcher while a project had never run and the run body forever after — so after the
+// first launch there was no reachable way to say "not this time", and every run silently took the profile's shape. The window lays them out in
 // two panes (Main.dc.html) but every control writes the launcher's own atoms, which is what keeps one answer
 // to what a launch dispatches with: the same atoms, the same profile hydration, the same route.
 //
@@ -620,9 +619,9 @@ function NewRunModal({ model, onClose }: { model: AgentsViewModel; onClose: () =
             endRunConfigDraft(globalStore.get(resolvedProfileAtom)[oid]);
             // The run exists, so the launch has succeeded and the modal's work is done. Landing on it is a
             // separate concern that reports its own failures (openTarget toasts) — holding the modal open
-            // over a run that is already running told the user their launch had failed. openTarget rather
-            // than openChannelSheet because + New run is on the app bar: a launch from any surface has to
-            // switch to the Brief, or the sheet opens where nobody is looking. A caller that follows the run
+            // over a run that is already running told the user their launch had failed. openTarget because
+            // + New run is on the app bar: a launch from any surface has to switch to Hub, or the run's tab
+            // opens where nobody is looking. A caller that follows the run
             // itself (a brainstorm's pane shows its run) keeps the user where they are.
             onClose();
             if (!followedByCaller) {

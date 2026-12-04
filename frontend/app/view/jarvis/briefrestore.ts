@@ -1,7 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// What the Brief does with the subject stored on the last launch: a dossier becomes the record peek and a
+// What the Brief does with the subject stored on the last launch: a dossier opens its record tab and a
 // channel is forgotten. Pure and total — the caller owns the effects.
 //
 // Deliberately built on restoreDecision rather than re-implementing "is this list loaded yet" and "is this
@@ -13,8 +13,8 @@ import { restoreDecision, type StoredSubject, type SubjectListState } from "./su
 export type BriefRestorePlan = { action: "wait" } | { action: "record"; id: string } | { action: "clear" };
 
 export function briefRestorePlan(stored: StoredSubject | null, lists: SubjectListState): BriefRestorePlan {
-    // reopening a stored channel's sheet on launch covered the Brief with whatever run it resolved to,
-    // usually one that ended days ago — arriving on Jarvis should show the Brief
+    // reopening a stored channel on launch showed whatever run it resolved to, usually one that ended days
+    // ago — arriving on Jarvis should show the Brief
     if (stored?.kind === "channel") {
         return { action: "clear" };
     }

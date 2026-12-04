@@ -157,6 +157,7 @@ export function WorkspacePane({
     ws,
     availablePx,
     widthAtom,
+    narrow = false,
 }: {
     model: AgentsViewModel;
     paneKey: string;
@@ -165,11 +166,13 @@ export function WorkspacePane({
     availablePx: number | null;
     // the stored width: the Agent pane's, or Hub's (workspacestore.ts)
     widthAtom: typeof workspaceWidthAtom;
+    // the host has no room for the pane beside it: the pane is its strip unless expanded over the host
+    narrow?: boolean;
 }) {
     const [stored, setStored] = useAtom(widthAtom);
     const [dragPx, setDragPx] = useState<number | null>(null);
     const room = availablePx ?? Number.POSITIVE_INFINITY;
-    const shape = paneShape(ws);
+    const shape = narrow && !ws.expanded ? "strip" : paneShape(ws);
     const openPx = dragPx ?? paneWidth(stored, room);
     const target = shape === "strip" ? STRIP_PX : shape === "expanded" && availablePx != null ? availablePx : openPx;
     const waits = useWaitInput(model, agent);
@@ -209,7 +212,9 @@ export function WorkspacePane({
                             tabs={ws.tabs.length}
                             needs={ws.tabs.reduce((n, t) => n + tabNeeds(t, runWaitOf(runWaits, t), waits), 0)}
                             unseen={ws.unseen.length}
+                            narrow={narrow}
                         />
+                        {paneKey === HUB_PANE ? <StripTabs paneKey={paneKey} ws={ws} narrow={narrow} /> : null}
                     </motion.div>
                 ) : (
                     <motion.div
@@ -648,8 +653,88 @@ function TabBody({
     );
 }
 
+// opening the pane from its strip: narrow, it can only show expanded over the host
+function restorePane(paneKey: string, narrow: boolean): void {
+    if (narrow) {
+        setWorkspaceExpanded(paneKey, true);
+    } else {
+        setWorkspaceCollapsed(paneKey, false);
+    }
+}
+
+// Hub's strip lists its tabs as icons, so a narrow window still shows what is open; one opens the pane on its tab
+function StripTabs({ paneKey, ws, narrow }: { paneKey: string; ws: WorkspaceState; narrow: boolean }) {
+    return (
+        <div role="tablist" aria-label="Workspace tabs" className="flex flex-col items-center gap-[4px] pt-[6px]">
+            {ws.tabs.map((t) => (
+                <StripTab
+                    key={tabKey(t)}
+                    paneKey={paneKey}
+                    tab={t}
+                    active={ws.active === tabKey(t)}
+                    unseen={ws.unseen.includes(tabKey(t))}
+                    narrow={narrow}
+                />
+            ))}
+        </div>
+    );
+}
+
+function StripTab({
+    paneKey,
+    tab,
+    active,
+    unseen,
+    narrow,
+}: {
+    paneKey: string;
+    tab: WorkspaceTab;
+    active: boolean;
+    unseen: boolean;
+    narrow: boolean;
+}) {
+    const key = tabKey(tab);
+    const label = tabLabel(tab, useTabName(paneKey, tab));
+    const Icon = TAB_ICON[tab.kind];
+    return (
+        <button
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-label={label}
+            title={label}
+            data-workspace-strip-tab={key}
+            onClick={() => {
+                activateWorkspaceTab(paneKey, key);
+                restorePane(paneKey, narrow);
+            }}
+            className={cn(
+                "relative flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-[7px]",
+                active ? "bg-surface-selected text-primary" : "text-muted hover:bg-surface-hover hover:text-secondary"
+            )}
+        >
+            <Icon size={14} aria-hidden />
+            {unseen ? (
+                <span aria-hidden className="absolute right-[5px] top-[5px] h-[6px] w-[6px] rounded-full bg-accent" />
+            ) : null}
+        </button>
+    );
+}
+
 // the Closed board: the reopen control, what waits on you across the tabs, and how many are open
-function PaneStrip({ paneKey, tabs, needs, unseen }: { paneKey: string; tabs: number; needs: number; unseen: number }) {
+function PaneStrip({
+    paneKey,
+    tabs,
+    needs,
+    unseen,
+    narrow,
+}: {
+    paneKey: string;
+    tabs: number;
+    needs: number;
+    unseen: number;
+    narrow: boolean;
+}) {
     const title = [
         "Workspace",
         `${tabs} ${tabs === 1 ? "tab" : "tabs"}`,
@@ -661,7 +746,7 @@ function PaneStrip({ paneKey, tabs, needs, unseen }: { paneKey: string; tabs: nu
     return (
         <button
             type="button"
-            onClick={() => setWorkspaceCollapsed(paneKey, false)}
+            onClick={() => restorePane(paneKey, narrow)}
             aria-label="Open the workspace pane"
             title={`${title} (d)`}
             data-workspace-strip

@@ -2,17 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Behind you line: what finished and moved since you last looked, with the rest of the 7-day window one click
-// away in History, a popover under its button.
+// away in History, the tab Hub's pane rests on (hubhistorytab.tsx), which BehindHistory draws.
 
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { cn } from "@/util/util";
 import { atom, useSetAtom, type PrimitiveAtom } from "jotai";
-import { useCallback, type ReactNode } from "react";
 import type { BehindLineModel } from "./briefbehindline";
 import { markBriefingSeen } from "./briefingstore";
 import type { HistoryRows } from "./briefnav";
-import { LegMissing, NoMatch, usePopoverClose } from "./briefprimitives";
+import { LegMissing, NoMatch } from "./briefprimitives";
 import { historyText, type BriefLine, type LineTarget } from "./briefrows";
 import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL, TONE_TEXT } from "./briefstyle";
 import { briefUndo } from "./briefundo";
@@ -33,9 +32,8 @@ export function BehindLine({
     behind,
     runsMissing,
     onOpenLatest,
-    historyOpen,
+    historyShown,
     onHistory,
-    history,
 }: {
     // the dwell's in-view observer watches this line
     lineRef: (el: HTMLElement | null) => void;
@@ -43,14 +41,11 @@ export function BehindLine({
     // the snapshot could not read the runs leg, so no run count here can be trusted
     runsMissing: boolean;
     onOpenLatest: OpenLine;
-    historyOpen: boolean;
-    onHistory: (open: boolean) => void;
-    // the popover's content
-    history: ReactNode;
+    // History is the pane's shown tab
+    historyShown: boolean;
+    onHistory: () => void;
 }) {
     const openTray = useSetAtom(briefTrayOpenAtom);
-    const close = useCallback(() => onHistory(false), [onHistory]);
-    const { rootRef, triggerRef } = usePopoverClose(historyOpen, close);
 
     const latest = behind.latest;
     return (
@@ -115,32 +110,34 @@ export function BehindLine({
                     <span className={FACT_N}>{behind.week}</span>
                 </span>
             )}
-            <div ref={rootRef} className="relative flex-none">
-                <button
-                    ref={triggerRef}
-                    type="button"
-                    data-jarvis-behind="history"
-                    aria-haspopup="dialog"
-                    aria-expanded={historyOpen}
-                    onClick={() => onHistory(!historyOpen)}
-                    className={cn(
-                        "cursor-pointer rounded-[6px] border border-edge-strong px-2 py-0.5 font-mono text-[10.5px] font-semibold text-secondary hover:text-ink-hi",
-                        historyOpen && "bg-surface-hover text-ink-hi",
-                        FOCUS
-                    )}
-                >
-                    History
-                </button>
-                <PaneReveal
-                    open={historyOpen}
-                    className="absolute right-0 top-[calc(100%+12px)] z-30 w-[440px] rounded-xl border border-edge-mid bg-surface-raised shadow-popover-sm"
-                >
-                    {history}
-                </PaneReveal>
-            </div>
+            <button
+                type="button"
+                data-jarvis-behind="history"
+                aria-pressed={historyShown}
+                onClick={onHistory}
+                className={cn(
+                    "flex-none cursor-pointer rounded-[6px] border border-edge-strong px-2 py-0.5 font-mono text-[10.5px] font-semibold text-secondary hover:text-ink-hi",
+                    historyShown && "bg-surface-hover text-ink-hi",
+                    FOCUS
+                )}
+            >
+                History
+            </button>
         </div>
     );
 }
+
+export type BehindHistoryProps = {
+    behind: BehindLineModel;
+    // what the filter keeps of behind.history
+    rows: HistoryRows;
+    runsMissing: boolean;
+    filtering: boolean;
+    openDay: string | null;
+    onDay: (label: string | null) => void;
+    cursor: string | undefined;
+    onOpen: OpenLine;
+};
 
 export function BehindHistory({
     behind,
@@ -151,17 +148,7 @@ export function BehindHistory({
     onDay,
     cursor,
     onOpen,
-}: {
-    behind: BehindLineModel;
-    // what the filter keeps of behind.history
-    rows: HistoryRows;
-    runsMissing: boolean;
-    filtering: boolean;
-    openDay: string | null;
-    onDay: (label: string | null) => void;
-    cursor: string | undefined;
-    onOpen: OpenLine;
-}) {
+}: BehindHistoryProps) {
     // mark seen acts on everything new, not on the matches
     const anyNew = behind.history.since.length > 0;
     const noMatch =
@@ -170,11 +157,10 @@ export function BehindHistory({
         lines.map((l) => <HistoryRow key={l.id} line={l} focused={cursor === l.id} onOpen={onOpen} />);
     return (
         <div
-            role="dialog"
+            role="region"
             aria-label="Behind you"
             data-jarvis-history
-            // the toolbar, the line above and room for the popover's own edge: it scrolls inside the window
-            className="flex max-h-[min(640px,calc(100vh-190px))] flex-col overflow-y-auto px-2.5 pb-3 pt-3"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3 pt-3"
         >
             <div data-jarvis-history-head className="flex flex-none items-center gap-[9px] px-[11px]">
                 <span className={cn(REGION_LABEL, "text-ink-mid")}>Behind you</span>
