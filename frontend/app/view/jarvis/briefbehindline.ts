@@ -92,8 +92,10 @@ export function behindLine(input: {
     const runsBefore = runs.filter((r) => r.ts < cursorTs);
 
     const digests = deltaLines.filter((d) => d.digest);
-    const rest = [...runsSince, ...deltaLines.filter((d) => !d.digest)].sort(newestFirst);
-    const latest = [...rest, ...digests].sort(newestFirst)[0];
+    const rest = [...runsSince, ...deltaLines.filter((d) => !d.digest)];
+    // one newest-first list, so a run sits beside the initiative move it made
+    const sinceLines = [...rest, ...digests].sort(newestFirst);
+    const latest = sinceLines[0];
 
     const byDay = new Map<string, BriefLine[]>();
     for (const r of runsBefore.filter((r) => r.ts < midnight)) {
@@ -111,7 +113,7 @@ export function behindLine(input: {
         today: runs.filter((r) => r.ts >= midnight).length,
         week: runs.length,
         history: {
-            since: linesOf([...digests, ...rest]),
+            since: linesOf(sinceLines),
             earlierToday: linesOf(runsBefore.filter((r) => r.ts >= midnight)),
             days: [...byDay].map(([label, lines]) => ({ label, n: lines.length, lines })),
         },

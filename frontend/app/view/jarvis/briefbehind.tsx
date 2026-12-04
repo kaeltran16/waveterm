@@ -8,12 +8,13 @@ import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { cn } from "@/util/util";
 import { atom, useSetAtom, type PrimitiveAtom } from "jotai";
+import { Check, Flag, ScrollText, Workflow, type LucideIcon } from "lucide-react";
 import type { BehindLineModel } from "./briefbehindline";
 import { markBriefingSeen } from "./briefingstore";
 import type { HistoryRows } from "./briefnav";
 import { LegMissing, NoMatch } from "./briefprimitives";
-import { historyText, type BriefLine, type LineTarget } from "./briefrows";
-import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL, TONE_TEXT } from "./briefstyle";
+import { historyText, type BriefLine, type HistoryMark, type HistoryOutcome, type LineTarget } from "./briefrows";
+import { CURSOR_RING, cursorAttrs, MONO_FAINT, REGION_LABEL } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 
 // whether the Waiting tray is open: the toolbar chip opens it, and so does the line's "N unverified"
@@ -153,14 +154,23 @@ export function BehindHistory({
     const anyNew = behind.history.since.length > 0;
     const noMatch =
         filtering && rows.since.length + rows.earlierToday.length + rows.days.flatMap((d) => d.lines).length === 0;
+    // a burst of moves shares a minute: the clock prints once, on its first row
     const list = (lines: BriefLine[]) =>
-        lines.map((l) => <HistoryRow key={l.id} line={l} focused={cursor === l.id} onOpen={onOpen} />);
+        lines.map((l, i) => (
+            <HistoryRow
+                key={l.id}
+                line={l}
+                clock={i > 0 && lines[i - 1].age === l.age ? "" : l.age}
+                focused={cursor === l.id}
+                onOpen={onOpen}
+            />
+        ));
     return (
         <div
             role="region"
             aria-label="Behind you"
             data-jarvis-history
-            className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3 pt-3"
+            className="@container/history flex min-h-0 flex-1 flex-col overflow-y-auto px-2.5 pb-3 pt-3"
         >
             <div data-jarvis-history-head className="flex flex-none items-center gap-[9px] px-[11px]">
                 <span className={cn(REGION_LABEL, "text-ink-mid")}>Behind you</span>
@@ -248,9 +258,43 @@ function GroupHead({ label, meta }: { label: string; meta: string }) {
     );
 }
 
-function HistoryRow({ line, focused, onOpen }: { line: BriefLine; focused: boolean; onOpen: OpenLine }) {
-    const { sub, tip } = historyText(line);
+const MARK_ICON: Record<HistoryMark, LucideIcon> = { initiative: Flag, run: Workflow, record: ScrollText };
+
+function Outcome({ outcome, className }: { outcome: Exclude<HistoryOutcome, null>; className: string }) {
+    return outcome === "unverified" ? (
+        <span
+            data-jarvis-history-outcome={outcome}
+            className={cn("items-center gap-[5px] font-mono text-[10.5px] font-semibold text-asking", className)}
+        >
+            <span className="h-1.5 w-1.5 rounded-full bg-asking" />
+            unverified
+        </span>
+    ) : (
+        <span
+            data-jarvis-history-outcome={outcome}
+            className={cn("items-center gap-1 font-mono text-[10.5px] font-semibold text-success", className)}
+        >
+            <Check size={11} strokeWidth={2.4} aria-hidden />
+            landed
+        </span>
+    );
+}
+
+function HistoryRow({
+    line,
+    clock,
+    focused,
+    onOpen,
+}: {
+    line: BriefLine;
+    // "" when the row above printed the same minute
+    clock: string;
+    focused: boolean;
+    onOpen: OpenLine;
+}) {
+    const { text, meta, tip, outcome, mark } = historyText(line);
     const opens = line.target != null;
+    const Icon = MARK_ICON[mark];
     return (
         <div
             data-jarvis-brief-row={line.group}
@@ -259,20 +303,33 @@ function HistoryRow({ line, focused, onOpen }: { line: BriefLine; focused: boole
             title={tip}
             onClick={opens ? (e) => onOpen(line.target, e) : undefined}
             className={cn(
-                "flex flex-none items-center gap-2.5 rounded-[9px] border-b border-edge-faint px-[11px] py-[5px] hover:bg-surface-hover",
+                "grid flex-none grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[9px] border-b border-edge-faint px-[11px] pb-[9px] pt-2 hover:bg-surface-hover",
+                // under 420px the outcome column goes and the outcome leads the meta line, so the title keeps its width
+                "@max-[420px]/history:grid-cols-[34px_minmax(0,1fr)]",
                 opens ? "cursor-pointer" : "cursor-default",
                 focused && CURSOR_RING
             )}
         >
-            <span className="w-[38px] flex-none font-mono text-[11px] text-muted">{line.age}</span>
-            <span className="flex min-w-0 flex-1 flex-col">
-                <span className="truncate text-[13px] text-ink-hi">{line.title}</span>
-                {sub !== "" ? <span className={cn("truncate", MONO_FAINT)}>{sub}</span> : null}
-            </span>
-            {line.state !== "" ? (
-                <span className={cn("flex-none font-mono text-[10.5px] font-semibold", TONE_TEXT[line.stateTone])}>
-                    {line.state}
+            <span className="pt-0.5 font-mono text-[11px] text-muted">{clock}</span>
+            <span className="flex min-w-0 flex-col gap-[3px]">
+                <span className="flex min-w-0 items-center gap-[7px]">
+                    <Icon size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-label={mark} />
+                    <span className="truncate text-[13.5px] font-medium leading-[1.35] text-ink-hi">{line.title}</span>
                 </span>
+                {text !== "" ? (
+                    <span className="line-clamp-2 pl-[21px] text-[12.5px] leading-[1.45] text-ink-mid">{text}</span>
+                ) : null}
+                {meta !== "" || outcome != null ? (
+                    <span className="flex min-w-0 items-center gap-[7px] pl-[21px] font-mono text-[10.5px] text-muted">
+                        {outcome != null ? (
+                            <Outcome outcome={outcome} className="hidden flex-none @max-[420px]/history:flex" />
+                        ) : null}
+                        <span className="truncate">{meta}</span>
+                    </span>
+                ) : null}
+            </span>
+            {outcome != null ? (
+                <Outcome outcome={outcome} className="flex pt-[3px] @max-[420px]/history:hidden" />
             ) : null}
         </div>
     );

@@ -121,7 +121,7 @@ describe("behindLine", () => {
         expect(line({ firstVisit: true }).since).toBe("the last 7 days");
     });
 
-    it("lists one digest per initiative, then everything else, each newest first", () => {
+    it("lists one digest per initiative among everything else, newest first", () => {
         const m = line({
             cursorTs: at(1, 0),
             shipped: [run("a", at(3, 9))],
@@ -134,13 +134,13 @@ describe("behindLine", () => {
             ],
         });
         expect(m.history.since.map((l) => [l.age, l.title])).toEqual([
-            ["08:00", "Initiative y"],
-            ["08:30", "Initiative x"],
             ["10:00", "Keep the cursor"],
             ["09:00", "Goal a"],
+            ["08:00", "Initiative y"],
+            ["08:30", "Initiative x"],
             ["07:00", "A live run"],
         ]);
-        expect(m.history.since[0].detail).toBe("2 notes");
+        expect(m.history.since.find((l) => l.title === "Initiative y")?.detail).toBe("2 notes");
         // a decision opens nothing, as its row today
         expect(m.latest).toEqual({ time: "10:00", title: "Keep the cursor", target: null });
     });

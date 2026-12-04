@@ -418,8 +418,8 @@ describe("behindGroups", () => {
             kind: "Shipped",
             kindTone: "ok",
             title: "ship it",
-            meta: "",
-            detail: "waveterm · Shipped the fold.",
+            meta: "waveterm",
+            detail: "Shipped the fold.",
             state: "2h",
             target: { oref: "run:r2" },
             hasReport: true,
@@ -471,6 +471,7 @@ describe("historyText", () => {
                         wording: "Note",
                         detail: "A · switchover bench started",
                         oref: "effort:e1",
+                        project: "/dev/portfolio",
                     },
                 ],
             },
@@ -493,15 +494,24 @@ describe("historyText", () => {
         { efforts: new Map([["e1", { oref: "effort:e1", title: "SIEM", chunkStages: {}, ticket: "" }]]) }
     );
 
-    it("gives an initiative's digest a second line of its counts and newest note", () => {
-        expect(historyText(digests.lines[0]).sub).toBe("1 note · switchover bench started");
+    it("reads an initiative's digest as its newest note over its project and counts", () => {
+        expect(historyText(digests.lines[0])).toMatchObject({
+            text: "switchover bench started",
+            meta: "portfolio · 1 note",
+            outcome: null,
+            mark: "initiative",
+        });
     });
 
-    it("keeps a run to one line, with the rest of its row in the tooltip", () => {
+    it("reads a run as its summary over where it ran, and says whether it waits on you", () => {
         expect(historyText(shipped.lines[0])).toEqual({
-            sub: "",
-            tip: "Ship the hero\norchestrator · report\nSIEM · Hero\nportfolio · Rebuilt the hero.",
+            text: "Rebuilt the hero.",
+            meta: "portfolio · SIEM › Hero · orchestrator · report",
+            tip: "Ship the hero\nRebuilt the hero.\nportfolio · SIEM › Hero · orchestrator · report",
+            outcome: "landed",
+            mark: "run",
         });
+        expect(historyText({ ...shipped.lines[0], state: "unverified" }).outcome).toBe("unverified");
     });
 });
 
@@ -774,8 +784,8 @@ describe("Behind you's short, grouped rows", () => {
             efforts: index,
             projects: { waveterm: { path: "C:/Users/me/IdeaProjects/waveterm" } },
         });
-        expect(group.lines.map((l) => [l.kind, l.title, l.detail])).toEqual([
-            ["Run started", "Fix the gate.", "waveterm · cancelled"],
+        expect(group.lines.map((l) => [l.kind, l.title, l.meta, l.detail])).toEqual([
+            ["Run started", "Fix the gate.", "waveterm", "cancelled"],
         ]);
     });
 
@@ -840,7 +850,7 @@ describe("plainSummary", () => {
             ],
             NOW
         );
-        expect(group.lines[0].detail).toBe("portfolio-redesign · t-1: rebuilt the hero");
+        expect([group.lines[0].meta, group.lines[0].detail]).toEqual(["portfolio-redesign", "t-1: rebuilt the hero"]);
     });
 });
 

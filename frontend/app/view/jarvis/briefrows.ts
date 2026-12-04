@@ -348,7 +348,14 @@ const DIGEST_KIND = "Initiative";
 // One row per initiative per day: the day's notes read as what was written, finished and planned, led by
 // the newest note's first sentence, with the runs it started or finished counted beside them. A burst of
 // forty notes from one agent would otherwise be forty rows.
-function digestLine(group: string, oref: string, title: string, rows: DeltaRow[], now: number): BriefLine {
+function digestLine(
+    group: string,
+    oref: string,
+    title: string,
+    rows: DeltaRow[],
+    now: number,
+    project: string
+): BriefLine {
     const newestFirst = [...rows].sort((a, b) => b.ts - a.ts);
     const notes = newestFirst
         .filter((r) => r.kind !== "chunk-added" && CHUNK_EVENTS.has(r.kind))
@@ -365,7 +372,7 @@ function digestLine(group: string, oref: string, title: string, rows: DeltaRow[]
         kindTone: "muted",
         title,
         note: notes.length > 0 ? headline(noteBody(notes[0])) : "",
-        meta: "",
+        meta: project,
         detail: joined([
             notes.length > 0 ? plural(notes.length, "note") : "",
             done > 0 ? plural(done, "chunk") + " done" : "",
@@ -391,17 +398,17 @@ const DELTA_TONE: Record<string, LineTone> = {
     dossier: "asking",
 };
 
-// the second line: the project, then what happened. A run's start says its status, its finish its summary.
-function deltaDetail(row: DeltaRow, project: string): string {
+// what happened: a run's start says its status, its finish its summary. The project is the line's meta.
+function deltaDetail(row: DeltaRow): string {
     const detail = row.detail ?? "";
     const status = detail.startsWith("status: ") ? detail.slice("status: ".length) : null;
     if (row.kind === "dossier" && status != null) {
-        return joined([project, "current status: " + status]);
+        return "current status: " + status;
     }
     if (row.kind === "run-done") {
-        return joined([project, plainSummary(detail)]);
+        return plainSummary(detail);
     }
-    return joined([project, row.kind === "run-created" && status != null ? status : detail]);
+    return row.kind === "run-created" && status != null ? status : detail;
 }
 
 function deltaLine(row: DeltaRow, now: number, project: string): BriefLine {
@@ -412,14 +419,14 @@ function deltaLine(row: DeltaRow, now: number, project: string): BriefLine {
         kindTone: DELTA_TONE[row.kind] ?? "muted",
         title: shortTitle(row.title),
         note: "",
-        meta: "",
+        meta: project,
         state: age(row.ts, now),
         stateTone: "muted",
         progress: null,
         target: row.oref != null ? { oref: row.oref } : null,
         why: "",
         age: "",
-        detail: deltaDetail(row, project),
+        detail: deltaDetail(row),
         group: "delta",
     };
 }
@@ -480,7 +487,9 @@ export function behindGroups(
             } else if (!placed.has(k)) {
                 // the digest sits where the initiative's first event did, so the day keeps its order
                 placed.add(k);
-                lines.push(digestLine(g.label, k, titles.get(k)!, byEffort.get(k)!, now));
+                const rows = byEffort.get(k)!;
+                const project = name(rows.find((x) => x.project)?.project);
+                lines.push(digestLine(g.label, k, titles.get(k)!, rows, now, project));
             }
         }
         return { label: g.label, lines };
@@ -494,14 +503,14 @@ export function behindGroups(
                 kindTone: "ok",
                 title: runTitle(s.goal, s.summary),
                 note: "",
-                meta: "",
+                meta: name(s.project),
                 state: age(s.completedTs, now),
                 stateTone: "muted",
                 progress: null,
                 target: { oref: s.oref },
                 why: "",
                 age: "",
-                detail: joined([name(s.project), plainSummary(s.summary)]),
+                detail: plainSummary(s.summary),
                 hasReport: s.hasReport,
                 fresh: s.fresh,
                 runType: runType(s.mode),
@@ -513,20 +522,38 @@ export function behindGroups(
     return out;
 }
 
-// A History row is one line: an initiative's digest keeps a second one, and the rest of what a row says is its
-// tooltip.
-export function historyText(line: BriefLine): { sub: string; tip: string } {
-    const sub = line.kind === DIGEST_KIND ? joined([line.detail, line.note]) : "";
+export type HistoryOutcome = "landed" | "unverified" | null;
+// what a row is about, which picks its icon: the same icons as the pane's tabs
+export type HistoryMark = "initiative" | "run" | "record";
+
+// A History row reads as what happened (an initiative's newest note, a run's summary) over where it happened
+// (project, initiative and chunk, run type, or an initiative's counts). A finished run says whether it still
+// waits on you.
+export function historyText(line: BriefLine): {
+    text: string;
+    meta: string;
+    tip: string;
+    outcome: HistoryOutcome;
+    mark: HistoryMark;
+} {
+    const digest = line.kind === DIGEST_KIND;
+    const shipped = line.group === "shipped";
+    const initiative = [line.initiative?.title, line.initiative?.chunk]
+        .filter((p) => p != null && p !== "")
+        .join(" › ");
+    const runTarget = line.target != null && "oref" in line.target && line.target.oref.startsWith("run:");
+    const text = digest ? line.note : line.detail;
+    const meta = digest
+        ? joined([line.meta, line.detail])
+        : shipped
+          ? joined([line.meta, initiative, line.runType ?? "", line.hasReport ? "report" : ""])
+          : joined([line.meta, line.kind]);
     return {
-        sub,
-        tip: [
-            line.title,
-            joined([line.runType ?? line.kind, line.hasReport ? "report" : ""]),
-            joined([line.initiative?.title, line.initiative?.chunk]),
-            sub || line.detail,
-        ]
-            .filter((t) => t !== "")
-            .join("\n"),
+        text,
+        meta,
+        tip: [line.title, text, meta].filter((t) => t !== "").join("\n"),
+        outcome: line.state === "unverified" ? "unverified" : shipped ? "landed" : null,
+        mark: digest ? "initiative" : shipped || runTarget ? "run" : "record",
     };
 }
 
