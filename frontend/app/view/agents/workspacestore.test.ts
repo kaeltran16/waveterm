@@ -3,16 +3,19 @@
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom } from "jotai";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import type { Arrival } from "./autoopenmodel";
 import { cockpitZoomAtom } from "./cockpitsessionstore";
+import { devMockEffortsAtom } from "./devmock";
 import { finalStageId } from "./finalstage";
 import { pickerFlipAtom, viewModeAtom } from "./renderedmode";
 import { endedWorkerId, type Lineage } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
 import { EMPTY_WORKSPACE, type WorkspaceTab } from "./workspacemodel";
 import {
+    addArrivals,
     closeWorkspaceTab,
     joinWorkspaceBoard,
     openBeside,
@@ -43,8 +46,15 @@ const claude = (id: string, over: Partial<AgentVM> = {}): AgentVM => ({
     ...over,
 });
 
-function fakeModel(agents: AgentVM[], surface: SurfaceKey = "agent"): AgentsViewModel {
-    return { agentsAtom: atom(agents), surfaceAtom: atom<SurfaceKey>(surface) } as unknown as AgentsViewModel;
+const EMPTY_LINEAGE = { roles: {}, runs: {} } as unknown as Lineage;
+
+function fakeModel(agents: AgentVM[], surface: SurfaceKey = "agent", lineage = EMPTY_LINEAGE): AgentsViewModel {
+    return {
+        agentsAtom: atom(agents),
+        surfaceAtom: atom<SurfaceKey>(surface),
+        focusIdAtom: atom<string | undefined>(undefined),
+        lineageAtom: atom(lineage),
+    } as unknown as AgentsViewModel;
 }
 
 beforeEach(() => {
@@ -289,6 +299,91 @@ describe("seedFinishedRow", () => {
         seedConductorRow(id, "e-1");
         const ws = globalStore.get(workspaceAtom(id));
         expect(ws.tabs).toEqual([{ kind: "initiative", effortId: "e-1" }]);
+        expect(ws.active).toBe("initiative:e-1");
+    });
+});
+
+describe("a conductor's pane", () => {
+    const INITIATIVE: WorkspaceTab = { kind: "initiative", effortId: "e-1" };
+    const FILE: WorkspaceTab = { kind: "file", path: "a.ts", line: null };
+    const TASK: WorkspaceTab = { kind: "task", runId: "r1", taskId: "t-1" };
+    const FINAL: WorkspaceTab = { kind: "final", runId: "r1", round: null };
+
+    // a fresh agent bound to effort e-1 as its conductor when conducts, else a plain agent
+    function agentOf(conducts: boolean): string {
+        const id = freshId(conducts ? "cond" : "plain");
+        if (conducts) {
+            const effort = { oref: "effort:e-1", autonomy: { state: "running", conductor: `tab:${id}` } };
+            globalStore.set(devMockEffortsAtom, [effort as EffortSummary]);
+        }
+        return id;
+    }
+
+    const tabsOf = (id: string) => globalStore.get(workspaceAtom(id)).tabs;
+
+    afterEach(() => {
+        globalStore.set(devMockEffortsAtom, null);
+    });
+
+    it.each([
+        { name: "opening", add: openWorkspaceTab },
+        { name: "pushing", add: pushWorkspaceTab },
+    ])("$name adds no run, task or final tab for a conductor, and does for a plain agent", ({ add }) => {
+        for (const conducts of [true, false]) {
+            const id = agentOf(conducts);
+            openWorkspaceTab(id, INITIATIVE);
+            for (const t of [RUN, TASK, FINAL]) {
+                add(id, t);
+            }
+            expect(tabsOf(id)).toEqual(conducts ? [INITIATIVE] : [INITIATIVE, RUN, TASK, FINAL]);
+        }
+    });
+
+    it("lets any other tab join a conductor's pane", () => {
+        const id = agentOf(true);
+        openWorkspaceTab(id, INITIATIVE);
+        pushWorkspaceTab(id, FILE);
+        expect(tabsOf(id)).toEqual([INITIATIVE, FILE]);
+    });
+
+    it("takes no Run tab from a conductor's arrivals, and the rest", () => {
+        const id = agentOf(true);
+        const arrived: Arrival[] = [
+            { kind: "canvas", id: "t", tab: { kind: "canvas" } },
+            { kind: "run", id: "r1", tab: RUN },
+        ];
+        expect(addArrivals(id, arrived).tabs).toEqual([{ kind: "canvas" }]);
+    });
+
+    it.each([
+        { name: "a Run tab", tab: RUN },
+        { name: "a Task tab", tab: TASK },
+        { name: "a Final tab", tab: FINAL },
+    ])("openBeside with $name opens its run's lead row instead, and says it opened", ({ tab }) => {
+        const id = agentOf(true);
+        const lineage = { roles: { lead1: { kind: "lead", runId: "r1" } }, runs: {} } as unknown as Lineage;
+        const model = fakeModel([claude(id), claude("lead1")], "agent", lineage);
+        openWorkspaceTab(id, INITIATIVE);
+        expect(openBeside(model, id, tab)).toBe(true);
+        expect(tabsOf(id)).toEqual([INITIATIVE]);
+        expect(globalStore.get(model.focusIdAtom)).toBe("lead1");
+    });
+
+    it("openBeside still declines with Ctrl held", () => {
+        const id = agentOf(true);
+        const model = fakeModel([claude(id)]);
+        expect(openBeside(model, id, RUN, { ctrlKey: true })).toBe(false);
+        expect(globalStore.get(model.focusIdAtom)).toBeUndefined();
+    });
+
+    // the tabs it held from before it conducted, which the gate would now refuse
+    it("the seed puts the initiative first and drops the run tabs a conductor's pane already held", () => {
+        const id = agentOf(false);
+        openWorkspaceTab(id, FILE);
+        openWorkspaceTab(id, RUN);
+        seedConductorRow(id, "e-1");
+        const ws = globalStore.get(workspaceAtom(id));
+        expect(ws.tabs).toEqual([INITIATIVE, FILE]);
         expect(ws.active).toBe("initiative:e-1");
     });
 });

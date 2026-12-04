@@ -97,6 +97,20 @@ describe("zoomTabs", () => {
         expect(zoomTabs(session([live]), {}, new Map(), before).activate).toBe("run:live");
     });
 
+    it("adds only a conductor's initiative and shows it, with no Run tab for its runs", () => {
+        const a = run({ id: "a", effortref: { effortoid: "e1", chunklabel: "Second" } });
+        const efforts = new Map([["effort:e1", effort("e1", ["First", "Second"])]]);
+        const conducting = { ...session([a, live]), initiative: { oref: "effort:e1" } as EffortSummary };
+        const before = ws([{ kind: "docs", selected: null }], "docs");
+        expect(zoomTabs(conducting, {}, efforts, before)).toEqual({
+            tabs: [{ kind: "initiative", effortId: "e1" }],
+            activate: "initiative:e1",
+        });
+        expect(zoomTabs({ ...conducting, runs: [] }, {}, efforts, EMPTY_WORKSPACE).tabs).toEqual([
+            { kind: "initiative", effortId: "e1" },
+        ]);
+    });
+
     it("adds none for a session with no runs and no tabs", () => {
         expect(zoomTabs(session([]), {}, new Map(), EMPTY_WORKSPACE)).toEqual({ tabs: [], activate: null });
     });

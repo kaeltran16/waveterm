@@ -10,19 +10,23 @@ import { atomWithStorage } from "jotai/utils";
 import type { AgentsViewModel } from "./agents";
 import { applyArrivals, type Arrival } from "./autoopenmodel";
 import { cockpitZoomAtom } from "./cockpitsessionstore";
+import { conductorsAtom } from "./conductorstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
 import type { Lineage } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
+import { openWorkRef } from "./workrefnav";
 import {
     activateTab,
     addTab,
     closeTab,
+    conductorRefuses,
     DEFAULT_PANE_PX,
     dropBoard,
     EMPTY_WORKSPACE,
     finishedRowTabs,
     joinBoard,
     openTab,
+    seedConductor,
     setCollapsed,
     setExpanded,
     tabKey,
@@ -64,13 +68,25 @@ export function stepWorkspace(agentId: string, step: (s: WorkspaceState) => Work
     apply(agentId, step);
 }
 
+// a conductor's pane refuses a run's own views (conductorRefuses), whoever opens them
+function refused(agentId: string, tab: WorkspaceTab): boolean {
+    return conductorRefuses(tab) && isConductor(agentId);
+}
+
+function isConductor(agentId: string): boolean {
+    return globalStore.get(conductorsAtom)[agentId] != null;
+}
+
 export function openWorkspaceTab(agentId: string, tab: WorkspaceTab): void {
-    apply(agentId, (s) => openTab(s, tab));
+    if (!refused(agentId, tab)) {
+        apply(agentId, (s) => openTab(s, tab));
+    }
 }
 
 // what auto-open brings at a turn's end (autoopenmodel.ts); returns the pane it leaves
 export function addArrivals(agentId: string, arrived: Arrival[]): WorkspaceState {
-    apply(agentId, (s) => applyArrivals(s, arrived));
+    const allowed = arrived.filter((a) => !refused(agentId, a.tab));
+    apply(agentId, (s) => applyArrivals(s, allowed));
     return globalStore.get(stateAtom(agentId));
 }
 
@@ -89,6 +105,9 @@ export function joinWorkspaceBoard(agentId: string, ref: BoardRef): void {
 // a join from outside the pane (`wsh view`): behind the active tab, unseen. A doc pushed to an existing Docs tab is
 // also its selection, even while that tab is active, since the push is what asks to show it
 export function pushWorkspaceTab(agentId: string, tab: WorkspaceTab): void {
+    if (refused(agentId, tab)) {
+        return;
+    }
     apply(agentId, (s) => addTab(s, tab));
     if (tab.kind === "docs" && tab.selected != null) {
         apply(agentId, (s) => updateTab(s, tabKey(tab), { selected: tab.selected }));
@@ -144,9 +163,14 @@ export function seedFinishedRow(agentId: string, lineage: Lineage): void {
     seedRow(agentId, finishedRowTabs(agentId, lineage));
 }
 
-// a conductor's first focus opens its initiative, the work it conducts, as a finished row's opens its record
+// a conductor's first focus puts its initiative, the work it conducts, first in its pane and drops the run tabs the pane
+// held from before it conducted (seedConductor)
 export function seedConductorRow(agentId: string, effortId: string): void {
-    seedRow(agentId, [{ kind: "initiative", effortId }]);
+    if (seededRows.has(agentId)) {
+        return;
+    }
+    seededRows.add(agentId);
+    apply(agentId, (s) => seedConductor(s, effortId));
 }
 
 function seedRow(agentId: string, tabs: WorkspaceTab[]): void {
@@ -185,7 +209,8 @@ export function paneShown(model: AgentsViewModel, agentId: string): boolean {
 }
 
 // opens the tab beside the transcript when the agent's pane is on screen and Ctrl is not held; false otherwise, and
-// the caller keeps its own open or peek
+// the caller keeps its own open or peek. A run's view a conductor's pane refuses opens the run's row instead, where it
+// lives
 export function openBeside(
     model: AgentsViewModel,
     agentId: string,
@@ -194,6 +219,10 @@ export function openBeside(
 ): boolean {
     if (event?.ctrlKey || !paneShown(model, agentId)) {
         return false;
+    }
+    if (conductorRefuses(tab) && isConductor(agentId)) {
+        openWorkRef(model, { kind: "run", oref: `run:${tab.runId}`, ts: 0 });
+        return true;
     }
     openWorkspaceTab(agentId, tab);
     return true;

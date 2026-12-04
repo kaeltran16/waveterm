@@ -5,6 +5,7 @@
 // shows, the pane's [ / ] step, and how a Run tab draws a run's wait (its dot, where its waiting row sits, its note).
 
 import { defaultRun, waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
+import { bareEffortId } from "./initiativecards";
 import { tabKey, tabWaiting, type WaitInput, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 
 export interface ZoomTabs {
@@ -21,13 +22,17 @@ function chunkIndex(efforts: ReadonlyMap<string, Effort>, ref: RunEffortRef): nu
 
 // A Run tab per listed run and an Initiative tab per initiative those runs work on, its open chunk the default run's
 // when that run is in it, else its newest run's. A chunk the tab already has open stays. efforts is the cached
-// initiative detail, keyed by oref.
+// initiative detail, keyed by oref. A conductor's zoom shows only its initiative: its runs live on their own rows.
 export function zoomTabs(
     session: CockpitSession,
     waits: Record<string, RunWait | null>,
     efforts: ReadonlyMap<string, Effort>,
     ws: WorkspaceState
 ): ZoomTabs {
+    if (session.initiative != null) {
+        const tab: WorkspaceTab = { kind: "initiative", effortId: bareEffortId(session.initiative.oref) };
+        return { tabs: [tab], activate: tabKey(tab) };
+    }
     const runs = session.runs;
     const first = defaultRun(runs, waits);
     const tabs: WorkspaceTab[] = runs.map((r) => ({ kind: "run", runId: r.id, view: "tasks" }));

@@ -53,6 +53,7 @@ import type { RunWait } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { runTabDot, tabNeeds, type TabDot } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
+import { bareEffortId } from "./initiativecards";
 import { JudgePane } from "./judgepane";
 import { useRunInfo } from "./runlineagestore";
 import { useRunAsks } from "./runrailsections";
@@ -70,6 +71,7 @@ import {
     paneWidth,
     STRIP_PX,
     TAB_GAP_PX,
+    tabFixed,
     tabKey,
     tabLabel,
     tabWaiting,
@@ -110,6 +112,8 @@ const RESET_TITLE = `Drag to resize · double-click resets to ${DEFAULT_PANE_PX}
 const TAB_FACE = "flex items-center gap-[7px] pl-[10px] pr-[4px] text-[12.5px] font-semibold";
 const TAB_LABEL = "min-w-0 max-w-[200px] truncate";
 const TAB_CLOSE_BOX = "mr-[6px] h-[18px] w-[18px] flex-none";
+// a tab with no close box ends on the padding it starts with
+const TAB_FACE_FIXED = "pr-[10px]";
 const DOT_INLINE = "h-[6px] w-[6px] flex-none rounded-full";
 const DOT_CORNER = "absolute left-[20px] top-[6px] box-content h-[6px] w-[6px] rounded-full border-2 border-surface";
 // amber is something waiting on you; the muted ink a run's wait its conductor has; the accent is a tab that joined
@@ -363,6 +367,8 @@ function TabStrip({
     const [tablist, setTablist] = useState<HTMLDivElement | null>(null);
     const [measureRow, setMeasureRow] = useState<HTMLDivElement | null>(null);
     const fit = useStripFit(tablist, measureRow);
+    const conducted = useAtomValue(conductorsAtom)[agentId]?.oref;
+    const conductorEffortId = conducted != null ? bareEffortId(conducted) : null;
     const iconOnly = iconOnlyTabs(
         ws.tabs.map((t) => fit.widths[tabKey(t)] ?? 0),
         fit.room,
@@ -395,6 +401,7 @@ function TabStrip({
                                     ws.unseen.includes(tabKey(t))
                                 )}
                                 iconOnly={iconOnly[i]}
+                                fixed={tabFixed(t, conductorEffortId)}
                                 measureRow={measureRow}
                             />
                         ))}
@@ -432,6 +439,7 @@ function TabButton({
     active,
     dot,
     iconOnly,
+    fixed,
     measureRow,
 }: {
     agentId: string;
@@ -439,6 +447,8 @@ function TabButton({
     active: boolean;
     dot: TabDot | null;
     iconOnly: boolean;
+    // a tab with no close (tabFixed)
+    fixed: boolean;
     measureRow: HTMLDivElement | null;
 }) {
     const key = tabKey(tab);
@@ -457,7 +467,7 @@ function TabButton({
             // middle-click closes, as a browser tab does; mousedown's default would start autoscroll
             onMouseDown={(e) => e.button === MIDDLE_BUTTON && e.preventDefault()}
             onAuxClick={(e) => {
-                if (e.button === MIDDLE_BUTTON) {
+                if (e.button === MIDDLE_BUTTON && !fixed) {
                     close();
                 }
             }}
@@ -470,12 +480,12 @@ function TabButton({
             {measureRow != null
                 ? createPortal(
                       <div data-workspace-tab-measure={key} className="flex flex-none items-center">
-                          <span className={TAB_FACE}>
+                          <span className={cn(TAB_FACE, fixed && TAB_FACE_FIXED)}>
                               <Icon size={13} className="flex-none" />
                               <span className={TAB_LABEL}>{label}</span>
                               {dot ? <span className={DOT_INLINE} /> : null}
                           </span>
-                          <span className={TAB_CLOSE_BOX} />
+                          {fixed ? null : <span className={TAB_CLOSE_BOX} />}
                       </div>,
                       measureRow
                   )
@@ -499,6 +509,7 @@ function TabButton({
                 className={cn(
                     "relative h-full min-w-0 cursor-pointer",
                     TAB_FACE,
+                    fixed && TAB_FACE_FIXED,
                     active ? "text-primary" : "text-muted hover:text-secondary"
                 )}
             >
@@ -521,20 +532,22 @@ function TabButton({
                     />
                 ) : null}
             </button>
-            <button
-                type="button"
-                aria-label={`Close ${label}`}
-                title="Close tab"
-                onClick={close}
-                data-workspace-tab-close
-                className={cn(
-                    "relative flex cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-surface-hover hover:text-secondary",
-                    TAB_CLOSE_BOX,
-                    !active && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
-                )}
-            >
-                <X size={12} aria-hidden />
-            </button>
+            {fixed ? null : (
+                <button
+                    type="button"
+                    aria-label={`Close ${label}`}
+                    title="Close tab"
+                    onClick={close}
+                    data-workspace-tab-close
+                    className={cn(
+                        "relative flex cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-surface-hover hover:text-secondary",
+                        TAB_CLOSE_BOX,
+                        !active && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+                    )}
+                >
+                    <X size={12} aria-hidden />
+                </button>
+            )}
         </motion.div>
     );
 }
