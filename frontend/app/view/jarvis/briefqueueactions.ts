@@ -164,7 +164,7 @@ export async function actOnQueue(
 
 // Run autonomously on an initiative row: Arc starts its conductor, which opens the kickoff
 export async function startAutonomy(
-    deps: Pick<QueueActionDeps, "rpc" | "undo" | "launch">,
+    deps: Pick<QueueActionDeps, "undo" | "launch"> & { rpc: Pick<QueueActionDeps["rpc"], "effortAuto"> },
     effort: { oref: string; title: string }
 ): Promise<void> {
     try {

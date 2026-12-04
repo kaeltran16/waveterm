@@ -636,7 +636,7 @@ function StageBar({ done, total }: { done: number; total: number }) {
 }
 
 // the menus drop from the row's right edge, so they scale from the top right
-function Menu({ open, className, children }: { open: boolean; className: string; children: React.ReactNode }) {
+export function Menu({ open, className, children }: { open: boolean; className: string; children: React.ReactNode }) {
     return (
         <PopoverReveal open={open} origin="top right" className={cn("absolute z-30", className)}>
             <div
@@ -650,7 +650,7 @@ function Menu({ open, className, children }: { open: boolean; className: string;
     );
 }
 
-function MenuHead({ children }: { children: React.ReactNode }) {
+export function MenuHead({ children }: { children: React.ReactNode }) {
     return (
         <div className="px-[7px] pb-[5px] pt-1 font-mono text-[10.5px] font-bold uppercase tracking-[.1em] text-ink-mid">
             {children}
@@ -658,9 +658,9 @@ function MenuHead({ children }: { children: React.ReactNode }) {
     );
 }
 
-const MenuRule = () => <div className="mx-0.5 my-[5px] h-px bg-border" />;
+export const MenuRule = () => <div className="mx-0.5 my-[5px] h-px bg-border" />;
 
-function MenuItem({
+export function MenuItem({
     children,
     onClick,
     glyph,
@@ -698,7 +698,7 @@ function MenuItem({
 }
 
 // "+ Add chunk" at the end of a stage run: a button that becomes its own input
-function AddChunkRow({
+export function AddChunkRow({
     stage,
     onAdd,
     onCancel,

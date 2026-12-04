@@ -5,7 +5,15 @@
 // each chunk (initiativeoverviewmodel.ts decides it all). Every pick lands on its run's or agent's own row.
 
 import { DrawCheck } from "@/app/element/drawcheck";
-import { barFillClass, cardVariants, composerReveal, turnTransition } from "@/app/element/motiontokens";
+import { useChangeFlash } from "@/app/element/motionhooks";
+import {
+    barFillClass,
+    cardVariants,
+    changeFlashClass,
+    composerReveal,
+    morphTransition,
+    turnTransition,
+} from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import * as WOS from "@/app/store/wos";
 import { openTarget } from "@/app/view/jarvis/openref";
@@ -161,18 +169,13 @@ export function InitiativeOverviewView({
                 </AnimatePresence>
                 {o.report != null ? <ReportCard report={o.report} onFile={openFile} /> : null}
                 {held != null ? <HeldToFold held={held} onOpenFile={openFile} /> : null}
-                <div role="list" aria-label="Chunks" className="flex flex-none flex-col gap-[14px]">
-                    {o.groups.map((g) => (
-                        <Group
-                            key={g.name}
-                            group={g}
-                            open={open}
-                            now={now}
-                            onToggle={onToggle}
-                            onOpen={(ref) => openWorkRef(model, ref)}
-                        />
-                    ))}
-                </div>
+                <ChunkGroups
+                    groups={o.groups}
+                    open={open}
+                    now={now}
+                    onToggle={onToggle}
+                    onOpen={(ref) => openWorkRef(model, ref)}
+                />
             </div>
             <div className="flex flex-none items-center gap-2 border-t border-edge-faint px-[18px] py-[10px]">
                 <span className="text-[11.5px] text-muted">Read-only. Ask the agent to change it.</span>
@@ -438,22 +441,60 @@ function GroupHead({ group, fold }: { group: OverviewGroup; fold?: { open: boole
     );
 }
 
+// what a chunk row draws beyond the overview's: Hub's Plan passes these, the overview none
+export type ChunkRowExtras = {
+    // the row's own controls after its aside
+    trail?: ReactNode;
+    // stands in for the label while the chunk or its stage is renamed
+    renaming?: ReactNode;
+    // stands in for the overview's newest notes under the open row
+    notes: ReactNode;
+    // added since handoff
+    added?: boolean;
+    // the chunk's status: a change the row stays in its group for flashes it (moment 14); a group change slides
+    status: string;
+};
+
+type GroupsProps = {
+    groups: OverviewGroup[];
+    open: number | null;
+    now: number;
+    onToggle: (n: number) => void;
+    onOpen: (ref: ChunkWorkRef) => void;
+    extrasOf?: (row: OverviewRow) => ChunkRowExtras;
+};
+
+// the chunks in their groups, one row design for the overview and Hub's Plan
+export function ChunkGroups(props: GroupsProps) {
+    return (
+        <div role="list" aria-label="Chunks" className="flex flex-none flex-col gap-[14px]">
+            {props.groups.map((g) => (
+                <Group key={g.name} {...props} group={g} />
+            ))}
+        </div>
+    );
+}
+
 function Group({
     group,
     open,
     now,
     onToggle,
     onOpen,
-}: {
-    group: OverviewGroup;
-    open: number | null;
-    now: number;
-    onToggle: (n: number) => void;
-    onOpen: (ref: ChunkWorkRef) => void;
-}) {
+    extrasOf,
+}: Omit<GroupsProps, "groups"> & { group: OverviewGroup }) {
     const [expanded, setExpanded] = useState(false);
+    // with extras a row keys by its label, so a moved chunk keeps its element and slides to its place
     const row = (r: OverviewRow) => (
-        <ChunkRow key={r.n} row={r} open={open === r.n} now={now} onToggle={() => onToggle(r.n)} onOpen={onOpen} />
+        <ChunkRow
+            key={extrasOf != null ? r.label : r.n}
+            row={r}
+            open={open === r.n}
+            now={now}
+            onToggle={() => onToggle(r.n)}
+            onOpen={onOpen}
+            extras={extrasOf?.(r)}
+        />
     );
     if (group.folded) {
         return (
@@ -511,12 +552,14 @@ function ChunkRow({
     now,
     onToggle,
     onOpen,
+    extras,
 }: {
     row: OverviewRow;
     open: boolean;
     now: number;
     onToggle: () => void;
     onOpen: (ref: ChunkWorkRef) => void;
+    extras?: ChunkRowExtras;
 }) {
     const cells = (
         <>
@@ -524,7 +567,7 @@ function ChunkRow({
             <span aria-hidden className="flex h-[14px] w-[14px] items-center justify-center">
                 <Marker marker={row.marker} />
             </span>
-            <span className={cn("truncate text-[13px]", LABEL_INK[row.marker])}>{row.label}</span>
+            {extras?.renaming ?? <span className={cn("truncate text-[13px]", LABEL_INK[row.marker])}>{row.label}</span>}
             <span data-overview-aside className="font-mono text-[11px] text-muted">
                 {row.aside}
             </span>
@@ -532,23 +575,41 @@ function ChunkRow({
     );
     const grid =
         "grid min-w-0 flex-1 grid-cols-[22px_14px_minmax(0,1fr)_auto] items-center gap-2 rounded-[6px] px-2 py-[5px] text-left";
+    // every Plan row opens, since a chunk with no notes still takes one; a rename's input cannot sit in a button
+    const openable = extras != null ? extras.renaming == null : row.openable;
+    const added = extras?.added === true;
+    // the overview passes no status, so it never flashes
+    const flash = useChangeFlash(extras?.status);
+    // in Plan a chunk changing group slides there (moment 17): another group's row is another element, so the label
+    // names it across the two
+    const move =
+        extras != null
+            ? { layout: "position" as const, layoutId: `plan-chunk:${row.label}`, transition: morphTransition }
+            : {};
     return (
-        <div
+        <motion.div
+            {...move}
             role="listitem"
             data-workspace-initiative-chunk={row.n}
             data-overview-marker={row.marker}
+            data-chunk-added={added || undefined}
             className={cn("flex flex-none flex-col pt-[2px]", row.work.length > 0 ? "pb-[6px]" : "pb-[2px]")}
         >
             <div className="flex items-center gap-1">
-                {row.openable ? (
+                {openable ? (
                     <button
                         type="button"
                         aria-expanded={open}
                         onClick={onToggle}
                         className={cn(
                             grid,
-                            "cursor-pointer hover:bg-surface-hover",
-                            open && "bg-surface-selected hover:bg-surface-selected"
+                            "cursor-pointer",
+                            open
+                                ? "bg-surface-selected hover:bg-surface-selected"
+                                : added
+                                  ? "bg-accent/10 hover:bg-accent/15"
+                                  : "hover:bg-surface-hover",
+                            flash && changeFlashClass
                         )}
                     >
                         {cells}
@@ -568,26 +629,31 @@ function ChunkRow({
                         <ChevronRight size={12} strokeWidth={2.2} aria-hidden />
                     </button>
                 ) : null}
+                {extras?.trail}
             </div>
             {row.work.map((w) => (
                 <WorkLineRow key={w.ref.oref} line={w} now={now} onOpen={onOpen} />
             ))}
             <PaneReveal open={open} variants={composerReveal}>
-                <div data-workspace-initiative-notes className="flex flex-col gap-2 pb-3 pl-[52px] pr-3 pt-1">
-                    {row.notes.map((n, i) => (
-                        <div key={i} className="flex gap-[10px] text-[12.5px] leading-[1.55]">
-                            <span className="flex-none pt-px font-mono text-[11px] text-muted">{n.at}</span>
-                            <span className="min-w-0 break-words text-secondary">{n.text}</span>
-                        </div>
-                    ))}
-                    {row.older > 0 ? (
-                        <span data-workspace-initiative-older className="text-[11.5px] text-muted">
-                            {row.older} older {row.older === 1 ? "note" : "notes"} in Hub
-                        </span>
-                    ) : null}
-                </div>
+                {extras != null ? (
+                    extras.notes
+                ) : (
+                    <div data-workspace-initiative-notes className="flex flex-col gap-2 pb-3 pl-[52px] pr-3 pt-1">
+                        {row.notes.map((n, i) => (
+                            <div key={i} className="flex gap-[10px] text-[12.5px] leading-[1.55]">
+                                <span className="flex-none pt-px font-mono text-[11px] text-muted">{n.at}</span>
+                                <span className="min-w-0 break-words text-secondary">{n.text}</span>
+                            </div>
+                        ))}
+                        {row.older > 0 ? (
+                            <span data-workspace-initiative-older className="text-[11.5px] text-muted">
+                                {row.older} older {row.older === 1 ? "note" : "notes"} in Hub
+                            </span>
+                        ) : null}
+                    </div>
+                )}
             </PaneReveal>
-        </div>
+        </motion.div>
     );
 }
 
