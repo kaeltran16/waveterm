@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { AnswerOption, BrainstormFile, BrainstormQuestion, HistoryEntry, JudgeRecord } from "./brainstormmodel";
+import type { AnswerOption, BrainstormFile, BrainstormQuestion, HistoryEntry } from "./brainstormmodel";
 import {
-    bandPickable,
     partOpenBoard,
     questionScope,
     scopeOpenBoard,
@@ -13,7 +12,7 @@ import {
     type WindowBasis,
 } from "./brainstormwindowmodel";
 import type { CanvasBoard } from "./canvasmodel";
-import { windowTabs, type ScopeSource, type WindowScope } from "./canvaswindowmodel";
+import { windowTabs, type WindowScope } from "./canvaswindowmodel";
 
 const file = (over: Partial<BrainstormFile> = {}): BrainstormFile => ({
     v: 1,
@@ -123,45 +122,28 @@ describe("questionScope tabs", () => {
     });
 });
 
-describe("questionScope bands and source", () => {
+describe("questionScope answers and source", () => {
     const L = "Left-rail.dc.html";
     const P = "Page.dc.html";
 
-    it("an answers band carries each answer's number, label, pick, detail, pros and cons", () => {
-        const f = asked(
-            [opt("Rail", [L], { pick: true, pros: ["quiet"], cons: ["narrow"] }), opt("Strip"), opt("Both", [L])],
-            [L]
-        );
-        const tab = questionScope(f, [L], false)?.tabs[0];
-        expect(tab?.band).toEqual({
-            kind: "answers",
-            answers: [
-                { index: 0, label: "Rail", detail: "Rail detail", pick: true, pros: ["quiet"], cons: ["narrow"] },
-                { index: 2, label: "Both", detail: "Both detail", pick: false, pros: [], cons: [] },
-            ],
-        });
+    it("an answer tab carries the 0-based numbers of the answers that own it, an Every answer tab none", () => {
+        const f = asked([opt("Rail", [L]), opt("Strip"), opt("Both", [L])], [L, P]);
+        expect(questionScope(f, [L, P], false)?.tabs.map((t) => [t.board, t.answers])).toEqual([
+            [L, [0, 2]],
+            [P, []],
+        ]);
     });
 
-    it("an Every answer tab has the every band", () => {
-        expect(questionScope(asked([opt("A")], [P]), [P], false)?.tabs[0].band).toEqual({ kind: "every" });
-    });
-
-    it("the source carries the question's n and text, and whether the judge weighed it", () => {
-        const judge: JudgeRecord = { kind: "weighed", added: [], dropped: [] };
-        const f = asked([opt("A", [L])], [L], { judge });
-        expect(questionScope(f, [L], false)?.source).toEqual({
+    it("the source carries the question's n and text", () => {
+        expect(questionScope(asked([opt("A", [L])], [L]), [L], false)?.source).toEqual({
             kind: "question",
             n: 3,
             text: "Which layout?",
             judging: false,
-            judged: true,
         });
-        const failed = asked([opt("A", [L])], [L], { judge: { kind: "failed", reason: "x" } });
-        expect(questionScope(failed, [L], false)?.source).toMatchObject({ judged: false });
-        expect(questionScope(asked([opt("A", [L])], [L]), [L], false)?.source).toMatchObject({ judged: false });
     });
 
-    it("while the judge weighs, the approaches are the answers: name and description, no pros, cons or pick", () => {
+    it("while the judge weighs, the approaches are the answers", () => {
         const f = asked([opt("Ignored", [P])], [L, P], {
             approaches: [
                 { name: "Rail", description: "a rail", facts: ["f"], boards: [L] },
@@ -171,15 +153,8 @@ describe("questionScope bands and source", () => {
         const scope = questionScope({ ...f, working: "Weighing." }, [L, P], true);
         expect(scope?.source).toMatchObject({ judging: true });
         expect(scope?.tabs).toEqual([
-            {
-                board: L,
-                label: "1 · Rail",
-                band: {
-                    kind: "answers",
-                    answers: [{ index: 0, label: "Rail", detail: "a rail", pick: false, pros: [], cons: [] }],
-                },
-            },
-            { board: P, label: "Every answer", band: { kind: "every" } },
+            { board: L, label: "1 · Rail", answers: [0] },
+            { board: P, label: "Every answer", answers: [] },
         ]);
     });
 
@@ -267,12 +242,7 @@ describe("windowScope", () => {
             "Timeline",
             "Spare",
         ]);
-        expect(scope.tabs.find((t) => t.board === TL)?.band).toEqual({
-            kind: "part",
-            title: "Timeline",
-            gist: "A timeline.",
-        });
-        expect(scope.tabs.find((t) => t.board === B)?.band).toBeNull();
+        expect(scope.tabs.every((t) => t.answers.length === 0)).toBe(true);
     });
 
     it("the agent writing over the question reads as no question open, its answers still naming their mockups", () => {
@@ -323,53 +293,13 @@ describe("partOpenBoard", () => {
     });
 });
 
-describe("bandPickable", () => {
-    const question = (judging: boolean, n = 3): ScopeSource => ({
-        kind: "question",
-        n,
-        text: "q",
-        judging,
-        judged: false,
-    });
-    const live = asked([opt("A", ["a.dc.html"])], ["a.dc.html"], {
-        approaches: [{ name: "X", description: "", facts: [] }],
-    });
-
-    it.each([
-        ["the live open question", live, question(false), false, true],
-        ["the judge's wait, opened during it", { ...live, working: "Weighing." }, question(true), false, true],
-        ["the next question", { ...live, question: { ...live.question!, n: 4 } }, question(false), false, false],
-        ["no question any more", { ...live, question: null }, question(false), false, false],
-        ["the agent writing over the question", { ...live, working: "Writing." }, question(false), true, false],
-        ["the judge has finished since a wait scope opened", live, question(true), false, false],
-        [
-            "the judge's wait since a question scope opened",
-            { ...live, working: "Weighing." },
-            question(false),
-            false,
-            false,
-        ],
-        ["a line sent ends the wait", { ...live, working: "Weighing." }, question(true), true, false],
-    ] as [string, BrainstormFile, ScopeSource, boolean, boolean][])("%s", (_name, f, source, pending, expected) => {
-        expect(bandPickable(f, source, pending)).toBe(expected);
-    });
-
-    it("a canvas source never picks", () => {
-        expect(bandPickable(live, { kind: "canvas" }, false)).toBe(false);
-    });
-});
-
 describe("scopeOpenBoard", () => {
-    const answers = (...index: number[]) => ({
-        kind: "answers" as const,
-        answers: index.map((i) => ({ index: i, label: "", detail: "", pick: false, pros: [], cons: [] })),
-    });
     const scope: WindowScope = {
-        source: { kind: "question", n: 1, text: "q", judging: false, judged: false },
+        source: { kind: "question", n: 1, text: "q", judging: false },
         tabs: [
-            { board: "a.dc.html", label: "", band: answers(0, 2) },
-            { board: "b.dc.html", label: "", band: answers(1) },
-            { board: "c.dc.html", label: "", band: { kind: "every" } },
+            { board: "a.dc.html", label: "", answers: [0, 2] },
+            { board: "b.dc.html", label: "", answers: [1] },
+            { board: "c.dc.html", label: "", answers: [] },
         ],
     };
 

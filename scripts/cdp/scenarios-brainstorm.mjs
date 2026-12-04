@@ -257,20 +257,21 @@ const bsRead = (h, ctx) =>
             compacted: flat(document.querySelector("[data-brainstorm-compacted]")),
             terminal: term ? !term.classList.contains("hidden") : null,
             treeLine: flat(${BS_TREE_LINE}),
-            // the canvas window a board opens in full: its picked tab, its buttons' labels, where a scoped one came from
-            // and its band; null while closed
+            // the canvas window a board opens in full: its picked tab, its buttons' labels, where a scoped one came from,
+            // whether a band is drawn, and its text outside the tabs; null while closed
             win: (() => {
                 const w = ${BS_WIN};
                 if (!w) return null;
-                const band = w.querySelector("[data-brainstorm-band]");
+                const bare = w.cloneNode(true);
+                bare.querySelectorAll('[role="tablist"]').forEach((t) => t.remove());
                 return {
                     tab: flat(w.querySelector('[role="tablist"] [aria-selected="true"]')),
                     tabs: [...w.querySelectorAll('[role="tab"]')].map(flat),
                     buttons: [...w.querySelectorAll("button")].map((b) => flat(b) || b.getAttribute("aria-label")),
                     source: [...(w.querySelector("[data-canvas-scope-source]")?.children ?? [])].map(flat),
-                    band: band?.getAttribute("data-brainstorm-band") ?? null,
-                    bandText: flat(band),
-                    bandPicks: band?.querySelectorAll("[data-brainstorm-band-pick]").length ?? 0,
+                    frames: w.querySelectorAll("[data-canvas-frame]").length,
+                    band: w.querySelector("[data-brainstorm-band]") != null,
+                    untabbed: (bare.textContent ?? "").replace(/\\s+/g, " ").trim(),
                 };
             })(),
         };
@@ -810,13 +811,13 @@ export const brainstormMode = {
         );
         // no question names a board, so a part's chip opens the window on every mockup, each named by the part
         await h.ev(`${bsPartSel("page")}?.querySelector("[data-brainstorm-board-chip]")?.click()`);
-        const s2p = await bsUntil(h, ctx, (s) => s.win?.band === "part", 3000);
+        const s2p = await bsUntil(h, ctx, (s) => s.win?.tabs.length === BS_BOARDS.length && s.win.frames > 0, 3000);
         await h.shot("cdp-shots/brainstorm-mode-2-part-window.png");
         const partClose = await bsCloseWindow(h);
         const s2pb = await bsUntil(h, ctx, (s) => s.win == null && s.view === "design" && s.parts.length > 0, 3000);
         const pageGist = BS_PART.page.body.split(". ")[0];
         rec(
-            "2d. the page part, opened in the design, shows both its boards as chips by name and no iframe; with no question naming a board, a chip opens the canvas window with every mockup as a tab named by the part, no question in the toolbar, and the part's title and gist in the band with no Pick; Close returns to the design",
+            "2d. the page part, opened in the design, shows both its boards as chips by name and no iframe; with no question naming a board, a chip opens the canvas window with every mockup as a tab named by the part, no question in the toolbar, no band, and the part's title and gist nowhere outside the tabs; Close returns to the design",
             pageOpened &&
                 partChips.frames === 0 &&
                 JSON.stringify(partChips.chips.map((c) => c.name)) === JSON.stringify(BS_BOARDS) &&
@@ -825,9 +826,9 @@ export const brainstormMode = {
                 JSON.stringify(s2p.win.tabs) === JSON.stringify(BS_BOARDS.map((b) => `${BS_PART.page.title} · ${b.replace(/\.dc\.html$/, "")}`)) &&
                 s2p.win.tab === `${BS_PART.page.title} · Page` &&
                 s2p.win.source.length === 0 &&
-                s2p.win.bandText.includes(BS_PART.page.title) &&
-                s2p.win.bandText.includes(pageGist) &&
-                s2p.win.bandPicks === 0 &&
+                !s2p.win.band &&
+                !s2p.win.untabbed.includes(BS_PART.page.title) &&
+                !s2p.win.untabbed.includes(pageGist) &&
                 partClose === "clicked" &&
                 s2pb.ok,
             { pageOpened, ...partChips, win: s2p.win, partClose, back: bsBrief(s2pb) }
@@ -1043,20 +1044,19 @@ export const brainstormMode = {
         );
         const Q_CHIP = `${BS_PANE}?.querySelector("[data-brainstorm-question] [data-brainstorm-board-chip]")`;
         await h.ev(`${Q_CHIP}?.click()`);
-        const s2f = await bsUntil(h, ctx, (s) => s.win?.band != null, 3000);
+        const s2f = await bsUntil(h, ctx, (s) => s.win?.tabs.length === BS_BOARDS.length && s.win.frames > 0, 3000);
         await h.shot("cdp-shots/brainstorm-mode-2-full-size-window.png");
         const fullClose = await bsCloseWindow(h);
         const s2r = await bsUntil(h, ctx, (s) => s.win == null && s.view === "design" && s.question.includes(BS_Q5_LAYOUT.text), 3000);
         const everyTabs = BS_BOARDS.map((b) => `Every answer · ${b.replace(/\.dc\.html$/, "")}`);
         rec(
-            "2l4. a chip on the question opens the canvas window scoped to it: question 5 in the toolbar, its boards as Every answer tabs, the band saying the mockup applies to every answer with no Pick, the pane left on the question; Close returns to the question",
+            "2l4. a chip on the question opens the canvas window scoped to it: question 5 in the toolbar, its boards as Every answer tabs, no band and no line saying the mockup applies to every answer, the pane left on the question; Close returns to the question",
             s2f.ok &&
                 JSON.stringify(s2f.win.source) === JSON.stringify(["5", BS_Q5_LAYOUT.text]) &&
                 JSON.stringify(s2f.win.tabs) === JSON.stringify(everyTabs) &&
                 s2f.win.tab === everyTabs[0] &&
-                s2f.win.band === "every" &&
-                s2f.win.bandText === "This mockup applies to every answer." &&
-                s2f.win.bandPicks === 0 &&
+                !s2f.win.band &&
+                !/every answer/i.test(s2f.win.untabbed) &&
                 s2f.view === "design" &&
                 s2f.question.includes(BS_Q5_LAYOUT.text) &&
                 fullClose === "clicked" &&
@@ -2041,7 +2041,7 @@ export const brainstormRailReasons = bsBoardScenario("brainstorm-rail-reasons", 
 });
 
 // --- brainstorm answer boards: an answer's mockups as chips inside its row, the part's other boards once above the
-// rows, and the canvas window a chip opens, scoped to the question with the answer band. The question mirrors the
+// rows, and the canvas window a chip opens, scoped to the question with no band. The question mirrors the
 // A-mismatch board of
 // .superpowers/design/brainstorm-canvas-connection: A names a board not on the part and has long reasons
 // (Long-A-rows), B names one not on disk, C names none ---------------------------------------------------------------
@@ -2088,7 +2088,7 @@ const BSAB_FILE = bsFile({
     },
     parts: [{ id: "status", title: "Run sheet status", state: "asked", body: "", boards: [BSAB_TODAY, BSAB_RAIL, BSAB_STRIP] }],
 });
-const [BSAB_A, BSAB_B] = BSAB_FILE.question.options;
+const BSAB_B = BSAB_FILE.question.options[1];
 // the header's label rules: answer 1's two boards by board name, answer 2's one board by its label (Gone.dc.html is not
 // on disk), the part's board no answer names as Every answer, then the canvas's other boards
 const BSAB_OTHER = "Other mockups · 2";
@@ -2165,15 +2165,18 @@ const bsabRead = (group = "Answers") => `(() => {
     };
 })()`;
 
-// the window as drawn: its tabs, where it came from, the boards on show, whether Mark can act, and the band: its kind,
-// the tab its content is keyed on, and each answer it shows
+// the window as drawn: its tabs, where it came from, the boards on show, whether Mark can act, whether a band is drawn,
+// and whether the first board's scroll pane sits directly under the toolbar: the toolbar's next sibling is the pane's
+// view swap holding only that scroll pane, flush against the toolbar's bottom edge
 const BSAB_WIN = `(() => {
     const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
     const win = ${BS_WIN};
     const tabs = [...(win?.querySelectorAll('[role="tab"]') ?? [])];
     const mark = [...(win?.querySelectorAll("button") ?? [])].find((b) => flat(b) === "Mark");
-    const band = win?.querySelector("[data-brainstorm-band]");
-    const list = (ul) => [...(ul?.querySelectorAll("li") ?? [])].map((li) => flat(li.lastElementChild));
+    const toolbar = win?.querySelector("[data-canvas-pane]")?.firstElementChild;
+    const next = toolbar?.nextElementSibling;
+    const scroll = win?.querySelector("[data-canvas-frame]")?.closest("[data-canvas-scroll]");
+    const edge = toolbar?.getBoundingClientRect().bottom;
     return {
         canvas: !!win,
         labels: tabs.map(flat),
@@ -2181,27 +2184,12 @@ const BSAB_WIN = `(() => {
         source: [...(win?.querySelector("[data-canvas-scope-source]")?.children ?? [])].map(flat),
         frames: [...(win?.querySelectorAll("[data-canvas-frame]") ?? [])].map((f) => f.getAttribute("data-canvas-frame")),
         markEnabled: mark != null && !mark.disabled,
-        band:
-            band == null
-                ? null
-                : {
-                      kind: band.getAttribute("data-brainstorm-band"),
-                      swap: band.closest("[data-view-swap]")?.getAttribute("data-view-swap") ?? null,
-                      text: flat(band),
-                      picks: band.querySelectorAll("[data-brainstorm-band-pick]").length,
-                      answers: [...band.querySelectorAll("[data-brainstorm-band-answer]")].map((a) => {
-                          const lists = a.querySelectorAll("[data-brainstorm-band-proscons] ul");
-                          return {
-                              index: Number(a.getAttribute("data-brainstorm-band-answer")),
-                              label: flat(a.querySelector("[data-brainstorm-band-label]")),
-                              pickMark: flat(a.querySelector("[data-brainstorm-band-pickmark]")),
-                              detail: flat(a.querySelector("[data-brainstorm-band-detail]")),
-                              pros: list(lists[0]),
-                              cons: list(lists[1]),
-                              pick: flat(a.querySelector("[data-brainstorm-band-pick]")),
-                          };
-                      }),
-                  },
+        band: win?.querySelector("[data-brainstorm-band]") != null,
+        underToolbar:
+            scroll != null &&
+            next != null &&
+            (next === scroll || (next.children.length === 1 && next.firstElementChild === scroll)) &&
+            Math.abs(scroll.getBoundingClientRect().top - edge) <= 1,
     };
 })()`;
 const bsabWaitWin = (h, cond, ms = 3000) => polishWaitFor(h, `(() => { const w = ${BSAB_WIN}; return ${cond}; })()`, ms);
@@ -2280,76 +2268,61 @@ export const brainstormAnswerBoards = {
             r
         );
 
-        // 2. a chip opens the window scoped to the question, on that board, with answer 1's band
+        // 2. a chip opens the window scoped to the question, on that board, the mockup directly under the toolbar
+        // the tab is picked at once, the board only once the old one has slid out
+        const shows = (label, boards) =>
+            `w.selected === ${JSON.stringify(label)} && JSON.stringify(w.frames) === ${JSON.stringify(JSON.stringify(boards))}`;
         await h.ev(`${bsabChip(BSAB_RAIL)}?.click()`);
-        await bsabWaitWin(h, `w.band?.swap === ${JSON.stringify(BSAB_RAIL)} && w.labels.length === ${BSAB_TABS_WANT.length}`, BS_POLL_WAIT_MS);
+        await bsabWaitWin(h, `${shows(BSAB_TABS_WANT[0], [BSAB_RAIL])} && w.labels.length === ${BSAB_TABS_WANT.length}`, BS_POLL_WAIT_MS);
         const opened = await h.ev(BSAB_WIN);
-        await h.shot("cdp-shots/brainstorm-answer-boards-2-band.png");
-        const band1 = opened.band?.answers ?? [];
+        await h.shot("cdp-shots/brainstorm-answer-boards-2-window.png");
         rec(
-            "2. (Prototype) a chip on 1's Left-rail opens the window scoped to question 2 on that board, the tabs in the header's label rules and order ending in Other mockups and its count; the band shows 1's number and label, the agent's pick mark, its detail, pros, cons and Pick 1",
+            "2. (Prototype) a chip on 1's Left-rail opens the window scoped to question 2 on that board, the tabs in the header's label rules and order ending in Other mockups and its count; no band: the mockup's scroll pane sits directly under the toolbar",
             opened.canvas &&
                 JSON.stringify(opened.labels) === JSON.stringify(BSAB_TABS_WANT) &&
                 opened.selected === BSAB_TABS_WANT[0] &&
                 JSON.stringify(opened.source) === JSON.stringify([String(BSAB_FILE.question.n), BSAB_FILE.question.text]) &&
                 JSON.stringify(opened.frames) === JSON.stringify([BSAB_RAIL]) &&
-                opened.band?.kind === "answers" &&
-                band1.length === 1 &&
-                band1[0].index === 0 &&
-                band1[0].label === `1 · ${BSAB_A.label}` &&
-                band1[0].pickMark === "Agent’s pick" &&
-                band1[0].detail === BSAB_A.detail &&
-                JSON.stringify(band1[0].pros) === JSON.stringify(BSAB_A.pros) &&
-                JSON.stringify(band1[0].cons) === JSON.stringify(BSAB_A.cons) &&
-                band1[0].pick === "Pick 1",
+                !opened.band &&
+                opened.underToolbar,
             opened
         );
 
-        // 3. ] flips to the next tab and the band swaps with it; a digit jumps to that answer
+        // 3. ] flips to the next tab; a digit jumps to that answer
         const nextVia = await bsabPress(h, BSAB_NEXT_KEY);
-        // the band swaps at once, the board only once the old one has slid out
-        const swapped = (board) => `w.band?.swap === ${JSON.stringify(board)} && JSON.stringify(w.frames) === ${JSON.stringify(JSON.stringify([board]))}`;
-        await bsabWaitWin(h, swapped(BSAB_RAIL_FAILED));
+        await bsabWaitWin(h, shows(BSAB_TABS_WANT[1], [BSAB_RAIL_FAILED]));
         const stepped = await h.ev(BSAB_WIN);
         await bsabPress(h, BSAB_TWO_KEY);
-        await bsabWaitWin(h, swapped(BSAB_STRIP));
+        await bsabWaitWin(h, shows(BSAB_TABS_WANT[2], [BSAB_STRIP]));
         const digit = await h.ev(BSAB_WIN);
-        const band2 = digit.band?.answers ?? [];
         rec(
-            `3. (WinStrip) ] flips to 1's Left-rail-failed and the band swaps with the tab, still answer 1; 2 jumps to answer 2's tab, its band 2's label with no pick mark, pros or cons, and Pick 2 (${keyVia(nextVia)})`,
+            `3. (WinStrip) ] flips to 1's Left-rail-failed; 2 jumps to answer 2's Top-strip tab; no band on either (${keyVia(nextVia)})`,
             stepped.selected === BSAB_TABS_WANT[1] &&
                 JSON.stringify(stepped.frames) === JSON.stringify([BSAB_RAIL_FAILED]) &&
-                stepped.band?.swap === BSAB_RAIL_FAILED &&
-                JSON.stringify(stepped.band.answers.map((x) => x.index)) === JSON.stringify([0]) &&
+                !stepped.band &&
                 digit.selected === BSAB_TABS_WANT[2] &&
                 JSON.stringify(digit.frames) === JSON.stringify([BSAB_STRIP]) &&
-                band2.length === 1 &&
-                band2[0].label === `2 · ${BSAB_B.label}` &&
-                band2[0].pickMark === "" &&
-                band2[0].pros.length === 0 &&
-                band2[0].cons.length === 0 &&
-                band2[0].pick === "Pick 2",
+                !digit.band,
             { stepped, digit }
         );
 
         // 4. the Every answer tab
         await bsabClickTab(h, "Every answer");
-        // the band swaps at once, the board only once the old one has slid out
-        await bsabWaitWin(h, `w.band?.kind === "every" && JSON.stringify(w.frames) === ${JSON.stringify(JSON.stringify([BSAB_TODAY]))}`);
+        await bsabWaitWin(h, shows("Every answer", [BSAB_TODAY]));
         const every = await h.ev(BSAB_WIN);
         await h.shot("cdp-shots/brainstorm-answer-boards-4-every-answer.png");
         rec(
-            "4. the Every answer tab shows Run-sheet-today, its band saying the mockup applies to every answer, with no Pick",
+            "4. the Every answer tab shows Run-sheet-today directly under the toolbar, with no band",
             every.selected === "Every answer" &&
                 JSON.stringify(every.frames) === JSON.stringify([BSAB_TODAY]) &&
-                every.band?.text === "This mockup applies to every answer." &&
-                every.band.picks === 0,
+                !every.band &&
+                every.underToolbar,
             every
         );
 
-        // 5. Other mockups: the grid, then one board alone, never a band
+        // 5. Other mockups: the grid, then one board alone
         await bsabClickTab(h, BSAB_OTHER);
-        await bsabWaitWin(h, `w.band == null && JSON.stringify(w.frames) === ${JSON.stringify(JSON.stringify([BSAB_EARLIER, BSAB_SCREEN]))}`);
+        await bsabWaitWin(h, shows(BSAB_OTHER, [BSAB_EARLIER, BSAB_SCREEN]));
         await polishNap(400);
         const grid = await h.ev(BSAB_WIN);
         await h.shot("cdp-shots/brainstorm-answer-boards-5-other-boards.png");
@@ -2361,16 +2334,16 @@ export const brainstormAnswerBoards = {
             "5. Other mockups · 2 shows the earlier question's board and today's screen as a grid with no band and Mark disabled; a click on Today-screen shows it alone, the tab staying Other mockups, with no band and Mark enabled",
             grid.selected === BSAB_OTHER &&
                 JSON.stringify(grid.frames) === JSON.stringify([BSAB_EARLIER, BSAB_SCREEN]) &&
-                grid.band == null &&
+                !grid.band &&
                 !grid.markEnabled &&
                 alone.selected === BSAB_OTHER &&
                 JSON.stringify(alone.frames) === JSON.stringify([BSAB_SCREEN]) &&
-                alone.band == null &&
+                !alone.band &&
                 alone.markEnabled,
             { grid, alone }
         );
 
-        // 5b. o on the question opens the window on the focused answer's board, with that answer's band
+        // 5b. o on the question opens the window on the focused answer's board
         await bsCloseWindow(h);
         await polishWaitFor(h, `!${BS_WIN}`, 3000);
         const focusVia = await bsabPress(h, BSAB_TWO_KEY);
@@ -2380,36 +2353,39 @@ export const brainstormAnswerBoards = {
             2000
         );
         await bsabPress(h, BSAB_O_KEY);
-        await bsabWaitWin(h, `w.band?.swap === ${JSON.stringify(BSAB_STRIP)}`);
+        await bsabWaitWin(h, shows(BSAB_TABS_WANT[2], [BSAB_STRIP]));
         const byKey = await h.ev(BSAB_WIN);
-        const bandO = byKey.band?.answers ?? [];
         rec(
-            `5b. with answer 2 focused by its digit, o opens the window scoped to question 2 on 2's Top-strip, with 2's band and Pick 2 (${keyVia(focusVia)})`,
+            `5b. with answer 2 focused by its digit, o opens the window scoped to question 2 on 2's Top-strip, with no band (${keyVia(focusVia)})`,
             focused &&
                 byKey.canvas &&
                 JSON.stringify(byKey.labels) === JSON.stringify(BSAB_TABS_WANT) &&
                 byKey.selected === BSAB_TABS_WANT[2] &&
                 JSON.stringify(byKey.source) === JSON.stringify([String(BSAB_FILE.question.n), BSAB_FILE.question.text]) &&
                 JSON.stringify(byKey.frames) === JSON.stringify([BSAB_STRIP]) &&
-                bandO.length === 1 &&
-                bandO[0].label === `2 · ${BSAB_B.label}` &&
-                bandO[0].pick === "Pick 2",
+                !byKey.band,
             { focused, byKey }
         );
 
-        // 6. Pick 2 answers the question and the window closes on the agent writing it up
+        // 6. the answer is picked in the brainstorm pane, the window closed: answer 2's row sends its label and the
+        // pane moves on to the agent writing it up
+        const pickClosed = await bsCloseWindow(h);
+        const winGone = await polishWaitFor(h, `!${BS_WIN}`, 3000);
         await h.ev(BS_TYPED_INSTALL);
-        await bsabClickTab(h, BSAB_TABS_WANT[2]);
-        await bsabWaitWin(h, `w.band?.picks === 1 && w.band.swap === ${JSON.stringify(BSAB_STRIP)}`);
         const pickMark = await bsMark(h, ctx, BSAB_B.label);
-        await h.ev(`${BS_WIN}?.querySelector('[data-brainstorm-band-pick="1"]')?.click()`);
+        const picked = await h.ev(`(() => {
+            const b = ${BS_PANE}?.querySelector('[data-brainstorm-question] [data-brainstorm-option="1"]');
+            if (!b) return "missing";
+            b.click();
+            return "clicked";
+        })()`);
         const pickTyped = await bsTyped(h, ctx, pickMark, BSAB_B.label);
-        const leftBoard = await polishWaitFor(h, `!${BS_WIN} && !!${BS_PANE}?.querySelector("[data-brainstorm-working]")`, 3000);
+        const working = await polishWaitFor(h, `!${BS_WIN} && !!${BS_PANE}?.querySelector("[data-brainstorm-working]")`, 3000);
         await h.ev(BS_TYPED_REMOVE);
         rec(
-            "6. Pick 2 in the band sends 2's label as the answer and closes the window on the agent writing it up",
-            pickTyped.ok && leftBoard,
-            { typed: pickTyped.detail, leftBoard }
+            "6. with the window closed, answer 2's row in the brainstorm pane sends 2's label as the answer and the pane shows the agent writing it up",
+            pickClosed === "clicked" && winGone && picked === "clicked" && pickTyped.ok && working,
+            { pickClosed, winGone, picked, typed: pickTyped.detail, working }
         );
 
         // 7. during the judge's wait a chip opens the approaches' scope
@@ -2420,24 +2396,17 @@ export const brainstormAnswerBoards = {
             BS_POLL_WAIT_MS
         );
         await h.ev(`${bsabChip(BSAB_RAIL, "[data-brainstorm-judging] ")}?.click()`);
-        await bsabWaitWin(h, `w.band?.swap === ${JSON.stringify(BSAB_RAIL)} && w.labels.length === ${BSAB_JUDGING_TABS_WANT.length}`, BS_POLL_WAIT_MS);
+        await bsabWaitWin(h, `${shows("3 · Left-rail", [BSAB_RAIL])} && w.labels.length === ${BSAB_JUDGING_TABS_WANT.length}`, BS_POLL_WAIT_MS);
         const judging = await h.ev(BSAB_WIN);
-        await h.shot("cdp-shots/brainstorm-answer-boards-7-judging-band.png");
+        await h.shot("cdp-shots/brainstorm-answer-boards-7-judging-window.png");
         const jBacked = await bsCloseWindow(h);
         const jBack = await polishWaitFor(h, `!${BS_WIN} && !!${BS_PANE}?.querySelector("[data-brainstorm-judging] [data-brainstorm-row-boards]")`, 3000);
-        const approach = BSAB_JUDGING.question.approaches[2];
-        const jBand = judging.band?.answers ?? [];
         rec(
-            "7. (Judge wait) a chip on 3's Left-rail opens the approaches' scope on it, tabs numbered by approach; the band shows the approach's name and description, no pros or cons, and Pick 3; Close returns to the judge's wait",
+            "7. (Judge wait) a chip on 3's Left-rail opens the approaches' scope on it, tabs numbered by approach, with no band; Close returns to the judge's wait",
             JSON.stringify(judging.labels) === JSON.stringify(BSAB_JUDGING_TABS_WANT) &&
                 judging.selected === "3 · Left-rail" &&
-                jBand.length === 1 &&
-                jBand[0].label === `3 · ${approach.name}` &&
-                jBand[0].detail === approach.description &&
-                jBand[0].pros.length === 0 &&
-                jBand[0].cons.length === 0 &&
-                jBand[0].pickMark === "" &&
-                jBand[0].pick === "Pick 3" &&
+                JSON.stringify(judging.frames) === JSON.stringify([BSAB_RAIL]) &&
+                !judging.band &&
                 jBacked === "clicked" &&
                 jBack,
             { judging, backed: jBacked, back: jBack }

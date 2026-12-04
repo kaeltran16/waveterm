@@ -1,14 +1,13 @@
 // motion-lens: the motion sweep's moments on the Workflow lens, the design canvas, the doc review dialog and the Diff
 // surface's comment bar (docs/superpowers/plans/2026-11-10-motion-sweep.md, and the follow-ups' section 6). The data is
 // workflow-scan's (its deferred run, whose record each step rewrites), canvas-tabs' two-board canvas,
-// brainstorm-answer-boards' question, doc-review's fixture roster and diff-comments' repo. RPCs whose busy label or
+// doc-review's fixture roster and diff-comments' repo. RPCs whose busy label or
 // error a step reads are answered on the page, so no scan, send or prompt reaches the server. Each moment is sampled in-page: an
 // observer reads what a node mounts with, and a frame sampler reads a value every animation frame, because a CDP round
 // trip per sample is slower than the motion.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { CANVAS_TABS, CANVAS_TABS_TOPIC, CANVAS_TREE_TAG, canvasTabsScenario, dragMarkBox } from "./scenarios-agent.mjs";
-import { BS_KIT, brainstormAnswerBoards } from "./scenarios-brainstorm.mjs";
 import { DOC_REVIEW_LEAD_ID, DOC_REVIEW_PANEL } from "./scenarios-cockpit.mjs";
 import { docReview } from "./scenarios-doc-review.mjs";
 import { diffComments } from "./scenarios-files.mjs";
@@ -26,7 +25,6 @@ const CANVAS_REMOVED_WAIT_MS = 6000;
 const CANVAS_POLL_WAIT_MS = 8000;
 // a passage of doc-review's fixture plan, quoted in the review dialog
 const DOC_PASSAGE = "small plan";
-const { bsShowFile, BS_PANE, BS_POLL_WAIT_MS } = BS_KIT;
 
 const ADDED_TEXT_CHARS = 40;
 // records each added node matching sel (itself or a descendant) with what read (a function body over el) returns
@@ -292,7 +290,6 @@ export const motionLens = {
 
         await startErrorSteps(h, ctx, rec);
         steps.push(...(await canvasSteps(h, ctx)));
-        steps.push(...(await boardActionsSteps(h, ctx)));
         steps.push(...(await docReviewSteps(h, ctx)));
         if (ctx.doc?.rosterLoaded) steps.push(...(await commentBarSteps(h, ctx)));
         return steps;
@@ -300,7 +297,6 @@ export const motionLens = {
     async teardown(h, ctx) {
         await h.cdp("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
         if (ctx.canvas != null && !ctx.canvasDown) await canvasTabsScenario.teardown(h, ctx.canvas);
-        if (ctx.board != null && !ctx.boardDown) await brainstormAnswerBoards.teardown(h, ctx.board);
         if (ctx.comments != null) await diffComments.teardown(h, ctx.comments);
         if (ctx.doc != null) await docReview.teardown(h, ctx.doc);
         await workflowScan.teardown(h, ctx);
@@ -480,58 +476,6 @@ async function canvasSteps(h, ctx) {
     );
     await canvasTabsScenario.teardown(h, c);
     ctx.canvasDown = true;
-    return steps;
-}
-
-// brainstorm-answer-boards' question: a chip opens the canvas window scoped to the question, whose answer band shows
-// under the toolbar on an answer's tab and hides on Other mockups; stepping back from Other mockups reveals the band
-async function boardActionsSteps(h, ctx) {
-    const steps = [];
-    const rec = (step, ok, detail) => steps.push({ step, ok: !!ok, detail: JSON.stringify(detail) });
-    ctx.board = await brainstormAnswerBoards.arrange(h);
-    const missing = await bsShowFile(h, ctx.board);
-    if (missing != null) {
-        rec("8a. the answer band reveals when an answer's tab is shown", false, { missing });
-        return steps;
-    }
-    const CHIP = `${BS_PANE}?.querySelector("[data-brainstorm-row-boards] [data-brainstorm-board-chip]")`;
-    const WIN = `document.querySelector("[data-canvas-window]")`;
-    const BAND = `${WIN}?.querySelector("[data-brainstorm-band]")`;
-    // the band's content swaps inside its reveal, so the reveal is the swap's parent
-    const REVEAL = `${BAND}?.closest("[data-view-swap]")?.parentElement`;
-    const TAB = (label) =>
-        `[...(${WIN}?.querySelectorAll('[role="tab"]') ?? [])].find((t) => t.textContent.trim() === ${label})`;
-    await polishWaitFor(h, `!!${CHIP}`, BS_POLL_WAIT_MS);
-    await h.ev(`${CHIP}?.click()`);
-    const shown = await polishWaitFor(h, `!!${BAND}`, BS_POLL_WAIT_MS);
-    const board = await h.ev(
-        `(${WIN}?.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? "").trim()`
-    );
-    // Other mockups carries its count
-    await h.ev(
-        `[...(${WIN}?.querySelectorAll('[role="tab"]') ?? [])].find((t) => t.textContent.trim().startsWith("Other mockups"))?.click()`
-    );
-    const hidden = await polishWaitFor(h, `!${BAND}`, 3000);
-    await polishNap(SETTLE_MS);
-    await h.ev(
-        watchAdded(`[data-brainstorm-band]`, `return getComputedStyle(el.closest("[data-view-swap]").parentElement).opacity;`)
-    );
-    await h.ev(startFrames(`return ${REVEAL}?.offsetHeight ?? null;`));
-    await h.ev(`${TAB(JSON.stringify(board))}?.click()`);
-    await polishWaitFor(h, `(() => { const p = ${REVEAL}; return !!p && getComputedStyle(p).opacity === "1"; })()`, SAMPLER_END_WAIT_MS);
-    await polishNap(REST_FRAME_MS);
-    const grow = distinct(await h.ev(stopFrames));
-    const added = await h.ev(readAdded);
-    const settled = await h.ev(`(() => { const p = ${REVEAL}; return p ? getComputedStyle(p).opacity : null; })()`);
-    await h.shot("cdp-shots/motion-lens-board-actions.png");
-    await h.ev(`document.querySelector('[data-canvas-window] button[aria-label="Close"]')?.click()`);
-    rec(
-        "8a. stepping from Other mockups back onto an answer's tab reveals the answer band from opacity 0 through intermediate heights, settling at 1",
-        shown && board !== "" && !board.startsWith("Other mockups") && hidden && added[0]?.value === "0" && grewOpen(grow) && settled === "1",
-        { shown, board, hidden, added, grow, settled }
-    );
-    await brainstormAnswerBoards.teardown(h, ctx.board);
-    ctx.boardDown = true;
     return steps;
 }
 

@@ -263,14 +263,14 @@ export const workspaceBrainstormQuestion = wbsScenario(NAME, async (h, ctx, step
         return [ok, { bar, ...q }];
     });
 
-    await step("Main board: row 1's chip opens the canvas window over the pane, scoped to the question on its board with answer 1's band, and the question comes back", async () => {
+    await step("Main board: row 1's chip opens the canvas window over the pane, scoped to the question on answer 1's board with no band, and the question comes back", async () => {
         const clicked = await h.ev(`(() => {
             const c = ${BS_IN_TAB}?.querySelector('[data-brainstorm-board-chip="${BS_BOARDS[0]}"]');
             if (!c) return false;
             c.click();
             return true;
         })()`);
-        const opened = await polishWaitFor(h, `${VIEW_IS("design")} && !!document.querySelector("[data-canvas-window] [data-brainstorm-band]")`, WAIT_MS);
+        const opened = await polishWaitFor(h, `${VIEW_IS("design")} && !!document.querySelector('[data-canvas-window] [data-canvas-board][data-canvas-frame="${BS_BOARDS[0]}"]')`, WAIT_MS);
         const board = await store(h, ctx, `const C = await mod("app/view/agents/canvasstore.ts"); return C.getCanvas(id)?.board ?? null;`);
         await polishNap(SETTLE_MS);
         const win = await h.ev(`(() => {
@@ -279,8 +279,7 @@ export const workspaceBrainstormQuestion = wbsScenario(NAME, async (h, ctx, step
             return {
                 source: flat(w?.querySelector("[data-canvas-scope-source] > span")),
                 tab: flat(w?.querySelector('[role="tab"][aria-selected="true"]')),
-                answers: [...(w?.querySelectorAll("[data-brainstorm-band-answer]") ?? [])].map((a) => a.getAttribute("data-brainstorm-band-answer")),
-                pick: flat(w?.querySelector("[data-brainstorm-band-pick]")),
+                band: w?.querySelector("[data-brainstorm-band]") != null,
             };
         })()`);
         await h.shot(SHOT(2, "chip-board"));
@@ -289,8 +288,7 @@ export const workspaceBrainstormQuestion = wbsScenario(NAME, async (h, ctx, step
         const scoped =
             win.source === String(BS_Q4.n) &&
             win.tab === `1 · ${BS_Q4_OPTIONS[0].label}` &&
-            JSON.stringify(win.answers) === JSON.stringify(["0"]) &&
-            win.pick === "Pick 1";
+            !win.band;
         return [clicked && opened && board === BS_BOARDS[0] && scoped && back, { clicked, opened, board, win, back }];
     });
 

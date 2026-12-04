@@ -1,14 +1,11 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// The brainstorm side of the canvas window: the tabs it opens with, however it is opened, and when the band may offer
-// Pick.
+// The brainstorm side of the canvas window: the tabs it opens with, however it is opened.
 
 import {
     judgeWait,
-    judgeWork,
     optionNumber,
-    partGist,
     questionBoardLayout,
     type AnswerOption,
     type BrainstormFile,
@@ -16,32 +13,16 @@ import {
     type BrainstormQuestion,
 } from "./brainstormmodel";
 import { boardLabel, type CanvasBoard } from "./canvasmodel";
-import type { BandAnswer, ScopeSource, ScopeTab, WindowScope } from "./canvaswindowmodel";
+import type { ScopeSource, ScopeTab, WindowScope } from "./canvaswindowmodel";
 
 const EVERY_ANSWER = "Every answer";
 
 // questionBoardLayout only asks whether the canvas is served, which a scope does not need
 const SERVED = "";
 
-function bandAnswers(q: BrainstormQuestion, judging: boolean): BandAnswer[] {
-    if (judging) {
-        return (q.approaches ?? []).map((a, index) => ({
-            index,
-            label: a.name,
-            detail: a.description,
-            pick: false,
-            pros: [],
-            cons: [],
-        }));
-    }
-    return (q.options ?? []).map((o, index) => ({
-        index,
-        label: o.label,
-        detail: o.detail,
-        pick: o.pick === true,
-        pros: o.pros ?? [],
-        cons: o.cons ?? [],
-    }));
+// while the judge weighs, the approaches are the answers
+function answerLabels(q: BrainstormQuestion, judging: boolean): string[] {
+    return judging ? (q.approaches ?? []).map((a) => a.name) : (q.options ?? []).map((o) => o.label);
 }
 
 // the answers' boards in answer order, a board several answers name once, at its first answer
@@ -69,33 +50,21 @@ export function questionScope(f: BrainstormFile, onCanvas: string[], judging: bo
     if (layout == null) {
         return null;
     }
-    const answers = bandAnswers(q, judging);
-    const owned = answerBoards(layout.rows);
-    const tabs: ScopeTab[] = [...owned].map(([board, owners]) => ({
+    const labels = answerLabels(q, judging);
+    const tabs: ScopeTab[] = [...answerBoards(layout.rows)].map(([board, owners]) => ({
         board,
-        label: answerTabLabel(
-            board,
-            owners,
-            layout.rows,
-            answers.map((a) => a.label)
-        ),
-        band: { kind: "answers", answers: owners.map((i) => answers[i]) },
+        label: answerTabLabel(board, owners, layout.rows, labels),
+        answers: owners,
     }));
     const shared = layout.shared.filter((b) => onCanvas.includes(b));
     for (const board of shared) {
         const label = shared.length === 1 ? EVERY_ANSWER : `${EVERY_ANSWER} · ${boardLabel(board)}`;
-        tabs.push({ board, label, band: { kind: "every" } });
+        tabs.push({ board, label, answers: [] });
     }
     if (tabs.length === 0) {
         return null;
     }
-    const source: ScopeSource = {
-        kind: "question",
-        n: q.n,
-        text: q.text,
-        judging,
-        judged: judgeWork(q)?.judged === true,
-    };
+    const source: ScopeSource = { kind: "question", n: q.n, text: q.text, judging };
     return { source, tabs };
 }
 
@@ -122,11 +91,7 @@ export function windowScope(basis: WindowBasis, boards: CanvasBoard[]): WindowSc
     const tabs: ScopeTab[] = boards.map((b) => {
         const p = f != null ? owningPart(f, b.name) : undefined;
         const named = f != null ? (answerName(f, b.name, onCanvas) ?? partName(p, b.name, onCanvas)) : null;
-        return {
-            board: b.name,
-            label: named ?? b.title ?? boardLabel(b.name),
-            band: p != null ? { kind: "part", title: p.title, gist: partGist(f!, p) } : null,
-        };
+        return { board: b.name, label: named ?? b.title ?? boardLabel(b.name), answers: [] };
     });
     return { source: { kind: "canvas" }, tabs };
 }
@@ -168,21 +133,8 @@ export function partOpenBoard(f: BrainstormFile, partId: string, onCanvas: strin
     return f.parts.find((p) => p.id === partId)?.boards?.find((b) => onCanvas.includes(b)) ?? null;
 }
 
-// Pick answers the live question, so it shows only while the scope's question is still the one asked, in the same
-// judging state, and the agent is not writing over it (the judge's wait aside)
-export function bandPickable(f: BrainstormFile, source: ScopeSource, linePending: boolean): boolean {
-    if (source.kind !== "question" || f.question?.n !== source.n) {
-        return false;
-    }
-    const waiting = judgeWait(f, linePending);
-    return source.judging === waiting && (waiting || f.working == null);
-}
-
 // where `o` opens on a question: the focused answer's first tab, else the scope's first
 export function scopeOpenBoard(scope: WindowScope, answer: number | null): string | null {
-    const named =
-        answer == null
-            ? undefined
-            : scope.tabs.find((t) => t.band.kind === "answers" && t.band.answers.some((a) => a.index === answer));
+    const named = answer == null ? undefined : scope.tabs.find((t) => t.answers.includes(answer));
     return (named ?? scope.tabs[0])?.board ?? null;
 }

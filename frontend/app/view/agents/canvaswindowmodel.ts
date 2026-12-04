@@ -9,25 +9,11 @@ import type { CanvasState } from "./canvasstore";
 // the tab that shows the boards outside the scope's tabs: never a board name, which always ends in .dc.html
 export const OTHER_TAB = "other";
 
-// index is the answer's 0-based position in the question, the number a digit key names
-export type BandAnswer = {
-    index: number;
-    label: string;
-    detail: string;
-    pick: boolean;
-    pros: string[];
-    cons: string[];
-};
-export type ScopeBand =
-    | { kind: "answers"; answers: BandAnswer[] }
-    | { kind: "every" }
-    | { kind: "part"; title: string; gist: string };
-// board doubles as the tab's key; band is null for a mockup nothing in the brainstorm explains
-export type ScopeTab = { board: string; label: string; band: ScopeBand | null };
+// board doubles as the tab's key; answers are the 0-based positions in the question of the answers the tab shows (the
+// numbers a digit key names), [] for Every answer and for any tab of a canvas scope
+export type ScopeTab = { board: string; label: string; answers: number[] };
 // canvas: no question open, so every mockup on the canvas is a tab
-export type ScopeSource =
-    | { kind: "question"; n: number; text: string; judging: boolean; judged: boolean }
-    | { kind: "canvas" };
+export type ScopeSource = { kind: "question"; n: number; text: string; judging: boolean } | { kind: "canvas" };
 // what windowScope (brainstormwindowmodel) makes of the brainstorm as it stood when the window opened
 export type WindowScope = { source: ScopeSource; tabs: ScopeTab[] };
 export type WindowTab = { key: string; label: string };
@@ -53,8 +39,7 @@ export function digitTab(scope: WindowScope, digit: number): string | null {
     if (scope.source.kind === "canvas") {
         return scope.tabs[digit]?.board ?? null;
     }
-    const tab = scope.tabs.find((t) => t.band.kind === "answers" && t.band.answers.some((a) => a.index === digit));
-    return tab?.board ?? null;
+    return scope.tabs.find((t) => t.answers.includes(digit))?.board ?? null;
 }
 
 const GRID_COLS = 3;
