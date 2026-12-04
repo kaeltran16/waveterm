@@ -192,6 +192,26 @@ func sealDoneRunEvidence(channelId, runId string) {
 	})
 }
 
+// refuseBusyChunk refuses a run on a chunk another run is still working: two would build the chunk twice and land
+// over each other. Initiative 6d175339 had two, from a conductor still running beside its restarted session. A held
+// run does not count, so a chunk's retry can start while it waits.
+func refuseBusyChunk(ctx context.Context, eff *waveobj.Effort, idx int) error {
+	runs, err := wstore.GetAllRunsShared(ctx)
+	if err != nil {
+		return fmt.Errorf("listing runs to check chunk %q is free: %w", eff.Chunks[idx].Label, err)
+	}
+	for _, r := range runs {
+		if r.EffortRef == nil || effortstore.BareOID(r.EffortRef.EffortOID) != eff.OID || !jarvis.RunWorking(r.Status) {
+			continue
+		}
+		if i, err := jarvis.ResolveChunkIndex(eff, r.EffortRef.ChunkLabel); err == nil && i == idx {
+			return fmt.Errorf("EC-CHUNK-BUSY: run %s (%s) is already working chunk %q; cancel it first (wsh runs cancel %s --yes) or wait for it to land",
+				r.ID, r.Status, eff.Chunks[idx].Label, r.ID)
+		}
+	}
+	return nil
+}
+
 // noteFinishedRunOnChunk leaves the sealed run's note (and its oref, which the Chunk sidebar renders the
 // report from) on the chunk it executed. Non-fatal: the note is a pointer, the run itself holds the record.
 func noteFinishedRunOnChunk(ctx context.Context, run *waveobj.Run, logPrefix string) {
@@ -411,7 +431,11 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		if data.ChunkLabel == "" {
 			return nil, fmt.Errorf("EC-UNKNOWN-CHUNK: chunklabel is required when effortoid is set")
 		}
-		if _, err := jarvis.ResolveChunkIndex(eff, data.ChunkLabel); err != nil {
+		idx, err := jarvis.ResolveChunkIndex(eff, data.ChunkLabel)
+		if err != nil {
+			return nil, err
+		}
+		if err := refuseBusyChunk(ctx, eff, idx); err != nil {
 			return nil, err
 		}
 		effortRef = &waveobj.RunEffortRef{EffortOID: data.EffortOID, ChunkLabel: data.ChunkLabel}

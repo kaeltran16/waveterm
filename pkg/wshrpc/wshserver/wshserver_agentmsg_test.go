@@ -17,6 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -311,6 +312,8 @@ func TestAgentsSendRefusals(t *testing.T) {
 	permission := threeAgents()
 	permission.Tabs[1].Status.State = baseds.AgentState_Waiting
 	permission.Tabs[1].Status.NotificationType = "permission_prompt"
+	// a builder answer rewrote a confirmed part, which waits for keep or restore
+	unsettled := brainstormAgents(t, `{"working":null,"question":null,"run":null,"check":{"yours":[{"a":"yes"}]},"parts":[{"id":"p1","state":"guess","was":"old"}]}`)
 	cases := []struct {
 		name    string
 		facts   *agentRosterFacts
@@ -328,6 +331,7 @@ func TestAgentsSendRefusals(t *testing.T) {
 		{name: "empty text", data: wshrpc.CommandAgentsSendData{Tab: agentsTabB, Text: " \n\t", FromORef: blockORef(agentsBlockA)}, want: "message is empty"},
 		{name: "asking with no stream", facts: asking, data: wshrpc.CommandAgentsSendData{Tab: agentsTabB, Text: "hi", FromORef: blockORef(agentsBlockA)}, want: "question open"},
 		{name: "permission prompt with no stream", facts: permission, data: wshrpc.CommandAgentsSendData{Tab: agentsTabB, Text: "hi", FromORef: blockORef(agentsBlockA)}, want: "permission prompt open"},
+		{name: "approving an unsettled design", facts: unsettled, data: wshrpc.CommandAgentsSendData{Tab: agentsTabB, Text: brainstormcheck.LineApproved, FromORef: blockORef(agentsBlockA)}, want: "EC-NOT-SETTLED"},
 	}
 	seen := map[string]string{}
 	for _, c := range cases {
@@ -352,6 +356,28 @@ func TestAgentsSendRefusals(t *testing.T) {
 			}
 			seen[err.Error()] = c.name
 		})
+	}
+}
+
+// brainstormAgents is threeAgents with the design agent's brainstorm attached, its file holding content.
+func brainstormAgents(t *testing.T, content string) *agentRosterFacts {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "brainstorm.json")
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	facts := threeAgents()
+	facts.Tabs[1].Tab.Meta = waveobj.MetaMapType{waveobj.MetaKey_SessionBrainstorm: file}
+	return facts
+}
+
+func TestAgentsSendApprovesASettledDesign(t *testing.T) {
+	sent := scriptAgents(t, brainstormAgents(t, `{"working":null,"question":null,"run":null,"check":{"yours":[{"a":"yes"}]},"parts":[{"id":"p1","state":"yours"}]}`))
+	if _, err := (&WshServer{}).AgentsSendCommand(context.Background(), wshrpc.CommandAgentsSendData{Tab: agentsTabB, Text: brainstormcheck.LineApproved, FromORef: blockORef(agentsBlockA)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sent) != 1 {
+		t.Fatalf("delivered %+v, want the approval", *sent)
 	}
 }
 

@@ -108,4 +108,30 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 			t.Errorf("projectpath = %q, want the initiative's tree %s", run.ProjectPath, tree)
 		}
 	})
+
+	t.Run("a chunk takes one working run", func(t *testing.T) {
+		_, origin, _ := arrange(t, waveobj.EffortAuto_Auto, false)
+		first, err := start(origin, jarvis.RunMode_Orchestrator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, _ := wstore.GetChannelRuns(ctx, ch.OID)
+		_, err = start(origin, jarvis.RunMode_Orchestrator)
+		if err == nil || !strings.Contains(err.Error(), "EC-CHUNK-BUSY") || !strings.Contains(err.Error(), first.ID) {
+			t.Fatalf("err = %v, want the second run refused naming %s", err, first.ID)
+		}
+		if after, _ := wstore.GetChannelRuns(ctx, ch.OID); len(after) != len(before) {
+			t.Fatal("a refused start left a run behind")
+		}
+		// held, the first waits on its conductor, whose retry may start
+		if err := wstore.UpdateRun(ctx, ch.OID, first.ID, func(r *waveobj.Run) error {
+			jarvis.SetRunStatus(r, jarvis.RunStatus_Blocked, 1)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := start(origin, jarvis.RunMode_Orchestrator); err != nil {
+			t.Fatalf("a retry beside a held run was refused: %v", err)
+		}
+	})
 }

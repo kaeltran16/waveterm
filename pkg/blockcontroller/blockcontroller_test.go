@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/filestore"
+	"github.com/wavetermdev/waveterm/pkg/shellexec"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -33,6 +34,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	if err := wstore.InitWStore(); err != nil {
+		panic(err)
+	}
+	if err := filestore.InitFilestore(); err != nil {
 		panic(err)
 	}
 	code := m.Run()
@@ -259,6 +263,63 @@ func TestFailedStartEndsLikeAnExit(t *testing.T) {
 	}
 }
 
+// A start returns once it settled. A caller that reads the status next (a conductor's delivery asks whether its
+// session runs) read a start in flight as stopped and started the block again; initiative 6d175339 then ran two
+// conductors in one tab.
+func TestForcedResyncReturnsOnceTheStartSettled(t *testing.T) {
+	ctx := context.Background()
+	tab := &waveobj.Tab{OID: uuid.NewString()}
+	// no cmd: the start fails before any process exists, the same on every machine
+	block := &waveobj.Block{OID: uuid.NewString(), ParentORef: waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String(),
+		Meta: waveobj.MetaMapType{waveobj.MetaKey_Controller: BlockController_Cmd}}
+	tab.BlockIds = []string{block.OID}
+	if err := wstore.DBInsert(ctx, tab); err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.DBInsert(ctx, block); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { DestroyBlockController(block.OID) })
+
+	if err := ResyncController(ctx, tab.OID, block.OID, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if st := getController(block.OID).GetRuntimeStatus(); st.ShellProcStatus == Status_Init {
+		t.Fatalf("the resync returned with its start still in flight: %+v", st)
+	}
+}
+
+// fakeCmd is a started process that records its kill.
+type fakeCmd struct {
+	shellexec.ConnInterface
+	killed chan struct{}
+}
+
+func (c *fakeCmd) KillGraceful(time.Duration) { c.killed <- struct{}{} }
+func (c *fakeCmd) Wait() error                { return nil }
+func (c *fakeCmd) Close() error               { return nil }
+
+// A destroy that lands while the process starts must end it: the controller is no longer registered, so the process
+// would run on where no stop reaches it, beside the block's next one.
+func TestAProcessStartedOnADestroyedControllerIsEnded(t *testing.T) {
+	sc := MakeShellController("tab", "destroyed-mid-start", BlockController_Cmd, "").(*ShellController)
+	sc.Stop(true, Status_Done, true)
+	cmd := &fakeCmd{killed: make(chan struct{}, 1)}
+	proc := &shellexec.ShellProc{Cmd: cmd, CloseOnce: &sync.Once{}, DoneCh: make(chan any)}
+
+	if sc.adoptStarted(proc) {
+		t.Fatal("a destroyed controller adopted a process")
+	}
+	select {
+	case <-cmd.killed:
+	case <-time.After(time.Second):
+		t.Fatal("the process its destroyed controller started was left running")
+	}
+	if st := sc.GetRuntimeStatus(); st.ShellProcStatus == Status_Running {
+		t.Fatalf("a destroyed controller reads running: %+v", st)
+	}
+}
+
 // the cockpit shows how long a start has run and when it ended, across a reload, from these stamps
 func TestProcessStampsFollowStartAndExit(t *testing.T) {
 	cc := &captureClient{}
@@ -422,11 +483,6 @@ func (c *captureClient) SendEvent(_ string, event wps.WaveEvent) {
 // A store append can fail under load (the filestore's reload from sqlite outlasts DefaultTimeout). The chunk must
 // still reach the live terminal, and the store error must still reach the caller.
 func TestFailedAppendStillPublishesChunk(t *testing.T) {
-	// the db dir is TestMain's: wavebase caches the first one it ensures
-	if err := filestore.InitFilestore(); err != nil {
-		t.Fatal(err)
-	}
-
 	cc := &captureClient{}
 	prevClient := wps.Broker.GetClient()
 	wps.Broker.SetClient(cc)

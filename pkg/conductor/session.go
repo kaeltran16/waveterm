@@ -269,11 +269,7 @@ func runLive(ctx context.Context, oid string) bool {
 		return true
 	}
 	for _, r := range runs {
-		if r.EffortRef == nil || effortstore.BareOID(r.EffortRef.EffortOID) != oid {
-			continue
-		}
-		switch r.Status {
-		case jarvis.RunStatus_Planning, jarvis.RunStatus_AwaitingReview, jarvis.RunStatus_Executing:
+		if r.EffortRef != nil && effortstore.BareOID(r.EffortRef.EffortOID) == oid && jarvis.RunWorking(r.Status) {
 			return true
 		}
 	}

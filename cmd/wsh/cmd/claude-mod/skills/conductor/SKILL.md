@@ -141,9 +141,13 @@ A brainstorm or design worker ends each turn on its question and goes idle, whic
 as the user would, from the kickoff and what has landed, sending the line Arc's pane would send: the answer's
 text or a picked option's label, or a `brainstorm:` line (`arc:brainstorm`, "The lines Arc sends").
 Approach questions still go to the judge: the worker runs it, and you answer from its pick unless the kickoff
-says otherwise. When its design is done, send `brainstorm: check`, settle the builder's questions with
-`brainstorm: builder answer: <text>` or `brainstorm: builder decide`, then `brainstorm: approved`; start the
-building run yourself with the spec (and `--prototype` for a mockup) and send `brainstorm: run <id>`.
+says otherwise. When its design is done, send `brainstorm: check` and settle the builder's questions with
+`brainstorm: builder answer: <text>` or `brainstorm: builder decide`. An answer that rewrites a part already
+`yours` leaves it a guess with `was`, waiting for keep or restore: read the worker's brainstorm.json and send
+`brainstorm: keep every change` or `brainstorm: settle keep <ids>; restore <ids>`, and `brainstorm: confirm every
+guess` for any guess left. Then send `brainstorm: approved`; Arc refuses it (`EC-NOT-SETTLED`, naming what is
+left) while any part is unsettled. Start the building run yourself with the spec (and `--prototype` for a mockup)
+and send `brainstorm: run <id>`.
 
 A question only the user can answer (it would overturn a kickoff decision) parks the chunk (below). The user
 can answer in the brainstorm pane instead of you; take their answer as given.
