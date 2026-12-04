@@ -580,3 +580,46 @@ func TestEffortRegroundAnswersTheConductorsBlock(t *testing.T) {
 		}
 	}
 }
+
+func TestLeaveMakesAnOrdinaryInitiativeAndClosesItsConductor(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		a    waveobj.EffortAutonomy
+	}{
+		{"kickoff", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}},
+		{"auto", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Pending: []string{effortauto.Line("resumed")}}},
+		{"review on a branch", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: effortauto.Landing_Branch, Branch: "wave/x"}},
+		{"conductor tab closed", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Conductor: "tab:" + uuid.NewString()}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, posted := stubConductor(t, nil)
+			e := autoEffort(t, c.a, 2)
+			tabId := strings.TrimPrefix(e.Autonomy.Conductor, "tab:")
+			ws := &waveobj.Workspace{OID: uuid.NewString(), TabIds: []string{tabId}}
+			if err := wstore.DBInsert(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { wstore.DBDelete(ctx, waveobj.OType_Workspace, ws.OID) })
+
+			if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Leave}); err != nil {
+				t.Fatal(err)
+			}
+			after := mustEffort(t, e.OID)
+			if after.Autonomy != nil || len(after.Chunks) != 2 {
+				t.Fatalf("after leave: autonomy %+v, %d chunks; want none and the 2 chunks kept", after.Autonomy, len(after.Chunks))
+			}
+			if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId); tab != nil {
+				t.Fatalf("the conductor's tab %s stayed open", tabId)
+			}
+			if len(*posted) != 0 {
+				t.Fatalf("posted %q to a conductor that is gone", *posted)
+			}
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Leave})
+			if !errors.Is(err, effortauto.ErrState) {
+				t.Fatalf("a second leave: err = %v, want ErrState", err)
+			}
+		})
+	}
+}

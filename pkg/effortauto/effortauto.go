@@ -26,6 +26,8 @@ const (
 	Action_Stop      = "stop"
 	Action_Finish    = "finish"
 	Action_Ack       = "ack"
+	// leave makes the initiative ordinary again from any state; the server drops the record, so Apply never sees it
+	Action_Leave = "leave"
 
 	Landing_Branch = "branch"
 	Landing_Main   = "main"

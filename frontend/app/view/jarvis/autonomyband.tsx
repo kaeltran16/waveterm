@@ -125,6 +125,16 @@ export function AutonomyBandView({
                 workspaceid: globalStore.get(atoms.workspaceId),
             })
         );
+    // it closes the conductor's tab, so it waits out the undo window first
+    const leave = () =>
+        briefUndo.schedule([], `Making manual · ${effort.title}`, async () => {
+            await RpcApi.EffortAutoCommand(TabRpcClient, { effortoid: effort.oid, action: "leave" });
+            briefUndo.notify(
+                a.branch
+                    ? `Manual · branch ${a.branch} kept${a.worktree ? ` at ${a.worktree}` : ""}`
+                    : `Manual · ${effort.title}`
+            );
+        });
     const act: Record<BandControl["kind"], () => void> = {
         pause: auto("pause", "Pause"),
         resume: auto("resume", "Resume"),
@@ -183,6 +193,16 @@ export function AutonomyBandView({
                         Go to it
                     </button>
                 ) : null}
+                <button
+                    type="button"
+                    disabled={busy}
+                    data-jarvis-autonomy-leave
+                    title="Leave conductor mode: the conductor's tab closes, its workers keep running"
+                    onClick={leave}
+                    className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
+                >
+                    Make manual
+                </button>
                 {/* the control swapping steps forward, as a sequence does (moment 10) */}
                 <StepSwap stepKey={a.state} dir={1} className="flex flex-none items-center gap-[6px]">
                     {band.controls.map((c) => (

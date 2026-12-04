@@ -97,6 +97,36 @@ var effortFinishCmd = &cobra.Command{
 	},
 }
 
+var effortManualCmd = &cobra.Command{
+	Use:     "manual <effort>",
+	Short:   "take an autonomous initiative out of conductor mode: it becomes ordinary and its conductor's tab closes (its workers keep running)",
+	Args:    cobra.ExactArgs(1),
+	PreRunE: preRunSetupRpcClient,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		// read first: the reply has no autonomy record left to name the branch it keeps
+		before, err := wshclient.EffortGetCommand(RpcClient, wshrpc.CommandEffortGetData{EffortOID: args[0]}, nil)
+		if err != nil {
+			return err
+		}
+		rtn, err := wshclient.EffortAutoCommand(RpcClient, wshrpc.CommandEffortAutoData{EffortOID: args[0], Action: "leave"}, nil)
+		if err != nil {
+			return err
+		}
+		if isJSON(cmd) {
+			return jsonOut(rtn)
+		}
+		fmt.Printf("effort %s is manual now\n", rtn.Effort.OID)
+		if a := before.Effort.Autonomy; a != nil && a.Branch != "" {
+			fmt.Printf("its branch %s stays", a.Branch)
+			if a.Worktree != "" {
+				fmt.Printf(" at %s", a.Worktree)
+			}
+			fmt.Println()
+		}
+		return nil
+	},
+}
+
 // effortFinishData is finish's request: the report as an absolute path, since wavesrv reads it from another
 // directory, and the calling terminal, since only the initiative's conductor may finish it.
 func effortFinishData(effort, report, summary, blockId string) (wshrpc.CommandEffortAutoData, error) {
@@ -660,6 +690,7 @@ func init() {
 	effortFinishCmd.Flags().String("report", "", "the final report file (required)")
 	effortFinishCmd.Flags().String("summary", "", "one line for the done card (required)")
 	effortFinishCmd.Flags().Bool("json", false, "JSON output")
+	effortManualCmd.Flags().Bool("json", false, "JSON output")
 	effortListCmd.Flags().String("project", "", "filter by project")
 	effortListCmd.Flags().Bool("archived", false, "include archived efforts")
 	effortListCmd.Flags().Bool("json", false, "JSON output")
@@ -684,7 +715,7 @@ func init() {
 
 	effortCmd.AddCommand(effortCreateCmd, effortListCmd, effortShowCmd, effortRenameCmd,
 		effortProjectCmd, effortTicketCmd, effortStatusCmd, effortUnarchiveCmd, effortLinkCmd, effortUnlinkCmd,
-		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortChunkCmd)
+		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortManualCmd, effortChunkCmd)
 	effortChunkCmd.AddCommand(effortChunkAddCmd, effortChunkRenameCmd, effortChunkMoveCmd,
 		effortChunkRemoveCmd, effortChunkStatusCmd, effortChunkNoteCmd, effortChunkOwnerCmd,
 		effortChunkStageCmd, effortChunkAttachCmd, effortChunkDetachCmd, effortChunkWakeCmd)

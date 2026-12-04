@@ -1,8 +1,8 @@
 // auto-plan: an opened autonomous initiative's band and chunk rows (Task 9 of
 // docs/superpowers/plans/2026-12-02-autonomous-initiative-pipeline.md, boards InitE3-Both and InitE3-States). The
 // "autonomy" briefing fixture seeds the rows; its plans (briefingfixtures.ts AUTONOMY_PLANS) are put in the effort
-// detail cache, since a fixture oid never reaches EffortGetCommand. The one write, Pause, is held, so no conductor
-// is touched.
+// detail cache, since a fixture oid never reaches EffortGetCommand. The writes, Pause and Make manual, are caught, so
+// no conductor is touched.
 import { lookEval, MODELS_VIEWPORT, releaseRpc } from "./scenarios-shared.mjs";
 
 const FIXTURES = `await mod("app/view/jarvis/briefingfixtures.ts")`;
@@ -248,6 +248,47 @@ export const autoPlan = {
                 row.includes("waiting") &&
                 row.includes("next wake"),
             detail: JSON.stringify({ text: waiting?.text, controls: waiting?.controls, go: waiting?.go, row }),
+        });
+
+        // 8. Make manual waits out the undo window: Undo sends nothing, and the commit sends leave, with the RPC caught
+        await openPlan(h, fx.auto);
+        const manual = await lookEval(h, `
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            const { briefUndo } = await mod("app/view/jarvis/briefundo.ts");
+            (window.__heldRpc ??= {}).EffortAutoCommand ??= RpcApi.EffortAutoCommand;
+            const sent = [];
+            RpcApi.EffortAutoCommand = async (_client, data) => {
+                sent.push(data);
+                return {};
+            };
+            const press = () => document.querySelector("[data-jarvis-autonomy-band] [data-jarvis-autonomy-leave]")?.click();
+            const toast = () => document.querySelector("[data-jarvis-brief-toast]");
+            press();
+            await until(() => toast() != null, 2000);
+            const offered = flat(toast());
+            toast().querySelector('[data-jarvis-toast-undo="pending"]')?.click();
+            await nap(300);
+            await briefUndo.flushAll();
+            const afterUndo = sent.length;
+            press();
+            await nap(200);
+            await briefUndo.flushAll();
+            // the first toast is still leaving, so read the one that follows it
+            const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
+            await until(() => toasts().some((t) => t.startsWith("Manual")), 2000);
+            return { offered, afterUndo, sent, done: toasts().find((t) => t.startsWith("Manual")) ?? toasts().join(" | ") };
+        `);
+        await h.shot("cdp-shots/auto-plan-8-manual.png");
+        await releaseRpc(h, "EffortAutoCommand");
+        steps.push({
+            step: "8. Make manual offers Undo and sends nothing when undone; past the window it sends leave for the initiative and names the branch it keeps",
+            ok:
+                manual?.offered.includes("Making manual") &&
+                manual.afterUndo === 0 &&
+                manual.done.startsWith("Manual · branch wave/") &&
+                !manual.done.includes("undefined") &&
+                same(manual.sent, [{ effortoid: fx.plan.oid, action: "leave" }]),
+            detail: JSON.stringify(manual),
         });
         return steps;
     },

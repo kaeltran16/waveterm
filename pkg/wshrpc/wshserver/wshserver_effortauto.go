@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/memroots"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -55,6 +56,8 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 		return handoffAutonomy(ctx, data)
 	case effortauto.Action_Finish:
 		return finishAutonomy(ctx, data)
+	case effortauto.Action_Leave:
+		return leaveAutonomy(ctx, data.EffortOID)
 	}
 	return actOnAutonomy(ctx, data.EffortOID, data.Action, func(context.Context) (string, error) {
 		if data.WorkspaceId == "" {
@@ -290,6 +293,49 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 			log.Printf("effort %s: marking a finished initiative done: %v", s.OID, err)
 		}
 	})
+}
+
+// leaveAutonomy makes an autonomous initiative ordinary again, from any state: it drops the record, with the lines
+// owed to the conductor, then closes the conductor's tab. Its workers keep running, and a branch landing's branch
+// and worktree stay on disk.
+func leaveAutonomy(ctx context.Context, oid string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	var conductorORef string
+	var updated *waveobj.Effort
+	// a conductor mid-start records its tab under this lock; dropping the record meanwhile would leave it unrecorded
+	startLock.Lock()
+	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		if e.Autonomy == nil {
+			return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
+		}
+		conductorORef, e.Autonomy, updated = e.Autonomy.Conductor, nil, e
+		return nil
+	})
+	startLock.Unlock()
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	// after the write, so the tab's close hook finds no record to pause
+	if err := closeConductorTab(ctx, conductorORef); err != nil {
+		return nil, fmt.Errorf("the initiative is no longer autonomous, but its conductor's tab stays open: %w", err)
+	}
+	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
+}
+
+// closeConductorTab closes a "tab:<id>"; a conductor whose tab is already closed ("" or in no workspace) needs nothing.
+func closeConductorTab(ctx context.Context, conductorORef string) error {
+	oref, err := waveobj.ParseORef(conductorORef)
+	if err != nil || oref.OType != waveobj.OType_Tab {
+		return nil
+	}
+	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, oref.OID)
+	if err != nil {
+		return fmt.Errorf("finding the workspace of tab %s: %w", oref.OID, err)
+	}
+	if workspaceId == "" {
+		return nil
+	}
+	_, err = wcore.DeleteTab(ctx, workspaceId, oref.OID, false)
+	return err
 }
 
 // EffortRegroundCommand is the opening a compaction dropped, for the calling conductor's SessionStart hook.
