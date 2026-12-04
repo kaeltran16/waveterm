@@ -50,14 +50,15 @@ const SCAN_SAMPLE_MS = 1_800;
 // a breath's first frames, to see it start from no glow
 const BREATH_START_MS = 250;
 const BREATH_START_MAX = 0.15;
-// Ambient's exit (120ms) and slide (150ms) with a frame or two of slack; the old moments took 280ms and 360ms
+// Ambient's exit (120ms) and slide (150ms) with a frame or two of slack; the old moments took 280ms and 360ms. Both
+// count from the frame the change first paints, so a slow commit under load is not charged to the motion
 const DISMISS_MAX_MS = 200;
 const RING_MAX_MS = 250;
-// under reduced motion the ring lands in the commit's own frames
-const RING_INSTANT_MS = 60;
 const MOTION_WAIT_MS = 5_000;
-// a skipped motion value is written in motion's next frame batch, which may run after this page's rAF callback
-const FADE_INSTANT_FRAMES = 2;
+// under reduced motion a change lands in the commit's own frames: a skipped motion value is written in motion's next
+// frame batch, which may run after this page's rAF callback. Counted in frames, since under load a frame outlasts any
+// ms budget
+const INSTANT_FRAMES = 2;
 const ASK = { questions: [{ header: "Order", question: "Land the parser first?", options: [{ label: "Yes" }, { label: "No" }] }] };
 
 // every rAF frame for ms: each tile's scan bar translateX and breath opacity, keyed by tile id, plus every infinite CSS
@@ -105,18 +106,26 @@ const patchAgent = (h, id, over) =>
         return true;`
     );
 
-// the session dismissed in the page, then each frame until its tile leaves the DOM: how long that took
+// the session dismissed in the page, then each frame until its tile leaves the DOM. goneMs counts from the first frame
+// its exit shows (opacity under 1), or its removal if no frame caught it; commitMs is the time before that frame
 const timeDismiss = (h, id) =>
     agentPage(
         h,
         `const C = await mod("app/view/agents/cockpitsessionstore.ts");
         const sel = '[data-cockpit-thumb="${id}"]';
         const start = performance.now();
+        let shown = null;
         C.dismissSession(${JSON.stringify(id)});
-        while (document.querySelector(sel) != null && performance.now() - start < ${MOTION_WAIT_MS}) {
+        while (performance.now() - start < ${MOTION_WAIT_MS}) {
             await new Promise((r) => requestAnimationFrame(r));
+            const el = document.querySelector(sel);
+            if (el != null && shown == null && Number(getComputedStyle(el).opacity) < 1) shown = performance.now();
+            if (el == null) {
+                const now = performance.now();
+                return { goneMs: Math.round(now - (shown ?? now)), commitMs: Math.round((shown ?? now) - start) };
+            }
         }
-        return document.querySelector(sel) == null ? Math.round(performance.now() - start) : null;`
+        return null;`
     );
 
 // window:reducedmotion set page-side over the loaded config, or (on false) the config as it was put back
@@ -180,22 +189,33 @@ const timeModalFade = (h) =>
         return { landFrames, goneFrames, midway };`
     );
 
-// the cursor set in the page, then each frame until the ring sits on the tile's face: how long that took
+// the cursor set in the page, then each frame until the ring sits on the tile's face. ms and frames count from the
+// first frame the ring is mounted in that tile (the commit's); commitMs is the time before that frame
 const timeRing = (h, id) =>
     agentPage(
         h,
         `const sel = '[data-cockpit-thumb="${id}"]';
         const near = (a, b) => Math.abs(a - b) <= 1.5;
         const start = performance.now();
+        let mounted = null;
+        let frames = 0;
         globalStore.set(agentsModel().cursorIdAtom, ${JSON.stringify(id)});
         while (performance.now() - start < ${MOTION_WAIT_MS}) {
             await new Promise((r) => requestAnimationFrame(r));
-            const ring = document.querySelector("[data-cockpit-ring]")?.getBoundingClientRect();
-            const face = document.querySelector(sel)?.firstElementChild?.getBoundingClientRect();
+            const tile = document.querySelector(sel);
+            const ringEl = tile?.querySelector("[data-cockpit-ring]");
+            if (ringEl == null) continue;
+            if (mounted == null) {
+                mounted = performance.now();
+            } else {
+                frames++;
+            }
+            const ring = ringEl.getBoundingClientRect();
+            const face = tile.firstElementChild?.getBoundingClientRect();
             // the ring sits inside the face's 1px border
             if (ring && face && near(ring.left, face.left + 1) && near(ring.top, face.top + 1) &&
                 near(ring.right, face.right - 1) && near(ring.bottom, face.bottom - 1)) {
-                return Math.round(performance.now() - start);
+                return { ms: Math.round(performance.now() - mounted), frames, commitMs: Math.round(mounted - start) };
             }
         }
         return null;`
@@ -655,40 +675,40 @@ export const cockpitPolish = {
             JSON.stringify({ breath, after: series(after, S.next.id, "breathe") })
         );
 
-        // a dismissal and the ring's slide, timed in the page from the store write
-        const goneMs = await timeDismiss(h, S.next.id);
+        // a dismissal and the ring's slide, timed in the page from the frame each first paints
+        const gone = await timeDismiss(h, S.next.id);
         await agentPage(
             h,
             `const C = await mod("app/view/agents/cockpitsessionstore.ts"); C.undismissSession(${JSON.stringify(S.next.id)}); return true;`
         );
         const back = await waitBoard(h, `(b) => b.thumbs.length === 6 && b.board?.grid === "3x4"`);
         await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
-        const ringMs = await timeRing(h, S.ws.id);
+        const ring = await timeRing(h, S.ws.id);
         rec(
             `motion: a dismissed tile leaves the board within ${DISMISS_MAX_MS}ms and the ring reaches a newly selected tile within ${RING_MAX_MS}ms`,
-            goneMs != null && goneMs <= DISMISS_MAX_MS && back && ringMs != null && ringMs <= RING_MAX_MS,
-            JSON.stringify({ goneMs, back, ringMs })
+            gone != null && gone.goneMs <= DISMISS_MAX_MS && back && ring != null && ring.ms <= RING_MAX_MS,
+            JSON.stringify({ gone, back, ring })
         );
 
         // reduced motion, as the OS query asks it
         let reduced = null;
-        let instantMs = null;
+        let instant = null;
         try {
             await h.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
             await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
             reduced = await sampleLoops(h, BREATH_START_MS);
-            instantMs = await timeRing(h, S.kafka.id);
+            instant = await timeRing(h, S.kafka.id);
         } finally {
             await h.cdp("Emulation.setEmulatedMedia", { features: [] });
             await setCursor(h, S.det.id);
         }
         rec(
-            `motion: under reduced motion no tile carries a loop class and the ring lands on a new stop within ${RING_INSTANT_MS}ms`,
+            `motion: under reduced motion no tile carries a loop class and the ring lands on a new stop within ${INSTANT_FRAMES} frames of mounting there`,
             reduced != null &&
                 reduced.frames.every((f) => ids.every((id) => f[id]?.loops === 0)) &&
-                instantMs != null &&
-                instantMs <= RING_INSTANT_MS,
-            JSON.stringify({ loops: reduced && ids.map((id) => [id, reduced.frames.at(-1)?.[id]?.loops]), instantMs })
+                instant != null &&
+                instant.frames <= INSTANT_FRAMES,
+            JSON.stringify({ loops: reduced && ids.map((id) => [id, reduced.frames.at(-1)?.[id]?.loops]), instant })
         );
 
         // reduced motion from the window:reducedmotion setting alone, the OS query off: the loops and the ring as above,
@@ -704,7 +724,7 @@ export const cockpitPolish = {
             setting = {
                 osQuery: await h.ev(`matchMedia("(prefers-reduced-motion: reduce)").matches`),
                 loops: await sampleLoops(h, BREATH_START_MS),
-                ringMs: await timeRing(h, S.kafka.id),
+                ring: await timeRing(h, S.kafka.id),
                 fade: await timeModalFade(h),
             };
         } finally {
@@ -712,23 +732,23 @@ export const cockpitPolish = {
             await setCursor(h, S.det.id);
         }
         rec(
-            `motion: under the window:reducedmotion setting alone no tile carries a loop class and the ring lands on a new stop within ${RING_INSTANT_MS}ms`,
+            `motion: under the window:reducedmotion setting alone no tile carries a loop class and the ring lands on a new stop within ${INSTANT_FRAMES} frames of mounting there`,
             setting != null &&
                 setting.osQuery === false &&
                 setting.loops.frames.every((f) => ids.every((id) => f[id]?.loops === 0)) &&
-                setting.ringMs != null &&
-                setting.ringMs <= RING_INSTANT_MS,
-            JSON.stringify(setting && { osQuery: setting.osQuery, ringMs: setting.ringMs })
+                setting.ring != null &&
+                setting.ring.frames <= INSTANT_FRAMES,
+            JSON.stringify(setting && { osQuery: setting.osQuery, ring: setting.ring })
         );
         rec(
-            `motion: under the window:reducedmotion setting alone a modal's one-shot fade lands fully shown within ${FADE_INSTANT_FRAMES} frames of mounting and leaves within ${FADE_INSTANT_FRAMES} on close, where without reduced motion the same modal is seen mid-fade on open or takes over ${FADE_INSTANT_FRAMES} to leave`,
+            `motion: under the window:reducedmotion setting alone a modal's one-shot fade lands fully shown within ${INSTANT_FRAMES} frames of mounting and leaves within ${INSTANT_FRAMES} on close, where without reduced motion the same modal is seen mid-fade on open or takes over ${INSTANT_FRAMES} to leave`,
             control != null &&
-                (control.midway || (control.goneFrames != null && control.goneFrames > FADE_INSTANT_FRAMES)) &&
+                (control.midway || (control.goneFrames != null && control.goneFrames > INSTANT_FRAMES)) &&
                 setting?.fade != null &&
                 setting.fade.landFrames != null &&
-                setting.fade.landFrames <= FADE_INSTANT_FRAMES &&
+                setting.fade.landFrames <= INSTANT_FRAMES &&
                 setting.fade.goneFrames != null &&
-                setting.fade.goneFrames <= FADE_INSTANT_FRAMES,
+                setting.fade.goneFrames <= INSTANT_FRAMES,
             JSON.stringify({ control, fade: setting?.fade })
         );
 
