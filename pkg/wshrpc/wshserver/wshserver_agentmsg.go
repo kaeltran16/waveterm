@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 	"path"
 	"slices"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
@@ -413,6 +415,11 @@ func (ws *WshServer) AgentsSendCommand(ctx context.Context, data wshrpc.CommandA
 	if text == "" {
 		return nil, fmt.Errorf("the message is empty")
 	}
+	if text == brainstormcheck.LineApproved {
+		if err := refuseUnsettledApproval(facts, target); err != nil {
+			return nil, err
+		}
+	}
 	if target.State == wshrpc.AgentsState_Asking && !target.hasStream {
 		return nil, fmt.Errorf("agent %q has a %s open in its terminal, and a typed message would answer it; send again once it is answered", target.Name, agentOpenPrompt(target))
 	}
@@ -429,6 +436,35 @@ func (ws *WshServer) AgentsSendCommand(ctx context.Context, data wshrpc.CommandA
 		SentTs:  time.Now().UnixMilli(),
 		MidTurn: !stopped && target.State != wshrpc.AgentsState_Idle,
 	}, nil
+}
+
+// refuseUnsettledApproval refuses an agent's `brainstorm: approved` to a brainstorm the pane's Approve would still hold
+// back. The brainstorm's agent stops on the line whatever its design holds, and what was left unsettled then waits on
+// the user: initiative 6d175339's conductor approved parts its builder answers had changed. A tab with no brainstorm
+// attached is no design Arc can check, so the line passes.
+func refuseUnsettledApproval(facts *agentRosterFacts, target *agentRow) error {
+	file := ""
+	for _, tf := range facts.Tabs {
+		if tf.Tab.OID == target.TabId {
+			file = tf.Tab.Meta.GetString(waveobj.MetaKey_SessionBrainstorm, "")
+		}
+	}
+	if file == "" {
+		return nil
+	}
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("reading agent %q's brainstorm to check it is settled: %w: nothing was sent", target.Name, err)
+	}
+	blocker, err := brainstormcheck.ApproveBlocker(raw)
+	if err != nil {
+		return fmt.Errorf("checking agent %q's brainstorm %s: %w: nothing was sent", target.Name, file, err)
+	}
+	if blocker != "" {
+		return fmt.Errorf("EC-NOT-SETTLED: agent %q's design (%s) is not ready to approve: %s. Settle it, then send %q again; nothing was sent",
+			target.Name, file, blocker, brainstormcheck.LineApproved)
+	}
+	return nil
 }
 
 // sendToAgent hands msg to the target's session, resuming a stopped worker with it as the turn's prompt. A message
