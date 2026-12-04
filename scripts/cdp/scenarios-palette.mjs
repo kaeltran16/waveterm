@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { vaultRemote, vaultRoot } from "./notes-wsh.mjs";
 import {
     MIN_FONT_PX,
+    HUB_PANE_SEL,
     MODELS_PLAN,
     MODELS_VIEWPORT,
     NEW_RUN,
@@ -17,7 +18,6 @@ import {
     PALETTE_STATE,
     PALETTE_TOGGLE,
     PEEKS_ESC,
-    RUN_SHEET,
     UI_ROUTE,
     channelRuns,
     clickByText,
@@ -25,6 +25,8 @@ import {
     flatText,
     floorStep,
     fstWriteRun,
+    hubRest,
+    hubRunView,
     lookEval,
     notesClipStub,
     openAddressExpr,
@@ -253,7 +255,7 @@ async function pickClaudeRoute(h, pickerExpr, model) {
 }
 
 // Starts an orchestrator run from a goal in the window, lead and Light reviewers on a haiku route. The goal keeps
-// the lead idle, so the run has no dag when the run sheet step edits it.
+// the lead idle, so the run has no dag when the Settings view step edits it.
 async function newRunWithLightReviewers(h, ctx) {
     const out = { row: null, picked: null, lead: null, run: null };
     await h.ev(`document.querySelector('[data-new-run]')?.click()`);
@@ -298,23 +300,22 @@ async function newRunWithLightReviewers(h, ctx) {
     return out;
 }
 
-// On the window's run, before it has a dag: reads the run sheet's config line, opens adjust, moves Light reviewers
-// to a sonnet route and saves.
-async function editSheetLightReviewers(h, ctx) {
-    const config = `${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-config="editable"]')`;
-    const row = `${RUN_SHEET}?.querySelector('[data-light-reviewers-row]')`;
+// On the window's run, before it has a dag: its tab's Settings view moves Light reviewers to a sonnet route and saves.
+async function editSettingsLightReviewers(h, ctx) {
+    const settings = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run-settings]')`;
+    const row = `${settings}?.querySelector('[data-light-reviewers-row]')`;
     const runNow = async () => (await channelRuns(h, ctx.channelId)).find((r) => r.id === ctx.createdRunId) ?? null;
-    const out = { dag: (await runNow())?.dagoref ?? "", summary: "", row: false, picked: null, saved: false, after: null };
+    const out = { dag: (await runNow())?.dagoref ?? "", row: false, picked: null, saved: false, after: null };
     await h.goto("jarvis");
     await h.ev(openAddressExpr(`run:${ctx.createdRunId}`));
-    if (!(await polishWaitFor(h, `!!${config}`, 10000))) return { ...out, why: "no editable config line on the run sheet" };
-    out.summary = await h.ev(flatText(config));
-    await h.ev(clickByText(config, "button", "adjust"));
-    out.row = await polishWaitFor(h, `!!${row}`, 3000);
+    await polishWaitFor(h, `!!document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')`, 10000);
+    await h.ev(hubRunView("Settings"));
+    out.row = await polishWaitFor(h, `!!${row}`, 10000);
+    if (!out.row) return { ...out, why: "no Light reviewers row in the Settings view" };
     out.picked = await pickClaudeRoute(h, `${row}?.querySelector('[data-testid="route-picker"]')`, "sonnet");
-    await h.shot("cdp-shots/new-run-window-4-run-sheet.png");
-    await h.ev(clickByText(RUN_SHEET, "button", "Save settings"));
-    out.saved = await polishWaitFor(h, `!!${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-state="saved"]')`, 8000);
+    await h.shot("cdp-shots/new-run-window-4-run-settings.png");
+    await h.ev(clickByText(settings, "button", "Save settings"));
+    out.saved = await polishWaitFor(h, `!!${settings}?.querySelector('[data-run-settings-status="saved"]')`, 8000);
     for (let waited = 0; waited < 5000; waited += 250) {
         out.after = (await runNow())?.lightreviewerroute ?? null;
         if (out.after?.model === out.picked) break;
@@ -324,14 +325,14 @@ async function editSheetLightReviewers(h, ctx) {
     return out;
 }
 
-// A channel with no run: its brief sheet is the launcher, whose orchestrator shape shows the routing pickers.
+// A channel with no run opens as its launcher tab in Hub's pane, whose orchestrator shape shows the routing pickers.
 async function launcherLightReviewers(h, ctx) {
-    const sheet = `document.querySelector('[data-jarvis-brief-sheet]')`;
-    const row = `${sheet}?.querySelector('[data-light-reviewers-row]')`;
+    const launcher = `document.querySelector('${HUB_PANE_SEL} [data-workspace-launcher]')`;
+    const row = `${launcher}?.querySelector('[data-light-reviewers-row]')`;
     await h.ev(openAddressExpr(`channel:${ctx.launcherChannelId}`));
-    const out = { sheet: await polishWaitFor(h, `!!${sheet}?.querySelector('button[aria-pressed]')`, 8000) };
+    const out = { launcher: await polishWaitFor(h, `!!${launcher}?.querySelector('button[aria-pressed]')`, 8000) };
     await h.ev(
-        `[...(${sheet}?.querySelectorAll('button[aria-pressed]') ?? [])].find((b) => b.firstElementChild?.textContent.trim() === 'orchestrator')?.click()`
+        `[...(${launcher}?.querySelectorAll('button[aria-pressed]') ?? [])].find((b) => b.firstElementChild?.textContent.trim() === 'orchestrator')?.click()`
     );
     out.row = await polishWaitFor(h, `!!${row}`, 3000);
     Object.assign(
@@ -342,7 +343,7 @@ async function launcherLightReviewers(h, ctx) {
         })`)
     );
     await h.shot("cdp-shots/new-run-window-5-launcher.png");
-    await h.ev(PEEKS_ESC);
+    await hubRest(h);
     return out;
 }
 
@@ -370,8 +371,8 @@ export const newRunWindow = {
                 deferstart: true,
             });
             ctx.runId = created.run.id;
-            // a channel with no run, on a project of its own so the window's run cannot land in it: its brief sheet
-            // is the launcher
+            // a channel with no run, on a project of its own so the window's run cannot land in it: it opens as its
+            // launcher tab
             ctx.launcherCwd = mkdtempSync(join(tmpdir(), "verify-new-run-launcher-"));
             const launcher = await h.rpc("createchannel", { name: "verify-new-run-launcher", projectpath: ctx.launcherCwd });
             ctx.launcherChannelId = launcher.oid;
@@ -493,11 +494,10 @@ export const newRunWindow = {
         );
         if (created.run == null) return steps;
 
-        const edited = await editSheetLightReviewers(h, ctx);
+        const edited = await editSettingsLightReviewers(h, ctx);
         rec(
-            "9. the run sheet shows and edits the Light reviewers row",
+            "9. the run tab's Settings view shows and edits the Light reviewers row",
             edited.dag === "" &&
-                edited.summary.includes("light reviewers on claude") &&
                 edited.row === true &&
                 edited.picked != null &&
                 edited.saved === true &&
@@ -509,8 +509,8 @@ export const newRunWindow = {
 
         const launcher = await launcherLightReviewers(h, ctx);
         rec(
-            "10. the brief sheet's launcher shows the Light reviewers row beside Reviewers",
-            launcher.sheet === true && launcher.row === true && launcher.besideReviewers === true && launcher.face !== "",
+            "10. the launcher tab shows the Light reviewers row beside Reviewers",
+            launcher.launcher === true && launcher.row === true && launcher.besideReviewers === true && launcher.face !== "",
             JSON.stringify(launcher)
         );
         return steps;
@@ -564,7 +564,7 @@ const noteKeyIn = (field, key, mods = {}) => `(() => {
 })()`;
 
 // A run held in planning by deferstart is only a record: no worker spawns, so no lead joins the roster and of
-// Steer's actions only Go autonomous applies, the run sheet being editable. The rest (message, focus, workers,
+// Steer's actions only Go autonomous applies, the run's settings being editable. The rest (message, focus, workers,
 // relaunch, resume) are named on the Not now line instead.
 export const paletteActions = {
     name: "palette-actions",
@@ -991,7 +991,7 @@ export const paletteGoal = {
             ctx.channelId = ch.oid;
             await polishReload(h);
             // the launch block starts in the active project, so the channel is made active the way an agent's
-            // reveal does, and the sheet that opens with it is closed again
+            // reveal does, and whatever overlay opens with it is closed again
             await h.rpc("uireveal", { address: `channel:${ctx.channelId}` }, UI_ROUTE);
             await polishNap(600);
             await h.ev(PEEKS_ESC);

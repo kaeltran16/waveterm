@@ -16,7 +16,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { confirmCloseSession, driveAgent } from "@/app/view/agents/agentactions";
 import { paneShown, showPane, type PaneKind } from "@/app/view/agents/agentpanes";
 import { AgentsViewModel, SURFACE_ORDER, type SurfaceKey } from "@/app/view/agents/agents";
-import { answerDigitTarget, canSubmitAsk, moveCursor, type AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { answerDigitTarget, moveCursor, type AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { enterAction, pickAdvance } from "@/app/view/agents/askflow";
 import {
     checkMain,
@@ -56,7 +56,6 @@ import {
     stepCanvasBoard,
     stepCanvasWindow,
 } from "@/app/view/agents/canvasstore";
-import { activeChannelRunsAtom } from "@/app/view/agents/channelsstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { stepTab } from "@/app/view/agents/cockpitzoommodel";
 import { sendPendingComments } from "@/app/view/agents/commentsend";
@@ -92,7 +91,6 @@ import { canRender, toggleViewMode } from "@/app/view/agents/renderedmode";
 import { activeReviewAtom, toggleOpenFile } from "@/app/view/agents/reviewmarks";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { isEndedWorkerId } from "@/app/view/agents/runlineage";
-import { resolveActiveRunId } from "@/app/view/agents/runmodel";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
@@ -142,21 +140,19 @@ import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
 import { effortDetailAtom } from "@/app/view/jarvis/effortstore";
 import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
 import {
-    briefPeekRecordAtom,
     chunkMoveAtom,
+    closeHubActiveTab,
     graphPeekOpenAtom,
-    noteChunkAtom,
-    readingNoteAtom,
+    stepHubTab,
     toggleGraphPeek,
+    toggleHubPane,
     trackerMenuAtom,
 } from "@/app/view/jarvis/jarvisstore";
-import { activeRunIdAtom, activeSubjectAtom, setActiveRunId } from "@/app/view/jarvis/jarvissubjectstore";
 import { checkJiraOpenAtom } from "@/app/view/jarvis/jiracheck";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { backToOrigin } from "@/app/view/jarvis/returnsurface";
 import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
-import type { MutableRefObject } from "react";
 import { listNavAtom } from "./listnav";
 import type { Binding, KeyContext } from "./types";
 
@@ -246,18 +242,9 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     !(ctx.surface === "files" && anyFilterActive(globalStore.get(historyFiltersAtom))) &&
     // the open board owns Escape while Excalidraw has a selection or a tool to drop, as compare does on Diff
     !(ctx.surface === "boards" && globalStore.get(boardOwnsEscapeAtom)) &&
-    // the Brief's record peek is a ModalShell and the Brief is where every record destination
-    // now lands: without this, one press closed the peek AND left the surface — and the peek's
-    // own state was never cleared, so coming back showed it open again. Only the Brief draws it, and a surface
-    // chord leaves it set, so it counts on Jarvis only
-    !(ctx.surface === "jarvis" && globalStore.get(briefPeekRecordAtom) != null) &&
     // the DAG modal takes Escape itself too, and the Brief mounts it as well as Channels
     globalStore.get(dagModalStateAtom) == null &&
-    // and the Brief's Chunk sidebar: while a note is open, Escape means "back out of the
-    // note", and going home too would do both at once. Both atoms outlive the Brief, so they
-    // only count on Jarvis: elsewhere nothing draws them and Escape would do nothing at all
-    !(ctx.surface === "jarvis" && globalStore.get(noteChunkAtom) != null) &&
-    // and the plan-editing menu above it, the innermost rung of all
+    // and Hub's plan-editing menu: the atom outlives Hub, so it only counts on Jarvis, where something draws it
     !(ctx.surface === "jarvis" && globalStore.get(trackerMenuAtom) != null) &&
     // and any hand-rolled dropdown (useEscapeClose): it closes on Escape and returns focus itself
     noEscapeMenuOpen();
@@ -384,8 +371,9 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             keys: "]",
             group: "Navigation",
             label: "Next surface",
-            // a zoomed session's pane takes [ ] (cockpit:zoom-tab-*)
-            when: (ctx) => navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null,
+            // a zoomed session's pane takes [ ] (cockpit:zoom-tab-*), and so does Hub's (jarvis:pane-*)
+            when: (ctx) =>
+                navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null && ctx.surface !== "jarvis",
             run: () => cycleSurface(1),
         },
         {
@@ -393,7 +381,8 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             keys: "[",
             group: "Navigation",
             label: "Previous surface",
-            when: (ctx) => navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null,
+            when: (ctx) =>
+                navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null && ctx.surface !== "jarvis",
             run: () => cycleSurface(-1),
         },
         {
@@ -741,71 +730,12 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
     ];
 }
 
-// Run sheet ask keys: the ask card renders numbered (1-9) answer badges (channelsprimitives AskRow), but
-// the digit handler used to be cockpit-only. These bindings make the badges functional on the Brief's run
-// sheet, targeting the shown run's asking lead (published live via askAgentRef). Reuses answerDigitTarget +
-// model.toggleAnswer/submitAnswer — no duplicated logic.
-export function buildChannelsAskBindings(
-    model: AgentsViewModel,
-    askAgentRef: MutableRefObject<AgentVM | undefined>
-): Binding[] {
-    const ready = (ctx: KeyContext): boolean =>
-        ctx.surface === "jarvis" && !ctx.editable && !ctx.modalOpen && askAgentRef.current != null;
-    const toggleDigit = (n: number): boolean | void => {
-        const agent = askAgentRef.current;
-        if (agent == null) {
-            return false;
-        }
-        const tab = globalStore.get(model.answerTabAtom)[agent.id] ?? 0;
-        const target = answerDigitTarget(agent, tab, n);
-        if (target == null) {
-            return false; // no such option — let the key pass
-        }
-        model.toggleAnswer(agent.id, target.qi, target.oi);
-    };
-    const submit = (): boolean | void => {
-        const agent = askAgentRef.current;
-        if (agent == null) {
-            return false;
-        }
-        const sel = globalStore.get(model.answerSelAtom)[agent.id] ?? {};
-        const txt = globalStore.get(model.answerTextAtom)[agent.id] ?? {};
-        if (!canSubmitAsk(agent.ask?.questions ?? [], sel, txt)) {
-            return false; // not yet answerable — let Enter pass
-        }
-        model.submitAnswer(agent.id);
-    };
-    const digits: Binding[] = Array.from({ length: 9 }, (_, i) => i + 1).map((n) => ({
-        id: `channels:answer-${n}`,
-        keys: String(n),
-        group: "Hub",
-        label: `Answer option ${n}`,
-        paletteHidden: true,
-        when: ready,
-        run: () => toggleDigit(n),
-    }));
-    return [
-        ...digits,
-        {
-            id: "channels:submit",
-            keys: "Enter",
-            group: "Hub",
-            label: "Submit answer",
-            paletteHidden: true,
-            when: ready,
-            run: submit,
-        },
-    ];
-}
-
 // Jarvis surface keys — the surface's own controls, reachable without the mouse. Two shapes:
-//   * state the registry owns outright (the context rail, the graph peek, the run switcher)
-//   * a click on a control the surface already draws (+ Channel, the record band's expand)
-// The second shape is deliberate. Whether a band is *expandable* is the band's own derivation from the
-// run's attribution (recordbandview) and re-deriving it here would be a second source of truth that
-// drifts; the button only exists when the band can open, so clicking it is exactly the mouse's contract.
-// Every DOM-reaching run() returns false when its control is absent, so the key passes through rather
-// than pretending to have acted.
+//   * state the registry owns outright (the graph peek, Hub's pane)
+//   * a click on a control the surface already draws (+ New run, Work on)
+// The second shape is deliberate: the control is the surface's own derivation of whether it applies, and
+// re-deriving it here would be a second source of truth that drifts. Every DOM-reaching run() returns false
+// when its control is absent, so the key passes through rather than pretending to have acted.
 // The jarvis surface's guard. Module-level rather than a local `on` inside buildJarvisBindings, because the
 // graph chord and the surface's own keys are registered from different call sites and a second copy of this
 // predicate is how the two become different chords wearing the same keys.
@@ -828,31 +758,9 @@ export function buildJarvisBindings(): Binding[] {
     // the peek is an overlay over the whole Stage: acting behind it would change a surface the user cannot
     // see. Only its own toggle stays live (the peek also closes on Escape, which it owns while open).
     const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeekOpenAtom);
-
-    // One rung per press: an expanded note card folds, then the sidebar closes. Only then does Escape
-    // fall through to esc-home, which is guarded on the same atom — otherwise a single press would close
-    // the note AND leave the surface.
-    const noteSidebarEscape: Binding = {
-        id: "jarvis:close-notes",
-        keys: "Escape",
-        group: "Hub",
-        label: "Back out of the Chunk sidebar",
-        when: (ctx) =>
-            onJarvis(ctx) &&
-            globalStore.get(noteChunkAtom) != null &&
-            globalStore.get(trackerMenuAtom) == null &&
-            // a sheet, record peek or graph peek above the sidebar closes first, on its own listener
-            !anyModalOpen() &&
-            !globalStore.get(graphPeekOpenAtom) &&
-            noEscapeMenuOpen(),
-        run: () => {
-            if (globalStore.get(readingNoteAtom).size > 0) {
-                globalStore.set(readingNoteAtom, new Set());
-                return;
-            }
-            globalStore.set(noteChunkAtom, null);
-        },
-    };
+    // a pane key that acted consumes the key; one with nothing to act on passes it
+    const passUnless = (acted: boolean): false | void => (acted ? undefined : false);
+    const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
 
     // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else
     const trackerMenuEscape: Binding = {
@@ -864,32 +772,8 @@ export function buildJarvisBindings(): Binding[] {
         run: () => globalStore.set(trackerMenuAtom, null),
     };
 
-    // the run switcher, keyboard-side: the same list the Subjects column expands under the selected
-    // channel, in the same order, moved with the same clamped cursor the lists use.
-    const stepRun = (delta: number): boolean | void => {
-        const subject = globalStore.get(activeSubjectAtom);
-        if (subject?.kind !== "channel") {
-            return false; // only a channel has runs to switch between
-        }
-        const runs = globalStore.get(activeChannelRunsAtom);
-        if (runs.length < 2) {
-            return false;
-        }
-        const cur = resolveActiveRunId(runs, globalStore.get(activeRunIdAtom)[subject.id]);
-        const next = moveCursor(
-            runs.map((r) => r.id),
-            cur,
-            delta
-        );
-        if (next == null || next === cur) {
-            return false;
-        }
-        setActiveRunId(subject.id, next);
-    };
-
     return [
         trackerMenuEscape,
-        noteSidebarEscape,
         ...buildJarvisGraphBindings(),
         {
             id: "jarvis:new-run",
@@ -924,30 +808,6 @@ export function buildJarvisBindings(): Binding[] {
             run: () => clickThrough('[data-jarvis-brief-cursor="true"] [data-jarvis-work-on]'),
         },
         {
-            id: "jarvis:record-band",
-            keys: "e",
-            group: "Hub",
-            label: "Expand / collapse the record band",
-            when: onStage,
-            run: () => clickThrough("[data-jarvis-band-toggle]"),
-        },
-        {
-            id: "jarvis:next-run",
-            keys: "Shift:j",
-            group: "Hub",
-            label: "Next run in this project",
-            when: onStage,
-            run: () => stepRun(1),
-        },
-        {
-            id: "jarvis:prev-run",
-            keys: "Shift:k",
-            group: "Hub",
-            label: "Previous run in this project",
-            when: onStage,
-            run: () => stepRun(-1),
-        },
-        {
             id: "jarvis:chunk-up",
             keys: "Alt:ArrowUp",
             group: "Hub",
@@ -964,22 +824,6 @@ export function buildJarvisBindings(): Binding[] {
             run: () => globalStore.get(chunkMoveAtom)?.("down"),
         },
         {
-            id: "jarvis:focus-composer",
-            keys: "i",
-            group: "Hub",
-            label: "Focus the composer",
-            when: onStage,
-            run: () => {
-                const el = document.querySelector<HTMLElement>(
-                    "[data-jarvis-composer] input, [data-jarvis-composer] textarea"
-                );
-                if (el == null) {
-                    return false;
-                }
-                el.focus();
-            },
-        },
-        {
             id: "jarvis:filter",
             keys: "/",
             group: "Hub",
@@ -993,23 +837,39 @@ export function buildJarvisBindings(): Binding[] {
                 el.focus();
             },
         },
+        // Hub's workspace pane, the Cockpit zoom's pane keys plus a close; each passes the key when it has nothing
+        // to act on. Not while a plan menu is open, which has the keyboard
         {
-            id: "jarvis:blur-composer",
-            keys: "Escape",
+            id: "jarvis:pane-prev",
+            keys: "[",
             group: "Hub",
-            label: "Leave the composer",
-            paletteHidden: true,
-            // the counterpart to `i`. Guarded on editable only, so `when` stays pure; run() checks *which*
-            // field has focus, because the rename box and the subject filter own their own Escape — and
-            // blurring the rename box would commit the rename instead of cancelling it.
-            when: (ctx) => ctx.surface === "jarvis" && ctx.editable && !ctx.modalOpen,
-            run: () => {
-                const el = document.activeElement as HTMLElement | null;
-                if (el?.closest?.("[data-jarvis-composer]") == null) {
-                    return false;
-                }
-                el.blur();
-            },
+            label: "Previous tab in Hub's pane",
+            when: onPane,
+            run: () => passUnless(stepHubTab(-1)),
+        },
+        {
+            id: "jarvis:pane-next",
+            keys: "]",
+            group: "Hub",
+            label: "Next tab in Hub's pane",
+            when: onPane,
+            run: () => passUnless(stepHubTab(1)),
+        },
+        {
+            id: "jarvis:pane-close",
+            keys: "x",
+            group: "Hub",
+            label: "Close the shown tab in Hub's pane",
+            when: onPane,
+            run: () => passUnless(closeHubActiveTab()),
+        },
+        {
+            id: "jarvis:pane-toggle",
+            keys: "d",
+            group: "Hub",
+            label: "Collapse or restore Hub's pane",
+            when: onPane,
+            run: () => passUnless(toggleHubPane()),
         },
     ];
 }

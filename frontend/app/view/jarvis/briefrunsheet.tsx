@@ -1,8 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The sheet's shell and its run-settings dock. B5 moved "which subject is drawn" out to briefsheet.tsx,
-// because the sheet draws the active subject rather than a run id; what stays here is everything that is
+// A run's settings: the panel, its editor and its saves, which the run tab's Settings view draws. Everything here is
 // specific to a run's configuration.
 //
 // Two rules decide what is a control and what is a fact. Shape, machine and the lead route are immutable
@@ -16,7 +15,6 @@
 // running at, and a save sent from the snapshot would overwrite it. So the dock reads the group through
 // WOS (a scheduler tick has to show up here) and renders no controls until it has arrived.
 
-import { useCopyFeedback } from "@/app/element/copyfeedback";
 import { CrossFade } from "@/app/element/crossfade";
 import { useLastShown } from "@/app/element/motionhooks";
 import { composerReveal, errorNudge, microFade } from "@/app/element/motiontokens";
@@ -30,10 +28,8 @@ import { MAX_PARALLELISM } from "@/app/view/agents/runconfig";
 import { useDagGroup } from "@/app/view/orchestrate/dagstore";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { Check, Copy, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useState, type ReactNode } from "react";
-import { REGION_LABEL } from "./briefstyle";
 import {
     approvalsNoteKind,
     DEFAULTS_SAVED_NOTICE,
@@ -69,88 +65,6 @@ const APPROVALS: [boolean, string][] = [
 ];
 export const SHEET_BTN =
     "cursor-pointer rounded-[7px] border border-border bg-surface-raised px-2.5 py-1 text-[11px] font-semibold text-secondary hover:border-edge-strong hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default disabled:opacity-40";
-
-const RUN_ID_SHOWN = 8;
-const COPY_MARK = {
-    idle: <Copy size={11} aria-hidden />,
-    copied: <Check size={11} aria-hidden className="text-success" />,
-    failed: <X size={11} aria-hidden className="text-error" />,
-} as const;
-const COPY_TITLE = { copied: "Copied", failed: "Copy failed" } as const;
-
-// The header's run id: the short form is what is read, the whole id is what is copied.
-function RunIdChip({ id }: { id: string }) {
-    const { state, copy } = useCopyFeedback();
-    return (
-        <button
-            type="button"
-            data-run-id={id}
-            onClick={() => copy(id)}
-            title={state === "idle" ? `Copy run id ${id}` : COPY_TITLE[state]}
-            aria-label="Copy run id"
-            className="inline-flex flex-none cursor-pointer items-center gap-1.5 rounded-[5px] border border-border bg-surface-raised px-1.5 py-px text-secondary hover:border-edge-strong hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-        >
-            {id.slice(0, RUN_ID_SHOWN)}
-            <CrossFade swapKey={state}>{COPY_MARK[state]}</CrossFade>
-        </button>
-    );
-}
-
-// The one panel both faces use. `face` is what the sheet is drawing, and it is on the element rather than
-// inferred from the subject so a check can tell a sheet that never opened from one that opened empty.
-export function SheetShell({
-    face,
-    label,
-    title,
-    meta,
-    runId,
-    actions,
-    onClose,
-    children,
-}: {
-    face: string;
-    label: string;
-    title: string;
-    // the run the header is showing, printed under the project it belongs to
-    meta?: string;
-    runId?: string;
-    actions?: ReactNode;
-    onClose: () => void;
-    children: ReactNode;
-}) {
-    return (
-        <aside
-            data-jarvis-brief-sheet={face}
-            aria-label="Detail sheet"
-            // positioning, width, scrim and edge now belong to ModalShell variant="sheet"
-            className="flex h-full min-h-0 flex-col"
-        >
-            <header className="flex flex-none items-center gap-3 border-b border-edge-faint px-4 py-2.5">
-                <div className="flex min-w-0 flex-1 flex-col gap-1">
-                    <div className="flex min-w-0 items-baseline gap-2.5">
-                        <span className={cn(REGION_LABEL, "text-accent-soft")}>{label}</span>
-                        <span title={title} className="min-w-0 truncate text-[13.5px] font-semibold text-ink-hi">
-                            {title}
-                        </span>
-                    </div>
-                    {meta || runId ? (
-                        <div className="flex min-w-0 items-center gap-2 font-mono text-[10.5px] text-muted">
-                            {runId ? <RunIdChip id={runId} /> : null}
-                            {meta ? <span className="min-w-0 truncate">{meta}</span> : null}
-                        </div>
-                    ) : null}
-                </div>
-                <div className="flex flex-none items-center gap-2.5 whitespace-nowrap">
-                    {actions}
-                    <button type="button" aria-label="Close detail sheet" onClick={onClose} className={SHEET_BTN}>
-                        Close
-                    </button>
-                </div>
-            </header>
-            {children}
-        </aside>
-    );
-}
 
 export const USE_FOR_NEW_RUNS_TITLE =
     "New runs in this project start with these settings (saved to the project's Profile). Its other settings stay as they are.";

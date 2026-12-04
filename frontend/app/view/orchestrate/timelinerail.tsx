@@ -13,6 +13,7 @@ import { SkeletonLine } from "@/app/element/skeleton";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { openTarget } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -27,7 +28,6 @@ import {
     toneFor,
     tsLabel,
 } from "../agents/runtimeline";
-import { setActiveRunId } from "../jarvis/jarvissubjectstore";
 import { selectedTaskOf } from "./dagfinal";
 import { dagModalAgentsContextAtom, dismissDagModal } from "./dagmodalstate";
 import { clearHover, hoveredTaskAtom, selectedTaskIdAtom } from "./dagstore";
@@ -198,7 +198,7 @@ export function TimelineRail({ channelId, runId, layout, ended }: TimelineRailPr
                                                 if (expandable) {
                                                     setOpenGroupId((id) => (id === row.group.id ? null : row.group.id));
                                                 }
-                                                applyTarget(eventClickTarget(row.group.head), channelId);
+                                                applyTarget(eventClickTarget(row.group.head));
                                             }}
                                             onEnter={() => {
                                                 if (row.group.taskId) {
@@ -772,7 +772,7 @@ function GroupDetail({
 // DAG selection source (spec 6.3) — so the graph, the worker rail and the timeline stay in step. A
 // worker row selects its task rather than jumping: selection surfaces the graph rail's existing
 // "Open in Agent" action, and a second navigation path is exactly what spec 6.2 forbids.
-function applyTarget(target: TimelineTarget, channelId: string): void {
+function applyTarget(target: TimelineTarget): void {
     switch (target.kind) {
         case "worker":
         case "dag-task":
@@ -780,11 +780,14 @@ function applyTarget(target: TimelineTarget, channelId: string): void {
         case "merge":
             globalStore.set(selectedTaskIdAtom, target.taskId);
             return;
-        // both land on the sheet behind the modal, which would hide the change: the modal goes first
-        case "child-run":
+        // the run opens as a tab in Hub's pane, which the modal covers: the modal goes first
+        case "child-run": {
             dismissDagModal();
-            setActiveRunId(channelId, target.runId);
+            const ctx = globalStore.get(dagModalAgentsContextAtom);
+            if (ctx != null) fireAndForget(() => openTarget(ctx.model, { kind: "run", runId: target.runId }));
             return;
+        }
+        // evidence lands behind the modal, which would hide it: the modal goes first
         case "evidence":
             dismissDagModal();
             scrollToEvidence(EVIDENCE_POLL_FRAMES);

@@ -84,6 +84,11 @@ var StoppedParentNotice func(ctx context.Context, parentTabId, notice string) bo
 // so the stopped sweep closes its tab without waiting out stoppedTabTTL. Called under lifeMu.
 var WorkFinished func(ctx context.Context, tab *waveobj.Tab) bool
 
+// WorkerEnded, when set (by pkg/conductor), hears a conductor's worker (one stamped MetaWorkerInitiative) settle:
+// outcome jarvis.WorkerEnd_Done when its notice was delivered or held, jarvis.WorkerEnd_Orphaned when its parent was
+// gone, and answer its turn's answer, "" when none was readable. Called under lifeMu.
+var WorkerEnded func(ctx context.Context, tab *waveobj.Tab, outcome, answer string)
+
 // NoteStatus applies an agent's status report to the workers: a worker idle after its parent's turn notifies the
 // parent and stops once its answer is written, and a parent whose agent runs receives the notices held for it.
 func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
@@ -212,6 +217,7 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		}
 		return
 	}
+	endedLocked(ctx, tab, block, jarvis.WorkerEnd_Done)
 	if !agentLive(parentTab.OID, parentBlock) {
 		notice := agentmsg.WorkerNotice(tab.Name, tab.OID)
 		if StoppedParentNotice != nil && StoppedParentNotice(ctx, parentTab.OID, notice) {
@@ -230,6 +236,14 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	if err := stopLocked(ctx, tab.OID, false); err != nil {
 		logErr("stopping worker %s after its notice: %v", tab.OID, err)
 	}
+}
+
+// endedLocked tells WorkerEnded that a conductor's worker settled with outcome; its answer is read only for one.
+func endedLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, outcome string) {
+	if WorkerEnded == nil || !tab.Meta.HasKey(MetaWorkerInitiative) {
+		return
+	}
+	WorkerEnded(ctx, tab, outcome, turnAnswer(tab, block))
 }
 
 // deliverHeldLocked hands a parent whose agent runs every notice held for it, and stops each of those workers that

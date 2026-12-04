@@ -111,29 +111,37 @@ func raiseStoppedOrphan(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 }
 
 // raiseOrphan marks the worker's tab with its answer's first line, which the attention list shows until it is
-// acknowledged. The answer is read once here, since the cockpit polls the list and a transcript read is whole-file.
-// One written before the worker's latest turn opened is an earlier turn's, so that turn wrote none. With no turn
-// known (none ended since Arc started, as at boot) the turn opened at the transcript's last prompt.
+// acknowledged, and tells a conductor's worker ended orphaned.
 func raiseOrphan(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block) {
-	answer := ""
-	if transcript := block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, ""); transcript != "" {
-		harness := tab.Meta.GetString(metaTabHarness, "")
-		text, ts := agentsessions.LastAnswer(transcript, harness)
-		opened, known := lastTurns[block.OID]
-		if !known {
-			opened = agentsessions.LastPromptTs(transcript, harness)
-		}
-		if ts >= opened {
-			answer = text
-		}
-	}
 	meta := waveobj.MetaMapType{
 		jarvis.MetaWorkerOrphaned:     now().UnixMilli(),
-		jarvis.MetaWorkerOrphanAnswer: jarvis.OrphanAnswerLine(answer),
+		jarvis.MetaWorkerOrphanAnswer: jarvis.OrphanAnswerLine(turnAnswer(tab, block)),
 	}
 	if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Tab, tab.OID), meta, false); err != nil {
 		logErr("marking orphaned worker %s: %v", tab.OID, err)
 	}
+	endedLocked(ctx, tab, block, jarvis.WorkerEnd_Orphaned)
+}
+
+// turnAnswer is the answer the worker's latest turn wrote, "" when it wrote none or its transcript is unknown. The
+// read is whole-file, so the orphan mark keeps it for the attention list, which the cockpit polls. One written before
+// the worker's latest turn opened is an earlier turn's, so that turn wrote none. With no turn known (none ended
+// since Arc started, as at boot) the turn opened at the transcript's last prompt.
+func turnAnswer(tab *waveobj.Tab, block *waveobj.Block) string {
+	transcript := block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, "")
+	if transcript == "" {
+		return ""
+	}
+	harness := tab.Meta.GetString(metaTabHarness, "")
+	text, ts := agentsessions.LastAnswer(transcript, harness)
+	opened, known := lastTurns[block.OID]
+	if !known {
+		opened = agentsessions.LastPromptTs(transcript, harness)
+	}
+	if ts < opened {
+		return ""
+	}
+	return text
 }
 
 // parentGone reports whether a worker's parent tab is closed or closing.

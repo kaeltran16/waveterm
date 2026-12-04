@@ -11,7 +11,8 @@ export type OpenTarget =
     | { kind: "run"; runId: string }
     | { kind: "agent"; tabId: string }
     | { kind: "record"; dossierId: string; anchor?: string }
-    | { kind: "effort"; effortId: string }
+    // chunk: built in code only (a run row's chunk line, a parked chunk's waiting row); it lands on Plan, open there
+    | { kind: "effort"; effortId: string; chunk?: string }
     | { kind: "note"; noteId: string }
     | { kind: "canvas"; topic: string; board?: string }
     | { kind: "brainstorm"; topic: string }

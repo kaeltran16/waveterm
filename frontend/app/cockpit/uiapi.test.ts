@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CommandItem } from "@/app/cockpit/palette-commands";
+import type { WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import { describe, expect, it } from "vitest";
 import {
     BUSY_POLL_MS,
@@ -23,9 +24,7 @@ import {
 
 const empty: SelectionSnapshot = {
     focusId: undefined,
-    subject: null,
-    activeRunIds: {},
-    peekRecordId: null,
+    hubTab: null,
 };
 
 const item = (key: string, over: Partial<CommandItem> = {}): CommandItem => ({
@@ -42,32 +41,20 @@ describe("selectionFor", () => {
         expect(selectionFor("agent", empty)).toEqual([]);
     });
 
-    it("reports a jarvis channel subject with its own active run", () => {
-        const s = { ...empty, subject: { kind: "channel", id: "c1" }, activeRunIds: { c1: "r1", c2: "r9" } };
-        expect(selectionFor("jarvis", s)).toEqual(["channel:c1", "run:r1"]);
-    });
-
-    it("reports a channel with no active run as the channel alone", () => {
-        expect(selectionFor("jarvis", { ...empty, subject: { kind: "channel", id: "c1" } })).toEqual(["channel:c1"]);
-    });
-
-    it("reports effort and dossier subjects in the address dialect", () => {
-        expect(selectionFor("jarvis", { ...empty, subject: { kind: "effort", id: "e1" } })).toEqual(["effort:e1"]);
-        expect(selectionFor("jarvis", { ...empty, subject: { kind: "dossier", id: "d1" } })).toEqual(["task:d1"]);
-    });
-
-    it("omits subjects that have no address", () => {
-        expect(selectionFor("jarvis", { ...empty, subject: { kind: "briefing", id: "x" } })).toEqual([]);
-    });
-
-    it("adds an open record peek, once", () => {
-        expect(selectionFor("jarvis", { ...empty, peekRecordId: "d2" })).toEqual(["task:d2"]);
-        const same = { ...empty, subject: { kind: "dossier", id: "d1" }, peekRecordId: "d1" };
-        expect(selectionFor("jarvis", same)).toEqual(["task:d1"]);
+    // Hub's pane is the jarvis selection: the tab it shows, in the address dialect
+    it.each([
+        [{ kind: "run", runId: "r1", view: "tasks" }, ["run:r1"]],
+        [{ kind: "record", dossierId: "d1" }, ["task:d1"]],
+        [{ kind: "initiative", effortId: "e1", view: "plan" }, ["effort:e1"]],
+        [{ kind: "launcher", channelId: "c1" }, ["channel:c1"]],
+        [{ kind: "history" }, []],
+        [null, []],
+    ] as [WorkspaceTab | null, string[]][])("reports Hub's shown tab %j as %j", (hubTab, want) => {
+        expect(selectionFor("jarvis", { ...empty, hubTab })).toEqual(want);
     });
 
     it("reports nothing on surfaces without an addressed selection, whatever else is set", () => {
-        const s = { ...empty, focusId: "t1", peekRecordId: "d1" };
+        const s: SelectionSnapshot = { focusId: "t1", hubTab: { kind: "record", dossierId: "d1" } };
         expect(selectionFor("usage", s)).toEqual([]);
         expect(selectionFor("cockpit", s)).toEqual([]);
     });

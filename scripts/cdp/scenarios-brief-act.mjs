@@ -1,20 +1,17 @@
-// Brief act scenarios: acting on the brief and its inline initiative tracker.
+// Brief act scenarios: acting on the brief.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-    MIN_FONT_PX,
-    MODELS_VIEWPORT,
+    HUB_PANE_SEL,
     arrangeFixtureRun,
     closeWaitingTray,
     failRpc,
-    floorStep,
     holdRpc,
+    hubRest,
     lookEval,
     openWaitingTray,
-    paintEval,
     releaseRpc,
-    skipStep,
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
 
@@ -24,329 +21,6 @@ import {
 // structure each moment depends on, which is also the half a later refactor can quietly break with
 // nothing failing: the detail sheet's surface scoping, the freshness mark's presence and its cap, and
 // the updates drawer's split between the element whose height animates and the inner scroller.
-// --- the Brief's inline initiative tracker ------------------------------------------------------
-// An initiative expands IN PLACE instead of opening the detail sheet, and its chunks join the Brief's
-// own j/k list so one cursor walks rows and chunks alike. The chunk rows need the effort DETAIL, which
-// the briefing fixture does not carry (it seeds summaries only), so steps 1-10 run on a live initiative the arrange
-// makes: an Alpha stage of two chunks all done (one chunk would not fold, stageStartsOpen), and a Beta stage
-// holding the next chunk and one after it, so step 7 has a chunk to delete and the plan another to keep.
-const TRACKER_PLAN = "verify brief-inline-tracker plan";
-// steps 11-12 read a live initiative of four chunks, one done and one skipped: its facts line counts three
-const TRACKER_SKIPPED = "verify brief-inline-tracker skipped chunk";
-const TRACKER_FOOTER = ["Rename", "Details", "Activity", "Pause", "Archive", "Delete"];
-
-export const briefInlineTracker = {
-    name: "brief-inline-tracker",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = {};
-        try {
-            ctx.effortoid = (
-                await h.rpc("effortcreate", {
-                    title: TRACKER_SKIPPED,
-                    chunks: [{ label: "sk-done" }, { label: "sk-skipped" }, { label: "sk-next" }, { label: "sk-last" }],
-                })
-            ).effortoid;
-            await h.rpc("effortmutate", {
-                effortoid: ctx.effortoid,
-                author: "you",
-                ops: [
-                    { op: "setChunkStatus", chunk: "sk-done", status: "done" },
-                    { op: "setChunkStatus", chunk: "sk-skipped", status: "skipped" },
-                ],
-            });
-            ctx.planoid = (
-                await h.rpc("effortcreate", {
-                    title: TRACKER_PLAN,
-                    chunks: [{ label: "pl-done-a" }, { label: "pl-done-b" }, { label: "pl-next" }, { label: "pl-after" }],
-                })
-            ).effortoid;
-            await h.rpc("effortmutate", {
-                effortoid: ctx.planoid,
-                author: "you",
-                ops: [
-                    { op: "setChunkStage", chunk: "pl-done-a", stage: "Alpha" },
-                    { op: "setChunkStage", chunk: "pl-done-b", stage: "Alpha" },
-                    { op: "setChunkStage", chunk: "pl-next", stage: "Beta" },
-                    { op: "setChunkStage", chunk: "pl-after", stage: "Beta" },
-                    { op: "setChunkStatus", chunk: "pl-done-a", status: "done" },
-                    { op: "setChunkStatus", chunk: "pl-done-b", status: "done" },
-                ],
-            });
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        await h.goto("jarvis");
-        // live data filtered to the arranged plan, so it is the first initiative row
-        await actFixture(h, null);
-        await actFilter(h, TRACKER_PLAN);
-        await lookEval(h, `await until(() => ${actInitRow(TRACKER_PLAN)} != null, 25000);`);
-
-        // 1. an initiative row no longer opens the modal sheet
-        const row = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')][0]`;
-        const before = await h.ev(`(() => ({
-            rows: document.querySelectorAll('[data-jarvis-brief-row="initiative"]').length,
-            expanded: !!document.querySelector('[data-jarvis-initiative-detail]'),
-        }))()`);
-        await h.ev(`${row}?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 700))");
-        const after = await h.ev(`(() => ({
-            detail: !!document.querySelector('[data-jarvis-initiative-detail]'),
-            sheet: !!document.querySelector('[data-jarvis-brief-sheet-face]'),
-            aria: document.querySelector('[data-jarvis-brief-row="initiative"]')?.getAttribute('aria-expanded') ?? null,
-        }))()`);
-        steps.push({
-            step: "1. clicking an initiative expands it in place and opens no sheet",
-            ok: before.rows > 0 && after.detail === true && after.sheet === false && after.aria === "true",
-            detail: JSON.stringify({ before, after }),
-        });
-        await h.shot("cdp-shots/brief-inline-tracker-expanded.png");
-        const expandedFloor = await floorStep(
-            h,
-            `1b. no visible text in the expanded initiative is under ${MIN_FONT_PX}px`,
-            `document.querySelector('[data-jarvis-initiative-detail]')`
-        );
-        let menuShadow = null;
-
-        // 2. only the stage holding the next chunk starts open
-        const stages = await h.ev(`[...document.querySelectorAll('[data-jarvis-tracker-stage]')].map((b) => b.getAttribute('aria-expanded'))`);
-        const chunks = await h.ev(`[...document.querySelectorAll('[data-jarvis-tracker-chunk]')].length`);
-        const hasPlan = Array.isArray(stages) && stages.length > 0;
-        steps.push(
-            hasPlan
-                ? {
-                      step: "2. exactly one stage starts expanded, and it is the only one contributing chunk rows",
-                      ok: stages.filter((a) => a === "true").length === 1 && chunks > 0,
-                      detail: JSON.stringify({ stages, chunks }),
-                  }
-                : skipStep(
-                      "2. exactly one stage starts expanded, and it is the only one contributing chunk rows",
-                      "no initiative with chunks in this dev store - the fixture seeds summaries only"
-                  )
-        );
-
-        // 3. a chunk row takes the Brief's cursor and opens its Chunk sidebar
-        let sidebar = { panel: false, cursorOnChunk: false };
-        if (hasPlan && chunks > 0) {
-            await h.ev(`[...document.querySelectorAll('[data-jarvis-tracker-chunk]')][0]?.click()`);
-            await h.ev("new Promise((r) => setTimeout(r, 500))");
-            sidebar = await h.ev(`(() => ({
-                panel: !!document.querySelector('[data-jarvis-chunk-sidebar]'),
-                cursorOnChunk: !!document.querySelector('[data-jarvis-tracker-chunk][aria-pressed="true"]'),
-            }))()`);
-        }
-        steps.push(
-            hasPlan && chunks > 0
-                ? {
-                      step: "3. selecting a chunk opens the Chunk sidebar and marks that row selected",
-                      ok: sidebar.panel === true && sidebar.cursorOnChunk === true,
-                      detail: JSON.stringify(sidebar),
-                  }
-                : skipStep(
-                      "3. selecting a chunk opens the Chunk sidebar and marks that row selected",
-                      "no chunk rows to select - seed an initiative carrying a plan"
-                  )
-        );
-        await h.shot("cdp-shots/brief-inline-tracker-notes.png");
-
-        // 4. Escape backs out one rung at a time and never leaves the surface while a note is open
-        let esc = { afterFirst: null, surface: null };
-        if (hasPlan && chunks > 0) {
-            // real key events, not synthetic DOM ones: the binding registry listens on the window
-            for (const type of ["keyDown", "keyUp"]) {
-                await h.cdp("Input.dispatchKeyEvent", {
-                    type,
-                    key: "Escape",
-                    code: "Escape",
-                    windowsVirtualKeyCode: 27,
-                });
-            }
-            await h.ev("new Promise((r) => setTimeout(r, 400))");
-            esc = await h.ev(`(() => ({
-                afterFirst: !!document.querySelector('[data-jarvis-chunk-sidebar]'),
-                surface: !!document.querySelector('[data-jarvis-region="brief"]'),
-            }))()`);
-        }
-        steps.push(
-            hasPlan && chunks > 0
-                ? {
-                      step: "4. Escape closes the sidebar and stays on the Brief",
-                      ok: esc.afterFirst === false && esc.surface === true,
-                      detail: JSON.stringify(esc),
-                  }
-                : skipStep(
-                      "4. Escape closes the sidebar and stays on the Brief",
-                      "sidebar never opened - step 3 had no chunk row to select"
-                  )
-        );
-
-        // 5-8. the editing layer. Every step asserts and none commits a write: the delete is taken back
-        // with Undo inside its window, so no RPC is ever sent against the dev store.
-        if (hasPlan && chunks > 0) {
-            // 5. the status pill opens a menu with the six statuses
-            await h.ev(`document.querySelector('[data-jarvis-chunk-status]')?.click()`);
-            await h.ev("new Promise((r) => setTimeout(r, 200))");
-            // each item leads with a glyph span, so read the label span rather than the whole button
-            const menu = await h.ev(`(() => {
-                const m = document.querySelector('[data-jarvis-tracker-menu]');
-                return m ? [...m.querySelectorAll('button')].map((b) => b.querySelector('.flex-1')?.textContent.trim() ?? "") : null;
-            })()`);
-            await h.shot("cdp-shots/brief-inline-tracker-menu.png");
-            menuShadow = await paintEval(h, `return shadowVs(document.querySelector("[data-jarvis-tracker-menu]"), "shadow-popover-md");`);
-            // real keys again: the menu's Escape rung is a window-capture binding, and it must close the
-            // menu without also backing out of the surface
-            for (const type of ["keyDown", "keyUp"]) {
-                await h.cdp("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-            }
-            await h.ev("new Promise((r) => setTimeout(r, 300))");
-            const afterEsc = await h.ev(`(() => ({
-                menu: !!document.querySelector('[data-jarvis-tracker-menu]'),
-                brief: !!document.querySelector('[data-jarvis-region="brief"]'),
-                chunks: document.querySelectorAll('[data-jarvis-tracker-chunk]').length,
-            }))()`);
-            const six = ["pending", "active", "blocked", "deferred", "skipped", "done"];
-            steps.push({
-                step: "5. the status pill opens a menu listing all six statuses, and Escape closes only the menu",
-                ok:
-                    Array.isArray(menu) &&
-                    six.every((s) => menu.includes(s)) &&
-                    afterEsc.menu === false &&
-                    afterEsc.brief === true &&
-                    afterEsc.chunks === chunks,
-                detail: JSON.stringify({ menu, afterEsc }),
-            });
-
-            // 6. double-click renames in place, and Escape leaves the label untouched
-            await h.ev(`document.querySelector('[data-jarvis-tracker-chunk]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`);
-            await h.ev("new Promise((r) => setTimeout(r, 200))");
-            const renaming = await h.ev(`!!document.querySelector('[data-jarvis-rename-input]')`);
-            steps.push({ step: "6. double-clicking a chunk opens its rename input", ok: renaming === true, detail: String(renaming) });
-            await h.ev(`document.querySelector('[data-jarvis-rename-input]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-            await h.ev("new Promise((r) => setTimeout(r, 150))");
-
-            // 7. delete hides the row at once, and Undo brings it back without a write
-            const label = await h.ev(`document.querySelectorAll('[data-jarvis-tracker-chunk]').length > 1 ? document.querySelector('[data-jarvis-tracker-chunk]').getAttribute('data-jarvis-tracker-chunk') : null`);
-            if (label != null) {
-                const sel = `document.querySelector('[data-jarvis-tracker-chunk="' + CSS.escape(${JSON.stringify(label)}) + '"]')`;
-                await h.ev(`document.querySelector('[data-jarvis-chunk-status]')?.click()`);
-                await h.ev("new Promise((r) => setTimeout(r, 200))");
-                await h.ev(`[...document.querySelectorAll('[data-jarvis-tracker-menu] button')].find((b) => b.textContent.trim() === 'Delete chunk')?.click()`);
-                await h.ev("new Promise((r) => setTimeout(r, 200))");
-                const gone = await h.ev(`!${sel} && !!document.querySelector('[data-jarvis-toast-undo]')`);
-                await h.ev(`document.querySelector('[data-jarvis-toast-undo]')?.click()`);
-                await h.ev("new Promise((r) => setTimeout(r, 300))");
-                const back = await h.ev(`!!${sel}`);
-                steps.push({
-                    step: "7. delete hides the chunk behind an Undo toast, and Undo restores it",
-                    ok: gone === true && back === true,
-                    detail: JSON.stringify({ label, gone, back }),
-                });
-            } else {
-                steps.push(skipStep("7. delete hides the chunk behind an Undo toast, and Undo restores it", "the plan has one chunk"));
-            }
-
-            // 8. the footer's delete asks first
-            await h.ev(`document.querySelector('[data-jarvis-initiative-action="delete"]')?.click()`);
-            await h.ev("new Promise((r) => setTimeout(r, 200))");
-            const confirm = await h.ev(`document.querySelector('[data-jarvis-delete-confirm]')?.textContent ?? null`);
-            steps.push({
-                step: "8. deleting an initiative asks for confirmation first",
-                ok: typeof confirm === "string" && confirm.includes("Delete this initiative"),
-                detail: String(confirm),
-            });
-            await h.shot("cdp-shots/brief-inline-tracker-confirm.png");
-            await h.ev(`[...document.querySelectorAll('[data-jarvis-delete-confirm] button')].find((b) => b.textContent.trim() === 'Cancel')?.click()`);
-            await h.ev("new Promise((r) => setTimeout(r, 150))");
-        } else {
-            steps.push(skipStep("5-8. the editing layer: status menu, rename, delete + undo, delete confirm", "no initiative with chunks in this dev store"));
-        }
-
-        // 9. collapsing removes the chunk rows again, so a stale cursor cannot survive on one
-        await h.ev(`[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')][0]?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 500))");
-        const collapsed = await h.ev(`(() => ({
-            detail: !!document.querySelector('[data-jarvis-initiative-detail]'),
-            chunks: document.querySelectorAll('[data-jarvis-tracker-chunk]').length,
-        }))()`);
-        steps.push({
-            step: "9. collapsing the initiative removes its plan rows",
-            ok: collapsed.detail === false && collapsed.chunks === 0,
-            detail: JSON.stringify(collapsed),
-        });
-        steps.push(expandedFloor);
-        const menuStep = "10. the open tracker menu casts shadow-popover-md over no raw overlay";
-        steps.push(
-            menuShadow != null
-                ? { step: menuStep, ok: menuShadow.ok === true, detail: JSON.stringify(menuShadow) }
-                : skipStep(menuStep, "no initiative with chunks in this dev store - ui-drift renders the menu through the module")
-        );
-
-        // 11 + 12: the 11-05 Brief live pass, on the arranged initiative in live data at 1600x950. The filter finds
-        // it past the Initiatives window, which leads with whatever blocked initiatives the store holds.
-        await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
-        await actFixture(h, null);
-        await actFilter(h, TRACKER_SKIPPED);
-        const f10 = await lookEval(h, `
-            const row = () => ${actInitRow(TRACKER_SKIPPED)};
-            const found = await until(() => row() != null, 25000);
-            if (row() != null && row().getAttribute("aria-expanded") !== "true") row().click();
-            const detail = () => document.querySelector('[data-jarvis-initiative-detail]');
-            const facts = () => [...(detail()?.querySelectorAll("span") ?? [])].map(flat).find((t) => /^\\d+ chunks? · \\d+ done/.test(t)) ?? null;
-            await until(() => facts() != null, 10000);
-            return {
-                found,
-                facts: facts(),
-                progress: [...(row()?.querySelectorAll("span") ?? [])].map(flat).find((t) => /^\\d+\\/\\d+$/.test(t)) ?? null,
-            };
-        `);
-        await h.shot("cdp-shots/brief-inline-tracker-11-skipped.png");
-        const counted = /^(\d+) chunks? · (\d+) done · 1 skipped, not counted$/.exec(f10.facts ?? "");
-        const total = /^\d+\/(\d+)$/.exec(f10.progress ?? "")?.[1] ?? null;
-        steps.push({
-            step: "11. F10: at 1600x950 an initiative with a skipped chunk reads <n> chunks · <d> done · 1 skipped, not counted, its <n> the row's progress total",
-            ok: ctx.arrangeError == null && counted != null && counted[1] === total && counted[1] === "3" && counted[2] === "1",
-            detail: ctx.arrangeError ?? JSON.stringify(f10),
-        });
-
-        const f15 = await lookEval(h, `
-            const detail = document.querySelector('[data-jarvis-initiative-detail]');
-            const labels = [...(detail?.querySelectorAll('[data-jarvis-initiative-action]') ?? [])].map(flat);
-            detail?.querySelector('[data-jarvis-initiative-action="delete"]')?.click();
-            const confirm = () => document.querySelector('[data-jarvis-delete-confirm]');
-            await until(() => confirm() != null, 3000);
-            const confirmLabels = [...(confirm()?.querySelectorAll("button") ?? [])].map(flat);
-            [...(confirm()?.querySelectorAll("button") ?? [])].find((b) => flat(b) === "Cancel")?.click();
-            const closed = await until(() => confirm() == null, 3000);
-            return { labels, confirmLabels, closed };
-        `);
-        await actFilter(h, "");
-        steps.push({
-            step: "12. F15: at 1600x950 every tracker footer action and the delete confirm's buttons start with a capital",
-            ok:
-                TRACKER_FOOTER.every((l) => f15.labels.includes(l)) &&
-                [...f15.labels, ...f15.confirmLabels].every((l) => /^[A-Z]/.test(l)) &&
-                JSON.stringify(f15.confirmLabels) === JSON.stringify(["Cancel", "Delete"]) &&
-                f15.closed === true,
-            detail: JSON.stringify(f15),
-        });
-
-        return steps;
-    },
-    async teardown(h, ctx) {
-        await actFilter(h, "").catch(() => {});
-        await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
-        for (const effortoid of [ctx?.effortoid, ctx?.planoid].filter(Boolean)) {
-            await h.rpc("effortdelete", { effortoid }).catch((e) => {
-                console.error(`brief-inline-tracker teardown: delete the initiative ${effortoid} failed: ${e?.message ?? e}`);
-            });
-        }
-    },
-};
-
 // --- brief-act: the Brief helps you act on what it shows ------------------------------------------------
 // The 11-04 review's ten findings, one step each. A real initiative with two blocked chunks drives what writes:
 // its waiting rows (needs, newer note, Unblock / Done with undo), the open that lands on the chunk, and Move to
@@ -359,7 +33,21 @@ const ACT_STAGED = "verify brief-act stages";
 const ACT_ARCHIVED = "verify brief-act archived";
 const actInitRow = (title) =>
     `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => (r.innerText || "").includes(${JSON.stringify(title)}))`;
-const ACT_OPEN_INIT = `document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')`;
+// the initiative row whose tab Hub's pane shows
+const ACT_OPEN_INIT = `document.querySelector('[data-jarvis-brief-row="initiative"][aria-pressed="true"]')`;
+// the chunk open on the shown initiative tab's Plan, by label, inside a lookEval
+const actOpenChunk = (label) =>
+    `[...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-plan] button[aria-expanded="true"]')].find((b) => flat(b).includes(${JSON.stringify(label)}))`;
+// a Plan row of the shown initiative tab, by label, inside a lookEval
+const actPlanRow = (label) =>
+    `[...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-plan] [role="listitem"]')].find((r) => flat(r).includes(${JSON.stringify(label)}))`;
+// lands a chunk target through the router, as a run row's chunk link does, inside a lookEval
+const actLandChunk = (oref, chunk) => `
+    const nav = document.querySelector("nav");
+    const fiber = nav && Object.keys(nav).find((k) => k.startsWith("__reactFiber$"));
+    let model = null;
+    for (let f = fiber ? nav[fiber] : null; f && model == null; f = f.return) if (f.memoizedProps?.model?.pendingLaunchesAtom) model = f.memoizedProps.model;
+    await (await mod("app/view/jarvis/openref.ts")).openTarget(model, { kind: "effort", effortId: ${JSON.stringify(oref)}.replace(/^effort:/, ""), chunk: ${JSON.stringify(chunk)} });`;
 // opens an initiative row's context menu and clicks one of its top-level items
 async function actMenuClick(h, title, label) {
     return lookEval(h, `
@@ -418,10 +106,10 @@ async function actFixture(h, name) {
     await h.ev("new Promise((r) => setTimeout(r, 700))");
 }
 
-// History, the popover under the Behind you line, left open or closed
-const ACT_HISTORY = `document.querySelector('[data-jarvis-history]')`;
-async function actHistory(h, open) {
-    await h.ev(`document.querySelector('[data-jarvis-behind="history"][aria-expanded="${!open}"]')?.click()`);
+// History, the rest tab of Hub's pane, shown by the Behind you line's History button
+const ACT_HISTORY = `document.querySelector('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]')`;
+async function actHistory(h) {
+    await h.ev(`document.querySelector('[data-jarvis-behind="history"]')?.click()`);
     await h.ev("new Promise((r) => setTimeout(r, 600))");
 }
 
@@ -515,7 +203,7 @@ export const briefAct = {
                     { op: "setChunkStatus", chunk: "act-settle", status: "blocked", note: "needs: a settle check" },
                 ],
             });
-            // a real run: its channel hosts the run sheet of step 24, and step 27 stops it
+            // a real run: step 27 stops it
             ctx.cwd = mkdtempSync(join(tmpdir(), "verify-brief-act-"));
             await arrangeFixtureRun(h, ctx, "brief-act", "brief-act lead");
         } catch (e) {
@@ -556,26 +244,24 @@ export const briefAct = {
         });
         await h.shot("cdp-shots/brief-act-waiting-live.png");
 
-        // 2. opening the row lands on the chunk in its initiative's plan, notes open, no sheet
+        // 2. opening the row lands on the chunk: its initiative's tab, on Plan, the chunk open with its notes
         await h.ev(`(${actQueueRow("act-label")})?.click()`);
         const landed = await lookEval(h, `
-            await until(() => document.querySelector('[data-jarvis-chunk-sidebar]') != null, 6000);
-            const side = document.querySelector('[data-jarvis-chunk-sidebar]');
-            const chunk = document.querySelector('[data-jarvis-tracker-chunk="act-label"]');
+            await until(() => ${actOpenChunk("act-label")} != null, 6000);
+            await nap(300);
             return {
-                sidebar: (side?.innerText || "").includes("act-label"),
-                reason: (side?.innerText || "").includes("needs: the G4 label"),
-                pressed: chunk?.getAttribute("aria-pressed") ?? null,
-                sheet: !!document.querySelector('[data-jarvis-brief-sheet]'),
+                open: ${actOpenChunk("act-label")} != null,
+                reason: flat(${actPlanRow("act-label")}).includes("needs: the G4 label"),
+                row: flat(${ACT_OPEN_INIT}),
             };
         `);
         steps.push({
-            step: "2. opening a blocked chunk's row lands on that chunk with its notes, not the initiative's top",
-            ok: landed.sidebar && landed.reason && landed.pressed === "true" && landed.sheet === false,
+            step: "2. opening a blocked chunk's row lands on that chunk on its initiative's Plan, notes open, the row selected",
+            ok: landed.open && landed.reason && landed.row.includes(ACT_EFFORT),
             detail: JSON.stringify(landed),
         });
         await h.shot("cdp-shots/brief-act-landed.png");
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
+        await hubRest(h);
 
         // 3. Unblock writes pending, its undo blocks it again with what it needs; Done finishes the other. Opening the
         // row closed the tray.
@@ -665,7 +351,7 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 6. the filter reaches rows behind Initiatives' and Runs' folds, and History's
-        await actHistory(h, true);
+        await actHistory(h);
         await actFilter(h, "hypothesis tracker");
         const hitInit = await h.ev(`[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].some((r) => (r.innerText || "").includes("Fold-hidden hypothesis tracker"))`);
         await actFilter(h, "dag-motion");
@@ -718,7 +404,6 @@ export const briefAct = {
             detail: JSON.stringify(behind.shipped),
         });
         await h.shot("cdp-shots/brief-act-behind.png");
-        await actHistory(h, false);
 
         // 10. the pet: the rows end with its reach of room so the last row scrolls clear of it, and Where we
         // were closes once the rows are scrolled by hand (a wheel; a scroll alone no longer closes it, F20)
@@ -835,7 +520,7 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 15 + 16. History: newest first across projects, and it lists every folded line
-        await actHistory(h, true);
+        await actHistory(h);
         const behindRows = await h.ev(`[...(${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row="delta"]') ?? [])]
             .map((r) => (r.innerText || "").replace(/\\s+/g, " ").trim())`);
         steps.push({
@@ -877,10 +562,9 @@ export const briefAct = {
             detail: JSON.stringify(noMatch),
         });
 
-        // 18. Runs' head shows only that region, without the Behind you line or its open History; a second press
-        // shows all of them, History closed
-        const shown = `[...document.querySelectorAll('[data-jarvis-brief-region], [data-jarvis-behind-line], [data-jarvis-history]')]
-            .map((s) => s.dataset.jarvisBriefRegion ?? ("jarvisHistory" in s.dataset ? "history" : "line"))`;
+        // 18. Runs' head shows only that region, without the Behind you line; a second press shows all of them
+        const shown = `[...document.querySelectorAll('[data-jarvis-brief-region], [data-jarvis-behind-line]')]
+            .map((s) => s.dataset.jarvisBriefRegion ?? "line")`;
         const runsHead = `document.querySelector('[data-jarvis-brief-region="sessions"] button[aria-pressed]')`;
         await h.ev(`${runsHead}?.click()`);
         await h.ev("new Promise((r) => setTimeout(r, 400))");
@@ -928,8 +612,8 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 20. live: mark seen empties History's new rows at the click; its Undo brings them back
-        await actHistory(h, true);
-        const deltaN = `document.querySelectorAll('[data-jarvis-history] [data-jarvis-brief-row="delta"]').length`;
+        await actHistory(h);
+        const deltaN = `document.querySelectorAll('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history] [data-jarvis-brief-row="delta"]').length`;
         const seen = await lookEval(h, `
             await until(() => ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
             const before = ${deltaN};
@@ -944,7 +628,6 @@ export const briefAct = {
             const back = await until(() => ${deltaN} > 0, 20000);
             return { back, n: ${deltaN} };
         `);
-        await actHistory(h, false);
         steps.push({
             step: "20. F14: mark seen empties History's new rows at the click, and its Undo restores them",
             ok: seen.before > 0 && seen.emptied && unseen.back,
@@ -1039,71 +722,6 @@ export const briefAct = {
         });
         await h.ev(`document.querySelector('[data-jarvis-brief-region="sessions"]')?.scrollIntoView({ block: "start" })`);
         await h.shot("cdp-shots/brief-act-23-live-chips.png");
-
-        // 24. a run sheet on a shipped run steps through every run History lists, and once it closes, History's cursor
-        // is on the run it last showed. The fixture's runs exist only on this page, so they ride a real channel's run
-        // list, and the scenario lands the sheet on each one as the router would.
-        const SHIPPED_RUNS = ["r-review-shipped", ...Array.from({ length: 4 }, (_, i) => `r-review-shipped-${i + 1}`)];
-        const f16 = await lookEval(h, `${ACT_BRIEF_LIB}
-            const ch = ${JSON.stringify(ctx.channelId ?? "")};
-            const ids = ${JSON.stringify(SHIPPED_RUNS)};
-            const { activeChannelIdAtom, activeChannelAtom, activeChannelRunsAtom } = await mod("app/view/agents/channelsstore.ts");
-            const { activeSubjectAtom, activeRunIdAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
-            const { briefSheetOpenAtom, briefRunListAtom } = await mod("app/view/jarvis/jarvisstore.ts");
-            globalStore.set(activeChannelIdAtom, ch);
-            const loaded = await until(() => globalStore.get(activeChannelAtom) != null && globalStore.get(activeChannelRunsAtom).length > 0, 15000);
-            const real = globalStore.get(activeChannelRunsAtom)[0];
-            globalStore.set(activeChannelRunsAtom, ids.map((id) => ({ ...real, id, status: "done", mode: "quick" })));
-            globalStore.set(activeRunIdAtom, { [ch]: ids[0] });
-            globalStore.set(activeSubjectAtom, { kind: "channel", id: ch });
-            globalStore.set(briefSheetOpenAtom, true);
-            await nap(700);
-            const list = globalStore.get(briefRunListAtom);
-            const navN = globalStore.get(listNavAtom)?.navigableIds.length ?? 0;
-            const stepped = [];
-            for (let i = 1; i <= 3; i++) {
-                const c = globalStore.get(listNavAtom);
-                const next = c.navigableIds[c.navigableIds.indexOf(c.cursorId) + 1];
-                stepped.push(next);
-                c.setCursor(next);
-                globalStore.set(activeRunIdAtom, { [ch]: ids[i] });
-                await nap(500);
-            }
-            return { loaded, list, navN, stepped };
-        `);
-        await lookEval(h, `
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const { activeChannelIdAtom } = await mod("app/view/agents/channelsstore.ts");
-            const { clearSubject } = await mod("app/view/jarvis/jarvissubjectstore.ts");
-            const { briefSheetOpenAtom } = await mod("app/view/jarvis/jarvisstore.ts");
-            globalStore.set(briefSheetOpenAtom, false);
-            clearSubject();
-            globalStore.set(activeChannelIdAtom, undefined);
-            await nap(400);
-        `);
-        await actHistory(h, true);
-        const f16row = await h.ev(`(() => {
-            const cur = ${ACT_HISTORY}?.querySelector('[data-jarvis-brief-cursor="true"]');
-            return {
-                cursor: (cur?.innerText || "").replace(/\\s+/g, " ").trim(),
-                row: cur?.dataset.jarvisBriefRow ?? null,
-                drawn: ${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row="shipped"]').length ?? 0,
-            };
-        })()`);
-        await h.shot("cdp-shots/brief-act-24-shipped-cursor.png");
-        await actHistory(h, false);
-        steps.push({
-            step: "24. F16: a run sheet on a shipped run steps through every run History lists, and leaves History's cursor on the fourth",
-            ok:
-                ctx.arrangeError == null &&
-                f16.loaded &&
-                JSON.stringify(f16.list) === JSON.stringify(SHIPPED_RUNS) &&
-                f16.navN === SHIPPED_RUNS.length &&
-                f16row.row === "shipped" &&
-                f16row.cursor.includes("Review shipped run 3") &&
-                f16row.drawn === SHIPPED_RUNS.length,
-            detail: ctx.arrangeError ?? JSON.stringify({ ...f16, ...f16row }),
-        });
 
         // 25. a partial snapshot says which legs it could not read, and the regions they feed say so instead of
         // claiming nothing is there
@@ -1240,35 +858,32 @@ export const briefAct = {
         const f3 = await lookEval(h, `
             const found = await until(() => ${actQueueRow("act-label")} != null, 30000);
             ${actQueueRow("act-label")}?.click();
-            const landed = await until(() => (document.querySelector('[data-jarvis-chunk-sidebar]')?.innerText || "").includes("act-label"), 6000);
+            const landed = await until(() => ${actOpenChunk("act-label")} != null, 6000);
             await nap(300);
             return {
                 found,
                 landed,
                 filter: document.querySelector('[data-jarvis-brief-filter]')?.value ?? null,
-                pressed: document.querySelector('[data-jarvis-tracker-chunk="act-label"]')?.getAttribute("aria-pressed") ?? null,
                 open: flat(${ACT_OPEN_INIT}),
             };
         `);
         await h.shot("cdp-shots/brief-act-28-filter-landing.png");
         steps.push({
-            step: "28. F3: with a filter that matches a Waiting row's needs but not its initiative, opening the row lands on its chunk and clears the filter",
-            ok: ctx.initError == null && f3.found && f3.landed && f3.filter === "" && f3.pressed === "true" && f3.open.includes(ACT_EFFORT),
+            step: "28. F3: with a filter that matches a Waiting row's needs but not its initiative, opening the row lands on its chunk, clears the filter and selects the initiative's row",
+            ok: ctx.initError == null && f3.found && f3.landed && f3.filter === "" && f3.open.includes(ACT_EFFORT),
             detail: ctx.initError ?? JSON.stringify(f3),
         });
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
+        await hubRest(h);
 
-        // 29. the ↳ reveal on an archived initiative turns Show archived on and opens its plan on the chunk
+        // 29. a chunk link on an archived initiative turns Show archived on and opens its tab on the chunk
         await h.ev(`document.querySelector('[data-jarvis-brief-archived="hide"]')?.click()`);
         const f4 = await lookEval(h, `
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
             const { loadArchivedEfforts } = await mod("app/view/jarvis/effortstore.ts");
-            const { briefRevealChunkAtom } = await mod("app/view/jarvis/jarvisstore.ts");
             await loadArchivedEfforts();
             await nap(300);
             const hiddenBefore = document.querySelector('[data-jarvis-brief-archived="hide"]') == null && ${actInitRow(ACT_ARCHIVED)} == null;
-            globalStore.get(briefRevealChunkAtom)?.(${JSON.stringify(archivedOref)}, "arch-two");
-            const landed = await until(() => document.querySelector('[data-jarvis-tracker-chunk="arch-two"]')?.getAttribute("aria-pressed") === "true", 6000);
+            ${actLandChunk(archivedOref, "arch-two")}
+            const landed = await until(() => ${actOpenChunk("arch-two")} != null && ${ACT_OPEN_INIT} != null, 6000);
             await nap(300);
             return {
                 hiddenBefore,
@@ -1280,124 +895,66 @@ export const briefAct = {
         await h.ev(`${ACT_OPEN_INIT}?.scrollIntoView({ block: "center" })`);
         await h.shot("cdp-shots/brief-act-29-archived-reveal.png");
         steps.push({
-            step: "29. F4: the ↳ reveal on an archived initiative turns Show archived on and opens its plan on the chunk",
+            step: "29. F4: a chunk link on an archived initiative turns Show archived on, selects its row and opens its tab on the chunk",
             ok: f4.hiddenBefore && f4.landed && f4.showing && f4.open.includes(ACT_ARCHIVED),
             detail: JSON.stringify(f4),
         });
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
+        await hubRest(h);
         await h.ev(`document.querySelector('[data-jarvis-brief-archived="hide"]')?.click()`);
 
-        // 30. a plan whose first load fails shows the error and Retry in place of the loading line; Retry loads it
-        const PLAN_REFUSED = "verify: the plan read was refused";
-        await actFilter(h, ACT_STAGED);
-        await actUncache(h, stagedOref);
-        await failRpc(h, "EffortGetCommand", PLAN_REFUSED);
-        const f13 = await lookEval(h, `
-            await until(() => ${actInitRow(ACT_STAGED)} != null, 30000);
-            ${actInitRow(ACT_STAGED)}?.click();
-            const shown = await until(() => document.querySelector('[data-jarvis-initiative-detail="error"]') != null, 6000);
-            return {
-                shown,
-                text: flat(document.querySelector('[data-jarvis-initiative-detail="error"]')),
-                retry: document.querySelector('[data-jarvis-plan-retry]') != null,
-                loading: document.querySelector('[data-jarvis-initiative-detail="loading"]') != null,
-            };
-        `);
-        await h.shot("cdp-shots/brief-act-30-plan-error.png");
-        await releaseRpc(h, "EffortGetCommand");
-        // the retried read waits on a gate rather than holdRpc's never-settling promise, so the Retry's own load
-        // is the one that draws the plan once the gate opens
-        const retrying = await lookEval(h, `
-            const { RpcApi } = await mod("app/store/wshclientapi.ts");
-            const real = RpcApi.EffortGetCommand;
-            let open;
-            const gate = new Promise((r) => (open = r));
-            window.__planRetryGate = () => { RpcApi.EffortGetCommand = real; open(); };
-            RpcApi.EffortGetCommand = (...args) => gate.then(() => real.apply(RpcApi, args));
-            document.querySelector('[data-jarvis-plan-retry]')?.click();
-            const loading = await until(() => document.querySelector('[data-jarvis-initiative-detail="loading"]') != null, 6000);
-            return { loading, error: document.querySelector('[data-jarvis-initiative-detail="error"]') != null };
-        `);
-        await h.shot("cdp-shots/brief-act-30-plan-retrying.png");
-        const f13b = await lookEval(h, `
-            window.__planRetryGate?.();
-            delete window.__planRetryGate;
-            const drawn = await until(() => document.querySelector('[data-jarvis-tracker-stage]') != null, 10000);
-            return { drawn, error: document.querySelector('[data-jarvis-initiative-detail="error"]') != null };
-        `);
-        await h.shot("cdp-shots/brief-act-30-plan-retried.png");
-        steps.push({
-            step: "30. F13: an initiative whose plan fails to load shows the error with Retry, and Retry draws the plan, showing the plan loading while it retries",
-            ok:
-                f13.shown &&
-                f13.text.includes(PLAN_REFUSED) &&
-                f13.retry &&
-                !f13.loading &&
-                retrying.loading &&
-                !retrying.error &&
-                f13b.drawn &&
-                !f13b.error,
-            detail: JSON.stringify({ ...f13, retrying, retried: f13b }),
-        });
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
-
-        // 31. Details asked of an unloaded initiative, which is then collapsed, does not open on the next one
+        // 31. Details asked from the row menu of an initiative whose tab is still loading, left for another initiative
+        // before it loads, does not show there
         await actFilter(h, "verify brief-act");
         await actUncache(h, stagedOref);
         await holdRpc(h, "EffortGetCommand");
         const f19menu = await actMenuClick(h, ACT_STAGED, "Details");
         await h.ev("new Promise((r) => setTimeout(r, 400))");
-        const f19loading = await h.ev(`document.querySelector('[data-jarvis-initiative-detail="loading"]') != null`);
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
-        await releaseRpc(h, "EffortGetCommand");
+        const f19loading = await h.ev(
+            `document.querySelector('${HUB_PANE_SEL} [data-hub-initiative=${JSON.stringify(ctx.stagedoid ?? "")}]:not([data-hub-initiative-view])') != null`
+        );
         const f19 = await lookEval(h, `
-            await nap(400);
             ${actInitRow(ACT_EFFORT)}?.click();
-            const drawn = await until(() => document.querySelector('[data-jarvis-tracker-chunk="act-soak"]') != null, 10000);
+            const drawn = await until(() => ${actPlanRow("act-soak")} != null, 10000);
             await nap(600);
             return { drawn, open: flat(${ACT_OPEN_INIT}), form: document.querySelector('[data-effort-field]') != null };
         `);
+        await releaseRpc(h, "EffortGetCommand");
         await h.shot("cdp-shots/brief-act-31-no-stray-details.png");
         steps.push({
-            step: "31. F19: Details from the menu of an unloaded initiative, collapsed before it loads, does not show on the next initiative opened",
+            step: "31. F19: Details from the menu of an initiative whose tab is still loading, left for another before it loads, does not show on the next initiative opened",
             ok: f19menu.clicked && f19loading && f19.drawn && f19.open.includes(ACT_EFFORT) && !f19.form,
             detail: JSON.stringify({ menu: f19menu, loading: f19loading, ...f19 }),
         });
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
+        await hubRest(h);
         await actFilter(h, "");
 
-        // 32. with Alpha's only chunk waiting out its delete, landing on st-c unfolds Beta (folded: all done) under the
-        // cursor. The delete is scheduled as the plan's Delete schedules it, then undone inside its window.
+        // 32. with st-a waiting out its delete, landing on st-c opens it on Plan, where st-a is gone; Undo keeps the chunk.
+        // The delete is scheduled as Plan's Delete schedules it, then undone inside its window.
         const f21 = await lookEval(h, `
             const { globalStore } = await mod("app/store/jotaiStore.ts");
             const { briefUndo, chunkKey } = await mod("app/view/jarvis/briefundo.ts");
             const { loadEffortDetail, removeChunks, effortChunkRows, effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
-            const { briefRevealChunkAtom } = await mod("app/view/jarvis/jarvisstore.ts");
             const oref = ${JSON.stringify(stagedOref)};
             await loadEffortDetail(oref);
             const plan = effortChunkRows(globalStore.get(effortDetailAtom).get(oref));
             briefUndo.schedule([chunkKey(oref, "st-a")], "Deleted “st-a”", () => removeChunks(oref, plan, ["st-a"]));
-            globalStore.get(briefRevealChunkAtom)?.(oref, "st-c");
-            const landed = await until(() => document.querySelector('[data-jarvis-tracker-chunk="st-c"]')?.getAttribute("aria-pressed") === "true", 3000);
-            return {
-                landed,
-                beta: document.querySelector('[data-jarvis-tracker-stage="Beta"]')?.getAttribute("aria-expanded") ?? null,
-                alpha: document.querySelector('[data-jarvis-tracker-stage="Alpha"]') != null,
-            };
+            ${actLandChunk(stagedOref, "st-c")}
+            const landed = await until(() => ${actOpenChunk("st-c")} != null, 3000);
+            return { landed, gone: ${actPlanRow("st-a")} == null };
         `);
         await h.shot("cdp-shots/brief-act-32-pending-delete-landing.png");
         const f21undo = await lookEval(h, `
             document.querySelector('[data-jarvis-toast-undo]')?.click();
-            const back = await until(() => document.querySelector('[data-jarvis-tracker-stage="Alpha"]') != null, 3000);
+            const back = await until(() => ${actPlanRow("st-a")} != null, 3000);
             return { back };
         `);
         const kept = await actChunk(h, ctx.stagedoid, "st-a");
         steps.push({
-            step: "32. F21: with the first stage's only chunk pending delete, landing on a later stage's chunk unfolds that stage with the cursor on it; Undo keeps the chunk",
-            ok: f21.landed && f21.beta === "true" && !f21.alpha && f21undo.back && kept != null,
+            step: "32. F21: with a chunk pending delete, landing on a later chunk opens that one on Plan, the pending one gone; Undo keeps it",
+            ok: f21.landed && f21.gone && f21undo.back && kept != null,
             detail: JSON.stringify({ ...f21, undo: f21undo, kept: kept?.label ?? null }),
         });
-        await h.ev(`${ACT_OPEN_INIT}?.click()`);
+        await hubRest(h);
 
         // 33. a Pause the server refuses shows an error toast, and no "Paused"
         const MUTATE_REFUSED = "verify: the pause was refused";
@@ -1420,7 +977,7 @@ export const briefAct = {
         });
         await actFilter(h, "");
 
-        // 34. a status change from the record peek that the server refuses names the reason in an error toast. The
+        // 34. a status change from the record tab that the server refuses names the reason in an error toast. The
         // refused write leaves whichever record it opens unchanged.
         const STATUS_REFUSED = "verify: the status write was refused";
         await actClearToast(h);
@@ -1429,33 +986,34 @@ export const briefAct = {
             const { globalStore } = await mod("app/store/jotaiStore.ts");
             const { RpcApi } = await mod("app/store/wshclientapi.ts");
             const { TabRpcClient } = await mod("app/store/wshrpcutil.ts");
-            const { briefPeekRecordAtom } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { openHubTab } = await mod("app/view/jarvis/jarvisstore.ts");
             const spaces = (await RpcApi.ListDossiersCommand(TabRpcClient))?.spaces ?? [];
             const record = (spaces.find((s) => s.id === "verify-brief-act-do-nothing") ?? spaces[0])?.id ?? null;
             if (record == null) return { record };
-            globalStore.set(briefPeekRecordAtom, record);
-            const band = '[data-jarvis-brief-band="peek"]';
+            openHubTab({ kind: "record", dossierId: record });
+            const band = '${HUB_PANE_SEL} [data-jarvis-peek-record]';
             await until(() => document.querySelector(band + ' [data-jarvis-peek-status-toggle]') != null, 10000);
             const pick = [...document.querySelectorAll(band + ' button[data-jarvis-peek-status]')].find((b) => ["active", "paused"].includes(b.dataset.jarvisPeekStatus));
             const status = pick?.dataset.jarvisPeekStatus ?? null;
             pick?.click();
             const shown = await until(() => document.querySelector('[data-jarvis-brief-toast="error"]') != null, 5000);
             await nap(300);
-            // the toast answers the open peek, so it must draw above the dialog scrim, not under it
+            // the toast answers the open record tab, so it must draw above the pane, not under it
             const el = document.querySelector("[data-jarvis-brief-toast]");
             const r = el?.getBoundingClientRect();
             const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
             const onTop = hit?.closest("[data-jarvis-brief-toast]") != null;
+            window.__actRecord = record;
             return { record, status, shown, onTop, toast: flat(el) };
         `);
         await h.shot("cdp-shots/brief-act-34-status-refused.png");
         await releaseRpc(h, "SetDossierStatusCommand");
         await lookEval(h, `
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            globalStore.set((await mod("app/view/jarvis/jarvisstore.ts")).briefPeekRecordAtom, null);
+            const { closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
+            closeWorkspaceTab("hub", "record:" + window.__actRecord);
         `);
         steps.push({
-            step: "34. F12: a status change from the record peek that the server refuses shows an error toast naming the reason, drawn above the peek",
+            step: "34. F12: a status change from the record tab that the server refuses shows an error toast naming the reason, drawn above the pane",
             ok: f12.record != null && f12.status != null && f12.shown && f12.onTop === true && f12.toast.includes("Couldn't set the record's status") && f12.toast.includes(STATUS_REFUSED),
             detail: JSON.stringify(f12),
         });
@@ -1631,13 +1189,12 @@ export const briefAct = {
         // 41. a shipped run's History row is titled by its report's H1, not its goal, so its tooltip is short too
         await actFixture(h, "act");
         await actFilter(h, "");
-        await actHistory(h, true);
+        await actHistory(h);
         const f4ship = await h.ev(`(() => {
             const row = ${ACT_HISTORY}?.querySelector('[data-jarvis-brief-row="shipped"]');
             return { text: (row?.textContent || "").replace(/\\s+/g, " ").trim(), attr: row?.getAttribute("title") ?? "" };
         })()`);
         await h.shot("cdp-shots/brief-act-41-shipped-title.png");
-        await actHistory(h, false);
         await actFixture(h, null);
         steps.push({
             step: "41. F4: a shipped run whose report has an H1 is titled by that H1, and its tooltip is under 200 characters",
@@ -1681,13 +1238,14 @@ export const briefAct = {
                 ? {}
                 : await lookEval(h, `
             const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const { briefPeekRecordAtom } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { openHubTab } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
             const { recordRunsAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
             const id = ${JSON.stringify(ctx.titled.recordId)};
             const goal = ${JSON.stringify(ACT_RECORD_GOAL)};
             const h1 = ${JSON.stringify(ACT_RECORD_H1)};
-            const peek = '[data-jarvis-brief-band="peek"]';
-            globalStore.set(briefPeekRecordAtom, id);
+            const peek = '${HUB_PANE_SEL} [data-jarvis-peek-record]';
+            openHubTab({ kind: "record", dossierId: id });
             const runRow = peek + ' [data-jarvis-peek-run="' + ${JSON.stringify(ctx.titled.runId)} + '"]';
             const loaded = await until(() => document.querySelector(runRow) != null, 15000);
             const title = () => flat(document.querySelector(peek + " [data-jarvis-peek-title]"));
@@ -1701,16 +1259,16 @@ export const briefAct = {
             await until(() => title() === h1, 3000);
             const reported = title();
             globalStore.set(recordRunsAtom, { ...globalStore.get(recordRunsAtom), [id]: runs });
-            globalStore.set(briefPeekRecordAtom, null);
+            closeWorkspaceTab("hub", "record:" + id);
             return { loaded, fallback, reported, runs: runs.length };
         `);
         steps.push({
-            step: "42. F4: a record whose objective has a ; mid-sentence titles its peek with the whole lead sentence, not cut at the ;",
+            step: "42. F4: a record whose objective has a ; mid-sentence titles its tab's body with the whole lead sentence, not cut at the ;",
             ok: ctx.titled.error == null && f4rec.loaded === true && f4rec.fallback === ACT_RECORD_HEAD && !f4rec.fallback.endsWith(";"),
             detail: ctx.titled.error ?? JSON.stringify({ record: ctx.titled.recordId, ...f4rec }),
         });
         steps.push({
-            step: "43. F4: once the record's origin run has a report, the record peek's title is that report's H1",
+            step: "43. F4: once the record's origin run has a report, the record tab's title is that report's H1",
             ok: ctx.titled.error == null && f4rec.reported === ACT_RECORD_H1,
             detail: ctx.titled.error ?? JSON.stringify(f4rec),
         });

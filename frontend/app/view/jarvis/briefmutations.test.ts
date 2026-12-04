@@ -6,9 +6,7 @@ import {
     effortOps,
     moveToProjectItems,
     mutationRunner,
-    openChunkInPlan,
     revealChanges,
-    stepTarget,
     trackerEdits,
     type EffortWrites,
     type MutationDeps,
@@ -16,7 +14,6 @@ import {
 import { chunkKey, effortKey } from "./briefundo";
 import { buildEffortCard } from "./effortmodel";
 import type { ChunkRowModel } from "./effortstore";
-import { chunkRowId, stageRowId } from "./inlinetracker";
 
 const OREF = "effort:e1";
 const LINE = "initiatives:" + OREF;
@@ -58,7 +55,6 @@ function fakeDeps() {
         run: vi.fn((fn: () => Promise<void>) => void fn()),
         setError: vi.fn(),
         closeInitiative: vi.fn(),
-        rowRenamed: vi.fn(),
     } satisfies MutationDeps;
     return deps;
 }
@@ -360,27 +356,6 @@ describe("trackerEdits", () => {
     });
 });
 
-describe("stepTarget", () => {
-    const step = (label: string, dir: "prev" | "next", pending = new Set<string>()) =>
-        stepTarget({ chunks: plan, pendingDeletes: pending, oref: OREF, lineId: LINE, label, dir });
-
-    it("lands on the next chunk and unfolds the stage run it sits in", () => {
-        expect(step("b", "next")).toEqual({ stageId: stageRowId(LINE, "B", 1), cursorId: chunkRowId(LINE, "c") });
-    });
-
-    it("skips a chunk waiting out its delete", () => {
-        expect(step("a", "next", new Set([chunkKey(OREF, "b")]))).toEqual({
-            stageId: stageRowId(LINE, "B", 1),
-            cursorId: chunkRowId(LINE, "c"),
-        });
-    });
-
-    it("has nowhere to go past either end", () => {
-        expect(step("a", "prev")).toBeNull();
-        expect(step("c", "next")).toBeNull();
-    });
-});
-
 describe("revealChanges", () => {
     const DAY = 24 * 60 * 60 * 1000;
     const NOW = 100 * DAY;
@@ -460,94 +435,10 @@ describe("revealChanges", () => {
     });
 });
 
-describe("openChunkInPlan", () => {
-    function revealDeps(chunks: ChunkRowModel[], pending = new Set<string>()) {
-        const calls: string[] = [];
-        return {
-            calls,
-            deps: {
-                closeSheet: vi.fn(() => void calls.push("close")),
-                showInitiative: vi.fn((oref: string) => void calls.push("show " + oref)),
-                openNotes: vi.fn((id: string) => void calls.push("notes " + id)),
-                openInitiative: vi.fn((id: string) => void calls.push("open " + id)),
-                setCursor: vi.fn((id: string) => void calls.push("cursor " + id)),
-                loadPlan: vi.fn(async () => {
-                    calls.push("load");
-                    return chunks;
-                }),
-                pendingDeletes: () => pending,
-                openStage: vi.fn((id: string) => void calls.push("stage " + id)),
-            },
-        };
-    }
-
-    // trackerRows numbers stage runs without pending deletes, so a stage emptied by one shifts the rest
-    it("opens the stage trackerRows draws when an earlier stage is pending delete", async () => {
-        const plan2 = [chunk("a", "A"), chunk("b", "B"), chunk("c", "C")];
-        const { deps } = revealDeps(plan2, new Set([chunkKey(OREF, "a")]));
-        await openChunkInPlan(deps, OREF, "c");
-        expect(deps.openStage).toHaveBeenCalledWith(stageRowId(LINE, "C", 1));
-    });
-
-    it("stops, opening no stage, when the plan fails to load", async () => {
-        const { deps } = revealDeps(plan);
-        deps.loadPlan = vi.fn(() => Promise.reject(new Error("timeout")));
-        await openChunkInPlan(deps, OREF, "c");
-        expect(deps.openStage).not.toHaveBeenCalled();
-    });
-
-    it("opens the initiative on the chunk, then unfolds the chunk's stage once the plan loads", async () => {
-        const { calls, deps } = revealDeps(plan);
-        await openChunkInPlan(deps, OREF, "c");
-        expect(calls).toEqual([
-            "close",
-            "show " + OREF,
-            "open " + LINE,
-            "cursor " + chunkRowId(LINE, "c"),
-            "load",
-            "stage " + stageRowId(LINE, "B", 1),
-        ]);
-        expect(deps.loadPlan).toHaveBeenCalledWith(OREF);
-        expect(deps.openNotes).not.toHaveBeenCalled();
-    });
-
-    it("opens the chunk's notes when asked, as a blocked chunk's waiting row does", async () => {
-        const { deps } = revealDeps(plan);
-        await openChunkInPlan(deps, OREF, "c", true);
-        expect(deps.openNotes).toHaveBeenCalledWith(chunkRowId(LINE, "c"));
-    });
-
-    it("unfolds nothing when the plan has no such chunk", async () => {
-        const { deps } = revealDeps(plan);
-        await openChunkInPlan(deps, OREF, "gone");
-        expect(deps.openStage).not.toHaveBeenCalled();
-    });
-});
-
 describe("renaming a chunk", () => {
-    it("moves the Brief's hold on the chunk's row id to the new label once the rename lands", async () => {
+    it("renames it on the plan it was drawn from", () => {
         const deps = fakeDeps();
         editsFor(deps).onRenameChunk("b", " b2 ");
         expect(deps.store.renameChunk).toHaveBeenCalledWith(OREF, plan, "b", " b2 ");
-        await flush();
-        const line = "initiatives:" + OREF;
-        expect(deps.rowRenamed).toHaveBeenCalledWith(`${line}/chunk:b`, `${line}/chunk:b2`);
-    });
-
-    it("moves a stage row's cursor and fold to the renamed stage once the rename lands", async () => {
-        const deps = fakeDeps();
-        editsFor(deps).onRenameStage(1, " Beta ");
-        await flush();
-        const line = "initiatives:" + OREF;
-        expect(deps.rowRenamed).toHaveBeenCalledWith(`${line}/stage:1:B`, `${line}/stage:1:Beta`);
-    });
-
-    it("leaves the hold alone when the rename is refused", async () => {
-        const deps = fakeDeps();
-        deps.store.renameChunk = vi.fn(() => Promise.reject(new Error("taken")));
-        deps.run = vi.fn((fn: () => Promise<void>) => void fn().catch(() => {}));
-        editsFor(deps).onRenameChunk("b", "c");
-        await flush();
-        expect(deps.rowRenamed).not.toHaveBeenCalled();
     });
 });

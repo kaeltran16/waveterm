@@ -31,6 +31,7 @@ import {
     seedConductorRow,
     updateWorkspaceTab,
     workspaceAtom,
+    workspaceWidthAtom,
 } from "./workspacestore";
 
 export function CockpitZoom({
@@ -125,9 +126,11 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
                     <WorkspacePane
                         key="workspace"
                         model={model}
+                        paneKey={agent.id}
                         agent={agent}
                         ws={ws}
                         availablePx={rowRect?.width ?? null}
+                        widthAtom={workspaceWidthAtom}
                     />
                 ) : null}
             </AnimatePresence>

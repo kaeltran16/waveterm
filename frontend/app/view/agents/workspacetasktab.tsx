@@ -21,9 +21,11 @@ import { STRIP_FILL } from "./workspaceruntabmodel";
 import { openWorkspaceTab } from "./workspacestore";
 import { taskTabView, type TaskTabView } from "./workspacetaskmodel";
 
+// agent: null in Hub's pane, which has no Changes tab to open
 type TaskTabProps = {
     model: AgentsViewModel;
-    agent: AgentVM;
+    paneKey: string;
+    agent: AgentVM | null;
     tab: Extract<WorkspaceTab, { kind: "task" }>;
 };
 
@@ -46,7 +48,17 @@ export function TaskTab({ model, agent, tab }: TaskTabProps) {
     return <TaskTabBody agent={agent} run={run} dag={run.dag} task={task} />;
 }
 
-function TaskTabBody({ agent, run, dag, task }: { agent: AgentVM; run: RunInfo; dag: TaskGroup; task: TaskNode }) {
+function TaskTabBody({
+    agent,
+    run,
+    dag,
+    task,
+}: {
+    agent: AgentVM | null;
+    run: RunInfo;
+    dag: TaskGroup;
+    task: TaskNode;
+}) {
     const child = useAtomValue(useMemo(() => (task.runid ? runAtom(task.runid) : NO_CHILD), [task.runid]));
     const events = useRunEvents(run.runId, run.channelId);
     const usage = useRunUsage(run.channelId, run.runId);
@@ -59,7 +71,7 @@ function TaskTabBody({ agent, run, dag, task }: { agent: AgentVM; run: RunInfo; 
         events,
     });
     // reopens Changes when it was closed, else activates it with its selection kept
-    const openChanges = () => openWorkspaceTab(agent.id, { kind: "changes", selected: null });
+    const openChanges = agent ? () => openWorkspaceTab(agent.id, { kind: "changes", selected: null }) : null;
     return (
         <div data-workspace-task={task.id} className="flex min-h-0 flex-1 flex-col overflow-y-auto">
             <div
@@ -89,14 +101,16 @@ function TaskTabBody({ agent, run, dag, task }: { agent: AgentVM; run: RunInfo; 
                             {v.changes.files}
                             <AddsDels adds={v.changes.adds} dels={v.changes.dels} compact />
                         </span>
-                        <button
-                            type="button"
-                            data-task-open-changes
-                            onClick={openChanges}
-                            className="inline-flex cursor-pointer items-center rounded-[6px] border border-edge-mid px-[9px] py-[3px] text-[12px] text-secondary hover:border-edge-strong"
-                        >
-                            Open changes
-                        </button>
+                        {openChanges ? (
+                            <button
+                                type="button"
+                                data-task-open-changes
+                                onClick={openChanges}
+                                className="inline-flex cursor-pointer items-center rounded-[6px] border border-edge-mid px-[9px] py-[3px] text-[12px] text-secondary hover:border-edge-strong"
+                            >
+                                Open changes
+                            </button>
+                        ) : null}
                     </section>
                 ) : null}
             </div>

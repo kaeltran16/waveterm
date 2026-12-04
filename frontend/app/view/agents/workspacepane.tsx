@@ -3,7 +3,8 @@
 //
 // The Rendered view's workspace pane: what the conversation referenced, opened beside the transcript as tabs. A
 // resizable split, not a rail: it opens at the stored width, drags from its left edge, expands over the center and
-// collapses to a 44px strip. The surface renders it only while the agent has tabs (workspacestore.ts holds them).
+// collapses to a 44px strip. The surface renders it only while the pane has tabs (workspacestore.ts holds them, by
+// pane key: an agent's id, or HUB_PANE for Hub's pane, which has no agent).
 
 import {
     cardVariants,
@@ -16,7 +17,7 @@ import {
 import { TickNumber } from "@/app/element/ticknumber";
 import { ViewSwap } from "@/app/element/viewswap";
 import { cn } from "@/util/util";
-import { atom, useAtom, useAtomValue } from "jotai";
+import { atom, useAtom, useAtomValue, type Atom } from "jotai";
 import {
     ChevronLeft,
     ChevronRight,
@@ -25,13 +26,16 @@ import {
     FileText,
     Flag,
     Gauge,
+    History,
     LayoutDashboard,
     Lightbulb,
     ListChecks,
     Maximize2,
     Minimize2,
     PanelRight,
+    Rocket,
     Scale,
+    ScrollText,
     Shapes,
     ShieldCheck,
     Workflow,
@@ -42,11 +46,15 @@ import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { effortDetailAtom } from "../jarvis/effortstore";
+import { HistoryTab } from "../jarvis/hubhistorytab";
+import { HubInitiativeTab } from "../jarvis/hubinitiativetab";
+import { LauncherTab } from "../jarvis/hublaunchertab";
+import { RecordTab } from "../jarvis/hubrecordtab";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { dismissWorkspaceTab } from "./autoopen";
 import { BrainstormPane } from "./brainstormpane";
-import { brainstormAtom, brainstormWaitOf } from "./brainstormstore";
+import { brainstormAtom, brainstormWaitOf, type BrainstormState } from "./brainstormstore";
 import { canvasStateAtom } from "./canvasstore";
 import { childAsksAtom } from "./childaskstore";
 import type { RunWait } from "./cockpitsessionmodel";
@@ -66,6 +74,7 @@ import { FinalTab } from "./workspacefinaltab";
 import { InitiativeTab } from "./workspaceinitiativetab";
 import {
     DEFAULT_PANE_PX,
+    HUB_PANE,
     iconOnlyTabs,
     paneShape,
     paneWidth,
@@ -85,7 +94,7 @@ import {
     activateWorkspaceTab,
     setWorkspaceCollapsed,
     setWorkspaceExpanded,
-    workspaceWidthAtom,
+    type workspaceWidthAtom,
 } from "./workspacestore";
 import { TaskTab } from "./workspacetasktab";
 
@@ -102,6 +111,9 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
     final: ShieldCheck,
     session: Gauge,
     judge: Scale,
+    history: History,
+    record: ScrollText,
+    launcher: Rocket,
 };
 
 const MIDDLE_BUTTON = 1;
@@ -136,22 +148,31 @@ const LEAVE = { duration: MOTION.durExit, ease: MOTION.easeFluid };
 // a drag follows the pointer 1:1, never eased
 const UNEASED = { duration: 0 };
 
-// ws comes from the surface rather than the atom, so a pane leaving keeps drawing what it held while it animates out
+// ws comes from the surface rather than the atom, so a pane leaving keeps drawing what it held while it animates out.
+// agent is null in Hub's pane, which then draws no tab that needs one
 export function WorkspacePane({
     model,
+    paneKey,
     agent,
     ws,
     availablePx,
+    widthAtom,
+    narrow = false,
 }: {
     model: AgentsViewModel;
-    agent: AgentVM;
+    paneKey: string;
+    agent: AgentVM | null;
     ws: WorkspaceState;
     availablePx: number | null;
+    // the stored width: the Agent pane's, or Hub's (workspacestore.ts)
+    widthAtom: typeof workspaceWidthAtom;
+    // the host has no room for the pane beside it: the pane is its strip unless expanded over the host
+    narrow?: boolean;
 }) {
-    const [stored, setStored] = useAtom(workspaceWidthAtom);
+    const [stored, setStored] = useAtom(widthAtom);
     const [dragPx, setDragPx] = useState<number | null>(null);
     const room = availablePx ?? Number.POSITIVE_INFINITY;
-    const shape = paneShape(ws);
+    const shape = narrow && !ws.expanded ? "strip" : paneShape(ws);
     const openPx = dragPx ?? paneWidth(stored, room);
     const target = shape === "strip" ? STRIP_PX : shape === "expanded" && availablePx != null ? availablePx : openPx;
     const waits = useWaitInput(model, agent);
@@ -187,11 +208,13 @@ export function WorkspacePane({
                         className="flex flex-col items-center pt-3"
                     >
                         <PaneStrip
-                            agentId={agent.id}
+                            paneKey={paneKey}
                             tabs={ws.tabs.length}
                             needs={ws.tabs.reduce((n, t) => n + tabNeeds(t, runWaitOf(runWaits, t), waits), 0)}
                             unseen={ws.unseen.length}
+                            narrow={narrow}
                         />
+                        {paneKey === HUB_PANE ? <StripTabs paneKey={paneKey} ws={ws} narrow={narrow} /> : null}
                     </motion.div>
                 ) : (
                     <motion.div
@@ -213,8 +236,8 @@ export function WorkspacePane({
                                 onReset={() => setStored(DEFAULT_PANE_PX)}
                             />
                         ) : null}
-                        <TabStrip agentId={agent.id} ws={ws} waits={waits} runWaits={runWaits} />
-                        <TabBody model={model} agent={agent} ws={ws} />
+                        <TabStrip paneKey={paneKey} ws={ws} waits={waits} runWaits={runWaits} />
+                        <TabBody model={model} paneKey={paneKey} agent={agent} ws={ws} />
                     </motion.div>
                 )}
             </AnimatePresence>
@@ -248,13 +271,16 @@ function FinalAsksBinder({ model, runId }: { model: AgentsViewModel; runId: stri
     return null;
 }
 
-function useWaitInput(model: AgentsViewModel, agent: AgentVM): WaitInput {
+// Hub's pane has no agent, so no brainstorm
+const NO_BRAINSTORM: Atom<BrainstormState | null> = atom(null);
+
+function useWaitInput(model: AgentsViewModel, agent: AgentVM | null): WaitInput {
     const runAsks = useAtomValue(childAsksAtom);
-    const brainstorm = useAtomValue(brainstormAtom(agent.id));
+    const brainstorm = useAtomValue(agent ? brainstormAtom(agent.id) : NO_BRAINSTORM);
     const runs = useAtomValue(model.lineageAtom).runs;
     // the header's rule: the brainstorm asks while the agent waits on a question or press its file holds
-    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
-    const brainstormAsking = agent.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
+    const autonomy = useAtomValue(conductorsAtom)[agent?.id]?.autonomy?.state;
+    const brainstormAsking = agent?.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
     const failedFinals = Object.values(runs)
         .filter((r) => r.dag?.final?.state === "failed")
         .map((r) => r.runId);
@@ -352,12 +378,12 @@ function shallowEqual(a: Record<string, number>, b: Record<string, number>): boo
 }
 
 function TabStrip({
-    agentId,
+    paneKey,
     ws,
     waits,
     runWaits,
 }: {
-    agentId: string;
+    paneKey: string;
     ws: WorkspaceState;
     waits: WaitInput;
     runWaits: Record<string, RunWait | null>;
@@ -367,7 +393,7 @@ function TabStrip({
     const [tablist, setTablist] = useState<HTMLDivElement | null>(null);
     const [measureRow, setMeasureRow] = useState<HTMLDivElement | null>(null);
     const fit = useStripFit(tablist, measureRow);
-    const conducted = useAtomValue(conductorsAtom)[agentId]?.oref;
+    const conducted = useAtomValue(conductorsAtom)[paneKey]?.oref;
     const conductorEffortId = conducted != null ? bareEffortId(conducted) : null;
     const iconOnly = iconOnlyTabs(
         ws.tabs.map((t) => fit.widths[tabKey(t)] ?? 0),
@@ -387,12 +413,12 @@ function TabStrip({
                 className="flex min-w-0 flex-1 items-center"
                 style={{ gap: TAB_GAP_PX }}
             >
-                <LayoutGroup id={`workspace-tabs:${agentId}`}>
+                <LayoutGroup id={`workspace-tabs:${paneKey}`}>
                     <AnimatePresence initial={false} mode="popLayout">
                         {ws.tabs.map((t, i) => (
                             <TabButton
                                 key={tabKey(t)}
-                                agentId={agentId}
+                                paneKey={paneKey}
                                 tab={t}
                                 active={ws.active === tabKey(t)}
                                 dot={runTabDot(
@@ -410,7 +436,7 @@ function TabStrip({
             </div>
             <button
                 type="button"
-                onClick={() => setWorkspaceExpanded(agentId, !expanded)}
+                onClick={() => setWorkspaceExpanded(paneKey, !expanded)}
                 aria-label={expandLabel}
                 aria-pressed={expanded}
                 title={expandLabel}
@@ -421,7 +447,7 @@ function TabStrip({
             </button>
             <button
                 type="button"
-                onClick={() => setWorkspaceCollapsed(agentId, true)}
+                onClick={() => setWorkspaceCollapsed(paneKey, true)}
                 aria-label="Collapse pane"
                 title="Collapse (d)"
                 data-workspace-collapse
@@ -434,7 +460,7 @@ function TabStrip({
 }
 
 function TabButton({
-    agentId,
+    paneKey,
     tab,
     active,
     dot,
@@ -442,7 +468,7 @@ function TabButton({
     fixed,
     measureRow,
 }: {
-    agentId: string;
+    paneKey: string;
     tab: WorkspaceTab;
     active: boolean;
     dot: TabDot | null;
@@ -452,9 +478,9 @@ function TabButton({
     measureRow: HTMLDivElement | null;
 }) {
     const key = tabKey(tab);
-    const label = tabLabel(tab, useTabName(agentId, tab));
+    const label = tabLabel(tab, useTabName(paneKey, tab));
     const Icon = TAB_ICON[tab.kind];
-    const close = () => dismissWorkspaceTab(agentId, tab);
+    const close = () => dismissWorkspaceTab(paneKey, tab);
     return (
         <motion.div
             layout="position"
@@ -505,7 +531,7 @@ function TabButton({
                 aria-selected={active}
                 aria-label={label}
                 title={label}
-                onClick={() => activateWorkspaceTab(agentId, key)}
+                onClick={() => activateWorkspaceTab(paneKey, key)}
                 className={cn(
                     "relative h-full min-w-0 cursor-pointer",
                     TAB_FACE,
@@ -553,11 +579,11 @@ function TabButton({
 }
 
 // what a tab's label names beyond its kind: the run's title, the brainstorm's or canvas's topic, or the initiative's
-// title
-function useTabName(agentId: string, tab: WorkspaceTab): string | undefined {
+// title. The brainstorm and canvas are an agent's, so their tabs are only ever in an agent's pane
+function useTabName(paneKey: string, tab: WorkspaceTab): string | undefined {
     const run = useRunInfo(tab.kind === "run" ? tab.runId : null).run;
-    const brainstorm = useAtomValue(brainstormAtom(agentId));
-    const canvas = useAtomValue(canvasStateAtom(agentId));
+    const brainstorm = useAtomValue(brainstormAtom(paneKey));
+    const canvas = useAtomValue(canvasStateAtom(paneKey));
     const effort = useAtomValue(effortDetailAtom).get(tab.kind === "initiative" ? `effort:${tab.effortId}` : "");
     switch (tab.kind) {
         case "initiative":
@@ -573,7 +599,17 @@ function useTabName(agentId: string, tab: WorkspaceTab): string | undefined {
     }
 }
 
-function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM; ws: WorkspaceState }) {
+function TabBody({
+    model,
+    paneKey,
+    agent,
+    ws,
+}: {
+    model: AgentsViewModel;
+    paneKey: string;
+    agent: AgentVM | null;
+    ws: WorkspaceState;
+}) {
     const tab = ws.tabs.find((t) => tabKey(t) === ws.active);
     if (tab == null) {
         return null;
@@ -581,8 +617,18 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
     return (
         <ViewSwap swapKey={tabKey(tab)} className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {tab.kind === "run" ? (
-                <RunTab model={model} agent={agent} tab={tab} />
-            ) : tab.kind === "changes" ? (
+                <RunTab model={model} paneKey={paneKey} agent={agent} tab={tab} />
+            ) : tab.kind === "task" ? (
+                <TaskTab model={model} paneKey={paneKey} agent={agent} tab={tab} />
+            ) : tab.kind === "history" ? (
+                <HistoryTab model={model} />
+            ) : tab.kind === "record" ? (
+                <RecordTab model={model} paneKey={paneKey} tab={tab} />
+            ) : tab.kind === "launcher" ? (
+                <LauncherTab model={model} paneKey={paneKey} tab={tab} />
+            ) : tab.kind === "initiative" && paneKey === HUB_PANE ? (
+                <HubInitiativeTab model={model} tab={tab} />
+            ) : agent == null ? null : tab.kind === "changes" ? (
                 <ChangesTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "file" ? (
                 <FileTab model={model} agent={agent} tab={tab} />
@@ -594,8 +640,6 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
                 <BrainstormPane model={model} agent={agent} inTab />
             ) : tab.kind === "board" ? (
                 <WorkspaceBoardTab model={model} agent={agent} tab={tab} />
-            ) : tab.kind === "task" ? (
-                <TaskTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "final" ? (
                 <FinalTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "session" ? (
@@ -609,8 +653,88 @@ function TabBody({ model, agent, ws }: { model: AgentsViewModel; agent: AgentVM;
     );
 }
 
+// opening the pane from its strip: narrow, it can only show expanded over the host
+function restorePane(paneKey: string, narrow: boolean): void {
+    if (narrow) {
+        setWorkspaceExpanded(paneKey, true);
+    } else {
+        setWorkspaceCollapsed(paneKey, false);
+    }
+}
+
+// Hub's strip lists its tabs as icons, so a narrow window still shows what is open; one opens the pane on its tab
+function StripTabs({ paneKey, ws, narrow }: { paneKey: string; ws: WorkspaceState; narrow: boolean }) {
+    return (
+        <div role="tablist" aria-label="Workspace tabs" className="flex flex-col items-center gap-[4px] pt-[6px]">
+            {ws.tabs.map((t) => (
+                <StripTab
+                    key={tabKey(t)}
+                    paneKey={paneKey}
+                    tab={t}
+                    active={ws.active === tabKey(t)}
+                    unseen={ws.unseen.includes(tabKey(t))}
+                    narrow={narrow}
+                />
+            ))}
+        </div>
+    );
+}
+
+function StripTab({
+    paneKey,
+    tab,
+    active,
+    unseen,
+    narrow,
+}: {
+    paneKey: string;
+    tab: WorkspaceTab;
+    active: boolean;
+    unseen: boolean;
+    narrow: boolean;
+}) {
+    const key = tabKey(tab);
+    const label = tabLabel(tab, useTabName(paneKey, tab));
+    const Icon = TAB_ICON[tab.kind];
+    return (
+        <button
+            type="button"
+            role="tab"
+            aria-selected={active}
+            aria-label={label}
+            title={label}
+            data-workspace-strip-tab={key}
+            onClick={() => {
+                activateWorkspaceTab(paneKey, key);
+                restorePane(paneKey, narrow);
+            }}
+            className={cn(
+                "relative flex h-[30px] w-[30px] cursor-pointer items-center justify-center rounded-[7px]",
+                active ? "bg-surface-selected text-primary" : "text-muted hover:bg-surface-hover hover:text-secondary"
+            )}
+        >
+            <Icon size={14} aria-hidden />
+            {unseen ? (
+                <span aria-hidden className="absolute right-[5px] top-[5px] h-[6px] w-[6px] rounded-full bg-accent" />
+            ) : null}
+        </button>
+    );
+}
+
 // the Closed board: the reopen control, what waits on you across the tabs, and how many are open
-function PaneStrip({ agentId, tabs, needs, unseen }: { agentId: string; tabs: number; needs: number; unseen: number }) {
+function PaneStrip({
+    paneKey,
+    tabs,
+    needs,
+    unseen,
+    narrow,
+}: {
+    paneKey: string;
+    tabs: number;
+    needs: number;
+    unseen: number;
+    narrow: boolean;
+}) {
     const title = [
         "Workspace",
         `${tabs} ${tabs === 1 ? "tab" : "tabs"}`,
@@ -622,7 +746,7 @@ function PaneStrip({ agentId, tabs, needs, unseen }: { agentId: string; tabs: nu
     return (
         <button
             type="button"
-            onClick={() => setWorkspaceCollapsed(agentId, false)}
+            onClick={() => restorePane(paneKey, narrow)}
             aria-label="Open the workspace pane"
             title={`${title} (d)`}
             data-workspace-strip

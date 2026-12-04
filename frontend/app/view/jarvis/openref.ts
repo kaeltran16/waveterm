@@ -31,20 +31,17 @@ import { runRoleOf } from "../agents/runlineage";
 import { setupTabAtom } from "../agents/setupstore";
 import { usageLensAtom } from "../agents/usagestore";
 import { workflowScanRunAtom } from "../agents/workflowscanstart";
+import { HUB_PANE, tabKey, type WorkspaceTab } from "../agents/workspacemodel";
+import { updateWorkspaceTab } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
 import { boardsChannelAtom, followBoard, loadBoardList, selectBoard, setBoardsBack } from "../boards/boardstore";
 import { openInCode } from "../code/codestore";
 import { openDagLive, openDagTask } from "../orchestrate/dagmodalstate";
 import { isCanvasSegment, parseAddress, type AddressHint, type OpenTarget } from "./address";
+import { chunkKey, pendingDeleteKeysAtom } from "./briefundo";
 import { effortDetailAtom, loadEffortDetail } from "./effortstore";
-import { briefPeekRecordAtom, briefSheetOpenAtom } from "./jarvisstore";
-import {
-    clearSubject,
-    loadRecordDetail,
-    reloadRecordDetail,
-    selectSubject,
-    setActiveRunId,
-} from "./jarvissubjectstore";
+import { openHubTab } from "./jarvisstore";
+import { loadRecordDetail, reloadRecordDetail } from "./jarvissubjectstore";
 import { clearLoadingPeek, settlePeek, startPeek, type PeekTarget } from "./peekstore";
 import { pendingDecisionAnchorAtom } from "./petstore";
 import { landOn, returnWhenClosed } from "./returnsurface";
@@ -64,6 +61,7 @@ export type OpenGesture = { ctrlKey: boolean; preventDefault(): void; stopPropag
 
 type ChannelTarget = Extract<OpenTarget, { kind: "channel" }>;
 type DagTarget = Extract<OpenTarget, { kind: "dag" }>;
+type EffortTarget = Extract<OpenTarget, { kind: "effort" }>;
 type RecordTarget = Extract<OpenTarget, { kind: "record" }>;
 type CanvasTarget = Extract<OpenTarget, { kind: "canvas" }>;
 type BrainstormTarget = Extract<OpenTarget, { kind: "brainstorm" }>;
@@ -287,19 +285,19 @@ async function land(
 ): Promise<OpenResult> {
     switch (target.kind) {
         case "channel":
-            return select(await loadChannel(target.channelId, target.runId, current), (s) =>
-                selectSheet(model, s, current)
+            return select(await loadChannelTab(target.channelId, target.runId, current), (tab) =>
+                selectHubTab(model, tab)
             );
         case "run":
-            return select(await loadRun(target.runId, current), (s) => selectSheet(model, s, current));
+            return select(await loadRun(target.runId, current), (r) => selectHubTab(model, runTab(r.runId)));
         case "dag":
-            return select(await loadDag(target.dagId, current), (s) => selectDag(model, target, s, current));
+            return select(await loadDag(target.dagId, current), (d) => selectDag(model, target, d));
         case "agent":
             return select(loadAgent(model, target.tabId), () => selectAgent(model, target.tabId));
         case "record":
             return select(await loadRecord(target, current), () => selectRecord(model, target));
         case "effort":
-            return select(await loadEffort(target.effortId, current), () => selectEffort(model, target.effortId));
+            return select(await loadEffort(target.effortId, current), (e) => selectEffort(model, target, e));
         case "canvas":
             return select(await loadCanvas(model, target, current, caller), (c) => selectCanvas(model, target, c));
         case "brainstorm":
@@ -463,19 +461,18 @@ async function channelRun(target: ChannelTarget, current: () => boolean): Promis
     if (target.runId) {
         return loaded<PeekTarget>({ kind: "run", runId: target.runId });
     }
-    const channel = await loadChannel(target.channelId, undefined, current);
+    const channel = await loadChannel(target.channelId, current);
     if ("reason" in channel) {
         return channel;
     }
-    const rtn = await RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: target.channelId });
-    if (!current()) {
-        return SUPERSEDED;
+    const newest = await newestRun(target.channelId, current);
+    if ("reason" in newest) {
+        return newest;
     }
-    const newest = [...(rtn?.runs ?? [])].sort((a, b) => b.createdts - a.createdts)[0];
-    if (newest == null) {
+    if (newest.facts == null) {
         return unavailable("That channel has no run to peek");
     }
-    return loaded<PeekTarget>({ kind: "run", runId: newest.id });
+    return loaded<PeekTarget>({ kind: "run", runId: newest.facts });
 }
 
 // A dag has no peek of its own either: it shows its owner run.
@@ -487,27 +484,62 @@ async function dagRun(dagId: string, current: () => boolean): Promise<Loaded<Pee
     return loaded<PeekTarget>({ kind: "run", runId: group.facts.runid });
 }
 
-type Sheet = { channelId: string; runId?: string };
+// the run a landing opens, and the channel that proved it has somewhere to live
+type RunLanding = { channelId: string; runId: string };
 
-async function loadChannel(
-    channelId: string,
-    runId: string | undefined,
-    current: () => boolean
-): Promise<Loaded<Sheet>> {
+async function loadChannel(channelId: string, current: () => boolean): Promise<Loaded> {
     const channel = await WOS.loadAndPinWaveObject<Channel>(WOS.makeORef("channel", channelId));
     if (!current()) {
         return SUPERSEDED;
     }
-    if (channel == null) {
-        return unavailable("That channel no longer exists");
-    }
-    return loaded({ channelId, runId });
+    return channel != null ? loaded() : unavailable("That channel no longer exists");
 }
 
-// A run is not a subject kind of its own: it resolves from its channel plus the selected run id, which is what
-// stageRunAtom reads. The channel comes off the run's own object, because a run row projected from WorkState
-// carries no channel.
-async function loadRun(runId: string, current: () => boolean): Promise<Loaded<Sheet>> {
+async function loadRunLanding(channelId: string, runId: string, current: () => boolean): Promise<Loaded<RunLanding>> {
+    const channel = await loadChannel(channelId, current);
+    return "reason" in channel ? channel : loaded({ channelId, runId });
+}
+
+function runTab(runId: string): WorkspaceTab {
+    return { kind: "run", runId, view: "tasks" };
+}
+
+// A channel opens the run it names, else its newest, else its launcher. The launcher reads the active channel's runs,
+// so its channel is selected before it shows
+async function loadChannelTab(
+    channelId: string,
+    runId: string | undefined,
+    current: () => boolean
+): Promise<Loaded<WorkspaceTab>> {
+    const channel = await loadChannel(channelId, current);
+    if ("reason" in channel) {
+        return channel;
+    }
+    if (runId) {
+        return loaded(runTab(runId));
+    }
+    const newest = await newestRun(channelId, current);
+    if ("reason" in newest) {
+        return newest;
+    }
+    if (newest.facts != null) {
+        return loaded(runTab(newest.facts));
+    }
+    await selectChannel(channelId);
+    return current() ? loaded<WorkspaceTab>({ kind: "launcher", channelId }) : SUPERSEDED;
+}
+
+// the channel's newest run id, null when it has none
+async function newestRun(channelId: string, current: () => boolean): Promise<Loaded<string | null>> {
+    const rtn = await RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: channelId });
+    if (!current()) {
+        return SUPERSEDED;
+    }
+    return loaded([...(rtn?.runs ?? [])].sort((a, b) => b.createdts - a.createdts)[0]?.id ?? null);
+}
+
+// The channel comes off the run's own object, because a run row projected from WorkState carries no channel.
+async function loadRun(runId: string, current: () => boolean): Promise<Loaded<RunLanding>> {
     const run = await WOS.loadAndPinWaveObject<Run>(WOS.makeORef("run", runId));
     if (!current()) {
         return SUPERSEDED;
@@ -525,17 +557,17 @@ async function loadRun(runId: string, current: () => boolean): Promise<Loaded<Sh
             return SUPERSEDED;
         }
     }
-    const sheetRunId = sheetRunOf(run, dag);
-    if (sheetRunId == null) {
-        return unavailable("That run is part of another run and has no sheet of its own");
+    const tabRunId = tabRunOf(run, dag);
+    if (tabRunId == null) {
+        return unavailable("That run is part of another run and has no tab of its own");
     }
-    return loadChannel(sheetRunId === run.oid ? run.channeloid : dag.channelid, sheetRunId, current);
+    return loadRunLanding(tabRunId === run.oid ? run.channeloid : dag.channelid, tabRunId, current);
 }
 
-// sheetRunOf is the run whose sheet shows run, or null when there is none. An engine child the lists hide shows on
-// its owner's: the channel's run list leaves brainstorm sessions out, so selecting one there fell back to another
-// run's sheet. A task child keeps its own, which offers its task in the run's DAG.
-function sheetRunOf(run: Run, dag: TaskGroup | undefined): string | null {
+// tabRunOf is the run whose tab shows run, or null when there is none. An engine child the lists hide shows on its
+// owner's: the channel's run list leaves brainstorm sessions out, so selecting one there fell back to another run.
+// A task child keeps its own, which offers its task in the run's DAG.
+function tabRunOf(run: Run, dag: TaskGroup | undefined): string | null {
     if (!isEngineChild(run) || run.taskid) {
         return run.oid;
     }
@@ -553,45 +585,32 @@ async function loadGroup(dagId: string, current: () => boolean): Promise<Loaded<
     return group != null ? loaded(group) : unavailable(DAG_GONE);
 }
 
-// The DAG modal lives on its owner run's sheet, so a dag lands there: the run and channel come off the dag,
-// never off whoever asked, which is what let a worker run's sheet pose as the owner.
-async function loadDag(dagId: string, current: () => boolean): Promise<Loaded<Sheet>> {
+// A dag lands on its owner run's tab, the DAG modal over Hub: the run and channel come off the dag, never off whoever
+// asked, which is what let a worker run pose as the owner.
+async function loadDag(dagId: string, current: () => boolean): Promise<Loaded<RunLanding>> {
     const group = await loadGroup(dagId, current);
     if ("reason" in group) {
         return group;
     }
-    return loadChannel(group.facts.channelid, group.facts.runid, current);
+    return loadRunLanding(group.facts.channelid, group.facts.runid, current);
 }
 
-async function selectDag(
-    model: AgentsViewModel,
-    target: DagTarget,
-    sheet: Sheet,
-    current: () => boolean
-): Promise<OpenResult> {
-    const result = await selectSheet(model, sheet, current);
-    if ("reason" in result) {
-        return result;
-    }
+function selectDag(model: AgentsViewModel, target: DagTarget, landing: RunLanding): OpenResult {
+    selectHubTab(model, runTab(landing.runId));
     const dagOref = WOS.makeORef("dag", target.dagId);
     if (target.taskId) {
         openDagTask(dagOref, target.taskId);
     } else {
         openDagLive(dagOref);
     }
-    // the sheet was only the way in: left open, it would greet the user's next visit to Jarvis
-    returnWhenClosed("dag", () => {
-        globalStore.set(briefSheetOpenAtom, false);
-        clearSubject();
-    });
+    returnWhenClosed("dag");
     return OK;
 }
 
-async function selectSheet(model: AgentsViewModel, sheet: Sheet, current: () => boolean): Promise<OpenResult> {
-    if (!(await openChannelSheet(sheet.channelId, sheet.runId ?? null, current))) {
-        return SUPERSEDED;
-    }
-    landOn(model.surfaceAtom, "jarvis", "sheet");
+// every Hub landing: the tab in Hub's pane, then Hub
+function selectHubTab(model: AgentsViewModel, tab: WorkspaceTab): OpenResult {
+    openHubTab(tab);
+    landOn(model.surfaceAtom, "jarvis");
     return OK;
 }
 
@@ -733,7 +752,7 @@ async function selectBrainstorm(
     return OK;
 }
 
-// The peek renders nothing until the record's detail loads, so it cannot say a record is gone; the list can.
+// The tab renders nothing until the record's detail loads, so it cannot say a record is gone; the list can.
 // The list loads once per Brief mount, so a record created since is refreshed in before it is called missing.
 async function loadRecord(target: RecordTarget, current: () => boolean): Promise<Loaded> {
     const listed = () => globalStore.get(taskListAtom)?.some((d) => d.id === target.dossierId) === true;
@@ -750,28 +769,21 @@ async function loadRecord(target: RecordTarget, current: () => boolean): Promise
     return loaded();
 }
 
+// A record's home is its tab in Hub's pane: it is the only place that writes a record's status. Detail is loaded
+// before the surface flips so the tab mounts on the record rather than on its own empty frame. An anchored open reads
+// fresh: the anchor can name a decision appended since the record was cached, which the cached detail would not hold.
 function selectRecord(model: AgentsViewModel, target: RecordTarget): OpenResult {
     globalStore.set(pendingDecisionAnchorAtom, target.anchor ?? null);
-    openRecordPeek(target.dossierId, target.anchor != null);
-    landOn(model.surfaceAtom, "jarvis", "record");
-    return OK;
-}
-
-// A record's home is the Brief peek: it is the only surface that writes a record's status, so it was always
-// the authoritative view. The Vault's second, read-only index is gone. Detail is loaded before the surface
-// flips so the peek mounts on the record rather than on its own empty frame. An anchored open reads fresh: the
-// anchor can name a decision appended since the record was cached, which the cached detail would not hold.
-function openRecordPeek(dossierId: string, fresh: boolean): void {
-    if (fresh) {
-        fireAndForget(() => reloadRecordDetail(dossierId));
+    if (target.anchor != null) {
+        fireAndForget(() => reloadRecordDetail(target.dossierId));
     } else {
-        loadRecordDetail(dossierId);
+        loadRecordDetail(target.dossierId);
     }
-    globalStore.set(briefPeekRecordAtom, dossierId);
+    return selectHubTab(model, { kind: "record", dossierId: target.dossierId });
 }
 
 // A rejected fetch and one that leaves no entry both mean the initiative is gone: the store throws on a missing
-// effort, and the cache entry is what the sheet reads.
+// effort, and the cache entry is what the tab reads.
 const EFFORT_GONE = "That initiative no longer exists";
 
 async function loadEffort(effortId: string, current: () => boolean): Promise<Loaded<Effort>> {
@@ -788,10 +800,24 @@ async function loadEffort(effortId: string, current: () => boolean): Promise<Loa
     return effort != null ? loaded(effort) : unavailable(EFFORT_GONE);
 }
 
-function selectEffort(model: AgentsViewModel, effortId: string): OpenResult {
-    openEffortSheet(effortId);
-    landOn(model.surfaceAtom, "jarvis", "sheet");
-    return OK;
+// a chunk lands on Plan with it open, by its place in the plan Plan draws (pending deletes gone); a chunk no longer in
+// the plan opens the initiative as it is
+function selectEffort(model: AgentsViewModel, target: EffortTarget, effort: Effort): OpenResult {
+    const tab: WorkspaceTab = { kind: "initiative", effortId: target.effortId };
+    const result = selectHubTab(model, tab);
+    const chunk = target.chunk;
+    if (chunk == null) {
+        return result;
+    }
+    const oref = "effort:" + target.effortId;
+    const pending = globalStore.get(pendingDeleteKeysAtom);
+    const at = (effort.chunks ?? [])
+        .filter((c) => !pending.has(chunkKey(oref, c.label)))
+        .findIndex((c) => c.label === chunk);
+    if (at >= 0) {
+        updateWorkspaceTab(HUB_PANE, tabKey(tab), { view: "plan", open: at + 1 });
+    }
+    return result;
 }
 
 // Any rejected read, a timeout included, reads as gone, as an initiative's does: the server names no cause.
@@ -835,33 +861,4 @@ function selectWorkflowScan(model: AgentsViewModel, runId: string): OpenResult {
     globalStore.set(usageLensAtom, "workflow");
     landOn(model.surfaceAtom, "usage");
     return OK;
-}
-
-// The Brief's detail sheet, opened on a channel. Selecting the channel is what LOADS it: the sheet's body
-// resolves its run from the active channel's list (stageRunAtom), so a sheet opened on a channel that was never
-// selected had a null run and read "Reading this channel…" forever. Exported for Jarvis's own flow (the
-// investigation draft), not for cross-surface callers — those open a target. + Run is one of those: it
-// sits on the app bar, so a launch started from any surface has to land through the router.
-// `current` is the landing's guard: a newer open during the channel load owns the subject and the sheet, so
-// this one writes neither and reports false.
-export async function openChannelSheet(
-    channelId: string,
-    runId: string | null,
-    current: () => boolean = () => true
-): Promise<boolean> {
-    await selectChannel(channelId);
-    if (!current()) {
-        return false;
-    }
-    selectSubject({ kind: "channel", id: channelId });
-    if (runId != null) {
-        setActiveRunId(channelId, runId);
-    }
-    globalStore.set(briefSheetOpenAtom, true);
-    return true;
-}
-
-function openEffortSheet(effortId: string): void {
-    selectSubject({ kind: "effort", id: effortId });
-    globalStore.set(briefSheetOpenAtom, true);
 }

@@ -133,7 +133,6 @@ spacing:
   shadow-popover-line: "0 1px 3px rgba(0, 0, 0, 0.4)"
   shadow-inset-highlight: "inset 0 1px 0 rgba(255, 255, 255, 0.28)"
   shadow-cta: "0 14px 34px color-mix(in srgb, accent 34%, transparent), shadow-inset-highlight"
-  shadow-sheet-side: "-18px 0 44px rgba(0, 0, 0, 0.55)"
 rounded:
   sm: 6px
   md: 8px
@@ -355,9 +354,7 @@ plus `shadow-popover-sm/md/lg/xl/2xl` (lighter popovers), `shadow-popover-soft`
 (diffuse), `shadow-popover-line` (1px micro-shadows), and
 `shadow-inset-highlight` (the white top-edge highlight on filled CTAs), and
 `shadow-cta` (an empty state's primary CTA: an accent glow over that
-highlight). `shadow-sheet-side` (`-18px 0 44px rgba(0,0,0,0.55)`) is the one
-sideways recipe: a right-docked sheet that overlays the content, such as the
-chunk sidebar under 1280px. Do not hand-roll new shadow recipes in `className`/`style` — reuse the scale.
+highlight). Do not hand-roll new shadow recipes in `className`/`style` — reuse the scale.
 
 ## Shapes
 

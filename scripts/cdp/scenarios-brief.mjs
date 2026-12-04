@@ -1,4 +1,4 @@
-// Jarvis brief scenarios: the brief surface, its composer, profile, design parity, resource links and live initiative.
+// Jarvis brief scenarios: the brief surface, profile, design parity, resource links and live initiative.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,18 +6,18 @@ import { SURFACE_LABEL } from "./attach.mjs";
 import { vaultRoot } from "./notes-wsh.mjs";
 import { seedBriefDesign } from "./seed-brief.mjs";
 import {
+    HUB_PANE_SEL,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     PEEKS_ESC,
     PROFILE_MODAL,
-    arrangeHeldRun,
     closeProfile,
     closeWaitingTray,
     failRpc,
     flatText,
     floorStep,
-    fstWriteRun,
     holdRpc,
+    hubRest,
     lookEval,
     lookPlaceholders,
     lookShot,
@@ -28,11 +28,8 @@ import {
     polishReload,
     polishWaitFor,
     releaseRpc,
-    reloadApp,
     setInputExpr,
-    setPageRoster,
     skipStep,
-    teardownHeldRuns,
     waitForProjectInConfig,
 } from "./scenarios-shared.mjs";
 
@@ -48,16 +45,9 @@ import {
 // run, then corrected it from the run rows on the record's thread ("not this record") and put it back. B5
 // deleted all three of those surfaces: the column, the record thread, and the run row inside it.
 //
-// The CAPABILITY survives: the same detach/restore controls are on the record band that the run's sheet
-// renders (recordbandview.tsx EdgeControls, reached through the sheet's body). What is gone is the
-// navigation that used to reach them, and this round trip WRITES TO THE USER'S OWN VAULT — so it is not
-// something to re-author blind from a deleted-surface diff. Recorded in docs/deferred.md as needing
-// re-authoring against the sheet: record peek -> attributed run -> the run's sheet -> its band -> detach,
-// restore, and the two lists agreeing at each end.
-//
-// The two halves of the walk B5 re-homed ARE asserted live, which is why retiring this is a coverage note
-// rather than a silent loss: brief-peek step 3 (a record's attributed run opens the run's sheet and
-// resolves) and brief-surface step 4 (a queue row opens what it names).
+// The detach/restore controls later lived on the run sheet's record band, and went with the sheet (the
+// 2026-12-04 conductor dashboard). The two halves of the walk B5 re-homed ARE asserted live: brief-peek step 3
+// (a record's attributed run opens the run's tab) and brief-surface step 4 (a queue row opens what it names).
 
 // The design's narrow-window collapse order (JC16). This is the check the previous conformance pass
 // could not make: "the thread is still mounted" passed on the broken layout, where the chrome held a
@@ -86,7 +76,7 @@ import {
 // --- brief surface: the Brief is the Jarvis surface ----------------------------------------------
 // B5 retired the three-pane composition, so the Brief is the whole surface. Against the briefing fixtures
 // this walks its two regions, the Waiting tray's queue rows (each opens what it names and carries only its
-// actions), the j/k cursor, an initiative expanding in place, and a blocked chunk landing in its initiative's plan.
+// actions), the j/k cursor, an initiative opening its tab in Hub's pane, and a blocked chunk landing on Plan there.
 
 export const briefSurface = {
     name: "brief-surface",
@@ -223,44 +213,11 @@ export const briefSurface = {
             detail: JSON.stringify(trail.map((t) => (t == null ? null : `${t.row}/${t.text}`))),
         });
 
-        // An initiative row is one line, and a click expands its plan in place (cd1a9ce4): it has no sheet to
-        // open any more. The row is the one affordance for opening; its nested controls are Work on (6089a445) and
-        // Run autonomously.
-        // The expansion and the sheet are module state, so whatever a previous run left open is closed first.
-        await h.ev(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Close detail sheet')?.click()`);
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 900))");
-        const card = await h.ev(`(() => {
-            const rows = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')];
-            return {
-                rows: rows.length,
-                buttons: rows.filter((r) => r.getAttribute('role') === 'button').length,
-                nested: rows.reduce(
-                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on], [data-jarvis-run-autonomously]), a, input, select, textarea').length,
-                    0
-                ),
-                expanded: rows[0]?.getAttribute('aria-expanded') ?? null,
-                sheet: !!document.querySelector('[data-jarvis-brief-sheet]'),
-            };
-        })()`);
-        steps.push({
-            step: "7. an initiative row is one line that expands in place and opens no sheet",
-            ok:
-                card.rows > 0 &&
-                card.buttons === card.rows &&
-                card.nested === 0 &&
-                card.expanded === "true" &&
-                card.sheet === false,
-            detail: JSON.stringify(card),
-        });
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
-
-        // A blocked chunk's row lands on that chunk in its initiative's plan, with its notes open, rather than on
-        // the initiative's sheet. The plan loads from the store, and the fixture's own initiative is not in it, so
-        // the blocked chunk's initiative is pointed at the one the arrange made, on a copy of the normal fixture.
+        // An initiative row is one line, and a click opens its tab in Hub's pane with the row selected (the 2026-12-04
+        // conductor dashboard; it expanded in place before). The row is the one affordance for opening; its nested
+        // controls are Work on (6089a445) and Run autonomously. A tab opens only on an initiative the store has, so
+        // the fixture's "Scenario gate clearance" is pointed at the one the arrange made, on a copy of the normal
+        // fixture; step 8 reuses it for its blocked chunk.
         await lookEval(h, `
             const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
             const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
@@ -275,25 +232,62 @@ export const briefSurface = {
             (await mod("app/store/jotaiStore.ts")).globalStore.set(briefingFixtureAtom, "briefSurfaceBlocked");
         `);
         await h.ev("new Promise((r) => setTimeout(r, 600))");
+        const GATE_ROW = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => /Scenario gate clearance/.test(r.innerText || ""))`;
+        await h.ev(`${GATE_ROW}?.click()`);
+        const tabUp = await polishWaitFor(h, `document.querySelector('${HUB_PANE_SEL} [data-hub-initiative=${JSON.stringify(arranged.effortId ?? "")}]') != null`, 5000);
+        await h.ev("new Promise((r) => setTimeout(r, 600))");
+        const card = await h.ev(`(() => {
+            const rows = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')];
+            return {
+                rows: rows.length,
+                buttons: rows.filter((r) => r.getAttribute('role') === 'button').length,
+                nested: rows.reduce(
+                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on], [data-jarvis-run-autonomously]), a, input, select, textarea').length,
+                    0
+                ),
+                selected: ${GATE_ROW}?.getAttribute('aria-pressed') ?? null,
+                others: rows.filter((r) => r.getAttribute('aria-pressed') === 'true').length,
+                view: document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')?.dataset.hubInitiativeView ?? null,
+            };
+        })()`);
+        steps.push({
+            step: "7. an initiative row is one line that opens its tab in Hub's pane (Plan, it being manual) with the row selected",
+            ok:
+                arranged.arrangeError == null &&
+                card.rows > 0 &&
+                card.buttons === card.rows &&
+                card.nested === 0 &&
+                tabUp &&
+                card.selected === "true" &&
+                card.others === 1 &&
+                card.view === "plan",
+            detail: arranged.arrangeError ?? JSON.stringify({ tabUp, ...card }),
+        });
+
+        // A blocked chunk's row lands on that chunk: its initiative's tab, on Plan, with the chunk open.
         await openWaitingTray(h);
         await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((r) => /Scenario gate clearance/.test(r.innerText || ""))?.click()`
         );
         await h.ev("new Promise((r) => setTimeout(r, 800))");
-        const sheet = await lookEval(h, `
-            await until(() => document.querySelector('[data-jarvis-chunk-sidebar]') != null, 5000);
+        const landed = await lookEval(h, `
+            const openRow = () =>
+                [...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-plan] button[aria-expanded="true"]')].find((b) => flat(b).includes("Phase 5"));
+            await until(() => openRow() != null, 5000);
             return {
-                sheet: !!document.querySelector('[data-jarvis-brief-sheet]'),
-                chunk: document.querySelector('[data-jarvis-tracker-chunk="Phase 5"]')?.getAttribute("aria-pressed") ?? null,
-                sidebar: (document.querySelector('[data-jarvis-chunk-sidebar]')?.innerText || "").includes("Phase 5"),
+                open: openRow() != null,
+                view: document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')?.dataset.hubInitiativeView ?? null,
             };
         `);
         steps.push({
-            step: "8. a blocked chunk's row lands on that chunk in its initiative's plan, notes open",
-            ok: arranged.arrangeError == null && sheet.sheet === false && sheet.chunk === "true" && sheet.sidebar,
-            detail: arranged.arrangeError ?? JSON.stringify(sheet),
+            step: "8. a blocked chunk's row lands on that chunk: its initiative's tab, on Plan, with the chunk open",
+            ok: arranged.arrangeError == null && landed.open && landed.view === "plan",
+            detail: arranged.arrangeError ?? JSON.stringify(landed),
         });
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
+        await lookEval(h, `
+            const W = await mod("app/view/agents/workspacestore.ts");
+            W.closeWorkspaceTab("hub", ${JSON.stringify(`initiative:${arranged.effortId}`)});
+        `);
         await h.ev("new Promise((r) => setTimeout(r, 300))");
         await lookEval(h, `
             const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
@@ -368,136 +362,6 @@ export const briefSurface = {
             });
         }
         await h.goto("cockpit");
-    },
-};
-
-// --- brief-composer-steer-only: no composer without a live lead to message --------------------------
-// The Brief's composer only steers a running session's lead (briefcomposertarget.ts); the Ask audiences it
-// used to have were retired. So with no session sheet open there is no composer at all. Step 2 opens a held dag'd
-// run whose devMock lead's tab name differs from the plan title, and sends to a block no terminal has: the server
-// refuses it, the composer names the lead by the plan title, as the run is named everywhere else, gives the draft
-// back, and posts no directive to the run's channel.
-const STEER_PLAN_TITLE = "Steer-only plan title";
-const STEER_LEAD_ID = "fx-steer-lead";
-const STEER_LEAD_TAB = "steer-only lead tab";
-// no terminal has this block and the store holds none: the real server refuses the prompt
-const STEER_LEAD_BLOCK = "fx-blk-steer-gone";
-const STEER_TEXT = "steer-only check: hold the lane";
-const STEER_INPUT = `document.querySelector('[data-jarvis-brief-composer="input"]')`;
-
-export const briefComposerSteerOnly = {
-    name: "brief-composer-steer-only",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = {};
-        try {
-            const run = await arrangeHeldRun(h, ctx, {
-                key: "brief-steer",
-                title: STEER_PLAN_TITLE,
-                tasks: [{ id: "t-1", label: "noop" }],
-            });
-            // steerTarget takes the lead from the current phase's first tab oref; teardown puts the run back first,
-            // since a cancel fails on a tab that does not exist
-            await fstWriteRun(h, run.runId, (r) => {
-                ctx.original = { status: r.status, phases: r.phases };
-                return {
-                    ...r,
-                    status: "executing",
-                    phases: [{ kind: "execute", state: "running", startedts: Date.now(), workerorefs: [`tab:${STEER_LEAD_ID}`] }],
-                };
-            });
-            // the Brief reads a boot-primed snapshot, so the RPC-created channel needs a reload
-            await reloadApp(h);
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        // start with no sheet open: Escape closes whatever a previous scenario left behind
-        await h.goto("jarvis");
-        await h.ev(
-            `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`
-        );
-        await h.ev("new Promise((r) => setTimeout(r, 400))");
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        await h.goto("jarvis");
-        await h.ev("new Promise((r) => setTimeout(r, 700))");
-        steps.push({
-            step: "1. the Brief shows no composer while no session sheet is open",
-            ok:
-                (await h.ev(`!!document.querySelector('[data-jarvis-region="brief"]')`)) === true &&
-                (await h.ev(`document.querySelector('[data-jarvis-brief-composer]') == null`)) === true,
-            detail: "",
-        });
-        await h.shot("cdp-shots/brief-composer-steer-only.png");
-
-        const step2 = "2. a send that cannot reach a dag'd run's lead names the plan title, not the tab name, and gives the draft back";
-        if (ctx.arrangeError != null) {
-            steps.push({ step: step2, ok: false, detail: `arrange: ${ctx.arrangeError}` });
-            return steps;
-        }
-        const runId = ctx.held[0].runId;
-        await setPageRoster(h, [
-            {
-                id: STEER_LEAD_ID,
-                name: STEER_LEAD_TAB,
-                project: "verify-brief-steer",
-                task: "lead the steer-only run",
-                state: "working",
-                agent: "claude",
-                model: "opus",
-                activeMs: 60_000,
-                runId,
-                blockId: STEER_LEAD_BLOCK,
-            },
-        ]);
-        const directives = async () =>
-            ((await h.rpc("getchannelmessages", { channelid: ctx.held[0].channelId }))?.messages ?? []).filter(
-                (m) => m.kind === "directive"
-            ).length;
-        const directivesBefore = await directives();
-        const seen = await lookEval(h, `
-                await until(() => typeof window.__openAddress === "function", 5000);
-                await window.__openAddress(${JSON.stringify(`run:${runId}`)});
-                const input = () => ${STEER_INPUT};
-                if (!(await until(() => input() != null, 8000))) return { composer: false };
-                // send as soon as the composer mounts, before the run's dag may have loaded: the run carries its
-                // plan title, so the lead goes by it from the first frame
-                const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-                set.call(input(), ${JSON.stringify(STEER_TEXT)});
-                input().dispatchEvent(new Event("input", { bubbles: true }));
-                const send = () => document.querySelector('[data-jarvis-brief-composer="send"]');
-                await until(() => send() != null && !send().disabled, 3000);
-                send().click();
-                const status = () => document.querySelector('[data-jarvis-brief-composer="status"]');
-                await until(() => status() != null && input()?.value === ${JSON.stringify(STEER_TEXT)}, 8000);
-                return { composer: true, status: flat(status()), draft: input()?.value ?? null };
-            `);
-        await h.shot("cdp-shots/brief-composer-steer-only-gone.png");
-        const directivesAfter = await directives();
-        steps.push({
-            step: step2,
-            ok:
-                seen?.composer === true &&
-                seen.status === `${STEER_PLAN_TITLE} is no longer live — nothing was sent.` &&
-                !seen.status.includes(STEER_LEAD_TAB) &&
-                seen.draft === STEER_TEXT &&
-                directivesAfter === directivesBefore,
-            detail: JSON.stringify({ ...seen, directivesBefore, directivesAfter }),
-        });
-        return steps;
-    },
-    async teardown(h, ctx) {
-        const run = ctx.held?.[0];
-        if (run?.runId && ctx.original) {
-            await fstWriteRun(h, run.runId, (r) => ({ ...r, ...ctx.original })).catch((e) =>
-                console.error(`brief-composer-steer-only teardown: take the lead off the run failed: ${e?.message ?? e}`)
-            );
-        }
-        await teardownHeldRuns(h, ctx, "brief-composer-steer-only");
-        // drops the page roster and the closed channel
-        await reloadApp(h);
     },
 };
 
@@ -930,7 +794,6 @@ export const briefProfile = {
 // teardown deletes only those it seeded. The autonomy chip (step b) draws only over a registered project, so
 // a store with none (Final's) gets a throwaway project, removed with its channel in teardown.
 const PARITY_INITIATIVE = "Scenario gate clearance";
-const PARITY_CHUNK = "N1 box upgrade";
 const PARITY_PROJECT = "brief-design-parity";
 const parityNap = (h, ms) => h.ev(`new Promise((r) => setTimeout(r, ${ms}))`);
 // wstore's normProjectPath, so a channel's path compares to the one the project was registered at
@@ -1032,45 +895,26 @@ export const briefDesignParity = {
             detail: JSON.stringify(order),
         });
 
-        // (c) the expanded initiative: the row head carries the fraction, next chunk and blocked count, so the
-        // plan beneath does not repeat them; its stages carry n/m fractions
+        // (c) the initiative row: its head carries the fraction, next chunk and blocked count, and a click opens its tab
+        // in Hub's pane, whose header reads the same progress (the in-place plan, its footer id and the Chunk sidebar
+        // went with the 2026-12-04 conductor dashboard)
         const ROW = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(PARITY_INITIATIVE)}))`;
-        const DETAIL = `${ROW}?.parentElement?.querySelector('[data-jarvis-initiative-detail="true"]')`;
-        ctx.wasExpanded = (await h.ev(`${ROW}?.getAttribute('aria-expanded') ?? null`)) === "true";
-        if (!ctx.wasExpanded) await h.ev(`${ROW}?.click()`);
-        for (let waited = 0; waited < 3000 && !(await h.ev(`!!${DETAIL}`)); waited += 250) await parityNap(h, 250);
+        const TAB = `[...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-initiative]')].find((t) => t.querySelector('[data-workspace-initiative-title]')?.textContent === ${JSON.stringify(PARITY_INITIATIVE)})`;
+        await h.ev(`${ROW}?.click()`);
+        for (let waited = 0; waited < 5000 && !(await h.ev(`!!${TAB}`)); waited += 250) await parityNap(h, 250);
         const card = await h.ev(`(() => {
-            const d = ${DETAIL};
-            if (!d) return null;
-            const text = d.innerText.replace(/\\s+/g, " ");
             const head = (${ROW}?.innerText ?? "").replace(/\\s+/g, " ");
             return {
                 head: /2\\/6/.test(head) && /next N1 box upgrade/.test(head) && /1 blocked/.test(head),
-                repeated: /of 6 done|Next:/.test(text),
-                // a stage head's direct spans are the empty bar, then the fraction
-                fractions: [...d.querySelectorAll('[data-jarvis-tracker-stage]')].map((s) =>
-                    [...s.querySelectorAll(':scope > span')].map((x) => x.innerText.trim()).find((t) => t !== "") ?? null),
-                footerId: d.querySelector('button[title="copy this initiative\\'s id"]')?.innerText.trim() ?? null,
+                selected: ${ROW}?.getAttribute('aria-pressed') ?? null,
+                progress: ${TAB}?.querySelector('[data-workspace-initiative-progress]')?.textContent.trim() ?? null,
             };
         })()`);
         await h.shot("cdp-shots/brief-design-parity-c-initiative.png");
         steps.push({
-            step: `c. "${PARITY_INITIATIVE}" heads with 2/6, N1 box upgrade and 1 blocked, unrepeated below, with n/m stage fractions`,
-            ok:
-                card != null &&
-                card.head &&
-                !card.repeated &&
-                card.fractions.length > 0 &&
-                card.fractions.every((f) => typeof f === "string" && /^\d+\/\d+$/.test(f)),
+            step: `c. "${PARITY_INITIATIVE}" heads with 2/6, N1 box upgrade and 1 blocked, and opens its tab, selected`,
+            ok: card != null && card.head && card.selected === "true" && card.progress != null && card.progress !== "",
             detail: JSON.stringify(card),
-        });
-
-        // (d) the footer id is the short oid
-        await h.shot("cdp-shots/brief-design-parity-d-footer.png");
-        steps.push({
-            step: "d. the initiative footer shows an 8-character id",
-            ok: typeof card?.footerId === "string" && /^[0-9a-f]{8}$/.test(card.footerId),
-            detail: String(card?.footerId),
         });
 
         // (e) a Runs row carries its type badge
@@ -1097,19 +941,6 @@ export const briefDesignParity = {
             step: "f. the Behind you line leads with since … or the last 7 days",
             ok: typeof behindMeta === "string" && /^since |^the last 7 days$/.test(behindMeta),
             detail: String(behindMeta),
-        });
-
-        // (g) the Chunk sidebar's position
-        await h.ev(`${DETAIL}?.querySelector('[data-jarvis-tracker-chunk="' + CSS.escape(${JSON.stringify(PARITY_CHUNK)}) + '"]')?.click()`);
-        await parityNap(h, 500);
-        const position = await h.ev(
-            `document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelector(':scope > div > span:nth-of-type(2)')?.innerText.trim() ?? null`
-        );
-        await h.shot("cdp-shots/brief-design-parity-g-sidebar.png");
-        steps.push({
-            step: "g. the Chunk sidebar shows its position as n / total",
-            ok: typeof position === "string" && /^\d+ \/ \d+$/.test(position),
-            detail: String(position),
         });
 
         // (h) the Runs kind filter narrows Runs to one badge, then all brings every row back
@@ -1166,14 +997,7 @@ export const briefDesignParity = {
         return steps;
     },
     async teardown(h, ctx) {
-        await h.ev(
-            `[...(document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelectorAll('button') ?? [])].find((b) => b.innerText.trim() === 'Close')?.click()`
-        );
-        if (ctx.wasExpanded === false) {
-            await h.ev(
-                `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')].find((r) => r.innerText.includes(${JSON.stringify(PARITY_INITIATIVE)}))?.click()`
-            );
-        }
+        await hubRest(h).catch(() => {});
         await h.goto("cockpit");
         for (const effortoid of ctx.seeded ?? []) {
             await h.rpc("effortdelete", { effortoid }).catch((e) => {
@@ -1281,18 +1105,15 @@ export const resourceLinking = {
         };
         const peekShows = (objective) =>
             waitFor(
-                `(document.querySelector('[data-jarvis-brief-band="peek"]')?.innerText || '').includes(${JSON.stringify(
+                `(document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-record]')?.innerText || '').includes(${JSON.stringify(
                     (objective || "").slice(0, 40)
                 )})`,
                 5000
             );
-        // Escape closes the peek; waiting on the peek band keeps the next step from reading the previous step's
-        // overlay
+        // closing the record's tab keeps the next step from reading the previous step's record
         const dismissOverlay = async () => {
-            await h.ev(
-                `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`
-            );
-            await waitFor(`!document.querySelector('[data-jarvis-brief-band="peek"]')`, 2000);
+            await hubRest(h);
+            await waitFor(`!document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-record]')`, 2000);
         };
 
         await h.goto("jarvis");
@@ -1304,7 +1125,7 @@ export const resourceLinking = {
 
         if (!ctx.dossier) {
             rec(
-                "2. a record address opens the record's peek",
+                "2. a record address opens the record's tab in Hub's pane",
                 false,
                 "no record in this profile - seed one before reading this as a pass"
             );
@@ -1312,7 +1133,7 @@ export const resourceLinking = {
             const result = await open(`task:${ctx.dossier.id}`, { sourceType: "dossier" });
             const shown = await peekShows(ctx.dossier.objective);
             rec(
-                "2. a record address opens the record's peek",
+                "2. a record address opens the record's tab in Hub's pane",
                 result?.ok === true && shown,
                 JSON.stringify({ result, shown, toasts: await toastText() })
             );
@@ -1322,7 +1143,7 @@ export const resourceLinking = {
         if (!ctx.decided) {
             steps.push(
                 skipStep(
-                    "3. a decision address opens its record's peek",
+                    "3. a decision address opens its record's tab in Hub's pane",
                     "no record with a decision among the first 25 - record one before reading this as a pass"
                 )
             );
@@ -1333,7 +1154,7 @@ export const resourceLinking = {
             });
             const shown = await peekShows(ctx.decided.objective);
             rec(
-                "3. a decision address opens its record's peek",
+                "3. a decision address opens its record's tab in Hub's pane",
                 result?.ok === true && shown,
                 JSON.stringify({ result, shown, toasts: await toastText() })
             );
@@ -1514,25 +1335,16 @@ export const briefLiveInitiative = {
         if (gone) ctx.effortoid = null;
         rec("4. an initiative deleted out of band leaves the open Brief and the detail cache", gone && cached4 == null && open4, { gone, cached4, open4 });
 
-        // 5. the initiative panel: a fresh initiative's "updated" fact reads "just now", a status change counts in the Notes
-        // header, and an attached run reads "run <8 chars> attached"
+        // 5. an attached run reads "run <8 chars> attached": the initiative opens as its tab in Hub's pane, which loads
+        // its detail
         const runId = "5f2d916b-1111-2222-3333-444455556666";
         ctx.effortoid = (await h.rpc("effortcreate", { title: LIVE_TITLE, chunks: [{ label: "One" }, { label: "Two" }] }))?.effortoid;
         await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
         await h.rpc("effortmutate", { effortoid: ctx.effortoid, author: "you", ops: [{ op: "setChunkStatus", chunk: "One", status: "active" }] });
         await h.rpc("effortmutate", { effortoid: ctx.effortoid, author: "you", ops: [{ op: "attachWork", chunk: "One", kind: "run", oref: `run:${runId}` }] });
         await h.ev(`window.__openAddress(${JSON.stringify(`effort:${ctx.effortoid}`)})`);
-        const NOTES = `document.querySelector('[data-jarvis-effort-section="notes"]')`;
-        const panelUp = await polishWaitFor(h, `!!${NOTES}`, LIVE_WAIT_MS);
+        const panelUp = await polishWaitFor(h, `!!document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')`, LIVE_WAIT_MS);
         await polishNap(400);
-        const panel = await h.ev(`(() => {
-            const flat = (n) => (n?.textContent ?? '').replace(/\\s+/g, ' ').trim();
-            const notes = ${NOTES};
-            const updated = [...(notes?.closest('[aria-live]')?.querySelectorAll('span') ?? [])].map(flat).find((t) => /^updated /.test(t)) ?? '';
-            const header = flat(notes?.firstElementChild);
-            const m = header.match(/(\\d+) notes?/);
-            return { updated, header, count: m ? Number(m[1]) : 0 };
-        })()`);
         await h.shot("cdp-shots/brief-live-initiative-5-panel.png");
         // attach notes sit on the chunk's trail, which the feed leaves out, so the stored trail is what shows the wording
         const trail = await lookEval(h, `
@@ -1542,15 +1354,9 @@ export const briefLiveInitiative = {
             return (e?.chunks ?? []).flatMap((c) => (c.notes ?? []).map((n) => n.text));
         `);
         rec(
-            "5a. the initiative panel's updated fact reads \"just now\" without \"ago\"",
-            panelUp && /^updated just now$/.test(panel.updated),
-            JSON.stringify(panel)
-        );
-        rec("5b. after a status change the Notes header counts at least 1", panelUp && panel.count >= 1, JSON.stringify(panel));
-        rec(
-            "5c. an attached run's note reads \"run 5f2d916b attached\" with no run: prefix",
-            Array.isArray(trail) && trail.includes("run 5f2d916b attached") && !trail.some((t) => t.includes("run:")),
-            JSON.stringify({ trail })
+            "5. an attached run's note reads \"run 5f2d916b attached\" with no run: prefix",
+            panelUp && Array.isArray(trail) && trail.includes("run 5f2d916b attached") && !trail.some((t) => t.includes("run:")),
+            JSON.stringify({ panelUp, trail })
         );
         return steps;
     },
@@ -1562,6 +1368,7 @@ export const briefLiveInitiative = {
             delete window.__liveBriefLoads;
         `).catch(() => {});
         await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
+        await hubRest(h).catch(() => {});
         if (ctx?.effortoid) await h.rpc("effortdelete", { effortoid: ctx.effortoid }).catch(() => {});
     },
 };

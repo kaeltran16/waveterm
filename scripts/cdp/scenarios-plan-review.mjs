@@ -14,7 +14,7 @@ import {
     seedDag,
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
-import { RV_WIDE, RV_MODAL, rvFact } from "./scenarios-runs.mjs";
+import { RV_WIDE, RV_MODAL, RV_OPEN_DAG, rvFact } from "./scenarios-runs.mjs";
 
 // --- new-run-window, model-picks: a model per task (docs/superpowers/specs/2026-09-29-worker-reviewer-models-design.md)
 // model-picks reads a five-task plan of noops, past the fast track so the full review picks: Task 1 has a Model
@@ -203,9 +203,8 @@ export const modelPicks = {
             return steps;
         }
         await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
-        const openDag = `[...(document.querySelector('[data-jarvis-brief-sheet]')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Open DAG')`;
-        const sheet = await polishWaitFor(h, `!!${openDag}`, 15000);
-        if (sheet) await h.ev(`${openDag}.click()`);
+        const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+        if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
         const graph = await polishWaitFor(
             h,
             `!!document.querySelector('[data-dag-modal-kind="live"]') && document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])').length === ${FULL_PLAN_TASKS}`,
@@ -213,8 +212,8 @@ export const modelPicks = {
         );
         rec(
             `0. the run's graph opened with its ${FULL_PLAN_TASKS} tasks`,
-            ctx.opened?.ok === true && sheet && graph,
-            JSON.stringify({ runId: ctx.runId, opened: ctx.opened, sheet, graph })
+            ctx.opened?.ok === true && tab && graph,
+            JSON.stringify({ runId: ctx.runId, opened: ctx.opened, tab, graph })
         );
         if (!graph) return steps;
 
@@ -380,15 +379,14 @@ async function openRunGraph(h, ctx, tasks) {
         if (typeof window.__openAddress !== "function") return { ok: false, why: "no __openAddress hook" };
         return window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)});
     })()`);
-    const openDag = `[...(document.querySelector('[data-jarvis-brief-sheet]')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Open DAG')`;
-    const sheet = await polishWaitFor(h, `!!${openDag}`, 15000);
-    if (sheet) await h.ev(`${openDag}.click()`);
+    const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+    if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
     const graph = await polishWaitFor(
         h,
         `!!document.querySelector('[data-dag-modal-kind="live"]') && document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])').length === ${tasks}`,
         10000
     );
-    return { ok: opened?.ok === true && sheet && graph, opened, sheet, graph };
+    return { ok: opened?.ok === true && tab && graph, opened, tab, graph };
 }
 
 export const planReviewRounds = {

@@ -35,6 +35,68 @@ var effortEventKinds = map[string]bool{
 	"chunk-status": true, "effort-status": true, "effort-note": true,
 }
 
+// The events Arc itself records on an autonomous initiative, for its timeline: what is not kept after the fact
+// otherwise. The briefing's Timeline and Delta leave them out (IsInitiativeEvent), so History counts what it did.
+const (
+	EffortEvent_AutoPaused      = "auto-paused"
+	EffortEvent_AutoResumed     = "auto-resumed"
+	EffortEvent_CheckInRaised   = "checkin-raised"   // text "<baseline> <total>"
+	EffortEvent_CheckInAnswered = "checkin-answered" // text "keep going" or "stop"
+	EffortEvent_WorkerStarted   = "worker-started"   // text "<tabId> <worker name>"
+	EffortEvent_WorkerEnded     = "worker-ended"     // text WorkerEndedText; label the chunk it was attached to
+)
+
+// a worker-ended event's outcome: its turn settled and its notice was delivered or held, its parent was gone, or its
+// tab closed before either
+const (
+	WorkerEnd_Done     = "done"
+	WorkerEnd_Orphaned = "orphaned"
+	WorkerEnd_Closed   = "closed"
+)
+
+// workerEndReasonMax caps, in runes, the answer line a worker-ended event carries
+const workerEndReasonMax = 200
+
+var initiativeEventKinds = map[string]bool{
+	EffortEvent_AutoPaused: true, EffortEvent_AutoResumed: true, EffortEvent_CheckInRaised: true,
+	EffortEvent_CheckInAnswered: true, EffortEvent_WorkerStarted: true, EffortEvent_WorkerEnded: true,
+}
+
+// IsInitiativeEvent reports one of the event kinds Arc records for an initiative's timeline.
+func IsInitiativeEvent(kind string) bool { return initiativeEventKinds[kind] }
+
+// RecordInitiativeEvent appends one of those events to e.
+func RecordInitiativeEvent(e *waveobj.Effort, kind, label, text string, now int64) {
+	e.Events = append(e.Events, waveobj.EffortEvent{Ts: now, Kind: kind, Label: label, Text: text})
+}
+
+// WorkerEndedText is a worker-ended event's text: the worker's tab and outcome, then " · " and the first line of its
+// answer when it has one.
+func WorkerEndedText(tabId, outcome, answer string) string {
+	text := tabId + " " + outcome
+	reason := strings.TrimSpace(answer)
+	if i := strings.IndexByte(reason, '\n'); i >= 0 {
+		reason = strings.TrimSpace(reason[:i])
+	}
+	if r := []rune(reason); len(r) > workerEndReasonMax {
+		reason = string(r[:workerEndReasonMax-1]) + "…"
+	}
+	if reason != "" {
+		text += " · " + reason
+	}
+	return text
+}
+
+// WorkerEndRecorded reports whether e already holds the worker-ended event of the worker in tabId.
+func WorkerEndRecorded(e *waveobj.Effort, tabId string) bool {
+	for _, ev := range e.Events {
+		if ev.Kind == EffortEvent_WorkerEnded && strings.HasPrefix(ev.Text, tabId+" ") {
+			return true
+		}
+	}
+	return false
+}
+
 // ResolveChunkIndex resolves a chunk ref (exact label, or 1-based index string) to a 0-based index.
 // A ref that is a valid integer is treated as an index; otherwise it must match one label exactly.
 func ResolveChunkIndex(e *waveobj.Effort, ref string) (int, error) {

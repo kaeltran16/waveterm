@@ -7,6 +7,7 @@
 
 import type { CommandItem } from "@/app/cockpit/palette-commands";
 import { SURFACE_ORDER, type SurfaceKey } from "@/app/view/agents/agents";
+import type { WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import { parseAddress } from "@/app/view/jarvis/address";
 
 // mirrors wshutil.RouteId_Cockpit
@@ -29,9 +30,8 @@ const SURFACES: readonly SurfaceKey[] = [...SURFACE_ORDER, "setup", "settings"];
 
 export interface SelectionSnapshot {
     focusId: string | undefined;
-    subject: { kind: string; id: string } | null;
-    activeRunIds: Record<string, string | undefined>; // by channel id
-    peekRecordId: string | null;
+    // the tab Hub's pane shows, which is the Jarvis surface's selection
+    hubTab: WorkspaceTab | null;
 }
 
 // addresses in the openref dialect, so anything reported here can be handed straight back to reveal
@@ -46,26 +46,21 @@ export function selectionFor(surface: SurfaceKey, s: SelectionSnapshot): string[
     }
 }
 
-// briefing subjects have no address, so they are not reported
+// History and the tabs Hub never opens have no address, so they are not reported
 function jarvisSelection(s: SelectionSnapshot): string[] {
-    const out: string[] = [];
-    const subject = s.subject;
-    if (subject?.kind === "channel") {
-        out.push(`channel:${subject.id}`);
-        const runId = s.activeRunIds[subject.id];
-        if (runId) {
-            out.push(`run:${runId}`);
-        }
-    } else if (subject?.kind === "effort") {
-        out.push(`effort:${subject.id}`);
-    } else if (subject?.kind === "dossier") {
-        out.push(`task:${subject.id}`);
+    const tab = s.hubTab;
+    switch (tab?.kind) {
+        case "run":
+            return [`run:${tab.runId}`];
+        case "record":
+            return [`task:${tab.dossierId}`];
+        case "initiative":
+            return [`effort:${tab.effortId}`];
+        case "launcher":
+            return [`channel:${tab.channelId}`];
+        default:
+            return [];
     }
-    const peek = s.peekRecordId ? `task:${s.peekRecordId}` : null;
-    if (peek != null && !out.includes(peek)) {
-        out.push(peek);
-    }
-    return out;
 }
 
 export function toUiActions(items: CommandItem[]): UiAction[] {

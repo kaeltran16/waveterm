@@ -55,6 +55,8 @@ func init() {
 	agentworker.StoppedParentNotice = takeNotice
 	agentworker.ConductorTabClosed = tabClosed
 	agentworker.WorkFinished = workFinished
+	agentworker.WorkerStarted = workerStarted
+	agentworker.WorkerEnded = workerEnded
 }
 
 var (

@@ -687,6 +687,15 @@ describe("runInfoOf", () => {
         expect(runInfoOf("r-7", { oid: "r-7" } as Run, undefined, undefined).conductorEffort).toBeUndefined();
     });
 
+    // a run tab's Open DAG lands on the task, as the run sheet's "Open in the run's DAG" did
+    it("carries the task a child run works, stamped on it when the dag no longer links it", () => {
+        const dag = { id: "d-1", runid: "lead", tasks: [{ id: "t-1", runid: "w-now" }] } as unknown as TaskGroup;
+        const stale = { oid: "w-old", dagoref: "d-1", taskid: "t-1" } as Run;
+        expect(runInfoOf("w-old", stale, dag, undefined).taskId).toBe("t-1");
+        expect(runInfoOf("w-now", { oid: "w-now", dagoref: "d-1" } as Run, dag, undefined).taskId).toBe("t-1");
+        expect(runInfoOf("lead", { oid: "lead", dagoref: "d-1" } as Run, dag, undefined).taskId).toBeUndefined();
+    });
+
     it("reads a run it has not loaded as an untitled run with no base", () => {
         const info = runInfoOf("r-2", undefined, undefined, undefined);
         expect(info).toMatchObject({ runId: "r-2", channelId: "", title: "Orchestrator run", project: "" });

@@ -20,6 +20,7 @@ import {
     Pause,
     Pencil,
     Play,
+    Send,
     SlidersHorizontal,
     Trash2,
 } from "lucide-react";
@@ -314,11 +315,17 @@ export type InitiativeMenuActs = {
     status?: { value: string; ops: EffortOps };
     // the Move to project submenu (moveToProjectItems)
     move?: ContextMenuItem[];
+    // absent without a ticket to post to; Hub's tab head offers it
+    postToJira?: () => void;
 };
 
-export function showInitiativeMenu(line: BriefLine, ev: React.MouseEvent, acts: InitiativeMenuActs): void {
-    const target = line.target;
-    const oid = target != null && "oref" in target ? target.oref.replace(/^effort:/, "") : "";
+// the index row's context menu and Hub's tab head menu; oid "" (a row that is not an initiative) offers the copy alone
+export function showInitiativeMenu(
+    subject: { oid: string; title: string },
+    ev: React.MouseEvent,
+    acts: InitiativeMenuActs
+): void {
+    const oid = subject.oid;
     const items: ContextMenuItem[] = [];
     if (oid !== "") {
         if (acts.work != null) {
@@ -337,6 +344,9 @@ export function showInitiativeMenu(line: BriefLine, ev: React.MouseEvent, acts: 
         if (acts.move != null) {
             items.push({ label: "Move to project", icon: <FolderInput size={15} />, submenu: acts.move });
         }
+        if (acts.postToJira != null) {
+            items.push({ label: "Post to Jira", icon: <Send size={15} />, click: acts.postToJira });
+        }
         const st = acts.status;
         if (st != null && st.value === "archived") {
             items.push({ label: "Unarchive", icon: <ArchiveRestore size={15} />, click: st.ops.unarchive });
@@ -353,7 +363,7 @@ export function showInitiativeMenu(line: BriefLine, ev: React.MouseEvent, acts: 
     items.push({
         label: "Copy name",
         icon: <Copy size={15} />,
-        click: () => void navigator.clipboard.writeText(line.title),
+        click: () => void navigator.clipboard.writeText(subject.title),
     });
     if (oid !== "") {
         items.push({

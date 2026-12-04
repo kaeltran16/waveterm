@@ -3,7 +3,6 @@
 
 import { registerModal } from "@/app/modals/modalstack";
 import { globalStore } from "@/app/store/jotaiStore";
-import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import {
     attachBrainstorm,
     brainstormAtom,
@@ -37,7 +36,6 @@ import { atom, type PrimitiveAtom } from "jotai";
 import { describe, expect, it } from "vitest";
 import {
     buildAgentBindings,
-    buildChannelsAskBindings,
     buildCockpitBindings,
     buildCodeBindings,
     buildFilesBindings,
@@ -199,11 +197,9 @@ describe("keybinding conflict invariant", () => {
         const model = withCanvas();
         attachBrainstorm("a1", { topic: "bs", cwd: "/p" }, 0);
         globalStore.set(listNavAtom, null);
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
         const all = [
             ...buildGlobalBindings(model),
             ...buildListNavBindings(model),
-            ...buildChannelsAskBindings(model, askRef),
             ...buildJarvisBindings(),
             ...buildCockpitBindings(),
             ...buildAgentBindings(model),
@@ -252,11 +248,9 @@ describe("keybinding conflict invariant", () => {
         globalStore.set(viewModeAtom("a1"), "rendered");
         attachBrainstorm("a1", { topic: "bs", cwd: "/p" }, 0);
         globalStore.set(listNavAtom, null);
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
         const all = [
             ...buildGlobalBindings(model),
             ...buildListNavBindings(model),
-            ...buildChannelsAskBindings(model, askRef),
             ...buildJarvisBindings(),
             ...buildCockpitBindings(),
             ...buildAgentBindings(model),
@@ -427,15 +421,6 @@ describe("keybinding conflict invariant", () => {
         expect(() => assertNoConflicts([...buildGlobalBindings(model), ...buildCockpitBindings()])).not.toThrow();
     });
 
-    it("global + channels ask bindings (with an active asking worker) do not conflict", () => {
-        const model = stubModel();
-        globalStore.set(listNavAtom, null);
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
-        expect(() =>
-            assertNoConflicts([...buildGlobalBindings(model), ...buildChannelsAskBindings(model, askRef)])
-        ).not.toThrow();
-    });
-
     it("global + list-nav + jarvis-surface bindings do not conflict (the Subjects cursor published)", () => {
         const model = stubModel();
         globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: [], cursorId: undefined, setCursor() {} });
@@ -443,40 +428,6 @@ describe("keybinding conflict invariant", () => {
         expect(() =>
             assertNoConflicts([...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildJarvisBindings()])
         ).not.toThrow();
-        globalStore.set(listNavAtom, null);
-    });
-
-    it("global + ask + jarvis-surface bindings do not conflict (a worker asking, no list cursor)", () => {
-        const model = stubModel();
-        globalStore.set(listNavAtom, null);
-        globalStore.set(graphPeekOpenAtom, false);
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
-        expect(() =>
-            assertNoConflicts([
-                ...buildGlobalBindings(model),
-                ...buildChannelsAskBindings(model, askRef),
-                ...buildJarvisBindings(),
-            ])
-        ).not.toThrow();
-    });
-
-    // KNOWN DEFECT, pinned rather than hidden: with the Subjects cursor published *and* a worker asking —
-    // the ordinary state of the Jarvis surface — list:activate and channels:submit both claim Enter.
-    // matchBinding returns the first match only and the dispatcher does not fall through on `run() === false`
-    // (dispatcher.ts runBinding), so the ask's documented Enter never reaches submitAnswer. Predates the
-    // Jarvis keys added here; fixing it means either dispatcher fall-through (a global semantic change) or a
-    // precedence rule between the two. When it is fixed, this expectation flips to .not.toThrow.
-    it("documents the Enter overlap between the list cursor and an ask (pre-existing)", () => {
-        const model = stubModel();
-        globalStore.set(listNavAtom, { surface: "jarvis", navigableIds: [], cursorId: undefined, setCursor() {} });
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
-        expect(() =>
-            assertNoConflicts([
-                ...buildGlobalBindings(model),
-                ...buildListNavBindings(model),
-                ...buildChannelsAskBindings(model, askRef),
-            ])
-        ).toThrow(/key conflict "Enter" between "list:activate" and "channels:submit"/);
         globalStore.set(listNavAtom, null);
     });
 
@@ -546,11 +497,9 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
     it("matches exactly the atoms a when() predicate can read — no more, no less", () => {
         // a focused canvas, so the canvas guards read its atom rather than stopping at an empty focus id
         const model = withCanvas();
-        const askRef = { current: { id: "w1", state: "asking" } as AgentVM };
         const all: Binding[] = [
             ...buildGlobalBindings(model),
             ...buildListNavBindings(model),
-            ...buildChannelsAskBindings(model, askRef),
             ...buildJarvisBindings(),
             ...buildCockpitBindings(),
             ...buildAgentBindings(model),

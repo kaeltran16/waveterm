@@ -353,9 +353,7 @@ export async function teardownFixtureRun(h, ctx, name, restore) {
 }
 export const COCKPIT = `document.querySelector("[data-cockpit-surface]")`;
 
-// The Jarvis run sheet on the brief type scale (docs/superpowers/specs/2026-09-29-run-sheet-polish-design.md):
-// nothing under 10.5px in the sheet body or its header, the shared task strip under the verb, and the compact
-// lifecycle timeline. The run is a real orchestrator run held by deferstart, then given a chained three-task plan,
+// A chained three-task plan for a fixture run. The run is a real orchestrator run held by deferstart, then given it,
 // so only t-1 dispatches a worker; teardown cancels the run, which cancels its DAG and that worker.
 export const RUN_SHEET_POLISH_TASKS = [
     { id: "t-1", label: "noop", description: "do nothing, stop immediately", deps: [], state: "" },
@@ -363,7 +361,7 @@ export const RUN_SHEET_POLISH_TASKS = [
     { id: "t-3", label: "noop 3", description: "do nothing, stop immediately", deps: ["t-2"], state: "" },
 ];
 
-// A deferred orchestrator run in a temp dir, given a plan, with its sheet opened on the Brief. A throw lands in
+// A deferred orchestrator run in a temp dir, given a plan, with its tab opened in Hub's pane. A throw lands in
 // ctx.arrangeError and still returns ctx, so teardown removes whatever was already made.
 export async function arrangeSheetDagRun(h, label, tasks) {
     const cwd = mkdtempSync(join(tmpdir(), `verify-${label}-`));
@@ -874,7 +872,34 @@ export async function paletteStateWhen(h, ok, ms) {
     }
     return state;
 }
-export const RUN_SHEET = `document.querySelector('[data-run-sheet]')`;
+// Hub's workspace pane, inside the Brief: a run, a record, a launcher and History open as its tabs
+export const HUB_PANE_SEL = `[data-jarvis-region="brief"] [data-workspace-pane]`;
+// the run tab Hub's pane shows
+export const HUB_RUN = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')`;
+// closes the pane's shown tab with its close control; the tab's key, or null when the shown one has none (History)
+export const HUB_CLOSE_SHOWN = `(() => {
+    const tab = [...document.querySelectorAll('${HUB_PANE_SEL} [data-workspace-tab]')]
+        .find((t) => t.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true');
+    const close = tab?.querySelector('[data-workspace-tab-close]');
+    close?.click();
+    return close ? tab.dataset.workspaceTab : null;
+})()`;
+// closes every tab of Hub's pane but History, through the store; the pane's active key after, "history"
+export const hubRest = (h) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { workspaceAtom, closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
+        const { tabKey } = await mod("app/view/agents/workspacemodel.ts");
+        for (const t of globalStore.get(workspaceAtom("hub")).tabs) if (t.kind !== "history") closeWorkspaceTab("hub", tabKey(t));
+        return globalStore.get(workspaceAtom("hub")).active;
+    `);
+// opens a run tab's view by its name (Activity, Tasks, Graph, Settings); true once the button was there
+export const hubRunView = (name) => `(() => {
+    const b = [...document.querySelectorAll('${HUB_PANE_SEL} [aria-label="Run views"] [role="tab"]')]
+        .find((x) => x.textContent.trim() === ${JSON.stringify(name)});
+    b?.click();
+    return b != null;
+})()`;
 export const clickByText = (scopeExpr, selector, text) =>
     `[...((${scopeExpr})?.querySelectorAll(${JSON.stringify(selector)}) ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(text)})?.click()`;
 // an own property over Clipboard.prototype's: never the real write, which a window without OS focus rejects and
@@ -1239,6 +1264,35 @@ export const LOOK_LIB = `
 `;
 export const lookEval = (h, body) => h.ev(`(async () => { ${LOOK_LIB} ${body} })()`);
 export const lookShot = (name) => `cdp-shots/look-${name}.png`;
+
+// Hub's Initiative tab (hubinitiativetab.tsx) of the initiative titled `title`, as a page expression
+export const initiativeTabOf = (title) =>
+    `([...document.querySelectorAll('[data-hub-initiative]')].find((t) => t.querySelector('[data-workspace-initiative-title]')?.textContent === ${JSON.stringify(title)}) ?? null)`;
+const initiativeRowOf = (title) =>
+    `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
+
+// an initiative opens as Hub's tab from its row in the index; true once the tab draws it
+export async function openInitiativeTab(h, title, ms = 8000) {
+    if (await h.ev(`${initiativeTabOf(title)} != null`)) return true;
+    await h.ev(`${initiativeRowOf(title)}?.click()`);
+    return polishWaitFor(h, `${initiativeTabOf(title)} != null`, ms);
+}
+
+// picks an item of the tab header's initiative menu, opening the tab first; the menu is a context menu, so its items
+// are read from contextMenuAtom. False when the tab or the item is missing
+export async function pickInitiativeMenu(h, title, label) {
+    if (!(await openInitiativeTab(h, title))) return false;
+    return lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        ${initiativeTabOf(title)}?.querySelector('[data-hub-initiative-menu]')?.click();
+        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+        const item = globalStore.get(contextMenuAtom)?.items.find((i) => i.label === ${JSON.stringify(label)});
+        closeContextMenu();
+        item?.click?.();
+        return item != null;
+    `);
+}
 
 // The Hub's Waiting tray, where its queue rows are drawn. While it is open j/k walks only its rows, so a scenario
 // closes it before it reads the regions' cursor.

@@ -31,7 +31,6 @@ import { jiraSettings } from "./scenarios-jira-settings.mjs";
 import { jiraCheck } from "./scenarios-jira-check.mjs";
 import { jiraInitiative } from "./scenarios-jira-initiative.mjs";
 import { jiraPost } from "./scenarios-jira-post.mjs";
-import { jiraSidebar } from "./scenarios-jira-sidebar.mjs";
 import { jiraDetails } from "./scenarios-jira-details.mjs";
 import { jiraWsh } from "./scenarios-jira-wsh.mjs";
 import { notesWsh } from "./notes-wsh.mjs";
@@ -140,7 +139,6 @@ import { remoteChat } from "./scenarios-remote-chat.mjs";
 import { remotePhone } from "./scenarios-remote-phone.mjs";
 import { setupSkills } from "./scenarios-setup-skills.mjs";
 import {
-    briefComposerSteerOnly,
     briefDesignParity,
     briefProfile,
     briefLiveInitiative,
@@ -155,23 +153,20 @@ import {
     jarvisMotion,
     jarvisPeek,
 } from "./scenarios-jarvis.mjs";
-import { briefInlineTracker, briefAct } from "./scenarios-brief-act.mjs";
+import { briefAct } from "./scenarios-brief-act.mjs";
 import {
     briefContextualMap,
     briefPeek,
     peekCtrlClick,
     peekItemViews,
-    recordBandDetachRestore,
 } from "./scenarios-brief-peek.mjs";
 import {
     autonomousRuns,
     runCost,
     runSheetDesigning,
-    runSheetPolish,
-    runTimingScenario,
 } from "./scenarios-runs.mjs";
 import { modelPicks, planReviewLight, planReviewRounds } from "./scenarios-plan-review.mjs";
-import { finalRerunScenario, finalShotsScenario, finalStageScenario } from "./scenarios-final.mjs";
+import { finalShotsScenario, finalStageScenario } from "./scenarios-final.mjs";
 import { dagLifecycle, dagMotionScenario, dagObservability, dagPeekScenario } from "./scenarios-dag.mjs";
 import {
     newRunDesign,
@@ -219,7 +214,6 @@ import { cockpitLaunchStays } from "./scenarios-cockpit-launch.mjs";
 import { cockpitThumbs } from "./scenarios-cockpit-thumbs.mjs";
 import { cockpitLayout } from "./scenarios-cockpit-layout.mjs";
 import { cockpitPolish } from "./scenarios-cockpit-polish.mjs";
-import { motionRunSheet } from "./scenarios-motion-run-sheet.mjs";
 import { motionDagPeek } from "./scenarios-motion-dag-peek.mjs";
 import { dagRunSettings } from "./scenarios-dag-run-settings.mjs";
 import { motionPeeks } from "./scenarios-motion-peeks.mjs";
@@ -247,13 +241,15 @@ import { HUB_LAYOUT_SCENARIOS } from "./scenarios-hub-layout.mjs";
 import { HUB_WAITING_SCENARIOS } from "./scenarios-hub-waiting.mjs";
 import { HUB_INITIATIVES_SCENARIOS } from "./scenarios-hub-initiatives.mjs";
 import { HUB_RUNS_SCENARIOS } from "./scenarios-hub-runs.mjs";
+import { HUB_PANE_SCENARIOS } from "./scenarios-hub-pane.mjs";
+import { HUB_TIMELINE_SCENARIOS } from "./scenarios-hub-timeline.mjs";
+import { HUB_PLAN_SCENARIOS } from "./scenarios-hub-plan.mjs";
 
 
 export const SCENARIOS = [
     cockpitKeysOnArrival,
     codeTreeOnArrival,
     briefContextualMap,
-    briefComposerSteerOnly,
     gitHistory,
     diffCompare,
     diffReviewMarks,
@@ -303,13 +299,10 @@ export const SCENARIOS = [
     remotePhone,
     remoteChat,
     jarvisMotion,
-    // before brief-inline-tracker, which leaves a briefing fixture on over the seeded data
     briefDesignParity,
-    briefInlineTracker,
     resourceLinking,
     uiApi,
     motionGaps,
-    motionRunSheet,
     motionDagPeek,
     motionPeeks,
     motionFinal,
@@ -343,17 +336,13 @@ export const SCENARIOS = [
     agentTreeRail,
     docReview,
     docReviewNotes,
-    runSheetPolish,
-    runTimingScenario,
     runCost,
     dagObservability,
     dagPeekScenario,
     dagMotionScenario,
-    recordBandDetachRestore,
     shellTasksScenario,
     monitorTasksScenario,
     finalShotsScenario,
-    finalRerunScenario,
     finalStageScenario,
     briefInitiativesPolish,
     briefPeeksPolish,
@@ -460,7 +449,6 @@ export const SCENARIOS = [
     jiraCheck,
     jiraInitiative,
     jiraPost,
-    jiraSidebar,
     jiraDetails,
     jiraWsh,
     ...BOARDS_ASK_SCENARIOS,
@@ -478,6 +466,9 @@ export const SCENARIOS = [
     ...HUB_WAITING_SCENARIOS,
     ...HUB_INITIATIVES_SCENARIOS,
     ...HUB_RUNS_SCENARIOS,
+    ...HUB_PANE_SCENARIOS,
+    ...HUB_TIMELINE_SCENARIOS,
+    ...HUB_PLAN_SCENARIOS,
     // last: its fixture roster stands in for the live one until its teardown reloads
     agentComposer,
 ];

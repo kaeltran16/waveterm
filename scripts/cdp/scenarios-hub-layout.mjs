@@ -1,7 +1,7 @@
 // hub-layout: the Hub as one column with the Behind you line (boards Hub and BehindA of the Hub polish plan,
 // docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub" fixture.
 import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
-import { lookEval, MODELS_VIEWPORT } from "./scenarios-shared.mjs";
+import { HUB_PANE_SEL, lookEval, MODELS_VIEWPORT } from "./scenarios-shared.mjs";
 
 const MIN_WIDTH = 1384;
 const MIN_EARLIER_DAYS = 5;
@@ -18,16 +18,12 @@ const SINCE_ROWS = 7;
 const DAY_COUNTS = [2, 2, 1, 1, 2, 1];
 const LATEST = "chose a stored state time over deriving it";
 
-// the line's parts by data-jarvis-behind, plus History's shape while it is open
+// the line's parts by data-jarvis-behind, plus History's shape: the rest tab of Hub's pane
 const BEHIND_LIB = `
     const { globalStore } = await mod("app/store/jotaiStore.ts");
     const part = (name) => document.querySelector('[data-jarvis-behind="' + name + '"]');
-    const historyEl = () => document.querySelector("[data-jarvis-history]");
+    const historyEl = () => document.querySelector('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]');
     const rows = () => [...(historyEl()?.querySelectorAll("[data-jarvis-brief-row]") ?? [])];
-    const press = async (key, code) => {
-        document.body.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key, code }));
-        await nap(120);
-    };
 `;
 
 async function columnStep(h) {
@@ -122,13 +118,12 @@ async function historyStep(h) {
         part("history")?.click();
         await until(() => historyEl() != null, 3000);
         await nap(600);
-        // the popover is the list's parent: its border counts in the board's 440px
-        const r = historyEl()?.parentElement.getBoundingClientRect();
+        const r = historyEl()?.getBoundingClientRect();
         const groups = [...(historyEl()?.querySelectorAll("[data-jarvis-history-group]") ?? [])].map(flat);
         const chips = [...(historyEl()?.querySelectorAll("[data-jarvis-history-day]") ?? [])].map(flat);
         return {
-            width: Math.round(r?.width ?? 0),
-            inWindow: r != null && r.left >= 0 && r.right <= window.innerWidth && r.bottom <= window.innerHeight,
+            pressed: part("history")?.getAttribute("aria-pressed") ?? null,
+            inWindow: r != null && r.width > 0 && r.left >= 0 && r.right <= window.innerWidth && r.top < window.innerHeight,
             head: flat(historyEl()?.querySelector("[data-jarvis-history-head]")),
             markSeen: historyEl()?.querySelector("[data-jarvis-history-head] [data-jarvis-brief-mark-seen]") != null,
             groups,
@@ -148,35 +143,10 @@ async function historyStep(h) {
         return { opened, next: rows().slice(before).map(flat) };
     `);
     await h.shot("cdp-shots/hub-layout-5-history-day.png");
-    // j past the last row and k back to the first: the cursor sits in History at every press
-    const nav = await lookEval(h, `${BEHIND_LIB}
-        const at = () => {
-            const all = [...document.querySelectorAll('[data-jarvis-brief-cursor="true"]')];
-            return all.length === 1 ? rows().indexOf(all[0]) : "cursors: " + all.length;
-        };
-        const total = rows().length;
-        const walk = [at()];
-        for (let i = 0; i < total; i++) { await press("j", "KeyJ"); walk.push(at()); }
-        for (let i = 0; i < 2; i++) { await press("k", "KeyK"); walk.push(at()); }
-        return { total, walk };
-    `);
-    await h.shot("cdp-shots/hub-layout-6-history-cursor.png");
-    const closed = await lookEval(h, `${BEHIND_LIB}
-        await press("Escape", "Escape");
-        await nap(600);
-        const cursor = document.querySelector('[data-jarvis-brief-cursor="true"]');
-        return {
-            gone: historyEl() == null,
-            onHub: document.querySelector('[data-jarvis-region="brief"]') != null,
-            cursorBack: cursor?.closest("[data-jarvis-brief-region]") != null,
-        };
-    `);
-    const last = nav.total - 1;
-    const walked = [...Array.from({ length: nav.total }, (_, i) => i), last, last - 1, last - 2];
     return {
-        step: "BehindA: History open",
+        step: "BehindA: History, the pane's tab",
         ok:
-            open.width === 440 &&
+            open.pressed === "true" &&
             open.inWindow &&
             open.head.includes(`${TODAY} today · ${WEEK} this week`) &&
             open.markSeen &&
@@ -189,12 +159,8 @@ async function historyStep(h) {
             day.opened.length === DAY_COUNTS[0] &&
             day.opened.some((r) => r.includes("Cockpit thumbs flake")) &&
             day.next.length === DAY_COUNTS[2] &&
-            day.next[0].includes("Vault sync retry") &&
-            JSON.stringify(nav.walk) === JSON.stringify(walked) &&
-            closed.gone &&
-            closed.onHub &&
-            closed.cursorBack,
-        detail: JSON.stringify({ open, day, nav, closed }),
+            day.next[0].includes("Vault sync retry"),
+        detail: JSON.stringify({ open, day }),
     };
 }
 

@@ -1,21 +1,20 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Brief's initiative mutation layer: the writes behind the plan footer, the row's context menu, the
-// chunk sidebar's ↑/↓ and a run row's ↳ chunk line. The store, the undo queue and the UI setters arrive as
-// deps, so the tests drive fakes and briefsurface.tsx is left with the wiring.
+// The initiative mutation layer: the writes behind Hub's Plan view, the index row's context menu and the Initiative
+// tab's menu, and what landing on an initiative changes in the index. The store, the undo queue and the UI setters
+// arrive as deps, so the tests drive fakes and the views are left with the wiring.
 
 import { initiativeGroups } from "./briefinitiativegroups";
 import type { RegionId } from "./briefprimitives";
 import { initiativeMatcher, keepsProject } from "./briefrows";
 import type { createUndoQueue } from "./briefundo";
 import { chunkKey, effortKey } from "./briefundo";
-import { groupChunksByStage, stageOptions, type EffortCardModel } from "./effortmodel";
+import { stageOptions, type EffortCardModel } from "./effortmodel";
 import type * as effortstore from "./effortstore";
 import type { ChunkRowModel } from "./effortstore";
-import { chunkRowId, stageRowId } from "./inlinetracker";
 import type { TrackerEdits } from "./inlinetrackerview";
-import { appendInStageAt, canRemove, moveTarget, stageMoveTarget, stageRunLabels, stepChunk } from "./trackeredit";
+import { appendInStageAt, canRemove, moveTarget, stageMoveTarget, stageRunLabels } from "./trackeredit";
 
 export type EffortOps = { togglePause: () => void; archive: () => void; unarchive: () => void; remove: () => void };
 
@@ -41,11 +40,8 @@ export type MutationDeps = {
     undo: UndoOps;
     run: RunMutation;
     setError: (msg: string | null) => void;
-    // collapses the Initiatives row with this line id if it is the open one
+    // a deleted initiative's line id: whatever shows it (its Hub tab) closes
     closeInitiative: (lineId: string) => void;
-    // a chunk's or stage's row id is built from its name: a rename moves whatever the Brief held on the old id
-    // (the cursor, the open notes, a stage's fold)
-    rowRenamed: (fromRowId: string, toRowId: string) => void;
 };
 
 export const initiativeLineId = (oref: string) => "initiatives:" + oref;
@@ -165,12 +161,7 @@ export function trackerEdits(
             run(() => store.setChunkStatus(oref, label, next));
             undo.notify(`Marked “${label}” ${next}`, () => run(() => store.setChunkStatus(oref, label, prev)));
         },
-        onRenameChunk: (label, next) =>
-            run(async () => {
-                await store.renameChunk(oref, chunks, label, next);
-                const line = initiativeLineId(oref);
-                deps.rowRenamed(chunkRowId(line, label), chunkRowId(line, next.trim()));
-            }),
+        onRenameChunk: (label, next) => run(() => store.renameChunk(oref, chunks, label, next)),
         canMove: (label, dir) => moveTarget(chunks, label, dir) != null,
         onMoveChunk: (label, dir) => {
             const at = moveTarget(chunks, label, dir);
@@ -194,14 +185,7 @@ export function trackerEdits(
             );
         },
         onDeleteChunk: (label) => scheduleRemove([label], `Deleted “${label}”`),
-        onRenameStage: (at, next) =>
-            run(async () => {
-                const labels = stageRunLabels(chunks, at);
-                const prev = chunks.find((c) => c.label === labels[0])?.stage ?? "";
-                await store.setChunkStage(oref, labels, next);
-                const line = initiativeLineId(oref);
-                deps.rowRenamed(stageRowId(line, prev, at), stageRowId(line, next.trim(), at));
-            }),
+        onRenameStage: (at, next) => run(() => store.setChunkStage(oref, stageRunLabels(chunks, at), next)),
         onDeleteStage: (at) => {
             const labels = stageRunLabels(chunks, at);
             const name = chunks.find((c) => c.label === labels[0])?.stage || "unstaged";
@@ -218,26 +202,6 @@ export function trackerEdits(
         onUnarchive: ops.unarchive,
         onDelete: ops.remove,
     };
-}
-
-// Where the chunk sidebar's ↑/↓ lands: the neighbouring chunk the reader can see, and the stage row to
-// unfold so it is not hidden. null at either end of the plan.
-export function stepTarget(input: {
-    chunks: ChunkRowModel[];
-    pendingDeletes: Set<string>;
-    oref: string;
-    lineId: string;
-    label: string;
-    dir: "prev" | "next";
-}): { stageId: string; cursorId: string } | null {
-    const visible = input.chunks.filter((c) => !input.pendingDeletes.has(chunkKey(input.oref, c.label)));
-    const to = stepChunk(visible, input.label, input.dir);
-    if (to == null) {
-        return null;
-    }
-    const stage = visible.find((c) => c.label === to.label)?.stage ?? "";
-    // stageRowId's run index is counted on this same filtered list, which is what trackerRows groups
-    return { stageId: stageRowId(input.lineId, stage, to.runAt), cursorId: chunkRowId(input.lineId, to.label) };
 }
 
 export type RevealChanges = {
@@ -290,54 +254,4 @@ export function revealChanges(input: {
         clearQuery,
         clearOnly: input.only != null && input.only !== "initiatives",
     };
-}
-
-export type RevealDeps = {
-    closeSheet: () => void;
-    // makes the initiative's row drawn (revealChanges)
-    showInitiative: (effortOref: string) => void;
-    openInitiative: (lineId: string) => void;
-    setCursor: (id: string) => void;
-    // the plan, loaded first: a never-opened initiative has not fetched it yet. A rejection is drawn by the
-    // open initiative itself (effortLoadErrorAtom), so the reveal just stops.
-    loadPlan: (oref: string) => Promise<ChunkRowModel[]>;
-    // chunk keys waiting out their delete: the plan draws without them, so its stages are counted without them
-    pendingDeletes: () => Set<string>;
-    openStage: (stageId: string) => void;
-    // opens the chunk's notes beside the plan
-    openNotes: (chunkId: string) => void;
-};
-
-// a run row's ↳ opens its initiative inline on that chunk, with the chunk's stage unfolded; a blocked
-// chunk's waiting row also opens its notes, where the reason it is blocked is written
-export async function openChunkInPlan(
-    deps: RevealDeps,
-    effortOref: string,
-    chunk: string,
-    notes = false
-): Promise<void> {
-    const lineId = initiativeLineId(effortOref);
-    deps.closeSheet();
-    deps.showInitiative(effortOref);
-    deps.openInitiative(lineId);
-    deps.setCursor(chunkRowId(lineId, chunk));
-    if (notes) {
-        deps.openNotes(chunkRowId(lineId, chunk));
-    }
-    // the stage override needs the plan, which a never-opened initiative has not loaded yet
-    let chunks: ChunkRowModel[];
-    try {
-        chunks = await deps.loadPlan(effortOref);
-    } catch {
-        // the open initiative draws the load error and its Retry in place of the plan
-        return;
-    }
-    // stageRowId's run index is counted on the list trackerRows groups, which leaves out pending deletes
-    const pending = deps.pendingDeletes();
-    const visible = chunks.filter((c) => !pending.has(chunkKey(effortOref, c.label)));
-    const at = groupChunksByStage(visible).findIndex((g) => g.rows.some((r) => r.label === chunk));
-    const stage = visible.find((c) => c.label === chunk)?.stage ?? "";
-    if (at >= 0) {
-        deps.openStage(stageRowId(lineId, stage, at));
-    }
 }

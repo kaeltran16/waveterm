@@ -692,3 +692,35 @@ func TestSetTicketChangeClearsJira(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerEndedText(t *testing.T) {
+	long := strings.Repeat("é", 250)
+	cases := []struct {
+		name, outcome, answer, want string
+	}{
+		{"no answer", WorkerEnd_Orphaned, "", "tab-1 orphaned"},
+		{"a blank answer", WorkerEnd_Done, " \n\t", "tab-1 done"},
+		{"the answer's first line", WorkerEnd_Done, "\n  Fixed the parser.  \nDetails follow.", "tab-1 done · Fixed the parser."},
+		{"a long line capped", WorkerEnd_Done, long, "tab-1 done · " + strings.Repeat("é", 199) + "…"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WorkerEndedText("tab-1", tc.outcome, tc.answer); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkerEndRecorded(t *testing.T) {
+	e := mkEffort()
+	RecordInitiativeEvent(e, EffortEvent_WorkerStarted, "", "tab-1 fix the parser", effortNow)
+	RecordInitiativeEvent(e, EffortEvent_WorkerEnded, "", "tab-12 done", effortNow)
+	if WorkerEndRecorded(e, "tab-1") {
+		t.Fatal("another tab's end, or a start, reads as this tab's end")
+	}
+	RecordInitiativeEvent(e, EffortEvent_WorkerEnded, "Phase 2", "tab-1 closed", effortNow)
+	if !WorkerEndRecorded(e, "tab-1") {
+		t.Fatal("the tab's recorded end is not found")
+	}
+}

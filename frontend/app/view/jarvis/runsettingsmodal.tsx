@@ -9,11 +9,12 @@
 // asks: a dirty draft is simply dropped. Saving does not close, because its outcome shows in the footer.
 
 import { CrossFade } from "@/app/element/crossfade";
-import { errorNudge } from "@/app/element/motiontokens";
+import { changeFlashClass, errorNudge } from "@/app/element/motiontokens";
 import { ModalShell } from "@/app/modals/modalshell";
 import { RoutePicker } from "@/app/view/agents/routepicker";
 import { MAX_PARALLELISM } from "@/app/view/agents/runconfig";
 import { WorkerStepper } from "@/app/view/agents/runlauncher";
+import type { FlashKey } from "@/app/view/agents/workspacerunsettingsmodel";
 import { cn } from "@/util/util";
 import { X } from "lucide-react";
 import { motion } from "motion/react";
@@ -46,7 +47,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 // a run with nothing to reconfigure states its reason where the dials would be
-function NoteBody({ note }: { note: ConfigNote }) {
+export function NoteBody({ note }: { note: ConfigNote }) {
     return (
         <div className="flex items-start gap-[9px]">
             <span
@@ -64,14 +65,20 @@ function NoteBody({ note }: { note: ConfigNote }) {
     );
 }
 
-function Dials({
+// a setting whose saved value just changed washes once (moment 14); the Run tab's Settings view passes these
+export type DialFlash = Partial<Record<FlashKey, boolean>>;
+const flashed = (on?: boolean) => cn("rounded-[6px]", on && changeFlashClass);
+
+export function Dials({
     editor,
     draft,
     waiting,
+    flash,
 }: {
     editor: RunSettingsEditor;
     draft: RunSettingsDraft;
     waiting: WaitingQuestion | null;
+    flash?: DialFlash;
 }) {
     const { setDraft, busy, approvalsNote } = editor;
     return (
@@ -81,44 +88,54 @@ function Dials({
                 <div className={PROFILE_PANEL}>
                     <DefaultRow label="Worker parallelism" hint={`1 through ${MAX_PARALLELISM}`}>
                         {/* a stored 0 (no width yet; the engine picks at submit) reads as auto */}
-                        <WorkerStepper
-                            value={draft.parallelism > 0 ? draft.parallelism : null}
-                            unsetLabel="auto"
-                            disabled={busy}
-                            onStep={(d) => setDraft({ ...draft, parallelism: stepParallelism(draft.parallelism, d) })}
-                        />
+                        <div className={flashed(flash?.parallelism)}>
+                            <WorkerStepper
+                                value={draft.parallelism > 0 ? draft.parallelism : null}
+                                unsetLabel="auto"
+                                disabled={busy}
+                                onStep={(d) =>
+                                    setDraft({ ...draft, parallelism: stepParallelism(draft.parallelism, d) })
+                                }
+                            />
+                        </div>
                     </DefaultRow>
                     <DefaultRow label="Worker route">
-                        <RoutePicker
-                            value={draft.workerRoute}
-                            canInherit
-                            inheritedLabel="Inherit the lead"
-                            disabled={busy}
-                            onChange={(route) => setDraft(withWorkers(draft, route))}
-                            extraOption={{
-                                label: "Reviewer picks",
-                                selected: draft.reviewerPicks,
-                                onSelect: () => setDraft(withWorkers(draft, "picks")),
-                            }}
-                        />
+                        <div className={flashed(flash?.workers)}>
+                            <RoutePicker
+                                value={draft.workerRoute}
+                                canInherit
+                                inheritedLabel="Inherit the lead"
+                                disabled={busy}
+                                onChange={(route) => setDraft(withWorkers(draft, route))}
+                                extraOption={{
+                                    label: "Reviewer picks",
+                                    selected: draft.reviewerPicks,
+                                    onSelect: () => setDraft(withWorkers(draft, "picks")),
+                                }}
+                            />
+                        </div>
                     </DefaultRow>
                     <DefaultRow label="Reviewers">
-                        <RoutePicker
-                            value={draft.reviewerRoute}
-                            canInherit
-                            inheritedLabel="Inherit the lead"
-                            disabled={busy}
-                            onChange={(route) => setDraft({ ...draft, reviewerRoute: route })}
-                        />
+                        <div className={flashed(flash?.reviewers)}>
+                            <RoutePicker
+                                value={draft.reviewerRoute}
+                                canInherit
+                                inheritedLabel="Inherit the lead"
+                                disabled={busy}
+                                onChange={(route) => setDraft({ ...draft, reviewerRoute: route })}
+                            />
+                        </div>
                     </DefaultRow>
                     <DefaultRow label="Light reviewers" attrs={{ "data-light-reviewers-row": "" }}>
-                        <RoutePicker
-                            value={draft.lightReviewerRoute}
-                            canInherit
-                            inheritedLabel="Sonnet (default)"
-                            disabled={busy}
-                            onChange={(route) => setDraft({ ...draft, lightReviewerRoute: route })}
-                        />
+                        <div className={flashed(flash?.light)}>
+                            <RoutePicker
+                                value={draft.lightReviewerRoute}
+                                canInherit
+                                inheritedLabel="Sonnet (default)"
+                                disabled={busy}
+                                onChange={(route) => setDraft({ ...draft, lightReviewerRoute: route })}
+                            />
+                        </div>
                     </DefaultRow>
                 </div>
                 <p className={cn(LINE, "text-muted")}>
@@ -128,7 +145,11 @@ function Dials({
             <Section title="Approvals">
                 <div className={PROFILE_PANEL}>
                     <DefaultRow label="Approvals">
-                        <div role="group" aria-label="Approvals" className={cn(SEGMENTS, "bg-surface-raised")}>
+                        <div
+                            role="group"
+                            aria-label="Approvals"
+                            className={cn(SEGMENTS, "bg-surface-raised", flash?.approvals && changeFlashClass)}
+                        >
                             {APPROVALS.map(([on, label]) => (
                                 <button
                                     key={label}
@@ -167,7 +188,7 @@ function Dials({
     );
 }
 
-function FooterStatus({ editor }: { editor: RunSettingsEditor }) {
+export function FooterStatus({ editor }: { editor: RunSettingsEditor }) {
     const status = runSettingsStatus({
         error: editor.error,
         invalid: editor.invalid,
@@ -211,6 +232,45 @@ function FooterStatus({ editor }: { editor: RunSettingsEditor }) {
     );
 }
 
+// the status line and the two buttons, in the modal's footer and the Run tab's Settings view alike
+export function FooterActions({ editor }: { editor: RunSettingsEditor }) {
+    const { saving, canSave } = editor;
+    const savingSettings = saving === "settings";
+    return (
+        <>
+            <FooterStatus editor={editor} />
+            <button
+                type="button"
+                onClick={editor.saveDefaults}
+                disabled={!editor.canSaveDefaults}
+                title={USE_FOR_NEW_RUNS_TITLE}
+                className={cn(
+                    FOOTER_BTN,
+                    "whitespace-nowrap border border-border bg-surface-raised text-secondary hover:text-primary disabled:opacity-40"
+                )}
+            >
+                {saving === "defaults" ? "Saving…" : "Use for new runs"}
+            </button>
+            <button
+                type="button"
+                onClick={editor.save}
+                disabled={!canSave}
+                className={cn(
+                    FOOTER_BTN,
+                    "whitespace-nowrap",
+                    canSave || savingSettings
+                        ? "bg-accent text-background hover:bg-accenthover"
+                        : "bg-border text-muted"
+                )}
+            >
+                <CrossFade swapKey={savingSettings ? "saving" : "idle"}>
+                    {savingSettings ? "Saving…" : "Save settings"}
+                </CrossFade>
+            </button>
+        </>
+    );
+}
+
 export function RunSettingsModal({
     open,
     run,
@@ -225,8 +285,7 @@ export function RunSettingsModal({
     onClose: () => void;
 }) {
     const editor = useRunSettingsEditor(run, group, "ready", waiting);
-    const { note, draft, saving, canSave, resolvedHeader } = editor;
-    const savingSettings = saving === "settings";
+    const { note, draft, resolvedHeader } = editor;
     return (
         <ModalShell open={open} onClose={onClose} className="flex max-h-[86vh] w-[min(620px,93vw)] flex-col">
             <div data-run-settings-modal className="flex min-h-0 flex-1 flex-col">
@@ -256,39 +315,7 @@ export function RunSettingsModal({
                     ) : null}
                 </div>
                 <footer className="flex flex-none items-center gap-2 border-t border-border bg-surface-raised px-5 py-3">
-                    {note == null ? (
-                        <>
-                            <FooterStatus editor={editor} />
-                            <button
-                                type="button"
-                                onClick={editor.saveDefaults}
-                                disabled={!editor.canSaveDefaults}
-                                title={USE_FOR_NEW_RUNS_TITLE}
-                                className={cn(
-                                    FOOTER_BTN,
-                                    "whitespace-nowrap border border-border bg-surface-raised text-secondary hover:text-primary disabled:opacity-40"
-                                )}
-                            >
-                                {saving === "defaults" ? "Saving…" : "Use for new runs"}
-                            </button>
-                            <button
-                                type="button"
-                                onClick={editor.save}
-                                disabled={!canSave}
-                                className={cn(
-                                    FOOTER_BTN,
-                                    "whitespace-nowrap",
-                                    canSave || savingSettings
-                                        ? "bg-accent text-background hover:bg-accenthover"
-                                        : "bg-border text-muted"
-                                )}
-                            >
-                                <CrossFade swapKey={savingSettings ? "saving" : "idle"}>
-                                    {savingSettings ? "Saving…" : "Save settings"}
-                                </CrossFade>
-                            </button>
-                        </>
-                    ) : null}
+                    {note == null ? <FooterActions editor={editor} /> : null}
                 </footer>
             </div>
         </ModalShell>

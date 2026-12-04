@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
     ATTN_TICK_SETTLE_MS,
+    HUB_PANE_SEL,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     NOTES_CLIP_RESTORE,
@@ -50,18 +51,6 @@ const APP_BAR_SEARCH_FLOOR = 160;
 // (navrailwidth.ts, the design's step 4) and the context rail leaving the flow entirely once collapsing
 // both regions to strips is still not enough (jarvislayout.ts's railOverlay). jarvis-collapse-order owns
 // the *order*; this owns the two widths where the new steps fire.
-
-// One gutter, one header band (jarvis/stagemeasure.ts). The surface was assembled by merging three
-// destinations, and each region kept the padding, header height and divider tone it had as its own screen:
-// measured at 1500px, the Stage's stacked bands started their content at 366 (header, px-4), 382 (thread,
-// max-w-[900px] px-8) and 370 (composer, px-5), the record subject added 432 (max-w-[720px] centred) over a
-// full-bleed 18, and the three columns' header rules landed at y=44, 81 and 96 in two tones. Nothing here is
-// derivable from a unit test — it is where the boxes actually are.
-//
-// The first version of this asserted one left edge across the elements carrying the shared measure's class,
-// which is circular: a sealed run's header band did not carry it, kept its own px-6, and put the largest
-// text on the Stage 20px left of everything else while this scenario stayed green. So the probe below finds
-// bands by geometry, and the loop walks every subject kind rather than only the fixture conversation.
 
 // --- usage charts: the meter primitives + the visx DailyChart actually render -------------------
 // Class names asserted below were read off the installed packages, not guessed: @visx/axis puts
@@ -2199,7 +2188,7 @@ export const attentionCrossChannel = {
 //
 // The items are raised through the DEV attention seam (DEV_ATTENTION_ITEMS_KEY in attentionstore.ts), which
 // appends them to every poll: the server raises one item per dag or run, too few to step the popup through, and
-// attention-cross-channel covers the server's half. The fixture run is real, so a click lands on its sheet and its
+// attention-cross-channel covers the server's half. The fixture run is real, so a click lands on its tab and its
 // worker's block can raise a real ask; once dispatched its dag is set cancelled and its task lets go of the run, so
 // the engine raises nothing for it and the worker's ask is the human's. Arc is made to look unfocused by
 // overriding document.hasFocus on the main page, which is what the poller reads (attentionpoller.tsx); the
@@ -2393,12 +2382,12 @@ function popupEdgeError(d) {
     };
 }
 
-// polls the main page until a popup click has brought it to the run's sheet on Jarvis, focused
+// polls the main page until a popup click has brought it to the run's tab in Hub's pane, focused
 async function popupLanded(h, ctx, since) {
     let landed;
     do {
         landed = { surface: await h.activeSurfaceLabel(), ...(await h.ev(POPUP_MAIN_STATE)) };
-        if (landed.surface === SURFACE_LABEL.jarvis && landed.sheet === ctx.runId && landed.focused === true) break;
+        if (landed.surface === SURFACE_LABEL.jarvis && landed.runTab === ctx.runId && landed.focused === true) break;
         await popupSleep(200);
     } while (Date.now() - since < POPUP_OPEN_WAIT_MS);
     return landed;
@@ -2406,9 +2395,9 @@ async function popupLanded(h, ctx, since) {
 
 const popupLandedOk = (before, landed, ctx) =>
     before.surface === SURFACE_LABEL.usage &&
-    before.sheet !== ctx.runId &&
+    before.runTab !== ctx.runId &&
     landed.surface === SURFACE_LABEL.jarvis &&
-    landed.sheet === ctx.runId &&
+    landed.runTab === ctx.runId &&
     landed.focused === true;
 
 // the block of the fixture run's one dispatched worker. Its tab is read as an object: no wshrpc command returns a tab.
@@ -2429,7 +2418,7 @@ async function popupWorkerBlock(h, ctx) {
 }
 
 const POPUP_MAIN_STATE = `(async () => ({
-    sheet: document.querySelector('[data-jarvis-brief-sheet] > header [data-run-id]')?.getAttribute('data-run-id') ?? null,
+    runTab: document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')?.getAttribute('data-workspace-run') ?? null,
     focused: await window.__TAURI_INTERNALS__.invoke("plugin:window|is_focused", { label: "main" }),
 }))()`;
 
@@ -2572,7 +2561,7 @@ export const attentionPopup = {
         );
         const landed = await popupLanded(h, ctx, clickedAt);
         rec(
-            "5. a click on the card opens the run's sheet on Hub and brings the main window forward",
+            "5. a click on the card opens the run's tab in Hub's pane and brings the main window forward",
             popupLandedOk(before, landed, ctx),
             JSON.stringify({ before, landed, runId: ctx.runId })
         );
@@ -3228,10 +3217,7 @@ export const workflowScan = {
                 doneHeader === true,
             JSON.stringify({ done, doneView, doneInPane, doneStages, head: doneHead, header: doneHeader })
         );
-        const runSheetOpen = `(() => {
-            const sheet = document.querySelector('[data-run-sheet]');
-            return !!sheet && (sheet.innerText || '').includes('verify workflow-scan');
-        })()`;
+        const runTabOpen = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')?.getAttribute('data-workspace-run') === ${JSON.stringify(ctx.runId)}`;
         await h.ev(`document.querySelector('[data-workflow-open-diff]')?.click()`);
         const diffScope = () =>
             lookEval(h, `
@@ -3260,13 +3246,13 @@ export const workflowScan = {
         const back = await polishWaitFor(h, `!!${WFS_LENS("done")}`, 5000);
         const repicking = await wfsSeed(h, ctx, "picking", (run) => ({ ...run, endcommit: "", workflowscan: wfsScan(ctx) }));
         await h.ev(`document.querySelector('[data-workflow-quote-run="${ctx.runId}"]')?.click()`);
-        const quoteSheet = await polishWaitFor(h, runSheetOpen, 10000);
+        const quoteTab = await polishWaitFor(h, runTabOpen, 10000);
         const quoteSurface = await h.activeSurfaceLabel();
         await shot("open-quote-run");
         rec(
             "7b. back on Usage > Workflow, a quote's run id opens that run",
-            back && repicking && quoteSheet && quoteSurface === SURFACE_LABEL.jarvis,
-            JSON.stringify({ back, repicking, quoteSheet, quoteSurface })
+            back && repicking && quoteTab && quoteSurface === SURFACE_LABEL.jarvis,
+            JSON.stringify({ back, repicking, quoteTab, quoteSurface })
         );
         await h.goto("usage");
 

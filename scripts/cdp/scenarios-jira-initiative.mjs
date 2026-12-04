@@ -1,6 +1,6 @@
 // jira-initiative: the ticket on the initiative (Task 8 of docs/superpowers/plans/2026-11-03-jira-integration.md, board
-// Initiative, motion moments 1 and 5). A ticketed initiative's Brief row draws its key as a link to Jira, and its open
-// plan carries the ticket bar: compact, expanding to the description and acceptance criteria on paneReveal (instant
+// Initiative, motion moments 1 and 5). A ticketed initiative's Brief row draws its key as a link to Jira, and its tab in
+// Hub's pane carries the ticket bar under its header: compact, expanding to the description and acceptance criteria on paneReveal (instant
 // under reduced motion), and a refresh whose new status chip colour transitions. The dev app talks to the fake Jira in
 // jira-fixtures.mjs through the real Go client.
 import {
@@ -12,7 +12,7 @@ import {
     startFakeJira,
     withReducedMotion,
 } from "./jira-fixtures.mjs";
-import { polishNap, polishReload, polishWaitFor } from "./scenarios-shared.mjs";
+import { initiativeTabOf, polishNap, polishReload, polishWaitFor } from "./scenarios-shared.mjs";
 
 const KEY = "PAY-318";
 const PROJECT = "payments-api";
@@ -30,7 +30,8 @@ const PX_TOLERANCE = 0.5;
 
 const row = (title) =>
     `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
-const card = (title) => `${row(title)}?.parentElement`;
+// the initiative's tab, where the row opens it
+const card = (title) => initiativeTabOf(title);
 const BAR = `${card(TITLE)}?.querySelector('[data-jarvis-ticket-bar]')`;
 const BAR_SEL = "[data-jarvis-ticket-bar]";
 const CHEVRON_CLICK = `document.querySelector('${BAR_SEL} [data-jarvis-ticket-chevron]').click()`;
@@ -103,7 +104,7 @@ export const jiraInitiative = {
             return steps;
         }
 
-        // 1. the key sits after the row's title as a link to Jira, and the title opens the plan
+        // 1. the key sits after the row's title as a link to Jira, and the title opens the initiative's tab
         const meta = await h.ev(`(() => {
             const a = ${row(TITLE)}?.querySelector('[data-jarvis-initiative-title] + *');
             return { tag: a?.tagName ?? null, href: a?.getAttribute('href') ?? null, key: a?.innerText ?? null };
@@ -114,7 +115,7 @@ export const jiraInitiative = {
         await h.shot("cdp-shots/jira-initiative-1-row.png");
         const href = `${ctx.fake.url}/browse/${KEY}`;
         rec(
-            `1. ${KEY} follows the row's title and links to ${href}, and the title opens the plan`,
+            `1. ${KEY} follows the row's title and links to ${href}, and the title opens its tab with the ticket bar`,
             meta.tag === "A" && meta.key === KEY && meta.href === href && opened,
             JSON.stringify({ meta, opened })
         );
@@ -240,9 +241,9 @@ export const jiraInitiative = {
             JSON.stringify({ from, to, midColour, refreshed, calls: ctx.fake.state.calls.slice(callsBefore) })
         );
 
-        // 6. an initiative with no ticket opens on its plan with no bar
+        // 6. an initiative with no ticket opens its tab with no bar
         await h.ev(openRow(PLAIN_TITLE));
-        const plainOpen = await polishWaitFor(h, `!!${card(PLAIN_TITLE)}?.querySelector('[data-jarvis-initiative-detail="true"]')`, 8000);
+        const plainOpen = await polishWaitFor(h, `${card(PLAIN_TITLE)} != null`, 8000);
         await polishNap(450);
         const plainBar = await h.ev(`!!${card(PLAIN_TITLE)}?.querySelector('[data-jarvis-ticket-bar]')`);
         const plainLink = await h.ev(`!!${row(PLAIN_TITLE)}?.querySelector('a')`);

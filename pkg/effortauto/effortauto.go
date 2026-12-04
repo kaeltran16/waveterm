@@ -38,6 +38,9 @@ const (
 	defaultHarness = "claude"
 	// the check-in is raised when the chunk total reaches this multiple of the baseline
 	checkInFactor = 2
+	// the check-in's answers, as the conductor's line and the initiative's event say them
+	checkInKeepGoing = "keep going"
+	checkInStop      = "stop"
 )
 
 // ErrState is an action the initiative's current state does not take.
@@ -98,10 +101,10 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		return Line("resumed"), nil
 	case Action_KeepGoing:
 		a.State, a.Baseline, a.CheckInTs = waveobj.EffortAuto_Auto, f.Chunks, 0
-		return Line("check-in: keep going"), nil
+		return Line("check-in: " + checkInKeepGoing), nil
 	case Action_Stop:
 		a.State = waveobj.EffortAuto_Stopped
-		return Line("check-in: stop"), nil
+		return Line("check-in: " + checkInStop), nil
 	case Action_Finish:
 		a.State = waveobj.EffortAuto_Done
 		if a.Landing == Landing_Branch {
@@ -126,13 +129,35 @@ func checkHandoff(f Facts) error {
 	return nil
 }
 
-// NoteChunks raises the check-in on an auto initiative whose chunk total reached twice its baseline, and reports
-// whether it did.
-func NoteChunks(a *waveobj.EffortAutonomy, total int, now int64) bool {
+// ApplyTo is Apply on e's record that also records, on e, the initiative event the action makes: a pause, a resume
+// or the check-in's answer. A refusal records nothing.
+func ApplyTo(e *waveobj.Effort, action string, f Facts) (string, error) {
+	line, err := Apply(e.Autonomy, action, f)
+	if err != nil {
+		return "", err
+	}
+	switch action {
+	case Action_Pause:
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_AutoPaused, "", "", f.Now)
+	case Action_Resume:
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_AutoResumed, "", "", f.Now)
+	case Action_KeepGoing:
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInKeepGoing, f.Now)
+	case Action_Stop:
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInAnswered, "", checkInStop, f.Now)
+	}
+	return line, nil
+}
+
+// NoteChunks raises the check-in on an auto initiative whose chunk total reached twice its baseline, records it on
+// the initiative, and reports whether it did.
+func NoteChunks(e *waveobj.Effort, now int64) bool {
+	a, total := e.Autonomy, len(e.Chunks)
 	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Baseline == 0 || total < checkInFactor*a.Baseline {
 		return false
 	}
 	a.State, a.CheckInTs = waveobj.EffortAuto_CheckIn, now
+	jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_CheckInRaised, "", fmt.Sprintf("%d %d", a.Baseline, total), now)
 	return true
 }
 

@@ -1,19 +1,19 @@
-// Brief peek scenarios: the brief's peeks, ctrl-click, item views, contextual map, record band.
+// Brief peek scenarios: the record tab, ctrl-click, item views, contextual map.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    HUB_CLOSE_SHOWN,
+    HUB_PANE_SEL,
     MIN_FONT_PX,
-    MODELS_VIEWPORT,
-    PEEKS_ESC,
     TREE_RAIL_LEAD_ID,
     arrangeFixtureRun,
     failRpc,
     floorDetail,
     floorOk,
     flatText,
-    floorStep,
     holdRpc,
+    hubRest,
     lookEval,
     paintEval,
     polishWaitFor,
@@ -22,7 +22,7 @@ import {
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
 
-// --- brief-peek: a record oref lands in the Brief's peek, not on a Stage that is not there ------
+// --- brief-peek: a record oref lands as a record tab in Hub's pane ------
 // The only in-app path from the Brief to a record is the palette's Records group (B1's palette
 // extension), because nothing on the Brief itself names a record: the Behind-you rows open runs, channels
 // and initiatives, and the queue's rows address channels, runs and scan reports. So this drives that path.
@@ -40,6 +40,9 @@ const BRIEF_PEEK_CRLF_REST = "Its body is what follows the headline.";
 // found by its summary on a later run, so the seeded record keeps one rather than growing one per run
 const BRIEF_PEEK_DECISION = "verify brief-peek: the anchored decision";
 const BRIEF_PEEK_NARROW = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
+// short but wide: a narrower window leaves Hub's index under its minimum, and the pane folds to its strip
+const BRIEF_PEEK_SHORT = { width: 1600, height: 700, deviceScaleFactor: 1, mobile: false };
+const BRIEF_PEEK_WIDE = { ...BRIEF_PEEK_SHORT, height: 950 };
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 // mirrors wconfig.resolveVaultRoot
@@ -130,24 +133,19 @@ export const briefPeek = {
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
-        // the peek is session state, so a scenario that left one open would fail this one's first step.
-        // Start from the state the scenario asserts into existence rather than from whatever ran before.
-        await h.goto("jarvis");
-        await h.ev(
-            `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`
-        );
-        await h.ev("new Promise((r) => setTimeout(r, 400))");
         return ctx;
     },
     async assert(h, ctx) {
         const steps = [];
+        // the record's tab in Hub's pane; the reload in arrange left the pane holding History alone
+        const BAND = `${HUB_PANE_SEL} [data-jarvis-peek-record]`;
         await h.goto("jarvis");
         await h.ev("new Promise((r) => setTimeout(r, 700))");
         steps.push({
-            step: "1. the Brief is showing and no peek is open yet",
+            step: "1. Hub is showing and its pane holds no record tab yet",
             ok:
-                (await h.ev(`!!document.querySelector('[data-jarvis-region="brief"]')`)) === true &&
-                (await h.ev(`!document.querySelector('[data-jarvis-brief-band="peek"]')`)) === true,
+                (await h.ev(`!!document.querySelector('${HUB_PANE_SEL} [data-workspace-history]')`)) === true &&
+                (await h.ev(`!document.querySelector('${BAND}')`)) === true,
             detail: "",
         });
 
@@ -167,7 +165,7 @@ export const briefPeek = {
             window.__briefPeekSawLoading = false;
             window.__briefPeekLoadingObs?.disconnect();
             window.__briefPeekLoadingObs = new MutationObserver(() => {
-                if (document.querySelector('[data-jarvis-brief-band="peek"] [data-jarvis-peek-loading]')) {
+                if (document.querySelector('${BAND} [data-jarvis-peek-loading]')) {
                     window.__briefPeekSawLoading = true;
                 }
             });
@@ -189,12 +187,12 @@ export const briefPeek = {
         })()`);
         // the record's detail loads after the peek opens, so wait for its status toggle rather than a fixed sleep
         await h.ev(`(async () => {
-            for (let i = 0; i < 40 && !document.querySelector('[data-jarvis-brief-band="peek"] [data-jarvis-peek-status-toggle]'); i++) {
+            for (let i = 0; i < 40 && !document.querySelector('${BAND} [data-jarvis-peek-status-toggle]'); i++) {
                 await new Promise((r) => setTimeout(r, 250));
             }
         })()`);
         const peek = await h.ev(`(() => {
-            const band = document.querySelector('[data-jarvis-brief-band="peek"]');
+            const band = document.querySelector('${BAND}');
             if (!band) return null;
             const text = (band.innerText || "").replace(/\\s+/g, " ").trim();
             return {
@@ -207,7 +205,7 @@ export const briefPeek = {
             };
         })()`);
         steps.push({
-            step: "2. a record row in the palette opens the peek, with its updated stamp and status toggle",
+            step: "2. a record row in the palette opens its tab in Hub's pane, with its updated stamp and status toggle",
             ok:
                 picked.ok === true &&
                 peek != null &&
@@ -221,7 +219,7 @@ export const briefPeek = {
             window.__briefPeekLoadingObs = undefined;
             return {
                 saw: window.__briefPeekSawLoading === true,
-                still: document.querySelector('[data-jarvis-brief-band="peek"] [data-jarvis-peek-loading]') != null,
+                still: document.querySelector('${BAND} [data-jarvis-peek-loading]') != null,
             };
         })()`);
         steps.push({
@@ -233,21 +231,20 @@ export const briefPeek = {
         // one without says so instead. The band itself always renders (its rows, or the runs-absent line),
         // so its label is what the step reads, whichever of the two the data calls for.
         steps.push({
-            step: "2b. the peek names the record's runs or says it has none",
+            step: "2b. the record tab names the record's runs or says it has none",
             ok: peek != null && peek.runsBand === true,
             detail: JSON.stringify({ runsBand: peek?.runsBand ?? null }),
         });
 
-        // The peek's run list is the record's attributed sessions, and clicking one is the path B5 re-homed
-        // from the deleted record thread into the detail sheet: record -> attributed run -> the run's own
-        // body. Not every record has one, so walk the Records rows the way the retired attribution scenario
-        // walked the subjects column, until one opens a peek that lists a session.
+        // The record's run list is its attributed sessions, and clicking one opens that run's tab: record ->
+        // attributed run -> the run's own body. Not every record has one, so walk the Records rows the way the
+        // retired attribution scenario walked the subjects column, until one opens a record that lists a session.
         const settle = (ms) => h.ev(`new Promise((r) => setTimeout(r, ${ms}))`);
         // the peek lists its runs only after ResolveFocusScope returns, which reads each stored run's commit range
         // (about a second cold), so give the seeded record time before walking on
         let runRowId = await h.ev(`(async () => {
             for (let i = 0; i < 40; i++) {
-                const b = document.querySelector('[data-jarvis-peek-run]');
+                const b = document.querySelector('${BAND} [data-jarvis-peek-run]');
                 if (b) return b.dataset.jarvisPeekRun;
                 await new Promise((r) => setTimeout(r, 250));
             }
@@ -256,7 +253,7 @@ export const briefPeek = {
         const firstPeek =
             runRowId == null
                 ? await h.ev(
-                      `(document.querySelector('[data-jarvis-brief-band="peek"]')?.innerText || "").replace(/\\s+/g, " ").slice(0, 300)`
+                      `(document.querySelector('${BAND}')?.innerText || "").replace(/\\s+/g, " ").slice(0, 300)`
                   )
                 : "";
         let tried = 1;
@@ -285,14 +282,14 @@ export const briefPeek = {
             await settle(900);
             tried += 1;
             runRowId = await h.ev(
-                `(() => { const b = document.querySelector('[data-jarvis-peek-run]'); return b ? b.dataset.jarvisPeekRun : null; })()`
+                `(() => { const b = document.querySelector('${BAND} [data-jarvis-peek-run]'); return b ? b.dataset.jarvisPeekRun : null; })()`
             );
         }
         // 2b passes on the band's label alone. The count beside it is the rollup itself: the arranged record has one
         // attributed run, so a rollup that finds the run's owning channel reads "1 channel" and one that does not
         // reads "0 channels".
         const fleetLine = await h.ev(`(() => {
-            const text = (document.querySelector('[data-jarvis-brief-band="peek"]')?.innerText || "").replace(/\\s+/g, " ");
+            const text = (document.querySelector('${BAND}')?.innerText || "").replace(/\\s+/g, " ");
             return (text.match(/\\d+ working · \\d+ channels?/) || [null])[0];
         })()`);
         steps.push({
@@ -303,88 +300,54 @@ export const briefPeek = {
 
         if (runRowId == null) {
             steps.push({
-                step: "3. the peek's attributed run opens the run's sheet",
+                step: "3. the record's attributed run opens the run's tab in Hub's pane, its body drawn",
                 ok: false,
                 detail: `no attributed run in the first ${tried} records — seed one before reading this as a pass${ctx.arrangeError ? `; seeding failed: ${ctx.arrangeError}` : ""}; first peek: ${firstPeek}`,
             });
         } else {
-            await h.ev(`document.querySelector('[data-jarvis-peek-run]').click()`);
-            await settle(1200);
-            // the sheet is keyed by its SUBJECT (a channel), and the settings panel only renders when the
-            // body resolved to the run itself rather than the launcher for a channel with nothing to show
-            // The channel read is a pin plus the active-channel streams, so it lands in its own time — a
-            // single read after a fixed sleep would call a slow channel a hung one. Poll for the sheet to
-            // resolve, and only then judge it (the retired record-thread scenario polled for exactly this).
-            const readSheet = () =>
+            const recordId = await h.ev(`document.querySelector('${BAND}')?.dataset.jarvisPeekRecord ?? null`);
+            await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-run]').click()`);
+            // the run opens as its own tab beside the record's, and its body is the run's or says it is gone: never a
+            // tab stuck with nothing in it
+            const runKey = `run:${runRowId}`;
+            const readRun = () =>
                 h.ev(`(() => {
-                const el = document.querySelector('[data-jarvis-brief-sheet="channel"]');
-                return el
-                    ? {
-                          face: el.dataset.jarvisBriefSheet,
-                          state: el.querySelector('[data-jarvis-brief-sheet-state]')?.dataset.jarvisBriefSheetState ?? null,
-                          runBody: el.querySelector('[data-jarvis-brief-sheet-face="settings"]') != null,
-                          text: (el.innerText || '').slice(0, 80),
-                          // the record modal sits above the sheet, so a sheet in the DOM can still be out of sight
-                          // behind it: what is at the sheet's centre is what the user sees
-                          peekOpen: document.querySelector('[data-jarvis-brief-band="peek"]') != null,
-                          onTop: (() => {
-                              const r = el.getBoundingClientRect();
-                              return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-                          })(),
-                      }
-                    : null;
+                const pane = document.querySelector('${HUB_PANE_SEL}');
+                const shown = [...(pane?.querySelectorAll('[data-workspace-tab]') ?? [])]
+                    .find((t) => t.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true')?.dataset.workspaceTab ?? null;
+                return {
+                    shown,
+                    runBody: pane?.querySelector('[data-workspace-run="${runRowId}"]') != null,
+                    missing: pane?.querySelector('[data-workspace-run-missing]') != null,
+                    recordTab: pane?.querySelector('[data-workspace-tab="record:' + ${JSON.stringify(recordId)} + '"]') != null,
+                    recordShown: document.querySelector('${BAND}') != null,
+                };
             })()`);
-            let sheet = null;
+            let run = null;
             for (let waited = 0; waited <= 12000; waited += 400) {
-                sheet = await readSheet();
-                if (sheet != null && sheet.state !== "loading") break;
+                run = await readRun();
+                if (run.shown === runKey && (run.runBody || run.missing)) break;
                 await settle(400);
             }
-            // The invariant is that the sheet RESOLVES: either the run's own body, or an explicit
-            // "no longer available" when the channel a historical run names is gone. What it must never do
-            // is sit under "Reading this channel…" — this profile's oldest records do name deleted channels,
-            // which is exactly the case a skeleton-for-both-states hid.
             steps.push({
-                step: "3. the peek's attributed run opens the run's sheet, resolved rather than pending",
-                ok:
-                    sheet?.face === "channel" &&
-                    (sheet?.runBody === true || sheet?.state === "unavailable") &&
-                    sheet?.state !== "loading",
-                detail: JSON.stringify({ runRowId, sheet }),
+                step: "3. the record's attributed run opens the run's tab in Hub's pane, its body drawn",
+                ok: run?.shown === runKey && (run.runBody || run.missing),
+                detail: JSON.stringify({ runRowId, run }),
             });
             steps.push({
-                step: "3b. the peek steps aside, so the run's sheet is in sight rather than behind it",
-                ok: sheet?.peekOpen === false && sheet?.onTop === true,
-                detail: JSON.stringify({ peekOpen: sheet?.peekOpen ?? null, onTop: sheet?.onTop ?? null }),
+                step: "3b. the record keeps its tab beside the run's, out of sight while the run shows",
+                ok: run?.recordTab === true && run?.recordShown === false,
+                detail: JSON.stringify({ recordId, recordTab: run?.recordTab ?? null, recordShown: run?.recordShown ?? null }),
             });
-            await h.ev(`(() => {
-                const b = document.querySelector('[aria-label="Close detail sheet"]');
-                if (b) b.click();
-                return true;
-            })()`);
-            await settle(400);
-            // the run's open closed the peek, so the status steps reopen the same record: the walk's last row
-            await h.ev(
-                `document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', ctrlKey: true, bubbles: true }))`
-            );
-            await settle(300);
-            await h.ev(`document.querySelector('[data-palette-scope="records"]')?.click()`);
-            await settle(500);
-            await h.ev(`(() => {
-                const headers = [...document.querySelectorAll("div")].filter(
-                    (d) => (d.textContent || "").trim().toLowerCase() === "records"
-                );
-                const group = headers[0]?.parentElement;
-                group?.querySelectorAll("button[data-idx]")[${tried - 1}]?.click();
-            })()`);
+            // back to the record's tab for the status steps
+            await h.ev(`document.querySelector('${HUB_PANE_SEL} [data-workspace-tab="record:' + ${JSON.stringify(recordId)} + '"] [role="tab"]')?.click()`);
             await h.ev(`(async () => {
-                for (let i = 0; i < 40 && !document.querySelector('[data-jarvis-brief-band="peek"] [data-jarvis-peek-status-toggle]'); i++) {
+                for (let i = 0; i < 40 && !document.querySelector('${BAND} [data-jarvis-peek-status-toggle]'); i++) {
                     await new Promise((r) => setTimeout(r, 250));
                 }
             })()`);
         }
 
-        const BAND = `[data-jarvis-brief-band="peek"]`;
         const readSegments = () =>
             h.ev(`[...document.querySelectorAll('${BAND} [data-jarvis-peek-status-toggle] [data-jarvis-peek-status]')].map((el) => ({
                 status: el.dataset.jarvisPeekStatus,
@@ -412,8 +375,7 @@ export const briefPeek = {
         const storedStatus = async () =>
             (await h.rpc("getdossier", { dossierid: BRIEF_PEEK_RECORD }).catch((e) => ({ status: `error: ${e?.message ?? e}` })))
                 ?.status ?? null;
-        const pressEscape = () =>
-            h.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
+        const closeTab = () => h.ev(HUB_CLOSE_SHOWN);
 
         // the options are always on screen: no click opens them
         const rows = (await readSegments()) ?? [];
@@ -434,7 +396,7 @@ export const briefPeek = {
         await h.shot("cdp-shots/brief-peek.png");
 
         // the writes touch only the record this scenario seeded: the walk above can end on a user's record
-        const openRecord = await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-record]')?.dataset.jarvisPeekRecord ?? null`);
+        const openRecord = await h.ev(`document.querySelector('${BAND}')?.dataset.jarvisPeekRecord ?? null`);
         if (openRecord !== BRIEF_PEEK_RECORD) {
             const detail = `the open record is ${openRecord}, not the seeded one; status writes skipped`;
             steps.push({ step: "4b. a terminal pick asks inline; Cancel writes nothing", ok: false, detail });
@@ -520,15 +482,21 @@ export const briefPeek = {
             });
         }
 
-        await pressEscape();
+        const closedKey = await closeTab();
         await h.ev("new Promise((r) => setTimeout(r, 400))");
+        const afterClose = {
+            closedKey,
+            bodyGone: await h.ev(`!document.querySelector('${BAND}')`),
+            tabGone: await h.ev(`!document.querySelector('${HUB_PANE_SEL} [data-workspace-tab="record:${openRecord}"]')`),
+            onHub: await h.ev(`!!document.querySelector('${HUB_PANE_SEL}')`),
+        };
         steps.push({
-            step: "5. Escape closes the peek and leaves the Brief behind it",
-            ok:
-                (await h.ev(`!document.querySelector('[data-jarvis-brief-band="peek"]')`)) === true &&
-                (await h.ev(`!!document.querySelector('[data-jarvis-region="brief"]')`)) === true,
-            detail: "",
+            step: "5. the record's tab closes with its close control, and Hub stays with its pane",
+            ok: closedKey === `record:${openRecord}` && afterClose.bodyGone && afterClose.tabGone && afterClose.onHub,
+            detail: JSON.stringify(afterClose),
         });
+        // the walk and step 3 left other tabs open: from History alone, each record below closes back to History
+        await hubRest(h);
 
         // the avatar popup's record item mounts the same body, without a close of its own
         const ITEM = `[data-pet-peek-item="record"]`;
@@ -567,7 +535,7 @@ export const briefPeek = {
             };
         })()`);
         await h.shot("cdp-shots/brief-peek-error.png");
-        await pressEscape();
+        await closeTab();
         const errorClosed = await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
         steps.push({
             step: "7. a record that cannot be read says so instead of loading forever",
@@ -587,7 +555,7 @@ export const briefPeek = {
             error: document.querySelector('${BAND} [data-jarvis-peek-error]') != null,
         })`);
         await h.shot("cdp-shots/brief-peek-loading.png");
-        await pressEscape();
+        await closeTab();
         const heldClosed = await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
         steps.push({
             step: "7b. a record still loading holds its skeleton, not an error",
@@ -653,7 +621,7 @@ export const briefPeek = {
         // the toggle mounts on the panel's first frame, so the wait above ends while the modal still fades in
         await settle(600);
         await h.shot("cdp-shots/brief-peek-empty.png");
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
 
         // F1: a CRLF record parses like any other, so its front matter is read rather than shown as its body
@@ -675,7 +643,7 @@ export const briefPeek = {
             const band = document.querySelector('${BAND}');
             if (!band) return null;
             return {
-                record: band.querySelector('[data-jarvis-peek-record]')?.dataset.jarvisPeekRecord ?? null,
+                record: band.dataset.jarvisPeekRecord ?? null,
                 title: (band.querySelector('[data-jarvis-peek-title]')?.textContent || '').trim(),
                 current: band.querySelector('[data-jarvis-peek-status-toggle] span[data-jarvis-peek-status]')?.dataset.jarvisPeekStatus ?? null,
                 statusButtons: band.querySelectorAll('[data-jarvis-peek-status-toggle] button[data-jarvis-peek-status]').length,
@@ -698,7 +666,7 @@ export const briefPeek = {
                 crlf.body === BRIEF_PEEK_CRLF_REST,
             detail: JSON.stringify({ crlfError, crlfReady, crlf }),
         });
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
 
         // F5: with the scope read held, the runs table is loading, never "no session has ever been attributed"
@@ -754,8 +722,8 @@ export const briefPeek = {
             detail: JSON.stringify({ heads }),
         });
 
-        // F4: the footer's count is the toggle for the record's log, Add decision included; checked narrow
-        await h.cdp("Emulation.setDeviceMetricsOverride", BRIEF_PEEK_NARROW);
+        // F4: the footer's count is the toggle for the record's log, Add decision included; checked short
+        await h.cdp("Emulation.setDeviceMetricsOverride", BRIEF_PEEK_SHORT);
         await settle(400);
         const TOGGLE = `document.querySelector('${BAND} [data-jarvis-peek-decisions]')`;
         const LOG = `${BAND} [data-jarvis-peek-decision-log]`;
@@ -780,7 +748,8 @@ export const briefPeek = {
         // the log leaves through PaneReveal's exit (durExit), so poll for its absence rather than sleep past it
         await polishWaitFor(h, `!document.querySelector('${LOG}')`, 2000);
         const logClosed = await readLog();
-        await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
+        // back to a wide window, not the cleared override: the real window can be narrow enough to fold the pane
+        await h.cdp("Emulation.setDeviceMetricsOverride", BRIEF_PEEK_WIDE).catch(() => {});
         steps.push({
             step: "12. the footer's decisions count opens the record's log with Add decision in sight, and closes it",
             ok:
@@ -794,15 +763,16 @@ export const briefPeek = {
             detail: JSON.stringify({ logOpen, logClosed }),
         });
 
-        // F2: Escape in the Add decision form cancels the form, and the peek around it stays
+        // F2: Escape in the Add decision form cancels the form, and the record's tab around it stays
         await h.ev(`${TOGGLE}?.click()`);
         await settle(300);
         await h.ev(`document.querySelector('${LOG} [data-jarvis-decision-add]')?.click()`);
         await settle(300);
         const FORM_INPUT = `document.querySelector('${LOG} [data-jarvis-decision-form] input')`;
         const typed = await h.ev(setInputExpr(FORM_INPUT, "typed, then abandoned"));
+        // focused as a typing user's is: Hub's own Escape stands down only while a text field holds focus
         await h.ev(
-            `${FORM_INPUT}?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`
+            `(${FORM_INPUT}?.focus(), ${FORM_INPUT}?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true })))`
         );
         // the form leaves through PaneReveal's exit, so it stays attached for the fade: poll for its absence
         const escAt = Date.now();
@@ -820,11 +790,11 @@ export const briefPeek = {
             };
         })()`);
         steps.push({
-            step: "13. Escape in the Add decision form closes the form and leaves the peek open",
+            step: "13. Escape in the Add decision form closes the form and leaves the record's tab open",
             ok: typed === true && afterEsc.form === false && afterEsc.add === true && afterEsc.peek === true,
             detail: JSON.stringify({ typed, formLeftMs, afterEsc }),
         });
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
 
         // F4: an open anchored on a decision shows the log with that card lit; the anchor clears after its flash,
@@ -850,16 +820,16 @@ export const briefPeek = {
             await settle(250);
             anchorAfterFlash = await lookEval(h, PEEK_ANCHOR);
         }
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
         if (decisionId != null) await openAnchored();
         const relit = decisionId != null && (await polishWaitFor(h, cardLit, 6000));
         const anchorWhileOpen = await lookEval(h, PEEK_ANCHOR);
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
         const anchorAfterClose = await lookEval(h, PEEK_ANCHOR);
         steps.push({
-            step: "14. an anchored open shows the log with the decision lit; the anchor clears after the flash and on close",
+            step: "14. an anchored open shows the log with the decision lit; the anchor clears after the flash and on closing the tab",
             ok:
                 decisionError == null &&
                 lit === true &&
@@ -894,7 +864,7 @@ export const briefPeek = {
         const freshShown = fresh != null && (await polishWaitFor(h, `${FRESH_CARD} != null`, 8000));
         const freshLog = await readLog();
         await h.shot("cdp-shots/brief-peek-anchor-fresh.png");
-        await pressEscape();
+        await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
         steps.push({
             step: "15. an anchored open of a decision appended after the record was cached opens the log on its card",
@@ -936,7 +906,7 @@ export const briefPeek = {
 };
 
 // --- peek-ctrl-click: Ctrl+click on a Brief run row peeks it in the avatar popup and writes no selection ---
-// A peek is a look, not a landing: the host surface, its active subject, the open-sheet flag and the Brief list's
+// A peek is a look, not a landing: the host surface, its active subject, Hub's shown tab and the Brief list's
 // scroll must be exactly what they were, both while the item view is up and after Escape closes it.
 // The row is selected on the bare [data-peek] attribute, never a value: the Brief's rows set it as "" and the
 // fleet row as "true".
@@ -1000,7 +970,8 @@ export const peekCtrlClick = {
                 return JSON.stringify({
                     surface: p.surface,
                     subject: p.subject,
-                    sheetOpen: p.sheetOpen,
+                    hubTab: [...document.querySelectorAll('${HUB_PANE_SEL} [data-workspace-tab]')]
+                        .find((t) => t.querySelector('[role="tab"]')?.getAttribute('aria-selected') === 'true')?.dataset.workspaceTab ?? null,
                     scrollTop: scroller ? scroller.scrollTop : null,
                 });
             })()`);
@@ -1112,7 +1083,7 @@ export const peekCtrlClick = {
 
         const during = await hostState();
         steps.push({
-            step: "4. the host surface, subject, sheet flag and scroll are unchanged while the peek is up",
+            step: "4. the host surface, subject, Hub's shown tab and scroll are unchanged while the peek is up",
             ok: before === during,
             detail: JSON.stringify({ before, during }),
         });
@@ -1373,8 +1344,8 @@ export const peekItemViews = {
 };
 
 // --- brief-contextual-map: the Brief's honest graph exits ---------------------------------------------
-// The graph peek mounts with the Brief's own exits: a record closes into the peek, and a run offers no
-// control at all because B5 has not given runs a Stage sheet yet. It used to open by priming an attached
+// The graph peek mounts with the Brief's own exits: a record closes onto its tab in Hub's pane, and a run offers
+// no control. It used to open by priming an attached
 // thread from a memory note's "Ask Jarvis"; that entry point went with the Vault surface, and the exits
 // below never depended on it. The surviving contextual entry is a run.
 // Steps 4-10 (the graph peek's bloom states, deduped edges, Find and the linked-only canvas) run on fixtures written
@@ -1562,7 +1533,7 @@ export const briefContextualMap = {
         })()`);
         await settle(900);
         const mapClicked = await h.ev(`(() => {
-            const b = document.querySelector('[data-jarvis-peek-open-graph]');
+            const b = document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-open-graph]');
             if (!b) return false;
             b.click();
             return true;
@@ -1576,7 +1547,7 @@ export const briefContextualMap = {
             return { open: open.length, runs };
         })()`);
         rec(
-            "3b. the record peek's map button focuses its task node: one Open record, no run control",
+            "3b. the record tab's map button focuses its task node: one Open record, no run control",
             mapClicked === true && focused != null && focused.open === 1 && focused.runs === 0,
             JSON.stringify({ mapClicked, focused })
         );
@@ -1591,11 +1562,11 @@ export const briefContextualMap = {
         })()`);
         await settle(900);
         const landed = await h.ev(`(() => ({
-            peek: !!document.querySelector('[data-jarvis-brief-band="peek"]'),
+            peek: !!document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-record]'),
             graph: !!document.querySelector('[data-jarvis-graph-peek]'),
         }))()`);
         rec(
-            "3c. Open record closes the graph into the Brief's record peek",
+            "3c. Open record closes the graph onto the record's tab in Hub's pane",
             backToPeek === true && landed.peek === true && landed.graph === false,
             JSON.stringify({ backToPeek, landed })
         );
@@ -1652,13 +1623,13 @@ async function graphMapSteps(h, ctx, rec, settle) {
                 text: (el.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 300),
             };
         })()`);
-    // through the record peek's map button, the route a user takes; the record's bloom is dropped first, so an
+    // through the record tab's map button, the route a user takes; the record's bloom is dropped first, so an
     // earlier step that bloomed it cannot answer from cache
     const openFromRecord = async () => {
         await lookEval(h, `const st = await mod("app/view/jarvis/jarvisgraphstore.ts"); st.invalidateBloom(${JSON.stringify(GRAPH_MAP_RECORD)});`);
         await h.ev(`window.__openAddress?.(${JSON.stringify("task:" + GRAPH_MAP_RECORD)})`);
-        const mapReady = await polishWaitFor(h, `document.querySelector('[data-jarvis-peek-open-graph]') != null`, 6000);
-        await h.ev(`document.querySelector('[data-jarvis-peek-open-graph]')?.click()`);
+        const mapReady = await polishWaitFor(h, `document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-open-graph]') != null`, 6000);
+        await h.ev(`document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-open-graph]')?.click()`);
         const opened = await polishWaitFor(h, `${EDGES} != null`, 6000);
         return mapReady && opened;
     };
@@ -1808,662 +1779,3 @@ async function graphMapSteps(h, ctx, rec, settle) {
         await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
     }
 }
-
-// --- record-band-detach-restore: correcting a run's record from the run sheet, and undoing it ----------
-// The band's EdgeControls on a run with one attributed record: Not this record moves the edge to the Detached
-// group, Restore brings it back. The edge is accepted in the arrange, so it is confirmed and the detach asks
-// first. The ambient re-read behind every band update is slow (it sweeps every record), so each wait polls for
-// 25s, under the 30s cap on one evaluate.
-const RECORD_BAND_GOAL = "verify record-band: an attributed run, do nothing";
-// the record CreateRun captures for that goal, as BRIEF_PEEK_RECORD
-const RECORD_BAND_RECORD = "verify-record-band-an-attributed-run-do-nothing";
-const RECORD_BAND = `document.querySelector("[data-jarvis-record-band]")`;
-const RECORD_BAND_POLLS = 100;
-const RECORD_BAND_LIB = `
-    const bandButton = (label) =>
-        [...(${RECORD_BAND}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === label);
-    const bandText = () => (${RECORD_BAND}?.innerText || "").replace(/\\s+/g, " ").trim().slice(0, 300);
-    const until = async (fn) => {
-        for (let i = 0; i < ${RECORD_BAND_POLLS} && !fn(); i++) {
-            await new Promise((r) => setTimeout(r, 250));
-        }
-        return !!fn();
-    };
-`;
-
-// two records on one ticket, guessed onto a second run by that ticket in its channel's name (layer 2). The
-// second run's goal is the first's, so its capture collides with the record the first made and adds no
-// confirmed edge: both of its edges stay guesses. Objectives run past the detail's clamp, and neither names the
-// ticket, so a picker match on "1739" is a ticket match.
-const RECORD_BAND_TICKET = "VERIFY-1739";
-// the heads share more than the server's 40-rune label cut, so only a label keeping their ends tells them apart
-const RECORD_BAND_TWINS = [
-    { id: "verify-record-band-twin-a", head: "Verify the record band tells apart two records on one ticket: twin A." },
-    { id: "verify-record-band-twin-b", head: "Verify the record band tells apart two records on one ticket: twin B." },
-];
-const RECORD_BAND_FILLER = "This sentence is padding, so the record detail has a body long enough to clamp. ".repeat(7);
-const RECORD_BAND_PICKER = `${RECORD_BAND}?.querySelector("[data-jarvis-record-picker]")`;
-const RECORD_BAND_PICKER_INPUT = `${RECORD_BAND_PICKER}?.querySelector("input")`;
-const RECORD_BAND_GLYPH_TITLE = "Guessed by Jarvis: expand to confirm or detach it";
-
-// the run's own record, written before CreateRun so its capture finds it: a two-line objective, and a ticket
-// that is not the twins' so the picker's "1739" still narrows to the twins. Rewritten whole each run, which
-// also drops any ref an earlier run left in it.
-const RECORD_BAND_RECORD_TICKET = "VERIFY-2201";
-const RECORD_BAND_RECORD_HEAD = "Verify record-band detach and restore";
-const RECORD_BAND_RECORD_OBJECTIVE = `${RECORD_BAND_RECORD_HEAD}\nA second line the row leaves out.`;
-
-// with the empty machine blocks renderDossier lays down: accepting an edge writes the refs block in place.
-// The objective goes quoted, as renderDossier writes one with a newline in it.
-function writeRecordBandRecord(dir, id, ticket, objective, stamp) {
-    const file = join(dir, `${id}.md`);
-    const block = (name) => [`<!-- jarvis:begin ${name} -->`, `<!-- jarvis:end ${name} -->`];
-    const lines = [
-        "---",
-        "status: active",
-        `ticket: ${ticket}`,
-        `objective: ${JSON.stringify(objective)}`,
-        "acceptance: []",
-        "confidence: med",
-        `created: ${stamp}`,
-        `updated: ${stamp}`,
-        "---",
-        ...block("state"),
-        ...block("refs"),
-        ...block("blockers"),
-        "",
-        "## Notes",
-        "",
-        "",
-    ];
-    writeFileSync(file, lines.join("\n"));
-    return file;
-}
-
-// returns only the twins' files: teardown removes those, and the run's record stays as it always has
-async function seedRecordBandRecords(h) {
-    const dir = join(await vaultRoot(h), "tasks", "active");
-    mkdirSync(dir, { recursive: true });
-    const stamp = Date.now() - 30 * DAY_MS;
-    writeRecordBandRecord(dir, RECORD_BAND_RECORD, RECORD_BAND_RECORD_TICKET, RECORD_BAND_RECORD_OBJECTIVE, stamp);
-    return RECORD_BAND_TWINS.map((t) =>
-        writeRecordBandRecord(dir, t.id, RECORD_BAND_TICKET, `${t.head}\n${RECORD_BAND_FILLER.trim()}`, stamp)
-    );
-}
-
-// steps 12-15 (F3, F5, F6): two records in one project and window, each confirmed onto its own lead run, and a
-// third lead run there that neither refs. Every run in the project is a structural guess of each record anchored
-// on it; a run claimed by one record is no guess of the other. Each run's goal is its record's id as words, so
-// its capture collides with the record written first and the arrange attaches it explicitly; the third run takes
-// pair A's goal, so its capture collides too and it stays unclaimed. Objectives run long, so the chips truncate.
-const RECORD_BAND_PAIR = [
-    {
-        key: "a",
-        id: "verify-record-band-pair-a",
-        ticket: "VERIFY-2202",
-        head: "Verify record-band pair A owns the first of three runs in one project, and its sibling's run is no guess of it.",
-    },
-    {
-        key: "b",
-        id: "verify-record-band-pair-b",
-        ticket: "VERIFY-2203",
-        head: "Verify record-band pair B owns the second of three runs in one project, and its sibling's run is no guess of it.",
-    },
-];
-const recordBandPairGoal = (key) => `verify record-band pair ${key}`;
-
-async function seedRecordBandPair(h) {
-    const dir = join(await vaultRoot(h), "tasks", "active");
-    mkdirSync(dir, { recursive: true });
-    const stamp = Date.now() - 30 * DAY_MS;
-    return RECORD_BAND_PAIR.map((p) =>
-        writeRecordBandRecord(dir, p.id, p.ticket, `${p.head} ${RECORD_BAND_FILLER.trim()}`, stamp)
-    );
-}
-
-// keys a (pair A's), b (pair B's) and u (neither's), each on its own channel in the pair's one project
-async function arrangeRecordBandPair(h, pair) {
-    pair.files = await seedRecordBandPair(h);
-    const wslist = await h.rpc("workspacelist", null);
-    for (const key of ["a", "b", "u"]) {
-        const ch = await h.rpc("createchannel", { name: `verify-record-band-pair-${key}`, projectpath: pair.cwd });
-        pair.channels.push(ch.oid);
-        const created = await h.rpc("createrun", {
-            channelid: ch.oid,
-            workspaceid: wslist[0].workspacedata.oid,
-            goal: recordBandPairGoal(key === "u" ? "a" : key),
-            runtime: "claude",
-            mode: "quick",
-            deferstart: true,
-        });
-        pair.runs[key] = created.run.id;
-    }
-    for (const p of RECORD_BAND_PAIR) {
-        await h.rpc("acceptdossieredge", { dossierid: p.id, runoref: `run:${pair.runs[p.key]}` });
-    }
-}
-
-async function teardownRecordBandPair(h, pair) {
-    const step = async (what, fn) => {
-        try {
-            await fn();
-        } catch (e) {
-            console.error(`record-band-detach-restore teardown: ${what} failed: ${e?.message ?? e}`);
-        }
-    };
-    // detached first, so the accept log claims no run of a record the next pass writes again under this id
-    for (const p of RECORD_BAND_PAIR) {
-        if (pair.runs[p.key]) {
-            await step(`detach pair ${p.key}`, () =>
-                h.rpc("detachdossieredge", { dossierid: p.id, runoref: `run:${pair.runs[p.key]}` })
-            );
-        }
-    }
-    for (const [i, channelId] of pair.channels.entries()) {
-        const runId = pair.runs[["a", "b", "u"][i]];
-        if (runId) await step(`cancel pair run ${runId}`, () => h.rpc("cancelrun", { channelid: channelId, runid: runId }));
-        await step(`delete pair channel ${channelId}`, () => h.rpc("deletechannel", { channelid: channelId }));
-    }
-    await step("remove the pair's temp dir", () => rmSync(pair.cwd, { recursive: true, force: true }));
-    for (const file of pair.files ?? []) {
-        await step(`remove ${file}`, () => rmSync(file, { force: true }));
-    }
-}
-
-export const recordBandDetachRestore = {
-    name: "record-band-detach-restore",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = { cwd: mkdtempSync(join(tmpdir(), "verify-record-band-")) };
-        try {
-            ctx.twinFiles = await seedRecordBandRecords(h);
-            const wslist = await h.rpc("workspacelist", null);
-            const ch = await h.rpc("createchannel", { name: "verify-record-band", projectpath: ctx.cwd });
-            ctx.channelId = ch.oid;
-            const created = await h.rpc("createrun", {
-                channelid: ctx.channelId,
-                workspaceid: wslist[0].workspacedata.oid,
-                goal: RECORD_BAND_GOAL,
-                runtime: "claude",
-                mode: "quick",
-                deferstart: true,
-            });
-            ctx.runId = created.run.id;
-            ctx.runORef = `run:${ctx.runId}`;
-            // a later run finds the record already there and its capture fails, so attach explicitly
-            await h.rpc("acceptdossieredge", { dossierid: RECORD_BAND_RECORD, runoref: ctx.runORef });
-            // its own project, so the first record's anchor repo adds no structural edge to it
-            ctx.guessed = { cwd: mkdtempSync(join(tmpdir(), "verify-record-band-guessed-")) };
-            const ch2 = await h.rpc("createchannel", {
-                name: `verify-record-band ${RECORD_BAND_TICKET}`,
-                projectpath: ctx.guessed.cwd,
-            });
-            ctx.guessed.channelId = ch2.oid;
-            const created2 = await h.rpc("createrun", {
-                channelid: ctx.guessed.channelId,
-                workspaceid: wslist[0].workspacedata.oid,
-                goal: RECORD_BAND_GOAL,
-                runtime: "claude",
-                mode: "quick",
-                deferstart: true,
-            });
-            ctx.guessed.runId = created2.run.id;
-            ctx.guessed.runORef = `run:${ctx.guessed.runId}`;
-            // its own catch: a failed pair fails steps 12-15, not the band steps before them
-            ctx.pair = { cwd: mkdtempSync(join(tmpdir(), "verify-record-band-pair-")), channels: [], runs: {} };
-            try {
-                await arrangeRecordBandPair(h, ctx.pair);
-            } catch (e) {
-                ctx.pair.error = String(e?.message ?? e);
-            }
-            // the Brief reads a boot-primed snapshot, so the RPC-created channel needs a reload
-            await h.ev("location.reload()");
-            await h.ev(`(async () => {
-                for (let i = 0; i < 60 && !document.querySelector("nav button"); i++) {
-                    await new Promise((r) => setTimeout(r, 500));
-                }
-            })()`);
-            await h.goto("jarvis");
-            ctx.opened = await h.ev(`(async () => {
-                for (let i = 0; i < 20 && typeof window.__openAddress !== "function"; i++) {
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                if (typeof window.__openAddress !== "function") return { ok: false, why: "no __openAddress hook" };
-                return window.__openAddress(${JSON.stringify(ctx.runORef)});
-            })()`);
-            ctx.bandShown = await h.ev(`(async () => {
-                ${RECORD_BAND_LIB}
-                return until(() => ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]"));
-            })()`);
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        const rec = (step, ok, detail) => steps.push({ step, ok, detail });
-        const detachedIds = async () =>
-            ((await h.rpc("listdetachededges", { runoref: ctx.runORef }))?.edges ?? []).map((e) => e.dossierid);
-        rec(
-            "0. the run's sheet opened with its record on the band",
-            ctx.arrangeError == null && ctx.opened?.ok === true && ctx.bandShown === true,
-            ctx.arrangeError ?? JSON.stringify({ runId: ctx.runId, opened: ctx.opened, band: ctx.bandShown })
-        );
-
-        const expanded = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            const toggle = ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]");
-            if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
-            const ok = await until(() => bandButton("Not this record"));
-            return { ok, restore: !!bandButton("Restore"), text: bandText() };
-        })()`);
-        rec(
-            "1. expanding the band shows the edge with Not this record and no Restore",
-            expanded.ok === true && expanded.restore === false,
-            JSON.stringify(expanded)
-        );
-
-        const detached = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            bandButton("Not this record")?.click();
-            // a confirmed edge asks first; the dialog is outside the band, and its button's text ends in a key hint
-            const dialogButton = () =>
-                [...document.querySelectorAll("button")].find(
-                    (b) => (b.textContent || "").trim().startsWith("Detach") && !${RECORD_BAND}?.contains(b)
-                );
-            for (let i = 0; i < 12 && !dialogButton(); i++) {
-                await new Promise((r) => setTimeout(r, 250));
-            }
-            const confirm = dialogButton();
-            confirm?.click();
-            const ok = await until(() => bandButton("Restore") && !bandButton("Not this record"));
-            const row = ${RECORD_BAND}?.querySelector("[data-jarvis-detached-row]");
-            return {
-                ok,
-                asked: !!confirm,
-                label: (row?.querySelector("[data-jarvis-detached-label]")?.textContent || "").replace(/\\s+/g, " ").trim(),
-                ticket: row?.querySelector("[data-jarvis-ticket-chip]")?.textContent?.trim() ?? null,
-                text: bandText(),
-            };
-        })()`);
-        const afterDetach = await detachedIds();
-        await h.shot("cdp-shots/record-band-detached.png");
-        rec(
-            "2. Not this record moves the edge to a Detached row that offers Restore, labelled with the objective's first line and its ticket chip",
-            detached.ok === true &&
-                detached.label === `Detached · ${RECORD_BAND_RECORD_HEAD}` &&
-                detached.ticket === RECORD_BAND_RECORD_TICKET &&
-                afterDetach.includes(RECORD_BAND_RECORD),
-            JSON.stringify({ ...detached, stored: afterDetach })
-        );
-
-        const restored = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            const restore = bandButton("Restore");
-            restore?.click();
-            const ok = !!restore && (await until(() => bandButton("Not this record") && !bandButton("Restore")));
-            return { ok, clicked: !!restore, detachedRow: bandText().includes("Detached"), text: bandText() };
-        })()`);
-        const afterRestore = await detachedIds();
-        await h.shot("cdp-shots/record-band-restored.png");
-        rec(
-            "3. Restore puts the edge back and empties the Detached group",
-            restored.ok === true && restored.detachedRow === false && !afterRestore.includes(RECORD_BAND_RECORD),
-            JSON.stringify({ ...restored, stored: afterRestore })
-        );
-        // pinned at verify's own size: a scenario before this one can leave the ~1000x700 window, and the
-        // detail's one-line headline read is width-sensitive
-        await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
-        // the band's line on a confirmed edge: the chip, worded for a person, and nothing before it
-        const confirmedLine = await h.ev(`(() => {
-            const line = ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]");
-            const chip = line?.querySelector("[data-jarvis-edge-chip]");
-            const before = chip ? [...line.querySelectorAll("span")].filter((s) => s.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING && !s.contains(chip)) : [];
-            return {
-                chipTitle: chip?.getAttribute("title") ?? null,
-                label: chip?.querySelector("[data-jarvis-edge-label]")?.textContent?.trim() ?? null,
-                glyph: line?.querySelector("[data-jarvis-band-glyph]") != null,
-                textBefore: before.map((s) => (s.textContent || "").trim()).join(" ").trim(),
-                lineText: (line?.innerText || "").replace(/\\s+/g, " ").trim(),
-            };
-        })()`);
-        rec(
-            "4. a confirmed edge's line reads confirmed, has no glyph, and shows no record id before its chip",
-            confirmedLine.chipTitle === RECORD_BAND_RECORD &&
-                confirmedLine.label === "confirmed" &&
-                confirmedLine.glyph === false &&
-                confirmedLine.textBefore === "" &&
-                !confirmedLine.lineText.includes(RECORD_BAND_RECORD) &&
-                !/informing/.test(confirmedLine.lineText),
-            JSON.stringify(confirmedLine)
-        );
-
-        const picked = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            bandButton("+ Attach another record")?.click();
-            const opened = await until(() => ${RECORD_BAND_PICKER}?.querySelector("[data-jarvis-record-picker-row]"));
-            const rows = () => [...(${RECORD_BAND_PICKER}?.querySelectorAll("[data-jarvis-record-picker-row]") ?? [])];
-            // the old column printed id.slice(0, 8) in its own span
-            const idColumn = rows().some((r) =>
-                [...r.querySelectorAll("span")].some((s) => (s.textContent || "").trim() === (r.getAttribute("title") || "").slice(0, 8))
-            );
-            const input = ${RECORD_BAND_PICKER_INPUT};
-            const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-            set.call(input, "1739");
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            const twins = ${JSON.stringify(RECORD_BAND_TWINS.map((t) => t.id))};
-            const narrowed = await until(() => rows().length > 0 && rows().every((r) => twins.includes(r.getAttribute("title"))));
-            const matched = rows().map((r) => ({ id: r.getAttribute("title"), text: (r.innerText || "").replace(/\\s+/g, " ").trim() }));
-            ${RECORD_BAND_PICKER_INPUT}?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
-            const top = matched[0]?.id;
-            const attached = await until(() =>
-                !${RECORD_BAND_PICKER} && ${RECORD_BAND}?.querySelector('[data-jarvis-edge-chip][title="' + top + '"]')
-            );
-            return { opened: !!opened, idColumn, narrowed, matched, top, attached, text: bandText() };
-        })()`);
-        ctx.attachedTwin = picked.top ?? null;
-        await h.shot("cdp-shots/record-band-picker-attached.png");
-        rec(
-            "5. the picker shows no record id, finds both twins by a ticket fragment, and Enter attaches the top one",
-            picked.opened === true &&
-                picked.idColumn === false &&
-                picked.narrowed === true &&
-                picked.matched.length === RECORD_BAND_TWINS.length &&
-                picked.matched.every((m) => m.text.includes(RECORD_BAND_TICKET)) &&
-                picked.attached === true,
-            JSON.stringify(picked)
-        );
-
-        const escaped = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            bandButton("+ Attach another record")?.click();
-            const opened = await until(() => ${RECORD_BAND_PICKER_INPUT});
-            ${RECORD_BAND_PICKER_INPUT}?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true }));
-            await new Promise((r) => setTimeout(r, 400));
-            return { opened: !!opened, picker: !!${RECORD_BAND_PICKER}, sheet: !!${RECORD_BAND}, attachButton: !!bandButton("+ Attach another record") };
-        })()`);
-        rec(
-            "6. Escape in the picker closes the picker and leaves the run sheet open",
-            escaped.opened === true && escaped.picker === false && escaped.sheet === true && escaped.attachButton === true,
-            JSON.stringify(escaped)
-        );
-
-        // the second run: two guessed edges from the shared ticket
-        const guessedLine = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            const opened = await window.__openAddress(${JSON.stringify(ctx.guessed?.runORef ?? "")});
-            const twins = ${JSON.stringify(RECORD_BAND_TWINS.map((t) => t.id))};
-            const line = () => ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]");
-            const chip = () => line()?.querySelector("[data-jarvis-edge-chip]");
-            const shown = await until(() => twins.includes(chip()?.getAttribute("title")) && /\\+1 more/.test(line()?.innerText || ""));
-            const glyph = line()?.querySelector("[data-jarvis-band-glyph]");
-            const lineText = (line()?.innerText || "").replace(/\\s+/g, " ").trim();
-            return {
-                opened,
-                shown,
-                expanded: line()?.getAttribute("aria-expanded"),
-                label: chip()?.querySelector("[data-jarvis-edge-label]")?.textContent?.trim() ?? null,
-                glyphTitle: glyph?.getAttribute("title") ?? null,
-                glyphBeforeChip: !!glyph && !!chip() && !!(glyph.compareDocumentPosition(chip()) & Node.DOCUMENT_POSITION_FOLLOWING),
-                idInLine: twins.some((id) => lineText.includes(id)),
-                informing: /informing/.test(bandText()),
-                lineText,
-            };
-        })()`);
-        await h.shot("cdp-shots/record-band-guessed.png");
-        rec(
-            "7. a guessed edge's line reads guessed with its confidence word and carries the Jarvis glyph",
-            guessedLine.opened?.ok === true &&
-                guessedLine.shown === true &&
-                guessedLine.expanded === "false" &&
-                /^guessed · (strong|likely|weak)$/.test(guessedLine.label ?? "") &&
-                guessedLine.glyphTitle === RECORD_BAND_GLYPH_TITLE &&
-                guessedLine.glyphBeforeChip === true &&
-                guessedLine.idInLine === false &&
-                guessedLine.informing === false,
-            JSON.stringify(guessedLine)
-        );
-
-        const twinRows = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            const toggle = ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]");
-            if (toggle && toggle.getAttribute("aria-expanded") !== "true") toggle.click();
-            const chips = () => [...(${RECORD_BAND}?.querySelectorAll("[data-jarvis-edge-chip]") ?? [])].filter((c) => !toggle?.contains(c));
-            const ok = await until(() => chips().length === ${RECORD_BAND_TWINS.length} && ${RECORD_BAND}?.querySelector("[data-jarvis-detail-headline]"));
-            const rows = chips().map((c) => {
-                const text = c.querySelector("[data-jarvis-edge-text]");
-                const head = text?.firstElementChild;
-                const end = head?.nextElementSibling;
-                // the twins differ only in their last runes: those must be drawn inside the label, however narrow
-                const last = (() => {
-                    const node = end?.querySelector("[dir=ltr]")?.firstChild;
-                    if (!node) return null;
-                    const r = document.createRange();
-                    r.setStart(node, Math.max(0, node.length - 2));
-                    r.setEnd(node, node.length);
-                    return r.getBoundingClientRect();
-                })();
-                const t = text?.getBoundingClientRect();
-                return {
-                    id: c.getAttribute("title"),
-                    label: (text?.textContent || "").trim(),
-                    headCut: !!head && head.scrollWidth > head.clientWidth,
-                    end: end?.textContent ?? null,
-                    endShown: !!last && !!t && last.width > 0 && last.left >= t.left - 0.5 && last.right <= t.right + 0.5,
-                    ticket: c.querySelector("[data-jarvis-edge-ticket]")?.textContent?.trim() ?? null,
-                    edge: c.querySelector("[data-jarvis-edge-label]")?.textContent?.trim() ?? null,
-                };
-            });
-            const distinct = (k) => new Set(rows.map((r) => r[k])).size === rows.length;
-            return { ok, rows, distinct: distinct("label"), endsDistinct: distinct("end") };
-        })()`);
-        rec(
-            "8. expanded, two records on one ticket whose objectives share a long prefix keep the label ends that tell them apart in view, and each carries the ticket chip",
-            twinRows.ok === true &&
-                twinRows.distinct === true &&
-                twinRows.endsDistinct === true &&
-                twinRows.rows.every((r) => r.endShown) &&
-                twinRows.rows.every((r) => r.ticket === RECORD_BAND_TICKET && /^guessed · /.test(r.edge ?? "")),
-            JSON.stringify(twinRows)
-        );
-
-        const heads = RECORD_BAND_TWINS.map((t) => t.head);
-        const detailBody = await h.ev(`(async () => {
-            const band = ${RECORD_BAND};
-            const h2 = band?.querySelector("[data-jarvis-detail-headline]");
-            const body = band?.querySelector("[data-jarvis-detail-body]");
-            const toggle = band?.querySelector("[data-jarvis-detail-body-toggle]");
-            const lineHeight = h2 ? parseFloat(getComputedStyle(h2).lineHeight) : 0;
-            const read = () => ({
-                height: body?.getBoundingClientRect().height ?? 0,
-                clamped: body ? body.scrollHeight > body.clientHeight + 1 : false,
-                label: (toggle?.textContent || "").trim(),
-                expanded: toggle?.getAttribute("aria-expanded") ?? null,
-            });
-            const before = read();
-            const headline = (h2?.textContent || "").trim();
-            const bodyText = (body?.textContent || "").trim();
-            toggle?.click();
-            await new Promise((r) => setTimeout(r, 400));
-            const after = read();
-            toggle?.click();
-            return {
-                headline,
-                h2Lines: h2 && lineHeight > 0 ? Math.round(h2.getBoundingClientRect().height / lineHeight) : null,
-                bodyRepeatsHead: bodyText.includes(headline),
-                before,
-                after,
-            };
-        })()`);
-        await h.shot("cdp-shots/record-band-detail.png");
-        rec(
-            "9. the record detail heads with the one-line objective headline, its body clamped behind Show the full objective",
-            heads.includes(detailBody.headline) &&
-                detailBody.h2Lines === 1 &&
-                detailBody.bodyRepeatsHead === false &&
-                detailBody.before.clamped === true &&
-                detailBody.before.label.startsWith("Show the full objective") &&
-                detailBody.before.expanded === "false" &&
-                detailBody.after.height > detailBody.before.height &&
-                detailBody.after.clamped === false &&
-                detailBody.after.label === "Show less",
-            JSON.stringify(detailBody)
-        );
-
-        const confirmCopy = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            bandButton("→ archived")?.click();
-            // the run sheet is a dialog too, and holds the confirm: the innermost match is the confirm
-            const dialog = () => [...document.querySelectorAll("[role=dialog], [role=alertdialog]")].filter((d) => /Mark this/.test(d.textContent || "")).pop();
-            await until(() => dialog());
-            const text = (dialog()?.textContent || "").replace(/\\s+/g, " ").trim();
-            const cancel = [...(dialog()?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim().startsWith("Cancel"));
-            cancel?.click();
-            const closed = await until(() => !dialog());
-            return { text, closed, status: ${RECORD_BAND}?.querySelector("[data-record-status]")?.getAttribute("data-record-status") ?? null };
-        })()`);
-        rec(
-            "10. the detail's status confirm asks to mark this record, in the peek's words",
-            confirmCopy.text.includes("Mark this record archived?") &&
-                confirmCopy.text.includes(`the record's status`) &&
-                confirmCopy.closed === true &&
-                confirmCopy.status === "active",
-            JSON.stringify(confirmCopy)
-        );
-        steps.push(await floorStep(h, `11. no visible text in the record band is under ${MIN_FONT_PX}px`, RECORD_BAND));
-
-        // 12-15: the 11-05 Brief live pass on the pair (arrange). pairBand opens a run's sheet, waits for its band to
-        // name one of `first`, expands it until every record in `want` has a row, and measures each expanded row: its
-        // chip, and the "open this record" link that must stay on one line inside the row.
-        const pair = ctx.pair ?? { runs: {} };
-        const [pairA, pairB] = RECORD_BAND_PAIR;
-        // two evaluates, as each holds one 25s wait under the 30s cap
-        const pairBand = async (runId, first, want) => {
-            const head = await h.ev(`(async () => {
-                ${RECORD_BAND_LIB}
-                const opened = await window.__openAddress(${JSON.stringify(`run:${runId ?? ""}`)});
-                const first = ${JSON.stringify(first)};
-                const shown = await until(() =>
-                    first.includes(${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle] [data-jarvis-edge-chip]")?.getAttribute("title"))
-                );
-                return { opened: opened?.ok ?? null, shown };
-            })()`);
-            const body = await h.ev(`(async () => {
-                ${RECORD_BAND_LIB}
-                const toggle = () => ${RECORD_BAND}?.querySelector("[data-jarvis-band-toggle]");
-                const want = ${JSON.stringify(want)};
-                if (toggle()?.getAttribute("aria-expanded") !== "true") toggle()?.click();
-                const chips = () => [...(${RECORD_BAND}?.querySelectorAll("[data-jarvis-edge-chip]") ?? [])].filter((c) => !toggle()?.contains(c));
-                const ids = () => chips().map((c) => c.getAttribute("title"));
-                const expanded = await until(() => want.every((id) => ids().includes(id)));
-                await new Promise((r) => setTimeout(r, 400));
-                const rows = chips().map((c) => {
-                    const row = c.closest("button")?.parentElement;
-                    const link = [...(row?.querySelectorAll("span") ?? [])].find((s) => (s.textContent || "").trim() === "open this record");
-                    return {
-                        id: c.getAttribute("title"),
-                        edge: c.querySelector("[data-jarvis-edge-label]")?.textContent?.trim() ?? null,
-                        linkLines: link?.getClientRects().length ?? 0,
-                        rowScroll: row?.scrollWidth ?? 0,
-                        rowClient: row?.clientWidth ?? 0,
-                    };
-                });
-                return { expanded, rows };
-            })()`);
-            return { ...head, ...body };
-        };
-        const linksOneLine = (band) =>
-            band.rows.length > 0 && band.rows.every((r) => r.linkLines === 1 && r.rowScroll <= r.rowClient);
-        const PAIR_STEPS = {
-            f5: "12. F5: at 1600x950 a run confirmed onto record A shows A confirmed and no guessed row for record B",
-            f6wide: "13. F6: at 1600x950 every expanded band row's open this record link is one line inside its row",
-            f6narrow: "14. F6: at 1000x700 every expanded band row's open this record link is one line inside its row",
-            f3: "15. F3: at 1600x950 record A's peek lists its own run and the run no record claims under Runs on this record, and not record B's run",
-        };
-        // without the pair every wait below would run out its 25s for nothing
-        if (pair.error != null || pair.runs.u == null) {
-            for (const step of Object.values(PAIR_STEPS)) rec(step, false, pair.error ?? "the arrange made no pair");
-            return steps;
-        }
-
-        const f5 = await pairBand(pair.runs.a, [pairA.id], [pairA.id]);
-        await h.shot("cdp-shots/record-band-12-claimed-run.png");
-        rec(
-            PAIR_STEPS.f5,
-            f5.opened === true &&
-                f5.expanded === true &&
-                f5.rows.some((r) => r.id === pairA.id && r.edge === "confirmed") &&
-                !f5.rows.some((r) => r.id === pairB.id),
-            JSON.stringify(f5)
-        );
-
-        // the unclaimed run is a guess of both records, so its band has two rows to measure
-        const pairIds = RECORD_BAND_PAIR.map((p) => p.id);
-        const f6wide = await pairBand(pair.runs.u, pairIds, pairIds);
-        await h.shot("cdp-shots/record-band-13-links-wide.png");
-        rec(
-            PAIR_STEPS.f6wide,
-            f6wide.expanded === true && f6wide.rows.length >= pairIds.length && linksOneLine(f6wide),
-            JSON.stringify(f6wide)
-        );
-        await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
-        await new Promise((r) => setTimeout(r, 500));
-        const f6narrow = await pairBand(pair.runs.u, pairIds, pairIds);
-        await h.shot("cdp-shots/record-band-14-links-narrow.png");
-        rec(
-            PAIR_STEPS.f6narrow,
-            f6narrow.expanded === true && f6narrow.rows.length >= pairIds.length && linksOneLine(f6narrow),
-            JSON.stringify(f6narrow)
-        );
-        await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
-
-        const f3 = await h.ev(`(async () => {
-            ${RECORD_BAND_LIB}
-            ${PEEKS_ESC};
-            await new Promise((r) => setTimeout(r, 400));
-            await window.__openAddress(${JSON.stringify(`task:${pairA.id}`)});
-            const peek = '[data-jarvis-brief-band="peek"]';
-            const runIds = () => [...document.querySelectorAll(peek + " [data-jarvis-peek-run]")].map((r) => r.getAttribute("data-jarvis-peek-run"));
-            const want = ${JSON.stringify([pair.runs.a, pair.runs.u])};
-            const listed = await until(() => want.every((id) => runIds().includes(id)));
-            return {
-                listed,
-                record: document.querySelector(peek + " [data-jarvis-peek-record]")?.getAttribute("data-jarvis-peek-record") ?? null,
-                runs: runIds(),
-            };
-        })()`);
-        await h.shot("cdp-shots/record-band-15-record-runs.png");
-        rec(
-            PAIR_STEPS.f3,
-            f3.listed === true &&
-                f3.record === pairA.id &&
-                f3.runs.includes(pair.runs.a) &&
-                f3.runs.includes(pair.runs.u) &&
-                !f3.runs.includes(pair.runs.b),
-            JSON.stringify({ ...f3, a: pair.runs.a, b: pair.runs.b, u: pair.runs.u })
-        );
-        await h.ev(PEEKS_ESC);
-        return steps;
-    },
-    async teardown(h, ctx) {
-        await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
-        if (ctx.pair != null) await teardownRecordBandPair(h, ctx.pair);
-        // detached, so the record keeps one run ref across runs rather than growing one per run
-        await teardownFixtureRun(h, ctx, "record-band-detach-restore", {
-            what: "detach the run from the record",
-            fn: () => (ctx.runORef ? h.rpc("detachdossieredge", { dossierid: RECORD_BAND_RECORD, runoref: ctx.runORef }) : null),
-        });
-        if (ctx.guessed?.channelId) {
-            await teardownFixtureRun(h, ctx.guessed, "record-band-detach-restore (guessed run)");
-        }
-        // the twins go whole, with any ref the picker step hardened into one
-        for (const file of ctx.twinFiles ?? []) {
-            try {
-                rmSync(file, { force: true });
-            } catch (e) {
-                console.error(`record-band-detach-restore teardown: remove ${file} failed: ${e?.message ?? e}`);
-            }
-        }
-    },
-};

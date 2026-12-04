@@ -1,40 +1,31 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Initiatives: one row per initiative under its project's heading, the open one revealing its plan inline (with
-// the rename field in its title), plus the chunk sidebar that the plan's selected chunk opens beside the regions.
+// Initiatives: one row per initiative under its project's heading. A row opens the initiative's tab in Hub's pane
+// (hubinitiativetab.tsx) and reads selected while that tab is the one shown.
 
 import { useChangeFlash } from "@/app/element/motionhooks";
 import { cardVariants, changeFlashClass, MOTION, paneReveal } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { getSettingsKeyAtom } from "@/app/store/global";
-import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { cn, fireAndForget } from "@/util/util";
+import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { ChevronDown, ChevronRight, Infinity as ConductorMark, Pause } from "lucide-react";
+import { ChevronRight, Infinity as ConductorMark, Pause } from "lucide-react";
 import { AnimatePresence, motion, type Variants } from "motion/react";
 import { Fragment, type ReactNode } from "react";
 import type { AutonomyFace } from "./autonomymodel";
 import type { InitiativeGroup, InitiativeGroupRow, InitiativeGroups } from "./briefinitiativegroups";
-import { initiativeLineId, type RunMutation } from "./briefmutations";
+import { initiativeLineId } from "./briefmutations";
 import { couldNotRead, filterSlot, keyOf, LegMissing, NoMatch, Region, REGIONS } from "./briefprimitives";
-import { initiativeStats, type BriefLine, type LineTarget } from "./briefrows";
+import { initiativeStats, type BriefLine } from "./briefrows";
 import { BODY_LINK, CURSOR_RING, cursorAttrs, LINK_BTN, MONO_FAINT, TONE_PILL, TONE_TEXT } from "./briefstyle";
-import { briefUndo, noteKey } from "./briefundo";
-import { ChunkSidebar } from "./chunksidebar";
-import type { FeedEntry } from "./effortfeed";
-import { appendChunkNote, editNote, effortDetailAtom, removeNote, type ChunkRowModel } from "./effortstore";
 import type { InitiativeResume } from "./initiativework";
-import { isFlatPlan, type DetailRow, type TrackerRow } from "./inlinetracker";
-import { InitiativeDetail, type TrackerEdits } from "./inlinetrackerview";
 import { ticketUrl } from "./jiraticket";
-import { openOrPeek, openOrPeekAddress } from "./openref";
 import { ProgressBar } from "./progressbar";
-import { TicketBar, TicketKeyLink } from "./ticketbarview";
+import { TicketKeyLink } from "./ticketbarview";
 
-// The plan reveal clips only while its height animates: left clipped, it cut off the chunk and stage menus
-// that drop below the card's edge.
-const planReveal: Variants = {
+// A group's reveal clips only while its height animates, so nothing hanging past a row's edge is cut off once open.
+const groupReveal: Variants = {
     initial: { ...(paneReveal.initial as object), overflow: "hidden" },
     animate: { ...(paneReveal.animate as object), transitionEnd: { overflow: "visible" } },
     exit: { ...(paneReveal.exit as object), overflow: "hidden" },
@@ -42,22 +33,11 @@ const planReveal: Variants = {
 
 // what a row, a heading or a divider does when the list around it changes: it slides to its new place
 const REFLOW = {
-    // position, not full layout: the plan pane owns its own height animation, and a size-animating parent would
+    // position, not full layout: a group's reveal owns its own height animation, and a size-animating parent would
     // re-project that growth as a scale, stretching the rows it just revealed
     layout: "position",
     transition: { duration: MOTION.durMacro, ease: MOTION.easeFluid },
 } as const;
-
-// the conductor's latest move as the row reads it, which the opened plan's band repeats
-const conductorMove = (l: BriefLine) =>
-    l.autonomy?.who === "conductor" ? { text: l.autonomy.text, when: l.autonomy.when } : undefined;
-
-export type RenameField = {
-    title: string;
-    onChange: (title: string) => void;
-    onCommit: () => void;
-    onCancel: () => void;
-};
 
 // a heading's counts, the conductors' in the accent its rows wear
 function Stats({ parts, conductors }: { parts: string[]; conductors: boolean }) {
@@ -132,7 +112,7 @@ function GroupRows({ group, row }: { group: InitiativeGroup; row: (r: Initiative
         return (
             <Fragment key={archived ? "archived" : "live"}>
                 <AnimatePresence initial={false}>{list(archived, false)}</AnimatePresence>
-                <PaneReveal open={extra.length > 0} variants={planReveal} className="flex flex-col gap-0.5">
+                <PaneReveal open={extra.length > 0} variants={groupReveal} className="flex flex-col gap-0.5">
                     <AnimatePresence initial={false}>{extra}</AnimatePresence>
                 </PaneReveal>
             </Fragment>
@@ -141,7 +121,6 @@ function GroupRows({ group, row }: { group: InitiativeGroup; row: (r: Initiative
 }
 
 export function InitiativesRegion({
-    model,
     groups,
     lines,
     empty,
@@ -153,21 +132,12 @@ export function InitiativesRegion({
     entering,
     fresh,
     cursor,
-    openInitiative,
-    rename,
+    selected,
     resumeOf,
     onWork,
     onRunAutonomously,
     onContextMenu,
     onOpen,
-    edits,
-    detail,
-    onSelectChunk,
-    onToggleStage,
-    mutateError,
-    loadError,
-    onRetryLoad,
-    sidebarOpen,
     onToggleGroup,
     foldedOpen,
     onToggleFolded,
@@ -175,7 +145,6 @@ export function InitiativesRegion({
     showArchived,
     onToggleArchived,
 }: {
-    model: AgentsViewModel;
     groups: InitiativeGroups;
     // the drawn initiatives' lines, in the groups' order
     lines: BriefLine[];
@@ -196,25 +165,14 @@ export function InitiativesRegion({
     entering: Set<string>;
     fresh: Set<string>;
     cursor: string | undefined;
-    openInitiative: string | null;
-    // the open row's title field while it is being renamed
-    rename: RenameField | null;
+    // the line id of the initiative whose tab Hub's pane shows
+    selected: string | null;
     resumeOf: (l: BriefLine) => InitiativeResume | undefined;
     onWork: (l: BriefLine) => void;
     // a live initiative outside the conductor's mode offers it (startAutonomy)
     onRunAutonomously: (l: BriefLine) => void;
     onContextMenu: (l: BriefLine, ev: React.MouseEvent) => void;
-    onOpen: (l: BriefLine) => void;
-    edits: TrackerEdits | null;
-    detail: DetailRow[];
-    onSelectChunk: (id: string) => void;
-    onToggleStage: (id: string, open: boolean) => void;
-    mutateError: string | null;
-    // the open initiative's plan failed to load: drawn with a Retry in place of the loading line
-    loadError: string | null;
-    onRetryLoad: () => void;
-    // the sidebar shows the mutate error itself while it is open
-    sidebarOpen: boolean;
+    onOpen: (l: BriefLine, e: React.MouseEvent) => void;
     onToggleGroup: (project: string) => void;
     foldedOpen: boolean;
     onToggleFolded: () => void;
@@ -235,87 +193,18 @@ export function InitiativesRegion({
                 initial={entering.has(keyOf(l)) ? "initial" : false}
                 animate="animate"
                 exit="exit"
-                // each row's layout transform is its own stacking context, so a
-                // plan menu hanging past the card would paint under the rows
-                // after it; the open card is lifted above them
-                className={l.id === openInitiative ? "relative z-10" : undefined}
             >
                 <InitiativeRow
                     line={l}
                     focused={cursor === l.id}
                     fresh={fresh.has(keyOf(l))}
-                    expanded={l.id === openInitiative}
+                    selected={l.id === selected}
                     resume={resumeOf(l)}
                     onWork={() => onWork(l)}
                     onRunAutonomously={() => onRunAutonomously(l)}
                     onContextMenu={(ev) => onContextMenu(l, ev)}
-                    onOpen={() => onOpen(l)}
-                    titleSlot={
-                        l.id === openInitiative && rename != null ? (
-                            <input
-                                autoFocus
-                                data-jarvis-rename-input
-                                value={rename.title}
-                                onChange={(e) => rename.onChange(e.target.value)}
-                                onBlur={rename.onCommit}
-                                onKeyDown={(e) => {
-                                    if (e.key === "Enter") {
-                                        e.currentTarget.blur();
-                                    } else if (e.key === "Escape") {
-                                        e.stopPropagation();
-                                        rename.onCancel();
-                                    }
-                                }}
-                                onClick={(e) => e.stopPropagation()}
-                                className="min-w-0 flex-1 rounded-[6px] border border-accent/60 bg-background px-[7px] py-0.5 text-[13px] text-ink-hi outline-none"
-                            />
-                        ) : undefined
-                    }
+                    onOpen={(e) => onOpen(l, e)}
                 />
-                {/* the plan reveal: height+opacity on the macro duration, and NOT a layout node, so the
-                    reveal and the list's reflow do not fight. */}
-                <AnimatePresence initial={false}>
-                    {l.id === openInitiative ? (
-                        <motion.div key="detail" variants={planReveal} initial="initial" animate="animate" exit="exit">
-                            {edits != null ? (
-                                <>
-                                    {l.target != null && "oref" in l.target ? <TicketBar oref={l.target.oref} /> : null}
-                                    <InitiativeDetail
-                                        model={model}
-                                        latest={conductorMove(l)}
-                                        rows={detail}
-                                        cursor={cursor}
-                                        edits={edits}
-                                        onSelectChunk={onSelectChunk}
-                                        onToggleStage={onToggleStage}
-                                    />
-                                </>
-                            ) : loadError != null ? (
-                                <p
-                                    data-jarvis-initiative-detail="error"
-                                    className="flex items-baseline gap-2 px-3 py-2 text-[12px] text-error"
-                                >
-                                    <span className="min-w-0">Couldn't load this initiative's plan: {loadError}</span>
-                                    <button
-                                        type="button"
-                                        data-jarvis-plan-retry
-                                        onClick={onRetryLoad}
-                                        className={LINK_BTN}
-                                    >
-                                        Retry
-                                    </button>
-                                </p>
-                            ) : (
-                                <p data-jarvis-initiative-detail="loading" className="px-3 py-2 text-[12px] text-muted">
-                                    {detail[0]?.kind === "pending" ? detail[0].message : ""}
-                                </p>
-                            )}
-                            {mutateError != null && !sidebarOpen ? (
-                                <p className="px-3 pb-2 text-[11px] text-error">{mutateError}</p>
-                            ) : null}
-                        </motion.div>
-                    ) : null}
-                </AnimatePresence>
             </motion.div>
         );
     };
@@ -369,7 +258,7 @@ export function InitiativesRegion({
                             {groups.groups.map((g, i) => (
                                 <motion.div
                                     key={g.project}
-                                    variants={planReveal}
+                                    variants={groupReveal}
                                     initial={folded.has(g.project) ? "initial" : false}
                                     animate="animate"
                                 >
@@ -420,108 +309,6 @@ export function InitiativesRegion({
                 ) : null}
             </div>
         </Region>
-    );
-}
-
-export function BriefChunkPane({
-    model,
-    initiative,
-    selectedChunk,
-    planChunks,
-    feed,
-    readingNote,
-    setReadingNote,
-    error,
-    onPrev,
-    onNext,
-    onClose,
-    openLine,
-    runMutation,
-    edits,
-}: {
-    model: AgentsViewModel;
-    initiative: string;
-    // the selected chunk of the open initiative's plan, null with no sidebar
-    selectedChunk: Extract<TrackerRow, { kind: "chunk" }> | null;
-    planChunks: ChunkRowModel[];
-    feed: FeedEntry[];
-    readingNote: Set<string>;
-    setReadingNote: (update: Set<string> | ((cur: Set<string>) => Set<string>)) => void;
-    error: string | null;
-    onPrev: (() => void) | null;
-    onNext: (() => void) | null;
-    onClose: () => void;
-    openLine: (target: LineTarget, e?: React.MouseEvent) => void;
-    runMutation: RunMutation;
-    edits: TrackerEdits | null;
-}) {
-    const efforts = useAtomValue(effortDetailAtom);
-    const site = useAtomValue(getSettingsKeyAtom("jira:site"));
-    const key = (selectedChunk != null ? efforts.get(selectedChunk.oref)?.ticket : undefined)?.trim() ?? "";
-    const ticket = key !== "" ? { key, url: ticketUrl(site, key) } : null;
-    return (
-        <AnimatePresence initial={false}>
-            {selectedChunk != null ? (
-                <ChunkSidebar
-                    key="chunk-sidebar"
-                    model={model}
-                    chunkId={selectedChunk.id}
-                    initiative={initiative}
-                    label={selectedChunk.row.label}
-                    stage={selectedChunk.row.stage}
-                    flat={isFlatPlan(planChunks)}
-                    status={selectedChunk.row.status}
-                    position={{
-                        n: planChunks.findIndex((c) => c.label === selectedChunk.row.label) + 1,
-                        total: planChunks.length,
-                    }}
-                    feed={feed}
-                    expanded={readingNote}
-                    now={Date.now()}
-                    handle={`wsh effort chunk note ${selectedChunk.oref.replace(/^effort:/, "")} "${selectedChunk.row.label}" --note ""`}
-                    ticket={ticket}
-                    error={error}
-                    onPrev={onPrev}
-                    onNext={onNext}
-                    onToggle={(key) =>
-                        setReadingNote((cur) => {
-                            const next = new Set(cur);
-                            if (!next.delete(key)) {
-                                next.add(key);
-                            }
-                            return next;
-                        })
-                    }
-                    onClose={onClose}
-                    onActivity={(e) => openLine({ oref: selectedChunk.oref }, e)}
-                    onAddNote={(text) =>
-                        runMutation(() => appendChunkNote(selectedChunk.oref, selectedChunk.row.label, text))
-                    }
-                    onSetStatus={(status) => edits?.onSetStatus(selectedChunk.row.label, status)}
-                    onEditNote={(entry, text) =>
-                        entry.noteAt != null &&
-                        runMutation(() => editNote(selectedChunk.oref, entry.chunk, entry.noteAt!, entry.ts, text))
-                    }
-                    onDeleteNote={(entry) => {
-                        if (entry.noteAt == null) {
-                            return;
-                        }
-                        const note = { at: entry.noteAt, ts: entry.ts, text: entry.text };
-                        setReadingNote(new Set());
-                        briefUndo.schedule([noteKey(selectedChunk.oref, entry.chunk, entry.ts)], "Note deleted", () =>
-                            removeNote(selectedChunk.oref, planChunks, entry.chunk, note)
-                        );
-                    }}
-                    onOpenSession={(c, e) =>
-                        fireAndForget(() =>
-                            c.sessionTab !== ""
-                                ? openOrPeek(model, { kind: "agent", tabId: c.sessionTab }, e)
-                                : openOrPeekAddress(model, "run:" + c.runOid, e)
-                        )
-                    }
-                />
-            ) : null}
-        </AnimatePresence>
     );
 }
 
@@ -616,8 +403,7 @@ export function InitiativeRow({
     line,
     focused,
     fresh,
-    expanded,
-    titleSlot,
+    selected,
     resume,
     onOpen,
     onWork,
@@ -627,12 +413,11 @@ export function InitiativeRow({
     line: BriefLine;
     focused: boolean;
     fresh: boolean;
-    expanded: boolean;
-    // the rename input replaces the title in place, keeping the progress, state and age columns
-    titleSlot?: ReactNode;
+    // its tab is the one Hub's pane shows
+    selected: boolean;
     // what Work on does; absent on an archived initiative, which is one line with no actions
     resume?: InitiativeResume;
-    onOpen: () => void;
+    onOpen: (e: React.MouseEvent) => void;
     onWork: () => void;
     onRunAutonomously: () => void;
     onContextMenu?: (e: React.MouseEvent) => void;
@@ -648,8 +433,8 @@ export function InitiativeRow({
         <div
             role="button"
             tabIndex={-1}
-            aria-expanded={expanded}
-            aria-label={expanded ? `Collapse ${line.title}` : `Open ${line.title}`}
+            aria-pressed={selected}
+            aria-label={`Open ${line.title}`}
             data-jarvis-brief-row="initiative"
             {...cursorAttrs(focused)}
             onClick={onOpen}
@@ -657,8 +442,8 @@ export function InitiativeRow({
             className={cn(
                 "group relative flex cursor-pointer flex-col gap-[3px] border px-[11px]",
                 auto != null ? "py-2" : "py-[7px]",
-                expanded
-                    ? "rounded-t-[10px] border-border bg-surface-selected"
+                selected
+                    ? "rounded-[9px] border-border bg-surface-selected"
                     : auto != null
                       ? "rounded-[9px] border-accent/28 bg-surface-raised hover:bg-surface-hover"
                       : // an opaque fill, which the floating actions inherit
@@ -687,29 +472,25 @@ export function InitiativeRow({
                         className="-mr-[5px] flex-none text-accent-soft"
                     />
                 ) : null}
-                {titleSlot ?? (
-                    <>
-                        <span
-                            data-jarvis-initiative-title
-                            title={line.title}
-                            className={cn(
-                                "min-w-0 truncate text-[13px]",
-                                auto != null ? "font-medium text-primary" : "text-ink-hi"
-                            )}
-                        >
-                            {line.title}
-                        </span>
-                        {ticket !== "" ? (
-                            <TicketKeyLink
-                                ticketKey={ticket}
-                                url={ticketUrl(site, ticket)}
-                                className="flex-none font-mono text-[11px]"
-                                plainClassName="flex-none font-mono text-[11px] text-ink-mid"
-                            />
-                        ) : null}
-                        <span className="flex-1" />
-                    </>
-                )}
+                <span
+                    data-jarvis-initiative-title
+                    title={line.title}
+                    className={cn(
+                        "min-w-0 truncate text-[13px]",
+                        auto != null ? "font-medium text-primary" : "text-ink-hi"
+                    )}
+                >
+                    {line.title}
+                </span>
+                {ticket !== "" ? (
+                    <TicketKeyLink
+                        ticketKey={ticket}
+                        url={ticketUrl(site, ticket)}
+                        className="flex-none font-mono text-[11px]"
+                        plainClassName="flex-none font-mono text-[11px] text-ink-mid"
+                    />
+                ) : null}
+                <span className="flex-1" />
                 {auto != null ? (
                     <span className="flex w-24 flex-none justify-end">
                         <span
@@ -738,11 +519,7 @@ export function InitiativeRow({
                 <span data-jarvis-initiative-age className="w-9 flex-none text-right font-mono text-[11px] text-muted">
                     {line.age}
                 </span>
-                {expanded ? (
-                    <ChevronDown size={12} aria-hidden className="flex-none text-muted" />
-                ) : (
-                    <ChevronRight size={12} aria-hidden className="flex-none text-muted" />
-                )}
+                <ChevronRight size={12} aria-hidden className="flex-none text-muted" />
             </div>
             {auto != null ? (
                 <AutonomyLine face={auto} />
@@ -761,8 +538,8 @@ export function InitiativeRow({
                     </span>
                 </div>
             ) : null}
-            {/* a conductor's row has nothing to start, and the rename field needs the width they float over */}
-            {auto == null && resume != null && titleSlot == null ? (
+            {/* a conductor's row has nothing to start */}
+            {auto == null && resume != null ? (
                 <RowActions resume={resume} focused={focused} onWork={onWork} onRunAutonomously={onRunAutonomously} />
             ) : null}
         </div>

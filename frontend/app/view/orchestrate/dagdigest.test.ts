@@ -9,12 +9,10 @@ import {
     formatElapsed,
     freshCounts,
     healthView,
-    lastUpdatedText,
     nextStepText,
     nextStepView,
     planShapeText,
     planWarnings,
-    reportChips,
     shouldRefreshDigest,
     verifyRowLine,
     waitingText,
@@ -256,27 +254,6 @@ describe("freshness (finding 7)", () => {
         expect(failed.text).toBe("Status update failed");
         expect(failed.tone).toBe("text-warning");
     });
-
-    it("reports when the shown status was last confirmed current", () => {
-        expect(lastUpdatedText({ loading: false, stale: false }, 100_000)).toBeNull();
-        const state = { loading: false, stale: false, digest: digest(1), lastUpdatedTs: 40_000 };
-        expect(lastUpdatedText(state, 70_000)).toBe("updated 30s ago");
-        expect(lastUpdatedText(state, 400_000)).toBe("updated 6m ago");
-    });
-
-    it("has nothing to report for a status stamped at time zero", () => {
-        expect(lastUpdatedText({ loading: false, stale: false, lastUpdatedTs: 0 }, 100_000)).toBeNull();
-    });
-
-    it("rolls seconds over to minutes at 60s and minutes over to hours at 60m", () => {
-        const at = (secs: number) =>
-            lastUpdatedText({ loading: false, stale: false, lastUpdatedTs: 1 }, 1 + secs * 1000);
-        expect(at(59)).toBe("updated 59s ago");
-        expect(at(60)).toBe("updated 1m ago");
-        expect(at(3599)).toBe("updated 59m ago");
-        expect(at(3600)).toBe("updated 1h ago");
-        expect(at(2 * 3600 + 60)).toBe("updated 2h ago");
-    });
 });
 
 describe("waitingText", () => {
@@ -310,25 +287,6 @@ describe("waitingText", () => {
 
     it("does not read blockers into another wait reason", () => {
         expect(waitingText(td({ waitreason: "none", blockingtaskids: ["t-1"] }), briefs)).toBe("not dispatched yet");
-    });
-});
-
-describe("reportChips", () => {
-    it("shows only the numbers that carry news, and flags an untested run", () => {
-        expect(reportChips(undefined)).toEqual([]);
-        expect(
-            reportChips({
-                workerms: 34 * 60_000,
-                commits: [{ taskid: "t-0", commit: "abc" }],
-                answered: 1,
-                forwarded: 0,
-                unverified: true,
-            })
-        ).toEqual(["workers 34m", "landed 1", "answered 1", "unverified"]);
-    });
-    // a forward and a take-over both hand the question to the human, as the timeline says
-    it("says what was handed to you, not forwarded", () => {
-        expect(reportChips({ workerms: 0, answered: 0, forwarded: 1 })).toEqual(["to you 1"]);
     });
 });
 

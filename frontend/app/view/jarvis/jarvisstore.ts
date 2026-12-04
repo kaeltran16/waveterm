@@ -5,51 +5,40 @@
 // every survive-worthy value lives here as a module atom, never component useState.
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { stepTab } from "@/app/view/agents/cockpitzoommodel";
+import { HUB_PANE, openTab, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
+import {
+    activateWorkspaceTab,
+    closeWorkspaceTab,
+    openWorkspaceTab,
+    setWorkspaceCollapsed,
+    setWorkspaceExpanded,
+    stepWorkspace,
+    toggleWorkspaceCollapsed,
+    workspaceAtom,
+} from "@/app/view/agents/workspacestore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { EffortIndex } from "./briefrows";
-import type { RowRename } from "./sidebarnotes";
-
-// The record the Brief's peek is open on, or null. Module-level rather than surface state because the
-// Jarvis surface unmounts when you navigate away from it, and a peek opened from an oref must survive the
-// surface flip that oref triggers.
-export const briefPeekRecordAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
 // The project the Profile window (run defaults) is open on: null closed, "" on the window's own first pick.
 // Module-level for the peek's reason: the palette opens it on a project across the surface flip to Jarvis.
 export const briefProfileAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
-// Whether the Brief's detail sheet is showing. The subject it draws is the surface's active subject, not a
-// second copy of it here: keeping the target in two atoms is how a sheet and the thing it claims to show
-// end up naming different objects. Session-scoped, because the subject is what is persisted and a closed
-// sheet clears it — so what reopens on the next launch is the subject that was left open, not this flag.
-export const briefSheetOpenAtom = atom(false);
-
-// The Brief's inline tracker: the chunk row whose note trail the sidebar is showing, and the keys of the
-// note cards toggled open. Here rather than inside briefsurface because Escape has to claim them ahead of
-// esc-home (bindings.ts), the same way the Vault's reader overlay does — a single press must close the
-// note you are reading, not the note AND the surface.
-export const noteChunkAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
-export const readingNoteAtom = atom<Set<string>>(new Set<string>()) as PrimitiveAtom<Set<string>>;
-// The last tracker row rename that landed, so the Chunk sidebar can tell its chunk being renamed (keep the
-// draft) from a move to another chunk (drop it): a rename changes the row id the sidebar is keyed on.
-export const lastRowRenameAtom = atom<RowRename | null>(null) as PrimitiveAtom<RowRename | null>;
-
-// The one open plan-editing menu (a chunk's status menu or a stage's actions), by row id. Here for the
-// same reason: it is the innermost Escape layer, and the dispatcher runs on window capture ahead of any
-// listener the menu could register itself.
+// The one open plan-editing menu (a chunk's status menu or a stage's actions), by row id. Here rather than inside
+// Plan because Escape has to claim it ahead of esc-home (bindings.ts): it is the innermost Escape layer, and the
+// dispatcher runs on window capture ahead of any listener the menu could register itself.
 export const trackerMenuAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
-// Alt+↑/↓ moves the chunk under the Brief cursor. The Brief publishes the handler while the cursor is on
-// a chunk, because only it holds the plan the move is computed against.
+// Alt+↑/↓ moves Plan's open chunk. Plan publishes the handler while it shows one, because only it holds the plan
+// the move is computed against.
 export const chunkMoveAtom = atom<((dir: "up" | "down") => void) | null>(null) as PrimitiveAtom<
     ((dir: "up" | "down") => void) | null
 >;
 
-// The run sheet's ↳ chunk line opens that chunk in the Brief's inline tracker. The Brief publishes the
-// handler, because only it holds the cursor and the stage overrides the reveal writes to.
-export const briefRevealChunkAtom = atom<((effortOref: string, chunk: string) => void) | null>(null) as PrimitiveAtom<
-    ((effortOref: string, chunk: string) => void) | null
->;
+// Rename or Details asked of an initiative from outside its tab (the index row's menu): the tab opens, then its head
+// starts the edit and clears the request
+export type InitiativeEdit = { effortId: string; edit: "rename" | "details" };
+export const hubInitiativeEditAtom = atom<InitiativeEdit | null>(null) as PrimitiveAtom<InitiativeEdit | null>;
 
 // The graph peek overlay. Session-scoped, not persisted: a peek is a momentary look at one object's
 // neighbourhood, so reopening the app on top of one would be reopening a destination it is not.
@@ -71,10 +60,75 @@ export function toggleGraphPeek(): void {
     else globalStore.set(graphPeekOpenAtom, true);
 }
 
-// the Brief's effort titles and chunk stages by oid, for the run sheet's ↳ chunk line (it mounts outside
-// the Brief's snapshot)
+// the Brief's effort titles and chunk stages by oid, which History names a run's initiative from
 export const briefEffortIndexAtom = atom<EffortIndex>(new Map()) as PrimitiveAtom<EffortIndex>;
 
-// the run oids of the group the open run sheet belongs to (live runs, or shipped), in row order: the
-// sheet's "n / N" and its ↑/↓ (design L420-424)
-export const briefRunListAtom = atom<string[]>([]) as PrimitiveAtom<string[]>;
+// Hub's workspace pane (HUB_PANE). Every open from Hub or the router goes through openHubTab, so History is always
+// its first tab, and an open while the window holds only the pane's strip expands it over the index.
+
+// whether the window leaves the index under its minimum beside the open pane, so the pane draws as its strip. Hub
+// sets it from its measured width; module scope so the router's opens read it
+export const hubNarrowAtom = atom(false) as PrimitiveAtom<boolean>;
+
+const HISTORY_TAB: WorkspaceTab = { kind: "history" };
+
+function withHistory(s: WorkspaceState): WorkspaceState {
+    if (s.tabs.some((t) => t.kind === "history")) {
+        return s;
+    }
+    return s.tabs.length === 0 ? openTab(s, HISTORY_TAB) : { ...s, tabs: [HISTORY_TAB, ...s.tabs] };
+}
+
+// the pane's rest state: History, first, whatever opened before Hub mounted
+export function seedHubHistory(): void {
+    stepWorkspace(HUB_PANE, withHistory);
+}
+
+// narrow, the pane shows a tab only expanded over the index; otherwise a collapsed pane reopens
+function revealHubPane(): void {
+    if (globalStore.get(hubNarrowAtom)) {
+        setWorkspaceExpanded(HUB_PANE, true);
+    } else {
+        setWorkspaceCollapsed(HUB_PANE, false);
+    }
+}
+
+export function openHubTab(tab: WorkspaceTab): void {
+    seedHubHistory();
+    openWorkspaceTab(HUB_PANE, tab);
+    revealHubPane();
+}
+
+export function showHubHistory(): void {
+    openHubTab(HISTORY_TAB);
+}
+
+// false, with nothing to step to, so the key passes on
+export function stepHubTab(delta: number): boolean {
+    const key = stepTab(globalStore.get(workspaceAtom(HUB_PANE)), delta);
+    if (key == null) {
+        return false;
+    }
+    activateWorkspaceTab(HUB_PANE, key);
+    revealHubPane();
+    return true;
+}
+
+// History never closes, so with it shown the key passes on
+export function closeHubActiveTab(): boolean {
+    const active = globalStore.get(workspaceAtom(HUB_PANE)).active;
+    if (active == null || active === HISTORY_TAB.kind) {
+        return false;
+    }
+    closeWorkspaceTab(HUB_PANE, active);
+    return true;
+}
+
+// narrow, the strip and the expanded pane trade places; otherwise the pane collapses to its strip and back
+export function toggleHubPane(): boolean {
+    if (globalStore.get(hubNarrowAtom)) {
+        setWorkspaceExpanded(HUB_PANE, !globalStore.get(workspaceAtom(HUB_PANE)).expanded);
+        return true;
+    }
+    return toggleWorkspaceCollapsed(HUB_PANE);
+}

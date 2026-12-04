@@ -18,8 +18,6 @@ export type DigestState = {
     // derived, never stored: see digestStale
     stale: boolean;
     error?: string;
-    // when the held digest was last confirmed current; absent until one has been accepted
-    lastUpdatedTs?: number;
     retry?: () => void;
 };
 
@@ -138,7 +136,7 @@ const ACTION_WORDS: Record<string, string> = {
 };
 
 /** Pure: a next step's actions as words, "approve / send back / retry". */
-export function actionWords(actions: string[] | undefined): string {
+function actionWords(actions: string[] | undefined): string {
     return actions?.length ? actions.map((a) => ACTION_WORDS[a] ?? a.replace(/-/g, " ")).join(" / ") : "action";
 }
 
@@ -226,32 +224,6 @@ export function verifyRowLine(td: DagTaskDigest | undefined, nowMs: number): str
     return [verifyHeading(td?.verifystartedts, nowMs), td?.verifylastline].filter(Boolean).join(" · ");
 }
 
-// reportChips is the run card's copy of the numbers the lead reports from. A zero carries no news and is
-// left out; an untested run is always said.
-export function reportChips(report: DagReportDigest | undefined): string[] {
-    if (report == null) {
-        return [];
-    }
-    const chips: string[] = [];
-    if (report.workerms > 0) {
-        chips.push(`workers ${formatElapsed(report.workerms)}`);
-    }
-    if (report.commits?.length) {
-        chips.push(`landed ${report.commits.length}`);
-    }
-    if (report.answered > 0) {
-        chips.push(`answered ${report.answered}`);
-    }
-    if (report.forwarded > 0) {
-        // a forward and a take-over both hand the question to the human: the timeline's words
-        chips.push(`to you ${report.forwarded}`);
-    }
-    if (report.unverified) {
-        chips.push("unverified");
-    }
-    return chips;
-}
-
 function plural(n: number, word: string): string {
     return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
@@ -323,20 +295,6 @@ export function healthView(state: DigestState): { text: string; tone: string } {
             : { text: "Refreshing status", tone: "text-muted" };
     }
     return { text: state.digest.health, tone: HEALTH_TONE[state.digest.health] ?? "text-muted" };
-}
-
-// lastUpdatedText says when the shown status was last confirmed current, so a reader can tell a quiet
-// DAG from one whose status stopped arriving. Null until a digest has actually been accepted.
-export function lastUpdatedText(state: DigestState, nowMs: number): string | null {
-    if (state.lastUpdatedTs == null || state.lastUpdatedTs <= 0) {
-        return null;
-    }
-    const secs = Math.max(0, Math.floor((nowMs - state.lastUpdatedTs) / 1000));
-    if (secs < 60) {
-        return `updated ${secs}s ago`;
-    }
-    const mins = Math.floor(secs / 60);
-    return mins < 60 ? `updated ${mins}m ago` : `updated ${Math.floor(mins / 60)}h ago`;
 }
 
 // nextStepView returns the next-engine-move line, or null when there is no claim the UI is entitled
@@ -411,7 +369,7 @@ export function useDagDigest(channelId: string, runId: string, dagOref: string):
                     return;
                 }
                 failures.current = 0;
-                setState({ digest: rtn.digest, loading: false, error: undefined, lastUpdatedTs: Date.now() });
+                setState({ digest: rtn.digest, loading: false, error: undefined });
             })
             .catch((err: unknown) => {
                 if (cancelled) {

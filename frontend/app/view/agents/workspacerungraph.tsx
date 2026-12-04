@@ -68,7 +68,7 @@ function openWorkerDiff(model: AgentsViewModel, worker: TaskWorkerView): void {
     openAgentDiff(model, worker.agent);
 }
 
-export function GraphView({ model, agent, tab, run, asks, events }: RunViewProps) {
+export function GraphView({ model, paneKey, agent, tab, run, asks, events }: RunViewProps) {
     const now = useAtomValue(model.nowAtom);
     const dag = run.dag;
     const children = useChildRuns(dag);
@@ -92,7 +92,7 @@ export function GraphView({ model, agent, tab, run, asks, events }: RunViewProps
             </div>
         );
     }
-    const set: SetGraph = (next) => updateWorkspaceTab(agent.id, tabKey(tab), { graph: next });
+    const set: SetGraph = (next) => updateWorkspaceTab(paneKey, tabKey(tab), { graph: next });
     const byId = new Map(nodes.map((n) => [n.id, n]));
     const focus = g.mode === "focus" && g.focus != null && byId.has(g.focus) ? g.focus : null;
     const flights = flightIds(nodes);
@@ -114,10 +114,13 @@ export function GraphView({ model, agent, tab, run, asks, events }: RunViewProps
                 live={worker.tabId ? liveDiffs[worker.tabId] : undefined}
                 run={run}
                 onOpenAgent={() => openTaskWorker(worker, model)}
-                onOpenChanges={(selected) =>
-                    selected || worker.agent == null
-                        ? openBeside(model, agent.id, { kind: "changes", selected })
-                        : openWorkerDiff(model, worker)
+                onOpenChanges={
+                    agent
+                        ? (selected) =>
+                              selected || worker.agent == null
+                                  ? openBeside(model, agent.id, { kind: "changes", selected })
+                                  : openWorkerDiff(model, worker)
+                        : undefined
                 }
             />
         );

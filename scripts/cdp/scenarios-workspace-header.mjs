@@ -352,10 +352,9 @@ export const workspaceHeader = {
                     surface: globalStore.get(agentsModel().surfaceAtom),
                     tab: document.querySelector('[data-workspace-tab=${JSON.stringify(runTab)}]') != null,
                     active: ws(${L}).active,
-                    sheet: document.querySelector("[data-run-sheet]") != null,
                 };`
             );
-            return [r.surface === "agent" && r.tab && r.active === runTab && !r.sheet, r];
+            return [r.surface === "agent" && r.tab && r.active === runTab, r];
         });
         await h.shot("cdp-shots/workspace-header-run-tab.png");
 

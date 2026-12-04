@@ -13,6 +13,7 @@ import {
     FST_FINAL_TAIL,
     FST_UNVERIFIED,
     FST_VERIFY_KEPT,
+    HUB_PANE_SEL,
     RAIL_VISIBLE_KEY,
     RUN_SHEET_POLISH_TASKS,
     TREE_RAIL_FIXTURE,
@@ -30,9 +31,9 @@ import {
     teardownFixtureRun,
     treeRailRoster,
     waitForDispatch,
-    waveService,
 } from "./scenarios-shared.mjs";
 import {
+    RV_OPEN_DAG,
     RV_WIDE,
     rvOpenDag,
     rvCloseDag,
@@ -241,14 +242,13 @@ function finalShotsStages(out) {
     };
 }
 
-const FS_ROW = `document.querySelector("[data-run-sheet] [data-run-sheet-final-shots]")`;
-const FS_DOCK = `document.querySelector("[data-run-sheet] [data-run-sheet-final-shots-dock]")`;
-// the viewer is portaled to body, so it is read on its own, not inside the run sheet
+// the DAG Final peek's screenshots link, which opens the viewer; it is not drawn while the latest round has no shots
+const FS_LINK = `${dagPeekCard(DAG_PEEK_FINAL_SEL)}?.querySelector("[data-final-shots-link]")`;
+// the viewer is portaled to body, so it is read on its own, not inside the DAG modal
 const FS_READ = `(() => {
     const flat = (el) => (el?.innerText ?? "").replace(/\\s+/g, " ").trim();
-    const row = ${FS_ROW};
-    const header = row?.querySelector(":scope > button[aria-expanded]");
-    const dock = ${FS_DOCK};
+    const peek = ${dagPeekCard(DAG_PEEK_FINAL_SEL)};
+    const link = ${FS_LINK};
     const v = ${FS_VIEWER};
     let viewer = null;
     if (v) {
@@ -277,32 +277,17 @@ const FS_READ = `(() => {
             missing: flat(v.querySelector("[data-final-shots-missing]")) || null,
         };
     }
-    const link = row ? [...row.querySelectorAll("button")].find((b) => b.textContent.trim() === "Open the viewer") : null;
     return {
-        sheet: document.querySelector("[data-run-sheet]") != null,
-        row: header ? { expanded: header.getAttribute("aria-expanded"), text: flat(header) } : null,
-        thumbs: row
-            ? [...row.querySelectorAll('button[aria-label^="Open "]')].map((b) => ({
-                  name: b.getAttribute("aria-label").slice("Open ".length),
-                  img: b.querySelector("img") != null,
-              }))
-            : [],
-        caption: link ? flat(link.parentElement) : null,
-        dock: dock
-            ? {
-                  text: flat(dock),
-                  disabled: dock.disabled,
-                  accent: dock.classList.contains("border-accent"),
-                  focused: document.activeElement === dock,
-              }
-            : null,
+        modal: document.querySelector("[data-dag-modal-kind]") != null,
+        peek: peek != null,
+        link: link ? { text: flat(link), focused: document.activeElement === link } : null,
         viewer,
     };
 })()`;
-// what the Jarvis surface under the viewer has selected: its list cursor and the run its sheet shows
+// what the Jarvis surface under the viewer has selected: its list cursor and the tab Hub's pane shows
 const FS_JARVIS = `(() => ({
     cursor: document.querySelector("[data-jarvis-brief-cursor]")?.textContent.trim().slice(0, 80) ?? null,
-    sheet: (document.querySelector("[data-jarvis-brief-sheet] > header")?.innerText ?? "").replace(/\\s+/g, " ").trim().slice(0, 160),
+    tab: document.querySelector('${HUB_PANE_SEL} [data-workspace-tab] [role="tab"][aria-selected="true"]')?.closest("[data-workspace-tab]")?.dataset.workspaceTab ?? null,
 }))()`;
 const FS_KEYS = {
     ArrowUp: "ArrowUp",
@@ -314,7 +299,7 @@ const FS_KEYS = {
 };
 const FS_WAIT_MS = 8000;
 
-// polls the run sheet and viewer until ok holds or the wait runs out, and returns the last read either way
+// polls the Final peek and viewer until ok holds or the wait runs out, and returns the last read either way
 async function finalShotsUntil(h, ok, ms = FS_WAIT_MS) {
     for (let waited = 0; ; waited += 250) {
         const s = await h.ev(FS_READ).catch(() => null);
@@ -334,7 +319,7 @@ const finalShotsClick = (h, expr) =>
     })()`);
 
 // a DOM key event at the focused element: CDP's Input.dispatchKeyEvent often never reaches the WebView, and the
-// keybinding dispatcher and the run sheet's Escape both listen on window, which this reaches the same way
+// keybinding dispatcher and the DAG modal's Escape both listen on window, which this reaches the same way
 const finalShotsKey = (h, key) =>
     h.ev(`(() => {
         const target = document.activeElement ?? document.body;
@@ -345,8 +330,6 @@ const finalShotsKey = (h, key) =>
         return down.defaultPrevented;
     })()`);
 
-const FS_BOARD_ORDER = ["surface-smoke", "brief-peek", "peek-ctrl-click", "jarvis-peek", "resource-linking"];
-
 export const finalShotsScenario = {
     name: "final-shots",
     surface: "jarvis",
@@ -354,7 +337,7 @@ export const finalShotsScenario = {
         const out = mkdtempSync(join(tmpdir(), "verify-final-shots-out-"));
         let pngs;
         try {
-            // before the run exists: arrangeSheetDagRun ends on the Brief with the sheet open
+            // before the run exists: arrangeSheetDagRun ends on Hub with the run's tab open
             pngs = await captureFinalShotsFixture(h);
             writeFinalShotsFixture(out, pngs);
         } catch (e) {
@@ -368,7 +351,10 @@ export const finalShotsScenario = {
             ctx.dagId = (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: ctx.runId })).group?.oid;
             if (!ctx.dagId) throw new Error("the run has no dag");
             await seedFinalShots(h, ctx, ctx.stages.main);
-            ctx.rowShown = (await finalShotsUntil(h, (s) => s.row != null, 15_000))?.row != null;
+            await h.cdp("Emulation.setDeviceMetricsOverride", RV_WIDE);
+            ctx.dagOpen = await rvOpenDag(h, ctx.runId);
+            ctx.peekOpen = await dagPeekOpen(h, DAG_PEEK_FINAL_SEL, "final");
+            ctx.linkShown = (await finalShotsUntil(h, (s) => s.link != null, 15_000))?.link != null;
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
@@ -378,44 +364,22 @@ export const finalShotsScenario = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         rec(
-            "0. the run's sheet opened on a dag seeded with two finished rounds",
-            ctx.arrangeError == null && ctx.opened?.ok === true && ctx.rowShown === true,
-            ctx.arrangeError ?? JSON.stringify({ runId: ctx.runId, dagId: ctx.dagId, opened: ctx.opened })
+            "0. the run's tab opened its DAG with the Final peek, on a dag seeded with two finished rounds",
+            ctx.arrangeError == null && ctx.opened?.ok === true && ctx.dagOpen === true && ctx.peekOpen === true && ctx.linkShown === true,
+            ctx.arrangeError ??
+                JSON.stringify({ runId: ctx.runId, dagId: ctx.dagId, opened: ctx.opened, dagOpen: ctx.dagOpen, peekOpen: ctx.peekOpen })
         );
         if (ctx.arrangeError != null) return steps;
 
-        let s = await finalShotsUntil(h, (x) => x.row?.text.includes("15 shots") && x.dock != null);
-        rec(
-            "1. the row is collapsed with unverified · 5 scenarios and 15 shots · 2 rounds; the dock reads Screenshots · 15",
-            s?.row?.expanded === "false" &&
-                s.row.text.includes("unverified · 5 scenarios") &&
-                s.row.text.includes("15 shots · 2 rounds") &&
-                s.dock?.text === "Screenshots · 15" &&
-                !s.dock.disabled &&
-                !s.dock.accent,
-            JSON.stringify({ row: s?.row, dock: s?.dock })
-        );
-        await h.shot("cdp-shots/final-shots-1-row-closed.png", { step: shotStep(steps, "1") });
+        let s = await finalShotsUntil(h, (x) => x.link?.text === "Screenshots · 15");
+        rec("1. the Final peek's screenshots link reads Screenshots · 15", s?.link?.text === "Screenshots · 15", JSON.stringify({ link: s?.link }));
+        await h.shot("cdp-shots/final-shots-1-link.png", { step: shotStep(steps, "1") });
 
-        await finalShotsClick(h, `${FS_ROW}?.querySelector(":scope > button[aria-expanded]")`);
-        s = await finalShotsUntil(h, (x) => x.row?.expanded === "true" && x.thumbs.length > 0 && x.thumbs.every((t) => t.img));
-        rec(
-            "2. the opened row shows one thumbnail per scenario and the round-1 caption",
-            s?.row?.expanded === "true" &&
-                JSON.stringify(s.thumbs.map((t) => t.name)) === JSON.stringify(FS_BOARD_ORDER) &&
-                s.thumbs.every((t) => t.img) &&
-                (s.caption ?? "").includes("Round 1 failed on jarvis-peek steps 4 and 5."),
-            JSON.stringify({ thumbs: s?.thumbs, caption: s?.caption })
-        );
-        await h.shot("cdp-shots/final-shots-2-row-open.png", { step: shotStep(steps, "2") });
-        // the States rows below are drawn collapsed
-        await finalShotsClick(h, `${FS_ROW}?.querySelector(":scope > button[aria-expanded]")`);
-
-        await finalShotsClick(h, FS_DOCK);
+        await finalShotsClick(h, FS_LINK);
         s = await finalShotsUntil(h, (x) => x.viewer?.img?.loaded === true && x.viewer.film.length > 0);
         let v = s?.viewer;
         rec(
-            "3. the dock opens the viewer on round 2: tabs, shot, filmstrip and path, the drawer closed on a passing scenario",
+            "3. the link opens the viewer on round 2: tabs, shot, filmstrip and path, the drawer closed on a passing scenario",
             v != null &&
                 v.rounds.length === 2 &&
                 v.rounds.find((r) => r.on)?.text === "Round 2 unverified" &&
@@ -453,7 +417,7 @@ export const finalShotsScenario = {
         );
         await h.shot("cdp-shots/final-shots-4-round-1.png", { step: shotStep(steps, "4") });
 
-        // ArrowUp/Down are the Jarvis list's keys too, and with the sheet open they would open the next run
+        // ArrowUp/Down are the Jarvis list's keys too, and the DAG modal's
         const before = await h.ev(FS_JARVIS);
         const keys = {};
         await finalShotsKey(h, "ArrowDown");
@@ -497,51 +461,29 @@ export const finalShotsScenario = {
         await finalShotsUntil(h, (x) => x.viewer == null, 3000);
 
         await seedFinalShots(h, ctx, ctx.stages.fixing);
-        s = await finalShotsUntil(h, (x) => x.row?.text.includes("16 shots") === true);
-        rec(
-            "7. failed during the fix round: failed · jarvis-peek 2 steps, 16 shots · round 1, an accent dock",
-            s?.row?.text.includes("failed · jarvis-peek 2 steps") &&
-                s.row.text.includes("16 shots · round 1") &&
-                s.dock?.text === "Screenshots · 16" &&
-                s.dock.accent &&
-                !s.dock.disabled,
-            JSON.stringify({ row: s?.row, dock: s?.dock })
-        );
+        s = await finalShotsUntil(h, (x) => x.link?.text === "Screenshots · 16");
+        rec("7. failed during the fix round: the link reads Screenshots · 16", s?.link?.text === "Screenshots · 16", JSON.stringify({ link: s?.link }));
         await h.shot("cdp-shots/final-shots-7-fixing.png", { step: shotStep(steps, "7") });
 
         await seedFinalShots(h, ctx, ctx.stages.passed);
-        s = await finalShotsUntil(h, (x) => x.row?.text.includes("passed · 5 scenarios") === true);
-        rec(
-            "8a. passed: passed · 5 scenarios, 15 shots, a plain dock",
-            s?.row?.text.includes("passed · 5 scenarios") &&
-                s.row.text.endsWith("15 shots") &&
-                s.dock?.text === "Screenshots · 15" &&
-                !s.dock.accent &&
-                !s.dock.disabled,
-            JSON.stringify({ row: s?.row, dock: s?.dock })
-        );
+        s = await finalShotsUntil(h, (x) => x.link?.text === "Screenshots · 15");
+        rec("8a. passed: the link reads Screenshots · 15", s?.link?.text === "Screenshots · 15", JSON.stringify({ link: s?.link }));
         await h.shot("cdp-shots/final-shots-8a-passed.png", { step: shotStep(steps, "8a") });
 
         await seedFinalShots(h, ctx, ctx.stages.empty);
-        s = await finalShotsUntil(h, (x) => x.row?.text.includes("no screenshots") === true);
-        rec(
-            "8b. unverified with no shots: unverified · no screenshots, the dock disabled at 0",
-            s?.row?.text.includes("unverified · no screenshots") && s.dock?.text === "Screenshots · 0" && s.dock.disabled === true,
-            JSON.stringify({ row: s?.row, dock: s?.dock })
-        );
+        s = await finalShotsUntil(h, (x) => x.peek && x.link == null);
+        rec("8b. unverified with no shots: the Final peek draws no screenshots link", s?.peek === true && s.link == null, JSON.stringify({ peek: s?.peek, link: s?.link }));
         await h.shot("cdp-shots/final-shots-8b-empty.png", { step: shotStep(steps, "8b") });
 
         await seedFinalShots(h, ctx, ctx.stages.plain);
-        s = await finalShotsUntil(h, (x) => x.row?.text.includes("passed · 3 screenshots") === true);
-        const plainRow = { row: s?.row, dock: s?.dock };
-        await finalShotsClick(h, FS_DOCK);
+        s = await finalShotsUntil(h, (x) => x.link?.text === "Screenshots · 3");
+        const plainLink = s?.link ?? null;
+        await finalShotsClick(h, FS_LINK);
         s = await finalShotsUntil(h, (x) => x.viewer?.img?.loaded === true);
         v = s?.viewer;
         rec(
-            "8c. a plain PNG listing: passed · 3 screenshots, hollow-dot entries in the viewer, no Steps button",
-            plainRow.row?.text.includes("passed · 3 screenshots") &&
-                plainRow.row.text.includes("3 shots") &&
-                plainRow.dock?.text === "Screenshots · 3" &&
+            "8c. a plain PNG listing: the link reads Screenshots · 3, hollow-dot entries in the viewer, no Steps button",
+            plainLink?.text === "Screenshots · 3" &&
                 v != null &&
                 JSON.stringify(v.tabs.map((t) => t.text)) === JSON.stringify(FINAL_SHOTS_PLAIN.map((n) => `${n}.png`)) &&
                 v.tabs.every((t) => t.hollow) &&
@@ -549,21 +491,22 @@ export const finalShotsScenario = {
                 v.drawer == null &&
                 v.rounds.length === 0 &&
                 v.text.includes("Round 1 passed"),
-            JSON.stringify({ ...plainRow, viewer: v })
+            JSON.stringify({ link: plainLink, viewer: v })
         );
         await h.shot("cdp-shots/final-shots-8c-plain.png", { step: shotStep(steps, "8c") });
 
         await finalShotsKey(h, "Escape");
         await finalShotsUntil(h, (x) => x.viewer == null, 3000);
-        // the run sheet's own Escape would close it a beat later, so the check waits past that
+        // the DAG modal's own Escape would close it a beat later, so the check waits past that
         await polishNap(600);
         s = await h.ev(FS_READ);
         rec(
-            "9. Esc closes the viewer, leaves the run sheet open and hands focus back to the dock button",
-            s?.viewer == null && s.sheet === true && s.dock?.focused === true,
-            JSON.stringify({ viewer: s?.viewer != null, sheet: s?.sheet, dock: s?.dock })
+            "9. Esc closes the viewer, leaves the DAG modal open and hands focus back to the screenshots link",
+            s?.viewer == null && s.modal === true && s.link?.focused === true,
+            JSON.stringify({ viewer: s?.viewer != null, modal: s?.modal, link: s?.link })
         );
         await h.shot("cdp-shots/final-shots-9-closed.png", { step: shotStep(steps, "9") });
+        await rvCloseDag(h);
 
         await finalShotsPastRounds(h, ctx, rec, steps);
         return steps;
@@ -639,65 +582,6 @@ async function finalShotsPastRounds(h, ctx, rec, steps) {
     await finalShotsUntil(h, (x) => x.viewer == null, 3000);
     await rvCloseDag(h);
 }
-
-// --- final-rerun: a failed final stage runs again from the run sheet ------------------------------------------
-// The dag is seeded with a failed round 1 while t-1 is still at work, so the engine leaves the stage alone. The
-// rerun resets it to round 1 not started, which the same busy dag then keeps.
-
-const FR_BTN = `document.querySelector("[data-run-sheet] [data-final-rerun]")`;
-const finalRerunSeed = {
-    state: "failed",
-    round: 1,
-    detail: "Check `docker info` failed (exit 1):\ndocker is not running",
-};
-const finalRerunPrint = (dag) => JSON.stringify([dag?.final?.state ?? null, dag?.final?.round ?? null]);
-
-export const finalRerunScenario = {
-    name: "final-rerun",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = await arrangeSheetDagRun(h, "final-rerun", RUN_SHEET_POLISH_TASKS);
-        if (ctx.arrangeError != null) return ctx;
-        try {
-            ctx.dagId = (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: ctx.runId })).group?.oid;
-            if (!ctx.dagId) throw new Error("the run has no dag");
-            await seedDag(h, ctx, (dag) => ({ ...dag, final: finalRerunSeed }), finalRerunPrint);
-            ctx.shown = await polishWaitFor(h, `${FR_BTN} != null`, 15_000);
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        const rec = (step, ok, detail) => steps.push({ step, ok, detail });
-        rec(
-            "0. the run's sheet opened on a dag seeded with a failed final stage",
-            ctx.arrangeError == null && ctx.opened?.ok === true,
-            ctx.arrangeError ?? JSON.stringify({ runId: ctx.runId, dagId: ctx.dagId, opened: ctx.opened })
-        );
-        if (ctx.arrangeError != null) return steps;
-        const label = await h.ev(`${FR_BTN}?.textContent.trim() ?? null`);
-        rec("1. the dock offers Rerun final stage", ctx.shown === true && label === "Rerun final stage", JSON.stringify({ label }));
-        await h.shot("cdp-shots/final-rerun-1-offered.png");
-
-        await h.ev(`${FR_BTN}?.click()`);
-        const gone = await polishWaitFor(h, `${FR_BTN} == null`, 15_000);
-        const dag = await waveService(h, "object", "GetObject", [`dag:${ctx.dagId}`]);
-        rec(
-            "2. the click reruns the stage: round 1 not started, and the button is gone",
-            gone && dag?.final?.state === "" && dag?.final?.round === 1 && (dag?.final?.detail ?? "") === "",
-            JSON.stringify({ gone, final: dag?.final })
-        );
-        const error = await h.ev(`document.querySelector("[data-run-sheet] .text-error")?.textContent ?? null`);
-        rec("3. the engine refused nothing", error == null, JSON.stringify({ error }));
-        await h.shot("cdp-shots/final-rerun-2-rerun.png");
-        return steps;
-    },
-    async teardown(h, ctx) {
-        if (ctx.cwd) await teardownFixtureRun(h, ctx, "final-rerun");
-    },
-};
 
 // --- final-stage: the final stage's tree row, pane, rail block and DAG node ---------------------------------
 // Two parts on one run (docs/reference/cdp-run-fixtures.md, "A run with a final stage"). Part B comes first: the
@@ -913,7 +797,6 @@ const FST_READ_SWAPS = `(() => { window.__fstSwapObs?.disconnect(); return windo
 const FST_MODAL = `document.querySelector("[data-dag-modal-kind]")`;
 const FST_NODE = `${FST_MODAL}?.querySelector('[data-dag-node="final"]')`;
 const FST_DAG_PEEK = `${FST_MODAL}?.querySelector("[data-dag-final-peek]")`;
-const FST_SHEET = `document.querySelector("[data-run-sheet]")`;
 const FST_FOLD = `[...(${FST_TREE}?.querySelectorAll("div.cursor-pointer") ?? [])].find((d) => /^\\d+ (done|reviews?)/.test(d.textContent.trim()))`;
 const FST_LEAD_ROW = `(() => {
     const name = [...(${FST_TREE}?.querySelectorAll("div") ?? [])].find(
@@ -1025,15 +908,14 @@ async function fstAgent(h, ok, opts) {
     return fstUntil(h, FST_AGENT, ok, opts);
 }
 
-// the run's graph with the final node selected: the modal belongs to the run's sheet on the Jarvis surface
+// the run's graph with the final node selected: the modal opens from the run's tab in Hub's pane
 async function fstDag(h, ctx, ok, opts) {
     if (!(await h.ev(`${FST_MODAL} != null`))) {
         await h.goto("jarvis");
         await polishWaitFor(h, `typeof window.__openAddress === "function"`, 5000);
         await h.ev(`window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)})`);
-        const openDag = fstButton(FST_SHEET, "Open DAG");
-        await polishWaitFor(h, `!!${openDag}`, 10_000);
-        await finalShotsClick(h, openDag);
+        await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 10_000);
+        await finalShotsClick(h, RV_OPEN_DAG);
     }
     await polishWaitFor(h, `!!${FST_NODE}`, 10_000);
     await h.ev(`(() => {
@@ -1860,37 +1742,6 @@ export const finalStageScenario = {
             { railSteps: a?.railSteps, status: a?.status }
         );
         await shot("a1-row-and-lead-rail");
-
-        // the form the run sheet shares with the pane, opened where it always was and left without ending
-        await h.goto("jarvis");
-        await polishWaitFor(h, `typeof window.__openAddress === "function"`, 5000);
-        await h.ev(`window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)})`);
-        const sheetEnd = fstButton(FST_SHEET, "End final stage");
-        await polishWaitFor(h, `!!${sheetEnd}`, 10_000);
-        await finalShotsClick(h, sheetEnd);
-        const sheetFormExpr = `(() => {
-            const form = ${FST_SHEET}?.querySelector("[data-run-sheet-end-final]");
-            return form
-                ? {
-                      reason: form.querySelector("textarea") != null,
-                      buttons: [...form.querySelectorAll("button")].map((b) => b.textContent.trim()),
-                  }
-                : null;
-        })()`;
-        const sheetForm = await fstUntil(h, sheetFormExpr, (s) => s.reason);
-        await shot("a3-run-sheet-end-form");
-        await finalShotsClick(h, fstButton(`${FST_SHEET}?.querySelector("[data-run-sheet-end-final]")`, "Keep running"));
-        const sheetClosed = await polishWaitFor(h, `${FST_SHEET} != null && ${sheetFormExpr} == null`, 5000);
-        const stillRunning = (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: ctx.runId })).group?.final?.state;
-        rec(
-            "A3. the run sheet's End final stage opens the shared form with its reason box and both outcomes, and Keep running closes it",
-            () =>
-                sheetForm.reason &&
-                fstSame(sheetForm.buttons, ["Pass unverified", "Fail", "Keep running"]) &&
-                sheetClosed &&
-                stillRunning === "checking",
-            { sheetForm, sheetClosed, stillRunning }
-        );
 
         await h.goto("agent");
         await finalShotsClick(h, `${FST_TREE}?.querySelector("[data-final-row]")`);

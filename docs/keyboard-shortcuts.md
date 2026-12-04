@@ -83,7 +83,7 @@ cancelled now, in All and in Commands, so it never starts a run named "cancel".
 
 | Keys | Action |
 |---|---|
-| `[` / `]` | Previous / next surface (cycles `SURFACE_ORDER`, wraps); while the Cockpit has a session zoomed they step its pane's tabs instead |
+| `[` / `]` | Previous / next surface (cycles `SURFACE_ORDER`, wraps); while the Cockpit has a session zoomed they step its pane's tabs instead, and on Hub they step Hub's pane's tabs |
 | `j` / `k` (or `↓` / `↑`) | Move the cursor within the active region |
 | `Enter` | Open / activate the item under the cursor |
 | `Space` | Peek the item under the cursor in the avatar popup, without leaving the surface (see Peek below) |
@@ -200,26 +200,22 @@ The canvas window opens over the Rendered view on one mockup, however it is open
 
 ### Hub
 
+The row cursor and its keys stay on the index; opening a row opens its tab in Hub's workspace pane, whose rest tab is History.
+
 | Keys | Action |
 |---|---|
-| `i` | Focus the composer |
 | `/` | Filter the Brief's rows (`Esc` clears) |
-| `Enter` | Open the row under the cursor |
+| `Enter` | Open the row under the cursor: its tab in the pane |
 | `w` | Work on the initiative under the cursor in a new agent, or go to the agent already open on it |
 | `Alt`+`↑` / `Alt`+`↓` | Move the chunk under the cursor up / down within its stage |
-| `e` | Expand / collapse the record band |
-| `Enter` in the record picker | Attach the top match |
-| `Esc` in the record picker | Close the picker only; the run sheet stays open |
 | `Shift`+`C` | Check Jira for your open tickets without an initiative |
 | `r` | New run |
 | `Shift`+`N` | New initiative |
 | `Shift`+`G` | Graph peek (`Esc` closes) |
 | `Esc` | In a record's Add decision form: cancel the form, leaving the record open |
-| `Shift`+`J` / `Shift`+`K` | Next / previous run in this channel |
-| `j` / `k` | With a run sheet open: next / previous run in the list it counts (Runs, or History for a finished run), including the rows behind the region's folds, which open as you land on them |
-| `1`…`9` | With a run sheet open: pick an option on the lead's question card |
-| `Enter` | Submit the answer |
-| `Esc` | Leave the composer |
+| `[` / `]` | Previous / next tab in the pane (wraps; opens a collapsed pane, or expands it over the index in a narrow window) |
+| `x` | Close the pane's shown tab (History never closes) |
+| `d` | Collapse the pane to its strip, or restore it; in a narrow window, expand it over the index or return it to the strip |
 
 ### Diff
 
@@ -334,7 +330,7 @@ description, Verify output and the actions it needs; a second click, a backgroun
 Hovering only highlights the task. Drag a task to move it (its place is
 kept for that run until Reset layout); drag empty canvas to pan. A dashed band marks a lane: tasks that merge as one.
 
-### Final check viewer (a run's Final check screenshots, opened from its run sheet)
+### Final check viewer (a run's Final check screenshots)
 
 | Keys | Action |
 |---|---|
@@ -342,7 +338,7 @@ kept for that run until Reset layout); drag empty canvas to pan. A dashed band m
 | `←` / `→` | Previous / next screenshot of the scenario |
 | `z` | Fit / actual size |
 | `s` | Show or hide the steps |
-| `Esc` | Close the viewer; the run sheet stays open |
+| `Esc` | Close the viewer; what opened it stays open |
 
 While the viewer is open these are the only cockpit keys: the surface underneath does not move.
 
