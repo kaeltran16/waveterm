@@ -265,7 +265,7 @@ pane apply to it, and it works in the project's checkout, where `.superpowers/` 
 The lead is told to put every question and approval through its ask tool, so each one lands in the Hub's
 Waiting tray instead of scrolling past in a terminal. The Jarvis nav icon carries the count.
 
-![A lead's question in Waiting on you, with the initiative it is working on expanded below](images/orchestrator-guide/08-brief-waiting.png)
+![A lead's question in the Hub's Waiting tray, open under the toolbar's waiting chip](images/orchestrator-guide/08-brief-waiting.png)
 
 The toolbar's amber **N waiting** chip opens the tray, grouped by kind; **Open** on the row opens the run's
 sheet with the question as a **Clarifying question** card:

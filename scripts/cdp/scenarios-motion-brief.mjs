@@ -71,6 +71,18 @@ const seen = (name) => `(() => {
 })()`;
 // a mount watched at insertion: transparent, then settled opaque
 const fadedIn = (first, settled) => first?.opacity === "0" && settled === "1";
+// the opacity of what `el` picks once its fade stops moving: a fixed nap under load read a fade at 0.998. Partial
+// opacity counts as moving too, for a fade motion drives from its own frames rather than a browser animation
+const settledOpacity = (el) => `(async () => {
+    const end = performance.now() + 3000;
+    const moving = (n) => {
+        const o = Number(getComputedStyle(n).opacity);
+        return (o > 0 && o < 1) || n.getAnimations().some((a) => a.playState === "running");
+    };
+    while (performance.now() < end && (${el}) != null && moving(${el})) await new Promise((r) => requestAnimationFrame(r));
+    const n = ${el};
+    return n ? getComputedStyle(n).opacity : null;
+})()`;
 const NO_TRANSFORM = (t) => t === "none" || t === "matrix(1, 0, 0, 1, 0, 0)";
 
 // clicks `button`, then samples the pane `pane` picks every frame until its reveal has settled
@@ -291,9 +303,7 @@ async function runRowSteps(h, rec, ctx) {
     await lookEval(h, `${RUN_LIB(ctx.runId)} patch((r) => ({ ...r, status: "planning" }));`);
     await polishNap(500);
     const stopAdds = await h.ev(seen("stop"));
-    const stopSettled = await h.ev(
-        `(() => { const b = ${RUN_ROW(ctx.runId)}?.querySelector('button[title="Stop this session"]'); return b ? getComputedStyle(b).opacity : null; })()`
-    );
+    const stopSettled = await h.ev(settledOpacity(`${RUN_ROW(ctx.runId)}?.querySelector('button[title="Stop this session"]')`));
     rec(
         "8. a run ending fades its Stop out while still attached, then removes it; back in planning, Stop fades in from 0",
         found && stopOut.mid && stopOut.goneAfter && fadedIn(stopAdds[0], stopSettled),
@@ -319,10 +329,9 @@ async function runRowSteps(h, rec, ctx) {
     await setPageRoster(h, [asker("asking")]);
     await polishNap(500);
     const answerAdds = await h.ev(seen("answer"));
-    const answerSettled = await h.ev(`(() => {
-        const b = [...(${RUN_ROW(ctx.runId)}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Answer");
-        return b ? getComputedStyle(b).opacity : null;
-    })()`);
+    const answerSettled = await h.ev(
+        settledOpacity(`[...(${RUN_ROW(ctx.runId)}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Answer")`)
+    );
     await h.shot("cdp-shots/motion-brief-run-answer.png");
     const answerOut = await lookEval(h, `${RUN_LIB(ctx.runId)}
         const answer = btn(/^Answer$/);
@@ -354,14 +363,26 @@ async function runRowSteps(h, rec, ctx) {
         // the hold the wash lasts, read from the token module so the step follows it
         const { CHANGE_FLASH_MS } = await mod("app/element/motiontokens.ts");
         await until(() => chunk() != null, 3000);
+        // waits, not naps: under a Final's load a late render or a late wash timer outlasts a fixed nap. Each
+        // records how long it took, so a failure says which one ran out
+        const anim = () => (chunk() ? getComputedStyle(chunk()).animationName : null);
+        const since = (t) => Math.round(performance.now() - t);
+        const WASH_WAIT_MS = CHANGE_FLASH_MS + 3000;
         // the link itself is a change; let its wash end so the move is the one measured
-        await nap(CHANGE_FLASH_MS + 300);
-        const before = { text: flat(chunk()), animation: chunk() ? getComputedStyle(chunk()).animationName : null };
+        const linked = performance.now();
+        // its wash class lands a render after the label does: seen first, so "none" is its end and not its start
+        await until(() => anim() === "changeFlash", 1000);
+        await until(() => anim() === "none", WASH_WAIT_MS);
+        const before = { text: flat(chunk()), animation: anim(), waited: since(linked) };
+        const moved = performance.now();
         patch((r) => ({ ...r, effortref: { effortoid: ${JSON.stringify(FX_EFFORT)}, chunklabel: "mb-b" } }));
-        await nap(120);
-        const during = { text: flat(chunk()), animation: chunk() ? getComputedStyle(chunk()).animationName : null };
-        await nap(CHANGE_FLASH_MS + 300);
-        return { before, during, after: chunk() ? getComputedStyle(chunk()).animationName : null };
+        await until(() => flat(chunk()) === "mb-b", 3000);
+        const relabelled = since(moved);
+        // the wash class lands in the render after the relabel, from useChangeFlash's effect
+        await until(() => anim() === "changeFlash", 1000);
+        const during = { text: flat(chunk()), animation: anim(), relabelled, washed: since(moved) };
+        await until(() => anim() === "none", WASH_WAIT_MS);
+        return { before, during, after: anim(), ended: since(moved) };
     `);
     await h.shot("cdp-shots/motion-brief-run-chunk.png");
     rec(
@@ -409,9 +430,7 @@ async function sheetSteps(h, rec, ctx) {
     const onLauncher = await polishWaitFor(h, `document.querySelector('[data-jarvis-launch-goal]') != null`, 5000);
     await polishNap(500);
     const face = await h.ev(seen("face"));
-    const faceSettled = await h.ev(
-        `(() => { const f = document.querySelector('${SHEET} [data-view-swap="launcher"]'); return f ? getComputedStyle(f).opacity : null; })()`
-    );
+    const faceSettled = await h.ev(settledOpacity(`document.querySelector('${SHEET} [data-view-swap="launcher"]')`));
     rec(
         "11. New run swaps the sheet's face from the run to the launcher, fading it in from 0",
         onRun && onLauncher && fadedIn(face[0], faceSettled),

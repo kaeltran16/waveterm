@@ -16,7 +16,13 @@ vi.mock("@/app/store/windowtype", () => ({ isPreviewWindow: () => false }));
 
 import { fetch } from "@/util/fetchutil";
 import { globalStore } from "./jotaiStore";
-import { callBackendService, getWaveObjectValue, loadAndPinWaveObject, updateWaveObject } from "./wos";
+import {
+    callBackendService,
+    getWaveObjectAtom,
+    getWaveObjectValue,
+    loadAndPinWaveObject,
+    updateWaveObject,
+} from "./wos";
 
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
@@ -109,6 +115,18 @@ describe("wos fetch on first read", () => {
         land(mkObj(oid));
         await settle();
         expect(globalStore.get(wov.dataAtom)).toStrictEqual({ value: null, loading: false, error: true });
+    });
+
+    it("refetches for a remounted reader after a failed load", async () => {
+        const { oref, oid } = freshRun();
+        getWaveObjectAtom(oref);
+        inflight.shift()({ ok: false, status: 500, statusText: "boom" });
+        await settle();
+        const remounted = getWaveObjectAtom(oref);
+        const found = { otype: "run", oid, version: 1 };
+        land(found);
+        await settle();
+        expect(globalStore.get(remounted)).toStrictEqual(found);
     });
 });
 

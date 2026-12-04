@@ -27,8 +27,10 @@ import {
 // --- the Brief's inline initiative tracker ------------------------------------------------------
 // An initiative expands IN PLACE instead of opening the detail sheet, and its chunks join the Brief's
 // own j/k list so one cursor walks rows and chunks alike. The chunk rows need the effort DETAIL, which
-// the briefing fixture does not carry (it seeds summaries only) — so the plan-dependent steps SKIP when
-// the dev store has no real initiative with chunks, rather than failing on an empty dev database.
+// the briefing fixture does not carry (it seeds summaries only), so steps 1-10 run on a live initiative the arrange
+// makes: an Alpha stage of two chunks all done (one chunk would not fold, stageStartsOpen), and a Beta stage
+// holding the next chunk and one after it, so step 7 has a chunk to delete and the plan another to keep.
+const TRACKER_PLAN = "verify brief-inline-tracker plan";
 // steps 11-12 read a live initiative of four chunks, one done and one skipped: its facts line counts three
 const TRACKER_SKIPPED = "verify brief-inline-tracker skipped chunk";
 const TRACKER_FOOTER = ["Rename", "Details", "Activity", "Pause", "Archive", "Delete"];
@@ -53,6 +55,24 @@ export const briefInlineTracker = {
                     { op: "setChunkStatus", chunk: "sk-skipped", status: "skipped" },
                 ],
             });
+            ctx.planoid = (
+                await h.rpc("effortcreate", {
+                    title: TRACKER_PLAN,
+                    chunks: [{ label: "pl-done-a" }, { label: "pl-done-b" }, { label: "pl-next" }, { label: "pl-after" }],
+                })
+            ).effortoid;
+            await h.rpc("effortmutate", {
+                effortoid: ctx.planoid,
+                author: "you",
+                ops: [
+                    { op: "setChunkStage", chunk: "pl-done-a", stage: "Alpha" },
+                    { op: "setChunkStage", chunk: "pl-done-b", stage: "Alpha" },
+                    { op: "setChunkStage", chunk: "pl-next", stage: "Beta" },
+                    { op: "setChunkStage", chunk: "pl-after", stage: "Beta" },
+                    { op: "setChunkStatus", chunk: "pl-done-a", status: "done" },
+                    { op: "setChunkStatus", chunk: "pl-done-b", status: "done" },
+                ],
+            });
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
@@ -61,8 +81,10 @@ export const briefInlineTracker = {
     async assert(h, ctx) {
         const steps = [];
         await h.goto("jarvis");
-        await h.ev(`document.querySelector('[data-briefing-fixture="normal"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 900))");
+        // live data filtered to the arranged plan, so it is the first initiative row
+        await actFixture(h, null);
+        await actFilter(h, TRACKER_PLAN);
+        await lookEval(h, `await until(() => ${actInitRow(TRACKER_PLAN)} != null, 25000);`);
 
         // 1. an initiative row no longer opens the modal sheet
         const row = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')][0]`;
@@ -317,9 +339,9 @@ export const briefInlineTracker = {
     async teardown(h, ctx) {
         await actFilter(h, "").catch(() => {});
         await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
-        if (ctx?.effortoid) {
-            await h.rpc("effortdelete", { effortoid: ctx.effortoid }).catch((e) => {
-                console.error(`brief-inline-tracker teardown: delete the initiative failed: ${e?.message ?? e}`);
+        for (const effortoid of [ctx?.effortoid, ctx?.planoid].filter(Boolean)) {
+            await h.rpc("effortdelete", { effortoid }).catch((e) => {
+                console.error(`brief-inline-tracker teardown: delete the initiative ${effortoid} failed: ${e?.message ?? e}`);
             });
         }
     },

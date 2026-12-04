@@ -163,7 +163,7 @@ function reloadWaveObject<T extends WaveObj>(oref: string): Promise<T> {
         globalStore.set(wov.dataAtom, { value: val, loading: false, error: false });
     }).catch((err) => {
         // don't cache a failed load: drop the entry so a remount retries, and clear loading
-        waveObjectValueCache.delete(oref);
+        dropWaveObject(oref);
         globalStore.set(wov.dataAtom, { value: null, loading: false, error: true });
         dlog("WaveObj reload failed", oref, err);
     });
@@ -203,7 +203,7 @@ function createWaveValueObject<T extends WaveObj>(oref: string, shouldFetch: boo
                 return;
             }
             wov.pendingPromise = null;
-            waveObjectValueCache.delete(oref);
+            dropWaveObject(oref);
             globalStore.set(wov.dataAtom, { value: null, loading: false, error: true });
             dlog("WaveObj load failed", oref, err);
         });
@@ -229,6 +229,16 @@ function loadAndPinWaveObject<T extends WaveObj>(oref: string): Promise<T> {
 }
 
 const waveObjectDerivedAtomCache = new Map<string, Atom<any>>();
+const DERIVED_ATOM_SUFFIXES = [":value", ":loading", ":error", ":isnull"];
+
+// the derived atoms read the entry's dataAtom, so they go with it: kept, a remount would read the dropped entry
+// and never fetch again
+function dropWaveObject(oref: string) {
+    waveObjectValueCache.delete(oref);
+    for (const suffix of DERIVED_ATOM_SUFFIXES) {
+        waveObjectDerivedAtomCache.delete(oref + suffix);
+    }
+}
 
 function getWaveObjectAtom<T extends WaveObj>(oref: string): Atom<T> {
     const cacheKey = oref + ":value";

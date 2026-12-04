@@ -1,8 +1,9 @@
 // Jarvis brief scenarios: the brief surface, its composer, profile, design parity, resource links and live initiative.
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
+import { vaultRoot } from "./notes-wsh.mjs";
 import { seedBriefDesign } from "./seed-brief.mjs";
 import {
     MIN_FONT_PX,
@@ -942,7 +943,22 @@ async function seedParityProject(h) {
     await h.rpc("createproject", { name: PARITY_PROJECT, path });
     const channels = (await h.rpc("getchannels", null))?.channels ?? [];
     const channelId = channels.find((c) => parityNormPath(c.projectpath) === parityNormPath(path))?.oid ?? null;
-    return { path, channelId };
+    // a store with no project has no run either, and step e reads a Runs row: a deferred quick run never starts
+    // a session
+    let runId = null;
+    if (channelId) {
+        const wslist = await h.rpc("workspacelist", null);
+        const created = await h.rpc("createrun", {
+            channelid: channelId,
+            workspaceid: wslist[0].workspacedata.oid,
+            goal: "verify brief-design-parity: a Runs row",
+            runtime: "claude",
+            mode: "quick",
+            deferstart: true,
+        });
+        runId = created.run.id;
+    }
+    return { path, channelId, runId };
 }
 
 export const briefDesignParity = {
@@ -1166,6 +1182,11 @@ export const briefDesignParity = {
         }
         if (ctx.project) {
             const warn = (what) => (e) => console.warn(`brief-design-parity teardown: ${what} failed: ${e?.message ?? e}`);
+            if (ctx.project.runId) {
+                await h
+                    .rpc("cancelrun", { channelid: ctx.project.channelId, runid: ctx.project.runId })
+                    .catch(warn("cancel its run"));
+            }
             // the project first: while it is registered, the config watcher recreates its channel
             await h.rpc("deleteproject", { name: PARITY_PROJECT }).catch(warn("delete the project"));
             if (ctx.project.channelId) {
@@ -1184,14 +1205,46 @@ export const briefDesignParity = {
 // The router's live check, driven through the DEV hook in linkingdevhooks.ts (the citation chips that used to
 // carry these addresses went with the Ask thread). The addresses name real objects read from this profile,
 // because every landing proves its target exists first — invented ids would only ever exercise the failure
-// path. Nothing here writes. A profile missing a kind (no record holding a
-// decision) SKIPS that step and names what to seed: the landing was
-// never attempted, so neither a pass nor a failure would be a true reading of it.
+// path. A profile with no record at all (a Final's fresh one) gets one seeded, removed in teardown. A profile missing
+// a record holding a decision SKIPS that step and names what to seed: the landing was never attempted, so neither a
+// pass nor a failure would be a true reading of it.
+const LINKING_RECORD = "verify-resource-linking-record";
+
+// written straight into the vault, as the record files are: no decision, so nothing commits to the vault's git
+async function seedLinkingRecord(h) {
+    const dir = join(await vaultRoot(h), "tasks", "active");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${LINKING_RECORD}.md`);
+    const stamp = Date.now();
+    const lines = [
+        "---",
+        "status: active",
+        'ticket: ""',
+        "objective: Verify resource-linking opens a record's peek from its address",
+        "acceptance: []",
+        "confidence: med",
+        `created: ${stamp}`,
+        `updated: ${stamp}`,
+        "---",
+        "",
+        "## Notes",
+        "",
+        "",
+    ];
+    writeFileSync(file, lines.join("\n"));
+    return file;
+}
+
 export const resourceLinking = {
     name: "resource-linking",
     surface: "jarvis",
     async arrange(h) {
-        const dossiers = (await h.rpc("listtaskdossiers", null))?.dossiers ?? [];
+        let dossiers = (await h.rpc("listtaskdossiers", null))?.dossiers ?? [];
+        let seededFile = null;
+        if (dossiers.length === 0) {
+            seededFile = await seedLinkingRecord(h);
+            dossiers = (await h.rpc("listtaskdossiers", null))?.dossiers ?? [];
+        }
         let decided = null;
         for (const d of dossiers.slice(0, 25)) {
             const detail = await h.rpc("getdossier", { dossierid: d.id }).catch(() => null);
@@ -1204,6 +1257,7 @@ export const resourceLinking = {
         return {
             dossier: dossiers[0] ? { id: dossiers[0].id, objective: dossiers[0].objective } : null,
             decided,
+            seededFile,
         };
     },
     async assert(h, ctx) {
@@ -1314,7 +1368,8 @@ export const resourceLinking = {
         await h.shot("cdp-shots/resource-linking.png");
         return steps;
     },
-    async teardown(h) {
+    async teardown(h, ctx) {
+        if (ctx?.seededFile) rmSync(ctx.seededFile, { force: true });
         await h.goto("cockpit");
     },
 };
