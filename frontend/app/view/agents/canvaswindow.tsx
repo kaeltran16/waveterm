@@ -12,7 +12,7 @@ import { useAtomValue } from "jotai";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { AgentsViewModel } from "./agents";
-import { useBrainstormBoards } from "./brainstormpane";
+import { brainstormAtom, shownBrainstormFile } from "./brainstormstore";
 import { windowScope } from "./brainstormwindowmodel";
 import { CanvasPane } from "./canvaspane";
 import {
@@ -48,7 +48,9 @@ export function CanvasWindow({ model }: { model: AgentsViewModel }) {
     const canvas = useAtomValue(canvasStateAtom(id ?? ""));
     const hasCanvas = canvas != null;
     const agent = id != null ? agents.find((a) => a.id === id) : undefined;
-    const band = useBrainstormBoards(agent, canvas?.topic);
+    const bs = useAtomValue(brainstormAtom(id ?? ""));
+    // the agent's brainstorm drawing on this canvas owns the run launch, so the window has no Build this
+    const brainstorm = canvas != null && shownBrainstormFile(bs)?.canvas === canvas.topic;
     useKeybindings(WINDOW_BINDINGS);
     // the atom is what mutes the surface's keys, so a window left with nothing to draw (its agent closed) closes
     useEffect(() => {
@@ -67,7 +69,7 @@ export function CanvasWindow({ model }: { model: AgentsViewModel }) {
                         model={model}
                         agent={agent}
                         scope={basis != null ? windowScope(basis, canvas.boards) : undefined}
-                        band={band ?? undefined}
+                        brainstorm={brainstorm}
                         onClose={closeCanvasWindow}
                     />
                 </div>

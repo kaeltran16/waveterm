@@ -6,8 +6,7 @@
 // which useCanvasPoller keeps current.
 
 import { pushToast } from "@/app/cockpit/notificationstore";
-import { composerReveal, errorNudge, viewFade } from "@/app/element/motiontokens";
-import { PaneReveal } from "@/app/element/panereveal";
+import { errorNudge, viewFade } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { Segmented } from "@/app/element/segmented";
 import { StepSwap } from "@/app/element/stepswap";
@@ -66,15 +65,7 @@ import {
     setMarking,
     type CanvasState,
 } from "./canvasstore";
-import {
-    OTHER_TAB,
-    otherBoards,
-    windowGridLayout,
-    windowTab,
-    windowTabs,
-    type ScopeBand,
-    type WindowScope,
-} from "./canvaswindowmodel";
+import { OTHER_TAB, otherBoards, windowGridLayout, windowTab, windowTabs, type WindowScope } from "./canvaswindowmodel";
 import { routeDesign, tauriDesignAttach } from "./designroute";
 import { NOTE_CARD, NoteCardBody } from "./docreviewnotesview";
 
@@ -129,20 +120,19 @@ export async function openBuildRun(
 }
 
 // onClose makes it the canvas window (canvaswindow.tsx): a Close button, the marking hint in the header, and Other
-// mockups in rows of 3. scope (window only) replaces every board and All with the window's tabs, and band draws under
-// the toolbar for the shown tab's band, never on Other mockups or while marking. band marks a brainstorm's canvas,
-// whose brainstorm owns the run launch, so it has no Build this
+// mockups in rows of 3. scope (window only) replaces every board and All with the window's tabs. brainstorm marks a
+// brainstorm's canvas, whose brainstorm owns the run launch, so it has no Build this
 export function CanvasPane({
     model,
     agent,
     scope,
-    band,
+    brainstorm,
     onClose,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
     scope?: WindowScope;
-    band?: (band: ScopeBand, scope: WindowScope) => ReactNode;
+    brainstorm?: boolean;
     onClose?: () => void;
 }) {
     const s = useAtomValue(canvasStateAtom(agent.id));
@@ -184,7 +174,6 @@ export function CanvasPane({
     const inWindow = onClose != null;
     const grid = scope != null && s.all;
     const shownList = grid ? otherBoards(scope, s.boards) : shownBoards(s);
-    const scopeTab = scope?.tabs.find((t) => t.board === tab);
     const tabOptions =
         scope != null
             ? windowTabs(scope, s.boards).map((t) => ({
@@ -282,7 +271,7 @@ export function CanvasPane({
                                 Open in browser
                             </button>
                         ) : null}
-                        {s.boards.length > 0 && band == null ? (
+                        {s.boards.length > 0 && !brainstorm ? (
                             <button
                                 type="button"
                                 onClick={() => {
@@ -309,17 +298,6 @@ export function CanvasPane({
                     </button>
                 ) : null}
             </div>
-            {scope != null ? (
-                <PaneReveal
-                    open={band != null && scopeTab?.band != null && pane === "board" && !marking}
-                    variants={composerReveal}
-                    className="flex-none"
-                >
-                    {scopeTab?.band != null ? (
-                        <ViewSwap swapKey={scopeTab.board}>{band?.(scopeTab.band, scope)}</ViewSwap>
-                    ) : null}
-                </PaneReveal>
-            ) : null}
             <ViewSwap swapKey={pane} className="flex min-h-0 flex-1 flex-col bg-surface-code">
                 {pane === "server-down" ? (
                     <ServerDown />

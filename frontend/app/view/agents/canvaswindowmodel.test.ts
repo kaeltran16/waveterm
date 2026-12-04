@@ -12,8 +12,6 @@ import {
     windowGridLayout,
     windowTab,
     windowTabs,
-    type BandAnswer,
-    type ScopeBand,
     type WindowScope,
 } from "./canvaswindowmodel";
 
@@ -87,26 +85,17 @@ describe("windowGridLayout", () => {
     });
 });
 
-const answer = (index: number): BandAnswer => ({
-    index,
-    label: `A${index}`,
-    detail: "",
-    pick: false,
-    pros: [],
-    cons: [],
-});
-const answersBand = (...idx: number[]): ScopeBand => ({ kind: "answers", answers: idx.map(answer) });
-const questionScope = (tabs: [string, ScopeBand][]): WindowScope => ({
-    source: { kind: "question", n: 1, text: "q", judging: false, judged: false },
-    tabs: tabs.map(([board, band]) => ({ board, label: board, band })),
+const questionScope = (tabs: [string, number[]][]): WindowScope => ({
+    source: { kind: "question", n: 1, text: "q", judging: false },
+    tabs: tabs.map(([board, answers]) => ({ board, label: board, answers })),
 });
 const named = (...names: string[]): CanvasBoard[] => names.map((name) => ({ name, x: 0, y: 0, w: 1440, h: 900 }));
 
 describe("window tabs", () => {
     const scope = questionScope([
-        ["A.dc.html", answersBand(0)],
-        ["B.dc.html", answersBand(1, 2)],
-        ["C.dc.html", answersBand(2)],
+        ["A.dc.html", [0]],
+        ["B.dc.html", [1, 2]],
+        ["C.dc.html", [2]],
     ]);
 
     const keys = (boards: CanvasBoard[]) => windowTabs(scope, boards).map((t) => t.key);
@@ -136,9 +125,9 @@ describe("window tabs", () => {
 describe("digitTab", () => {
     it("returns an answer's first tab on a question scope, and null past the answers", () => {
         const scope = questionScope([
-            ["A.dc.html", answersBand(0)],
-            ["B.dc.html", answersBand(1, 2)],
-            ["C.dc.html", answersBand(2)],
+            ["A.dc.html", [0]],
+            ["B.dc.html", [1, 2]],
+            ["C.dc.html", [2]],
         ]);
         expect(digitTab(scope, 2)).toBe("B.dc.html");
         expect(digitTab(scope, 0)).toBe("A.dc.html");
@@ -148,7 +137,7 @@ describe("digitTab", () => {
     it("returns the Nth tab with no question open", () => {
         const scope: WindowScope = {
             source: { kind: "canvas" },
-            tabs: ["A.dc.html", "B.dc.html"].map((board) => ({ board, label: board, band: null })),
+            tabs: ["A.dc.html", "B.dc.html"].map((board) => ({ board, label: board, answers: [] })),
         };
         expect(digitTab(scope, 1)).toBe("B.dc.html");
         expect(digitTab(scope, 2)).toBeNull();
