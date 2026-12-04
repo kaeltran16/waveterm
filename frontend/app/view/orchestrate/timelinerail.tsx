@@ -13,6 +13,7 @@ import { SkeletonLine } from "@/app/element/skeleton";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { openTarget } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { ChevronDown, ChevronRight } from "lucide-react";
@@ -779,9 +780,13 @@ function applyTarget(target: TimelineTarget): void {
         case "merge":
             globalStore.set(selectedTaskIdAtom, target.taskId);
             return;
-        case "child-run":
+        // the run opens as a tab in Hub's pane, which the modal covers: the modal goes first
+        case "child-run": {
             dismissDagModal();
+            const ctx = globalStore.get(dagModalAgentsContextAtom);
+            if (ctx != null) fireAndForget(() => openTarget(ctx.model, { kind: "run", runId: target.runId }));
             return;
+        }
         // evidence lands behind the modal, which would hide it: the modal goes first
         case "evidence":
             dismissDagModal();

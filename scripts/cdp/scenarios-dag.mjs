@@ -965,6 +965,36 @@ async function dagObservabilityRail(h, ctx, rec) {
             closed,
         JSON.stringify({ rows, wake, evidence, closed })
     );
+
+    await dagObservabilityChildJump(h, ctx, rec);
+}
+
+// a child-run row's click closes the modal and opens that run through the router. The child named is t-1's worker, a
+// task child, which the router keeps on its own tab (openref.test.ts "keeps a task child ... on its own tab")
+async function dagObservabilityChildJump(h, ctx, rec) {
+    const group = (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: ctx.runId })).group;
+    const childRunId = group?.tasks?.find((t) => t.id === "t-1")?.runid ?? "";
+    const opened = await rvOpenDag(h, ctx.runId);
+    await rvPublish(h, ctx, "obs-child", [
+        { kind: "child-created", detail: { childrunid: childRunId, goal: "noop", mode: "quick" }, ts: Date.now() },
+    ]);
+    const row = await polishWaitFor(h, `!!${obsRow("Child run created")}`, 10000);
+    await h.ev(`${obsRow("Child run created")}?.click()`);
+    const want = `run:${childRunId}`;
+    const landed = await lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { workspaceAtom } = await mod("app/view/agents/workspacestore.ts");
+        const active = () => globalStore.get(workspaceAtom("hub")).active;
+        const modalGone = () => document.querySelector("[data-dag-modal-kind]") == null;
+        await until(() => modalGone() && active() === ${JSON.stringify(want)}, 10000);
+        return { modalGone: modalGone(), active: active() };
+    `);
+    await h.shot("cdp-shots/dag-observability-child-run-jump.png");
+    rec(
+        "13. child-run-jump: a Child run created row closes the modal and makes the child's run tab Hub's active tab",
+        childRunId !== "" && opened && row && landed?.modalGone === true && landed.active === want,
+        JSON.stringify({ childRunId, opened, row, ...landed })
+    );
 }
 
 // --- dag-peek: the card a DAG node click opens beside the node (Main.dc.html, Final.dc.html) ------------------
