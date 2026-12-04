@@ -1394,7 +1394,9 @@ function shellRunMarks({
 // frontend/app/view/agents/arcmessage.ts
 var WAKE_PREFIX = "wake:";
 var BRAINSTORM_PREFIX = "brainstorm:";
+var INITIATIVE_PREFIX = "initiative:";
 var AGENT_ENVELOPE = /^\[Message from agent "(.*)" \(tab (\S+)\), sent with wsh agents send\.[^\n]*\]\n([^]*)$/;
+var WORKER_NOTICE = /^\[Message from agent "(.*)" \(tab (\S+)\), your worker from wsh agents start\.[^\n]*$/;
 var BOARD_MARKER = /^\[From board "(.*?)"(?: · on (.*?))? · turn (\S+)\]\n([^]*)$/;
 function arcMessageOf(entry, isFirstUser, ctx) {
   if (entry.kind !== "user") {
@@ -1407,9 +1409,16 @@ function arcMessageOf(entry, isFirstUser, ctx) {
   if (text.startsWith(BRAINSTORM_PREFIX)) {
     return { kind: "brainstorm", text };
   }
+  if (text.startsWith(INITIATIVE_PREFIX)) {
+    return { kind: "initiative", text };
+  }
   const envelope = AGENT_ENVELOPE.exec(text);
   if (envelope != null) {
     return { kind: "agent", sender: envelope[1], tabId: envelope[2], text: envelope[3].trim() };
+  }
+  const notice = WORKER_NOTICE.exec(text);
+  if (notice != null) {
+    return { kind: "worker", sender: notice[1], tabId: notice[2], text };
   }
   const board = BOARD_MARKER.exec(text);
   if (board != null) {

@@ -297,6 +297,10 @@ export function arcLabel(message) {
             return `Arc · kickoff for ${message.title}`;
         case "agent":
             return `Message from ${message.sender}`;
+        case "worker":
+            return `Worker finished · ${message.sender}`;
+        case "initiative":
+            return "Initiative";
         case "board":
             return `From ${message.board}`;
         default:

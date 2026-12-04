@@ -546,3 +546,52 @@ export function brainstormFileFor(judgePath: string, ctxFile?: string): string {
     if (ctxFile) return ctxFile;
     return judgePath.replace(/[^\\/]+$/, "brainstorm.json");
 }
+
+// one line Arc owes a conductor (the conductor skill's table): what happened, the facts after it, the chunk it is
+// about (a label is often a sentence, so it gets its own line), and its tone
+export interface InitiativeLineView {
+    headline: string;
+    meta?: string;
+    chunk?: string;
+    tone: "pass" | "warn" | "plain";
+}
+
+const INITIATIVE_HEAD = "initiative:";
+// pkg/conductor/events.go: "run <id8> <outcome>[ (chunk "<label>")]", the outcome landed, held[: reason] or cancelled
+const RUN_LINE = /^run (\S+) (landed|held|cancelled)(?:: (.*?))?(?: \(chunk "(.*)"\))?$/;
+const RUN_TONE: Record<string, InitiativeLineView["tone"]> = { landed: "pass", held: "warn", cancelled: "plain" };
+// pkg/effortauto: "chunk due: <label>", "chunk unblocked: <label>"
+const CHUNK_EVENT = "chunk ";
+
+function initiativeLine(body: string): InitiativeLineView {
+    const run = RUN_LINE.exec(body);
+    if (run != null) {
+        const [, id, outcome, reason, chunk] = run;
+        return {
+            headline: `Run ${id} ${outcome}`,
+            ...(reason ? { meta: reason } : {}),
+            ...(chunk ? { chunk } : {}),
+            tone: RUN_TONE[outcome],
+        };
+    }
+    // the rest are "<event>" or "<event>: <what>" (chunk due: <label>, check-in: stop, idle: …)
+    const at = body.indexOf(": ");
+    const head = at < 0 ? body : body.slice(0, at);
+    const headline = head.charAt(0).toUpperCase() + head.slice(1);
+    if (at < 0) {
+        return { headline, tone: "plain" };
+    }
+    const what = body.slice(at + 2);
+    return head.startsWith(CHUNK_EVENT)
+        ? { headline, chunk: what, tone: "plain" }
+        : { headline, meta: what, tone: "plain" };
+}
+
+// several lines owed while the conductor worked arrive as one entry, one per line
+export function initiativeLines(text: string): InitiativeLineView[] {
+    return text
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.startsWith(INITIATIVE_HEAD))
+        .map((l) => initiativeLine(l.slice(INITIATIVE_HEAD.length).trim()));
+}

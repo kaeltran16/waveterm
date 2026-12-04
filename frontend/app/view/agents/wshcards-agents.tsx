@@ -14,6 +14,7 @@ import { useMemo, type ReactNode } from "react";
 import { openTarget } from "../jarvis/openref";
 import { listRows, readModel, revealModel, sendModel, withCockpitNames, type CallResult } from "./agentscards";
 import type { AgentActionEntry, AgentVM } from "./agentsviewmodel";
+import { MarkdownMessage } from "./markdownmessage";
 import { LoadFailure } from "./recordedoutput";
 import { MockupCard, OpenCanvasLink, useCanvasReveal } from "./renderedbsboards";
 import { StatusDot } from "./statusdot";
@@ -101,7 +102,7 @@ function CardBody({ compact, className, children }: { compact: boolean; classNam
     return (
         <div
             className={cn(
-                "overflow-y-auto whitespace-pre-wrap break-words",
+                "overflow-y-auto break-words",
                 BODY_MAX_H,
                 compact
                     ? "px-2.5 pb-2 pt-[7px] text-[12.5px] leading-[1.5]"
@@ -130,7 +131,7 @@ function AgentsSendCard({ call, action, ctx, compact }: WshRendererProps) {
             </CardHeader>
             {m.text != null ? (
                 <CardBody compact={compact} className="text-secondary">
-                    {m.text}
+                    <MarkdownMessage text={m.text} />
                 </CardBody>
             ) : null}
             {m.file ? (
@@ -159,7 +160,7 @@ function AgentsReadCard({ call, action, ctx, compact }: WshRendererProps) {
             </CardHeader>
             {m.answer ? (
                 <CardBody compact={compact} className="text-foreground">
-                    {m.answer}
+                    <MarkdownMessage text={m.answer} />
                 </CardBody>
             ) : null}
             <LoadError error={m.tabid ? undefined : roster.error} action={action} compact={compact} />

@@ -11,6 +11,7 @@ import {
     failingLogLine,
     finalDefectCount,
     finalRoundOf,
+    initiativeLines,
     judgeResultOf,
     LEAD_ASK_DEADLINE_MS,
     planPassedInGap,
@@ -573,5 +574,32 @@ describe("brainstorm lines", () => {
         });
         expect(builderCountsOf(f)).toEqual({ answered: 2, calls: 1, yours: 1, total: 4 });
         expect(builderCountsOf(brainstormFile())).toBeNull();
+    });
+});
+
+describe("initiativeLines", () => {
+    // the lines pkg/conductor and pkg/effortauto owe a conductor
+    it.each([
+        [
+            'run fcca1408 landed (chunk "Keep-rule cost")',
+            { headline: "Run fcca1408 landed", chunk: "Keep-rule cost", tone: "pass" },
+        ],
+        [
+            'run 3a3a193b held: tests failed (2) (chunk "Range day")',
+            { headline: "Run 3a3a193b held", meta: "tests failed (2)", chunk: "Range day", tone: "warn" },
+        ],
+        ["run 93b3b5f1 cancelled", { headline: "Run 93b3b5f1 cancelled", tone: "plain" }],
+        ["chunk due: Warm-up gate", { headline: "Chunk due", chunk: "Warm-up gate", tone: "plain" }],
+        ["idle: nothing of yours is live", { headline: "Idle", meta: "nothing of yours is live", tone: "plain" }],
+        ["usage limit reset", { headline: "Usage limit reset", tone: "plain" }],
+    ])("initiative: %s", (body, view) => {
+        expect(initiativeLines(`initiative: ${body}`)).toEqual([view]);
+    });
+
+    it("reads each of several joined lines", () => {
+        expect(initiativeLines("initiative: restarted\ninitiative: resumed").map((l) => l.headline)).toEqual([
+            "Restarted",
+            "Resumed",
+        ]);
     });
 });

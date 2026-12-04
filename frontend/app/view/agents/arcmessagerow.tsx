@@ -4,7 +4,7 @@
 // One message Arc typed into an agent's transcript, drawn as an event: a wake (one row per line it holds, with the
 // Waited fold and a passed plan review before it), a brief (folded, opening to its text), a conductor's kickoff (a pill
 // opening to its text), a brainstorm line (the judge's result, the builder check, a pane action, a kickoff's hand off),
-// or another agent's message (who sent it, then its body).
+// another agent's message (who sent it, then its body), a worker's finished notice, or the lines owed a conductor.
 // arcmessagemodel.ts reads the text; this words and draws it.
 
 import * as WOS from "@/app/store/wos";
@@ -15,9 +15,11 @@ import {
     ArrowUpRight,
     Bell,
     Check,
+    CheckCheck,
     ChevronDown,
     ChevronRight,
     FileText,
+    Flag,
     GitBranch,
     Lightbulb,
     MessageSquare,
@@ -37,6 +39,7 @@ import {
     finalDefectCount,
     finalRoundOf,
     fmtGap,
+    initiativeLines,
     judgeResultOf,
     landedCount,
     planPassedInGap,
@@ -82,6 +85,7 @@ const TONE_TEXT: Record<Tone, string> = {
 };
 
 const NO_EVENTS = atom<RunEvent[]>([]);
+const NO_AGENTS = atom<{ id: string; name: string }[]>([]);
 
 // the run this agent belongs to, its events loaded once and kept live (seeded by the fixture seam)
 function useRunEventsOf(ctx: TranscriptContext): RunEvent[] {
@@ -1060,6 +1064,85 @@ function AgentMessageRow({ message, compact }: { message: Extract<ArcMessage, { 
     );
 }
 
+// a worker this agent started finished the turn it was given: the worker by its cockpit name (its tab name is often its
+// prompt's start), and its tab
+function WorkerDoneRow({
+    message,
+    ctx,
+    compact,
+}: {
+    message: Extract<ArcMessage, { kind: "worker" }>;
+    ctx: TranscriptContext;
+    compact: boolean;
+}) {
+    const { model } = ctx;
+    const agents = useAtomValue(model?.agentsAtom ?? NO_AGENTS);
+    const name = agents.find((a) => a.id === message.tabId)?.name || message.sender;
+    return (
+        <div data-arc-message="worker" className={compact ? "my-2" : "mt-1 mb-4"}>
+            <EventHead
+                icon={<CheckCheck size={14} strokeWidth={2} className="shrink-0 text-ink-mid" aria-hidden />}
+                label="Worker finished"
+                headline={name}
+                link={
+                    model ? (
+                        <LinkButton
+                            label="Open agent"
+                            onClick={() =>
+                                fireAndForget(() => openTarget(model, { kind: "agent", tabId: message.tabId }))
+                            }
+                            compact={compact}
+                        />
+                    ) : undefined
+                }
+                compact={compact}
+            />
+        </div>
+    );
+}
+
+// the lines Arc owes an initiative's conductor (pkg/conductor), one row each
+function InitiativeRow({
+    message,
+    compact,
+}: {
+    message: Extract<ArcMessage, { kind: "initiative" }>;
+    compact: boolean;
+}) {
+    const flag = <Flag size={14} strokeWidth={2} className="shrink-0 text-ink-mid" aria-hidden />;
+    return (
+        <div
+            data-arc-message="initiative"
+            className={cn("flex flex-col", compact ? "my-2 gap-1.5" : "mt-1 mb-4 gap-2")}
+        >
+            {initiativeLines(message.text).map((line, i) => (
+                <div key={i}>
+                    <EventHead
+                        icon={flag}
+                        label="Initiative"
+                        headline={line.headline}
+                        tone={line.tone}
+                        meta={line.meta}
+                        compact={compact}
+                    />
+                    {line.chunk ? (
+                        <div
+                            data-initiative-chunk
+                            title={line.chunk}
+                            className={cn(
+                                "truncate font-sans text-muted",
+                                compact ? "mt-0.5 text-[11.5px]" : "mt-0.5 ml-6 text-[12.5px]"
+                            )}
+                        >
+                            {line.chunk}
+                        </div>
+                    ) : null}
+                </div>
+            ))}
+        </div>
+    );
+}
+
 // where a forwarded board question came from: "from <board> · on <labels>", drawn right-aligned above the person's bubble
 // that holds the question (narrationtimeline.tsx), since the line is the person's own message with a source
 export function BoardChip({ message, compact }: { message: Extract<ArcMessage, { kind: "board" }>; compact: boolean }) {
@@ -1097,5 +1180,9 @@ export function ArcMessageRow(props: ArcMessageRowProps) {
             return <BrainstormRow {...props} />;
         case "agent":
             return <AgentMessageRow message={message} compact={props.compact} />;
+        case "worker":
+            return <WorkerDoneRow message={message} ctx={props.ctx} compact={props.compact} />;
+        case "initiative":
+            return <InitiativeRow message={message} compact={props.compact} />;
     }
 }

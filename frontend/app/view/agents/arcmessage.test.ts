@@ -83,6 +83,24 @@ describe("arcMessageOf", () => {
         expect(arcMessageOf(user(envelope + "hi"), true, cut)?.kind).toBe("agent");
     });
 
+    it("classifies a worker's finished notice by its worker and tab, as a run agent's first entry too", () => {
+        const notice =
+            '[Message from agent "You are a design worker for the initiative…" (tab a14e-5be5), your worker from wsh agents start. Not typed by the user.] It finished the turn you gave it; read its answer with wsh agents read a14e-5be5';
+        expect(arcMessageOf(user(notice), false)).toEqual({
+            kind: "worker",
+            sender: "You are a design worker for the initiative…",
+            tabId: "a14e-5be5",
+            text: notice,
+        });
+        expect(arcMessageOf(user(notice), true, worker)?.kind).toBe("worker");
+    });
+
+    it("classifies the lines owed a conductor by their prefix, joined ones as one entry", () => {
+        const text = 'initiative: run fcca1408 landed (chunk "Keep-rule")\ninitiative: idle: nothing of yours is live';
+        expect(arcMessageOf(user(text), false, conductor)).toEqual({ kind: "initiative", text });
+        expect(arcMessageOf(user("initiative: restarted"), true, conductor)?.kind).toBe("initiative");
+    });
+
     it("a text that only quotes an envelope is not an agent message", () => {
         expect(
             arcMessageOf(user('he said [Message from agent "x" (tab 1), sent with wsh agents send.]\nhi'), false)
