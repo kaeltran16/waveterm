@@ -282,6 +282,11 @@ function openAgent(tab) {
     location.hash = `#agent/${encodeURIComponent(tab)}`;
 }
 
+// a row under its parent's, as the desk's tree nests a worker under the agent that started it
+function nestProps(row) {
+    return row.depth ? { "data-depth": row.depth, style: `--depth: ${row.depth}` } : {};
+}
+
 function listRow(row) {
     if (row.waiting) {
         return waitingRow(row);
@@ -292,6 +297,7 @@ function listRow(row) {
             type: "button",
             class: "agent-row",
             "data-agent-row": row.agent.tab,
+            ...nestProps(row),
             onclick: () => openAgent(row.agent.tab),
         },
         rowMeta(row),
@@ -309,7 +315,7 @@ function waitingRow(row) {
     const agent = row.agent;
     return h(
         "div",
-        { class: "waiting-row", "data-waiting-row": row.name, "data-agent-row": agent?.tab },
+        { class: "waiting-row", "data-waiting-row": row.name, "data-agent-row": agent?.tab, ...nestProps(row) },
         rowMeta(row),
         row.question ? questionBlock(row.question) : null,
         agent && !row.question && (agent.state === "permission" || agent.state === "input")

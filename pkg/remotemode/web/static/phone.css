@@ -706,6 +706,22 @@ input {
     color: var(--color-ink-mid);
 }
 
+/* a row under its parent's: indented, with a rail from the row above; the section's stretch, not .agent-row's 100%,
+   sets its width so the indent does not push it past the edge */
+.section [data-depth] {
+    position: relative;
+    width: auto;
+    margin-left: calc(var(--depth) * 14px);
+}
+.section [data-depth]::before {
+    content: "";
+    position: absolute;
+    left: -9px;
+    top: -11px;
+    bottom: 0;
+    border-left: 1px solid var(--color-edge-strong);
+}
+
 /* an agent in the list */
 .agent-row {
     display: flex;

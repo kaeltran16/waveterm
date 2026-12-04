@@ -142,6 +142,27 @@ export const remotePhone = phoneScenario("remote-phone", "main", async (p) => {
         JSON.stringify({ ...board, sw })
     );
 
+    // 1a. the conductor's worker sits under it
+    const nest = await page.ev(`(() => {
+        const box = (tab) => document.querySelector(\`[data-agent-row="\${tab}"]\`);
+        const worker = box("fx-chunk-3-worker"), conductor = box("fx-conductor");
+        if (!worker || !conductor) return null;
+        return {
+            depth: worker.dataset.depth ?? "",
+            indent: Math.round(worker.getBoundingClientRect().left - conductor.getBoundingClientRect().left),
+            rightEdge: Math.round(worker.getBoundingClientRect().right - conductor.getBoundingClientRect().right),
+            rail: getComputedStyle(worker, "::before").borderLeftWidth,
+            conductorDepth: conductor.dataset.depth ?? "",
+        };
+    })()`);
+    await scroll(`[data-agent-row="fx-chunk-3-worker"]`);
+    await shot("1a-worker-nested");
+    rec(
+        "1a. the conductor's worker is drawn under it: indented, with a rail, its right edge on the conductor's",
+        nest?.depth === "1" && nest.indent > 0 && nest.rightEdge === 0 && nest.rail === "1px" && nest.conductorDepth === "",
+        JSON.stringify(nest)
+    );
+
     // 1b. Turn on notifications
     await page.ev(phoneClickButton("Turn on notifications"));
     const subscribed = await recorded("subscribe", 1);

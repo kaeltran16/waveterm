@@ -316,6 +316,7 @@ func mainAgents(now time.Time) []fixtureAgent {
 		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
 			Tab: "fx-chunk-3-worker", Name: "chunk-3-worker", Project: "waveterm", Runtime: "claude",
 			State: remotemode.PhoneWorking, Since: ago(2 * time.Minute), Line: "Running go test ./pkg/remotemode",
+			Parent: "fx-conductor",
 		}},
 		{transcript: "phone-chat", PhoneAgent: remotemode.PhoneAgent{
 			Tab: "fx-remote-rethink", Name: "remote-rethink", Project: "waveterm", Runtime: "claude",

@@ -31,6 +31,8 @@ type Agent struct {
 	Stopped                                                bool             // a worker whose process has stopped, which the roster keeps
 	Lead                                                   bool             // an orchestrator run's lead
 	Initiative                                             *PhoneInitiative // the one it conducts
+	// Parent is the tab it nests under: a worker's parent, or the conductor of the initiative whose run it leads
+	Parent string
 }
 
 // The hooks are set by wshserver, which owns the roster, the transcript tailer and the initiatives' actions and

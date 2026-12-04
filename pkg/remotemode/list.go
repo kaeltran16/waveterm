@@ -30,6 +30,7 @@ type PhoneRow struct {
 	State      string             `json:"state"` // the agent's Phone* state, or an Initiative* kind
 	Since      int64              `json:"since"` // unix ms, when it entered State
 	Waiting    bool               `json:"waiting"`
+	Depth      int                `json:"depth,omitempty"` // how far under its parent's row it nests
 	Agent      *PhoneAgent        `json:"agent,omitempty"`
 	Question   *WaitingQuestion   `json:"question,omitempty"`
 	Initiative *WaitingInitiative `json:"initiative,omitempty"`
@@ -78,7 +79,7 @@ func BuildList(waiting WaitingList, agents []PhoneAgent) PhoneList {
 			rows[i].settle()
 		}
 		slices.SortFunc(rows, compareRows)
-		list.Projects = append(list.Projects, PhoneProject{Name: name, Rows: rows})
+		list.Projects = append(list.Projects, PhoneProject{Name: name, Rows: nestRows(rows)})
 	}
 	slices.SortFunc(list.Projects, compareProjects)
 	return list
@@ -147,4 +148,73 @@ func (p PhoneProject) lastActive() int64 {
 		last = max(last, r.Since)
 	}
 	return last
+}
+
+// family is a row and the rows nested under it, in the order drawn; best is its most urgent row.
+type family struct {
+	rows []PhoneRow
+	best PhoneRow
+}
+
+// nestRows puts each agent under its parent's row when the parent is listed in the same project, as the desk's tree
+// does. A family sorts by its most urgent row, so a worker waiting on the owner lifts its conductor with it.
+func nestRows(rows []PhoneRow) []PhoneRow {
+	listed := map[string]bool{}
+	for _, r := range rows {
+		if r.Agent != nil {
+			listed[r.Agent.Tab] = true
+		}
+	}
+	kids := map[string][]PhoneRow{}
+	var top []PhoneRow
+	for _, r := range rows {
+		if r.Agent != nil && listed[r.Agent.Parent] {
+			kids[r.Agent.Parent] = append(kids[r.Agent.Parent], r)
+		} else {
+			top = append(top, r)
+		}
+	}
+	taken := map[string]bool{}
+	var grow func(r PhoneRow, depth int) family
+	grow = func(r PhoneRow, depth int) family {
+		r.Depth = depth
+		f := family{rows: []PhoneRow{r}, best: r}
+		if r.Agent == nil {
+			return f
+		}
+		taken[r.Agent.Tab] = true
+		var under []family
+		for _, k := range kids[r.Agent.Tab] {
+			if !taken[k.Agent.Tab] {
+				under = append(under, grow(k, depth+1))
+			}
+		}
+		for _, u := range sortFamilies(under) {
+			f.rows = append(f.rows, u.rows...)
+			if compareRows(u.best, f.best) < 0 {
+				f.best = u.best
+			}
+		}
+		return f
+	}
+	var families []family
+	for _, r := range top {
+		families = append(families, grow(r, 0))
+	}
+	// parents that name each other leave no top row; neither is dropped
+	for _, r := range rows {
+		if r.Agent != nil && !taken[r.Agent.Tab] {
+			families = append(families, grow(r, 0))
+		}
+	}
+	out := make([]PhoneRow, 0, len(rows))
+	for _, f := range sortFamilies(families) {
+		out = append(out, f.rows...)
+	}
+	return out
+}
+
+func sortFamilies(fs []family) []family {
+	slices.SortStableFunc(fs, func(a, b family) int { return compareRows(a.best, b.best) })
+	return fs
 }

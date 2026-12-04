@@ -6,6 +6,7 @@ package remotemode
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -13,7 +14,14 @@ func listTestAgent(tab, project, state string, since int64) PhoneAgent {
 	return PhoneAgent{Tab: tab, Name: tab, Project: project, Runtime: "claude", State: state, Since: since, ORef: liveTestORef(tab)}
 }
 
-// listTestRows is the list as "project: row state since[*], ...", with * on a row that waits on the owner.
+func listTestChild(tab, parent, project, state string, since int64) PhoneAgent {
+	a := listTestAgent(tab, project, state, since)
+	a.Parent = parent
+	return a
+}
+
+// listTestRows is the list as "project: row state since[*], ...", with * on a row that waits on the owner and a > per
+// level a row nests under its parent.
 func listTestRows(l PhoneList) []string {
 	var out []string
 	for _, p := range l.Projects {
@@ -23,7 +31,7 @@ func listTestRows(l PhoneList) []string {
 			if r.Waiting {
 				mark = "*"
 			}
-			line += fmt.Sprintf(" %s %s %d%s,", r.Name, r.State, r.Since, mark)
+			line += fmt.Sprintf(" %s%s %s %d%s,", strings.Repeat(">", r.Depth), r.Name, r.State, r.Since, mark)
 		}
 		out = append(out, line)
 	}
@@ -79,6 +87,25 @@ func TestBuildListOrder(t *testing.T) {
 			name:   "an asking agent with no question for the owner is not waiting on them",
 			agents: []PhoneAgent{listTestAgent("child", "waveterm", PhoneAsking, 600), listTestAgent("prompt", "waveterm", PhonePermission, 800)},
 			want:   []string{"waveterm: prompt permission 800*, child asking 600,"},
+		},
+		{
+			name: "workers nest under their parent, and a worker waiting on the owner lifts its family",
+			agents: []PhoneAgent{
+				conductor, listTestChild("w-busy", "conductor", "waveterm", PhoneWorking, 60),
+				listTestChild("w-prompt", "conductor", "waveterm", PhonePermission, 800),
+				listTestChild("w-sub", "w-busy", "waveterm", PhoneIdle, 300),
+				listTestAgent("busy", "waveterm", PhoneWorking, 50), listTestAgent("idle", "waveterm", PhoneIdle, 950),
+			},
+			want: []string{"waveterm: conductor idle 900, >w-prompt permission 800*, >w-busy working 60, >>w-sub idle 300, busy working 50, idle idle 950,"},
+		},
+		{
+			name: "a worker whose parent is not listed in its project keeps its own row, and parents naming each other both stay",
+			agents: []PhoneAgent{
+				listTestAgent("elsewhere", "vault", PhoneIdle, 100), listTestChild("w-away", "elsewhere", "waveterm", PhoneIdle, 200),
+				listTestChild("w-orphan", "gone", "waveterm", PhoneIdle, 300),
+				listTestChild("a", "b", "waveterm", PhoneWorking, 10), listTestChild("b", "a", "waveterm", PhoneIdle, 20),
+			},
+			want: []string{"waveterm: a working 10, >b idle 20, w-orphan idle 300, w-away idle 200,", "vault: elsewhere idle 100,"},
 		},
 	}
 	for _, c := range cases {

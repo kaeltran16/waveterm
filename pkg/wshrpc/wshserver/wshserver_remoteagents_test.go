@@ -113,7 +113,8 @@ func TestRemoteAgentsSayWhatEachIs(t *testing.T) {
 	scriptAgents(t, &agentRosterFacts{
 		Tabs: tabs,
 		Runs: []*waveobj.Run{
-			workerRun("run-lead", tabLead, func(r *waveobj.Run) { r.Mode = "orchestrator" }),
+			// a run the conductor started nests under it
+			workerRun("run-lead", tabLead, func(r *waveobj.Run) { r.Mode, r.ConductorEffort = "orchestrator", effort.OID }),
 			workerRun("run-quick", tabQuick, func(r *waveobj.Run) { r.Mode = "quick" }),
 		},
 	})
@@ -124,17 +125,18 @@ func TestRemoteAgentsSayWhatEachIs(t *testing.T) {
 	type facts struct {
 		lead, stopped bool
 		initiative    remotemode.PhoneInitiative
+		parent        string
 	}
 	got := map[string]facts{}
 	for _, a := range agents {
-		f := facts{lead: a.Lead, stopped: a.Stopped}
+		f := facts{lead: a.Lead, stopped: a.Stopped, parent: a.Parent}
 		if a.Initiative != nil {
 			f.initiative = *a.Initiative
 		}
 		got[a.TabId] = f
 	}
 	want := map[string]facts{
-		tabLead: {lead: true}, tabQuick: {}, tabWorker: {stopped: true},
+		tabLead: {lead: true, parent: tabConductor}, tabQuick: {}, tabWorker: {stopped: true, parent: tabConductor},
 		tabConductor: {initiative: remotemode.PhoneInitiative{Id: effort.OID, Title: "Phone app"}},
 		// the initiative has a new conductor since
 		tabReplaced: {},

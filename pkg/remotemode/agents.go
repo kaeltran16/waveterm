@@ -33,6 +33,7 @@ type PhoneAgent struct {
 	Line       string           `json:"line"`
 	Lead       bool             `json:"lead,omitempty"` // an orchestrator run's lead
 	Initiative *PhoneInitiative `json:"initiative,omitempty"`
+	Parent     string           `json:"parent,omitempty"` // the tab the list nests it under
 	// Permission is the prompt the phone can answer. A PhonePermission agent without one is answered at the desk
 	Permission *PermissionAsk `json:"permission,omitempty"`
 	// ORef is the agent's terminal block, which its questions are raised on
@@ -131,6 +132,7 @@ func phoneAgent(a Agent) PhoneAgent {
 		Since:      st.since,
 		Lead:       a.Lead,
 		Initiative: a.Initiative,
+		Parent:     a.Parent,
 		ORef:       blockORef(a),
 	}
 	if st.request != nil {

@@ -26,6 +26,8 @@ func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 	}
 	rows := buildAgentRoster(facts)
 	agents := make([]remotemode.Agent, 0, len(rows))
+	conductorOf := map[string]string{} // initiative oid -> its conductor's tab
+	leadEffort := map[int]string{}     // agents index -> the initiative its run was started for
 	for i := range rows {
 		row := &rows[i]
 		tpath, err := agentTranscriptPath(ctx, row)
@@ -35,6 +37,14 @@ func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 		}
 		run := ownerRun(facts.Runs, row.TabId)
 		worker := isRunWorker(run)
+		lead := run != nil && run.Mode == jarvis.RunMode_Orchestrator && !worker
+		initiative := conductedBy(ctx, conductors[row.TabId], row.TabId)
+		if initiative != nil {
+			conductorOf[initiative.Id] = row.TabId
+		}
+		if lead && run.ConductorEffort != "" {
+			leadEffort[len(agents)] = run.ConductorEffort
+		}
 		agents = append(agents, remotemode.Agent{
 			TabId:          row.TabId,
 			BlockId:        row.blockId,
@@ -47,9 +57,16 @@ func RemoteAgents(ctx context.Context) ([]remotemode.Agent, error) {
 			HasStream:      row.hasStream,
 			RunWorker:      worker,
 			Stopped:        row.State == wshrpc.AgentsState_Stopped,
-			Lead:           run != nil && run.Mode == jarvis.RunMode_Orchestrator && !worker,
-			Initiative:     conductedBy(ctx, conductors[row.TabId], row.TabId),
+			Lead:           lead,
+			Initiative:     initiative,
+			Parent:         row.parentTab,
 		})
+	}
+	// as the desk's tree nests them: a conductor's runs under it
+	for i, effort := range leadEffort {
+		if tab := conductorOf[effort]; tab != "" && agents[i].Parent == "" {
+			agents[i].Parent = tab
+		}
 	}
 	return agents, nil
 }
