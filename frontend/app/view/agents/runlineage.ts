@@ -6,6 +6,7 @@
 // engine's digest for what only it knows: lanes and who holds a question. No React, no Wave runtime.
 
 import { modelLabel } from "@/app/view/agents/session-models/sessionviewmodel";
+import { headline } from "@/app/view/jarvis/effortfeed";
 import { formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalStageId, finalStageView } from "./finalstage";
@@ -506,9 +507,14 @@ function runPlanTitle(run: Run | undefined, dag: TaskGroup | undefined): string 
     return stripEffortRefs(dag?.title ?? "") || stripEffortRefs(run?.title ?? "");
 }
 
-// runTitle names a run by its plan's title, else the first line of its goal.
+// runTitle names a run by its plan's title, else the lead sentence of its goal's first line: a conductor writes a
+// whole brief on one line, and a dialog quoting the title has no truncation to hide it.
 export function runTitle(run: Run | undefined, dag: TaskGroup | undefined): string {
-    return runPlanTitle(run, dag) || stripEffortRefs(run?.goal?.trim().split("\n")[0] ?? "") || "Orchestrator run";
+    return (
+        runPlanTitle(run, dag) ||
+        headline(stripEffortRefs(run?.goal?.trim().split("\n")[0] ?? "")) ||
+        "Orchestrator run"
+    );
 }
 
 // leadDisplayName is what a run's lead is called wherever it stands for its run: the plan's title once the run has

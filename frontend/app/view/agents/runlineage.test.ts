@@ -131,6 +131,9 @@ describe("run facts", () => {
             "Resource linking"
         );
         expect(runTitle({ goal: "Link resources\nacross surfaces" } as Run, undefined)).toBe("Link resources");
+        expect(runTitle({ goal: "Fix the close. It leaves a card. Find the root cause." } as Run, undefined)).toBe(
+            "Fix the close."
+        );
         expect(runTitle(undefined, undefined)).toBe("Orchestrator run");
         // the run carries its plan's title from submit, so it names the run before the dag loads; the dag's wins
         expect(runTitle({ goal: "Link resources", title: "Resource linking" } as Run, undefined)).toBe(
