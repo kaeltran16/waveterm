@@ -172,7 +172,10 @@ export function openRunLauncher(
 
 type Handoff = (data: CommandEffortAutoData) => Promise<unknown>;
 
-const tauriHandoff: Handoff = (data) => RpcApi.EffortAutoCommand(TabRpcClient, data);
+// the branch landing checks out the whole project, which a large repo takes longer over than the default rpc timeout
+const HANDOFF_TIMEOUT_MS = 180_000;
+
+const tauriHandoff: Handoff = (data) => RpcApi.EffortAutoCommand(TabRpcClient, data, { timeout: HANDOFF_TIMEOUT_MS });
 
 // Hand off on a kickoff: the initiative takes the record first, so a refused hand off leaves the conductor still in its
 // kickoff with nothing to read; only once Arc holds it does the conductor hear it is approved and start working
