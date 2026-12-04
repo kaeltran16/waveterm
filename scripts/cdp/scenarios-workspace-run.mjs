@@ -9,6 +9,7 @@ import {
     arrange,
     childRunId,
     clickAt,
+    DAG_ID,
     FINAL_SHOTS,
     MAIN_DOTS,
     OPEN_RUN,
@@ -66,7 +67,8 @@ const readTasks = (h) =>
         };
         const children = [...(box?.children ?? [])];
         return {
-            order: children.map((c) => c.dataset.workspaceRunStage ?? c.dataset.workspaceRunTask ?? null),
+            // a stage row sits in a wrapper that also holds its wait card
+            order: children.map((c) => c.dataset.workspaceRunStage ?? c.dataset.workspaceRunTask ?? c.querySelector("[data-workspace-run-stage]")?.dataset.workspaceRunStage ?? null),
             review: stage("planreview"),
             final: stage("final"),
             rows: [...(box?.querySelectorAll("[data-workspace-run-task]") ?? [])].map((r) => {
@@ -78,6 +80,28 @@ const readTasks = (h) =>
                     word: flat(r.querySelector(":scope > button [data-task-state]")),
                 };
             }),
+        };`
+    );
+
+const SETTINGS = `document.querySelector("[data-workspace-run-settings]")`;
+
+// the Settings view as drawn, and the parallelism the dag in the cache holds
+const readSettings = (h) =>
+    page(
+        h,
+        `const box = ${SETTINGS};
+        const dag = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("dag", ${JSON.stringify(DAG_ID)})));
+        const button = (text) => [...(box?.querySelectorAll("button") ?? [])].find((b) => flat(b) === text);
+        return {
+            drawn: box != null,
+            text: flat(box),
+            width: flat(box?.querySelector('[aria-live="polite"]')),
+            lightRow: box?.querySelector("[data-light-reviewers-row]") != null,
+            approvals: [...(box?.querySelectorAll('[role="group"][aria-label="Approvals"] button') ?? [])].map((b) => flat(b) + (b.getAttribute("aria-pressed") === "true" ? "*" : "")),
+            buttons: ["Copy run id", "Use for new runs", "Save settings"].filter((t) => button(t) != null),
+            saveDisabled: button("Save settings")?.disabled ?? null,
+            status: box?.querySelector("[data-run-settings-status]")?.dataset.runSettingsStatus ?? null,
+            dagWidth: dag?.parallelism ?? null,
         };`
     );
 
@@ -475,6 +499,69 @@ export const workspaceRun = {
             return [ok, { took, yours, taken, picked, gone, after, sent }];
         });
 
+        await step("settings: the Settings view lists the dials; + on parallelism then Save settings sends the new width (SetRunSettingsCommand stubbed) and the dag shows it", async () => {
+            // the server's side: a save lands on the dag, which the view reads back through the cache. The version
+            // is past the cache's, and ctx.version moves with it so the Done board's reseed stays newer. The shared
+            // fixture's run is an adaptive lead, which has no scheduler to reconfigure, so this step's copy is an engine run
+            ctx.version += 1;
+            await page(
+                h,
+                `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                const run = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("run", ${JSON.stringify(RUN_ID)})));
+                WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: run.oid, obj: { ...run, version: ${ctx.version}, orchestration: "engine" } });
+                window.__wrSaves = [];
+                RpcApi.SetRunSettingsCommand = async (_client, data) => {
+                    window.__wrSaves.push(data);
+                    const dag = globalStore.get(WOS.getWaveObjectAtom(WOS.makeORef("dag", ${JSON.stringify(DAG_ID)})));
+                    WOS.updateWaveObject({ updatetype: "update", otype: "dag", oid: dag.oid, obj: { ...dag, version: ${ctx.version}, parallelism: data.parallelism ?? dag.parallelism } });
+                };
+                return true;`
+            );
+            ctx.cleanups.push((h) =>
+                page(
+                    h,
+                    `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                    delete RpcApi.SetRunSettingsCommand;
+                    delete window.__wrSaves;
+                    return true;`
+                )
+            );
+            const head = await pickView(h, "settings");
+            const before = await readSettings(h);
+            await h.shot(SHOT(12, "settings"));
+            const stepped = await clickAt(h, `${SETTINGS}?.querySelector('[aria-label="More concurrent workers"]')`);
+            await polishNap(SETTLE_MS);
+            const dirty = await readSettings(h);
+            const saved = await clickAt(h, `[...(${SETTINGS}?.querySelectorAll("button") ?? [])].find((b) => b.innerText.trim() === "Save settings")`);
+            const landed = await polishWaitFor(h, `${SETTINGS}?.querySelector('[data-run-settings-status="saved"]') != null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const after = await readSettings(h);
+            const sent = await h.ev(`window.__wrSaves`);
+            await h.shot(SHOT(13, "settings-saved"));
+            const ok =
+                head.view === "settings" &&
+                before.drawn &&
+                before.width === "4" &&
+                before.dagWidth === 4 &&
+                before.lightRow &&
+                JSON.stringify(before.approvals) === JSON.stringify(["Ask me*", "Autonomous"]) &&
+                JSON.stringify(before.buttons) === JSON.stringify(["Copy run id", "Use for new runs", "Save settings"]) &&
+                before.saveDisabled === true &&
+                stepped &&
+                dirty.width === "5" &&
+                dirty.dagWidth === 4 &&
+                dirty.saveDisabled === false &&
+                saved &&
+                landed &&
+                sent?.length === 1 &&
+                sent[0].runid === RUN_ID &&
+                sent[0].parallelism === 5 &&
+                after.dagWidth === 5 &&
+                after.width === "5" &&
+                after.saveDisabled === true;
+            return [ok, { head: head.view, before, dirty, after, sent }];
+        });
+
         // Done board
         await step("finished run: Done pill, facts line ends landed 4c1e9a2, the Spent line, every strip segment green (Done board)", async () => {
             await reseed(h, ctx, { finished: true });
@@ -502,6 +589,19 @@ export const workspaceRun = {
                 t.final?.word === `passed · ${FINAL_SHOTS} scenarios` &&
                 t.final?.dot === "merged";
             return [ok, t];
+        });
+
+        await step("finished run: Settings states why nothing is reconfigurable, with no dials and Use for new runs still offered (Done board)", async () => {
+            await pickView(h, "settings");
+            const s = await readSettings(h);
+            await h.shot(SHOT(14, "done-settings"));
+            const ok =
+                s.drawn &&
+                s.text.includes("Settings are fixed: this run is done.") &&
+                s.width === "" &&
+                !s.lightRow &&
+                JSON.stringify(s.buttons) === JSON.stringify(["Copy run id", "Use for new runs"]);
+            return [ok, s];
         });
 
         return steps;
