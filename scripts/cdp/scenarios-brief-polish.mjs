@@ -1,23 +1,20 @@
-// Brief polish scenarios: the initiatives and peeks polish sweeps.
+// Brief polish scenarios: the initiatives and record/graph polish sweeps.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    HUB_PANE_SEL,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     OBS_NARROW,
     PEEKS_ESC,
     floorStep,
-    holdRpc,
-    lookEval,
-    lookPlaceholders,
+    hubRest,
     lookShot,
     paintEval,
-    placeholderStep,
     polishNap,
     polishReload,
     polishWaitFor,
-    releaseRpc,
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
 
@@ -218,65 +215,26 @@ export const briefInitiativesPolish = {
         await polishNap(300);
         rec("3c. at a 1000px window the Chunk sidebar casts shadow-sheet-side over no raw overlay", side.ok === true, JSON.stringify(side));
 
-        // 4. its activity link opens the grouped feed
+        // 4. its activity link opens the initiative
         await h.ev(
             `[...(document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelectorAll('button') ?? [])].find((b) => /^activity/i.test(b.innerText.trim()) || /activity/i.test(b.getAttribute('aria-label') ?? ''))?.click()`
         );
-        const SHEET = `document.querySelector('[data-jarvis-brief-sheet="effort"]')`;
-        const sheetUp = await polishWaitFor(h, `!!${SHEET}?.querySelector('[data-jarvis-effort-note]')`, 5000);
+        // the initiative opens as its tab in Hub's pane; what that tab draws is hub-timeline's
+        const TAB = `document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')`;
+        const tabUp = await polishWaitFor(h, `!!${TAB}`, 5000);
         await polishNap(300);
-        const feed = await h.ev(`(() => {
-            const s = ${SHEET};
-            return s
-                ? {
-                      today: s.textContent.includes('Today'),
-                      notes: s.querySelectorAll('[data-jarvis-effort-note]').length,
-                      next: !!s.querySelector('[data-jarvis-effort-section="next"]'),
-                      bar: !!s.querySelector('[role="img"][aria-label*="done"]'),
-                  }
-                : null;
-        })()`);
-        const sheetSweep = await h.ev(polishSweep(SHEET));
+        const tabSweep = await h.ev(polishSweep(TAB));
         await h.shot("cdp-shots/brief-initiatives-polish-4-activity.png");
         rec(
-            "4. the activity sheet opens on its progress bar, a Next card, a Today divider and note lines, nothing under 10.5px",
-            sheetUp && feed != null && feed.today && feed.notes >= 1 && feed.next && feed.bar && sweptOk(sheetSweep),
-            JSON.stringify({ feed, sweep: sheetSweep })
+            "4. the activity link opens the initiative's tab in Hub's pane, nothing under 10.5px",
+            tabUp && sweptOk(tabSweep),
+            JSON.stringify({ tabUp, sweep: tabSweep })
         );
-        steps.push(await floorStep(h, `4b. no visible text in the initiative sheet is under ${MIN_FONT_PX}px`, SHEET));
-
-        // 5. the sheet's loading frame: the initiative dropped from the detail cache, with its re-read held
-        const oref = `effort:${ctx.flat}`;
-        await holdRpc(h, "EffortGetCommand");
-        await lookEval(h, `
-            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const cache = new Map(globalStore.get(effortDetailAtom));
-            window.__uiDriftEffort = cache.get(${JSON.stringify(oref)});
-            cache.delete(${JSON.stringify(oref)});
-            globalStore.set(effortDetailAtom, cache);
-        `);
-        const loading = await lookPlaceholders(h, SHEET);
-        await h.shot(lookShot("brief-initiatives-polish-loading"));
-        await lookEval(h, `
-            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const cache = new Map(globalStore.get(effortDetailAtom));
-            if (window.__uiDriftEffort != null) cache.set(${JSON.stringify(oref)}, window.__uiDriftEffort);
-            delete window.__uiDriftEffort;
-            globalStore.set(effortDetailAtom, cache);
-        `);
-        await releaseRpc(h, "EffortGetCommand");
-        steps.push({
-            ...placeholderStep("5. while the initiative loads, its sheet holds three 40px blocks", loading, { height: 40, radius: "10px" }),
-            ok: loading.length === 3 && loading.every((_, i) => placeholderStep("", loading, { height: 40, radius: "10px" }, i).ok),
-        });
+        steps.push(await floorStep(h, `4b. no visible text in the initiative's tab is under ${MIN_FONT_PX}px`, TAB));
         return steps;
     },
     async teardown(h, ctx) {
-        await h
-            .ev(`document.querySelector('[data-jarvis-brief-sheet] button[aria-label="Close detail sheet"]')?.click()`)
-            .catch(() => {});
+        await hubRest(h).catch(() => {});
         await h
             .ev(
                 `[...(document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelectorAll('button') ?? [])].find((b) => b.innerText.trim() === 'Close')?.click()`
@@ -289,9 +247,9 @@ export const briefInitiativesPolish = {
     },
 };
 
-// --- brief-peeks-polish: the record peek and the graph peek on the brief scale ----------------------
+// --- brief-peeks-polish: the record tab and the graph peek on the brief scale ----------------------
 // docs/superpowers/specs/2026-09-29-brief-peeks-polish-design.md. A record whose objective is over 400 characters:
-// its peek titles by the first sentence and clamps the rest; the graph peek focused on it prints the objective
+// its tab titles by the first sentence and clamps the rest; the graph peek focused on it prints the objective
 // neither in its header nor on the canvas, and keeps Open record on screen. A profile with no such record gets one
 // from a deferred run (run creation captures a dossier from the goal); the dossier stays in the vault afterwards,
 // as run-sheet-polish's does, since no RPC deletes one.
@@ -299,7 +257,7 @@ const PEEKS_LONG = 400;
 const PEEKS_GOAL =
     "verify brief-peeks-polish: do nothing, make no file changes, stop immediately. " +
     "This goal is long on purpose, so the record it captures has an objective the peek must clamp. ".repeat(6);
-const PEEKS_RECORD = `document.querySelector('[data-jarvis-brief-band="peek"]')`;
+const PEEKS_RECORD = `document.querySelector('${HUB_PANE_SEL} [data-jarvis-peek-record]')`;
 const PEEKS_GRAPH = `document.querySelector('[data-jarvis-graph-peek]')`;
 const PEEKS_OPEN = `[...(${PEEKS_GRAPH}?.querySelectorAll('button') ?? [])].find((b) => /^open record$/i.test((b.innerText || '').trim()))`;
 
@@ -360,19 +318,19 @@ export const briefPeeksPolish = {
             return "ok";
         })()`);
         const shown = await polishWaitFor(h, `!!${PEEKS_RECORD}?.querySelector('[data-jarvis-peek-body]')`, 6000);
-        rec("1. the record peek opens on the long record, with a body", opened === "ok" && shown, `opened=${opened} record=${ctx.recordId}`);
+        rec("1. the long record opens as its tab in Hub's pane, with a body", opened === "ok" && shown, `opened=${opened} record=${ctx.recordId}`);
         if (!shown) return steps;
         await h.shot("cdp-shots/brief-peeks-polish-1-record.png");
 
         const text = (sel) => `(${PEEKS_RECORD}?.querySelector('${sel}')?.innerText ?? '').replace(/\\s+/g, ' ').trim()`;
         const split = await h.ev(`({ title: ${text("[data-jarvis-peek-title]")}, body: ${text("[data-jarvis-peek-body]")} })`);
         rec(
-            "2. the peek's title is not its body",
+            "2. the record tab's title is not its body",
             split.title !== "" && split.title !== split.body,
             JSON.stringify({ title: split.title.slice(0, 80), body: split.body.slice(0, 80) })
         );
         const clamped = await h.ev(polishSweep(PEEKS_RECORD));
-        rec("3. nothing in the record peek is under 10.5px", sweptOk(clamped), JSON.stringify(clamped));
+        rec("3. nothing in the record tab is under 10.5px", sweptOk(clamped), JSON.stringify(clamped));
 
         const toggled = await h.ev(`(() => {
             const b = ${PEEKS_RECORD}?.querySelector('[data-jarvis-peek-body-toggle]');
@@ -424,6 +382,7 @@ export const briefPeeksPolish = {
         await h.ev(PEEKS_ESC).catch(() => {});
         await polishNap(300);
         await h.ev(PEEKS_ESC).catch(() => {});
+        await hubRest(h).catch(() => {});
         // cwd is made first, so a seed that threw before createrun returned still has its channel and dir removed
         if (ctx.cwd != null) await teardownFixtureRun(h, ctx, "brief-peeks-polish");
     },

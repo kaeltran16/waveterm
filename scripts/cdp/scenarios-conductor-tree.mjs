@@ -331,10 +331,9 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 h,
                 `const E = await mod("app/view/jarvis/effortstore.ts");
                 const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
-                const B = await mod("app/view/jarvis/jarvisstore.ts");
                 const model = agentsModel();
                 const oref = ${JSON.stringify(e.oref)};
-                window.__condTreeSubjectPrev = { active: globalStore.get(J.activeSubjectAtom), persisted: globalStore.get(J.persistedSubjectAtom), sheet: globalStore.get(B.briefSheetOpenAtom) };
+                window.__condTreeSubjectPrev = { active: globalStore.get(J.activeSubjectAtom), persisted: globalStore.get(J.persistedSubjectAtom) };
                 const cache = new Map(globalStore.get(E.effortDetailAtom));
                 cache.set(oref, { otype: "effort", oid: ${JSON.stringify(oid)}, version: 1, title: ${JSON.stringify(e.title)}, project: "waveterm", status: "active", chunks: [], createdts: Date.now(), updatedts: Date.now() });
                 globalStore.set(E.effortDetailAtom, cache);
@@ -345,21 +344,22 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const before = globalStore.get(model.focusIdAtom);
                 document.querySelector('[data-agent-tree] [data-tree-agent="${COND}"] [data-conductor-line]')?.click();
                 const opened = await until(() => globalStore.get(model.surfaceAtom) === "jarvis", ${WAIT_MS});
-                return { opened, subject: globalStore.get(J.activeSubjectAtom), before, after: globalStore.get(model.focusIdAtom) };`
+                const W = await mod("app/view/agents/workspacestore.ts");
+                return { opened, hubTab: globalStore.get(W.workspaceAtom("hub")).active, before, after: globalStore.get(model.focusIdAtom) };`
             );
             await h.shot(SHOT(5, "main-open"));
             await agentPage(
                 h,
                 `const E = await mod("app/view/jarvis/effortstore.ts");
                 const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
-                const B = await mod("app/view/jarvis/jarvisstore.ts");
                 const prev = window.__condTreeSubjectPrev;
                 if (prev) {
                     globalStore.set(J.activeSubjectAtom, prev.active);
                     globalStore.set(J.persistedSubjectAtom, prev.persisted);
-                    globalStore.set(B.briefSheetOpenAtom, prev.sheet);
                     delete window.__condTreeSubjectPrev;
                 }
+                // the line opened the initiative as a tab in Hub's pane
+                (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", ${JSON.stringify(`initiative:${oid}`)});
                 const cache = new Map(globalStore.get(E.effortDetailAtom));
                 cache.delete(${JSON.stringify(e.oref)});
                 globalStore.set(E.effortDetailAtom, cache);
@@ -476,10 +476,9 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 JSON.stringify(beside)
             );
             rec(
-                "main-open: in Terminal view clicking the chunk line opens the initiative on the Brief and leaves the focused agent unchanged",
+                "main-open: in Terminal view clicking the chunk line opens the initiative as a tab in Hub's pane and leaves the focused agent unchanged",
                 open?.opened === true &&
-                    open.subject?.kind === "effort" &&
-                    open.subject.id === oid &&
+                    open.hubTab === `initiative:${oid}` &&
                     open.before === FOCUS &&
                     open.after === FOCUS,
                 JSON.stringify(open)

@@ -1,14 +1,10 @@
-// jira-sidebar: the ticket in the chunk sidebar, the run sheet and the activity feed (Task 10 of
-// docs/superpowers/plans/2026-11-03-jira-integration.md, boards ChunkSidebar and RunSheetPosted, run half). A done chunk
-// that went out in a progress post carries a note "In a post to PAY-318" with a link to the comment; the sidebar's
-// breadcrumb ends with the key as a link; a run on the chunk leads its initiative line with the key and offers no
-// posting; and the initiative's own "Posted progress to PAY-318." note in the activity feed links to the comment too.
+// jira-sidebar: the ticket in the chunk sidebar (Task 10 of docs/superpowers/plans/2026-11-03-jira-integration.md, board
+// ChunkSidebar). A done chunk that went out in a progress post carries a note "In a post to PAY-318" with a link to the
+// comment, and the sidebar's breadcrumb ends with the key as a link. The run sheet's initiative line and the activity
+// sheet these steps also read went with the sheet (2026-12-04 conductor dashboard).
 // The dev app talks to the fake Jira in jira-fixtures.mjs through the real Go client.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { connectFakeJira, seedTicketedInitiative, startFakeJira } from "./jira-fixtures.mjs";
-import { arrangeFixtureRun, polishNap, polishReload, polishWaitFor, teardownFixtureRun } from "./scenarios-shared.mjs";
+import { polishNap, polishReload, polishWaitFor } from "./scenarios-shared.mjs";
 
 const KEY = "PAY-318";
 const PROJECT = "payments-api";
@@ -20,10 +16,8 @@ const POST_COMMENT = "Progress: 1 of 2 parts done.\n\nDone\n- Retry with backoff
 
 const row = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(TITLE)}))`;
 const SIDEBAR = `document.querySelector('[data-jarvis-chunk-sidebar]')`;
-const EFFORT_SHEET = `document.querySelector('[data-jarvis-brief-sheet="effort"]')`;
 const CHUNK_ROW = `[...document.querySelectorAll('[data-jarvis-tracker-chunk]')].find((c) => c.getAttribute('data-jarvis-tracker-chunk') === ${JSON.stringify(CHUNK)})`;
 const OPEN_ROW = `(() => { const r = ${row}; const t = [...(r?.querySelectorAll('span') ?? [])].find((s) => s.title?.startsWith(${JSON.stringify(TITLE)})); (t ?? r)?.click(); return !!r; })()`;
-const RUN_SHEET = `document.querySelector('[data-run-sheet]')`;
 
 const oidOf = (summary) => summary.oref.replace(/^effort:/, "");
 
@@ -42,7 +36,7 @@ export const jiraSidebar = {
     name: "jira-sidebar",
     surface: "jarvis",
     async arrange(h) {
-        const ctx = { oids: [], cwd: mkdtempSync(join(tmpdir(), "verify-jira-sidebar-")) };
+        const ctx = { oids: [] };
         try {
             // a run that died before its teardown leaves its initiative behind; it would match the row lookup
             for (const e of (await h.rpc("effortlist", { includearchived: true }))?.efforts ?? []) {
@@ -57,13 +51,8 @@ export const jiraSidebar = {
                 author: "you",
                 ops: CHUNKS.map((c) => ({ op: "setChunkStage", chunk: c.label, stage: STAGE })),
             });
-            // the post the sidebar and the feed read back: the real Go path writes the notes and the comment url
+            // the post the sidebar reads back: the real Go path writes the notes and the comment url
             ctx.post = await h.rpc("jirapost", { effortoid: ctx.effortoid, comment: POST_COMMENT, donechunks: [CHUNK] });
-            // a held run on the chunk, for the run sheet's initiative line
-            await arrangeFixtureRun(h, ctx, "jira-sidebar", undefined, undefined, {
-                effortoid: ctx.effortoid,
-                chunklabel: CHUNK,
-            });
             await polishReload(h);
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
@@ -74,7 +63,7 @@ export const jiraSidebar = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         if (ctx.arrangeError != null || ctx.post?.commenturl == null) {
-            rec("0. the ticketed initiative, its post and its run were made", false, ctx.arrangeError ?? "no post");
+            rec("0. the ticketed initiative and its post were made", false, ctx.arrangeError ?? "no post");
             return steps;
         }
         const comment = ctx.post.commenturl;
@@ -115,49 +104,6 @@ export const jiraSidebar = {
             JSON.stringify({ up, side, comment })
         );
 
-        // 2. a run on the chunk: its sheet's initiative line leads with the key, and nothing there posts to Jira
-        const opened = await h.ev(`window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)})`).catch((e) => String(e));
-        const lineUp = await polishWaitFor(h, `!!document.querySelector('[data-run-sheet-effort-line]')`, 8000);
-        await polishNap(450);
-        const sheet = await h.ev(`(() => {
-            const line = document.querySelector('[data-run-sheet-effort-line]');
-            const key = line?.querySelector('[data-jarvis-ticket-link]');
-            return {
-                line: line?.innerText.replace(/\\s+/g, ' ').trim() ?? null,
-                keyHref: key?.getAttribute('href') ?? null,
-                posts: /post to Jira/i.test(${RUN_SHEET}?.innerText ?? ''),
-            };
-        })()`);
-        await h.shot("cdp-shots/jira-sidebar-2-run-sheet.png");
-        rec(
-            `2. the run sheet's initiative line starts "${KEY} ·" with the key linking to Jira, and the sheet has no "post to Jira"`,
-            lineUp &&
-                (sheet.line ?? "").startsWith(`${KEY} · ${TITLE} · ${STAGE} · ${CHUNK}`) &&
-                sheet.keyHref === `${ctx.fake.url}/browse/${KEY}` &&
-                !sheet.posts,
-            JSON.stringify({ opened, lineUp, sheet })
-        );
-
-        // 3. the activity feed: the initiative's own post note links to the comment, with the move in its text
-        await polishReload(h);
-        await polishWaitFor(h, `!!${row}`, 15000);
-        const reopened = await openChunk(h);
-        await h.ev(
-            `[...(${SIDEBAR}?.querySelectorAll('button') ?? [])].find((b) => /^activity/i.test(b.innerText.trim()))?.click()`
-        );
-        const sheetUp = await polishWaitFor(h, `!!${EFFORT_SHEET}?.querySelector('[data-jarvis-effort-note]')`, 8000);
-        await polishNap(450);
-        const feed = await h.ev(`(() => {
-            const note = [...(${EFFORT_SHEET}?.querySelectorAll('[data-jarvis-effort-note]') ?? [])].find((n) => n.innerText.includes('Posted progress to ${KEY}.'));
-            const link = note?.parentElement?.querySelector('[data-jarvis-jira-comment-link]');
-            return { note: note?.innerText.replace(/\\s+/g, ' ').trim() ?? null, link: link?.innerText.trim() ?? null, href: link?.getAttribute('href') ?? null };
-        })()`);
-        await h.shot("cdp-shots/jira-sidebar-3-activity.png");
-        rec(
-            `3. the activity view lists "Posted progress to ${KEY}." with "View comment ↗" to the comment`,
-            reopened && sheetUp && feed.note != null && feed.link === "View comment ↗" && feed.href === comment,
-            JSON.stringify({ reopened, sheetUp, feed, comment })
-        );
         return steps;
     },
     async teardown(h, ctx) {
@@ -166,7 +112,6 @@ export const jiraSidebar = {
         }
         await ctx.restore?.().catch(() => {});
         await ctx.fake?.close();
-        await teardownFixtureRun(h, ctx, "jira-sidebar");
         await h.goto("cockpit");
     },
 };

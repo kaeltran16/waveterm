@@ -290,15 +290,15 @@ async function liveRunAgentSteps(h, ctx) {
         takeover
     );
 
-    // F24: the lead's header links to its run
+    // F24: the lead's header links to its run. Its tab opens beside a rendered transcript, else in Hub's pane
     const link = await lookEval(h, `
         const a = document.querySelector("[data-header-run-link]");
         if (!a) return { error: "no run link in the lead's header" };
         const text = flat(a);
         a.click();
-        const sheet = await until(() => !!document.querySelector("[data-run-sheet]"), 8000);
-        return { text, sheet };`);
-    rec("L5. the lead's header names its run as a link that opens the run (F24)", link.sheet === true && /orchestrator run [0-9a-f]{8}/.test(link.text ?? ""), link);
+        const tab = await until(() => !!document.querySelector('[data-workspace-run="${A.runId}"]'), 8000);
+        return { text, tab };`);
+    rec("L5. the lead's header names its run as a link that opens the run's tab (F24)", link.tab === true && /orchestrator run [0-9a-f]{8}/.test(link.text ?? ""), link);
     await h.goto("agent");
 
     // F14: a failed Final reads failed, not verifying, on the tree and the rail

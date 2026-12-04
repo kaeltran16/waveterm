@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    HUB_PANE_SEL,
     OBS_NARROW,
     OBS_WIDE,
     RUN_SHEET_POLISH_TASKS,
@@ -226,7 +227,7 @@ export const dagLifecycle = {
         );
 
         // graph surface: the run header has an Open DAG button. The Brief's Sessions region is how a
-        // LIVE run is reached now — its row carries the run oref and opens the sheet on that run — so
+        // LIVE run is reached now — its row carries the run oref and opens that run's tab in Hub's pane — so
         // there is no channel row to click first. Reload to pick up the RPC-created channel (the Brief
         // reads a boot-primed snapshot the same way the subjects column did), and open the region's
         // overflow first: Sessions caps at ACTIVE_CAP and this DAG adds a parent plus its children.
@@ -522,9 +523,8 @@ async function dagLifecycleWaysIn(h, ctx, rec, runId, dagId) {
     await fstWriteRun(h, ctx.standInId, (r) => ({ ...r, dagoref: dagId, taskid: "t-1" }));
     await polishReload(h);
     const opened = await h.ev(openAddressExpr(`run:${ctx.standInId}`));
-    const sheet = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
-    const label = await h.ev(`(${RV_OPEN_DAG}?.textContent ?? "").trim()`);
-    if (sheet) await h.ev(`${RV_OPEN_DAG}.click()`);
+    const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+    if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
     await polishWaitFor(h, `${RV_PRESSED}.length > 0 && ${RV_ROUTE} !== ""`, 10000);
     const modal = await h.ev(`(() => {
         const id = ${RV_MODAL}?.querySelector("[data-dag-modal-subtitle] [data-dag-modal-runid]");
@@ -535,27 +535,27 @@ async function dagLifecycleWaysIn(h, ctx, rec, runId, dagId) {
             pressed: ${RV_PRESSED},
         };
     })()`);
-    await h.shot("cdp-shots/dag-lifecycle-worker-sheet-dag.png");
+    await h.shot("cdp-shots/dag-lifecycle-worker-tab-dag.png");
     rec(
         "9. F25: the modal subtitle's run id is the owner run's first 8 characters, lowercase, with no text transform",
         modal.runid === wantId && modal.transform === "none",
         JSON.stringify({ want: wantId, runid: modal.runid, transform: modal.transform })
     );
     rec(
-        "10. F3: a worker run's sheet offers Open in the run's DAG, which opens the owner run's dag (its id and route) with the worker's t-1 selected",
+        "10. F3: a worker run's tab offers Open DAG, which opens the owner run's dag (its id and route) with the worker's t-1 selected",
         opened?.ok === true &&
-            label === "Open in the run's DAG" &&
+            tab &&
             modal.runid === wantId &&
             modal.route === wantRoute &&
             JSON.stringify(modal.pressed) === JSON.stringify(["t-1"]),
-        JSON.stringify({ opened, standIn: ctx.standInId, label, wantRoute, ...modal })
+        JSON.stringify({ opened, standIn: ctx.standInId, tab, wantRoute, ...modal })
     );
 
     await rvCloseDag(h);
     const byAddress = await h.ev(openAddressExpr(`dag:${dagId}#t-2`));
     const onT2 = await polishWaitFor(h, `JSON.stringify(${RV_PRESSED}) === '["t-2"]'`, 10000);
     const dagOref = await lookEval(h, RV_MODAL_DAG);
-    // the address opens the sheet and the modal in one tick: j moving the selection proves the modal is on top
+    // the address opens the run's tab and the modal in one tick: j moving the selection proves the modal is on top
     await rvKey(h, "j", "KeyJ");
     const moved = await polishWaitFor(h, `${RV_PRESSED}.length === 1 && ${RV_PRESSED}[0] !== "t-2"`, 3000);
     const afterJ = await h.ev(RV_PRESSED);
@@ -580,8 +580,8 @@ async function dagLifecycleWaysIn(h, ctx, rec, runId, dagId) {
     await dagLifecycleHiddenRuns(h, ctx, rec, runId, dagId);
 }
 
-// the run id the detail sheet's header shows
-const SHEET_RUN_ID = `(document.querySelector("[data-jarvis-brief-sheet] [data-run-id]")?.getAttribute("data-run-id") ?? null)`;
+// the run whose tab Hub's pane shows
+const TAB_RUN_ID = `(document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')?.getAttribute("data-workspace-run") ?? null)`;
 const HIDDEN_RUN_STATE = `
     const S = await mod("app/store/jotaiStore.ts");
     const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
@@ -592,7 +592,7 @@ const HIDDEN_RUN_STATE = `
     };
 `;
 
-// F4 at 1600x950: a run hidden from the lists, opened by run:<id>, lands on its owner's sheet, never another run's.
+// F4 at 1600x950: a run hidden from the lists, opened by run:<id>, lands on its owner's tab, never another run's.
 // A brainstorm judge is the kind that landed wrong: the channel's run list leaves it out, so the sheet fell back to
 // the newest live run. It has no owner run, so it is refused. A verifier's owner is its dag's run.
 async function dagLifecycleHiddenRuns(h, ctx, rec, runId, dagId) {
@@ -619,11 +619,11 @@ async function dagLifecycleHiddenRuns(h, ctx, rec, runId, dagId) {
     await h.cdp("Emulation.setDeviceMetricsOverride", RV_WIDE);
 
     const verifierOpened = await h.ev(openAddressExpr(`run:${kinds.verifier.id}`));
-    const onOwner = await polishWaitFor(h, `${SHEET_RUN_ID} === ${JSON.stringify(runId)}`, 10000);
-    const verifier = { opened: verifierOpened, shown: await h.ev(SHEET_RUN_ID), ...(await lookEval(h, HIDDEN_RUN_STATE)) };
-    await h.shot("cdp-shots/dag-lifecycle-verifier-owner-sheet.png");
+    const onOwner = await polishWaitFor(h, `${TAB_RUN_ID} === ${JSON.stringify(runId)}`, 10000);
+    const verifier = { opened: verifierOpened, shown: await h.ev(TAB_RUN_ID), ...(await lookEval(h, HIDDEN_RUN_STATE)) };
+    await h.shot("cdp-shots/dag-lifecycle-verifier-owner-tab.png");
     rec(
-        "13. F4: run:<a verifier stage session> lands on its owner's sheet (the dag's run id), not its own or another run's",
+        "13. F4: run:<a verifier stage session> lands on its owner's tab (the dag's run id), not its own or another run's",
         verifierOpened?.ok === true && onOwner && verifier.shown === runId,
         JSON.stringify({ owner: runId, verifier: kinds.verifier.id, ...verifier })
     );
@@ -631,21 +631,20 @@ async function dagLifecycleHiddenRuns(h, ctx, rec, runId, dagId) {
     const judgeOpened = await h.ev(openAddressExpr(`run:${kinds.judge.id}`));
     // a refusal writes nothing, so give a wrong landing time to show
     await polishNap(1500);
-    const judge = { opened: judgeOpened, shown: await h.ev(SHEET_RUN_ID), ...(await lookEval(h, HIDDEN_RUN_STATE)) };
+    const judge = { opened: judgeOpened, shown: await h.ev(TAB_RUN_ID), ...(await lookEval(h, HIDDEN_RUN_STATE)) };
     await h.shot("cdp-shots/dag-lifecycle-judge-refused.png");
     rec(
-        "13a. F4: run:<a brainstorm judge>, which the channel's list leaves out, is refused as having no sheet of its own, and the sheet stays on the run it showed",
+        "13a. F4: run:<a brainstorm judge>, which the channel's list leaves out, is refused as having no tab of its own, and Hub stays on the run it showed",
         judgeOpened?.ok === false &&
-            judgeOpened?.message === "That run is part of another run and has no sheet of its own" &&
-            judge.shown === runId &&
-            judge.active?.[ctx.channelId] === runId,
+            judgeOpened?.message === "That run is part of another run and has no tab of its own" &&
+            judge.shown === runId,
         JSON.stringify({ owner: runId, judge: kinds.judge.id, ...judge })
     );
 }
 
-// --- dag-observability: what the run sheet and the DAG modal claim about a live DAG ------------------
+// --- dag-observability: what the run tab and the DAG modal claim about a live DAG ------------------
 // The orchestrator observability checks (spec 10.3, once scripts/cdp/orchestrator-observability-e2e.mjs) on
-// today's surfaces: a run reads on the Jarvis run sheet, and the DAG opens from its dock. The chained plan
+// today's surfaces: a run reads on its tab in Hub's pane, and the DAG opens from the tab's head. The chained plan
 // dispatches only t-1, so t-3 is the undispatched task; teardown cancels the run and deletes t-1's worker.
 // Open in Agent leaves the Brief, so it runs last.
 const OBS_MODAL = `document.querySelector('[data-dag-modal-kind]')`;
@@ -672,42 +671,31 @@ export const dagObservability = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         rec(
-            "0. the run's sheet opened and t-1 dispatched",
+            "0. the run's tab opened in Hub's pane and t-1 dispatched",
             ctx.arrangeError == null && ctx.opened?.ok === true && ctx.dispatched === true,
             ctx.arrangeError ??
                 JSON.stringify({ runId: ctx.runId, opened: ctx.opened, dispatched: ctx.dispatched, dispatchMs: ctx.dispatchMs })
         );
 
-        const sheet = await h.ev(`(async () => {
-            for (let i = 0; i < 40 && !document.querySelector("[data-run-sheet] [data-run-sheet-row]"); i++) {
+        const tab = await h.ev(`(async () => {
+            const root = () => document.querySelector('${HUB_PANE_SEL} [data-workspace-run]');
+            for (let i = 0; i < 40 && !root()?.querySelector("[data-workspace-run-task]"); i++) {
                 await new Promise((r) => setTimeout(r, 250));
             }
-            const root = document.querySelector("[data-run-sheet]");
-            if (!root) return null;
-            const nextEl = root.querySelector("[data-run-sheet-next]");
+            if (!root()) return null;
             return {
-                strip: root.querySelector("[role=img]")?.getAttribute("aria-label") ?? null,
-                rows: root.querySelectorAll("[data-run-sheet-row]").length,
-                verb: root.querySelector("[data-run-sheet-verb]")?.textContent.trim() ?? null,
-                next: nextEl ? nextEl.textContent.trim() : null,
+                line: root().querySelector("[data-workspace-run-line]")?.textContent.trim() ?? null,
+                rows: new Set([...root().querySelectorAll("[data-workspace-run-task]")].map((r) => r.dataset.workspaceRunTask)).size,
             };
         })()`);
         rec(
-            "1. the sheet reads the real task group: a done/total strip and one row per task",
-            sheet != null && /^\d+ of 3 tasks done/.test(sheet.strip ?? "") && sheet.rows === 3,
-            JSON.stringify(sheet)
-        );
-        const degraded = sheet?.verb === "Status is stale";
-        rec(
-            "2. the sheet states the engine's next move, and a stale read calls it unknown",
-            sheet != null && !!sheet.next && (!degraded || sheet.next.startsWith("unknown")),
-            JSON.stringify({ verb: sheet?.verb, next: sheet?.next })
+            "1. the run tab reads the real task group: its head counts n/3 tasks and the Tasks view has one row per task",
+            tab != null && /^\d+\/3 tasks/.test(tab.line ?? "") && tab.rows === 3,
+            JSON.stringify(tab)
         );
 
         const modalOpened = await h.ev(`(async () => {
-            const btn = [...(document.querySelector("[data-run-sheet]")?.querySelectorAll("button") ?? [])].find(
-                (b) => b.textContent.trim() === "Open DAG"
-            );
+            const btn = document.querySelector('${HUB_PANE_SEL} [data-workspace-run-open-dag]');
             if (!btn) return false;
             btn.click();
             for (let i = 0; i < 20 && !document.querySelector("[data-dag-modal-kind] [data-dag-node]"); i++) {
@@ -849,7 +837,7 @@ const OBS_HOUR_MS = 60 * 60_000;
 const obsRow = (title) =>
     `[...(${RV_RAIL}?.querySelectorAll("[data-timeline-row]") ?? [])].find((b) => (b.firstElementChild?.firstElementChild?.textContent ?? "").trim() === ${JSON.stringify(title)})`;
 
-// F1, F21, F5, F20 at 1600x950, on the DAG reopened from the run sheet after step 8 left for the Agent surface
+// F1, F21, F5, F20 at 1600x950, on the DAG reopened from the run's tab after step 8 left for the Agent surface
 async function dagObservabilityRail(h, ctx, rec) {
     await h.cdp("Emulation.setDeviceMetricsOverride", RV_WIDE);
     const opened = await rvOpenDag(h, ctx.runId);
@@ -1237,9 +1225,8 @@ export const dagMotionScenario = {
 
         // the sampler starts before Open DAG, so the open itself is watched
         await h.ev(DAG_MOTION_SAMPLER);
-        const openDag = `[...(document.querySelector("[data-run-sheet]")?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Open DAG")`;
-        const sheet = await polishWaitFor(h, `!!${openDag}`, 15000);
-        if (sheet) await h.ev(`${openDag}.click()`);
+        const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+        if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
         const graph = await polishWaitFor(
             h,
             `document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]').length >= 3 && document.querySelectorAll('[data-dag-modal-kind] [data-timeline-row]').length > 0`,
@@ -1259,7 +1246,7 @@ export const dagMotionScenario = {
                 Object.keys(opened.settle).length === 0 &&
                 Object.keys(opened.glyphFade).length === 0 &&
                 Object.keys(opened.rowFade).length === 0,
-            ctx.arrangeError ?? { sheet, graph, t3Glyph, opened }
+            ctx.arrangeError ?? { tab, graph, t3Glyph, opened }
         );
         if (!graph) return steps;
         await h.shot("cdp-shots/dag-motion-open.png");
@@ -1498,9 +1485,8 @@ export const dagPeekScenario = {
         const group = async () => (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: ctx.runId })).group;
         const stateOf = (g, id) => (g?.tasks ?? []).find((t) => t.id === id);
 
-        const openDag = `[...(document.querySelector("[data-run-sheet]")?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Open DAG")`;
-        const sheet = await polishWaitFor(h, `!!${openDag}`, 15000);
-        if (sheet) await h.ev(`${openDag}.click()`);
+        const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+        if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
         const graph = await polishWaitFor(
             h,
             `document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]').length === 5 && !!${DAG_PEEK_MODAL}?.querySelector("[data-dag-controls]")`,
@@ -1508,13 +1494,13 @@ export const dagPeekScenario = {
         );
         const seeded = await group();
         rec(
-            "0. t-1 dispatched, t-2 a done gate and t-3 failed, and the DAG opened from the run sheet with four tasks and the final node",
+            "0. t-1 dispatched, t-2 a done gate and t-3 failed, and the DAG opened from the run's tab with four tasks and the final node",
             () =>
                 ctx.arrangeError == null &&
                 ctx.opened?.ok === true &&
                 ctx.dispatched &&
                 ctx.seeded &&
-                sheet &&
+                tab &&
                 graph &&
                 stateOf(seeded, "t-2")?.state === "done" &&
                 stateOf(seeded, "t-3")?.state === "failed",
@@ -1523,7 +1509,7 @@ export const dagPeekScenario = {
                 dagId: ctx.dagId,
                 opened: ctx.opened,
                 dispatched: ctx.dispatched,
-                sheet,
+                tab,
                 graph,
                 tasks: (seeded?.tasks ?? []).map((t) => [t.id, t.state]),
             }

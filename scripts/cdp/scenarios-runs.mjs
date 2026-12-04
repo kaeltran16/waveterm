@@ -1,4 +1,4 @@
-// Run scenarios: run sheet, timing, cost, autonomous runs.
+// Run scenarios: cost, autonomous runs, a run waiting on its design session.
 // Also the run helpers that the dag, final and plan-review modules share.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -13,9 +13,9 @@ import {
     BS_POLL_WAIT_MS,
     BS_SPEC,
     BS_SWITCH,
-    CANVAS_PANE,
     CANVAS_TABS_WAIT_MS,
     FINAL_SHOTS_UICTX,
+    HUB_PANE_SEL,
     LOOK_LIB,
     MODELS_VIEWPORT,
     NEW_RUN,
@@ -28,7 +28,6 @@ import {
     PEEKS_ESC,
     PROFILE_MODAL,
     RAIL_VISIBLE_KEY,
-    RUN_SHEET,
     RUN_SHEET_POLISH_TASKS,
     TREE_RAIL_FIXTURE,
     UI_ROUTE,
@@ -40,17 +39,14 @@ import {
     clickByText,
     closeProfile,
     flatText,
-    floorStep,
     fstWriteRun,
+    hubRunView,
     lookEval,
-    lookPlaceholders,
-    lookShot,
     openAddressExpr,
     openPalette,
     openProfileOn,
     paletteKey,
     paletteStateWhen,
-    placeholderStep,
     polishNap,
     polishReload,
     polishWaitFor,
@@ -66,19 +62,19 @@ import {
 // Shared by the F-numbered steps in the scenarios below, each run at the size its finding broke at.
 export const RV_WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 export const RV_MODAL = `document.querySelector("[data-dag-modal-kind]")`;
-export const RV_OPEN_DAG = `document.querySelector("[data-run-sheet] [data-run-sheet-open-dag]")`;
+export const RV_OPEN_DAG = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run-open-dag]')`;
 const RV_CLOSE = `[...(${RV_MODAL}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Close · Esc")`;
 // a card's fact without the separator the card draws before it
 export const rvFact = (nodeExpr) =>
     `(${nodeExpr}?.querySelector("[data-dag-node-fact]")?.textContent ?? "").replace(/\\s+/g, " ").replace(/^\\s*·\\s*/, "").trim()`;
 
-// opens the run's sheet, then its DAG from the dock; true once the graph shows a card
+// opens the run's tab in Hub's pane, then its DAG from the tab's head; true once the graph shows a card
 export async function rvOpenDag(h, runId) {
     if ((await h.activeSurfaceLabel()) !== SURFACE_LABEL.jarvis) await h.goto("jarvis");
     await h.ev(openAddressExpr(`run:${runId}`));
-    const sheet = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
-    if (sheet) await h.ev(`${RV_OPEN_DAG}.click()`);
-    return sheet && (await polishWaitFor(h, `!!${RV_MODAL}?.querySelector("[data-dag-node]")`, 10000));
+    const tab = await polishWaitFor(h, `!!${RV_OPEN_DAG}`, 15000);
+    if (tab) await h.ev(`${RV_OPEN_DAG}.click()`);
+    return tab && (await polishWaitFor(h, `!!${RV_MODAL}?.querySelector("[data-dag-node]")`, 10000));
 }
 
 export async function rvCloseDag(h) {
@@ -90,7 +86,7 @@ export async function rvCloseDag(h) {
 // `tasks` (fields per task id; an id it lacks is added) at `ahead` versions past
 // the one it holds (one by default), and the dag status RPC answers that version with `digest` (fields per task row, added likewise):
 // the merge gate's held state and a task's actions are digest fields no RPC writes; `next`, when given, replaces the
-// digest's next step (the sheet's next: line). undoPageDag puts the RPC back
+// digest's next step. undoPageDag puts the RPC back
 // and reloads the stored dag, whose own version brings the real digest back. WOS drops a pushed update whose
 // version is not newer, so a large `ahead` keeps the page copy until undoPageDag for a scenario whose run is live
 // and still writing its dag.
@@ -124,411 +120,8 @@ export const undoPageDag = (h, runId) =>
         await WOS.reloadWaveObject(WOS.makeORef("dag", WOS.getObjectValue(WOS.makeORef("run", ${JSON.stringify(runId)}))?.dagoref));
         return "ok";`);
 
-// The live-run review's phase 3 Hub findings (Q4, Q6, Q8) at 1600: t-1 skipped, t-2 a lane tip held behind t-3's
-// Verify, and a page-only t-4 failed with the engine's actions, so the attention list has a chip to read.
-async function runSheetPhase3(h, ctx, rec) {
-    await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
-    await polishNap(500);
-    const injected = await injectPageDag(h, ctx.runId, {
-        tasks: {
-            "t-1": { state: "skipped" },
-            "t-2": { state: "done" },
-            "t-3": { state: "verifying" },
-            "t-4": { label: "noop 4", description: "do nothing", deps: [], state: "failed", lastfailurekind: "exit 1" },
-        },
-        digest: {
-            "t-2": { waitreason: "", mergestate: "held", mergeheldby: "t-3", cleanupstate: "" },
-            "t-4": { waitreason: "failure", mergestate: "", cleanupstate: "", humanactions: ["retry", "skip", "escalate"] },
-        },
-    });
-    const read = await lookEval(h, `
-        const meta = (id) => flat(document.querySelector('[data-run-sheet-row="' + id + '"]')?.children[1]?.children[1]);
-        const chip = () => flat(document.querySelector('[data-run-sheet-attention="t-4"]')?.lastElementChild);
-        await until(() => meta("t-1") === "skipped" && chip() !== "" && /^merge ready/.test(meta("t-2")), 8000);
-        return {
-            skipped: meta("t-1"),
-            chip: chip(),
-            held: meta("t-2"),
-            heldAttention: !!document.querySelector('[data-run-sheet-attention="t-2"]'),
-        };`);
-    await h.shot("cdp-shots/run-sheet-polish-p3.png");
-    await undoPageDag(h, ctx.runId);
-    rec("10. Q4: a skipped task's meta reads skipped, naming no actor", injected === "ok" && read.skipped === "skipped", JSON.stringify({ injected, ...read }));
-    rec("11. Q8: an attention chip reads its actions as words, retry / skip / escalate", read.chip === "retry / skip / escalate", JSON.stringify(read));
-    rec(
-        "12. Q6: a held tip has no attention row and its meta reads merge ready · waits on t-3's Verify",
-        !read.heldAttention && read.held === "merge ready · waits on t-3's Verify",
-        JSON.stringify(read)
-    );
-}
-
-// The memory gate's hold and pause on the task rows: t-1 pending and t-3 running, each with a digest memory state
-// no RPC writes (the engine sets it from the gate's run events), so the rows read them from a page-only digest.
-const GIB = 1024 ** 3;
-async function runSheetMemory(h, ctx, rec) {
-    await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
-    await polishNap(500);
-    const row = (state, free, need) => ({ waitreason: "", mergestate: "", cleanupstate: "", memory: { state, role: "worker", free, need, ts: Date.now() } });
-    const injected = await injectPageDag(h, ctx.runId, {
-        tasks: { "t-1": { state: "pending" }, "t-3": { state: "running" } },
-        digest: { "t-1": row("waiting", Math.round(2.1 * GIB), Math.round(3.5 * GIB)), "t-3": row("paused", Math.round(1.2 * GIB), 3 * GIB) },
-    });
-    const read = await lookEval(h, `
-        const cell = (id, i) => document.querySelector('[data-run-sheet-row="' + id + '"]')?.children[i];
-        const meta = (id) => flat(cell(id, 1)?.children[1]);
-        const state = (id) => flat(cell(id, 2)?.firstElementChild);
-        await until(() => /^waiting for memory/.test(meta("t-1")) && /^paused: memory/.test(meta("t-3")), 8000);
-        return { waiting: meta("t-1"), waitingState: state("t-1"), paused: meta("t-3"), pausedState: state("t-3") };`);
-    await h.shot("cdp-shots/run-sheet-polish-memory.png");
-    await undoPageDag(h, ctx.runId);
-    rec(
-        "13. a pending task held at the memory gate reads waiting, meta waiting for memory · 2.1 GB free, 3.5 GB needed",
-        injected === "ok" && read.waitingState === "waiting" && read.waiting === "waiting for memory · 2.1 GB free, 3.5 GB needed",
-        JSON.stringify({ injected, ...read })
-    );
-    rec(
-        "14. a running task the gate paused reads paused, meta paused: memory · 1.2 GB free, 3.0 GB needed",
-        read.pausedState === "paused" && read.paused === "paused: memory · 1.2 GB free, 3.0 GB needed",
-        JSON.stringify(read)
-    );
-}
-
-// A fast-track dag adds a `fast track` chip to the settings line, last before adjust. The flag is a page-only field
-// on the dag: the engine sets it at submit, and the fixture's plan is not one it submitted.
-async function runSheetFastTrack(h, ctx, rec) {
-    await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
-    await polishNap(500);
-    const injected = await injectPageDag(h, ctx.runId, { fields: { fasttrack: true } });
-    const read = await lookEval(h, `
-        const cfg = () => document.querySelector('[data-run-sheet] [data-jarvis-brief-sheet-config="editable"]');
-        const chip = () => cfg()?.querySelector('[data-jarvis-brief-sheet-fasttrack]');
-        await until(() => chip() != null, 8000);
-        const kids = [...(cfg()?.children ?? [])];
-        const at = kids.indexOf(chip());
-        return {
-            chip: flat(chip()),
-            beforeAdjust: at >= 0 && at === kids.length - 2 && flat(kids[kids.length - 1]) === "adjust",
-            afterApprovals: at > 0 && kids[at - 1]?.hasAttribute("data-jarvis-brief-sheet-approvals"),
-        };`);
-    await h.shot("cdp-shots/run-sheet-polish-fasttrack.png");
-    await undoPageDag(h, ctx.runId);
-    const gone = await lookEval(h, `
-        await until(() => !document.querySelector('[data-run-sheet] [data-jarvis-brief-sheet-fasttrack]'), 8000);
-        return !document.querySelector('[data-run-sheet] [data-jarvis-brief-sheet-fasttrack]');`);
-    rec(
-        "15. a fast-track dag shows fast track as the last item before adjust on the settings line, after the approvals word, and a full-track dag shows none",
-        injected === "ok" && read.chip === "fast track" && read.beforeAdjust === true && read.afterApprovals === true && gone === true,
-        JSON.stringify({ injected, ...read, gone })
-    );
-}
-
-export const runSheetPolish = {
-    name: "run-sheet-polish",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = await arrangeSheetDagRun(h, "run-sheet-polish", RUN_SHEET_POLISH_TASKS);
-        if (ctx.arrangeError != null) return ctx;
-        try {
-            ctx.timelineOpened = await h.ev(`(async () => {
-                for (let i = 0; i < 60 && !document.querySelector('[data-run-sheet] [role="img"]'); i++) {
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                for (let i = 0; i < 40; i++) {
-                    const toggle = [...document.querySelectorAll("[data-run-sheet] button[aria-expanded]")].find((b) =>
-                        (b.textContent || "").trim().startsWith("timeline")
-                    );
-                    if (toggle) {
-                        if (toggle.getAttribute("aria-expanded") !== "true") toggle.click();
-                        return true;
-                    }
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                return false;
-            })()`);
-            await new Promise((r) => setTimeout(r, 600));
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        const rec = (step, ok, detail) => steps.push({ step, ok, detail });
-        rec(
-            "0. the run's sheet opened on the Brief",
-            ctx.arrangeError == null && ctx.opened?.ok === true,
-            ctx.arrangeError ?? JSON.stringify({ runId: ctx.runId, opened: ctx.opened })
-        );
-
-        steps.push(
-            await floorStep(
-                h,
-                "1. no visible text on the run sheet or its header is under 10.5px",
-                RUN_SHEET,
-                `document.querySelector("[data-jarvis-brief-sheet] > header")`
-            )
-        );
-
-        const bar = await h.ev(`document.querySelector("[data-run-sheet] [role=img]")?.getAttribute("aria-label") ?? null`);
-        rec(
-            "2. the task strip under the verb carries its done/total label",
-            typeof bar === "string" && /^\d+ of \d+ tasks done/.test(bar),
-            `aria-label=${JSON.stringify(bar)}`
-        );
-
-        const timeline = await h.ev(`!!document.querySelector("[data-run-sheet-timeline]")`);
-        rec(
-            "3. the compact timeline opened from the tasks heading",
-            timeline === true,
-            JSON.stringify({ toggled: ctx.timelineOpened, timeline })
-        );
-
-        // the loading frames: the run's task graph read back to loading, then the channel's
-        // the header's "reading the plan" line is a loading state too, with no placeholder in it
-        const LOADING = (sheet) =>
-            `([...document.querySelectorAll('${sheet} [data-jarvis-brief-sheet-state="loading"]')].find((e) => e.querySelector(".animate-pulse")) ?? null)`;
-        const dagOref = `dag:${(await waveService(h, "object", "GetObject", [`run:${ctx.runId}`]))?.dagoref}`;
-        await holdObject(h, dagOref);
-        const tasks = await lookPlaceholders(h, LOADING("[data-run-sheet]"));
-        await h.shot(lookShot("run-sheet-tasks-loading"));
-        await releaseObject(h, dagOref);
-        steps.push(placeholderStep("4. while the task graph loads, the tasks list holds its first 30px bar", tasks, { height: 30, radius: "8px" }));
-        steps.push(placeholderStep("4b. and its second, at 72% width", tasks, { height: 30, radius: "8px", share: 72 }, 1));
-        const channelOref = `channel:${ctx.channelId}`;
-        await holdObject(h, channelOref);
-        const project = await lookPlaceholders(h, LOADING("[data-jarvis-brief-sheet]"));
-        await h.shot(lookShot("run-sheet-channel-loading"));
-        await releaseObject(h, channelOref);
-        steps.push(placeholderStep("5. while the run's channel loads, the sheet holds its 32px Reading this project bar", project, { height: 32, radius: "8px" }));
-
-        // F4: the collapsed heading is the run's title, its report's H1 or else the goal's lead sentence
-        await h.cdp("Emulation.setDeviceMetricsOverride", OBS_WIDE);
-        await polishNap(500);
-        const titleWhen = (want) =>
-            h.ev(`(async () => {
-                let text = "";
-                for (let i = 0; i < 20; i++) {
-                    text = (document.querySelector('[data-run-sheet] [data-run-sheet-title="title"]')?.innerText ?? "").trim();
-                    if (text === ${JSON.stringify(want)}) break;
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                return text;
-            })()`);
-        let seeded = null;
-        try {
-            await seedSheetRun(h, ctx, (r) => ({ ...r, goal: RUN_SHEET_TITLE_GOAL }), (r) => r?.goal === RUN_SHEET_TITLE_GOAL);
-        } catch (e) {
-            seeded = String(e?.message ?? e);
-        }
-        const plain = await titleWhen(RUN_SHEET_TITLE_LEAD);
-        rec(
-            "6. F4: with no report the collapsed heading is the goal's lead sentence, not cut at its ;",
-            seeded == null && plain === RUN_SHEET_TITLE_LEAD && !plain.endsWith(";"),
-            seeded ?? JSON.stringify({ plain })
-        );
-        seeded = null;
-        try {
-            await seedSheetRun(
-                h,
-                ctx,
-                (r) => ({ ...r, evidence: { ...(r.evidence ?? {}), summary: RUN_SHEET_REPORT } }),
-                (r) => r?.evidence?.summary === RUN_SHEET_REPORT
-            );
-        } catch (e) {
-            seeded = String(e?.message ?? e);
-        }
-        const titled = await titleWhen(RUN_SHEET_REPORT_TITLE);
-        rec(
-            "7. F4: with a report the collapsed heading is the report's H1, its Run report: prefix dropped",
-            seeded == null && titled === RUN_SHEET_REPORT_TITLE,
-            seeded ?? JSON.stringify({ titled })
-        );
-
-        // F7: at 950px the head and dock stay pinned around a scrolling body; under 800px the column scrolls
-        // as one and only the composer stays pinned
-        const MEASURE = `
-            const sheet = document.querySelector("[data-run-sheet]");
-            const body = sheet?.querySelector("[data-run-sheet-body]");
-            const reading = sheet?.querySelector("[data-run-sheet-reading]");
-            const dock = sheet?.querySelector('[data-jarvis-brief-sheet-face="settings"]');
-            const composer = sheet?.querySelector("[data-run-sheet-composer]");
-            if (!body || !reading || !dock || !composer) return { error: "the sheet's body, reading, dock or composer is missing" };
-            const box = (e) => {
-                const b = e.getBoundingClientRect();
-                return [Math.round(b.top), Math.round(b.bottom)];
-            };
-            const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-            const read = () => ({
-                reading: box(reading),
-                dock: box(dock),
-                composerGap: Math.round(sheet.getBoundingClientRect().bottom - composer.getBoundingClientRect().bottom),
-            });`;
-        const pinned = await h.ev(`(async () => {
-            ${MEASURE}
-            const before = read();
-            body.scrollTop = 300;
-            await frame();
-            const after = read();
-            const scrolled = body.scrollTop;
-            body.scrollTop = 0;
-            return { before, after, scrolled, sheetScrolls: getComputedStyle(sheet).overflowY, bodyScrolls: getComputedStyle(body).overflowY };
-        })()`);
-        rec(
-            "8. F7: at 1600x950 scrolling the body leaves the Reading head and the dock where they were",
-            pinned.error == null &&
-                pinned.sheetScrolls === "visible" &&
-                pinned.bodyScrolls === "auto" &&
-                JSON.stringify(pinned.before.reading) === JSON.stringify(pinned.after.reading) &&
-                JSON.stringify(pinned.before.dock) === JSON.stringify(pinned.after.dock),
-            JSON.stringify(pinned)
-        );
-
-        await h.cdp("Emulation.setDeviceMetricsOverride", RUN_SHEET_SHORT);
-        await polishNap(500);
-        const short = await h.ev(`(async () => {
-            ${MEASURE}
-            const before = read();
-            sheet.scrollTop = 300;
-            await frame();
-            const after = read();
-            const scrolled = sheet.scrollTop;
-            sheet.scrollTop = 0;
-            return { height: sheet.clientHeight, scrolls: getComputedStyle(sheet).overflowY, scrolled, before, after };
-        })()`);
-        rec(
-            "9. F7: at 1000x700 the sheet scrolls as one, at least 400px tall: the Reading head scrolls away, the composer stays at its bottom",
-            short.error == null &&
-                short.height >= 400 &&
-                short.scrolls === "auto" &&
-                short.after.reading[0] < short.before.reading[0] &&
-                Math.abs(short.before.composerGap) <= 2 &&
-                Math.abs(short.after.composerGap) <= 2,
-            JSON.stringify(short)
-        );
-        await runSheetPhase3(h, ctx, rec);
-        await runSheetMemory(h, ctx, rec);
-        await runSheetFastTrack(h, ctx, rec);
-        return steps;
-    },
-    async teardown(h, ctx) {
-        await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch(() => {});
-        await undoPageDag(h, ctx.runId).catch((e) => {
-            console.error(`run-sheet-polish teardown: undo the page dag failed: ${e?.message ?? e}`);
-        });
-        await teardownFixtureRun(h, ctx, "run-sheet-polish");
-    },
-};
-
-const RUN_SHEET_SHORT = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
-const RUN_SHEET_TITLE_LEAD = "Fix all findings in C:\\a\\report.md (read it by that path; its shots sit beside it).";
-const RUN_SHEET_TITLE_GOAL = `${RUN_SHEET_TITLE_LEAD} Then land.\n\nMore detail.`;
-const RUN_SHEET_REPORT_TITLE = "Run sheet polish fixture";
-const RUN_SHEET_REPORT = `# Run report: ${RUN_SHEET_REPORT_TITLE}\n\nDAG 1: 0/3 tasks done.\n\n## Landed\n- none`;
-
-// writes a live run: an engine write that read the run before this one puts its own copy back, hence the retries
-async function seedSheetRun(h, ctx, change, kept) {
-    const oref = `run:${ctx.runId}`;
-    let stored = null;
-    for (let i = 0; i < 3 && !kept(stored); i++) {
-        await fstWriteRun(h, ctx.runId, change);
-        await polishNap(300);
-        stored = await waveService(h, "object", "GetObject", [oref]);
-    }
-    if (!kept(stored)) throw new Error(`the run did not keep its seed: stored ${JSON.stringify({ goal: stored?.goal, evidence: stored?.evidence })}`);
-}
-
-// The run sheet's Timing section (docs/superpowers/plans/2026-10-01-run-timing.md) on a live orchestrator run:
-// collapsed with an elapsed header, then expanded to the per-activity bars. Planning is the one activity a
-// freshly submitted plan always has; the live overlap sentence depends on dispatch timing, so only the
-// always-present note is asserted.
-const RUN_TIMING_SECTION = `document.querySelector("[data-run-sheet] [data-run-timing]")`;
-const RUN_TIMING_NOTE = "Elapsed since launch. Activities overlap; do not add these rows.";
-
-export const runTimingScenario = {
-    name: "run-timing",
-    surface: "jarvis",
-    async arrange(h) {
-        const ctx = await arrangeSheetDagRun(h, "run-timing", RUN_SHEET_POLISH_TASKS);
-        if (ctx.arrangeError != null) return ctx;
-        try {
-            ctx.sectionShown = await h.ev(`(async () => {
-                for (let i = 0; i < 60 && !${RUN_TIMING_SECTION}?.querySelector("button[aria-expanded]"); i++) {
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                return !!${RUN_TIMING_SECTION};
-            })()`);
-        } catch (e) {
-            ctx.arrangeError = String(e?.message ?? e);
-        }
-        return ctx;
-    },
-    async assert(h, ctx) {
-        const steps = [];
-        const rec = (step, ok, detail) => steps.push({ step, ok, detail });
-        rec(
-            "0. the run's sheet opened on the Brief with a Timing section",
-            ctx.arrangeError == null && ctx.opened?.ok === true && ctx.sectionShown === true,
-            ctx.arrangeError ?? JSON.stringify({ runId: ctx.runId, opened: ctx.opened, section: ctx.sectionShown })
-        );
-
-        const collapsed = await h.ev(`(() => {
-            const btn = ${RUN_TIMING_SECTION}?.querySelector("button[aria-expanded]");
-            if (!btn) return null;
-            const spans = btn.querySelectorAll("span");
-            return {
-                expanded: btn.getAttribute("aria-expanded"),
-                label: spans[0]?.textContent.trim() ?? null,
-                header: spans[spans.length - 1]?.textContent.trim() ?? null,
-            };
-        })()`);
-        rec(
-            "1. the live run's Timing toggle is collapsed with an elapsed header",
-            collapsed?.expanded === "false" && collapsed.label === "Timing" && /elapsed$/.test(collapsed.header ?? ""),
-            JSON.stringify(collapsed)
-        );
-
-        const expanded = await h.ev(`(async () => {
-            const section = ${RUN_TIMING_SECTION};
-            const btn = section?.querySelector("button[aria-expanded]");
-            if (!btn) return null;
-            btn.click();
-            for (let i = 0; i < 20 && !section.querySelector('[data-run-timing-row="planning"]'); i++) {
-                await new Promise((r) => setTimeout(r, 250));
-            }
-            const row = section.querySelector('[data-run-timing-row="planning"]');
-            const bar = row?.querySelector(":scope > div > span");
-            const cells = row ? row.querySelectorAll(":scope > span") : [];
-            section.scrollIntoView({ block: "start" });
-            return {
-                expanded: btn.getAttribute("aria-expanded"),
-                rows: [...section.querySelectorAll("[data-run-timing-row]")].map((r) => r.getAttribute("data-run-timing-row")),
-                barWidth: bar ? bar.getBoundingClientRect().width : null,
-                duration: cells.length > 0 ? cells[cells.length - 1].textContent.trim() : null,
-                note: (section.innerText || "").includes(${JSON.stringify(RUN_TIMING_NOTE)}),
-            };
-        })()`);
-        rec(
-            "2. a click expands it: aria-expanded flips to true",
-            expanded?.expanded === "true",
-            JSON.stringify({ expanded: expanded?.expanded })
-        );
-        rec(
-            "3. a planning row draws a bar of nonzero width and a duration",
-            expanded != null && expanded.rows.includes("planning") && expanded.barWidth > 0 && !!expanded.duration,
-            JSON.stringify(expanded)
-        );
-        rec("4. the always-present overlap note shows", expanded?.note === true, JSON.stringify({ note: expanded?.note }));
-        await new Promise((r) => setTimeout(r, 300));
-        await h.shot("cdp-shots/run-timing-expanded.png");
-        return steps;
-    },
-    async teardown(h, ctx) {
-        await teardownFixtureRun(h, ctx, "run-timing");
-    },
-};
-
 // --- run-cost: the API-equivalent estimate of a run's tokens on the run surfaces ------------------------
-// The run sheet, the DAG header, the run peek and the details rail's Task section each price the same usage rows
+// The run tab's head, the DAG header, the run peek and the details rail's Task section each price the same usage rows
 // (docs/superpowers/specs/2026-10-08-usage-attribution-design.md). The rows are seeded as the run's sealed
 // evidence, which RunUsageCommand returns as it stands. A deferred run has no lead, so the rail is reached
 // through t-1's dispatched worker.
@@ -544,6 +137,9 @@ const RUN_COST_USAGE = [
 const RUN_COST_RUN_USD = "$4.80";
 const RUN_COST_TASK_USD = "$1.70";
 const RUN_COST_SPEND = new RegExp(`^[\\d.]+[kM]? tok · ≈ \\${RUN_COST_RUN_USD}$`);
+// the run tab head's spend line (workspaceruntabmodel.ts spendLine)
+const RUN_COST_HEAD = new RegExp(`^Spent ~\\${RUN_COST_RUN_USD} · Tokens [\\d.]+[kM]?`);
+const RUN_COST_HEAD_SEL = `${HUB_PANE_SEL} [data-workspace-run-spend]`;
 const RUN_COST_WAIT_MS = 20_000;
 const RUN_COST_RAIL = `document.querySelector('aside[aria-label="Agent details"]')`;
 const RUN_COST_LIB = `
@@ -612,7 +208,7 @@ export const runCost = {
             })()`);
             ctx.usageShown = await h.ev(`(async () => {
                 ${RUN_COST_LIB}
-                return until(() => text(document.querySelector("[data-run-sheet] [data-run-sheet-usage]")).includes("≈"));
+                return until(() => text(document.querySelector('${RUN_COST_HEAD_SEL}')).includes("Spent"));
             })()`);
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
@@ -623,29 +219,27 @@ export const runCost = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         rec(
-            "0. the run's sheet opened, t-1 dispatched, and the sheet shows the seeded usage",
+            "0. the run's tab opened in Hub's pane, t-1 dispatched, and its head shows the seeded usage",
             ctx.arrangeError == null && ctx.opened?.ok === true && ctx.dispatched === true && ctx.usageShown === true,
             ctx.arrangeError ??
                 JSON.stringify({ runId: ctx.runId, worker: ctx.workerRunId, opened: ctx.opened, dispatchMs: ctx.dispatchMs, usageShown: ctx.usageShown })
         );
         if (ctx.arrangeError != null) return steps;
 
-        const sheet = await h.ev(`(() => {
+        const head = await h.ev(`(() => {
             ${RUN_COST_LIB}
-            return text(document.querySelector("[data-run-sheet] [data-run-sheet-usage]"));
+            return text(document.querySelector('${RUN_COST_HEAD_SEL}'));
         })()`);
         rec(
-            `1. the run sheet's meta reads "<n> tok · ≈ ${RUN_COST_RUN_USD}", every seeded row priced`,
-            RUN_COST_SPEND.test(sheet),
-            JSON.stringify(sheet)
+            `1. the run tab's head reads "Spent ~${RUN_COST_RUN_USD} · Tokens <n>", every seeded row priced`,
+            RUN_COST_HEAD.test(head),
+            JSON.stringify(head)
         );
         await h.shot("cdp-shots/run-cost-sheet.png");
 
         const header = await h.ev(`(async () => {
             ${RUN_COST_LIB}
-            const open = [...(document.querySelector("[data-run-sheet]")?.querySelectorAll("button") ?? [])].find(
-                (b) => text(b) === "Open DAG"
-            );
+            const open = document.querySelector('${HUB_PANE_SEL} [data-workspace-run-open-dag]');
             if (!open) return { opened: false };
             open.click();
             const line = () => document.querySelector("[data-dag-modal-kind] [data-dag-progress]")?.parentElement ?? null;
@@ -804,7 +398,7 @@ export function fstGitInit(cwd) {
 // One project with one orchestrator run held by deferstart. Its lead is a seeded tab, linked as the lead by a tab oref
 // on the running phase, whose block runs a stdin sink: the server's switch finds the lead's Plan review question
 // there deterministically, and the answer it types lands somewhere harmless. The fixture roster names that tab as the
-// lead asking Plan review, which is how the sheet and the palette learn of the question; no live agent runs.
+// lead asking Plan review, which is how the Settings view and the palette learn of the question; no live agent runs.
 const AUTONOMOUS_PROJECT = "verify-autonomous-runs";
 export const AUTONOMOUS_LEAD_ASK = {
     header: "Plan review",
@@ -818,7 +412,9 @@ export const AUTONOMOUS_RESOLVED =
 export const AUTONOMOUS_BACK_TO_ASK = "The lead asks you again from its next decision. Calls it already made stand.";
 // typing the ON answer takes 60ms a rune, so the question leaves the registry well inside this
 export const AUTONOMOUS_ANSWER_WAIT_MS = 20_000;
-const SHEET_APPROVALS = `${RUN_SHEET}?.querySelector('[role="group"][aria-label="Approvals"]')`;
+// the run tab's Settings view in Hub's pane
+const RUN_SETTINGS = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run-settings]')`;
+const SETTINGS_APPROVALS = `${RUN_SETTINGS}?.querySelector('[role="group"][aria-label="Approvals"]')`;
 const flatOf = (elExpr) => `((${elExpr})?.textContent ?? '').replace(/\\s+/g, ' ').trim()`;
 
 // the Approvals row of the open profile: what is pressed, its source cell and the note under the control
@@ -835,19 +431,19 @@ const PROFILE_APPROVALS = `(() => {
     };
 })()`;
 
-// the run sheet's Approvals: the dial, the line under it, the saved line, the resolved note and the config word
-const SHEET_STATE = `(() => {
-    const s = ${RUN_SHEET};
+// the Settings view's Approvals: the dial, the line under it (its cross-fade's settled face), the saved line and the
+// resolved note
+const SETTINGS_STATE = `(() => {
+    const s = ${RUN_SETTINGS};
     if (!s) return null;
     const flat = (el) => (el?.textContent ?? '').replace(/\\s+/g, ' ').trim();
     const group = s.querySelector('[role="group"][aria-label="Approvals"]');
     return {
         pressed: [...(group?.querySelectorAll('button[aria-pressed="true"]') ?? [])].map(flat),
-        line: [...(group?.parentElement.querySelectorAll(':scope > span') ?? [])].map(flat).slice(1).join(' '),
-        saved: flat(s.querySelector('[data-jarvis-brief-sheet-state="saved"]')),
-        error: flat(s.querySelector('[data-jarvis-brief-sheet-state="error"]')),
+        line: flat([...(group?.closest('section')?.querySelectorAll('[data-crossfade]') ?? [])].at(-1)),
+        saved: flat(s.querySelector('[data-run-settings-status="saved"]')),
+        error: flat(s.querySelector('[data-run-settings-status="error"]')),
         resolved: flat(s.querySelector('[data-jarvis-brief-sheet-resolved]')),
-        word: flat(s.querySelector('[data-jarvis-brief-sheet-approvals]')),
     };
 })()`;
 
@@ -1069,38 +665,37 @@ export const autonomousRuns = {
         await h.ev(`${NEW_RUN}?.querySelector('[data-new-run-cancel]')?.click()`);
         await polishWaitFor(h, `!${NEW_RUN}`, 3000);
 
-        // --- run-sheet (RunSheet board)
+        // --- run-settings (RunSheet board, now the run tab's Settings view)
         await raiseLeadAsk(h, ctx);
         const askBefore = await autonomousLeadAsk(h, ctx);
-        const sheetOpen = await h.ev(`(async () => {
+        const tabOpen = await h.ev(`(async () => {
             for (let i = 0; i < 20 && typeof window.__openAddress !== "function"; i++) {
                 await new Promise((r) => setTimeout(r, 250));
             }
             return window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)});
         })()`);
-        await polishWaitFor(h, `!!${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-approvals]')`, 8000);
-        await h.ev(clickByText(`${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-config="editable"]')`, "button", "adjust"));
-        await polishWaitFor(h, `!!${SHEET_APPROVALS}`, 3000);
-        await h.ev(clickByText(SHEET_APPROVALS, "button", "Autonomous"));
-        await polishNap(200);
-        const warned = await h.ev(SHEET_STATE);
+        await polishWaitFor(h, `!!document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')`, 8000);
+        await h.ev(hubRunView("Settings"));
+        await polishWaitFor(h, `!!${SETTINGS_APPROVALS}`, 8000);
+        await h.ev(clickByText(SETTINGS_APPROVALS, "button", "Autonomous"));
+        await polishNap(400);
+        const warned = await h.ev(SETTINGS_STATE);
         rec(
-            "run-sheet 1. picking Autonomous while the lead waits on Plan review warns that saving hands it back",
+            "run-settings 1. picking Autonomous while the lead waits on Plan review warns that saving hands it back",
             askBefore?.questions?.[0]?.header === "Plan review" &&
                 warned?.pressed.join(",") === "Autonomous" &&
                 warned.line === "Saving hands the waiting Plan review back to the lead, and it answers everything from then on.",
-            JSON.stringify({ opened: sheetOpen, ask: askBefore?.questions?.[0]?.header ?? null, ...warned })
+            JSON.stringify({ opened: tabOpen, ask: askBefore?.questions?.[0]?.header ?? null, ...warned })
         );
 
-        await h.ev(clickByText(RUN_SHEET, "button", "Save settings"));
-        await polishWaitFor(h, `${flatOf(`${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-state="saved"]')`)} === 'Saved. The run is autonomous from now on.'`, 8000);
-        const on = await h.ev(SHEET_STATE);
+        await h.ev(clickByText(RUN_SETTINGS, "button", "Save settings"));
+        await polishWaitFor(h, `${flatOf(`${RUN_SETTINGS}?.querySelector('[data-run-settings-status="saved"]')`)} === 'Saved. The run is autonomous from now on.'`, 8000);
+        const on = await h.ev(SETTINGS_STATE);
         rec(
-            "run-sheet 2. Save: the saved line, the Plan review note that the lead decided, and the config reading autonomous",
+            "run-settings 2. Save: the saved line and the Plan review note that the lead decided",
             on?.saved === "Saved. The run is autonomous from now on." &&
                 on.resolved.startsWith("Plan review: the lead decided") &&
-                on.resolved.endsWith(AUTONOMOUS_RESOLVED) &&
-                on.word === "autonomous",
+                on.resolved.endsWith(AUTONOMOUS_RESOLVED),
             JSON.stringify(on)
         );
         // the answer is typed in the background, and the server takes the question out of its registry as it starts
@@ -1111,7 +706,7 @@ export const autonomousRuns = {
         }
         const runOn = (await channelRuns(h, ctx.channelId)).find((r) => r.id === ctx.runId);
         rec(
-            "run-sheet 3. the lead's Plan review is answered, and the run is stored autonomous with its width still 0",
+            "run-settings 3. the lead's Plan review is answered, and the run is stored autonomous with its width still 0",
             askBefore != null && askAfter == null && runOn?.autonomous === true && (runOn?.parallelism ?? 0) === 0,
             JSON.stringify({
                 pending: askAfter?.questions?.[0]?.header ?? null,
@@ -1122,21 +717,20 @@ export const autonomousRuns = {
         // the lead has its answer, so it is working again
         await patchFixtureLead(h, ctx, false);
         await polishNap(300);
-        await h.shot("cdp-shots/autonomous-runs-3-run-sheet.png");
+        await h.shot("cdp-shots/autonomous-runs-3-run-settings.png");
 
-        await h.ev(clickByText(SHEET_APPROVALS, "button", "Ask me"));
-        await polishNap(200);
-        const backToAsk = await h.ev(SHEET_STATE);
-        await h.ev(clickByText(RUN_SHEET, "button", "Save settings"));
-        await polishWaitFor(h, `${flatOf(`${RUN_SHEET}?.querySelector('[data-jarvis-brief-sheet-state="saved"]')`)} === 'Saved. The lead asks you from its next decision.'`, 8000);
-        const off = await h.ev(SHEET_STATE);
+        await h.ev(clickByText(SETTINGS_APPROVALS, "button", "Ask me"));
+        await polishNap(400);
+        const backToAsk = await h.ev(SETTINGS_STATE);
+        await h.ev(clickByText(RUN_SETTINGS, "button", "Save settings"));
+        await polishWaitFor(h, `${flatOf(`${RUN_SETTINGS}?.querySelector('[data-run-settings-status="saved"]')`)} === 'Saved. The lead asks you from its next decision.'`, 8000);
+        const off = await h.ev(SETTINGS_STATE);
         rec(
-            "run-sheet 4. picking Ask me says the lead asks again and hides the saved line, and Save reads asks you",
+            "run-settings 4. picking Ask me says the lead asks again and hides the saved line, and Save reads asks you",
             backToAsk?.pressed.join(",") === "Ask me" &&
                 backToAsk.line === AUTONOMOUS_BACK_TO_ASK &&
                 backToAsk.saved === "" &&
-                off?.saved === "Saved. The lead asks you from its next decision." &&
-                off.word === "asks you",
+                off?.saved === "Saved. The lead asks you from its next decision.",
             JSON.stringify({ backToAsk, off })
         );
 
@@ -1204,16 +798,15 @@ export const autonomousRuns = {
 };
 
 // --- run-sheet-designing: a run waiting on its design session (docs/superpowers/specs/2026-10-27-lead-plans-from-approved-design-design.md)
-// Three real Design first runs, each with the session the server starts for it: step 3 closes one mock-up session's
-// tab, so Build this… needs a second. The sessions are made roster agents by a published status, as the brainstorm
-// scenarios make theirs, so the sheet's link does not wait on the agent's hooks. Approve and Build this… run the real
-// attach, which starts a lead; the pane's prompts go to a recorder that sends nothing.
+// Real Design first runs, each with the session the server starts for it. The sessions are made roster agents by a
+// published status, as the brainstorm scenarios make theirs. Approve and Build this… run the real attach, which starts
+// a lead; the pane's prompts go to a recorder that sends nothing. The run sheet's Designing face that steps 1-3 read
+// went with the sheet (2026-12-04 conductor dashboard), so the run itself says it left Designing.
 const RSD_PROJECT = "verify-run-sheet-designing";
 const RSD_GOAL = "verify run-sheet-designing: ask nothing, make no changes, stop";
 const RSD_TOPIC = "verify-run-sheet-designing";
 // Design first spawns the session before CreateRun returns, and the route may resolve against a cold catalog
 const RSD_CREATE_RPC = { timeout: 120_000 };
-const RSD_SHEET_WAIT_MS = 15_000;
 // the attach starts the lead before it replies
 const RSD_ATTACH_WAIT_MS = 120_000;
 const RSD_STATE = "__runSheetDesigning";
@@ -1236,40 +829,19 @@ const RSD_RESTORE = `
     return true;
 `;
 const RSD_PROMPTS = `(window.${RSD_STATE}?.prompts ?? [])`;
-const RSD_SHEET = `(() => {
-    const root = document.querySelector("[data-run-sheet]");
-    const verb = root?.querySelector("[data-run-sheet-verb]");
-    return {
-        verb: verb?.textContent.trim() ?? null,
-        sub: verb?.nextElementSibling?.textContent.trim() ?? null,
-        link: !!root?.querySelector("[data-run-sheet-design-link]"),
-    };
-})()`;
-const rsdTermShown = (tabId) =>
-    `(() => { const t = document.querySelector('[data-agent-terminal="${tabId}"]'); return !!t && !t.classList.contains("hidden"); })()`;
 const RSD_BOARD = "Main.dc.html";
 // the session's own row, since the other sessions' rows can carry a canvas tag too
 const rsdCanvasTag = (tabId) =>
     `[...(document.querySelector('[data-tree-agent="${tabId}"]')?.querySelectorAll("button[aria-pressed]") ?? [])].find((b) => (b.textContent || "").trim().startsWith("canvas"))`;
-const RSD_BUILD_BTN = `[...(${CANVAS_PANE}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Build this…")`;
-const rsdActiveRun = (channelId) => `(async () => { ${LOOK_LIB}
+// the canvas pane of a terminal session, or the workspace canvas tab of a rendered one
+const RSD_CANVAS = `document.querySelector("[data-canvas-pane], [data-canvas-tab]")`;
+const RSD_BUILD_BTN = `[...(${RSD_CANVAS}?.querySelectorAll("button") ?? [])].find((b) => (b.textContent || "").trim() === "Build this…")`;
+// the tab Hub's pane shows
+const RSD_HUB_TAB = `(async () => { ${LOOK_LIB}
     const { globalStore } = await mod("app/store/jotaiStore.ts");
-    const { activeRunIdAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
-    return globalStore.get(activeRunIdAtom)[${JSON.stringify(channelId)}] ?? null;
+    const { workspaceAtom } = await mod("app/view/agents/workspacestore.ts");
+    return globalStore.get(workspaceAtom("hub")).active;
 })()`;
-
-// opens run's sheet on the Jarvis surface and reads it until ok holds; the last read either way
-async function rsdSheet(h, runId, ok) {
-    if ((await h.activeSurfaceLabel()) !== SURFACE_LABEL.jarvis) await h.goto("jarvis");
-    await polishWaitFor(h, `typeof window.__openAddress === "function"`, 5000);
-    await h.ev(`window.__openAddress(${JSON.stringify(`run:${runId}`)})`);
-    let s = null;
-    for (const start = Date.now(); Date.now() - start < RSD_SHEET_WAIT_MS; await polishNap(250)) {
-        s = await h.ev(RSD_SHEET).catch(() => null);
-        if (s != null && ok(s)) return { ...s, ok: true };
-    }
-    return { ...s, ok: false };
-}
 
 const rsdRun = async (h, ctx, runId) => (await channelRuns(h, ctx.channelId)).find((r) => r.id === runId) ?? null;
 
@@ -1310,7 +882,6 @@ export const runSheetDesigning = {
             ctx.channelId = ch.oid;
             const workspaceId = (await h.rpc("workspacelist", null))[0].workspacedata.oid;
             ctx.brainstorm = await rsdCreate(h, ctx, workspaceId, "brainstorm");
-            ctx.canvas = await rsdCreate(h, ctx, workspaceId, "canvas");
             ctx.build = await rsdCreate(h, ctx, workspaceId, "canvas");
             await polishReload(h);
             ctx.installed = await lookEval(h, RSD_INSTALL);
@@ -1323,36 +894,11 @@ export const runSheetDesigning = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
         if (ctx.arrangeError != null || ctx.installed !== true) {
-            rec("0. the project, three Design first runs, their sessions and the prompt recorder were made", false, ctx.arrangeError ?? "no recorder");
+            rec("0. the project, two Design first runs, their sessions and the prompt recorder were made", false, ctx.arrangeError ?? "no recorder");
             return steps;
         }
         await h.cdp("Emulation.setDeviceMetricsOverride", MODELS_VIEWPORT);
-        const { brainstorm, canvas, build } = ctx;
-
-        const s1 = await rsdSheet(h, brainstorm.runId, (s) => s.verb === "Designing" && s.sub === "brainstorming with you" && s.link);
-        await h.shot("cdp-shots/run-sheet-designing-1-brainstorm.png");
-        rec("1. the brainstorm run's sheet reads Designing with the brainstorm sub", s1.ok, s1);
-
-        await h.ev(`document.querySelector("[data-run-sheet] [data-run-sheet-design-link]")?.click()`);
-        const shown = await polishWaitFor(h, rsdTermShown(brainstorm.tabId), RSD_SHEET_WAIT_MS);
-        const surface = await h.activeSurfaceLabel();
-        await h.shot("cdp-shots/run-sheet-designing-2-open-session.png");
-        rec("2. Open session shows the session's tab on the Agent surface", s1.ok && shown && surface === SURFACE_LABEL.agent, {
-            surface,
-            sessionTab: brainstorm.tabId,
-            shown,
-        });
-
-        const s3 = await rsdSheet(h, canvas.runId, (s) => s.verb === "Designing" && s.sub === "mocking it up with you" && s.link);
-        await waveService(h, "workspace", "CloseTab", [canvas.workspaceId, canvas.tabId, false]);
-        ctx.canvasClosed = true;
-        const s3b = await rsdSheet(h, canvas.runId, (s) => s.verb === "Designing" && s.sub === "the design session's tab is closed" && !s.link);
-        await h.shot("cdp-shots/run-sheet-designing-3-closed.png");
-        rec(
-            "3. the canvas run reads mocking it up with you; with its session tab deleted it reads the closed sub and has no Open session link",
-            s3.ok && s3b.ok,
-            { open: s3, closed: s3b }
-        );
+        const { brainstorm, build } = ctx;
 
         // the session's brainstorm, approvable and naming the spec, shown in its pane on the Agent surface
         const file = join(ctx.cwd, ".superpowers", "brainstorm", RSD_TOPIC, "brainstorm.json");
@@ -1366,7 +912,8 @@ export const runSheetDesigning = {
             await bsReveal(h, session, RSD_TOPIC);
             await h.goto("agent");
             await h.ev(`window.__openAddress(${JSON.stringify(`agent:${brainstorm.tabId}`)})`);
-            if (!(await polishWaitFor(h, `!!${BS_SWITCH}`, BS_POLL_WAIT_MS))) throw new Error("the reveal drew no brainstorm switcher");
+            // a rendered session opens it as a workspace tab; a terminal one draws a switcher to it
+            if (!(await polishWaitFor(h, `!!${BS_PANE} || !!${BS_SWITCH}`, BS_POLL_WAIT_MS))) throw new Error("the reveal drew no brainstorm pane or switcher");
             if (!(await bsShowPane(h))) throw new Error("the Brainstorm segment drew no pane");
         } catch (e) {
             paneError = String(e?.message ?? e);
@@ -1381,7 +928,6 @@ export const runSheetDesigning = {
         await h.shot("cdp-shots/run-sheet-designing-4-approved.png");
         const prompts = await h.ev(RSD_PROMPTS);
         const after = await rsdRun(h, ctx, brainstorm.runId);
-        const s4 = await rsdSheet(h, brainstorm.runId, (s) => s.verb != null && s.verb !== "Designing");
         rec(
             "4. Approve in the brainstorm session's pane attaches: no New run window opens, the run leaves Designing, and the pane sends brainstorm: run <id>",
             told &&
@@ -1393,8 +939,7 @@ export const runSheetDesigning = {
                     ]) &&
                 after?.design == null &&
                 after?.designsession === brainstorm.blockId &&
-                after?.spec === ctx.spec &&
-                s4.ok,
+                after?.spec === ctx.spec,
             {
                 paneError,
                 enabled,
@@ -1403,12 +948,11 @@ export const runSheetDesigning = {
                 prompts,
                 paneSays: paneSays.slice(0, 200),
                 run: after && { status: after.status, design: after.design, designsession: after.designsession, spec: after.spec },
-                sheet: s4,
             }
         );
 
         // the second mock-up session's board, shown in its canvas pane on the Agent surface; Build this… hands the
-        // board to the run, and the run's channel opens on it without a hand-made open
+        // board to the run, and the run's tab opens in Hub's pane without a hand-made open
         const boardDir = join(ctx.cwd, ".superpowers", "design", RSD_TOPIC, "project");
         const board = join(boardDir, RSD_BOARD);
         mkdirSync(boardDir, { recursive: true });
@@ -1423,28 +967,25 @@ export const runSheetDesigning = {
             const tag = rsdCanvasTag(build.tabId);
             if (!(await polishWaitFor(h, `!!${tag}`, BS_POLL_WAIT_MS))) throw new Error("the reveal drew no canvas tag on the session's row");
             await h.ev(`${tag}.click()`);
-            if (!(await polishWaitFor(h, `!!${RSD_BUILD_BTN}`, CANVAS_TABS_WAIT_MS))) throw new Error("the canvas pane drew no Build this…");
+            if (!(await polishWaitFor(h, `!!${RSD_BUILD_BTN}`, CANVAS_TABS_WAIT_MS))) throw new Error("the canvas drew no Build this…");
         } catch (e) {
             canvasError = String(e?.message ?? e);
         }
-        const before = await h.ev(rsdActiveRun(ctx.channelId)).catch(() => null);
+        const before = await h.ev(RSD_HUB_TAB).catch(() => null);
         if (canvasError == null) await h.ev(`${RSD_BUILD_BTN}.click()`);
-        // the attach starts the lead before it replies, and only its reply opens the channel
+        // the attach starts the lead before it replies, and only its reply opens the run
         const opened =
             canvasError == null &&
-            (await polishWaitFor(h, `(async () => (await ${rsdActiveRun(ctx.channelId)}) === ${JSON.stringify(build.runId)})()`, RSD_ATTACH_WAIT_MS));
+            (await polishWaitFor(h, `(async () => (await ${RSD_HUB_TAB}) === ${JSON.stringify(`run:${build.runId}`)})()`, RSD_ATTACH_WAIT_MS));
         const surface5 = await h.activeSurfaceLabel();
         const launcher5 = await h.ev(`!!${NEW_RUN}`);
-        const left = opened && (await polishWaitFor(h, `(() => { const s = ${RSD_SHEET}; return s.verb != null && s.verb !== "Designing"; })()`, RSD_SHEET_WAIT_MS));
-        const sheet5 = await h.ev(RSD_SHEET).catch(() => null);
         await h.shot("cdp-shots/run-sheet-designing-5-build-this.png");
         const built = await rsdRun(h, ctx, build.runId);
         rec(
-            "5. Build this… in the mock-up session's canvas pane attaches: no New run window opens, the run leaves Designing with the board as its prototype, and its channel opens",
+            "5. Build this… in the mock-up session's canvas pane attaches: no New run window opens, the run leaves Designing with the board as its prototype, and its tab opens in Hub's pane",
             opened &&
                 surface5 === SURFACE_LABEL.jarvis &&
                 !launcher5 &&
-                left &&
                 built?.design == null &&
                 built?.designsession === build.blockId &&
                 built?.prototype === board,
@@ -1454,7 +995,6 @@ export const runSheetDesigning = {
                 opened,
                 surface: surface5,
                 launcher: launcher5,
-                sheet: sheet5,
                 board,
                 run: built && { status: built.status, design: built.design, designsession: built.designsession, prototype: built.prototype },
             }
@@ -1474,12 +1014,11 @@ export const runSheetDesigning = {
         // a cancel leaves a design session's tab alone, and the lead's is one of the run's workers
         ctx.runId = ctx.brainstorm?.runId;
         await teardownFixtureRun(h, ctx, "run-sheet-designing", {
-            what: "cancel the canvas runs, close the session tabs and delete the project",
+            what: "cancel the canvas run, close the session tabs and delete the project",
             fn: async () => {
-                if (ctx.canvas) await step("cancel the canvas run", () => h.rpc("cancelrun", { channelid: ctx.channelId, runid: ctx.canvas.runId }));
                 // Build this… started this run's lead
                 if (ctx.build) await step("cancel the built run", () => h.rpc("cancelrun", { channelid: ctx.channelId, runid: ctx.build.runId }));
-                for (const s of [ctx.brainstorm, ctx.canvasClosed ? null : ctx.canvas, ctx.build]) {
+                for (const s of [ctx.brainstorm, ctx.build]) {
                     if (s) await step(`close session tab ${s.tabId}`, () => waveService(h, "workspace", "CloseTab", [s.workspaceId, s.tabId, false]));
                 }
                 if (ctx.project) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.project }));
@@ -1487,27 +1026,4 @@ export const runSheetDesigning = {
         });
     },
 };
-// value undefined holds the object loading; a value (a page expression, which may read `current`) shows that copy
-// of it instead. A live object is pushed again on each change, so the hold is put back after every push.
-const holdObject = (h, oref, value) =>
-    lookEval(h, `
-        const WOS = await mod("app/store/wos.ts");
-        const { globalStore } = await mod("app/store/jotaiStore.ts");
-        const wov = WOS.getWaveObjectValue(${JSON.stringify(oref)});
-        const current = globalStore.get(wov.dataAtom).value;
-        const held = ${value === undefined ? `{ value: null, loading: true, error: false }` : `{ value: ${value}, loading: false, error: false }`};
-        wov.pendingPromise = new Promise(() => {});
-        globalStore.set(wov.dataAtom, held);
-        (window.__heldObject ??= {})[${JSON.stringify(oref)}] = globalStore.sub(wov.dataAtom, () => {
-            if (globalStore.get(wov.dataAtom) !== held) globalStore.set(wov.dataAtom, held);
-        });
-    `);
-const releaseObject = (h, oref) =>
-    lookEval(h, `
-        const WOS = await mod("app/store/wos.ts");
-        window.__heldObject?.[${JSON.stringify(oref)}]?.();
-        delete window.__heldObject?.[${JSON.stringify(oref)}];
-        WOS.getWaveObjectValue(${JSON.stringify(oref)}).pendingPromise = null;
-        await WOS.reloadWaveObject(${JSON.stringify(oref)});
-    `);
 

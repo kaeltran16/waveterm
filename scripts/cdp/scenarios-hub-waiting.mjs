@@ -9,10 +9,11 @@ import {
     arrangeFixtureRun,
     closeWaitingTray,
     holdRpc,
+    HUB_RUN,
+    hubRest,
     lookEval,
     openWaitingTray,
     releaseRpc,
-    RUN_SHEET,
     setInputExpr,
     teardownFixtureRun,
 } from "./scenarios-shared.mjs";
@@ -211,11 +212,11 @@ async function actStep(h) {
     await openWaitingTray(h);
     const opened = await lookEval(h, `${TRAY_LIB}
         row("Port the usage charts")?.querySelector('[data-jarvis-queue-act="open"]')?.click();
-        const sheet = await until(() => ${RUN_SHEET} != null, 8000);
-        return { sheet, text: flat(${RUN_SHEET}).slice(0, 200), gone: await until(() => trayEl() == null, 2000) };
+        const tab = await until(() => ${HUB_RUN} != null, 8000);
+        return { tab, text: flat(${HUB_RUN}).slice(0, 200), gone: await until(() => trayEl() == null, 2000) };
     `);
-    await h.shot("cdp-shots/hub-waiting-6-run-sheet.png");
-    await h.ev(`document.querySelector('button[aria-label="Close detail sheet"]')?.click()`);
+    await h.shot("cdp-shots/hub-waiting-6-run-tab.png");
+    await hubRest(h);
     await h.ev("new Promise((r) => setTimeout(r, 600))");
     const last = nav.total - 1;
     const walked = [...Array.from({ length: nav.total }, (_, i) => i), last, last - 1, last - 2];
@@ -232,7 +233,7 @@ async function actStep(h) {
             closes.fromLine &&
             closes.inside &&
             closes.outside &&
-            opened.sheet &&
+            opened.tab &&
             opened.gone,
         detail: JSON.stringify({ acked, nav, closes, opened }),
     };

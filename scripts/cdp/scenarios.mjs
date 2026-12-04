@@ -140,7 +140,6 @@ import { remoteChat } from "./scenarios-remote-chat.mjs";
 import { remotePhone } from "./scenarios-remote-phone.mjs";
 import { setupSkills } from "./scenarios-setup-skills.mjs";
 import {
-    briefComposerSteerOnly,
     briefDesignParity,
     briefProfile,
     briefLiveInitiative,
@@ -161,17 +160,14 @@ import {
     briefPeek,
     peekCtrlClick,
     peekItemViews,
-    recordBandDetachRestore,
 } from "./scenarios-brief-peek.mjs";
 import {
     autonomousRuns,
     runCost,
     runSheetDesigning,
-    runSheetPolish,
-    runTimingScenario,
 } from "./scenarios-runs.mjs";
 import { modelPicks, planReviewLight, planReviewRounds } from "./scenarios-plan-review.mjs";
-import { finalRerunScenario, finalShotsScenario, finalStageScenario } from "./scenarios-final.mjs";
+import { finalShotsScenario, finalStageScenario } from "./scenarios-final.mjs";
 import { dagLifecycle, dagMotionScenario, dagObservability, dagPeekScenario } from "./scenarios-dag.mjs";
 import {
     newRunDesign,
@@ -219,7 +215,6 @@ import { cockpitLaunchStays } from "./scenarios-cockpit-launch.mjs";
 import { cockpitThumbs } from "./scenarios-cockpit-thumbs.mjs";
 import { cockpitLayout } from "./scenarios-cockpit-layout.mjs";
 import { cockpitPolish } from "./scenarios-cockpit-polish.mjs";
-import { motionRunSheet } from "./scenarios-motion-run-sheet.mjs";
 import { motionDagPeek } from "./scenarios-motion-dag-peek.mjs";
 import { dagRunSettings } from "./scenarios-dag-run-settings.mjs";
 import { motionPeeks } from "./scenarios-motion-peeks.mjs";
@@ -256,7 +251,6 @@ export const SCENARIOS = [
     cockpitKeysOnArrival,
     codeTreeOnArrival,
     briefContextualMap,
-    briefComposerSteerOnly,
     gitHistory,
     diffCompare,
     diffReviewMarks,
@@ -312,7 +306,6 @@ export const SCENARIOS = [
     resourceLinking,
     uiApi,
     motionGaps,
-    motionRunSheet,
     motionDagPeek,
     motionPeeks,
     motionFinal,
@@ -346,17 +339,13 @@ export const SCENARIOS = [
     agentTreeRail,
     docReview,
     docReviewNotes,
-    runSheetPolish,
-    runTimingScenario,
     runCost,
     dagObservability,
     dagPeekScenario,
     dagMotionScenario,
-    recordBandDetachRestore,
     shellTasksScenario,
     monitorTasksScenario,
     finalShotsScenario,
-    finalRerunScenario,
     finalStageScenario,
     briefInitiativesPolish,
     briefPeeksPolish,

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
+    HUB_PANE_SEL,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     SURFACE_ROOT,
@@ -1036,7 +1037,7 @@ export const codeBlame = {
         await h.ev(`${blameRow(BLAME_RUN_COMMIT)}?.click()`);
         const opened = await polishWaitFor(
             h,
-            `document.querySelector('[data-jarvis-brief-sheet] [data-run-id]')?.getAttribute('data-run-id') === ${JSON.stringify(ctx.runId)}`,
+            `document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')?.getAttribute('data-workspace-run') === ${JSON.stringify(ctx.runId)}`,
             10000
         );
         const surface = await h.activeSurfaceLabel();

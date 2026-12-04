@@ -85,12 +85,12 @@ function RunTabBody({ model, paneKey, agent, tab, run }: RunTabProps & { run: Ru
     const pick = (view: RunView) => updateWorkspaceTab(paneKey, tabKey(tab), { view });
     const props: RunViewProps = { model, paneKey, agent, tab, run, asks, events };
     const dag = run.dag;
-    // on the focused task while the graph is in Focus. Through the router: the modal is mounted on Jarvis, not here,
+    // on the focused task while the graph is in Focus, else a child run's own task. Through the router: the modal is mounted on Jarvis, not here,
     // so setting its state alone opened nothing
     const openDag = dag
         ? () =>
               fireAndForget(() =>
-                  openTarget(model, { kind: "dag", dagId: dag.oid, taskId: dagFocusTask(tab.graph) ?? undefined })
+                  openTarget(model, { kind: "dag", dagId: dag.oid, taskId: dagFocusTask(tab.graph) ?? run.taskId })
               )
         : undefined;
     return (

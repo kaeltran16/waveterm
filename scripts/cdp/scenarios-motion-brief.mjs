@@ -1,19 +1,30 @@
 // motion-brief: the motion sweep's moments on the initiative brief's pages
-// (docs/superpowers/plans/2026-11-10-motion-sweep.md, Task 6): the Behind you line's count and History, the
-// record peek's disclosures, runs table and inline confirm, a Runs row's Answer, Stop and chunk label, and the detail
-// sheet's face swap and launch states.
+// (docs/superpowers/plans/2026-11-10-motion-sweep.md, Task 6): the Behind you line's count and History's day chips,
+// the record tab's disclosures, runs table and inline confirm, a Runs row's Answer, Stop and chunk label, and the
+// launcher tab's launch states.
 // The data is brief-peek's arrange (a project with one deferred run, reloaded into the Brief) and the briefing
 // fixtures; brief-peek's teardown removes it.
 import { briefPeek } from "./scenarios-brief-peek.mjs";
-import { failRpc, holdRpc, lookEval, polishNap, polishWaitFor, releaseRpc, setInputExpr, setPageRoster } from "./scenarios-shared.mjs";
+import {
+    HUB_PANE_SEL,
+    failRpc,
+    holdRpc,
+    hubRest,
+    lookEval,
+    polishNap,
+    polishWaitFor,
+    releaseRpc,
+    setInputExpr,
+    setPageRoster,
+} from "./scenarios-shared.mjs";
 
-// the Behind you line's unverified count, and the panes History and its open day are revealed in
+// the Behind you line's unverified count, and the pane a History day's runs are revealed in; History is the rest tab
+// of Hub's pane
 const TICK = `document.querySelector('[data-jarvis-behind="unverified"] > span')`;
-const HISTORY_BUTTON = `document.querySelector('[data-jarvis-behind="history"]')`;
-const HISTORY_PANE = `document.querySelector('[data-jarvis-history]')?.parentElement`;
-const DAY_PANE = `document.querySelector('[data-jarvis-history] > .overflow-hidden')`;
-const BAND = '[data-jarvis-brief-band="peek"]';
-const SHEET = "[data-jarvis-brief-sheet]";
+const HISTORY = `${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]`;
+const DAY_PANE = `document.querySelector('${HISTORY} > .overflow-hidden')`;
+const BAND = `${HUB_PANE_SEL} [data-jarvis-peek-record]`;
+const LAUNCHER = `${HUB_PANE_SEL} [data-workspace-launcher]`;
 const RECORD_ID = "verify-motion-brief-record";
 const LAUNCH_ERROR = "verify motion-brief: the launch was refused";
 // long enough to clamp: the peek shows four lines and a show-full link past BODY_CLAMP_CHARS
@@ -43,6 +54,16 @@ const DETAIL = {
     notes: "",
     decisions: [DECISION(1), DECISION(2), DECISION(3)],
 };
+
+// rewrites the record's cached decisions, as an agent's append or a status change lands while the record is open
+const setDecisions = (h, decisions) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { recordDetailAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
+        const all = globalStore.get(recordDetailAtom);
+        globalStore.set(recordDetailAtom, { ...all, [${JSON.stringify(RECORD_ID)}]: { ...all[${JSON.stringify(RECORD_ID)}], decisions: ${JSON.stringify(decisions)} } });
+    `);
+const REPORT = "# Run report: motion brief\n\nDAG 1: 3/3 tasks done.\n\n## Landed\n- abc1234 t-1 the report fades\n";
 
 // Records, for each node added under the page that `match` picks, its computed opacity and transform at insertion
 // (Framer writes a mount's initial values inline before the node is attached), under window.__motionBrief[name].
@@ -117,36 +138,24 @@ async function behindSteps(h, rec) {
         { shown, tick, settled }
     );
 
-    // 2. History and a day's runs each grow in from transparent
-    const opened = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
-    const day = await h.ev(paneFrames(`document.querySelector('[data-jarvis-history-day]')`, DAY_PANE));
+    // 2. a History day chip grows its runs in from transparent
+    const day = await h.ev(paneFrames(`document.querySelector('${HISTORY} [data-jarvis-history-day]')`, DAY_PANE));
     await h.shot("cdp-shots/motion-brief-history.png");
-    const closed = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
-    rec(
-        "2. History opens and closes through its reveal, and a day chip grows its runs in",
-        grew(opened) && grew(day) && closed.mid && closed.gone,
-        { opened, day, closed }
-    );
+    rec("2. a History day chip grows its runs in", grew(day), { day });
 
-    // 3. reduced motion: the count lands as plain text, and History is drawn whole from its first frame
+    // 3. reduced motion: the count lands as plain text
     await h.cdp("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     await polishNap(300);
     await fixture("initiatives");
     await polishNap(300);
     const count = await h.ev(`({ text: ${TICK}?.textContent ?? null, children: ${TICK}?.children.length ?? null })`);
-    const reduced = await h.ev(paneFrames(HISTORY_BUTTON, HISTORY_PANE));
-    await h.ev(`${HISTORY_BUTTON}?.click()`);
     await h.cdp("Emulation.setEmulatedMedia", { features: [] });
     await polishNap(300);
-    rec(
-        "3. under reduced motion the count lands as plain text and History opens with no frame of a fade",
-        count.text === "2" && count.children === 0 && !reduced.mid && reduced.last?.opacity === 1,
-        { count, reduced }
-    );
+    rec("3. under reduced motion the count lands as plain text", count.text === "2" && count.children === 0, { count });
 }
 
 async function peekSteps(h, rec) {
-    // the record's runs held loading, so the read landing is a swap the peek is on screen for
+    // the record's runs held loading, so the read landing is a swap the record tab is on screen for
     await holdRpc(h, "ResolveFocusScopeCommand");
     const hook = await polishWaitFor(h, `typeof window.__recordPeekFor === 'function'`, 5000);
     if (hook) await h.ev(`window.__recordPeekFor(${JSON.stringify(RECORD_ID)}, { detail: ${JSON.stringify(DETAIL)} })`);
@@ -204,7 +213,7 @@ async function peekSteps(h, rec) {
 
     // 6. the decisions disclosure reveals from transparent, and on close fades while still attached, then leaves
     const PANE = `document.querySelector('${BAND} [data-jarvis-peek-decision-log]')?.parentElement`;
-    await h.ev(watch("log", `(n) => n.querySelector?.(':scope > [data-jarvis-peek-decision-log]') ? n : null`));
+    await h.ev(watch("log", `(n) => n.closest?.('[data-workspace-pane]') && n.querySelector(':scope > [data-jarvis-peek-decision-log]') ? n : null`));
     await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-decisions]')?.click()`);
     await polishNap(600);
     const opened = await h.ev(seen("log"));
@@ -228,6 +237,64 @@ async function peekSteps(h, rec) {
         { opened, openOpacity, closed }
     );
 
+    // 6b-6d. the open log's own moments, on the record's cached detail rewritten in place, since no RPC rewrites a
+    // decision's status on demand
+    await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-decisions]')?.click()`);
+    await polishWaitFor(h, `!!document.querySelector('${BAND} [data-jarvis-decision-add]')`, 3000);
+    await polishNap(600);
+    const card = (id) => `document.querySelector('${BAND} [data-jarvis-decision="${id}"]')?.parentElement`;
+    await h.ev(watch("decision", `(n) => n.firstElementChild?.matches('[data-jarvis-decision]') && n.closest('[data-workspace-pane] [data-jarvis-peek-record]') ? n : null`));
+    await setDecisions(h, [...DETAIL.decisions, DECISION(4)]);
+    await polishNap(700);
+    const entered = await h.ev(seen("decision"));
+    const enteredSettled = await h.ev(settledOpacity(card(DECISION(4).id)));
+    rec(
+        "6b. a decision logged while the log is open enters as a card from opacity 0, and only that one",
+        entered.length === 1 && fadedIn(entered[0], enteredSettled),
+        { entered, enteredSettled }
+    );
+
+    await h.ev(watch("superseded", `(n) => n.matches('[data-crossfade="superseded"]') && n.closest('[data-workspace-pane] [data-jarvis-peek-record]') ? n : null`));
+    await setDecisions(h, [{ ...DECISION(1), status: "superseded" }, DECISION(2), DECISION(3), DECISION(4)]);
+    await polishNap(700);
+    const label = await h.ev(seen("superseded"));
+    const chip = `document.querySelector('${BAND} [data-jarvis-decision="${DECISION(1).id}"] [data-crossfade="superseded"]')`;
+    const labelSettled = await h.ev(settledOpacity(chip));
+    const labelText = await h.ev(`(${chip}?.textContent ?? '').trim()`);
+    rec(
+        "6c. a decision superseded while open cross-fades its status label in",
+        label.length > 0 && Number(label[0].opacity) < 1 && labelSettled === "1" && labelText === "superseded",
+        { label, labelSettled, labelText }
+    );
+
+    const FORM_PANE = `document.querySelector('${BAND} [data-jarvis-decision-form]')?.parentElement`;
+    await h.ev(watch("form", `(n) => n.firstElementChild?.matches('[data-jarvis-decision-form]') ? n : null`));
+    await h.ev(`document.querySelector('${BAND} [data-jarvis-decision-add]')?.click()`);
+    await polishNap(700);
+    const formIn = await h.ev(seen("form"));
+    const formSettled = await h.ev(settledOpacity(FORM_PANE));
+    const formOut = await h.ev(`(async () => {
+        const pane = ${FORM_PANE};
+        [...(pane?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Cancel')?.click();
+        await new Promise((r) => setTimeout(r, 60));
+        const mid = { attached: pane?.isConnected ?? false, opacity: pane ? Number(getComputedStyle(pane).opacity) : null };
+        await new Promise((r) => setTimeout(r, 700));
+        return { mid, goneAfter: pane != null && !pane.isConnected, addBack: document.querySelector('${BAND} [data-jarvis-decision-add]') != null };
+    })()`);
+    rec(
+        "6d. + Add decision grows the form in from opacity 0, and Cancel folds it away mid-fade",
+        fadedIn(formIn[0], formSettled) &&
+            formOut.mid.attached &&
+            formOut.mid.opacity > 0 &&
+            formOut.mid.opacity < 1 &&
+            formOut.goneAfter &&
+            formOut.addBack,
+        { formIn, formSettled, formOut }
+    );
+    await setDecisions(h, DETAIL.decisions);
+    await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-decisions]')?.click()`);
+    await polishNap(600);
+
     // 7. a terminal pick's confirm arrives washed once, so it reads as the answer to the click
     const flash = await h.ev(`(async () => {
         document.querySelector('${BAND} [data-jarvis-peek-status="archived"]')?.click();
@@ -245,8 +312,44 @@ async function peekSteps(h, rec) {
     await h.ev(
         `[...(document.querySelector('${BAND} [data-jarvis-peek-confirm]')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Cancel')?.click()`
     );
-    await h.ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }))`);
+    await hubRest(h);
     await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
+}
+
+// 7b. the run report's raw markdown, mounted over the page: it fades in where the structured face was
+async function reportStep(h, rec) {
+    const report = await lookEval(h, `
+        unmountAll();
+        const host = await mount("app/view/jarvis/runreportview.tsx", "RunReportView", { model: null, run: { report: ${JSON.stringify(REPORT)} } }, { style: "width:720px;max-height:80vh;overflow:auto;" });
+        await until(() => host.querySelector('[data-jarvis-run-report-face="structured"]') != null, 4000);
+        const faces = [];
+        let on = true;
+        const tick = () => {
+            faces.push(host.querySelectorAll("[data-jarvis-run-report-face]").length);
+            if (on) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+        let first = null;
+        const obs = new MutationObserver((muts) => {
+            for (const m of muts) for (const n of m.addedNodes) {
+                if (first == null && n instanceof Element && n.matches('[data-jarvis-run-report-face="raw"]')) first = getComputedStyle(n).opacity;
+            }
+        });
+        obs.observe(host, { childList: true, subtree: true });
+        button(host, /^raw markdown$/)?.click();
+        await nap(700);
+        obs.disconnect();
+        on = false;
+        const raw = host.querySelector('[data-jarvis-run-report-face="raw"]');
+        const out = { first, settled: raw ? getComputedStyle(raw).opacity : null, most: Math.max(...faces), pre: raw?.querySelector("pre") != null };
+        unmountAll();
+        return out;
+    `);
+    rec(
+        "7b. the report's raw markdown fades in where the structured face was, the two never on screen together",
+        fadedIn({ opacity: report.first }, report.settled) && report.pre && report.most === 1,
+        report
+    );
 }
 
 // the arranged run's Runs row, found by the line its RunRowView draws
@@ -414,28 +517,19 @@ async function restoreRunRow(h, ctx) {
     `);
 }
 
-async function sheetSteps(h, rec, ctx) {
-    if (ctx.arrangeError != null || ctx.runId == null) {
-        rec("11. the sheet's face swap fades the launcher in", false, ctx.arrangeError ?? "arrange made no run");
+async function launcherSteps(h, rec, ctx) {
+    if (ctx.arrangeError != null || ctx.channelId == null) {
+        rec("11. the project's launcher opens as a tab in Hub's pane", false, ctx.arrangeError ?? "arrange made no project");
         return;
     }
-    await h.ev(`window.__openAddress?.(${JSON.stringify(`run:${ctx.runId}`)})`);
-    const NEW_RUN = `[...(document.querySelector('${SHEET}')?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'New run')`;
-    const onRun = await polishWaitFor(h, `${NEW_RUN} != null && document.querySelector('${SHEET} [data-view-swap="run"]') != null`, 10000);
-    await polishNap(600);
-
-    // 11. New run trades the run's body for the launcher: the launcher fades in rather than cutting
-    await h.ev(watch("face", `(n) => n.matches('${SHEET} [data-view-swap="launcher"]') ? n : null`));
-    await h.ev(`${NEW_RUN}?.click()`);
-    const onLauncher = await polishWaitFor(h, `document.querySelector('[data-jarvis-launch-goal]') != null`, 5000);
+    // the router opens a project with a run on that run, so the launcher tab is opened directly
+    await lookEval(h, `
+        const { openHubTab } = await mod("app/view/jarvis/jarvisstore.ts");
+        openHubTab({ kind: "launcher", channelId: ${JSON.stringify(ctx.channelId)} });
+    `);
+    const onLauncher = await polishWaitFor(h, `document.querySelector('${LAUNCHER} [data-jarvis-launch-goal]') != null`, 8000);
     await polishNap(500);
-    const face = await h.ev(seen("face"));
-    const faceSettled = await h.ev(settledOpacity(`document.querySelector('${SHEET} [data-view-swap="launcher"]')`));
-    rec(
-        "11. New run swaps the sheet's face from the run to the launcher, fading it in from 0",
-        onRun && onLauncher && fadedIn(face[0], faceSettled),
-        { onRun, onLauncher, face, faceSettled }
-    );
+    rec("11. the project's launcher opens as a tab in Hub's pane", onLauncher, { onLauncher });
     await h.shot("cdp-shots/motion-brief-launcher.png");
 
     // 12. a refused launch: the error strip reveals and the line nudges once, then rests
@@ -445,10 +539,10 @@ async function sheetSteps(h, rec, ctx) {
         globalStore.set(C.routeTouchedAtom, true);
         globalStore.set(C.runRouteAtom, { runtime: "claude" });
     `);
-    await h.ev(setInputExpr(`document.querySelector('[data-jarvis-launch-goal]')`, "verify motion-brief: refused"));
+    await h.ev(setInputExpr(`document.querySelector('${LAUNCHER} [data-jarvis-launch-goal]')`, "verify motion-brief: refused"));
     await failRpc(h, "CreateRunCommand", LAUNCH_ERROR);
-    const RUN_BTN = `document.querySelector('[data-jarvis-launch-goal]')?.nextElementSibling`;
-    await h.ev(watch("error", `(n) => n.querySelector?.('[data-jarvis-brief-sheet-state="error"]') ? n : null`));
+    const RUN_BTN = `document.querySelector('${LAUNCHER} [data-jarvis-launch-goal]')?.nextElementSibling`;
+    await h.ev(watch("error", `(n) => n.closest?.('[data-workspace-launcher]') && n.querySelector('[data-jarvis-brief-sheet-state="error"]') ? n : null`));
     const nudge = await h.ev(`(async () => {
         const btn = ${RUN_BTN};
         const disabled = btn?.disabled ?? null;
@@ -456,7 +550,7 @@ async function sheetSteps(h, rec, ctx) {
         const samples = [];
         for (let i = 0; i < 10; i++) {
             await new Promise((r) => setTimeout(r, 30));
-            const p = document.querySelector('${SHEET} [data-jarvis-brief-sheet-state="error"]');
+            const p = document.querySelector('${LAUNCHER} [data-jarvis-brief-sheet-state="error"]');
             if (p) samples.push(getComputedStyle(p).transform);
         }
         return { disabled, samples };
@@ -464,7 +558,7 @@ async function sheetSteps(h, rec, ctx) {
     await polishNap(500);
     const errorAdds = await h.ev(seen("error"));
     const rest = await h.ev(`(() => {
-        const p = document.querySelector('${SHEET} [data-jarvis-brief-sheet-state="error"]');
+        const p = document.querySelector('${LAUNCHER} [data-jarvis-brief-sheet-state="error"]');
         return {
             text: (p?.textContent || '').trim(),
             transform: p ? getComputedStyle(p).transform : null,
@@ -489,7 +583,7 @@ async function sheetSteps(h, rec, ctx) {
     await holdRpc(h, "CreateRunCommand");
     await h.ev(watch("starting", `(n) => n.matches('[data-crossfade="starting"]') ? n : null`));
     const retry = await h.ev(`(async () => {
-        const strip = document.querySelector('${SHEET} [data-jarvis-brief-sheet-state="error"]')?.parentElement;
+        const strip = document.querySelector('${LAUNCHER} [data-jarvis-brief-sheet-state="error"]')?.parentElement;
         ${RUN_BTN}?.click();
         await new Promise((r) => setTimeout(r, 60));
         const mid = { attached: strip?.isConnected ?? false, opacity: strip ? Number(getComputedStyle(strip).opacity) : null };
@@ -529,8 +623,9 @@ export const motionBrief = {
         await polishNap(700);
         await behindSteps(h, rec);
         await peekSteps(h, rec);
+        await reportStep(h, rec);
         await runRowSteps(h, rec, ctx);
-        await sheetSteps(h, rec, ctx);
+        await launcherSteps(h, rec, ctx);
         return steps;
     },
     async teardown(h, ctx) {
@@ -544,9 +639,7 @@ export const motionBrief = {
         await step("reset the media emulation", () => h.cdp("Emulation.setEmulatedMedia", { features: [] }));
         await step("release the launch", () => releaseRpc(h, "CreateRunCommand"));
         await step("put the run row back", () => restoreRunRow(h, ctx));
-        await step("close the sheet", () =>
-            h.ev(`document.querySelector('button[aria-label="Close detail sheet"]')?.click()`)
-        );
+        await step("close Hub's tabs", () => hubRest(h));
         await step("return the brief to its normal fixture", () =>
             h.ev(`document.querySelector('[data-briefing-fixture="normal"]')?.click()`)
         );

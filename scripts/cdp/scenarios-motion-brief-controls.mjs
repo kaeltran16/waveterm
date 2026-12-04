@@ -6,6 +6,7 @@
 import { briefProfile } from "./scenarios-brief.mjs";
 import { newRunWindow } from "./scenarios-palette.mjs";
 import {
+    HUB_PANE_SEL,
     MODELS_PLAN,
     MODELS_VIEWPORT,
     NEW_RUN,
@@ -13,10 +14,11 @@ import {
     NOTES_CLIP_RESTORE,
     PEEKS_ESC,
     PROFILE_MODAL,
-    clickByText,
     closeProfile,
     failRpc,
     holdRpc,
+    hubRest,
+    hubRunView,
     lookEval,
     notesClipStub,
     openAddressExpr,
@@ -33,9 +35,6 @@ const NEW_INIT = `[...document.querySelectorAll('[role="dialog"]')].find((d) => 
 const NEW_INIT_TITLE = `${NEW_INIT}?.querySelector('input[placeholder="${TITLE_PLACEHOLDER}"]')`;
 const NEW_INIT_CHIPS = `[...(${NEW_INIT}?.querySelectorAll('button[aria-pressed][title]') ?? [])]`;
 const CTRL_ENTER = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', ctrlKey: true, bubbles: true }))`;
-const BRIEF_SHEET = `document.querySelector('[data-jarvis-brief-sheet]')`;
-const SHEET_CONFIG = `${BRIEF_SHEET}?.querySelector('[data-jarvis-brief-sheet-config="editable"]')`;
-const SHEET_WIDTH = `${BRIEF_SHEET}?.querySelector('input[type="number"]')`;
 const REDUCE = { features: [{ name: "prefers-reduced-motion", value: "reduce" }] };
 const CREATE_REFUSAL = "motion-brief-controls refused this create on the page";
 const START_REFUSAL = "motion-brief-controls refused this start on the page";
@@ -406,66 +405,58 @@ async function startErrorStep(h, rec) {
     }
 }
 
-// the run sheet: the run id's copy mark cross-fades, and a refused width reveals its error
-async function runSheetSteps(h, ctx, rec) {
+// the run tab's Settings view in Hub's pane: the run id's copy mark cross-fades, a refused save nudges its error in,
+// and the Approvals note cross-fades
+async function runSettingsSteps(h, ctx, rec) {
     await h.goto("jarvis");
     await h.ev(openAddressExpr(`run:${ctx.n.runId}`));
-    if (!(await polishWaitFor(h, `!!${BRIEF_SHEET}?.querySelector('[data-run-id]')`, 10000))) {
-        rec("12. copying the run id cross-fades the copied mark in", false, "no run id chip on the sheet");
+    await polishWaitFor(h, `!!document.querySelector('${HUB_PANE_SEL} [data-workspace-run]')`, 10000);
+    await h.ev(hubRunView("Settings"));
+    if (!(await polishWaitFor(h, `!!${SETTINGS}?.querySelector('[data-run-id]')`, 10000))) {
+        rec("12. copying the run id cross-fades the copied mark in", false, "no run id button in the Settings view");
         return;
     }
     await h.ev(notesClipStub(false));
     let copy = null;
     try {
-        copy = await h.ev(watchMount('[data-crossfade="copied"]', `${BRIEF_SHEET}?.querySelector('[data-run-id]')?.click()`, 400));
+        copy = await h.ev(watchMount('[data-crossfade="copied"]', `${SETTINGS}?.querySelector('[data-run-id]')?.click()`, 400));
     } finally {
         await h.ev(NOTES_CLIP_RESTORE);
     }
     rec("12. copying the run id cross-fades the copied mark in from 0 to 1", mountedFadingIn(copy), JSON.stringify(copy));
 
-    if (!(await polishWaitFor(h, `!!${SHEET_CONFIG}`, 10000))) {
-        rec("13. an invalid worker width reveals its error from opacity 0", false, "no editable config line on the sheet");
+    if (!(await polishWaitFor(h, `!!${MORE_WORKERS}`, 10000))) {
+        rec("14. a refused settings save reveals its error", false, "no worker stepper in the Settings view");
         return;
     }
-    await h.ev(clickByText(SHEET_CONFIG, "button", "adjust"));
-    await polishWaitFor(h, `!!${SHEET_WIDTH}`, 3000);
-    const width = await h.ev(`${SHEET_WIDTH}?.value ?? null`);
-    const invalid = await h.ev(watchMount('[data-jarvis-brief-sheet-state="error"]', setInputExpr(SHEET_WIDTH, "99")));
-    await h.shot("cdp-shots/motion-brief-controls-6-width-error.png");
-    rec(
-        "13. an invalid worker width reveals its error from opacity 0",
-        mountedFadingIn(invalid) && invalid.settled.text.startsWith("Enter a whole number"),
-        JSON.stringify(invalid)
-    );
-    if (width != null) await h.ev(setInputExpr(SHEET_WIDTH, width));
-    if (width != null) {
-        await settingsSaveSteps(h, rec, width);
-        await approvalsNoteStep(h, rec);
-    }
-    await h.ev(clickByText(SHEET_CONFIG, "button", "done"));
-    await h.ev(PEEKS_ESC);
+    await settingsSaveSteps(h, rec);
+    await approvalsNoteStep(h, rec);
+    await hubRest(h);
 }
 
-const SHEET_SAVE = `[...(${BRIEF_SHEET}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Save settings')`;
+const SETTINGS = `document.querySelector('${HUB_PANE_SEL} [data-workspace-run-settings]')`;
+const MORE_WORKERS = `${SETTINGS}?.querySelector('button[aria-label="More concurrent workers"]')`;
+const FEWER_WORKERS = `${SETTINGS}?.querySelector('button[aria-label="Fewer concurrent workers"]')`;
+const SETTINGS_SAVE = `[...(${SETTINGS}?.querySelectorAll('button') ?? [])].find((b) => b.textContent.trim() === 'Save settings')`;
 const SAVE_REFUSAL = "motion-brief-controls refused this save on the page";
-const sheetSaveEnabled = (h) => polishWaitFor(h, `${SHEET_SAVE} != null && !${SHEET_SAVE}.disabled`, 3000);
+const saveEnabled = (h) => polishWaitFor(h, `${SETTINGS_SAVE} != null && !${SETTINGS_SAVE}.disabled`, 3000);
 
 // a refused settings save nudges its error in, and a second refusal nudges again (keyed per failure); nothing is written
-async function settingsSaveSteps(h, rec, width) {
+async function settingsSaveSteps(h, rec) {
     try {
         await replyAfter(h, "SetRunSettingsCommand", 150, SAVE_REFUSAL);
-        // any other valid width makes the draft dirty, so Save settings is enabled
-        await h.ev(setInputExpr(SHEET_WIDTH, Number(width) === 1 ? "2" : "1"));
-        const first = (await sheetSaveEnabled(h))
-            ? await h.ev(watchMount('[data-jarvis-brief-sheet-state="error"]', `${SHEET_SAVE}?.click()`, 1200))
+        // one more worker makes the draft dirty, so Save settings is enabled
+        await h.ev(`${MORE_WORKERS}?.click()`);
+        const first = (await saveEnabled(h))
+            ? await h.ev(watchMount('[data-run-settings-status="error"]', `${SETTINGS_SAVE}?.click()`, 1200))
             : null;
         rec(
-            "14. a refused settings save reveals its error from opacity 0 with one sideways nudge, settling still on the refusal",
-            mountedFadingIn(first) && nudged(first, `Error: ${SAVE_REFUSAL}`),
+            "14. a refused settings save nudges its error in sideways, settling still on the refusal",
+            nudged(first, `Error: ${SAVE_REFUSAL}`),
             JSON.stringify(first)
         );
-        const again = (await sheetSaveEnabled(h))
-            ? await h.ev(watchMount('[data-jarvis-brief-sheet-state="error"]', `${SHEET_SAVE}?.click()`, 1200))
+        const again = (await saveEnabled(h))
+            ? await h.ev(watchMount('[data-run-settings-status="error"]', `${SETTINGS_SAVE}?.click()`, 1200))
             : null;
         await h.shot("cdp-shots/motion-brief-controls-7-save-refused.png");
         rec(
@@ -476,22 +467,22 @@ async function settingsSaveSteps(h, rec, width) {
     } finally {
         await releaseRpc(h, "SetRunSettingsCommand");
     }
-    await h.ev(setInputExpr(SHEET_WIDTH, width));
+    await h.ev(`${FEWER_WORKERS}?.click()`);
 }
 
 // Approvals turned off on an autonomous run cross-fades its note in. A run that asks is first made autonomous through a
-// save that passes on the page, so only the sheet's baseline changes and nothing is written.
+// save that passes on the page, so only the view's baseline changes and nothing is written.
 async function approvalsNoteStep(h, rec) {
     const APPROVALS = (label) =>
-        `[...(${BRIEF_SHEET}?.querySelectorAll('[role="group"][aria-label="Approvals"] button') ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
+        `[...(${SETTINGS}?.querySelectorAll('[role="group"][aria-label="Approvals"] button') ?? [])].find((b) => b.textContent.trim() === ${JSON.stringify(label)})`;
     const pressed = (label) => `${APPROVALS(label)}?.getAttribute('aria-pressed') === 'true'`;
     try {
         await replyAfter(h, "SetRunSettingsCommand", 150);
         const wasAuto = await h.ev(pressed("Autonomous"));
         if (!wasAuto) {
             await h.ev(`${APPROVALS("Autonomous")}?.click()`);
-            if (await sheetSaveEnabled(h)) await h.ev(`${SHEET_SAVE}?.click()`);
-            await polishWaitFor(h, `!!${BRIEF_SHEET}?.querySelector('[data-jarvis-brief-sheet-state="saved"]')`, 3000);
+            if (await saveEnabled(h)) await h.ev(`${SETTINGS_SAVE}?.click()`);
+            await polishWaitFor(h, `!!${SETTINGS}?.querySelector('[data-run-settings-status="saved"]')`, 3000);
         }
         const autonomous = await h.ev(pressed("Autonomous"));
         const note = await h.ev(watchMount('[data-crossfade="off"]', `${APPROVALS("Ask me")}?.click()`));
@@ -527,7 +518,7 @@ export const motionBriefControls = {
         await newInitiativeSteps(h, rec);
         await profileSteps(h, ctx, rec);
         await newRunSteps(h, rec);
-        await runSheetSteps(h, ctx, rec);
+        await runSettingsSteps(h, ctx, rec);
         return steps;
     },
     async teardown(h, ctx) {

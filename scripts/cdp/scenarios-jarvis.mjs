@@ -903,69 +903,13 @@ export const jarvisPeek = {
 export const jarvisMotion = {
     name: "jarvis-motion",
     surface: "jarvis",
-    async arrange(h) {
-        // step 1 opens a channel's sheet. Its own, because an isolated store (the Final's) holds a channel only
-        // when an earlier scenario left one
-        const ctx = {
-            id: `loose-end:cdp-motion:${Date.now()}`,
-            cwd: mkdtempSync(join(tmpdir(), "verify-jarvis-motion-")),
-        };
-        try {
-            ctx.channelId = (await h.rpc("createchannel", { name: "verify-jarvis-motion", projectpath: ctx.cwd })).oid;
-        } catch (e) {
-            ctx.channelError = String(e?.message ?? e);
-        }
-        return ctx;
+    async arrange() {
+        return { id: `loose-end:cdp-motion:${Date.now()}` };
     },
     async assert(h, ctx) {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         const settle = (ms) => h.ev(`new Promise((r) => setTimeout(r, ${ms}))`);
-
-        // 1. ModalShell variant="sheet" is `absolute z-20`, not the dialog's `fixed z-[70]` — that is
-        //    what keeps a detail sheet scoped to the Brief and the nav rail reachable underneath it.
-        //    Driven through the router because no fixture state carries a queue `nav`, so no fixture
-        //    row is a button that opens anything.
-        const channel = ctx.channelId != null ? { oid: ctx.channelId } : null;
-        if (channel == null) {
-            rec(
-                "1. the sheet mounts inside a Brief-scoped backdrop",
-                false,
-                `the arrange could not create a channel: ${ctx.channelError}`
-            );
-        } else {
-            await h.ev(`(async () => {
-                for (let i = 0; i < 20 && typeof window.__openAddress !== "function"; i++) {
-                    await new Promise((r) => setTimeout(r, 250));
-                }
-                return window.__openAddress?.(${JSON.stringify(`channel:${channel.oid}`)});
-            })()`);
-            await settle(1200);
-            const scoped = await h.ev(`(() => {
-                const sheet = document.querySelector('[data-jarvis-brief-sheet]');
-                // the panel IS the [role="dialog"]; the backdrop is the element it sits in
-                const backdrop = sheet?.closest('[role="dialog"]')?.parentElement ?? null;
-                const rail = document.querySelector('nav button[aria-label="Cockpit"]');
-                const r = rail?.getBoundingClientRect();
-                const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
-                return {
-                    sheet: sheet != null,
-                    position: backdrop ? getComputedStyle(backdrop).position : null,
-                    // the claim itself rather than a proxy for it: a click on the rail still lands there
-                    railReachable: rail != null && hit != null && rail.contains(hit),
-                };
-            })()`);
-            rec(
-                "1. the sheet mounts inside a Brief-scoped backdrop, nav rail still hit-testable",
-                scoped.sheet === true && scoped.position === "absolute" && scoped.railReachable === true,
-                JSON.stringify(scoped)
-            );
-            await h.shot("cdp-shots/jarvis-motion-sheet.png");
-            await h.ev(
-                `[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Close detail sheet')?.click()`
-            );
-            await settle(500);
-        }
 
         // 2. freshness against a visit cursor older than the rows. The `normal` fixture's cursor is
         //    seven days back and every initiative and session row it carries is one to three days old,
@@ -1160,7 +1104,7 @@ export const jarvisMotion = {
 
         return steps;
     },
-    async teardown(h, ctx) {
+    async teardown(h) {
         await h.ev(`(() => {
             // the injected utterance advanced a PERSISTED watermark, so leaving it moved is a side
             // effect on the user's own creature rather than a test (jarvis-volunteer's rule)
@@ -1174,8 +1118,6 @@ export const jarvisMotion = {
             } catch {}
             return true;
         })()`);
-        if (ctx?.channelId) await h.rpc("deletechannel", { channelid: ctx.channelId });
-        if (ctx?.cwd) rmSync(ctx.cwd, { recursive: true, force: true });
         await h.goto("cockpit");
     },
 };

@@ -42,6 +42,8 @@ export interface RunInfo {
     planTitled?: boolean;
     // the autonomous initiative whose conductor (or a worker of it) started the run, by its bare oid
     conductorEffort?: string;
+    // the task a task's child run works, so its Open DAG lands on it
+    taskId?: string;
     dag?: TaskGroup;
     digest?: DagStatusDigest;
 }
@@ -72,6 +74,7 @@ export function runInfoOf(
     dag: TaskGroup | undefined,
     digest: DagStatusDigest | undefined
 ): RunInfo {
+    const role = runRoleOf(leadRun, dag, leadRun?.taskid);
     return {
         runId,
         channelId: leadRun?.channeloid || "",
@@ -85,6 +88,7 @@ export function runInfoOf(
         workerRoute: leadRun?.workerroute,
         planTitled: dag != null || runPlanTitle(leadRun, undefined) !== "",
         conductorEffort: leadRun?.conductoreffort || undefined,
+        taskId: role?.kind === "worker" ? role.taskId : undefined,
         dag,
         digest,
     };

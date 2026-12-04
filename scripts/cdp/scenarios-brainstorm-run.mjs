@@ -346,9 +346,10 @@ export default function (kit) {
 
             const from = await h.activeSurfaceLabel();
             const clicked = await bsClick(h, BS_PANE, `Open run ${short}`);
+            // Hub's pane, on this run's tab
             const opened = await polishWaitFor(
                 h,
-                `!!document.querySelector("[data-run-sheet]") && (document.querySelector("[data-run-sheet]").innerText || "").includes(${JSON.stringify(`verify ${BLOCKED.label}`)})`,
+                `!!document.querySelector('[data-jarvis-region="brief"] [data-workspace-pane] [data-workspace-run="${ctx.runId}"]')`,
                 RUN_WAIT_MS
             );
             const to = await h.activeSurfaceLabel();

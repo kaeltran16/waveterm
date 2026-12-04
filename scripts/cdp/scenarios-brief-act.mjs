@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+    HUB_PANE_SEL,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
     arrangeFixtureRun,
@@ -86,7 +87,7 @@ export const briefInlineTracker = {
         await actFilter(h, TRACKER_PLAN);
         await lookEval(h, `await until(() => ${actInitRow(TRACKER_PLAN)} != null, 25000);`);
 
-        // 1. an initiative row no longer opens the modal sheet
+        // 1. an initiative row expands in place
         const row = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')][0]`;
         const before = await h.ev(`(() => ({
             rows: document.querySelectorAll('[data-jarvis-brief-row="initiative"]').length,
@@ -96,12 +97,11 @@ export const briefInlineTracker = {
         await h.ev("new Promise((r) => setTimeout(r, 700))");
         const after = await h.ev(`(() => ({
             detail: !!document.querySelector('[data-jarvis-initiative-detail]'),
-            sheet: !!document.querySelector('[data-jarvis-brief-sheet-face]'),
             aria: document.querySelector('[data-jarvis-brief-row="initiative"]')?.getAttribute('aria-expanded') ?? null,
         }))()`);
         steps.push({
-            step: "1. clicking an initiative expands it in place and opens no sheet",
-            ok: before.rows > 0 && after.detail === true && after.sheet === false && after.aria === "true",
+            step: "1. clicking an initiative expands it in place",
+            ok: before.rows > 0 && after.detail === true && after.aria === "true",
             detail: JSON.stringify({ before, after }),
         });
         await h.shot("cdp-shots/brief-inline-tracker-expanded.png");
@@ -418,10 +418,10 @@ async function actFixture(h, name) {
     await h.ev("new Promise((r) => setTimeout(r, 700))");
 }
 
-// History, the popover under the Behind you line, left open or closed
-const ACT_HISTORY = `document.querySelector('[data-jarvis-history]')`;
-async function actHistory(h, open) {
-    await h.ev(`document.querySelector('[data-jarvis-behind="history"][aria-expanded="${!open}"]')?.click()`);
+// History, the rest tab of Hub's pane, shown by the Behind you line's History button
+const ACT_HISTORY = `document.querySelector('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history]')`;
+async function actHistory(h) {
+    await h.ev(`document.querySelector('[data-jarvis-behind="history"]')?.click()`);
     await h.ev("new Promise((r) => setTimeout(r, 600))");
 }
 
@@ -515,7 +515,7 @@ export const briefAct = {
                     { op: "setChunkStatus", chunk: "act-settle", status: "blocked", note: "needs: a settle check" },
                 ],
             });
-            // a real run: its channel hosts the run sheet of step 24, and step 27 stops it
+            // a real run: step 27 stops it
             ctx.cwd = mkdtempSync(join(tmpdir(), "verify-brief-act-"));
             await arrangeFixtureRun(h, ctx, "brief-act", "brief-act lead");
         } catch (e) {
@@ -556,7 +556,7 @@ export const briefAct = {
         });
         await h.shot("cdp-shots/brief-act-waiting-live.png");
 
-        // 2. opening the row lands on the chunk in its initiative's plan, notes open, no sheet
+        // 2. opening the row lands on the chunk in its initiative's plan, notes open
         await h.ev(`(${actQueueRow("act-label")})?.click()`);
         const landed = await lookEval(h, `
             await until(() => document.querySelector('[data-jarvis-chunk-sidebar]') != null, 6000);
@@ -566,12 +566,11 @@ export const briefAct = {
                 sidebar: (side?.innerText || "").includes("act-label"),
                 reason: (side?.innerText || "").includes("needs: the G4 label"),
                 pressed: chunk?.getAttribute("aria-pressed") ?? null,
-                sheet: !!document.querySelector('[data-jarvis-brief-sheet]'),
             };
         `);
         steps.push({
             step: "2. opening a blocked chunk's row lands on that chunk with its notes, not the initiative's top",
-            ok: landed.sidebar && landed.reason && landed.pressed === "true" && landed.sheet === false,
+            ok: landed.sidebar && landed.reason && landed.pressed === "true",
             detail: JSON.stringify(landed),
         });
         await h.shot("cdp-shots/brief-act-landed.png");
@@ -665,7 +664,7 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 6. the filter reaches rows behind Initiatives' and Runs' folds, and History's
-        await actHistory(h, true);
+        await actHistory(h);
         await actFilter(h, "hypothesis tracker");
         const hitInit = await h.ev(`[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].some((r) => (r.innerText || "").includes("Fold-hidden hypothesis tracker"))`);
         await actFilter(h, "dag-motion");
@@ -718,7 +717,6 @@ export const briefAct = {
             detail: JSON.stringify(behind.shipped),
         });
         await h.shot("cdp-shots/brief-act-behind.png");
-        await actHistory(h, false);
 
         // 10. the pet: the rows end with its reach of room so the last row scrolls clear of it, and Where we
         // were closes once the rows are scrolled by hand (a wheel; a scroll alone no longer closes it, F20)
@@ -835,7 +833,7 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 15 + 16. History: newest first across projects, and it lists every folded line
-        await actHistory(h, true);
+        await actHistory(h);
         const behindRows = await h.ev(`[...(${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row="delta"]') ?? [])]
             .map((r) => (r.innerText || "").replace(/\\s+/g, " ").trim())`);
         steps.push({
@@ -877,10 +875,9 @@ export const briefAct = {
             detail: JSON.stringify(noMatch),
         });
 
-        // 18. Runs' head shows only that region, without the Behind you line or its open History; a second press
-        // shows all of them, History closed
-        const shown = `[...document.querySelectorAll('[data-jarvis-brief-region], [data-jarvis-behind-line], [data-jarvis-history]')]
-            .map((s) => s.dataset.jarvisBriefRegion ?? ("jarvisHistory" in s.dataset ? "history" : "line"))`;
+        // 18. Runs' head shows only that region, without the Behind you line; a second press shows all of them
+        const shown = `[...document.querySelectorAll('[data-jarvis-brief-region], [data-jarvis-behind-line]')]
+            .map((s) => s.dataset.jarvisBriefRegion ?? "line")`;
         const runsHead = `document.querySelector('[data-jarvis-brief-region="sessions"] button[aria-pressed]')`;
         await h.ev(`${runsHead}?.click()`);
         await h.ev("new Promise((r) => setTimeout(r, 400))");
@@ -928,8 +925,8 @@ export const briefAct = {
         await closeWaitingTray(h);
 
         // 20. live: mark seen empties History's new rows at the click; its Undo brings them back
-        await actHistory(h, true);
-        const deltaN = `document.querySelectorAll('[data-jarvis-history] [data-jarvis-brief-row="delta"]').length`;
+        await actHistory(h);
+        const deltaN = `document.querySelectorAll('${HUB_PANE_SEL} [data-workspace-history] [data-jarvis-history] [data-jarvis-brief-row="delta"]').length`;
         const seen = await lookEval(h, `
             await until(() => ${deltaN} > 0 && document.querySelector('[data-jarvis-brief-mark-seen]') != null, 20000);
             const before = ${deltaN};
@@ -944,7 +941,6 @@ export const briefAct = {
             const back = await until(() => ${deltaN} > 0, 20000);
             return { back, n: ${deltaN} };
         `);
-        await actHistory(h, false);
         steps.push({
             step: "20. F14: mark seen empties History's new rows at the click, and its Undo restores them",
             ok: seen.before > 0 && seen.emptied && unseen.back,
@@ -1039,71 +1035,6 @@ export const briefAct = {
         });
         await h.ev(`document.querySelector('[data-jarvis-brief-region="sessions"]')?.scrollIntoView({ block: "start" })`);
         await h.shot("cdp-shots/brief-act-23-live-chips.png");
-
-        // 24. a run sheet on a shipped run steps through every run History lists, and once it closes, History's cursor
-        // is on the run it last showed. The fixture's runs exist only on this page, so they ride a real channel's run
-        // list, and the scenario lands the sheet on each one as the router would.
-        const SHIPPED_RUNS = ["r-review-shipped", ...Array.from({ length: 4 }, (_, i) => `r-review-shipped-${i + 1}`)];
-        const f16 = await lookEval(h, `${ACT_BRIEF_LIB}
-            const ch = ${JSON.stringify(ctx.channelId ?? "")};
-            const ids = ${JSON.stringify(SHIPPED_RUNS)};
-            const { activeChannelIdAtom, activeChannelAtom, activeChannelRunsAtom } = await mod("app/view/agents/channelsstore.ts");
-            const { activeSubjectAtom, activeRunIdAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
-            const { briefSheetOpenAtom, briefRunListAtom } = await mod("app/view/jarvis/jarvisstore.ts");
-            globalStore.set(activeChannelIdAtom, ch);
-            const loaded = await until(() => globalStore.get(activeChannelAtom) != null && globalStore.get(activeChannelRunsAtom).length > 0, 15000);
-            const real = globalStore.get(activeChannelRunsAtom)[0];
-            globalStore.set(activeChannelRunsAtom, ids.map((id) => ({ ...real, id, status: "done", mode: "quick" })));
-            globalStore.set(activeRunIdAtom, { [ch]: ids[0] });
-            globalStore.set(activeSubjectAtom, { kind: "channel", id: ch });
-            globalStore.set(briefSheetOpenAtom, true);
-            await nap(700);
-            const list = globalStore.get(briefRunListAtom);
-            const navN = globalStore.get(listNavAtom)?.navigableIds.length ?? 0;
-            const stepped = [];
-            for (let i = 1; i <= 3; i++) {
-                const c = globalStore.get(listNavAtom);
-                const next = c.navigableIds[c.navigableIds.indexOf(c.cursorId) + 1];
-                stepped.push(next);
-                c.setCursor(next);
-                globalStore.set(activeRunIdAtom, { [ch]: ids[i] });
-                await nap(500);
-            }
-            return { loaded, list, navN, stepped };
-        `);
-        await lookEval(h, `
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const { activeChannelIdAtom } = await mod("app/view/agents/channelsstore.ts");
-            const { clearSubject } = await mod("app/view/jarvis/jarvissubjectstore.ts");
-            const { briefSheetOpenAtom } = await mod("app/view/jarvis/jarvisstore.ts");
-            globalStore.set(briefSheetOpenAtom, false);
-            clearSubject();
-            globalStore.set(activeChannelIdAtom, undefined);
-            await nap(400);
-        `);
-        await actHistory(h, true);
-        const f16row = await h.ev(`(() => {
-            const cur = ${ACT_HISTORY}?.querySelector('[data-jarvis-brief-cursor="true"]');
-            return {
-                cursor: (cur?.innerText || "").replace(/\\s+/g, " ").trim(),
-                row: cur?.dataset.jarvisBriefRow ?? null,
-                drawn: ${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row="shipped"]').length ?? 0,
-            };
-        })()`);
-        await h.shot("cdp-shots/brief-act-24-shipped-cursor.png");
-        await actHistory(h, false);
-        steps.push({
-            step: "24. F16: a run sheet on a shipped run steps through every run History lists, and leaves History's cursor on the fourth",
-            ok:
-                ctx.arrangeError == null &&
-                f16.loaded &&
-                JSON.stringify(f16.list) === JSON.stringify(SHIPPED_RUNS) &&
-                f16.navN === SHIPPED_RUNS.length &&
-                f16row.row === "shipped" &&
-                f16row.cursor.includes("Review shipped run 3") &&
-                f16row.drawn === SHIPPED_RUNS.length,
-            detail: ctx.arrangeError ?? JSON.stringify({ ...f16, ...f16row }),
-        });
 
         // 25. a partial snapshot says which legs it could not read, and the regions they feed say so instead of
         // claiming nothing is there
@@ -1420,7 +1351,7 @@ export const briefAct = {
         });
         await actFilter(h, "");
 
-        // 34. a status change from the record peek that the server refuses names the reason in an error toast. The
+        // 34. a status change from the record tab that the server refuses names the reason in an error toast. The
         // refused write leaves whichever record it opens unchanged.
         const STATUS_REFUSED = "verify: the status write was refused";
         await actClearToast(h);
@@ -1429,33 +1360,34 @@ export const briefAct = {
             const { globalStore } = await mod("app/store/jotaiStore.ts");
             const { RpcApi } = await mod("app/store/wshclientapi.ts");
             const { TabRpcClient } = await mod("app/store/wshrpcutil.ts");
-            const { briefPeekRecordAtom } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { openHubTab } = await mod("app/view/jarvis/jarvisstore.ts");
             const spaces = (await RpcApi.ListDossiersCommand(TabRpcClient))?.spaces ?? [];
             const record = (spaces.find((s) => s.id === "verify-brief-act-do-nothing") ?? spaces[0])?.id ?? null;
             if (record == null) return { record };
-            globalStore.set(briefPeekRecordAtom, record);
-            const band = '[data-jarvis-brief-band="peek"]';
+            openHubTab({ kind: "record", dossierId: record });
+            const band = '${HUB_PANE_SEL} [data-jarvis-peek-record]';
             await until(() => document.querySelector(band + ' [data-jarvis-peek-status-toggle]') != null, 10000);
             const pick = [...document.querySelectorAll(band + ' button[data-jarvis-peek-status]')].find((b) => ["active", "paused"].includes(b.dataset.jarvisPeekStatus));
             const status = pick?.dataset.jarvisPeekStatus ?? null;
             pick?.click();
             const shown = await until(() => document.querySelector('[data-jarvis-brief-toast="error"]') != null, 5000);
             await nap(300);
-            // the toast answers the open peek, so it must draw above the dialog scrim, not under it
+            // the toast answers the open record tab, so it must draw above the pane, not under it
             const el = document.querySelector("[data-jarvis-brief-toast]");
             const r = el?.getBoundingClientRect();
             const hit = r ? document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) : null;
             const onTop = hit?.closest("[data-jarvis-brief-toast]") != null;
+            window.__actRecord = record;
             return { record, status, shown, onTop, toast: flat(el) };
         `);
         await h.shot("cdp-shots/brief-act-34-status-refused.png");
         await releaseRpc(h, "SetDossierStatusCommand");
         await lookEval(h, `
-            const { globalStore } = await mod("app/store/jotaiStore.ts");
-            globalStore.set((await mod("app/view/jarvis/jarvisstore.ts")).briefPeekRecordAtom, null);
+            const { closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
+            closeWorkspaceTab("hub", "record:" + window.__actRecord);
         `);
         steps.push({
-            step: "34. F12: a status change from the record peek that the server refuses shows an error toast naming the reason, drawn above the peek",
+            step: "34. F12: a status change from the record tab that the server refuses shows an error toast naming the reason, drawn above the pane",
             ok: f12.record != null && f12.status != null && f12.shown && f12.onTop === true && f12.toast.includes("Couldn't set the record's status") && f12.toast.includes(STATUS_REFUSED),
             detail: JSON.stringify(f12),
         });
@@ -1631,13 +1563,12 @@ export const briefAct = {
         // 41. a shipped run's History row is titled by its report's H1, not its goal, so its tooltip is short too
         await actFixture(h, "act");
         await actFilter(h, "");
-        await actHistory(h, true);
+        await actHistory(h);
         const f4ship = await h.ev(`(() => {
             const row = ${ACT_HISTORY}?.querySelector('[data-jarvis-brief-row="shipped"]');
             return { text: (row?.textContent || "").replace(/\\s+/g, " ").trim(), attr: row?.getAttribute("title") ?? "" };
         })()`);
         await h.shot("cdp-shots/brief-act-41-shipped-title.png");
-        await actHistory(h, false);
         await actFixture(h, null);
         steps.push({
             step: "41. F4: a shipped run whose report has an H1 is titled by that H1, and its tooltip is under 200 characters",
@@ -1681,13 +1612,14 @@ export const briefAct = {
                 ? {}
                 : await lookEval(h, `
             const { globalStore } = await mod("app/store/jotaiStore.ts");
-            const { briefPeekRecordAtom } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { openHubTab } = await mod("app/view/jarvis/jarvisstore.ts");
+            const { closeWorkspaceTab } = await mod("app/view/agents/workspacestore.ts");
             const { recordRunsAtom } = await mod("app/view/jarvis/jarvissubjectstore.ts");
             const id = ${JSON.stringify(ctx.titled.recordId)};
             const goal = ${JSON.stringify(ACT_RECORD_GOAL)};
             const h1 = ${JSON.stringify(ACT_RECORD_H1)};
-            const peek = '[data-jarvis-brief-band="peek"]';
-            globalStore.set(briefPeekRecordAtom, id);
+            const peek = '${HUB_PANE_SEL} [data-jarvis-peek-record]';
+            openHubTab({ kind: "record", dossierId: id });
             const runRow = peek + ' [data-jarvis-peek-run="' + ${JSON.stringify(ctx.titled.runId)} + '"]';
             const loaded = await until(() => document.querySelector(runRow) != null, 15000);
             const title = () => flat(document.querySelector(peek + " [data-jarvis-peek-title]"));
@@ -1701,16 +1633,16 @@ export const briefAct = {
             await until(() => title() === h1, 3000);
             const reported = title();
             globalStore.set(recordRunsAtom, { ...globalStore.get(recordRunsAtom), [id]: runs });
-            globalStore.set(briefPeekRecordAtom, null);
+            closeWorkspaceTab("hub", "record:" + id);
             return { loaded, fallback, reported, runs: runs.length };
         `);
         steps.push({
-            step: "42. F4: a record whose objective has a ; mid-sentence titles its peek with the whole lead sentence, not cut at the ;",
+            step: "42. F4: a record whose objective has a ; mid-sentence titles its tab's body with the whole lead sentence, not cut at the ;",
             ok: ctx.titled.error == null && f4rec.loaded === true && f4rec.fallback === ACT_RECORD_HEAD && !f4rec.fallback.endsWith(";"),
             detail: ctx.titled.error ?? JSON.stringify({ record: ctx.titled.recordId, ...f4rec }),
         });
         steps.push({
-            step: "43. F4: once the record's origin run has a report, the record peek's title is that report's H1",
+            step: "43. F4: once the record's origin run has a report, the record tab's title is that report's H1",
             ok: ctx.titled.error == null && f4rec.reported === ACT_RECORD_H1,
             detail: ctx.titled.error ?? JSON.stringify(f4rec),
         });
