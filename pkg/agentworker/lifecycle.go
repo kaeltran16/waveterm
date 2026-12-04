@@ -15,6 +15,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -287,6 +288,24 @@ func recheckParentLocked(ctx context.Context, childTabId string) {
 	settleLocked(ctx, parent, parentBlock)
 }
 
+// BackgroundEndedSilently settles a worker standing by on background work that ended without sending it a line (a
+// failed builder check): no turn will come to end its stand-by. One whose turn is open settles at that turn's end.
+func BackgroundEndedSilently(ctx context.Context, tabId string) {
+	lifeMu.Lock()
+	defer lifeMu.Unlock()
+	tab, blockId := loadTab(ctx, tabId)
+	if tab == nil {
+		return
+	}
+	if _, standing := standingBy[blockId]; !standing {
+		return
+	}
+	if _, open := openTurns[blockId]; open {
+		return
+	}
+	settleLocked(ctx, tab, blockId)
+}
+
 // onAgentExit disarms a worker whose process exited on its own, so a terminal remount never replays its first prompt.
 // A block already disarmed was stopped here, and that stop settled its parent.
 func onAgentExit(ctx context.Context, tabId, blockId string) {
@@ -484,9 +503,13 @@ func closeBlocker(tab *waveobj.Tab, block *waveobj.Block) string {
 	return ""
 }
 
-// backgroundTasksRunning reports whether the worker's transcript shows a background shell task or monitor it started
-// still running. A worker whose transcript is unknown has none to wait on.
+// backgroundTasksRunning reports whether the worker started background work that is still running and will open a
+// turn when it finishes: a builder check or judge Arc runs for it, or a background shell task or monitor its
+// transcript shows. A worker whose transcript is unknown has no shell task to wait on.
 func backgroundTasksRunning(tab *waveobj.Tab, block *waveobj.Block) bool {
+	if brainstormcheck.SessionReading(tab.Meta) {
+		return true
+	}
 	transcript := block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, "")
 	if transcript == "" {
 		return false
@@ -494,7 +517,7 @@ func backgroundTasksRunning(tab *waveobj.Tab, block *waveobj.Block) bool {
 	return agentsessions.RunningBackgroundTasks(transcript, tab.Meta.GetString(metaTabHarness, ""), now()) > 0
 }
 
-// BackgroundTasksRunning reports whether the agent's transcript shows a background task it started still running.
+// BackgroundTasksRunning reports whether background work the agent started still runs, as backgroundTasksRunning.
 func BackgroundTasksRunning(tab *waveobj.Tab, block *waveobj.Block) bool {
 	return backgroundTasksRunning(tab, block)
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
+	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -230,35 +231,89 @@ func recordBlockUpdates(t *testing.T) *blockUpdates {
 	return rec
 }
 
-// a stop kills the worker's background tasks, so a worker whose turn ended waiting on one is not settled until the
-// turn its finish opens ends, whether or not that turn reports working
-func TestWorkerStandingByOnABackgroundTaskSettlesAfterTheTurnItsFinishOpens(t *testing.T) {
-	for _, reportsWorking := range []bool{true, false} {
-		t.Run(fmt.Sprintf("the finish's turn reports working: %v", reportsWorking), func(t *testing.T) {
-			f := fakeLife(t)
-			parentTab, parentBlock := f.agent(t, "", false)
-			workerTab, workerBlock := f.agent(t, parentTab, true)
-			transcript := workerTranscript(t, workerBlock)
-			appendShellTask(t, transcript, "b1")
-			appendAnswer(t, transcript, f.now)
+// backgroundWork is one kind of work a worker leaves running past its turn's end, whose finish opens a turn: a claude
+// background shell task in its transcript, or a brainstorm session Arc runs for it, recorded on its tab.
+type backgroundWork struct {
+	name          string
+	start, finish func(t *testing.T, tabId, transcript string)
+}
 
-			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
-			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
-			if len(f.delivered) != 0 || !armed(t, workerBlock) {
-				t.Fatalf("delivered %+v, armed %v: want a worker whose background task runs left running", f.delivered, armed(t, workerBlock))
+func brainstormSessionWork(name, stateKey string) backgroundWork {
+	set := func(state string) func(t *testing.T, tabId, transcript string) {
+		return func(t *testing.T, tabId, _ string) {
+			t.Helper()
+			oref := waveobj.MakeORef(waveobj.OType_Tab, tabId)
+			if _, err := wstore.UpdateObjectMeta(context.Background(), oref, waveobj.MetaMapType{stateKey: state}, false); err != nil {
+				t.Fatal(err)
 			}
+		}
+	}
+	return backgroundWork{name, set(brainstormcheck.StateReading), set("answered")}
+}
 
-			f.now = f.now.Add(time.Minute)
-			appendShellTaskEnd(t, transcript, "b1")
-			appendAnswer(t, transcript, f.now)
-			if reportsWorking {
+var backgroundWorks = []backgroundWork{
+	{"a shell task",
+		func(t *testing.T, _, transcript string) { appendShellTask(t, transcript, "b1") },
+		func(t *testing.T, _, transcript string) { appendShellTaskEnd(t, transcript, "b1") }},
+	// the brainstorm skill ends its turn while either reads (live 2026-12-04: a stopped worker lost the judge's line)
+	brainstormSessionWork("a brainstorm judge", waveobj.MetaKey_BrainstormJudgeState),
+	brainstormSessionWork("a builder check", waveobj.MetaKey_BrainstormCheckState),
+}
+
+// a stop kills the worker's background tasks, and a stopped worker cannot take a brainstorm session's line, so a
+// worker whose turn ended waiting on either stays running and is not settled until the turn the finish opens ends,
+// whether or not that turn reports working
+func TestWorkerStandingByOnBackgroundWorkSettlesAfterTheTurnItsFinishOpens(t *testing.T) {
+	for _, work := range backgroundWorks {
+		for _, reportsWorking := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, the finish's turn reports working: %v", work.name, reportsWorking), func(t *testing.T) {
+				f := fakeLife(t)
+				parentTab, parentBlock := f.agent(t, "", false)
+				workerTab, workerBlock := f.agent(t, parentTab, true)
+				transcript := workerTranscript(t, workerBlock)
+				work.start(t, workerTab, transcript)
+				appendAnswer(t, transcript, f.now)
+
 				f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
-			}
-			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
-			if got := f.deliveredTo(parentBlock); len(got) != 1 || !strings.Contains(got[0], workerTab) || armed(t, workerBlock) {
-				t.Fatalf("delivered %+v, armed %v: want the notice once and the worker stopped", f.delivered, armed(t, workerBlock))
-			}
-		})
+				f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+				if len(f.delivered) != 0 || !armed(t, workerBlock) {
+					t.Fatalf("delivered %+v, armed %v: want a worker whose background work runs left running", f.delivered, armed(t, workerBlock))
+				}
+				f.now = f.now.Add(time.Minute)
+				work.finish(t, workerTab, transcript)
+				appendAnswer(t, transcript, f.now)
+				if reportsWorking {
+					f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+				}
+				f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+				if got := f.deliveredTo(parentBlock); len(got) != 1 || !strings.Contains(got[0], workerTab) || armed(t, workerBlock) {
+					t.Fatalf("delivered %+v, armed %v: want the notice once and the worker stopped", f.delivered, armed(t, workerBlock))
+				}
+			})
+		}
+	}
+}
+
+// a builder check that fails sends its worker no line, so no turn ends the stand-by: the failure itself settles it
+func TestWorkerStandingByOnBackgroundWorkThatEndsSilentlySettlesAtOnce(t *testing.T) {
+	f := fakeLife(t)
+	parentTab, parentBlock := f.agent(t, "", false)
+	workerTab, workerBlock := f.agent(t, parentTab, true)
+	transcript := workerTranscript(t, workerBlock)
+	work := brainstormSessionWork("a builder check", waveobj.MetaKey_BrainstormCheckState)
+	work.start(t, workerTab, transcript)
+	appendAnswer(t, transcript, f.now)
+	f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+	ctx := context.Background()
+	oref := waveobj.MakeORef(waveobj.OType_Tab, workerTab)
+	if _, err := wstore.UpdateObjectMeta(ctx, oref, waveobj.MetaMapType{waveobj.MetaKey_BrainstormCheckState: "failed"}, false); err != nil {
+		t.Fatal(err)
+	}
+	BackgroundEndedSilently(ctx, workerTab)
+	if got := f.deliveredTo(parentBlock); len(got) != 1 || armed(t, workerBlock) {
+		t.Fatalf("delivered %+v, armed %v: want the notice once and the worker stopped", f.delivered, armed(t, workerBlock))
 	}
 }
 
