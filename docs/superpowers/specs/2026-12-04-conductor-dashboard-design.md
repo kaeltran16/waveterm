@@ -67,6 +67,10 @@ The work lands in two steps a run can take in order:
    sidebar, the History popover and the record peek go away. Why: one place to open anything in Hub, the same pane
    and tabs as on the Agent surface.
 
+   Amended 2026-12-04, after use: the pane holds History and one item. An open replaces the item; reopening it keeps
+   its tab as it was, and selecting History keeps it. Why: the index already lists everything the pane can show, so
+   piled-up tabs only duplicated it and each had to be closed by hand.
+
 3. **The run sheet's settings and launcher move into the pane's tabs first.** The run tab gains a Settings view. It
    holds what the sheet's panel holds today: worker parallelism, worker route, reviewers, light reviewers, Approvals,
    Save settings and Use for new runs. The launcher for a channel with no run becomes a tab too. The Agent surface's

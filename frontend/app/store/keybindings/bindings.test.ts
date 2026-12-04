@@ -2233,37 +2233,31 @@ describe("Jarvis keys, the surface's own controls", () => {
 
     describe("Hub's pane", () => {
         const hub = () => globalStore.get(workspaceAtom(HUB_PANE));
-        // History, then two runs, the last one shown
-        const twoRuns = () => {
-            openHubTab({ kind: "run", runId: "r1", view: "tasks" });
-            openHubTab({ kind: "run", runId: "r2", view: "tasks" });
-        };
+        // History, then a run, shown
+        const aRun = () => openHubTab({ kind: "run", runId: "r1", view: "tasks" });
 
         it.each([
             ["jarvis:pane-next", "]", "history"],
-            ["jarvis:pane-prev", "[", "run:r1"],
+            ["jarvis:pane-prev", "[", "history"],
         ])("%s (%s) steps Hub's tabs, wrapping, to %s", (id, keys, active) => {
-            twoRuns();
+            aRun();
             expect(find(id).keys).toBe(keys);
             expect(find(id).run(jarvis)).toBeUndefined();
             expect(hub().active).toBe(active);
         });
 
         it("x closes the shown tab, and passes the key on History, which never closes", () => {
-            twoRuns();
+            aRun();
             const close = find("jarvis:pane-close");
             expect(close.keys).toBe("x");
             expect(close.run(jarvis)).toBeUndefined();
-            expect(hub().tabs.map((t) => t.kind)).toEqual(["history", "run"]);
-            expect(hub().active).toBe("run:r1");
-            close.run(jarvis);
             expect(hub().active).toBe("history");
             expect(close.run(jarvis)).toBe(false);
             expect(hub().tabs).toEqual([{ kind: "history" }]);
         });
 
         it("d collapses the pane to its strip and restores it", () => {
-            twoRuns();
+            aRun();
             const d = find("jarvis:pane-toggle");
             expect(d.keys).toBe("d");
             d.run(jarvis);
@@ -2274,7 +2268,7 @@ describe("Jarvis keys, the surface's own controls", () => {
 
         // narrow, the pane is its strip unless expanded over the index
         it("narrow, d and a step expand the pane over the index, and d returns it to the strip", () => {
-            twoRuns();
+            aRun();
             globalStore.set(hubNarrowAtom, true);
             find("jarvis:pane-toggle").run(jarvis);
             expect(hub().expanded).toBe(true);
@@ -2285,7 +2279,7 @@ describe("Jarvis keys, the surface's own controls", () => {
         });
 
         it("leaves an agent's pane alone", () => {
-            twoRuns();
+            aRun();
             openWorkspaceTab("agent-1", { kind: "run", runId: "r9", view: "tasks" });
             find("jarvis:pane-close").run(jarvis);
             find("jarvis:pane-next").run(jarvis);

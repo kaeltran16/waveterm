@@ -63,7 +63,7 @@ import { dagModalStateAtom, dismissDagModal } from "../orchestrate/dagmodalstate
 import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
 import { effortDetailAtom } from "./effortstore";
-import { hubNarrowAtom, openHubTab } from "./jarvisstore";
+import { hubNarrowAtom, openHubTab, showHubHistory } from "./jarvisstore";
 import { recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
@@ -145,15 +145,25 @@ describe("run and channel landings", () => {
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
     });
 
-    it("activates a run's tab on a second open rather than adding another", async () => {
+    it("replaces the pane's item on the next open, and History shown keeps it", async () => {
         const model = makeModel();
         objects.set("run:r1", { oid: "r1", channeloid: "c1" });
         objects.set("run:r2", { oid: "r2", channeloid: "c1" });
         objects.set("channel:c1", { oid: "c1" });
         await openAddress(model, "run:r1");
-        await openAddress(model, "run:r2");
-        expect(await openAddress(model, "run:r1")).toEqual({ ok: true });
-        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r1"), runTab("r2")], active: "run:r1" });
+        expect(await openAddress(model, "run:r2")).toEqual({ ok: true });
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r2")], active: "run:r2" });
+        showHubHistory();
+        expect(hubTabs()).toEqual({ tabs: [HISTORY, runTab("r2")], active: "history" });
+    });
+
+    it("reopening the pane's item keeps its tab as it was", () => {
+        openHubTab({ kind: "initiative", effortId: "e1", view: "plan", open: 3 });
+        openHubTab({ kind: "initiative", effortId: "e1" });
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "initiative", effortId: "e1", view: "plan", open: 3 }],
+            active: "initiative:e1",
+        });
     });
 
     it.each([

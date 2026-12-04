@@ -136,8 +136,14 @@ async function launcherStep(h, ctx) {
     `);
     await h.shot("cdp-shots/hub-pane-3-launcher.png");
     return {
-        step: "launcher: a project with no run opens its launcher tab and lands on Hub",
-        ok: opened?.ok === true && got.surface && got.active === key && got.shown === key && got.launcher,
+        step: "launcher: a project with no run opens its launcher tab in place of the run's and lands on Hub",
+        ok:
+            opened?.ok === true &&
+            got.surface &&
+            got.tabs.join() === ["history", key].join() &&
+            got.active === key &&
+            got.shown === key &&
+            got.launcher,
         detail: JSON.stringify({ opened, got }),
     };
 }
@@ -162,8 +168,14 @@ async function recordStep(h) {
     `);
     await h.shot("cdp-shots/hub-pane-4-record.png");
     return {
-        step: "record: a record address opens its tab in Hub's pane and lands on Hub",
-        ok: opened?.ok === true && got.surface && got.active === key && got.shown === key && got.record,
+        step: "record: a record address opens its tab in place of the launcher's and lands on Hub",
+        ok:
+            opened?.ok === true &&
+            got.surface &&
+            got.tabs.join() === ["history", key].join() &&
+            got.active === key &&
+            got.shown === key &&
+            got.record,
         detail: JSON.stringify({ opened, got }),
     };
 }
@@ -191,7 +203,7 @@ async function narrowStep(h, ctx) {
         ok:
             strip.window === NARROW_VIEWPORT.width &&
             strip.shape === "strip" &&
-            strip.stripTabs.join() === ["history", `run:${ctx.runId}`, `launcher:${ctx.emptyChannelId}`, `record:${RECORD_ID}`].join() &&
+            strip.stripTabs.join() === ["history", `record:${RECORD_ID}`].join() &&
             expanded.shape === "expanded" &&
             expanded.active === `run:${ctx.runId}` &&
             expanded.indexHidden,
@@ -210,28 +222,27 @@ async function keysStep(h, ctx) {
         const before = read();
         await press("]");
         const next = read();
+        await press("[");
+        const prev = read();
         const closing = read().shown;
         await press("x");
         // the closed tab animates out of the row before it leaves the DOM
         await until(() => tabEl(closing) == null, 3000);
         const closed = read();
-        await press("[");
-        const prev = read();
-        return { before, next, closed, prev };
+        return { before, next, prev, closed };
     `);
     await h.shot("cdp-shots/hub-pane-7-keys.png");
     const run = `run:${ctx.runId}`;
-    const launcher = `launcher:${ctx.emptyChannelId}`;
-    const record = `record:${RECORD_ID}`;
     return {
-        step: "keys: ] steps to Hub's next tab, x closes it, [ steps back, all in Hub's pane",
+        step: "keys: ] steps to History, [ back to the run, x closes the run to History, all in Hub's pane",
         ok:
+            got.before.tabs.join() === ["history", run].join() &&
             got.before.active === run &&
-            got.next.active === launcher &&
-            got.closed.active === record &&
-            !got.closed.tabs.includes(launcher) &&
+            got.next.active === "history" &&
             got.prev.active === run &&
-            got.prev.surface,
+            got.closed.tabs.join() === "history" &&
+            got.closed.active === "history" &&
+            got.closed.surface,
         detail: JSON.stringify(got),
     };
 }

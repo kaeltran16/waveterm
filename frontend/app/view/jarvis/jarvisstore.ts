@@ -6,11 +6,10 @@
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { stepTab } from "@/app/view/agents/cockpitzoommodel";
-import { HUB_PANE, openTab, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
+import { HUB_PANE, openTab, tabKey, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import {
     activateWorkspaceTab,
     closeWorkspaceTab,
-    openWorkspaceTab,
     setWorkspaceCollapsed,
     setWorkspaceExpanded,
     stepWorkspace,
@@ -64,7 +63,8 @@ export function toggleGraphPeek(): void {
 export const briefEffortIndexAtom = atom<EffortIndex>(new Map()) as PrimitiveAtom<EffortIndex>;
 
 // Hub's workspace pane (HUB_PANE). Every open from Hub or the router goes through openHubTab, so History is always
-// its first tab, and an open while the window holds only the pane's strip expands it over the index.
+// its first tab, the item it opened the only other, and an open while the window holds only the pane's strip expands
+// it over the index.
 
 // whether the window leaves the index under its minimum beside the open pane, so the pane draws as its strip. Hub
 // sets it from its measured width; module scope so the router's opens read it
@@ -93,9 +93,17 @@ function revealHubPane(): void {
     }
 }
 
+// Hub's pane holds History and one item: the index already lists everything, so an open replaces the item rather than
+// piling up tabs to close. Reopening the item keeps its tab, view and open chunk included. One store write, so Hub
+// never renders the pane with the item gone (narrow, a drop in tab count returns the pane to its strip)
+function withSoleItem(s: WorkspaceState, tab: WorkspaceTab): WorkspaceState {
+    const key = tabKey(tab);
+    const kept = tab.kind === "history" ? s.tabs : s.tabs.filter((t) => t.kind === "history" || tabKey(t) === key);
+    return openTab(withHistory({ ...s, tabs: kept, unseen: s.unseen.filter((k) => k === key) }), tab);
+}
+
 export function openHubTab(tab: WorkspaceTab): void {
-    seedHubHistory();
-    openWorkspaceTab(HUB_PANE, tab);
+    stepWorkspace(HUB_PANE, (s) => withSoleItem(s, tab));
     revealHubPane();
 }
 

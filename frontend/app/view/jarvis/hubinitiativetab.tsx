@@ -13,7 +13,7 @@ import type { InitiativeOverview, WaitCard } from "@/app/view/agents/initiativeo
 import { projectListAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, tabKey, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import { Header, useOverview } from "@/app/view/agents/workspaceoverview";
-import { closeWorkspaceTab, openWorkspaceTab, updateWorkspaceTab } from "@/app/view/agents/workspacestore";
+import { closeWorkspaceTab, updateWorkspaceTab } from "@/app/view/agents/workspacestore";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { Check, Ellipsis } from "lucide-react";
@@ -30,7 +30,7 @@ import { effortDetailAtom, loadEffortDetail, setChunkStatus } from "./effortstor
 import { HubPlanView } from "./hubplanview";
 import { PinnedLines, TimelineFeed, useHubTimeline, type TimelineActions } from "./hubtimeline";
 import { workOnInitiative } from "./initiativeworkaction";
-import { hubInitiativeEditAtom } from "./jarvisstore";
+import { hubInitiativeEditAtom, openHubTab } from "./jarvisstore";
 import { footerPosted, jiraPostOpenAtom } from "./jirapost";
 import { JiraPostDialog } from "./jirapostdialog";
 import { openTarget } from "./openref";
@@ -87,7 +87,7 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
     const oref = "effort:" + effort.oid;
     const actions: TimelineActions = {
         onChunk: (n) => updateWorkspaceTab(HUB_PANE, key, { view: "plan", open: n }),
-        onOpenRun: (runId) => openWorkspaceTab(HUB_PANE, { kind: "run", runId, view: "activity" }),
+        onOpenRun: (runId) => openHubTab({ kind: "run", runId, view: "activity" }),
         onOpenAgent: (tabId) => fireAndForget(() => openTarget(model, { kind: "agent", tabId })),
     };
     const done = effort.chunks.filter((c) => c.status === "done").length;
