@@ -31,7 +31,6 @@ import { jiraSettings } from "./scenarios-jira-settings.mjs";
 import { jiraCheck } from "./scenarios-jira-check.mjs";
 import { jiraInitiative } from "./scenarios-jira-initiative.mjs";
 import { jiraPost } from "./scenarios-jira-post.mjs";
-import { jiraSidebar } from "./scenarios-jira-sidebar.mjs";
 import { jiraDetails } from "./scenarios-jira-details.mjs";
 import { jiraWsh } from "./scenarios-jira-wsh.mjs";
 import { notesWsh } from "./notes-wsh.mjs";
@@ -154,7 +153,7 @@ import {
     jarvisMotion,
     jarvisPeek,
 } from "./scenarios-jarvis.mjs";
-import { briefInlineTracker, briefAct } from "./scenarios-brief-act.mjs";
+import { briefAct } from "./scenarios-brief-act.mjs";
 import {
     briefContextualMap,
     briefPeek,
@@ -300,9 +299,7 @@ export const SCENARIOS = [
     remotePhone,
     remoteChat,
     jarvisMotion,
-    // before brief-inline-tracker, which leaves a briefing fixture on over the seeded data
     briefDesignParity,
-    briefInlineTracker,
     resourceLinking,
     uiApi,
     motionGaps,
@@ -452,7 +449,6 @@ export const SCENARIOS = [
     jiraCheck,
     jiraInitiative,
     jiraPost,
-    jiraSidebar,
     jiraDetails,
     jiraWsh,
     ...BOARDS_ASK_SCENARIOS,

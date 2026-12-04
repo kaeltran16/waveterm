@@ -1,28 +1,23 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Which subject the surface is showing — the sheet draws it. Module-scope so it survives the surface
-// unmount on nav switch, and so the per-kind stores below it stay the single source of truth for their own
-// detail.
+// The Jarvis surface's per-kind stores: a record's detail, scope and runs, a channel's active run and draft, and the
+// last record persisted for Hub's boot restore. Module-scope so they survive the surface unmount on nav switch, and
+// each stays the single source of truth for its own detail.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import * as WOS from "@/app/store/wos";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
-import { activeChannelRunsAtom, activeChannelRunsForAtom, selectChannel } from "@/app/view/agents/channelsstore";
-import { resolveActiveRunId, isTerminal } from "@/app/view/agents/runmodel";
 import { fireAndForget } from "@/util/util";
-import { atom, type Atom, type PrimitiveAtom } from "jotai";
+import { atom, type PrimitiveAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
-import { loadEffortDetail } from "./effortstore";
 import type { SubjectKind } from "./subjects";
 
 export interface ActiveSubject {
     kind: SubjectKind;
     id: string;
 }
-
-export const activeSubjectAtom = atom<ActiveSubject | null>(null) as PrimitiveAtom<ActiveSubject | null>;
 
 // the last subject, persisted across launches. Only the id pair is stored — the subject itself is
 // re-resolved on boot, because a stored id can name something that has since been deleted.
@@ -42,54 +37,6 @@ export const recordScopeAtom = atom<Record<string, SpaceScope>>({}) as Primitive
 // the Run snapshots behind those orefs, so a record's activity can name what actually ran. A snapshot,
 // not a live subscription: a record's attributed runs are history by the time they are attributed.
 export const recordRunsAtom = atom<Record<string, Run[]>>({}) as PrimitiveAtom<Record<string, Run[]>>;
-
-// Deselect everything: the sheet's Close, and the only way the persisted subject is ever forgotten. Both
-// halves move together on purpose — leaving the stored one behind would reopen on the next launch the very
-// subject the user just dismissed.
-export function clearSubject(): void {
-    globalStore.set(activeSubjectAtom, null);
-    globalStore.set(persistedSubjectAtom, null);
-}
-
-export function selectSubject(subject: ActiveSubject): void {
-    // leaving a channel drops a run selection that has gone cold, so coming back to it lands on live
-    // work or the fresh-run state — never the finished run that was selected last time. A live run's
-    // selection survives (it is the default anyway), and re-selecting the channel you are on is not
-    // leaving, so a re-click keeps the run it is showing.
-    const prev = globalStore.get(activeSubjectAtom);
-    if (prev != null && prev.kind === "channel" && (subject.kind !== "channel" || subject.id !== prev.id)) {
-        const cur = globalStore.get(activeRunIdAtom)[prev.id];
-        if (cur != null) {
-            const run = globalStore.get(activeChannelRunsAtom).find((r) => r.id === cur);
-            if (run != null && isTerminal(run.status)) {
-                setActiveRunId(prev.id, undefined);
-            }
-        }
-    }
-    globalStore.set(activeSubjectAtom, subject);
-    // Briefing is a synthetic subject: selecting it must not overwrite the last meaningful subject, which
-    // is what the next launch restores. Effort subjects are navigations, not restore targets — nothing
-    // persists a list of them to validate a stored id against.
-    if (subject.kind !== "briefing" && subject.kind !== "effort") {
-        globalStore.set(persistedSubjectAtom, subject);
-    }
-    if (subject.kind === "channel") {
-        fireAndForget(() => selectChannel(subject.id));
-        return;
-    }
-    if (subject.kind === "briefing") {
-        return;
-    }
-    if (subject.kind === "effort") {
-        // warm the detail cache so the Stage header can name the effort while the view mounts.
-        fireAndForget(() => loadEffortDetail("effort:" + subject.id));
-        return;
-    }
-    if (subject.kind === "dossier") {
-        loadRecordDetail(subject.id);
-        loadRecordScope(subject.id);
-    }
-}
 
 export function loadRecordScope(dossierId: string): void {
     if (globalStore.get(recordScopeAtom)[dossierId] != null) {
@@ -128,34 +75,10 @@ export async function reloadRecordScope(dossierId: string): Promise<void> {
     globalStore.set(recordRunsAtom, { ...globalStore.get(recordRunsAtom), [dossierId]: runs });
 }
 
-// keyed by subject id, not a single value: switching subjects must return each one to the state it was in
-// (spec: "the last subject you were on, exactly as you left it").
-export const recordBandOpenAtom = atom<Record<string, boolean>>({}) as PrimitiveAtom<Record<string, boolean>>;
+// keyed by channel id: each channel returns to the run it was showing
 export const activeRunIdAtom = atom<Record<string, string | undefined>>({}) as PrimitiveAtom<
     Record<string, string | undefined>
 >;
-
-// The run the Stage is showing, resolved once. Both the Stage and the context rail need it — the Stage to
-// render the run body, the rail to derive its ambient section — and this used to be resolved inline in
-// stage.tsx twice with different guards, so the two could name different runs mid-channel-switch.
-export const stageRunAtom: Atom<Run | null> = atom((get) => {
-    const subject = get(activeSubjectAtom);
-    if (subject == null || subject.kind !== "channel") {
-        return null;
-    }
-    // the runs list belongs to the channel it was filled for, which trails the active channel while its load is in
-    // flight: resolving before then would pick a run out of the previous channel's list
-    if (get(activeChannelRunsForAtom) !== subject.id) {
-        return null;
-    }
-    // a draft run is not a Run yet (the server requires a goal), so nothing should auto-resolve underneath it
-    if (get(composingRunAtom)[subject.id] ?? false) {
-        return null;
-    }
-    const runs = get(activeChannelRunsAtom);
-    const id = resolveActiveRunId(runs, get(activeRunIdAtom)[subject.id]);
-    return runs.find((r) => r.id === id) ?? null;
-});
 
 // A record's detail, keyed by dossier id — the ONLY cache of it. Both readers use this: the record
 // subject (the record the user selected) and a channel's record band (the record its run is attributed
@@ -184,25 +107,9 @@ function setRecordDetailError(dossierId: string, error: string | null): void {
     globalStore.set(recordDetailErrorAtom, next);
 }
 
-export function toggleRecordBand(subjectId: string): void {
-    const prev = globalStore.get(recordBandOpenAtom);
-    globalStore.set(recordBandOpenAtom, { ...prev, [subjectId]: !prev[subjectId] });
-}
-
 export function setActiveRunId(channelId: string, runId: string | undefined): void {
     const prev = globalStore.get(activeRunIdAtom);
     globalStore.set(activeRunIdAtom, { ...prev, [channelId]: runId });
-}
-
-// "the user is composing a new run in this channel", keyed by channel id. Sticky, because clearing the
-// active run id cannot express it: resolveActiveRunId reads undefined as "pick one for me" and lands back
-// on the most-recent non-terminal run — the very run the Talk face was steering. So while any run in a
-// channel was live, the channel's own composer could not start another one.
-export const composingRunAtom = atom<Record<string, boolean>>({}) as PrimitiveAtom<Record<string, boolean>>;
-
-export function setComposingRun(channelId: string, composing: boolean): void {
-    const prev = globalStore.get(composingRunAtom);
-    globalStore.set(composingRunAtom, { ...prev, [channelId]: composing });
 }
 
 // The cache-guarded read: a band that opens the same record twice must not refetch it. Every mutation

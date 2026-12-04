@@ -143,8 +143,6 @@ import {
     chunkMoveAtom,
     closeHubActiveTab,
     graphPeekOpenAtom,
-    noteChunkAtom,
-    readingNoteAtom,
     stepHubTab,
     toggleGraphPeek,
     toggleHubPane,
@@ -246,11 +244,7 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     !(ctx.surface === "boards" && globalStore.get(boardOwnsEscapeAtom)) &&
     // the DAG modal takes Escape itself too, and the Brief mounts it as well as Channels
     globalStore.get(dagModalStateAtom) == null &&
-    // and the Brief's Chunk sidebar: while a note is open, Escape means "back out of the
-    // note", and going home too would do both at once. Both atoms outlive the Brief, so they
-    // only count on Jarvis: elsewhere nothing draws them and Escape would do nothing at all
-    !(ctx.surface === "jarvis" && globalStore.get(noteChunkAtom) != null) &&
-    // and the plan-editing menu above it, the innermost rung of all
+    // and Hub's plan-editing menu: the atom outlives Hub, so it only counts on Jarvis, where something draws it
     !(ctx.surface === "jarvis" && globalStore.get(trackerMenuAtom) != null) &&
     // and any hand-rolled dropdown (useEscapeClose): it closes on Escape and returns focus itself
     noEscapeMenuOpen();
@@ -768,31 +762,6 @@ export function buildJarvisBindings(): Binding[] {
     const passUnless = (acted: boolean): false | void => (acted ? undefined : false);
     const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
 
-    // One rung per press: an expanded note card folds, then the sidebar closes. Only then does Escape
-    // fall through to esc-home, which is guarded on the same atom — otherwise a single press would close
-    // the note AND leave the surface.
-    const noteSidebarEscape: Binding = {
-        id: "jarvis:close-notes",
-        keys: "Escape",
-        group: "Hub",
-        label: "Back out of the Chunk sidebar",
-        when: (ctx) =>
-            onJarvis(ctx) &&
-            globalStore.get(noteChunkAtom) != null &&
-            globalStore.get(trackerMenuAtom) == null &&
-            // a modal or the graph peek above the sidebar closes first, on its own listener
-            !anyModalOpen() &&
-            !globalStore.get(graphPeekOpenAtom) &&
-            noEscapeMenuOpen(),
-        run: () => {
-            if (globalStore.get(readingNoteAtom).size > 0) {
-                globalStore.set(readingNoteAtom, new Set());
-                return;
-            }
-            globalStore.set(noteChunkAtom, null);
-        },
-    };
-
     // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else
     const trackerMenuEscape: Binding = {
         id: "jarvis:close-tracker-menu",
@@ -805,7 +774,6 @@ export function buildJarvisBindings(): Binding[] {
 
     return [
         trackerMenuEscape,
-        noteSidebarEscape,
         ...buildJarvisGraphBindings(),
         {
             id: "jarvis:new-run",

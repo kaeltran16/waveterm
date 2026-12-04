@@ -68,33 +68,6 @@ export function TicketKeyLink({
     );
 }
 
-// the comment a Jira post wrote, drawn wherever its note is read: the sidebar's note card and the activity feed
-export function JiraCommentLink({
-    url,
-    label = "View comment ↗",
-    className,
-}: {
-    url: string;
-    label?: string;
-    className?: string;
-}) {
-    return (
-        <a
-            href={url}
-            title="Open the comment in Jira"
-            data-jarvis-jira-comment-link
-            onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openLink(url);
-            }}
-            className={cn("text-accent-soft hover:text-accent", className)}
-        >
-            {label}
-        </a>
-    );
-}
-
 export function TicketBar({ oref }: { oref: string }) {
     const effort = useAtomValue(effortDetailAtom).get(oref);
     const site = useAtomValue(getSettingsKeyAtom("jira:site"));

@@ -19,38 +19,26 @@ import {
 } from "@/app/view/agents/workspacestore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { EffortIndex } from "./briefrows";
-import type { RowRename } from "./sidebarnotes";
 
 // The project the Profile window (run defaults) is open on: null closed, "" on the window's own first pick.
 // Module-level for the peek's reason: the palette opens it on a project across the surface flip to Jarvis.
 export const briefProfileAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
-// The Brief's inline tracker: the chunk row whose note trail the sidebar is showing, and the keys of the
-// note cards toggled open. Here rather than inside briefsurface because Escape has to claim them ahead of
-// esc-home (bindings.ts), the same way the Vault's reader overlay does — a single press must close the
-// note you are reading, not the note AND the surface.
-export const noteChunkAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
-export const readingNoteAtom = atom<Set<string>>(new Set<string>()) as PrimitiveAtom<Set<string>>;
-// The last tracker row rename that landed, so the Chunk sidebar can tell its chunk being renamed (keep the
-// draft) from a move to another chunk (drop it): a rename changes the row id the sidebar is keyed on.
-export const lastRowRenameAtom = atom<RowRename | null>(null) as PrimitiveAtom<RowRename | null>;
-
-// The one open plan-editing menu (a chunk's status menu or a stage's actions), by row id. Here for the
-// same reason: it is the innermost Escape layer, and the dispatcher runs on window capture ahead of any
-// listener the menu could register itself.
+// The one open plan-editing menu (a chunk's status menu or a stage's actions), by row id. Here rather than inside
+// Plan because Escape has to claim it ahead of esc-home (bindings.ts): it is the innermost Escape layer, and the
+// dispatcher runs on window capture ahead of any listener the menu could register itself.
 export const trackerMenuAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
 
-// Alt+↑/↓ moves the chunk under the Brief cursor. The Brief publishes the handler while the cursor is on
-// a chunk, because only it holds the plan the move is computed against.
+// Alt+↑/↓ moves Plan's open chunk. Plan publishes the handler while it shows one, because only it holds the plan
+// the move is computed against.
 export const chunkMoveAtom = atom<((dir: "up" | "down") => void) | null>(null) as PrimitiveAtom<
     ((dir: "up" | "down") => void) | null
 >;
 
-// Opens a chunk in the Brief's inline tracker from outside it (the CDP scenarios). The Brief publishes the
-// handler, because only it holds the cursor and the stage overrides the reveal writes to.
-export const briefRevealChunkAtom = atom<((effortOref: string, chunk: string) => void) | null>(null) as PrimitiveAtom<
-    ((effortOref: string, chunk: string) => void) | null
->;
+// Rename or Details asked of an initiative from outside its tab (the index row's menu): the tab opens, then its head
+// starts the edit and clears the request
+export type InitiativeEdit = { effortId: string; edit: "rename" | "details" };
+export const hubInitiativeEditAtom = atom<InitiativeEdit | null>(null) as PrimitiveAtom<InitiativeEdit | null>;
 
 // The graph peek overlay. Session-scoped, not persisted: a peek is a momentary look at one object's
 // neighbourhood, so reopening the app on top of one would be reopening a destination it is not.

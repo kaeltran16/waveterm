@@ -4,27 +4,38 @@
 // Hub's Initiative tab: the initiative's head, then its Timeline or its Plan. The Agent surface and the Cockpit zoom
 // draw the conductor overview instead (workspaceinitiativetab.tsx).
 
-import { cardVariants, indicatorSlide } from "@/app/element/motiontokens";
+import { cardVariants, indicatorSlide, microFade } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
 import { ViewSwap } from "@/app/element/viewswap";
-import { atoms } from "@/app/store/global";
+import { atoms, getApi } from "@/app/store/global";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import type { WaitCard } from "@/app/view/agents/initiativeoverviewmodel";
+import type { InitiativeOverview, WaitCard } from "@/app/view/agents/initiativeoverviewmodel";
+import { projectListAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, tabKey, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import { Header, useOverview } from "@/app/view/agents/workspaceoverview";
-import { openWorkspaceTab, updateWorkspaceTab } from "@/app/view/agents/workspacestore";
+import { closeWorkspaceTab, openWorkspaceTab, updateWorkspaceTab } from "@/app/view/agents/workspacestore";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { useAtom, useAtomValue } from "jotai";
+import { Check, Ellipsis } from "lucide-react";
 import { AnimatePresence, motion, type Transition } from "motion/react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AutonomyBandView } from "./autonomyband";
+import { effortOps, moveToProjectItems, mutationRunner, type MutationDeps } from "./briefmutations";
+import { showInitiativeMenu } from "./briefprimitives";
 import { SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
+import { EffortCreateForm } from "./effortcreateform";
+import * as effortstore from "./effortstore";
 import { effortDetailAtom, loadEffortDetail, setChunkStatus } from "./effortstore";
 import { HubPlanView } from "./hubplanview";
 import { PinnedLines, TimelineFeed, useHubTimeline, type TimelineActions } from "./hubtimeline";
+import { workOnInitiative } from "./initiativeworkaction";
+import { hubInitiativeEditAtom } from "./jarvisstore";
+import { footerPosted, jiraPostOpenAtom } from "./jirapost";
+import { JiraPostDialog } from "./jirapostdialog";
 import { openTarget } from "./openref";
 import { ALWAYS_REFETCH } from "./peek/peekeffort";
+import { TicketBar } from "./ticketbarview";
 
 type InitiativeTab = Extract<WorkspaceTab, { kind: "initiative" }>;
 type View = NonNullable<InitiativeTab["view"]>;
@@ -33,6 +44,10 @@ const INSTANT: Transition = { duration: 0 };
 const PAUSED = "paused";
 const BLOCKED = "blocked";
 const PENDING = "pending";
+const ARCHIVED = "archived";
+const EFFORT_PREFIX = "effort:";
+
+const FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent";
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -83,7 +98,13 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
             className="@container flex min-h-0 flex-1 flex-col"
         >
             <div className="flex min-h-0 flex-1 flex-col gap-[14px] overflow-y-auto px-[18px] py-[16px]">
-                <Header o={o} />
+                <InitiativeHead
+                    model={model}
+                    effort={effort}
+                    o={o}
+                    onActivity={() => updateWorkspaceTab(HUB_PANE, key, { view: "timeline" })}
+                />
+                <TicketBar oref={oref} />
                 {conducted ? (
                     <AutonomyBandView
                         model={model}
@@ -116,6 +137,234 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
                 </ViewSwap>
             </div>
         </div>
+    );
+}
+
+// the newest note on any chunk, which Work on's prompt picks up from
+function lastNote(effort: Effort): EffortLastNote | undefined {
+    let last: EffortLastNote | undefined;
+    for (const c of effort.chunks) {
+        for (const n of c.notes ?? []) {
+            if (last == null || n.ts > last.ts) {
+                last = { ts: n.ts, text: n.text, chunk: c.label };
+            }
+        }
+    }
+    return last;
+}
+
+// The head: the header with its title editable in place and the initiative's menu after the badge (spec decision 11),
+// the delete confirm under it, and the Details form and Jira post dialog the menu opens
+function InitiativeHead({
+    model,
+    effort,
+    o,
+    onActivity,
+}: {
+    model: AgentsViewModel;
+    effort: Effort;
+    o: InitiativeOverview;
+    onActivity: () => void;
+}) {
+    const oref = EFFORT_PREFIX + effort.oid;
+    const [renaming, setRenaming] = useState<string | null>(null);
+    const [details, setDetails] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [postOpen, setPostOpen] = useAtom(jiraPostOpenAtom);
+    const [edit, setEdit] = useAtom(hubInitiativeEditAtom);
+    const projects = useAtomValue(projectListAtom);
+    const run = useMemo(() => mutationRunner(setError), []);
+    // a dialog left open would come back the next time any initiative opens
+    useEffect(() => () => setPostOpen(null), [setPostOpen]);
+    // the index row's menu asks for Rename or Details after opening this tab; one asked of another initiative was left
+    // when the user moved on before that tab loaded, so it is dropped rather than kept to surprise them later
+    useEffect(() => {
+        if (edit == null) {
+            return;
+        }
+        setEdit(null);
+        if (edit.effortId !== effort.oid) {
+            return;
+        }
+        if (edit.edit === "rename") {
+            setRenaming(effort.title);
+        } else {
+            setDetails(true);
+        }
+    }, [edit, effort.oid, effort.title, setEdit]);
+    const deps: MutationDeps = {
+        store: effortstore,
+        undo: briefUndo,
+        run,
+        setError,
+        // a deleted initiative's tab goes with it
+        closeInitiative: () => closeWorkspaceTab(HUB_PANE, tabKey({ kind: "initiative", effortId: effort.oid })),
+    };
+    const commitRename = () => {
+        const next = renaming?.trim() ?? "";
+        setRenaming(null);
+        if (next !== "" && next !== effort.title) {
+            run(() => effortstore.renameEffort(oref, next));
+        }
+    };
+    const ops = effortOps(deps, oref, effort.title, effort.status);
+    const openMenu = (ev: React.MouseEvent) =>
+        showInitiativeMenu({ oid: effort.oid, title: effort.title }, ev, {
+            work:
+                effort.status !== ARCHIVED
+                    ? () =>
+                          void workOnInitiative(model, {
+                              oref,
+                              title: effort.title,
+                              project: effort.project,
+                              lastnote: lastNote(effort),
+                          })
+                    : undefined,
+            openActivity: onActivity,
+            rename: () => setRenaming(effort.title),
+            details: () => setDetails(true),
+            move: moveToProjectItems(
+                deps,
+                oref,
+                effort.project ?? "",
+                projects.map((p) => p.name)
+            ),
+            postToJira: effort.ticket ? () => setPostOpen(oref) : undefined,
+            // Delete asks first here: the tab it closes is what the user was reading
+            status: { value: effort.status, ops: { ...ops, remove: () => setConfirming(true) } },
+        });
+    const titleSlot =
+        renaming != null ? (
+            <input
+                autoFocus
+                data-jarvis-rename-input
+                aria-label="Initiative title"
+                value={renaming}
+                onChange={(e) => setRenaming(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                        e.currentTarget.blur();
+                    } else if (e.key === "Escape") {
+                        e.stopPropagation();
+                        setRenaming(null);
+                    }
+                }}
+                className="min-w-0 flex-1 rounded-[6px] border border-accent/60 bg-background px-[7px] py-0.5 text-[15px] font-semibold text-ink-hi outline-none"
+            />
+        ) : undefined;
+    const menu = (
+        <button
+            type="button"
+            data-hub-initiative-menu
+            aria-label="Initiative actions"
+            title="Initiative actions"
+            onClick={openMenu}
+            className={cn(
+                "flex h-6 w-6 flex-none cursor-pointer items-center justify-center rounded-[6px] border border-transparent text-ink-mid hover:border-edge-mid hover:text-ink-hi",
+                FOCUS
+            )}
+        >
+            <Ellipsis size={15} aria-hidden />
+        </button>
+    );
+    const total = effort.chunks.length;
+    return (
+        <>
+            <Header o={o} titleSlot={titleSlot} menu={menu} />
+            <JiraPosted lastPost={effort.ticket ? effort.jira?.lastpost : undefined} />
+            {error != null ? <p className="text-[11.5px] text-error">{error}</p> : null}
+            {confirming ? (
+                <div
+                    data-jarvis-delete-confirm
+                    className="flex flex-none items-center gap-2 rounded-[7px] border border-error/40 bg-error/10 py-[5px] pl-3 pr-1.5"
+                >
+                    <span className="min-w-0 flex-1 text-[12px] text-error-soft">
+                        Delete this initiative, its {total} chunk{total === 1 ? "" : "s"} and their notes?
+                    </span>
+                    <button
+                        type="button"
+                        onClick={() => setConfirming(false)}
+                        className={cn(
+                            "cursor-pointer rounded-[5px] border border-edge-mid bg-surface-raised px-2 py-0.5 font-mono text-[10.5px] text-secondary hover:text-primary",
+                            FOCUS
+                        )}
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        type="button"
+                        data-jarvis-delete-confirm-go
+                        onClick={() => {
+                            setConfirming(false);
+                            ops.remove();
+                        }}
+                        className={cn(
+                            "cursor-pointer rounded-[5px] bg-error px-[9px] py-[3px] font-mono text-[10.5px] font-bold text-background",
+                            FOCUS
+                        )}
+                    >
+                        Delete
+                    </button>
+                </div>
+            ) : null}
+            {details ? (
+                <EffortCreateForm
+                    model={model}
+                    onClose={() => setDetails(false)}
+                    edit={{
+                        oref,
+                        details: {
+                            title: effort.title,
+                            project: effort.project ?? "",
+                            ticket: effort.ticket ?? "",
+                            parent: effort.parentoid ?? "",
+                        },
+                    }}
+                />
+            ) : null}
+            {effort.ticket ? (
+                <JiraPostDialog
+                    oref={oref}
+                    open={postOpen === oref}
+                    ticket={effort.ticket}
+                    onClose={() => setPostOpen(null)}
+                    // lazy, as the in-place plan's was: the settings action pulls the Jira settings view
+                    onConnectJira={() =>
+                        fireAndForget(() => import("./jiraactions").then((m) => m.openJiraSettings(model)))
+                    }
+                />
+            ) : null}
+        </>
+    );
+}
+
+// the last progress post the menu's Post to Jira made, linking its comment; a later post trades the line in place
+function JiraPosted({ lastPost }: { lastPost: EffortJiraPost | undefined }) {
+    return (
+        <AnimatePresence initial={false} mode="wait">
+            {lastPost != null ? (
+                <motion.button
+                    key={lastPost.ts}
+                    type="button"
+                    data-jarvis-jira-posted
+                    title="Open the comment in Jira"
+                    variants={microFade}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    onClick={() => getApi().openExternal(lastPost.commenturl)}
+                    className={cn(
+                        "flex flex-none cursor-pointer items-center gap-[5px] self-start text-[11.5px] text-secondary hover:text-primary",
+                        FOCUS
+                    )}
+                >
+                    <Check size={11} strokeWidth={2.4} aria-hidden className="text-success" />
+                    {footerPosted(lastPost, Date.now())}
+                </motion.button>
+            ) : null}
+        </AnimatePresence>
     );
 }
 

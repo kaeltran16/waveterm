@@ -10,7 +10,7 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import type { AddressHint } from "./address";
 import { heldRecordLoads } from "./briefpeekview";
 import { openHubTab } from "./jarvisstore";
-import { activeSubjectAtom, loadRecordDetail, recordDetailAtom, recordDetailErrorAtom } from "./jarvissubjectstore";
+import { loadRecordDetail, recordDetailAtom, recordDetailErrorAtom } from "./jarvissubjectstore";
 import { openAddress, peekAddress } from "./openref";
 import { peekItemAtom, startPeek, type PeekTarget } from "./peekstore";
 import { landOn } from "./returnsurface";
@@ -54,7 +54,6 @@ export function installLinkingDevHooks(model: AgentsViewModel): void {
     };
     w.__peekProbe = () => ({
         surface: globalStore.get(model.surfaceAtom),
-        subject: globalStore.get(activeSubjectAtom),
         peekItem: globalStore.get(peekItemAtom),
     });
 }

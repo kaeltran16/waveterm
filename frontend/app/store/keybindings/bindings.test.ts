@@ -6,7 +6,6 @@ import { RESMON_UI_INITIAL } from "@/app/cockpit/resmon";
 import { resmonOpenAtom, resmonSnapshotAtom, resmonUiAtom } from "@/app/cockpit/resmonstore";
 import { cheatsheetOpenAtom } from "@/app/cockpit/shortcuts-cheatsheet";
 import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
-import { registerModal } from "@/app/modals/modalstack";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { confirmCloseSession } from "@/app/view/agents/agentactions";
@@ -91,7 +90,6 @@ import {
     chunkMoveAtom,
     graphPeekOpenAtom,
     hubNarrowAtom,
-    noteChunkAtom,
     openHubTab,
     trackerMenuAtom,
 } from "@/app/view/jarvis/jarvisstore";
@@ -499,7 +497,6 @@ describe("Escape bindings yield to an open useEscapeClose menu", () => {
         globalStore.set(shellTaskPeekAtom, null);
         globalStore.set(historyFiltersAtom, NO_FILTERS);
         globalStore.set(diffScopeAtom, null);
-        globalStore.set(noteChunkAtom, null);
         globalStore.set(trackerMenuAtom, null);
     });
 
@@ -540,12 +537,6 @@ describe("Escape bindings yield to an open useEscapeClose menu", () => {
         globalStore.set(diffScopeAtom, compare);
         const b = buildFilesBindings().find((x) => x.id === "files:exit-compare")!;
         yields(b.when!, filesCtx);
-    });
-
-    it("jarvis:close-notes", () => {
-        globalStore.set(noteChunkAtom, "chunk-1");
-        const b = buildJarvisBindings().find((x) => x.id === "jarvis:close-notes")!;
-        yields(b.when!, jarvisCtx);
     });
 
     it("jarvis:close-tracker-menu", () => {
@@ -1965,7 +1956,6 @@ describe("global bindings", () => {
     beforeEach(() => globalStore.set(diffScopeAtom, null));
     afterEach(() => {
         globalStore.set(historyFiltersAtom, NO_FILTERS);
-        globalStore.set(noteChunkAtom, null);
         globalStore.set(trackerMenuAtom, null);
         globalStore.set(cheatsheetOpenAtom, false);
         vi.mocked(launchPiTab).mockClear();
@@ -2136,26 +2126,21 @@ describe("global bindings", () => {
             expect(b.when!(at("usage"))).toBe(true);
         });
 
-        it("stands down while the Brief's Chunk sidebar or plan menu is open", () => {
+        it("stands down while Hub's plan menu is open", () => {
             const b = build().find("surface:back-home");
             const jarvis = at("jarvis");
-            globalStore.set(noteChunkAtom, "chunk-1");
-            expect(b.when!(jarvis)).toBe(false);
-            globalStore.set(noteChunkAtom, null);
             globalStore.set(trackerMenuAtom, "menu-1");
             expect(b.when!(jarvis)).toBe(false);
             globalStore.set(trackerMenuAtom, null);
             expect(b.when!(jarvis)).toBe(true);
         });
 
-        it("a Chunk sidebar or plan menu left set on Jarvis does not hold Escape on other surfaces", () => {
+        it("a plan menu left set on Jarvis does not hold Escape on other surfaces", () => {
             const b = build().find("surface:back-home");
-            globalStore.set(noteChunkAtom, "chunk-1");
             globalStore.set(trackerMenuAtom, "menu-1");
             for (const s of ["sessions", "files", "usage", "code"] as const) {
                 expect(b.when!(at(s))).toBe(true);
             }
-            globalStore.set(noteChunkAtom, null);
             globalStore.set(trackerMenuAtom, null);
         });
 
@@ -2231,35 +2216,10 @@ describe("Jarvis keys, the surface's own controls", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         globalStore.set(graphPeekOpenAtom, false);
-        globalStore.set(noteChunkAtom, null);
         globalStore.set(trackerMenuAtom, null);
         globalStore.set(chunkMoveAtom, null);
         globalStore.set(hubNarrowAtom, false);
         stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
-    });
-
-    it("closing the Chunk sidebar is live only on the Jarvis surface, with a note open and no plan menu", () => {
-        const b = find("jarvis:close-notes");
-        globalStore.set(noteChunkAtom, "chunk-1");
-        expect(b.when!(jarvis)).toBe(true);
-        expect(b.when!({ ...jarvis, surface: "cockpit" })).toBe(false);
-        globalStore.set(trackerMenuAtom, "menu-1");
-        expect(b.when!(jarvis)).toBe(false);
-        globalStore.set(trackerMenuAtom, null);
-        globalStore.set(noteChunkAtom, null);
-        expect(b.when!(jarvis)).toBe(false);
-    });
-
-    it("closing the Chunk sidebar stands down under a modal or the graph peek", () => {
-        const b = find("jarvis:close-notes");
-        globalStore.set(noteChunkAtom, "chunk-1");
-        const unregister = registerModal("sheet");
-        expect(b.when!(jarvis)).toBe(false);
-        unregister();
-        globalStore.set(graphPeekOpenAtom, true);
-        expect(b.when!(jarvis)).toBe(false);
-        globalStore.set(graphPeekOpenAtom, false);
-        expect(b.when!(jarvis)).toBe(true);
     });
 
     it("the plan menu's Escape is live only on the Jarvis surface, and closes the menu", () => {

@@ -199,7 +199,7 @@ async function statesStep(h) {
         return { pills, still, walk, cursor, cursorTitle: title(rows()[at()]) };
     `);
     await h.shot("cdp-shots/hub-initiatives-3-states-cursor.png");
-    // renaming puts the field in the title's place and takes the actions off its width
+    // the row's Rename opens the initiative's tab and puts the field in its header's title, the row left as it was
     const renaming = await lookEval(h, `${LIB}
         const r = row(fx.blocked);
         await seedPlan("effort:hub-time-in-state");
@@ -212,11 +212,11 @@ async function statesStep(h) {
         const item = globalStore.get(contextMenuAtom)?.items.find((i) => i.label === "Rename");
         closeContextMenu();
         item?.click();
-        await until(() => document.querySelector("[data-jarvis-rename-input]") != null, 3000);
+        await until(() => document.querySelector("[data-hub-initiative] [data-jarvis-rename-input]") != null, 3000);
         await nap(${SETTLE_MS});
-        const input = document.querySelector("[data-jarvis-rename-input]");
-        const host = input?.closest('[data-jarvis-brief-row="initiative"]');
-        return { value: input?.value ?? null, word: flat(host?.querySelector("[data-jarvis-initiative-word]")), acts: host?.querySelector("[data-jarvis-initiative-actions]") != null };
+        const input = document.querySelector("[data-hub-initiative] [data-jarvis-rename-input]");
+        const r2 = row(fx.blocked);
+        return { value: input?.value ?? null, word: flat(r2?.querySelector("[data-jarvis-initiative-word]")), title: title(r2) };
     `);
     await h.shot("cdp-shots/hub-initiatives-3-states-renaming.png");
     const opened = await lookEval(h, `${LIB}
@@ -225,16 +225,14 @@ async function statesStep(h) {
         await nap(300);
         const r = row(fx.blocked);
         const out = {
-            expanded: r.getAttribute("aria-expanded"),
+            selected: r.getAttribute("aria-pressed"),
             fill: getComputedStyle(r).backgroundColor === colour("bg-surface-selected", "backgroundColor"),
-            plan: document.querySelectorAll("[data-jarvis-tracker-chunk]").length,
+            tab: document.querySelector('[data-hub-initiative="hub-time-in-state"]') != null,
         };
         return out;
     `);
     await h.shot("cdp-shots/hub-initiatives-3-states-opened.png");
     const archived = await lookEval(h, `${LIB}
-        row(fx.blocked).click();
-        await nap(${SETTLE_MS});
         archivedBtn().click();
         await nap(${SETTLE_MS});
         const r = row("Memory vault migration");
@@ -275,10 +273,10 @@ async function statesStep(h) {
             Object.entries(PILLS).every(([t, want]) => pills[t]?.pill === want && pills[t].mark && pills[t].line !== "" && pills[t].acts.length === 0) &&
             renaming.value === fx.blocked &&
             renaming.word === "1 blocked" &&
-            !renaming.acts &&
-            opened.expanded === "true" &&
+            renaming.title === fx.blocked &&
+            opened.selected === "true" &&
             opened.fill &&
-            opened.plan > 0 &&
+            opened.tab &&
             archived?.word === "archived" &&
             archived.age === "9d" &&
             archived.next === "" &&
@@ -324,22 +322,29 @@ async function moreOpenStep(h) {
 }
 
 async function revealStep(h) {
-    // the run sheet's chunk link and a waiting chunk both reveal through this
+    // a run row's chunk link and a waiting chunk both land through the router's chunk target
     const reveal = (oid, chunk) =>
         lookEval(h, `${LIB}
-            const { briefRevealChunkAtom } = await mod("app/view/jarvis/jarvisstore.ts");
+            const O = await mod("app/view/jarvis/openref.ts");
+            // the app's one AgentsViewModel, above the nav rail
+            const nav = document.querySelector("nav");
+            const fiber = nav && Object.keys(nav).find((k) => k.startsWith("__reactFiber$"));
+            let model = null;
+            for (let f = fiber ? nav[fiber] : null; f && model == null; f = f.return) if (f.memoizedProps?.model?.pendingLaunchesAtom) model = f.memoizedProps.model;
             await seedPlan("effort:${oid}");
-            globalStore.get(briefRevealChunkAtom)("effort:${oid}", ${JSON.stringify(chunk)});
-            // a chunk row under the cursor is the pressed one
-            const landed = () => document.querySelector('[data-jarvis-tracker-chunk][aria-pressed="true"]');
-            await until(() => landed() != null, 4000);
+            const result = await O.openTarget(model, { kind: "effort", effortId: ${JSON.stringify(oid)}, chunk: ${JSON.stringify(chunk)} });
+            const openChunk = () => [...document.querySelectorAll('[data-hub-initiative="${oid}"] [data-hub-plan] button[aria-expanded="true"]')].map(flat)[0] ?? null;
+            const cursorRow = () => rows().find((r) => r.dataset.jarvisBriefCursor === "true");
+            await until(() => openChunk() != null && cursorRow() != null, 4000);
             await nap(${SETTLE_MS});
-            const at = landed();
+            const at = cursorRow();
             const b = at?.getBoundingClientRect();
             const scroll = document.querySelector("[data-jarvis-brief-scroll]").getBoundingClientRect();
             return {
-                cursor: at?.dataset.jarvisTrackerChunk ?? null,
-                open: title(rows().find((r) => r.getAttribute("aria-expanded") === "true")),
+                landed: result?.ok === true,
+                chunk: openChunk(),
+                cursor: title(at),
+                selected: at?.getAttribute("aria-pressed") ?? null,
                 inView: b != null && b.top >= scroll.top && b.bottom <= scroll.bottom,
                 control: flat(more(fx.busyProject)),
                 folded: flat(foldedLine()),
@@ -349,7 +354,8 @@ async function revealStep(h) {
     const folded = await reveal("hub-dotfiles", "next 1");
     await h.shot("cdp-shots/hub-initiatives-5-reveal.png");
     const after = await lookEval(h, `${LIB}
-        rows().find((r) => r.getAttribute("aria-expanded") === "true")?.click();
+        const W = await mod("app/view/agents/workspacestore.ts");
+        for (const id of ["hub-usage-attr", "hub-dotfiles", "hub-time-in-state"]) W.closeWorkspaceTab("hub", "initiative:" + id);
         await nap(${SETTLE_MS});
         await toggleMore(fx.busyProject, "less");
         foldedLine().querySelector("button").click();
@@ -357,14 +363,18 @@ async function revealStep(h) {
         return groups();
     `);
     return {
-        step: "5. revealing an initiative behind +N more or the folded projects opens it and lands the cursor on it",
+        step: "5. a chunk landing on an initiative behind +N more or the folded projects opens its tab on Plan with the chunk open, reveals its row selected and lands the cursor on it",
         ok:
-            grouped.cursor === "Link a run to its chunk" &&
-            grouped.open === REST &&
+            grouped.landed &&
+            grouped.chunk?.includes("Link a run to its chunk") &&
+            grouped.cursor === REST &&
+            grouped.selected === "true" &&
             grouped.inView &&
             grouped.control === "Show less" &&
-            folded.cursor === "next 1" &&
-            folded.open === "Shell profile split" &&
+            folded.landed &&
+            folded.chunk?.includes("next 1") &&
+            folded.cursor === "Shell profile split" &&
+            folded.selected === "true" &&
             folded.inView &&
             folded.folded === "Show fewer projects" &&
             JSON.stringify(after) === JSON.stringify(GROUPS),

@@ -43,7 +43,7 @@ import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { boardOwnsEscapeAtom } from "@/app/view/boards/boardstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
-import { chunkMoveAtom, graphPeekOpenAtom, noteChunkAtom, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
+import { chunkMoveAtom, graphPeekOpenAtom, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
@@ -58,10 +58,8 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     compareOnAtom, // buildFilesBindings: on/inCompare/inHistory/filtering, surface:back-home
     historyFiltersAtom, // buildFilesBindings: filtering, surface:back-home
     graphPeekOpenAtom, // buildJarvisBindings: onStage, surface:back-home
-    noteChunkAtom, // buildJarvisBindings: jarvis:close-notes, and surface:back-home yields to it
     chunkMoveAtom, // buildJarvisBindings: jarvis:chunk-up / jarvis:chunk-down
-    trackerMenuAtom, // buildJarvisBindings: jarvis:close-tracker-menu, jarvis:close-notes, jarvis:pane-*, surface:back-home
-    // (readingNoteAtom is deliberately absent: jarvis:close-notes reads it in run(), never in when())
+    trackerMenuAtom, // buildJarvisBindings: jarvis:close-tracker-menu, jarvis:pane-*, surface:back-home
     autonomyPanelOpenAtom, // surface:back-home
     petPeekOpenAtom, // surface:back-home
     dagModalStateAtom, // surface:back-home

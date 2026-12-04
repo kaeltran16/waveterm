@@ -59,12 +59,28 @@ const LABEL_INK: Record<OverviewMarker, string> = {
     dash: "text-ink-mid",
 };
 
-export function TitleRow({ title, badge }: { title: string; badge: string }) {
+// titleSlot replaces the title in place (Hub's rename field), menu follows the badge (Hub's initiative menu)
+export function TitleRow({
+    title,
+    badge,
+    titleSlot,
+    menu,
+}: {
+    title: string;
+    badge: string;
+    titleSlot?: ReactNode;
+    menu?: ReactNode;
+}) {
     return (
         <div className="flex flex-none items-center gap-[10px] @max-[420px]:gap-2">
-            <span className="min-w-0 flex-1 truncate text-[15.5px] font-semibold text-ink-hi @max-[420px]:text-[15px]">
-                {title}
-            </span>
+            {titleSlot ?? (
+                <span
+                    data-workspace-initiative-title
+                    className="min-w-0 flex-1 truncate text-[15.5px] font-semibold text-ink-hi @max-[420px]:text-[15px]"
+                >
+                    {title}
+                </span>
+            )}
             <span
                 data-workspace-initiative-badge
                 className={cn(
@@ -74,6 +90,7 @@ export function TitleRow({ title, badge }: { title: string; badge: string }) {
             >
                 {badge}
             </span>
+            {menu}
         </div>
     );
 }
@@ -193,10 +210,10 @@ export function InitiativeOverviewView({
     );
 }
 
-export function Header({ o }: { o: InitiativeOverview }) {
+export function Header({ o, titleSlot, menu }: { o: InitiativeOverview; titleSlot?: ReactNode; menu?: ReactNode }) {
     return (
         <div className="flex flex-none flex-col gap-[9px]">
-            <TitleRow title={o.title} badge={o.badge} />
+            <TitleRow title={o.title} badge={o.badge} titleSlot={titleSlot} menu={menu} />
             <div className="flex min-w-0 items-baseline gap-2">
                 <span
                     data-workspace-initiative-progress

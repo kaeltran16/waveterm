@@ -95,9 +95,8 @@ export function HubPlanView({ model, effort, tab }: HubPlanViewProps) {
             undo: briefUndo,
             run,
             setError,
-            // Plan deletes no initiative and keys nothing by a chunk's row id
+            // Plan deletes no initiative
             closeInitiative: () => {},
-            rowRenamed: () => {},
         };
         return trackerEdits(deps, { oref, effort, chunks, pendingDeletes: pending, ui: NO_UI });
     }, [oref, effort, chunks, pending, run]);

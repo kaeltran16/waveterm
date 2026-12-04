@@ -3,9 +3,8 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { buildAttentionQueue, type RunRow } from "./briefingmodel";
-import { briefListNav, cursorAction, historyRows, resolveBriefCursor, trayRows } from "./briefnav";
-import { lineOpenTarget, type BriefLine, type LineTarget } from "./briefrows";
-import type { TrackerRow } from "./inlinetracker";
+import { briefListNav, historyRows, resolveBriefCursor, trayRows } from "./briefnav";
+import { lineOpenTarget, type BriefLine } from "./briefrows";
 
 describe("resolveBriefCursor", () => {
     it("keeps a cursor that still names a row", () => {
@@ -26,7 +25,6 @@ describe("resolveBriefCursor", () => {
 });
 
 const line = (id: string, over: Partial<BriefLine> = {}) => ({ id, target: null, ...over }) as BriefLine;
-const lineRow = (l: BriefLine): TrackerRow => ({ kind: "line", id: l.id, line: l, expanded: false });
 
 describe("historyRows", () => {
     const row = (id: string, over: Partial<BriefLine> = {}) =>
@@ -68,45 +66,13 @@ describe("historyRows", () => {
     });
 });
 
-describe("cursorAction", () => {
-    it("selects a chunk", () => {
-        const row: TrackerRow = {
-            kind: "chunk",
-            id: "initiatives:effort:e/chunk:a",
-            oref: "effort:e",
-            row: { label: "a", status: "pending", stage: "", tone: "pending", trail: [], workrefs: [] },
-            notes: 0,
-            next: false,
-            posted: false,
-        };
-        expect(cursorAction(row)).toEqual({ kind: "select-chunk", id: row.id });
-    });
-
-    it("expands an initiative in place instead of opening it", () => {
-        const l = line("initiatives:effort:e", { target: { oref: "effort:e" } });
-        expect(cursorAction(lineRow(l))).toEqual({ kind: "toggle-initiative", id: l.id });
-    });
-
-    it("opens any other row's target, and does nothing for a row with none", () => {
-        const target: LineTarget = { oref: "run:r" };
-        expect(cursorAction(lineRow(line("sessions:r", { target })))).toEqual({ kind: "open", target });
-        expect(cursorAction(lineRow(line("sessions:r")))).toBeNull();
-    });
-
-    it("does nothing on a plan's stage or facts row, or with no cursor", () => {
-        expect(cursorAction({ kind: "facts", id: "f", oref: "effort:e", count: "1/2" })).toBeNull();
-        expect(cursorAction(null)).toBeNull();
-    });
-});
-
 describe("briefListNav", () => {
     const base = {
         navIds: ["a", "b"],
         cursor: "a",
         setCursor: vi.fn(),
-        cursorRow: lineRow(line("a")),
+        cursorLine: line("a", { target: { oref: "run:a" } }),
         activate: vi.fn(),
-        cursorTarget: { oref: "run:a" } as LineTarget,
     };
 
     it("walks every drawn row, with Enter and Space live", () => {
@@ -114,12 +80,22 @@ describe("briefListNav", () => {
         expect(c.navigableIds).toEqual(["a", "b"]);
         expect(c.cursorId).toBe("a");
         expect(c.activate).toBe(base.activate);
-        expect(c.peekTarget?.()).toEqual(lineOpenTarget(base.cursorTarget));
+        expect(c.peekTarget?.()).toEqual(lineOpenTarget({ oref: "run:a" }));
         expect(c.peekTarget?.()).not.toBeNull();
     });
 
-    it("leaves Enter alone with no row under the cursor", () => {
-        expect(briefListNav({ ...base, cursorRow: null }).activate).toBeUndefined();
+    // an initiative opens its tab in Hub's pane like every other row: it no longer expands in place
+    it("opens an initiative row's target, as any other row's", () => {
+        const c = briefListNav({ ...base, cursorLine: line("initiatives:effort:e", { target: { oref: "effort:e" } }) });
+        expect(c.activate).toBe(base.activate);
+        expect(c.peekTarget?.()).toEqual({ kind: "effort", effortId: "e" });
+    });
+
+    it.each([
+        ["no row under the cursor", null],
+        ["a row that opens nothing", line("sessions:r")],
+    ])("leaves Enter alone with %s", (_name, cursorLine) => {
+        expect(briefListNav({ ...base, cursorLine }).activate).toBeUndefined();
     });
 });
 

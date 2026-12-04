@@ -10,7 +10,6 @@ import {
     stageMoveTarget,
     stageRunLabels,
     stageRuns,
-    stepChunk,
 } from "./trackeredit";
 
 const c = (label: string, stage = "") => ({ label, stage });
@@ -93,16 +92,5 @@ describe("chunkRef", () => {
     });
     it("keeps an all-digit label that is no chunk's as it is", () => {
         expect(chunkRef([c("a")], "7")).toBe("7");
-    });
-});
-
-describe("stepChunk", () => {
-    it("steps across runs and reports the run to open", () => {
-        expect(stepChunk(plan, "b", "next")).toEqual({ label: "c", runAt: 1 });
-        expect(stepChunk(plan, "c", "prev")).toEqual({ label: "b", runAt: 0 });
-    });
-    it("is null past either end", () => {
-        expect(stepChunk(plan, "a", "prev")).toBeNull();
-        expect(stepChunk(plan, "d", "next")).toBeNull();
     });
 });

@@ -1265,6 +1265,35 @@ export const LOOK_LIB = `
 export const lookEval = (h, body) => h.ev(`(async () => { ${LOOK_LIB} ${body} })()`);
 export const lookShot = (name) => `cdp-shots/look-${name}.png`;
 
+// Hub's Initiative tab (hubinitiativetab.tsx) of the initiative titled `title`, as a page expression
+export const initiativeTabOf = (title) =>
+    `([...document.querySelectorAll('[data-hub-initiative]')].find((t) => t.querySelector('[data-workspace-initiative-title]')?.textContent === ${JSON.stringify(title)}) ?? null)`;
+const initiativeRowOf = (title) =>
+    `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
+
+// an initiative opens as Hub's tab from its row in the index; true once the tab draws it
+export async function openInitiativeTab(h, title, ms = 8000) {
+    if (await h.ev(`${initiativeTabOf(title)} != null`)) return true;
+    await h.ev(`${initiativeRowOf(title)}?.click()`);
+    return polishWaitFor(h, `${initiativeTabOf(title)} != null`, ms);
+}
+
+// picks an item of the tab header's initiative menu, opening the tab first; the menu is a context menu, so its items
+// are read from contextMenuAtom. False when the tab or the item is missing
+export async function pickInitiativeMenu(h, title, label) {
+    if (!(await openInitiativeTab(h, title))) return false;
+    return lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        ${initiativeTabOf(title)}?.querySelector('[data-hub-initiative-menu]')?.click();
+        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+        const item = globalStore.get(contextMenuAtom)?.items.find((i) => i.label === ${JSON.stringify(label)});
+        closeContextMenu();
+        item?.click?.();
+        return item != null;
+    `);
+}
+
 // The Hub's Waiting tray, where its queue rows are drawn. While it is open j/k walks only its rows, so a scenario
 // closes it before it reads the regions' cursor.
 const WAITING_CHIP = `document.querySelector('[data-jarvis-brief-band="waiting"]')`;

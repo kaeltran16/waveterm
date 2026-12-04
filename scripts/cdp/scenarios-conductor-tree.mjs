@@ -333,7 +333,7 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
                 const model = agentsModel();
                 const oref = ${JSON.stringify(e.oref)};
-                window.__condTreeSubjectPrev = { active: globalStore.get(J.activeSubjectAtom), persisted: globalStore.get(J.persistedSubjectAtom) };
+                window.__condTreeSubjectPrev = { persisted: globalStore.get(J.persistedSubjectAtom) };
                 const cache = new Map(globalStore.get(E.effortDetailAtom));
                 cache.set(oref, { otype: "effort", oid: ${JSON.stringify(oid)}, version: 1, title: ${JSON.stringify(e.title)}, project: "waveterm", status: "active", chunks: [], createdts: Date.now(), updatedts: Date.now() });
                 globalStore.set(E.effortDetailAtom, cache);
@@ -354,7 +354,6 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const J = await mod("app/view/jarvis/jarvissubjectstore.ts");
                 const prev = window.__condTreeSubjectPrev;
                 if (prev) {
-                    globalStore.set(J.activeSubjectAtom, prev.active);
                     globalStore.set(J.persistedSubjectAtom, prev.persisted);
                     delete window.__condTreeSubjectPrev;
                 }

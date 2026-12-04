@@ -31,12 +31,14 @@ import { runRoleOf } from "../agents/runlineage";
 import { setupTabAtom } from "../agents/setupstore";
 import { usageLensAtom } from "../agents/usagestore";
 import { workflowScanRunAtom } from "../agents/workflowscanstart";
-import type { WorkspaceTab } from "../agents/workspacemodel";
+import { HUB_PANE, tabKey, type WorkspaceTab } from "../agents/workspacemodel";
+import { updateWorkspaceTab } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
 import { boardsChannelAtom, followBoard, loadBoardList, selectBoard, setBoardsBack } from "../boards/boardstore";
 import { openInCode } from "../code/codestore";
 import { openDagLive, openDagTask } from "../orchestrate/dagmodalstate";
 import { isCanvasSegment, parseAddress, type AddressHint, type OpenTarget } from "./address";
+import { chunkKey, pendingDeleteKeysAtom } from "./briefundo";
 import { effortDetailAtom, loadEffortDetail } from "./effortstore";
 import { openHubTab } from "./jarvisstore";
 import { loadRecordDetail, reloadRecordDetail } from "./jarvissubjectstore";
@@ -59,6 +61,7 @@ export type OpenGesture = { ctrlKey: boolean; preventDefault(): void; stopPropag
 
 type ChannelTarget = Extract<OpenTarget, { kind: "channel" }>;
 type DagTarget = Extract<OpenTarget, { kind: "dag" }>;
+type EffortTarget = Extract<OpenTarget, { kind: "effort" }>;
 type RecordTarget = Extract<OpenTarget, { kind: "record" }>;
 type CanvasTarget = Extract<OpenTarget, { kind: "canvas" }>;
 type BrainstormTarget = Extract<OpenTarget, { kind: "brainstorm" }>;
@@ -294,7 +297,7 @@ async function land(
         case "record":
             return select(await loadRecord(target, current), () => selectRecord(model, target));
         case "effort":
-            return select(await loadEffort(target.effortId, current), () => selectEffort(model, target.effortId));
+            return select(await loadEffort(target.effortId, current), (e) => selectEffort(model, target, e));
         case "canvas":
             return select(await loadCanvas(model, target, current, caller), (c) => selectCanvas(model, target, c));
         case "brainstorm":
@@ -797,8 +800,24 @@ async function loadEffort(effortId: string, current: () => boolean): Promise<Loa
     return effort != null ? loaded(effort) : unavailable(EFFORT_GONE);
 }
 
-function selectEffort(model: AgentsViewModel, effortId: string): OpenResult {
-    return selectHubTab(model, { kind: "initiative", effortId });
+// a chunk lands on Plan with it open, by its place in the plan Plan draws (pending deletes gone); a chunk no longer in
+// the plan opens the initiative as it is
+function selectEffort(model: AgentsViewModel, target: EffortTarget, effort: Effort): OpenResult {
+    const tab: WorkspaceTab = { kind: "initiative", effortId: target.effortId };
+    const result = selectHubTab(model, tab);
+    const chunk = target.chunk;
+    if (chunk == null) {
+        return result;
+    }
+    const oref = "effort:" + target.effortId;
+    const pending = globalStore.get(pendingDeleteKeysAtom);
+    const at = (effort.chunks ?? [])
+        .filter((c) => !pending.has(chunkKey(oref, c.label)))
+        .findIndex((c) => c.label === chunk);
+    if (at >= 0) {
+        updateWorkspaceTab(HUB_PANE, tabKey(tab), { view: "plan", open: at + 1 });
+    }
+    return result;
 }
 
 // Any rejected read, a timeout included, reads as gone, as an initiative's does: the server names no cause.

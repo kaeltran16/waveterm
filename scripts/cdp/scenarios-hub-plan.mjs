@@ -5,7 +5,7 @@
 // the server (EffortGetCommand), not from the cache the write fills. The conductor's initiative of step added is a
 // full Effort seeded into effortDetailAtom: it is read-only, so nothing writes it. Both open as Hub's tab, on Plan.
 //
-// Steps: plan (board HubPlan), edit, structure, added.
+// Steps: plan (board HubPlan), edit, structure, added, open-row, menu.
 
 import { agentPage } from "./agent-page-fixtures.mjs";
 
@@ -392,6 +392,76 @@ export const HUB_PLAN_SCENARIOS = [
                     !r.run &&
                     !r.mover;
                 return [ok, { drawn, r }];
+            });
+
+            await step("open-row: the initiative's row in Hub's index opens its tab (Plan, it being manual) with the row selected; its chunk address opens Plan with that chunk rendered open", async () => {
+                const r = await page(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    const B = await mod("app/view/jarvis/briefingstore.ts");
+                    const O = await mod("app/view/jarvis/openref.ts");
+                    W.closeWorkspaceTab(${JSON.stringify(HUB_PANE)}, "initiative:" + ${JSON.stringify(oid)});
+                    W.closeWorkspaceTab(${JSON.stringify(HUB_PANE)}, "initiative:" + ${JSON.stringify(AUTO_OID)});
+                    B.refreshBriefing();
+                    const row = () => [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((x) => x.innerText.includes(${JSON.stringify(TITLE)}));
+                    const listed = await until(() => row() != null, ${WAIT_MS});
+                    row()?.click();
+                    const active = () => globalStore.get(W.workspaceAtom(${JSON.stringify(HUB_PANE)})).active;
+                    const opened = await until(() => active() === "initiative:" + ${JSON.stringify(oid)} && plan()?.dataset.hubPlan === ${JSON.stringify(oid)}, ${WAIT_MS});
+                    await nap(${SETTLE_MS});
+                    const selected = row()?.getAttribute("aria-pressed") === "true";
+                    const view = document.querySelector("[data-hub-initiative-view]")?.dataset.hubInitiativeView ?? null;
+                    const chunk = ${JSON.stringify(SEEDS[0].label)};
+                    const landed = await O.openTarget(agentsModel(), { kind: "effort", effortId: ${JSON.stringify(oid)}, chunk });
+                    const chunkOpen = await until(() => rowOf(chunk)?.querySelector('button[aria-expanded="true"]') != null, ${WAIT_MS});
+                    return { listed, opened, selected, view, landed, chunkOpen, tab: await tabOf(${JSON.stringify(oid)}) };`
+                );
+                await settle(h);
+                await h.shot(SHOT(5, "open-row"));
+                const ok = r.listed && r.opened && r.selected && r.view === "plan" && r.landed?.ok === true && r.chunkOpen && r.tab?.view === "plan";
+                return [ok, r];
+            });
+
+            await step("menu: the tab header's menu renames the initiative in place, opens its Details, and asks before Delete", async () => {
+                const renamed = `${TITLE} (renamed)`;
+                const r = await page(
+                    h,
+                    `const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+                    const head = () => document.querySelector('[data-hub-initiative=${JSON.stringify(oid)}]');
+                    const pickItem = async (label) => {
+                        head()?.querySelector("[data-hub-initiative-menu]")?.click();
+                        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+                        const items = globalStore.get(contextMenuAtom)?.items.map((i) => i.label).filter(Boolean) ?? [];
+                        const item = globalStore.get(contextMenuAtom)?.items.find((i) => i.label === label);
+                        closeContextMenu();
+                        item?.click?.();
+                        return items;
+                    };
+                    const items = await pickItem("Rename");
+                    const shown = await until(() => head()?.querySelector("[data-jarvis-rename-input]") != null, 3000);
+                    await typeEnter(head().querySelector("[data-jarvis-rename-input]"), ${JSON.stringify(renamed)});
+                    const saved = await untilServer(${JSON.stringify(oid)}, (e) => e?.title === ${JSON.stringify(renamed)});
+                    const drawn = await until(() => head()?.querySelector("[data-workspace-initiative-title]")?.textContent === ${JSON.stringify(renamed)}, ${WAIT_MS});
+                    await pickItem("Details");
+                    const details = await until(() => document.querySelector("[data-new-initiative-window]")?.textContent.includes("Edit initiative"), 3000);
+                    // the form opens on the initiative's details: its title field holds the new name
+                    const field = [...document.querySelectorAll("input")].some((i) => i.value === ${JSON.stringify(renamed)});
+                    document.querySelector("[data-effort-cancel]")?.click();
+                    await until(() => document.querySelector("[data-new-initiative-window]") == null, 3000);
+                    await pickItem("Delete");
+                    const confirmed = await until(() => head()?.querySelector("[data-jarvis-delete-confirm]") != null, 3000);
+                    const confirm = flat(head()?.querySelector("[data-jarvis-delete-confirm]"));
+                    [...(head()?.querySelectorAll("[data-jarvis-delete-confirm] button") ?? [])].find((b) => flat(b) === "Cancel")?.click();
+                    const cancelled = await until(() => head()?.querySelector("[data-jarvis-delete-confirm]") == null, 3000);
+                    const kept = (await server(${JSON.stringify(oid)}))?.status != null;
+                    return { items, shown, saved: saved.ok, drawn, details, field, confirmed, confirm, cancelled, kept };`
+                );
+                await settle(h);
+                await h.shot(SHOT(6, "menu"));
+                const ok =
+                    r.shown && r.saved && r.drawn && r.details && r.field &&
+                    r.confirmed && r.confirm.startsWith("Delete this initiative") && r.cancelled && r.kept;
+                return [ok, r];
             });
 
             return steps;

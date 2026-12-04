@@ -1,8 +1,9 @@
-// jira-post: Post progress to Jira from the open plan (Task 9 of docs/superpowers/plans/2026-11-03-jira-integration.md;
-// boards PostToJira and RunSheetPosted, motion moment 4). A ticketed initiative with chunk 1 done, against the fake
-// Jira in jira-fixtures.mjs: the dialog opens on the greyed code draft, the drafted summaries cross-fade over it, Post
-// keeps its width as Posting…, the footer line and the chunk tag fade in, a failed move keeps the comment and says
-// so, and a later draft no longer reports what a post already did.
+// jira-post: Post progress to Jira from the initiative's tab (Task 9 of docs/superpowers/plans/2026-11-03-jira-integration.md;
+// boards PostToJira and RunSheetPosted, motion moment 4; the action moved to the tab header's menu with the conductor
+// dashboard, 2026-12-04). A ticketed initiative with chunk 1 done, against the fake Jira in jira-fixtures.mjs: the
+// dialog opens on the greyed code draft, the drafted summaries cross-fade over it, Post keeps its width as Posting…,
+// the tab head's Posted line fades in, a failed move keeps the comment and says so, and a later draft no longer reports
+// what a post already did.
 import {
     connectFakeJira,
     motionSamples,
@@ -10,7 +11,7 @@ import {
     startFakeJira,
     withReducedMotion,
 } from "./jira-fixtures.mjs";
-import { holdRpc, lookEval, releaseRpc } from "./scenarios-shared.mjs";
+import { APP_MOD, holdRpc, initiativeTabOf, lookEval, openInitiativeTab, pickInitiativeMenu, releaseRpc } from "./scenarios-shared.mjs";
 
 const KEY = "PAY-318";
 const TITLE = "verify jira-post: Retry webhook delivery when the partner returns 429";
@@ -29,11 +30,19 @@ const SUMMARIES_DELAY_MS = 500;
 const FADE_MS = 1500;
 const LOAD_MS = 15_000;
 
-const DETAIL = `document.querySelector('[data-jarvis-initiative-detail="true"]')`;
-const POST_BUTTON = `${DETAIL}?.querySelector('[data-jarvis-initiative-action="post-to-jira"]')`;
+const TAB = initiativeTabOf(TITLE);
 const DIALOG = `document.querySelector('[data-jira-post-dialog]')`;
-const POSTED = `${DETAIL}?.querySelector('[data-jarvis-jira-posted]')`;
-const chunkRow = (label) => `${DETAIL}?.querySelector('[data-jarvis-tracker-chunk=${JSON.stringify(label)}]')`;
+const POSTED = `${TAB}?.querySelector('[data-jarvis-jira-posted]')`;
+const POSTED_SEL = "[data-hub-initiative] [data-jarvis-jira-posted]";
+// what the menu's Post to Jira does, as a motion trigger can run it: open the dialog of this initiative
+const openPostTrigger = (effortoid) => `${APP_MOD}
+    const { globalStore } = await mod("app/store/jotaiStore.ts");
+    const { jiraPostOpenAtom } = await mod("app/view/jarvis/jirapost.ts");
+    globalStore.set(jiraPostOpenAtom, ${JSON.stringify("effort:" + effortoid)})`;
+// a chunk's status as the tab's cached effort has it
+const chunkStatus = (effortoid, label) => `
+    (globalStore.get((await mod("app/view/jarvis/effortstore.ts")).effortDetailAtom).get(${JSON.stringify("effort:" + effortoid)})?.chunks ?? [])
+        .find((c) => c.label === ${JSON.stringify(label)})?.status`;
 
 const opacityBetween = (frames) => frames.some((f) => f.present && Number(f.opacity) > 0.05 && Number(f.opacity) < 0.95);
 const landed = (frames) => {
@@ -41,23 +50,32 @@ const landed = (frames) => {
     return last != null && Number(last.opacity) === 1;
 };
 
-// the Brief row of the seeded initiative, expanded so its plan and footer draw
-const openPlan = (h) =>
-    lookEval(h, `
-        const row = () => [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => flat(r).includes(${JSON.stringify(TITLE)}));
-        if (!(await until(() => row() != null, ${LOAD_MS}))) return { ok: false, why: "no Brief row for the seeded initiative" };
-        if (row().getAttribute("aria-expanded") !== "true") row().click();
-        const ok = await until(() => ${DETAIL} != null && ${chunkRow(CHUNK_1)} != null, ${LOAD_MS});
-        return { ok, post: ${POST_BUTTON} != null, postText: flat(${POST_BUTTON}) };
+// the seeded initiative's tab, opened from its row, and the items its header menu offers
+async function openTab(h) {
+    const row = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(TITLE)}))`;
+    const listed = await lookEval(h, `return until(() => ${row} != null, ${LOAD_MS});`);
+    if (!listed) return { ok: false, why: "no Brief row for the seeded initiative" };
+    const ok = await openInitiativeTab(h, TITLE, LOAD_MS);
+    const items = await lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        ${TAB}?.querySelector('[data-hub-initiative-menu]')?.click();
+        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+        const labels = globalStore.get(contextMenuAtom)?.items.map((i) => i.label).filter(Boolean) ?? [];
+        closeContextMenu();
+        return labels;
     `);
+    return { ok, items };
+}
 
-// opens the dialog and waits for the draft (the status line draws once JiraPostDraft answers)
-const openDialog = (h) =>
-    lookEval(h, `
-        ${POST_BUTTON}?.click();
-        const ok = await until(() => ${DIALOG}?.querySelector('[data-jira-post-status]') != null, ${LOAD_MS});
+// opens the dialog from the header menu and waits for the draft (the status line draws once JiraPostDraft answers)
+async function openDialog(h) {
+    const picked = await pickInitiativeMenu(h, TITLE, "Post to Jira");
+    return lookEval(h, `
+        const ok = ${picked} && (await until(() => ${DIALOG}?.querySelector('[data-jira-post-status]') != null, ${LOAD_MS}));
         return { ok, error: flat(${DIALOG}?.querySelector('[data-jira-post-result="draft-failed"]')) || null };
     `);
+}
 
 const closeDialog = (h) =>
     lookEval(h, `
@@ -122,9 +140,6 @@ const gatePost = (h) =>
             });
     `);
 
-const chunkTags = (h) =>
-    h.ev(`(() => Object.fromEntries(${JSON.stringify([CHUNK_1, CHUNK_2, CHUNK_3])}.map((l) => [l, !!${DETAIL}?.querySelector('[data-jarvis-tracker-chunk=' + JSON.stringify(l) + '] [data-jarvis-chunk-posted]')])))()`);
-
 export const jiraPost = {
     name: "jira-post",
     surface: "jarvis",
@@ -151,12 +166,12 @@ export const jiraPost = {
         const fake = ctx.fake;
         await h.goto("jarvis");
 
-        // 1. the footer offers post to Jira on an initiative with a ticket
-        const plan = await openPlan(h);
+        // 1. the tab header's menu offers Post to Jira on an initiative with a ticket
+        const tab = await openTab(h);
         steps.push({
-            step: "1. the open plan's footer offers Post to Jira",
-            ok: plan.ok && plan.post && plan.postText === "Post to Jira",
-            detail: JSON.stringify(plan),
+            step: "1. the initiative tab's header menu offers Post to Jira",
+            ok: tab.ok && tab.items?.includes("Post to Jira"),
+            detail: JSON.stringify(tab),
         });
 
         // 2. the dialog opens on the code draft, greyed, while the summaries are drafted
@@ -188,7 +203,7 @@ export const jiraPost = {
             selector: '[data-jira-post-dialog] [data-jira-post-comment="ready"]',
             props: ["opacity"],
             ms: FADE_MS * 2,
-            trigger: `document.querySelector('[data-jarvis-initiative-detail="true"] [data-jarvis-initiative-action="post-to-jira"]')?.click()`,
+            trigger: openPostTrigger(ctx.effortoid),
         });
         const swapped = await dialogState(h);
         steps.push({
@@ -216,19 +231,18 @@ export const jiraPost = {
             detail: JSON.stringify({ moving: [moving.sentence, moving.label, moving.width], posting: [posting.label, posting.width] }),
         });
 
-        // 5. the post lands: the dialog closes, Jira has the comment and the move, the footer line fades in
+        // 5. the post lands: the dialog closes, Jira has the comment and the move, the tab head's Posted line fades in
         const footerFade = await motionSamples(h, {
-            selector: '[data-jarvis-initiative-detail="true"] [data-jarvis-jira-posted]',
+            selector: POSTED_SEL,
             props: ["opacity"],
             ms: FADE_MS * 2,
             trigger: "window.__releasePost()",
         });
         await releaseRpc(h, POST);
         const after = await lookEval(h, `
-            await until(() => ${DIALOG} == null && ${chunkRow(CHUNK_1)}?.querySelector('[data-jarvis-chunk-posted]') != null, ${LOAD_MS});
+            await until(() => ${DIALOG} == null && ${POSTED} != null, ${LOAD_MS});
             return { dialog: ${DIALOG} != null, footer: flat(${POSTED}) };
         `);
-        const tags = await chunkTags(h);
         steps.push({
             step: "5. the dialog closes, Jira has one comment and the move, and Posted … moved to In Progress fades in",
             ok:
@@ -237,15 +251,12 @@ export const jiraPost = {
                 fake.state.issues[KEY].status === "In Progress" &&
                 /^Posted .+ ago, moved to In Progress$/.test(after.footer) &&
                 opacityBetween(footerFade) &&
-                landed(footerFade) &&
-                tags[CHUNK_1] === true &&
-                tags[CHUNK_2] === false,
+                landed(footerFade),
             detail: JSON.stringify({
                 ...after,
                 comments: fake.state.comments.length,
                 status: fake.state.issues[KEY].status,
                 fade: footerFade.filter((f) => f.present).map((f) => f.opacity),
-                tags,
             }),
         });
         await h.shot("cdp-shots/jira-post-footer.png");
@@ -259,7 +270,10 @@ export const jiraPost = {
         });
         fake.state.failTransition[IN_REVIEW_ID] = REVIEWER_REQUIRED;
         await holdRpc(h, SUMMARIES);
-        await lookEval(h, `await until(() => ${chunkRow(CHUNK_2)}?.querySelector('[data-jarvis-chunk-status="done"]') != null, ${LOAD_MS});`);
+        await lookEval(h, `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            for (const t0 = Date.now(); Date.now() - t0 < ${LOAD_MS} && (${chunkStatus(ctx.effortoid, CHUNK_2)}) !== "done"; await nap(150));
+        `);
         const second = await openDialog(h);
         const secondDraft = await dialogState(h);
         await pickMove(h, "In Review");
@@ -297,7 +311,7 @@ export const jiraPost = {
         // 7. under reduced motion the footer line still lands
         const reduced = await withReducedMotion(h, () =>
             motionSamples(h, {
-                selector: '[data-jarvis-initiative-detail="true"] [data-jarvis-jira-posted]',
+                selector: POSTED_SEL,
                 props: ["opacity"],
                 ms: FADE_MS * 2,
                 trigger: `document.querySelector('[data-jira-post-dialog] [data-jira-post-submit]')?.click()`,

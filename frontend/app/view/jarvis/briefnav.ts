@@ -6,9 +6,8 @@
 
 import type { ListNavController } from "@/app/store/keybindings/listnav";
 import type { BehindLineModel } from "./briefbehindline";
-import { filterCount, filterLines, lineOpenTarget, type LineTarget } from "./briefrows";
+import { filterCount, filterLines, lineOpenTarget, type BriefLine } from "./briefrows";
 import { waitingTray, type WaitingTray } from "./briefwaitingtray";
-import { expandableORef, type TrackerRow } from "./inlinetracker";
 
 /**
  * The cursor the surface should actually render. The Brief re-derives every row on each snapshot
@@ -74,52 +73,25 @@ export function trayRows(input: Parameters<typeof waitingTray>[0], query: string
 }
 export type TrayRows = ReturnType<typeof trayRows>;
 
-export type CursorAction =
-    | { kind: "select-chunk"; id: string }
-    | { kind: "toggle-initiative"; id: string }
-    | { kind: "open"; target: NonNullable<LineTarget> }
-    | null;
-
-/**
- * Enter's primary action, by what the cursor is on: an initiative expands in place (it no longer has a
- * sheet to open), a chunk opens its sidebar (its newest short note already reads open), every other row
- * opens its target.
- */
-export function cursorAction(row: TrackerRow | null): CursorAction {
-    if (row == null) {
-        return null;
-    }
-    if (row.kind === "chunk") {
-        return { kind: "select-chunk", id: row.id };
-    }
-    if (row.kind !== "line") {
-        return null;
-    }
-    if (expandableORef(row.line) != null) {
-        return { kind: "toggle-initiative", id: row.id };
-    }
-    return row.line.target != null ? { kind: "open", target: row.line.target } : null;
-}
-
 /**
  * The Brief's list-nav controller: j/k across every region in render order, or over the open Waiting tray's rows
- * alone, and Enter opens the row under the cursor. Enter is left alone on a row that opens nothing, so the key
- * passes through.
+ * alone, and Enter opens the row under the cursor (an initiative's opens its tab, as every row's does). Enter is left
+ * alone on a row that opens nothing, so the key passes through.
  */
 export function briefListNav(input: {
     navIds: string[];
     cursor: string | undefined;
     setCursor: (id: string) => void;
-    cursorRow: TrackerRow | null;
+    cursorLine: BriefLine | null;
     activate: () => void;
-    cursorTarget: LineTarget;
 }): ListNavController {
+    const target = input.cursorLine?.target ?? null;
     return {
         surface: "jarvis",
         navigableIds: input.navIds,
         cursorId: input.cursor,
         setCursor: input.setCursor,
-        activate: input.cursorRow == null ? undefined : input.activate,
-        peekTarget: () => lineOpenTarget(input.cursorTarget),
+        activate: target == null ? undefined : input.activate,
+        peekTarget: () => lineOpenTarget(target),
     };
 }

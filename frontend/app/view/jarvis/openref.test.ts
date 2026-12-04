@@ -63,8 +63,8 @@ import { dagModalStateAtom, dismissDagModal } from "../orchestrate/dagmodalstate
 import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
 import { effortDetailAtom } from "./effortstore";
-import { hubNarrowAtom } from "./jarvisstore";
-import { activeRunIdAtom, activeSubjectAtom, recordDetailAtom } from "./jarvissubjectstore";
+import { hubNarrowAtom, openHubTab } from "./jarvisstore";
+import { activeRunIdAtom, recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
     landOnBoardsFrom,
@@ -127,7 +127,6 @@ beforeEach(() => {
     stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
     globalStore.set(hubNarrowAtom, false);
     globalStore.set(pendingDecisionAnchorAtom, null);
-    globalStore.set(activeSubjectAtom, null);
     globalStore.set(activeRunIdAtom, {});
     globalStore.set(recordDetailAtom, {});
     globalStore.set(effortDetailAtom, new Map());
@@ -497,6 +496,38 @@ describe("effort landing", () => {
             active: "initiative:e-1",
         });
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
+    });
+
+    // the router opens at most one Initiative tab per initiative, so a chunk landing re-aims the one already open
+    it.each([
+        { name: "a new tab", open: [] as WorkspaceTab[] },
+        {
+            name: "the tab already open on Timeline",
+            open: [{ kind: "initiative", effortId: "e-1", view: "timeline", open: 1 }] as WorkspaceTab[],
+        },
+    ])("lands a chunk target on Plan with that chunk open: $name", async ({ open }) => {
+        const model = makeModel();
+        for (const tab of open) {
+            openHubTab(tab);
+        }
+        rpc.EffortGetCommand.mockResolvedValue({
+            effort: { oid: "e-1", chunks: [{ label: "first" }, { label: "second" }, { label: "third" }] },
+        });
+        expect(await openTarget(model, { kind: "effort", effortId: "e-1", chunk: "third" })).toEqual({ ok: true });
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "initiative", effortId: "e-1", view: "plan", open: 3 }],
+            active: "initiative:e-1",
+        });
+    });
+
+    it("opens the initiative as it is when the chunk is gone from its plan", async () => {
+        const model = makeModel();
+        rpc.EffortGetCommand.mockResolvedValue({ effort: { oid: "e-1", chunks: [{ label: "first" }] } });
+        expect(await openTarget(model, { kind: "effort", effortId: "e-1", chunk: "renamed" })).toEqual({ ok: true });
+        expect(hubTabs()).toEqual({
+            tabs: [HISTORY, { kind: "initiative", effortId: "e-1" }],
+            active: "initiative:e-1",
+        });
     });
 
     it("reports an initiative the store cannot find, instead of opening an empty tab", async () => {
@@ -1023,7 +1054,6 @@ describe("brainstorm landing", () => {
 function selections(model: AgentsViewModel) {
     return {
         hub: globalStore.get(workspaceAtom(HUB_PANE)),
-        subject: globalStore.get(activeSubjectAtom),
         runIds: globalStore.get(activeRunIdAtom),
         channel: globalStore.get(activeChannelIdAtom),
         anchor: globalStore.get(pendingDecisionAnchorAtom),
@@ -1035,7 +1065,6 @@ function selections(model: AgentsViewModel) {
 // priors that are not the defaults, so a write of the default would still show
 function seedSelections(model: AgentsViewModel): void {
     stepWorkspace(HUB_PANE, () => ({ ...EMPTY_WORKSPACE, tabs: [{ kind: "history" }], active: "history" }));
-    globalStore.set(activeSubjectAtom, { kind: "channel", id: "c-prior" });
     globalStore.set(activeRunIdAtom, { "c-prior": "r-prior" });
     globalStore.set(activeChannelIdAtom, "c-prior");
     globalStore.set(pendingDecisionAnchorAtom, "dec-prior");

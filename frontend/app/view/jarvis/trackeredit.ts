@@ -77,17 +77,3 @@ export function chunkRef(chunks: EditChunk[], label: string): string {
     const idx = chunks.findIndex((c) => c.label === label);
     return idx < 0 ? label : String(idx + 1);
 }
-
-export function stepChunk(
-    chunks: EditChunk[],
-    label: string,
-    dir: "prev" | "next"
-): { label: string; runAt: number } | null {
-    const idx = chunks.findIndex((c) => c.label === label);
-    const to = idx < 0 ? -1 : dir === "prev" ? idx - 1 : idx + 1;
-    if (to < 0 || to >= chunks.length) {
-        return null;
-    }
-    const run = runOf(stageRuns(chunks), to);
-    return { label: chunks[to].label, runAt: run?.at ?? 0 };
-}

@@ -1692,25 +1692,17 @@ export const uiDrift = {
             };
         });
 
-        // the tracker's status menu on a one-chunk plan
+        // the plan menu Hub's Plan view drops from a chunk row (inlinetrackerview.tsx Menu), open
         await run("tracker menu", async () => {
             const s = await lookEval(h, `
                 unmountAll();
-                const row = { label: "Raise the floor", status: "active", stage: "", tone: "active", trail: [], workrefs: [] };
-                const rows = [
-                    { kind: "facts", id: "drift/facts", oref: "effort:drift", count: "1 chunk · 0 done" },
-                    { kind: "chunk", id: "drift/c", oref: "effort:drift", row, notes: 0, next: true },
-                ];
-                const fields = { oid: "drift", title: "Drift", effortStatus: "active", total: 1, stages: [], canMove: () => false };
-                const edits = new Proxy(fields, { get: (t, k) => (k in t ? t[k] : () => {}) });
-                const host = await mount("app/view/jarvis/inlinetrackerview.tsx", "InitiativeDetail", { rows, cursor: undefined, edits, onSelectChunk() {}, onToggleStage() {} }, { style: "width:620px" });
-                host.querySelector("[data-jarvis-chunk-status]")?.click();
+                const host = await mount("app/view/jarvis/inlinetrackerview.tsx", "Menu", { open: true, className: "left-4 top-4 w-[184px]", children: "Status" }, { style: "width:620px;height:200px;position:relative" });
                 await until(() => host.querySelector("[data-jarvis-tracker-menu]") != null, 3000);
                 await nap(400);
                 return shadowVs(host.querySelector("[data-jarvis-tracker-menu]"), "shadow-popover-md");
             `);
             await h.shot(lookShot("ui-drift-tracker-menu"));
-            return { step: "the tracker's status menu casts shadow-popover-md over no raw overlay", ok: s.ok === true, detail: JSON.stringify(s) };
+            return { step: "the plan menu casts shadow-popover-md over no raw overlay", ok: s.ok === true, detail: JSON.stringify(s) };
         });
         await lookEval(h, `unmountAll();`);
 

@@ -2,7 +2,7 @@
 // board: EditInitiative, motion moment 6). New initiative against the fake Jira: looking up, found, not found, and
 // Jira not connected; then Edit initiative on a seeded PAY-318 initiative, which looks up only after a change.
 import { FAKE_JIRA_NAME, connectFakeJira, disconnectJira, motionSamples, seedTicketedInitiative, startFakeJira } from "./jira-fixtures.mjs";
-import { lookEval, polishNap, polishWaitFor, releaseRpc, setInputExpr } from "./scenarios-shared.mjs";
+import { lookEval, pickInitiativeMenu, polishNap, polishWaitFor, releaseRpc, setInputExpr } from "./scenarios-shared.mjs";
 
 const TITLE = "verify jira details initiative";
 const KEY = "PAY-318";
@@ -188,13 +188,8 @@ export const jiraDetails = {
         ctx.restores.push(await connectFakeJira(h, fake));
         await h.goto("jarvis");
         await polishWaitFor(h, `${ROW(TITLE)} != null`, WAIT_MS);
-        await h.ev(`${ROW(TITLE)}?.click()`);
-        await polishWaitFor(
-            h,
-            `${ROW(TITLE)}?.parentElement?.querySelector('[data-jarvis-initiative-action="details"]') != null`,
-            WAIT_MS
-        );
-        await h.ev(`${ROW(TITLE)}.parentElement.querySelector('[data-jarvis-initiative-action="details"]').click()`);
+        // Details lives on the initiative's tab: its header menu opens the form
+        await pickInitiativeMenu(h, TITLE, "Details");
         const editing = await polishWaitFor(h, `${FIELD} != null`, WAIT_MS);
         const before = issueCalls(fake, KEY);
         const filled = await h.ev(`${FIELD}?.value`);
@@ -229,15 +224,7 @@ export const jiraDetails = {
         // never offers the initiative being edited and saves the picked one's oid
         await h.cdp("Emulation.setDeviceMetricsOverride", VIEWPORT_1600);
         try {
-            if (!(await h.ev(`${ROW(TITLE)}?.parentElement?.querySelector('[data-jarvis-initiative-action="details"]') != null`))) {
-                await h.ev(`${ROW(TITLE)}?.click()`);
-            }
-            await polishWaitFor(
-                h,
-                `${ROW(TITLE)}?.parentElement?.querySelector('[data-jarvis-initiative-action="details"]') != null`,
-                WAIT_MS
-            );
-            await h.ev(`${ROW(TITLE)}.parentElement.querySelector('[data-jarvis-initiative-action="details"]').click()`);
+            await pickInitiativeMenu(h, TITLE, "Details");
             const editing6 = await polishWaitFor(h, `${PARENT_FIELD} != null`, WAIT_MS);
             const footerText = await h.ev(flat(DIALOG));
             await h.ev(setInputExpr(PARENT_FIELD, PARENT_QUERY));

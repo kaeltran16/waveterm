@@ -76,7 +76,7 @@ import {
 // --- brief surface: the Brief is the Jarvis surface ----------------------------------------------
 // B5 retired the three-pane composition, so the Brief is the whole surface. Against the briefing fixtures
 // this walks its two regions, the Waiting tray's queue rows (each opens what it names and carries only its
-// actions), the j/k cursor, an initiative expanding in place, and a blocked chunk landing in its initiative's plan.
+// actions), the j/k cursor, an initiative opening its tab in Hub's pane, and a blocked chunk landing on Plan there.
 
 export const briefSurface = {
     name: "brief-surface",
@@ -213,40 +213,11 @@ export const briefSurface = {
             detail: JSON.stringify(trail.map((t) => (t == null ? null : `${t.row}/${t.text}`))),
         });
 
-        // An initiative row is one line, and a click expands its plan in place (cd1a9ce4). The row is the one
-        // affordance for opening; its nested controls are Work on (6089a445) and Run autonomously.
-        // The expansion is module state, so whatever a previous run left open is closed first.
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 900))");
-        const card = await h.ev(`(() => {
-            const rows = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')];
-            return {
-                rows: rows.length,
-                buttons: rows.filter((r) => r.getAttribute('role') === 'button').length,
-                nested: rows.reduce(
-                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on], [data-jarvis-run-autonomously]), a, input, select, textarea').length,
-                    0
-                ),
-                expanded: rows[0]?.getAttribute('aria-expanded') ?? null,
-            };
-        })()`);
-        steps.push({
-            step: "7. an initiative row is one line that expands in place",
-            ok:
-                card.rows > 0 &&
-                card.buttons === card.rows &&
-                card.nested === 0 &&
-                card.expanded === "true",
-            detail: JSON.stringify(card),
-        });
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
-        await h.ev("new Promise((r) => setTimeout(r, 300))");
-
-        // A blocked chunk's row lands on that chunk in its initiative's plan, with its notes open, rather than on
-        // the initiative's top. The plan loads from the store, and the fixture's own initiative is not in it, so
-        // the blocked chunk's initiative is pointed at the one the arrange made, on a copy of the normal fixture.
+        // An initiative row is one line, and a click opens its tab in Hub's pane with the row selected (the 2026-12-04
+        // conductor dashboard; it expanded in place before). The row is the one affordance for opening; its nested
+        // controls are Work on (6089a445) and Run autonomously. A tab opens only on an initiative the store has, so
+        // the fixture's "Scenario gate clearance" is pointed at the one the arrange made, on a copy of the normal
+        // fixture; step 8 reuses it for its blocked chunk.
         await lookEval(h, `
             const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
             const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
@@ -261,24 +232,62 @@ export const briefSurface = {
             (await mod("app/store/jotaiStore.ts")).globalStore.set(briefingFixtureAtom, "briefSurfaceBlocked");
         `);
         await h.ev("new Promise((r) => setTimeout(r, 600))");
+        const GATE_ROW = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => /Scenario gate clearance/.test(r.innerText || ""))`;
+        await h.ev(`${GATE_ROW}?.click()`);
+        const tabUp = await polishWaitFor(h, `document.querySelector('${HUB_PANE_SEL} [data-hub-initiative=${JSON.stringify(arranged.effortId ?? "")}]') != null`, 5000);
+        await h.ev("new Promise((r) => setTimeout(r, 600))");
+        const card = await h.ev(`(() => {
+            const rows = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')];
+            return {
+                rows: rows.length,
+                buttons: rows.filter((r) => r.getAttribute('role') === 'button').length,
+                nested: rows.reduce(
+                    (n, r) => n + r.querySelectorAll('button:not([data-jarvis-work-on], [data-jarvis-run-autonomously]), a, input, select, textarea').length,
+                    0
+                ),
+                selected: ${GATE_ROW}?.getAttribute('aria-pressed') ?? null,
+                others: rows.filter((r) => r.getAttribute('aria-pressed') === 'true').length,
+                view: document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')?.dataset.hubInitiativeView ?? null,
+            };
+        })()`);
+        steps.push({
+            step: "7. an initiative row is one line that opens its tab in Hub's pane (Plan, it being manual) with the row selected",
+            ok:
+                arranged.arrangeError == null &&
+                card.rows > 0 &&
+                card.buttons === card.rows &&
+                card.nested === 0 &&
+                tabUp &&
+                card.selected === "true" &&
+                card.others === 1 &&
+                card.view === "plan",
+            detail: arranged.arrangeError ?? JSON.stringify({ tabUp, ...card }),
+        });
+
+        // A blocked chunk's row lands on that chunk: its initiative's tab, on Plan, with the chunk open.
         await openWaitingTray(h);
         await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="queue"]')].find((r) => /Scenario gate clearance/.test(r.innerText || ""))?.click()`
         );
         await h.ev("new Promise((r) => setTimeout(r, 800))");
         const landed = await lookEval(h, `
-            await until(() => document.querySelector('[data-jarvis-chunk-sidebar]') != null, 5000);
+            const openRow = () =>
+                [...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-plan] button[aria-expanded="true"]')].find((b) => flat(b).includes("Phase 5"));
+            await until(() => openRow() != null, 5000);
             return {
-                chunk: document.querySelector('[data-jarvis-tracker-chunk="Phase 5"]')?.getAttribute("aria-pressed") ?? null,
-                sidebar: (document.querySelector('[data-jarvis-chunk-sidebar]')?.innerText || "").includes("Phase 5"),
+                open: openRow() != null,
+                view: document.querySelector('${HUB_PANE_SEL} [data-hub-initiative-view]')?.dataset.hubInitiativeView ?? null,
             };
         `);
         steps.push({
-            step: "8. a blocked chunk's row lands on that chunk in its initiative's plan, notes open",
-            ok: arranged.arrangeError == null && landed.chunk === "true" && landed.sidebar,
+            step: "8. a blocked chunk's row lands on that chunk: its initiative's tab, on Plan, with the chunk open",
+            ok: arranged.arrangeError == null && landed.open && landed.view === "plan",
             detail: arranged.arrangeError ?? JSON.stringify(landed),
         });
-        await h.ev(`document.querySelector('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')?.click()`);
+        await lookEval(h, `
+            const W = await mod("app/view/agents/workspacestore.ts");
+            W.closeWorkspaceTab("hub", ${JSON.stringify(`initiative:${arranged.effortId}`)});
+        `);
         await h.ev("new Promise((r) => setTimeout(r, 300))");
         await lookEval(h, `
             const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
@@ -785,7 +794,6 @@ export const briefProfile = {
 // teardown deletes only those it seeded. The autonomy chip (step b) draws only over a registered project, so
 // a store with none (Final's) gets a throwaway project, removed with its channel in teardown.
 const PARITY_INITIATIVE = "Scenario gate clearance";
-const PARITY_CHUNK = "N1 box upgrade";
 const PARITY_PROJECT = "brief-design-parity";
 const parityNap = (h, ms) => h.ev(`new Promise((r) => setTimeout(r, ${ms}))`);
 // wstore's normProjectPath, so a channel's path compares to the one the project was registered at
@@ -887,45 +895,26 @@ export const briefDesignParity = {
             detail: JSON.stringify(order),
         });
 
-        // (c) the expanded initiative: the row head carries the fraction, next chunk and blocked count, so the
-        // plan beneath does not repeat them; its stages carry n/m fractions
+        // (c) the initiative row: its head carries the fraction, next chunk and blocked count, and a click opens its tab
+        // in Hub's pane, whose header reads the same progress (the in-place plan, its footer id and the Chunk sidebar
+        // went with the 2026-12-04 conductor dashboard)
         const ROW = `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((r) => r.innerText.includes(${JSON.stringify(PARITY_INITIATIVE)}))`;
-        const DETAIL = `${ROW}?.parentElement?.querySelector('[data-jarvis-initiative-detail="true"]')`;
-        ctx.wasExpanded = (await h.ev(`${ROW}?.getAttribute('aria-expanded') ?? null`)) === "true";
-        if (!ctx.wasExpanded) await h.ev(`${ROW}?.click()`);
-        for (let waited = 0; waited < 3000 && !(await h.ev(`!!${DETAIL}`)); waited += 250) await parityNap(h, 250);
+        const TAB = `[...document.querySelectorAll('${HUB_PANE_SEL} [data-hub-initiative]')].find((t) => t.querySelector('[data-workspace-initiative-title]')?.textContent === ${JSON.stringify(PARITY_INITIATIVE)})`;
+        await h.ev(`${ROW}?.click()`);
+        for (let waited = 0; waited < 5000 && !(await h.ev(`!!${TAB}`)); waited += 250) await parityNap(h, 250);
         const card = await h.ev(`(() => {
-            const d = ${DETAIL};
-            if (!d) return null;
-            const text = d.innerText.replace(/\\s+/g, " ");
             const head = (${ROW}?.innerText ?? "").replace(/\\s+/g, " ");
             return {
                 head: /2\\/6/.test(head) && /next N1 box upgrade/.test(head) && /1 blocked/.test(head),
-                repeated: /of 6 done|Next:/.test(text),
-                // a stage head's direct spans are the empty bar, then the fraction
-                fractions: [...d.querySelectorAll('[data-jarvis-tracker-stage]')].map((s) =>
-                    [...s.querySelectorAll(':scope > span')].map((x) => x.innerText.trim()).find((t) => t !== "") ?? null),
-                footerId: d.querySelector('button[title="copy this initiative\\'s id"]')?.innerText.trim() ?? null,
+                selected: ${ROW}?.getAttribute('aria-pressed') ?? null,
+                progress: ${TAB}?.querySelector('[data-workspace-initiative-progress]')?.textContent.trim() ?? null,
             };
         })()`);
         await h.shot("cdp-shots/brief-design-parity-c-initiative.png");
         steps.push({
-            step: `c. "${PARITY_INITIATIVE}" heads with 2/6, N1 box upgrade and 1 blocked, unrepeated below, with n/m stage fractions`,
-            ok:
-                card != null &&
-                card.head &&
-                !card.repeated &&
-                card.fractions.length > 0 &&
-                card.fractions.every((f) => typeof f === "string" && /^\d+\/\d+$/.test(f)),
+            step: `c. "${PARITY_INITIATIVE}" heads with 2/6, N1 box upgrade and 1 blocked, and opens its tab, selected`,
+            ok: card != null && card.head && card.selected === "true" && card.progress != null && card.progress !== "",
             detail: JSON.stringify(card),
-        });
-
-        // (d) the footer id is the short oid
-        await h.shot("cdp-shots/brief-design-parity-d-footer.png");
-        steps.push({
-            step: "d. the initiative footer shows an 8-character id",
-            ok: typeof card?.footerId === "string" && /^[0-9a-f]{8}$/.test(card.footerId),
-            detail: String(card?.footerId),
         });
 
         // (e) a Runs row carries its type badge
@@ -952,19 +941,6 @@ export const briefDesignParity = {
             step: "f. the Behind you line leads with since … or the last 7 days",
             ok: typeof behindMeta === "string" && /^since |^the last 7 days$/.test(behindMeta),
             detail: String(behindMeta),
-        });
-
-        // (g) the Chunk sidebar's position
-        await h.ev(`${DETAIL}?.querySelector('[data-jarvis-tracker-chunk="' + CSS.escape(${JSON.stringify(PARITY_CHUNK)}) + '"]')?.click()`);
-        await parityNap(h, 500);
-        const position = await h.ev(
-            `document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelector(':scope > div > span:nth-of-type(2)')?.innerText.trim() ?? null`
-        );
-        await h.shot("cdp-shots/brief-design-parity-g-sidebar.png");
-        steps.push({
-            step: "g. the Chunk sidebar shows its position as n / total",
-            ok: typeof position === "string" && /^\d+ \/ \d+$/.test(position),
-            detail: String(position),
         });
 
         // (h) the Runs kind filter narrows Runs to one badge, then all brings every row back
@@ -1021,14 +997,7 @@ export const briefDesignParity = {
         return steps;
     },
     async teardown(h, ctx) {
-        await h.ev(
-            `[...(document.querySelector('[data-jarvis-chunk-sidebar]')?.querySelectorAll('button') ?? [])].find((b) => b.innerText.trim() === 'Close')?.click()`
-        );
-        if (ctx.wasExpanded === false) {
-            await h.ev(
-                `[...document.querySelectorAll('[data-jarvis-brief-row="initiative"][aria-expanded="true"]')].find((r) => r.innerText.includes(${JSON.stringify(PARITY_INITIATIVE)}))?.click()`
-            );
-        }
+        await hubRest(h).catch(() => {});
         await h.goto("cockpit");
         for (const effortoid of ctx.seeded ?? []) {
             await h.rpc("effortdelete", { effortoid }).catch((e) => {
