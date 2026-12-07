@@ -221,7 +221,8 @@ export default (kit) => {
                     h,
                     `[...(${ROW("gate")}?.querySelectorAll("button") ?? [])].find((b) => b.innerText.trim() === "Put mine back")`
                 );
-                await polishWaitFor(h, `(${CARD}?.querySelector("[data-rendered-bs-picks-line]")?.innerText ?? "").includes("1 choice made")`, WAIT_MS);
+                // the rolling count draws its digits apart, so the text is compared with its whitespace collapsed
+                await polishWaitFor(h, `(${CARD}?.querySelector("[data-rendered-bs-picks-line]")?.innerText ?? "").replace(/\\s+/g, " ").trim() === "1 choice made, 2 still open"`, WAIT_MS);
                 const clicked = await click(h, `${CARD}?.querySelector("[data-rendered-bs-send-picks]")`);
                 const line = await waitSent(h, 0);
                 return [undone && clicked && line === SETTLE, { undone, clicked, line }];
