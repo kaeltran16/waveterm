@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,11 +20,25 @@ import (
 // answers as a repo on branch main with an origin remote, so a test can time out one chosen git call.
 const fakeGitHangEnv = "GITINFO_FAKE_GIT_HANG"
 
+// fakeGit is the copy of the test binary useHangingGit puts on PATH, made once per process: a fresh exe's
+// first start is slow on Windows (it is scanned), and a loaded machine stretched it past hangDeadline.
+var fakeGit struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
 func TestMain(m *testing.M) {
 	if hang := os.Getenv(fakeGitHangEnv); hang != "" {
 		runFakeGit(hang, os.Args[1:])
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if fakeGit.dir != "" {
+		if err := os.RemoveAll(fakeGit.dir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove the fake git: %v\n", err)
+		}
+	}
+	os.Exit(code)
 }
 
 func runFakeGit(hang string, args []string) {
@@ -43,33 +59,56 @@ func runFakeGit(hang string, args []string) {
 // useHangingGit puts a copy of the test binary first on PATH as git, run as the fake above.
 func useHangingGit(t *testing.T, hang string) {
 	t.Helper()
+	fakeGit.once.Do(func() { fakeGit.dir, fakeGit.err = makeFakeGit() })
+	if fakeGit.err != nil {
+		t.Fatal(fakeGit.err)
+	}
+	t.Setenv("PATH", fakeGit.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(fakeGitHangEnv, hang)
+}
+
+// makeFakeGit copies the test binary into a new directory as git and starts it once, so a test's deadline
+// times the hanging call and not the copy's first start.
+func makeFakeGit() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	bin := t.TempDir()
+	dir, err := os.MkdirTemp("", "gitinfo-fakegit-")
+	if err != nil {
+		return "", err
+	}
 	name := "git"
 	if runtime.GOOS == "windows" {
 		name = "git.exe"
 	}
-	src, err := os.Open(self)
+	path := filepath.Join(dir, name)
+	if err := copyExecutable(self, path); err != nil {
+		return dir, err
+	}
+	warm := exec.Command(path, "--version")
+	warm.Env = append(os.Environ(), fakeGitHangEnv+"=none")
+	if out, err := warm.CombinedOutput(); err != nil {
+		return dir, fmt.Errorf("first start of the fake git: %v\n%s", err, out)
+	}
+	return dir, nil
+}
+
+func copyExecutable(from, to string) error {
+	src, err := os.Open(from)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(filepath.Join(bin, name), os.O_CREATE|os.O_WRONLY, 0o755)
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY, 0o755)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
 		dst.Close()
-		t.Fatal(err)
+		return err
 	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv(fakeGitHangEnv, hang)
+	return dst.Close()
 }
 
 // hangDeadline outlives the fake's quick answers and cuts the hanging call short
