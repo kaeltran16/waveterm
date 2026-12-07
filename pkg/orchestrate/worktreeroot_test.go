@@ -100,7 +100,7 @@ func TestEnsureRunWorktreeKeepsALegacyLaneTree(t *testing.T) {
 	ctx := context.Background()
 	dir := newGitRepo(t)
 	root := worktreeRoot()
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := uuid.NewString() + "-t-1"
 	restore := UseWorktreeRootForTest("")
 	legacy, err := CreateRunWorktree(ctx, dir, key, base)
@@ -131,7 +131,7 @@ func TestWorktreeDirForeignPrefixNeverShared(t *testing.T) {
 	ctx := context.Background()
 	dir := newGitRepo(t)
 	root := worktreeRoot()
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	id := uuid.NewString()
 	other := samePrefixRunID(id)
 
@@ -259,7 +259,7 @@ func TestClaimWorktreeDirCreatesRoot(t *testing.T) {
 func TestTreeCreationFailsOnAnUnwritableRoot(t *testing.T) {
 	ctx := context.Background()
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	file := filepath.Join(t.TempDir(), "arc-wt")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
@@ -279,7 +279,7 @@ func TestEnsureRunWorktreeUnderShortRoot(t *testing.T) {
 	ctx := context.Background()
 	dir := newGitRepo(t)
 	root := worktreeRoot()
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	id := uuid.NewString()
 	key := id + "-t-1"
 	wt, _, created, err := EnsureRunWorktree(ctx, dir, key, base)
@@ -303,7 +303,7 @@ func TestDetachedTreesUnderShortRoot(t *testing.T) {
 		t.Run(suffix, func(t *testing.T) {
 			dir := newGitRepo(t)
 			root := worktreeRoot()
-			base := gitCmd(t, dir, "rev-parse", "HEAD")
+			base := templateBase(t)
 			id := uuid.NewString()
 			var tree string
 			if err := withDetachedTree(ctx, dir, id+suffix, "tree", base, "", func(wt string) error {

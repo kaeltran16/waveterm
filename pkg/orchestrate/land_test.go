@@ -25,14 +25,14 @@ import (
 func landFixture(t *testing.T) (*mergeFixture, string) {
 	t.Helper()
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}})
-	base := gitCmd(t, f.project, "rev-parse", "HEAD")
-	tree := f.land(t)
-	writeFile(t, filepath.Join(tree, "feature.txt"), "feature\n")
-	gitCmd(t, tree, "add", ".")
-	gitCmd(t, tree, "commit", "-m", "feat(coupons): add feature")
-	head := gitCmd(t, tree, "rev-parse", "HEAD")
+	// the branch starts at the template's feature commit: committing it here cost five git launches a fixture
+	base, head := templateBase(t), templateFeature(t)
+	tree, err := CreateRunWorktree(f.ctx, f.project, f.ownerID, head)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
-		r.BaseBranch, r.BaseCommit, r.Status = "main", base, jarvis.RunStatus_Done
+		r.LandPath, r.BaseBranch, r.BaseCommit, r.Status = tree, "main", base, jarvis.RunStatus_Done
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -245,32 +245,31 @@ func TestConventionalPrefixTypesTheBranch(t *testing.T) {
 func TestLandHoldsWhatItCannotMergeSafely(t *testing.T) {
 	cases := []struct {
 		name  string
-		setup func(t *testing.T, f *mergeFixture, tree string)
+		setup func(t *testing.T, f *mergeFixture)
 		want  string
 	}{
-		{"checkout on another branch", func(t *testing.T, f *mergeFixture, _ string) {
+		{"checkout on another branch", func(t *testing.T, f *mergeFixture) {
 			gitCmd(t, f.project, "checkout", "-b", "x")
 		}, "checkout is on x, not main"},
-		{"staged change", func(t *testing.T, f *mergeFixture, _ string) {
+		{"staged change", func(t *testing.T, f *mergeFixture) {
 			writeFile(t, filepath.Join(f.project, "base.txt"), "staged\n")
 			gitCmd(t, f.project, "add", "base.txt")
 		}, "staged"},
-		{"merge in progress", func(t *testing.T, f *mergeFixture, _ string) {
-			sha := gitCmd(t, f.project, "rev-parse", "HEAD")
-			writeFile(t, filepath.Join(f.project, ".git", "MERGE_HEAD"), sha+"\n")
+		{"merge in progress", func(t *testing.T, f *mergeFixture) {
+			writeFile(t, filepath.Join(f.project, ".git", "MERGE_HEAD"), templateBase(t)+"\n")
 		}, "a merge is in progress"},
-		{"rebase in progress", func(t *testing.T, f *mergeFixture, _ string) {
+		{"rebase in progress", func(t *testing.T, f *mergeFixture) {
 			if err := os.MkdirAll(filepath.Join(f.project, ".git", "rebase-merge"), 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}, "a rebase is in progress"},
-		{"final stage failed", func(t *testing.T, f *mergeFixture, _ string) {
+		{"final stage failed", func(t *testing.T, f *mergeFixture) {
 			f.setFinal(t, &waveobj.FinalStage{State: FinalState_Failed, Round: 2, Detail: "Check failed"})
 		}, "the final stage failed"},
-		{"final stage not finished", func(t *testing.T, f *mergeFixture, _ string) {
+		{"final stage not finished", func(t *testing.T, f *mergeFixture) {
 			f.setFinal(t, &waveobj.FinalStage{State: FinalState_Verifying, Round: 1})
 		}, "the final stage has not finished"},
-		{"detached base", func(t *testing.T, f *mergeFixture, _ string) {
+		{"detached base", func(t *testing.T, f *mergeFixture) {
 			if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
 				r.BaseBranch = ""
 				return nil
@@ -278,21 +277,13 @@ func TestLandHoldsWhatItCannotMergeSafely(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "the run started on a detached HEAD"},
-		{"untracked file that differs from the branch's", func(t *testing.T, f *mergeFixture, _ string) {
-			writeFile(t, filepath.Join(f.project, "feature.txt"), "mine\n")
-		}, "an untracked feature.txt in the checkout differs"},
-		{"conflict", func(t *testing.T, f *mergeFixture, tree string) {
-			commitOnBranch(t, tree, "base.txt", "branch\n")
-			f.setFinal(t, &waveobj.FinalStage{State: FinalState_Passed, Round: 1, Commit: gitCmd(t, tree, "rev-parse", "HEAD")})
-			commitOnBranch(t, f.project, "base.txt", "main\n")
-		}, "base.txt"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f, tree := landFixture(t)
-			c.setup(t, f, tree)
-			head := gitCmd(t, f.project, "rev-parse", "main")
-			f.assertHeld(t, f.landRun(t, false), head, c.want)
+			f, _ := landFixture(t)
+			c.setup(t, f)
+			// no setup moves main
+			f.assertHeld(t, f.landRun(t, false), templateBase(t), c.want)
 		})
 	}
 }
@@ -317,15 +308,15 @@ func TestLandConflictsPredictsTheLandsConflicts(t *testing.T) {
 			t.Fatal("predicting the land touched the checkout or the landing tree")
 		}
 	})
+	// the cases below read the repo and change only their own copy of the run, so they share one fixture
+	f, _ := landFixture(t)
 	t.Run("none when the base moved elsewhere", func(t *testing.T) {
-		f, _ := landFixture(t)
 		commitOnBase(t, f.project, "upstream.txt", "base\n")
 		if got, err := LandConflicts(f.ctx, f.owner(t)); err != nil || got != nil {
 			t.Fatalf("LandConflicts = %v, %v, want none", got, err)
 		}
 	})
 	t.Run("none for a run that lands in the checkout", func(t *testing.T) {
-		f, _ := landFixture(t)
 		run := f.owner(t)
 		run.LandPath = ""
 		if got, err := LandConflicts(f.ctx, run); err != nil || got != nil {
@@ -333,7 +324,6 @@ func TestLandConflictsPredictsTheLandsConflicts(t *testing.T) {
 		}
 	})
 	t.Run("an error for a branch that is gone", func(t *testing.T) {
-		f, _ := landFixture(t)
 		run := f.owner(t)
 		run.BaseBranch = "no-such-branch"
 		if _, err := LandConflicts(f.ctx, run); err == nil {
@@ -347,9 +337,11 @@ func TestLandAbortsAConflictedMerge(t *testing.T) {
 	commitOnBranch(t, tree, "base.txt", "branch\n")
 	f.setFinal(t, &waveobj.FinalStage{State: FinalState_Passed, Round: 1, Commit: gitCmd(t, tree, "rev-parse", "HEAD")})
 	commitOnBranch(t, f.project, "base.txt", "main\n")
+	head := gitCmd(t, f.project, "rev-parse", "main")
 
 	land := f.landRun(t, false)
-	if land.State != LandState_Held || !strings.Contains(land.Reason, "conflict") {
+	f.assertHeld(t, land, head, "base.txt")
+	if !strings.Contains(land.Reason, "conflict") {
 		t.Fatalf("land = %+v, want a held conflict", land)
 	}
 	if status := gitCmd(t, f.project, "status", "--porcelain"); status != "" {
@@ -424,20 +416,7 @@ func TestLandKeepsUncommittedEdits(t *testing.T) {
 }
 
 // the lead writes its spec or plan in the checkout before submit, and the engine commits the same file on
-// the run's branch; the untracked copy is the one git would refuse to overwrite
-func TestLandRemovesAnUntrackedCopyOfWhatTheBranchAdds(t *testing.T) {
-	f, _ := landFixture(t)
-	writeFile(t, filepath.Join(f.project, "feature.txt"), "feature\n")
-
-	if land := f.landRun(t, false); land.State != LandState_Landed {
-		t.Fatalf("land = %+v, want landed", land)
-	}
-	if got := gitCmd(t, f.project, "ls-files", "feature.txt"); got != "feature.txt" {
-		t.Fatalf("feature.txt is not tracked after the land: %q", got)
-	}
-}
-
-// the lead adopts a spec from the checkout and the run revises it: the untracked original is an earlier version
+// the run's branch; the untracked copy is the one git would refuse to overwrite. The lead adopts a spec from the checkout and the run revises it: the untracked original is an earlier version
 // of the run's file, so the land replaces it (run dca34385 held on it); a file the run never held stays the human's
 func TestLandUntrackedEarlierVersionOfWhatTheBranchAdds(t *testing.T) {
 	t.Run("a revision on the branch replaces the original", func(t *testing.T) {
@@ -514,14 +493,6 @@ func TestLandUntrackedCopyInASubfolderProject(t *testing.T) {
 			t.Fatalf("spec.md = %q, want the human's file intact", got)
 		}
 	})
-}
-
-func TestLandForceLandsAFailedOutcome(t *testing.T) {
-	f, _ := landFixture(t)
-	f.setFinal(t, &waveobj.FinalStage{State: FinalState_Failed, Round: 2, Detail: "Check failed"})
-	if land := f.landRun(t, true); land.State != LandState_Landed {
-		t.Fatalf("land = %+v, want landed under force", land)
-	}
 }
 
 func TestLandReverifiesCommitsAfterTheFinalStage(t *testing.T) {

@@ -21,7 +21,7 @@ import (
 func snapshotFixture(t *testing.T) (tree, spec, plan string) {
 	t.Helper()
 	dir := newGitRepo(t)
-	tree, err := CreateRunWorktree(context.Background(), dir, "run-1", gitCmd(t, dir, "rev-parse", "HEAD"))
+	tree, err := CreateRunWorktree(context.Background(), dir, "run-1", templateBase(t))
 	if err != nil {
 		t.Fatal(err)
 	}

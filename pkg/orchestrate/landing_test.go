@@ -252,7 +252,7 @@ func TestLaneSpawnsFromTheLandingBranchWithoutItsTree(t *testing.T) {
 func TestRecoveryPatchHoldsOnlyTheLanesOwnWork(t *testing.T) {
 	dir := newGitRepo(t)
 	ctx := context.Background()
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	tree, err := CreateRunWorktree(ctx, dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)

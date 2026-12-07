@@ -34,8 +34,10 @@ func newGitRepo(t *testing.T) string {
 }
 
 var repoTemplate struct {
-	once sync.Once
-	dir  string
+	once    sync.Once
+	dir     string
+	base    string
+	feature string
 }
 
 // gitRepoTemplate is a repo on main with one base commit, built once per test process: a fixture copies it,
@@ -58,6 +60,16 @@ func gitRepoTemplate(t *testing.T) string {
 		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
 			t.Fatal(err)
 		}
+		repoTemplate.base = gitCmd(t, dir, "rev-parse", "HEAD")
+		// the feature commit is an object no ref names, so a copy's branches and log are the base's alone
+		writeFile(t, filepath.Join(dir, "feature.txt"), "feature\n")
+		gitCmd(t, dir, "add", "feature.txt")
+		tree := gitCmd(t, dir, "write-tree")
+		repoTemplate.feature = gitCmd(t, dir, "commit-tree", tree, "-p", repoTemplate.base, "-m", "feat(coupons): add feature")
+		gitCmd(t, dir, "rm", "-q", "--cached", "feature.txt")
+		if err := os.Remove(filepath.Join(dir, "feature.txt")); err != nil {
+			t.Fatal(err)
+		}
 		repoTemplate.dir = dir
 	})
 	if repoTemplate.dir == "" {
@@ -66,9 +78,24 @@ func gitRepoTemplate(t *testing.T) string {
 	return repoTemplate.dir
 }
 
+// templateBase is main's head in every repo copied from the template, known without asking git.
+func templateBase(t *testing.T) string {
+	t.Helper()
+	gitRepoTemplate(t)
+	return repoTemplate.base
+}
+
+// templateFeature is a commit every repo copied from the template holds: a child of the base that adds feature.txt,
+// which a fixture can branch from without committing it again.
+func templateFeature(t *testing.T) string {
+	t.Helper()
+	gitRepoTemplate(t)
+	return repoTemplate.feature
+}
+
 func TestCreateAndRemoveWorktree(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +192,7 @@ func TestIsGitRepo(t *testing.T) {
 
 func TestRecoveryPatch(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "new.txt"), []byte("work\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -200,7 +227,7 @@ func TestGitAskReportsAGitItsContextKilled(t *testing.T) {
 // the patch is git's diff as written: trimmed, it lost its final newline and git apply rejected it as corrupt
 func TestRecoveryPatchApplies(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	writeFile(t, filepath.Join(wt, "new.txt"), "one\ntwo\n\n")
 	gitCmd(t, wt, "add", ".")
@@ -216,7 +243,7 @@ func TestRecoveryPatchApplies(t *testing.T) {
 // uncommitted work, so the second goes beside it
 func TestRecoveryPatchNeverOverwritesAnEarlierOne(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	recDir := filepath.Join(dir, ".waveterm", "recovery")
 	for _, attempt := range []string{"first", "second"} {
@@ -235,7 +262,7 @@ func TestRecoveryPatchNeverOverwritesAnEarlierOne(t *testing.T) {
 
 func TestEnsureRunWorktreeReusesCleanTree(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -265,7 +292,7 @@ func TestEnsureRunWorktreeReusesCleanTree(t *testing.T) {
 // engine itself. This pins that contract.
 func TestEnsureRunWorktreeKeepsCommittedWorkWhenBaseAdvanced(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -294,7 +321,7 @@ func TestEnsureRunWorktreeKeepsCommittedWorkWhenBaseAdvanced(t *testing.T) {
 
 func TestEnsureRunWorktreeRecreatesDirtyAndDumpsPatch(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -348,7 +375,7 @@ func newGitRepoAt(t *testing.T, dir string) {
 
 func TestEnsureRunWorktreeReturnsTheCommitATaskStartsAt(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, head, created, err := EnsureRunWorktree(context.Background(), dir, key, base)
 	if err != nil || !created || head != base {
@@ -367,7 +394,7 @@ func TestEnsureRunWorktreeReturnsTheCommitATaskStartsAt(t *testing.T) {
 
 func TestEnsureRunWorktreeRebuildsADirtyTreeFromItsBranch(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -397,7 +424,7 @@ func TestEnsureRunWorktreeRebuildsADirtyTreeFromItsBranch(t *testing.T) {
 
 func TestEnsureRunWorktreeChecksOutAMissingTreeFromItsBranch(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -422,7 +449,7 @@ func TestEnsureRunWorktreeChecksOutAMissingTreeFromItsBranch(t *testing.T) {
 // recovery dump there would stage the project's own changes
 func TestEnsureRunWorktreeLeavesTheProjectIndexAloneForAStrayDirectory(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
 	if err != nil {
@@ -444,7 +471,7 @@ func TestEnsureRunWorktreeLeavesTheProjectIndexAloneForAStrayDirectory(t *testin
 // must not trip on either
 func TestEnsureRunWorktreeRebuildsWhatAnInterruptedAddLeft(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	key := TaskWorktreeKey("owner-1", "t-1")
 	wt := worktreeDir(dir, key)
 	strayDir := func() {
@@ -482,7 +509,7 @@ func TestEnsureRunWorktreeRebuildsWhatAnInterruptedAddLeft(t *testing.T) {
 
 func TestRemoveWorktreeDirKeepsTheBranch(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
@@ -504,7 +531,7 @@ func TestRemoveWorktreeDirKeepsTheBranch(t *testing.T) {
 // git prints a worktree's path with forward slashes on Windows, where the engine's paths use backslashes
 func TestIsWorktreeRegisteredFindsARegisteredTree(t *testing.T) {
 	dir := newGitRepo(t)
-	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", gitCmd(t, dir, "rev-parse", "HEAD"))
+	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", templateBase(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -528,7 +555,7 @@ func TestRemoveRunWorktreeDeletesTheBranchOfAHeldDir(t *testing.T) {
 		t.Skip("only Windows refuses to delete a directory holding an open file")
 	}
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
@@ -549,7 +576,7 @@ func TestRemoveRunWorktreeDeletesTheBranchOfAHeldDir(t *testing.T) {
 
 func TestRemoveRunWorktreeDeletesAnUnregisteredDir(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
@@ -573,7 +600,7 @@ func TestRemoveRunWorktreeDeletesAnUnregisteredDir(t *testing.T) {
 // a bisect tree's creation stopped a bisect this way and blamed the wrong lane.
 func TestConcurrentWorktreeAddAndRemoveDoNotFail(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	ctx := context.Background()
 	const rounds = 15
 	errs := make(chan error, 2*rounds)

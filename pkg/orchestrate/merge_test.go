@@ -17,7 +17,7 @@ import (
 
 func TestMergeSquash(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("feat\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -43,7 +43,7 @@ func TestMergeSquash(t *testing.T) {
 // without the agent's attribution or any trailer
 func TestMergeSquashKeepsTheWorkersCommitMessages(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	attributed := "feat(x): add the feature\n\nwhy it exists\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_1"
 	for i, msg := range []string{attributed, "docs: record the feature", "docs: record the feature"} {
@@ -64,7 +64,7 @@ func TestMergeSquashKeepsTheWorkersCommitMessages(t *testing.T) {
 // workers' messages as the body; a retry still finds the commit by its message
 func TestMergeSquashOfASeveralTaskLaneNamesEveryTask(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	for i, msg := range []string{"feat(schema): add the table", "feat(ui): show the table"} {
 		os.WriteFile(filepath.Join(wt, fmt.Sprintf("f%d.txt", i)), []byte("x\n"), 0o644)
@@ -88,7 +88,7 @@ func TestMergeSquashOfASeveralTaskLaneNamesEveryTask(t *testing.T) {
 // run 33880f82's t-2 + t-3 lane joined two task titles into a ~150-character subject; the body still names both
 func TestMergeSquashOfASeveralTaskLaneCutsItsSubjectLine(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	for i, msg := range []string{"feat(orchestrate): show how long a merge gate has sat", "feat(cockpit): show a waiting merge gate"} {
 		os.WriteFile(filepath.Join(wt, fmt.Sprintf("f%d.txt", i)), []byte("x\n"), 0o644)
@@ -115,7 +115,7 @@ func TestMergeSquashOfASeveralTaskLaneCutsItsSubjectLine(t *testing.T) {
 // and keeps the whole line, and the rest of the message, in the body
 func TestMergeSquashCutsAWorkersOverlongSubject(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	long := "[2.6.10.1][MP][SIEM-1739] I1 I2 user update checks the write right and the target's tenant in code; a self-edit changes only profile fields; userDetails answers 404"
 	os.WriteFile(filepath.Join(wt, "f.txt"), []byte("x\n"), 0o644)
@@ -152,7 +152,7 @@ func TestStripAttributionDropsAgentCredit(t *testing.T) {
 // a branch whose commits carry no message lands under the lane's task titles
 func TestMergeSquashFallsBackToTheLaneLabel(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("feat\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -167,7 +167,7 @@ func TestMergeSquashFallsBackToTheLaneLabel(t *testing.T) {
 
 func TestMergeConflictBlocked(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "base.txt"), []byte("child change\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -191,7 +191,7 @@ func TestMergeConflictBlocked(t *testing.T) {
 func conflictedSquash(t *testing.T) string {
 	t.Helper()
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "base.txt"), []byte("child change\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -289,7 +289,7 @@ func TestMergeOfALaneThatLandedNothingReturnsNoCommit(t *testing.T) {
 // cleanup deleted the branch nothing marks the squash as the lane's, so the retry credits no commit
 func TestMergeRetryAfterTheSquashLandedReturnsItsCommit(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	os.WriteFile(filepath.Join(wt, "feature.txt"), []byte("feat\n"), 0o644)
 	gitCmd(t, wt, "add", ".")
@@ -352,7 +352,7 @@ func refuseCommits(t *testing.T, dir string) {
 // they were.
 func TestMergeCommitRefusedPutsTheSquashBack(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	writeFile(t, filepath.Join(wt, "feature.txt"), "feat\n")
 	gitCmd(t, wt, "add", ".")
@@ -417,7 +417,7 @@ func TestMergeCommitRefusedKeepsWorkStagedBeforeTheSquash(t *testing.T) {
 // engine F7: the undo runs after the context that killed the commit has ended, and must still put the merge back
 func TestUndoMergeRunsOnAnEndedContext(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	writeFile(t, filepath.Join(wt, "feature.txt"), "feat\n")
 	gitCmd(t, wt, "add", ".")
@@ -474,7 +474,7 @@ func TestIndexCleanReportsWhatGitCannotRead(t *testing.T) {
 // and the caller stamped the lane merged and removed its unmerged branch
 func TestMergeReportsABranchProbeGitCouldNotAnswer(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	writeFile(t, filepath.Join(wt, "feature.txt"), "feat\n")
 	gitCmd(t, wt, "add", ".")
