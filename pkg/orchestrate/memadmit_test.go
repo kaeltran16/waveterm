@@ -433,7 +433,7 @@ func TestMemProjectKeyFoldsWorktrees(t *testing.T) {
 
 func TestLandAndBaseCheckNeverWait(t *testing.T) {
 	repo := newGitRepo(t)
-	commit := gitCmd(t, repo, "rev-parse", "HEAD")
+	commit := templateBase(t)
 	f, tree := landFixture(t)
 	commitOnBranch(t, tree, "code.txt", "code\n")
 	out := filepath.ToSlash(t.TempDir())

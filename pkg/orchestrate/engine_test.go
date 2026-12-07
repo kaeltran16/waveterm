@@ -646,7 +646,7 @@ func TestCleanupPublishTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := jarvis.NewRun("owner goal", "ws-1", ch.ProjectPath, nil, jarvis.RunMode_Orchestrator, jarvis.DefaultOrchestratorPlaybook(), 1)
-	owner.BaseCommit = gitCmd(t, projectDir, "rev-parse", "HEAD")
+	owner.BaseCommit = templateBase(t)
 	if err := wstore.AppendRun(ctx, ch.OID, owner); err != nil {
 		t.Fatal(err)
 	}

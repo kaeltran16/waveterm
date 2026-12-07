@@ -21,8 +21,7 @@ func setWatchdogBounds(t *testing.T, wait, tick, verify time.Duration) {
 	restoreAfterStages(t, func() { tickWait, tickOverdue, verifyOverdue = oldWait, oldTick, oldVerify })
 }
 
-// engineStuckWakes are the stuck wakes among what the lead was sent: the watchdog also ticks dags other tests
-// left in the store, and those wake the same scripted lead.
+// engineStuckWakes are the stuck wakes among what the lead was sent.
 func engineStuckWakes(lead *fakeLead) []string {
 	var wakes []string
 	for _, text := range lead.sends {
@@ -43,8 +42,8 @@ func engineStuckRows(lead *fakeLead) []map[string]any {
 	return rows
 }
 
-// waitOnlyStage waits until name is the only background stage left: the watchdog also ticks dags other
-// tests left in the store, and one of those still running would read as stuck too.
+// waitOnlyStage waits until name is the only background stage left: another dag's tick still running would
+// read as stuck too.
 func waitOnlyStage(t *testing.T, name string) {
 	t.Helper()
 	deadline := time.Now().Add(stageLeakTimeout)
@@ -59,12 +58,13 @@ func waitOnlyStage(t *testing.T, name string) {
 // Run c3d06b56: one dag's tick never finished, and the watchdog loop waited on it, so no other dag was
 // ticked and no lead was woken for the 27 minutes until the app was restarted.
 func TestWatchdogMovesOnFromATickThatNeverFinishes(t *testing.T) {
+	clearWatchdogWork(t)
 	lead := newFakeLead(t)
 	stuck := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "stuck"}})
 	other := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "other"}})
 	var spawned []string
 	stubSpawn(t, &spawned)
-	setWatchdogBounds(t, 200*time.Millisecond, time.Hour, time.Hour)
+	setWatchdogBounds(t, 50*time.Millisecond, time.Hour, time.Hour)
 
 	// a holder of the dag's lock that no context ends
 	held, release := make(chan struct{}), make(chan struct{})
@@ -117,11 +117,15 @@ func TestWatchdogMovesOnFromATickThatNeverFinishes(t *testing.T) {
 
 // A Verify whose goroutine never records a result holds its project claim, so every later merge waits on it.
 func TestAVerifyPastItsBoundIsReportedOnce(t *testing.T) {
+	clearWatchdogWork(t)
 	lead := newFakeLead(t)
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
 	f.setPlanCommands(t, verifyCmd, "")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
+	// t-9 dispatches on every tick; a real spawn fails for want of a workspace and is retried each time
+	var spawned []string
+	stubSpawn(t, &spawned)
 	verify, _ := stubBlockingVerify(t)
 	await := awaitVerify(t)
 	setWatchdogBounds(t, 5*time.Second, time.Hour, time.Hour)

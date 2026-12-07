@@ -23,6 +23,7 @@ import (
 func silentSiblingDag(t *testing.T, name string, mutate func(*waveobj.TaskGroup)) (context.Context, string, *int) {
 	t.Helper()
 	allowWorkerHarnessForTest(t)
+	clearWatchdogWork(t)
 	// a live lead judges a stall; with none the engine retries the task itself (autoRetryStalled)
 	newFakeLead(t)
 	ctx := context.Background()
@@ -70,7 +71,7 @@ func silentSiblingDag(t *testing.T, name string, mutate func(*waveobj.TaskGroup)
 	spawns := 0
 	old := spawnWorker
 	spawnWorker = func(_ context.Context, _ runroute.Capability, _, _, cwd, _ string, _ jarvis.RunWorkerOptions) (string, error) {
-		// watchdogTick also ticks dags other tests left in the store; only this dag's spawns break the rule
+		// only this dag's spawns break the rule
 		if strings.HasPrefix(filepath.Clean(cwd), filepath.Clean(ch.ProjectPath)) {
 			spawns++
 		}
@@ -190,6 +191,7 @@ func endedRunDag(t *testing.T, name string, final *waveobj.FinalStage, land *wav
 // pending, leaves a dag nothing else moves: the watchdog's pass settles it, which is also what clears the dags
 // already stuck in a store.
 func TestWatchdogTickSettlesDagOfEndedRun(t *testing.T) {
+	clearWatchdogWork(t)
 	ctx := context.Background()
 	var sources []any
 	oldAppend := appendRunEvent

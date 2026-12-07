@@ -1045,7 +1045,7 @@ func TestReviewerBriefCarriesWhatTheWorkerWasTold(t *testing.T) {
 
 func TestUnlistedFiles(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	for _, p := range []string{"pkg/a.go", "pkg/gen/x.go", "stray/spec.md"} {
 		writeFile(t, filepath.Join(dir, filepath.FromSlash(p)), "x\n")
 	}
