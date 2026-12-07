@@ -18,6 +18,8 @@ import {
 
 vi.mock("../jarvis/openref", () => ({ openOrPeek: vi.fn(async () => ({ ok: true })) }));
 vi.mock("../agents/channelsprimitives", () => ({ jumpToAgent: vi.fn() }));
+// isEditableTarget never reads the canvas window, and canvasstore pulls in the workspace store graph
+vi.mock("../agents/canvasstore", () => ({}));
 
 function agent(id: string): AgentVM {
     return { id, name: id, task: "", state: "working" };

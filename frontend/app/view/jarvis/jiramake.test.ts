@@ -1,9 +1,13 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pickedRow } from "./jiracheck";
 import { makePrompt, makeTarget } from "./jiramake";
+
+// the tests never launch an agent, and the launch path's imports are most of this file's import time
+vi.mock("@/app/cockpit/cockpit-actions", () => ({ launchAgent: vi.fn() }));
+vi.mock("./initiativeworkaction", () => ({}));
 
 const row = (over: Partial<JiraTicketRow> = {}): JiraTicketRow => ({
     key: "PAY-311",
