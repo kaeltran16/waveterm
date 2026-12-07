@@ -27,7 +27,13 @@ func TestMain(m *testing.M) {
 		runFakePiHelper(os.Args[1:])
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if reaperHelper.dir != "" {
+		if err := os.RemoveAll(reaperHelper.dir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove the reaper helper: %v\n", err)
+		}
+	}
+	os.Exit(code)
 }
 
 // runFakePiHelper emits the JSONL script selected by the first positional argument. The prompt

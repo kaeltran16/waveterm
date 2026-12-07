@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,25 +22,69 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func repoWithChange(t *testing.T) string {
+// repoTemplates holds fixture repos built once per process (removed by TestMain): copying one costs less than
+// the git launches that build it.
+var repoTemplates = struct {
+	mu   sync.Mutex
+	root string
+	dirs map[string]string
+}{dirs: map[string]string{}}
+
+// copyOfTemplate returns a copy, in a new temp dir, of the repo build makes in its dir, building it the first
+// time name is asked for.
+func copyOfTemplate(t *testing.T, name string, build func(t *testing.T, dir string)) string {
 	t.Helper()
+	tmpl := repoTemplate(t, name, build)
 	dir := t.TempDir()
-	git(t, dir, "init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, dir, "add", ".")
-	git(t, dir, "commit", "-m", "init")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
+		t.Fatalf("copy the %s template: %v", name, err)
 	}
 	return dir
 }
 
+func repoTemplate(t *testing.T, name string, build func(t *testing.T, dir string)) string {
+	t.Helper()
+	repoTemplates.mu.Lock()
+	defer repoTemplates.mu.Unlock()
+	if dir, ok := repoTemplates.dirs[name]; ok {
+		return dir
+	}
+	if repoTemplates.root == "" {
+		root, err := os.MkdirTemp("", "gitinfo-templates-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoTemplates.root = root
+	}
+	dir, err := os.MkdirTemp(repoTemplates.root, name+"-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build(t, dir)
+	repoTemplates.dirs[name] = dir
+	return dir
+}
+
+func repoWithChange(t *testing.T) string {
+	t.Helper()
+	return copyOfTemplate(t, "change", func(t *testing.T, dir string) {
+		git(t, dir, "init", "-b", "main")
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-m", "init")
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 func TestHeadCommit(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t) // has one commit ("init") + uncommitted edits
 	sha, err := HeadCommit(context.Background(), dir)
 	if err != nil {
@@ -80,6 +125,7 @@ func commitAt(t *testing.T, dir, file, content string, unixSec int64) string {
 }
 
 func TestCommitBefore(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	_ = commitAt(t, dir, "a.txt", "1\n", 1000)
@@ -101,6 +147,7 @@ func TestCommitBefore(t *testing.T) {
 }
 
 func TestGetChanges(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	ch, err := GetChanges(context.Background(), dir, "")
 	if err != nil {
@@ -128,6 +175,7 @@ func TestGetChanges(t *testing.T) {
 // reading the repository on a timer. HEAD rides along with it so a commit landing under the open
 // surface is noticed without a second RPC and without re-reading the log every tick.
 func TestGetChangesReportsHead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := repoWithChange(t)
 	ch, err := GetChanges(ctx, dir, "")
@@ -157,6 +205,7 @@ func TestGetChangesReportsHead(t *testing.T) {
 // exactly that mode — so the field has to be populated on both paths or the poll silently stops
 // working for every scope but "live".
 func TestGetChangesReportsHeadInRefMode(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, base := repoCommittedOnBase(t)
 	ch, err := GetChanges(ctx, dir, base)
@@ -178,6 +227,7 @@ func TestGetChangesReportsHeadInRefMode(t *testing.T) {
 // A repository with no commits yet: `rev-parse HEAD` fails there, and that must not fail the read.
 // The change list is still the whole point — every file in it is untracked.
 func TestGetChangesEmptyRepoHasNoHead(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "one\n")
 	ch, err := GetChanges(context.Background(), dir, "")
@@ -198,6 +248,7 @@ func TestGetChangesEmptyRepoHasNoHead(t *testing.T) {
 // A ref git cannot resolve is a failed read. Returning an empty change list instead reads as "nothing
 // changed", which the Diff surface would draw as a clean checkout.
 func TestGetChangesRefModeUnknownRefErrors(t *testing.T) {
+	t.Parallel()
 	dir, _ := repoCommittedOnBase(t)
 	ch, err := GetChanges(context.Background(), dir, "deadbeef")
 	if err == nil {
@@ -213,6 +264,7 @@ func TestGetChangesRefModeUnknownRefErrors(t *testing.T) {
 
 // With no commits `diff --numstat HEAD` fails by nature; that must keep listing the untracked files.
 func TestGetChangesNoCommitsStillLists(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "fresh.txt", "one\ntwo\n")
 	ch, err := GetChanges(context.Background(), dir, "")
@@ -228,6 +280,7 @@ func TestGetChangesNoCommitsStillLists(t *testing.T) {
 // blob of a modified file: the list must survive, with the numstat failure carried beside it rather
 // than read as "no line counts".
 func TestGetChangesLiveModeNumstatFailureKeepsList(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t) // a.txt modified over its committed content
 	blob := gitRun(t, dir, "rev-parse", "HEAD:a.txt")
 	obj := filepath.Join(dir, ".git", "objects", blob[:2], blob[2:])
@@ -256,6 +309,7 @@ func TestGetChangesLiveModeNumstatFailureKeepsList(t *testing.T) {
 // must leave them the list too, not an error they show as "Not a git repository".
 // a.txt's change is committed, so name-status compares hashes only while numstat must read the base blob.
 func TestGetChangesRefModeNumstatFailureKeepsList(t *testing.T) {
+	t.Parallel()
 	dir, base := repoCommittedOnBase(t)
 	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -310,6 +364,7 @@ func repoCommittedOnBase(t *testing.T) (string, string) {
 }
 
 func TestGetChangesRefIncludesCommitted(t *testing.T) {
+	t.Parallel()
 	dir, base := repoCommittedOnBase(t)
 	// HEAD-mode sees nothing (work is committed) — this is the bug we are fixing.
 	head, err := GetChanges(context.Background(), dir, "")
@@ -339,6 +394,7 @@ func TestGetChangesRefIncludesCommitted(t *testing.T) {
 // commit-range diff (base..tipA) must show only tipA's own commits, never a sibling that merely shares
 // the working tree (branch b). It also proves the untracked/working-tree noise never leaks in.
 func TestGetRangeChangesExcludesSiblings(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "base\n")
 	commitAll(t, dir)
@@ -391,6 +447,7 @@ func TestGetRangeChangesExcludesSiblings(t *testing.T) {
 }
 
 func TestGetCommitsChangesSumsOnlyKeptCommits(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "base\n")
@@ -454,6 +511,7 @@ func TestGetCommitsChangesSumsOnlyKeptCommits(t *testing.T) {
 
 // re-emitting a rename without its source would make the TS parser eat the next entry as the source
 func TestGetCommitsChangesKeepsRenameSource(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := initRepo(t)
 	writeFile(t, dir, "old.txt", "one\ntwo\nthree\n")
@@ -480,6 +538,7 @@ func TestGetCommitsChangesKeepsRenameSource(t *testing.T) {
 }
 
 func TestUntrackedAdds(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		p := filepath.Join(dir, name)
@@ -505,6 +564,7 @@ func TestUntrackedAdds(t *testing.T) {
 }
 
 func TestGetChangesExpandsUntrackedDir(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "base\n")
 	commitAll(t, dir)
@@ -535,6 +595,7 @@ func TestGetChangesExpandsUntrackedDir(t *testing.T) {
 }
 
 func TestGetChangesNotARepo(t *testing.T) {
+	t.Parallel()
 	ch, err := GetChanges(context.Background(), t.TempDir(), "")
 	if err != nil {
 		t.Fatal(err)
@@ -579,6 +640,7 @@ func subdirRepoWithChange(t *testing.T) string {
 }
 
 func TestGetChangesSubdir(t *testing.T) {
+	t.Parallel()
 	root := subdirRepoWithChange(t)
 	cwd := filepath.Join(root, "services", "foo")
 	ch, err := GetChanges(context.Background(), cwd, "")
@@ -606,6 +668,7 @@ func TestGetChangesSubdir(t *testing.T) {
 }
 
 func TestWorktreePath(t *testing.T) {
+	t.Parallel()
 	got := WorktreePath("/home/u/code/payments-api", "feat/new-agent")
 	want := filepath.ToSlash(filepath.Join("/home/u/code", "payments-api-worktrees", "feat-new-agent"))
 	if filepath.ToSlash(got) != want {
@@ -614,6 +677,7 @@ func TestWorktreePath(t *testing.T) {
 }
 
 func TestCreateWorktreeNewBranch(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	wt, err := CreateWorktree(context.Background(), dir, "feat/new-agent")
 	if err != nil {
@@ -633,6 +697,7 @@ func TestCreateWorktreeNewBranch(t *testing.T) {
 }
 
 func TestCreateWorktreeNotARepo(t *testing.T) {
+	t.Parallel()
 	if _, err := CreateWorktree(context.Background(), t.TempDir(), "feat/x"); err == nil {
 		t.Fatal("expected error outside a git repo")
 	}
@@ -653,6 +718,7 @@ func sameDir(t *testing.T, a, b string) bool {
 }
 
 func TestListWorktreesMainOnly(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	got, err := ListWorktrees(context.Background(), dir)
 	if err != nil {
@@ -664,6 +730,7 @@ func TestListWorktreesMainOnly(t *testing.T) {
 }
 
 func TestListWorktreesLinkedWithBranch(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	wt, err := CreateWorktree(context.Background(), dir, "feat/x")
 	if err != nil {
@@ -682,6 +749,7 @@ func TestListWorktreesLinkedWithBranch(t *testing.T) {
 }
 
 func TestLinkedWorktreeBranch(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := repoWithChange(t)
 	wt, err := CreateWorktree(ctx, dir, "feat/x")
@@ -711,6 +779,7 @@ func TestLinkedWorktreeBranch(t *testing.T) {
 
 // the Code surface browses a worktree and still needs to know which repository it belongs to
 func TestListWorktreesFromALinkedWorktreeListsMainFirst(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	wt, err := CreateWorktree(context.Background(), dir, "feat/x")
 	if err != nil {
@@ -726,6 +795,7 @@ func TestListWorktreesFromALinkedWorktreeListsMainFirst(t *testing.T) {
 }
 
 func TestListWorktreesDetachedHasNoBranch(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	detached := filepath.Join(t.TempDir(), "detached")
 	git(t, dir, "worktree", "add", "--detach", detached)
@@ -740,6 +810,7 @@ func TestListWorktreesDetachedHasNoBranch(t *testing.T) {
 
 // a row for a directory that no longer exists would only lead to an empty tree
 func TestListWorktreesSkipsAWorktreeWhoseDirectoryIsGone(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	wt, err := CreateWorktree(context.Background(), dir, "feat/gone")
 	if err != nil {
@@ -758,6 +829,7 @@ func TestListWorktreesSkipsAWorktreeWhoseDirectoryIsGone(t *testing.T) {
 }
 
 func TestListWorktreesNotARepo(t *testing.T) {
+	t.Parallel()
 	got, err := ListWorktrees(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatalf("expected nil error for non-repo, got %v", err)
@@ -770,6 +842,7 @@ func TestListWorktreesNotARepo(t *testing.T) {
 // a run started from a linked worktree works there, so a project registered at a subfolder of the main
 // checkout maps onto the same subfolder of the worktree
 func TestProjectInCheckout(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	repo := t.TempDir()
 	git(t, repo, "init", "-b", "main")
@@ -812,6 +885,7 @@ func TestProjectInCheckout(t *testing.T) {
 }
 
 func TestListBranches(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	branches, err := ListBranches(context.Background(), dir, false)
 	if err != nil {
@@ -826,6 +900,7 @@ func TestListBranches(t *testing.T) {
 }
 
 func TestListBranchesMultiple(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	git(t, dir, "branch", "feat/x")
 	git(t, dir, "branch", "feat/y")
@@ -848,6 +923,7 @@ func TestListBranchesMultiple(t *testing.T) {
 }
 
 func TestListBranchesNotARepo(t *testing.T) {
+	t.Parallel()
 	branches, err := ListBranches(context.Background(), t.TempDir(), false)
 	if err != nil {
 		t.Fatalf("expected nil error for non-repo, got %v", err)
@@ -870,6 +946,7 @@ func repoWithRemote(t *testing.T) string {
 // The New Agent launcher is the caller that must not see remotes: a worktree cannot be created on a
 // remote-tracking ref, so offering one would produce a branch named "origin/main".
 func TestListBranchesLocalOnlyByDefault(t *testing.T) {
+	t.Parallel()
 	dir := repoWithRemote(t)
 	got, err := ListBranches(context.Background(), dir, false)
 	if err != nil {
@@ -886,6 +963,7 @@ func TestListBranchesLocalOnlyByDefault(t *testing.T) {
 }
 
 func TestListBranchesIncludesRemotesAndSkipsOriginHead(t *testing.T) {
+	t.Parallel()
 	dir := repoWithRemote(t)
 	got, err := ListBranches(context.Background(), dir, true)
 	if err != nil {
@@ -916,6 +994,7 @@ func TestListBranchesIncludesRemotesAndSkipsOriginHead(t *testing.T) {
 // The compare picker lists remotes now, so the default base can be the remote ref itself rather than
 // a local branch that may be behind it.
 func TestDefaultBranchPrefersRemote(t *testing.T) {
+	t.Parallel()
 	dir := repoWithRemote(t)
 	got, err := DefaultBranch(context.Background(), dir)
 	if err != nil {
@@ -974,6 +1053,7 @@ func gitRun(t *testing.T, dir string, args ...string) string {
 }
 
 func TestRangeLog(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitRun(t, dir, "init", "-q")
 	gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "base commit")
@@ -1034,18 +1114,19 @@ func commitAuthored(t *testing.T, dir, name, body, msg string) {
 // with two parents and a branch ref to decorate.
 func repoBranchMerge(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	gitAuthored(t, dir, "init", "--initial-branch=main")
-	commitAuthored(t, dir, "root.txt", "root\n", "root commit")
-	commitAuthored(t, dir, "a.txt", "a\n", "second on main")
-	gitAuthored(t, dir, "checkout", "-b", "feature")
-	commitAuthored(t, dir, "b.txt", "b\n", "only on feature")
-	gitAuthored(t, dir, "checkout", "main")
-	gitAuthored(t, dir, "merge", "--no-ff", "feature", "-m", "merge feature into main")
-	return dir
+	return copyOfTemplate(t, "branchmerge", func(t *testing.T, dir string) {
+		gitAuthored(t, dir, "init", "--initial-branch=main")
+		commitAuthored(t, dir, "root.txt", "root\n", "root commit")
+		commitAuthored(t, dir, "a.txt", "a\n", "second on main")
+		gitAuthored(t, dir, "checkout", "-b", "feature")
+		commitAuthored(t, dir, "b.txt", "b\n", "only on feature")
+		gitAuthored(t, dir, "checkout", "main")
+		gitAuthored(t, dir, "merge", "--no-ff", "feature", "-m", "merge feature into main")
+	})
 }
 
 func TestHistoryLogParentsAndOrder(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{})
 	if err != nil {
@@ -1077,6 +1158,7 @@ func TestHistoryLogParentsAndOrder(t *testing.T) {
 }
 
 func TestHistoryLogDecoratesRefs(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{})
 	if err != nil {
@@ -1101,6 +1183,7 @@ func TestHistoryLogDecoratesRefs(t *testing.T) {
 }
 
 func TestHistoryLogPaginates(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	first, err := HistoryLog(context.Background(), dir, HistoryOpts{Limit: 2})
 	if err != nil {
@@ -1122,6 +1205,7 @@ func TestHistoryLogPaginates(t *testing.T) {
 }
 
 func TestHistoryLogFiltersByAuthorAndPath(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	byAuthor, err := HistoryLog(context.Background(), dir, HistoryOpts{Author: "nobody@example.com"})
 	if err != nil {
@@ -1143,6 +1227,7 @@ func TestHistoryLogFiltersByAuthorAndPath(t *testing.T) {
 }
 
 func TestHistoryLogNotARepo(t *testing.T) {
+	t.Parallel()
 	h, err := HistoryLog(context.Background(), t.TempDir(), HistoryOpts{})
 	if err != nil {
 		t.Fatalf("HistoryLog on non-repo returned error %v, want IsRepo=false", err)
@@ -1156,18 +1241,19 @@ func TestHistoryLogNotARepo(t *testing.T) {
 // branches have genuinely divergent commits and a merge base that is neither tip.
 func repoDiverged(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	gitAuthored(t, dir, "init", "--initial-branch=main")
-	commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
-	gitAuthored(t, dir, "checkout", "-b", "feature")
-	commitAuthored(t, dir, "f1.txt", "f1.txt\n", "feature one")
-	commitAuthored(t, dir, "f2.txt", "f2.txt\n", "feature two")
-	gitAuthored(t, dir, "checkout", "main")
-	commitAuthored(t, dir, "m1.txt", "m1.txt\n", "main one")
-	return dir
+	return copyOfTemplate(t, "diverged", func(t *testing.T, dir string) {
+		gitAuthored(t, dir, "init", "--initial-branch=main")
+		commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
+		gitAuthored(t, dir, "checkout", "-b", "feature")
+		commitAuthored(t, dir, "f1.txt", "f1.txt\n", "feature one")
+		commitAuthored(t, dir, "f2.txt", "f2.txt\n", "feature two")
+		gitAuthored(t, dir, "checkout", "main")
+		commitAuthored(t, dir, "m1.txt", "m1.txt\n", "main one")
+	})
 }
 
 func TestGetDivergenceSplitsBothSides(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	d, err := GetDivergence(context.Background(), dir, "main", "feature")
 	if err != nil {
@@ -1194,6 +1280,7 @@ func TestGetDivergenceSplitsBothSides(t *testing.T) {
 }
 
 func TestGetDivergenceReportsMergeBase(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	d, err := GetDivergence(context.Background(), dir, "main", "feature")
 	if err != nil {
@@ -1213,6 +1300,7 @@ func TestGetDivergenceReportsMergeBase(t *testing.T) {
 }
 
 func TestGetDivergenceReportsMergeBaseTime(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	d, err := GetDivergence(context.Background(), dir, "main", "feature")
 	if err != nil {
@@ -1229,6 +1317,7 @@ func TestGetDivergenceReportsMergeBaseTime(t *testing.T) {
 }
 
 func TestGetDivergenceIdenticalRefs(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	d, err := GetDivergence(context.Background(), dir, "main", "main")
 	if err != nil {
@@ -1240,6 +1329,7 @@ func TestGetDivergenceIdenticalRefs(t *testing.T) {
 }
 
 func TestGetDivergenceNotARepo(t *testing.T) {
+	t.Parallel()
 	d, err := GetDivergence(context.Background(), t.TempDir(), "main", "feature")
 	if err != nil {
 		t.Fatalf("GetDivergence on non-repo returned error %v, want IsRepo=false", err)
@@ -1267,6 +1357,7 @@ func commitBySubject(t *testing.T, dir, subject string) string {
 }
 
 func TestCommitChangesIsolatesOneCommit(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	hash := commitBySubject(t, dir, "second on main")
 	ch, err := CommitChanges(context.Background(), dir, hash)
@@ -1290,6 +1381,7 @@ func TestCommitChangesIsolatesOneCommit(t *testing.T) {
 
 // the Diff pane reads a renamed file's left side at its old path, so the list must still name it
 func TestCommitChangesKeepsRenameSource(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "old.txt", "one\ntwo\nthree\n")
 	commitAll(t, dir)
@@ -1309,6 +1401,7 @@ func TestCommitChangesKeepsRenameSource(t *testing.T) {
 }
 
 func TestCommitChangesHandlesRootCommit(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	hash := commitBySubject(t, dir, "root commit")
 	ch, err := CommitChanges(context.Background(), dir, hash)
@@ -1325,6 +1418,7 @@ func TestCommitChangesHandlesRootCommit(t *testing.T) {
 }
 
 func TestCommitChangesOnMergeUsesFirstParent(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	hash := commitBySubject(t, dir, "merge feature into main")
 	ch, err := CommitChanges(context.Background(), dir, hash)
@@ -1343,6 +1437,7 @@ func TestCommitChangesOnMergeUsesFirstParent(t *testing.T) {
 // the history lists every commit in the repo, so from a subdirectory a commit that changed only files
 // outside it must still list them, at paths the diff pane's FileAtRef reads
 func TestCommitChangesFromSubdirKeepsFilesOutsideIt(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeAt(t, dir, "src/mine/a.txt", "a\n")
@@ -1377,6 +1472,7 @@ func TestCommitChangesFromSubdirKeepsFilesOutsideIt(t *testing.T) {
 }
 
 func TestCommitChangesNotARepo(t *testing.T) {
+	t.Parallel()
 	ch, err := CommitChanges(context.Background(), t.TempDir(), "HEAD")
 	if err != nil {
 		t.Fatalf("CommitChanges: %v", err)
@@ -1389,6 +1485,7 @@ func TestCommitChangesNotARepo(t *testing.T) {
 // The three-dot anchor is the whole point of CompareChanges: main's own m1.txt must not appear.
 // Under the two-dot form it would appear as a deletion, which is the regression this guards.
 func TestCompareChangesUsesMergeBaseAnchor(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	ch, err := CompareChanges(context.Background(), dir, "main", "feature", false)
 	if err != nil {
@@ -1411,6 +1508,7 @@ func TestCompareChangesUsesMergeBaseAnchor(t *testing.T) {
 }
 
 func TestCompareChangesEmptyWhenRefsAgree(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	ch, err := CompareChanges(context.Background(), dir, "main", "main", false)
 	if err != nil {
@@ -1425,6 +1523,7 @@ func TestCompareChangesEmptyWhenRefsAgree(t *testing.T) {
 }
 
 func TestCompareChangesNotARepo(t *testing.T) {
+	t.Parallel()
 	ch, err := CompareChanges(context.Background(), t.TempDir(), "main", "feature", false)
 	if err != nil {
 		t.Fatalf("CompareChanges on a non-repo should not error: %v", err)
@@ -1435,6 +1534,7 @@ func TestCompareChangesNotARepo(t *testing.T) {
 }
 
 func TestDefaultBranchFromOriginHead(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t)
 	// origin/HEAD is an ordinary symbolic ref under refs/remotes; writing it by hand needs no network.
 	gitAuthored(t, dir, "update-ref", "refs/remotes/origin/trunk", "main")
@@ -1449,6 +1549,7 @@ func TestDefaultBranchFromOriginHead(t *testing.T) {
 }
 
 func TestDefaultBranchProbesMain(t *testing.T) {
+	t.Parallel()
 	dir := repoDiverged(t) // init -b main, no remote at all
 	got, err := DefaultBranch(context.Background(), dir)
 	if err != nil {
@@ -1460,6 +1561,7 @@ func TestDefaultBranchProbesMain(t *testing.T) {
 }
 
 func TestDefaultBranchProbesMaster(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitAuthored(t, dir, "init", "--initial-branch=master")
 	commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
@@ -1475,6 +1577,7 @@ func TestDefaultBranchProbesMaster(t *testing.T) {
 // No origin/HEAD, no main, no master -> "" and no error, so the ref picker opens with an empty base
 // field rather than surfacing an error the user cannot act on.
 func TestDefaultBranchNoneResolve(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitAuthored(t, dir, "init", "--initial-branch=dev")
 	commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
@@ -1488,6 +1591,7 @@ func TestDefaultBranchNoneResolve(t *testing.T) {
 }
 
 func TestHistoryLogReportsFailureDetail(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{Ref: "no-such-ref-anywhere"})
 	if err != nil {
@@ -1523,6 +1627,7 @@ func TestHistoryLogReportsFailureDetail(t *testing.T) {
 // this reads as an empty history, not a failed read: reporting it as a failure would greet every new
 // project with an error panel. Naming the unborn branch is TestHistoryLogUnbornRefIsEmptyHistory.
 func TestHistoryLogNoRefInEmptyRepoIsEmptyHistory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitAuthored(t, dir, "init", "--initial-branch=main")
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{})
@@ -1543,6 +1648,7 @@ func TestHistoryLogNoRefInEmptyRepoIsEmptyHistory(t *testing.T) {
 // naming the unborn branch makes git log itself fail; rev-parse --verify exits 1 for the missing HEAD, which is
 // still empty history
 func TestHistoryLogUnbornRefIsEmptyHistory(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitAuthored(t, dir, "init", "--initial-branch=main")
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{Ref: "main"})
@@ -1556,6 +1662,7 @@ func TestHistoryLogUnbornRefIsEmptyHistory(t *testing.T) {
 
 // a fatal error from rev-parse --verify (here a corrupt packed-refs) is a failed read, not an unborn branch
 func TestHistoryLogFatalVerifyIsAFailure(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	gitAuthored(t, dir, "pack-refs", "--all")
 	if err := os.WriteFile(filepath.Join(dir, ".git", "packed-refs"), []byte("garbage line here\n"), 0o644); err != nil {
@@ -1572,6 +1679,7 @@ func TestHistoryLogFatalVerifyIsAFailure(t *testing.T) {
 
 // the .git directory itself is inside a repository but not inside its work tree
 func TestHistoryLogGitDirIsNotARepo(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	h, err := HistoryLog(context.Background(), filepath.Join(dir, ".git"), HistoryOpts{})
 	if err != nil {
@@ -1583,6 +1691,7 @@ func TestHistoryLogGitDirIsNotARepo(t *testing.T) {
 }
 
 func TestHistoryLogHealthyReadHasNoFailure(t *testing.T) {
+	t.Parallel()
 	dir := repoBranchMerge(t)
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{})
 	if err != nil {
@@ -1605,6 +1714,7 @@ func writeAt(t *testing.T, dir, rel, body string) {
 }
 
 func TestListFilesIncludesTrackedAndUntrackedButNotIgnored(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeAt(t, dir, ".gitignore", "ignored.txt\n")
@@ -1633,6 +1743,7 @@ func TestListFilesIncludesTrackedAndUntrackedButNotIgnored(t *testing.T) {
 }
 
 func TestListFilesNonRepoReportsIsRepoFalse(t *testing.T) {
+	t.Parallel()
 	fl, err := ListFiles(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatalf("non-repo must not error: %v", err)
@@ -1649,23 +1760,23 @@ func TestListFilesNonRepoReportsIsRepoFalse(t *testing.T) {
 // ignored, binary, and a CRLF line (this is a Windows checkout, so real files have CRLF).
 func repoForGrep(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-b", "main")
-	write := func(name, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
+	return copyOfTemplate(t, "grep", func(t *testing.T, dir string) {
+		git(t, dir, "init", "-b", "main")
+		write := func(name, body string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	write("tracked.txt", "alpha NEEDLE here\nsecond line\n")
-	write("crlf.txt", "carriage NEEDLE return\r\n")
-	write(".gitignore", "ignored.txt\n")
-	git(t, dir, "add", ".")
-	git(t, dir, "commit", "-m", "init")
-	write("untracked.txt", "another needle line\n")
-	write("ignored.txt", "NEEDLE in an ignored file\n")
-	write("bin.dat", "NEEDLE\x00binary\n")
-	return dir
+		write("tracked.txt", "alpha NEEDLE here\nsecond line\n")
+		write("crlf.txt", "carriage NEEDLE return\r\n")
+		write(".gitignore", "ignored.txt\n")
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-m", "init")
+		write("untracked.txt", "another needle line\n")
+		write("ignored.txt", "NEEDLE in an ignored file\n")
+		write("bin.dat", "NEEDLE\x00binary\n")
+	})
 }
 
 func grepPaths(res *GrepResult) map[string]bool {
@@ -1677,6 +1788,7 @@ func grepPaths(res *GrepResult) map[string]bool {
 }
 
 func TestGrepReturnsPathLineAndText(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "NEEDLE", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1699,6 +1811,7 @@ func TestGrepReturnsPathLineAndText(t *testing.T) {
 }
 
 func TestGrepStripsTheCarriageReturn(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "carriage", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1712,6 +1825,7 @@ func TestGrepStripsTheCarriageReturn(t *testing.T) {
 }
 
 func TestGrepNoMatchIsNotAnError(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "no-such-string-anywhere", GrepOpts{})
 	if err != nil {
 		t.Fatalf("git grep exits 1 for no matches; that is not an error: %v", err)
@@ -1725,6 +1839,7 @@ func TestGrepNoMatchIsNotAnError(t *testing.T) {
 }
 
 func TestGrepSearchesUntrackedAndHonorsGitignore(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "NEEDLE", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1739,6 +1854,7 @@ func TestGrepSearchesUntrackedAndHonorsGitignore(t *testing.T) {
 }
 
 func TestGrepSkipsBinaryFiles(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "NEEDLE", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1749,6 +1865,7 @@ func TestGrepSkipsBinaryFiles(t *testing.T) {
 }
 
 func TestGrepIsCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "needle", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1759,6 +1876,7 @@ func TestGrepIsCaseInsensitive(t *testing.T) {
 }
 
 func TestGrepEmptyQueryReturnsNoMatches(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "   ", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -1769,6 +1887,7 @@ func TestGrepEmptyQueryReturnsNoMatches(t *testing.T) {
 }
 
 func TestGrepTruncatesAtTheCap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	var sb strings.Builder
@@ -1791,12 +1910,14 @@ func TestGrepTruncatesAtTheCap(t *testing.T) {
 }
 
 func TestGrepOnNonRepoIsAnError(t *testing.T) {
+	t.Parallel()
 	if _, err := Grep(context.Background(), t.TempDir(), "anything", GrepOpts{}); err == nil {
 		t.Error("a non-repository must error (git exits 128), not report zero matches")
 	}
 }
 
 func TestGrepCaseSensitiveExcludesOtherCase(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "needle", GrepOpts{CaseSensitive: true})
 	if err != nil {
 		t.Fatal(err)
@@ -1811,6 +1932,7 @@ func TestGrepCaseSensitiveExcludesOtherCase(t *testing.T) {
 }
 
 func TestGrepWholeWordExcludesASubstringHit(t *testing.T) {
+	t.Parallel()
 	dir := repoForGrep(t)
 	writeAt(t, dir, "word.txt", "needlework\n")
 	res, err := Grep(context.Background(), dir, "needle", GrepOpts{WholeWord: true})
@@ -1827,6 +1949,7 @@ func TestGrepWholeWordExcludesASubstringHit(t *testing.T) {
 }
 
 func TestGrepRegexAcceptsAnExtendedPattern(t *testing.T) {
+	t.Parallel()
 	// alternation is ERE syntax: under -F, or a basic regex, this pattern matches nothing
 	res, err := Grep(context.Background(), repoForGrep(t), "alpha|carriage", GrepOpts{Regex: true})
 	if err != nil {
@@ -1841,6 +1964,7 @@ func TestGrepRegexAcceptsAnExtendedPattern(t *testing.T) {
 // Git's regex engine is a build-time choice, so the search never relies on \b; this asserts the
 // flag it relies on instead works together with -E on the git this runs against.
 func TestGrepWholeWordWorksWithRegex(t *testing.T) {
+	t.Parallel()
 	dir := repoForGrep(t)
 	writeAt(t, dir, "word.txt", "needlework\n")
 	res, err := Grep(context.Background(), dir, "need(le|ful)", GrepOpts{Regex: true, WholeWord: true})
@@ -1857,6 +1981,7 @@ func TestGrepWholeWordWorksWithRegex(t *testing.T) {
 }
 
 func TestGrepInvalidRegexReportsInvalidPatternNotAnError(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "(", GrepOpts{Regex: true})
 	if err != nil {
 		t.Fatalf("an uncompilable regex is the user's typo, not a failed read: %v", err)
@@ -1870,6 +1995,7 @@ func TestGrepInvalidRegexReportsInvalidPatternNotAnError(t *testing.T) {
 }
 
 func TestGrepIncludeMatchesAtAnyDepth(t *testing.T) {
+	t.Parallel()
 	dir := repoForGrep(t)
 	writeAt(t, dir, "pkg/sub/deep.go", "NEEDLE deep\n")
 	writeAt(t, dir, "top.go", "NEEDLE top\n")
@@ -1885,6 +2011,7 @@ func TestGrepIncludeMatchesAtAnyDepth(t *testing.T) {
 }
 
 func TestGrepExcludeDropsPathsFromAnIncludedSet(t *testing.T) {
+	t.Parallel()
 	res, err := Grep(context.Background(), repoForGrep(t), "needle", GrepOpts{
 		Include: []string{"*.txt"},
 		Exclude: []string{"untracked*", " "},
@@ -1902,6 +2029,7 @@ func TestGrepExcludeDropsPathsFromAnIncludedSet(t *testing.T) {
 }
 
 func TestFileAtRefReadsCommittedContent(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	got, err := FileAtRef(context.Background(), dir, "HEAD", "a.txt", 0)
 	if err != nil {
@@ -1919,6 +2047,7 @@ func TestFileAtRefReadsCommittedContent(t *testing.T) {
 // cwd-relative (--relative), and "<ref>:<path>" resolves from the repo root, so a bare path
 // silently misses whenever the surface is scoped to a subdirectory.
 func TestFileAtRefSubdir(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeAt(t, dir, "sub/c.txt", "deep\n")
@@ -1936,6 +2065,7 @@ func TestFileAtRefSubdir(t *testing.T) {
 
 // A file added since the ref is an answer, not a failure: the diff renders it as wholly added.
 func TestFileAtRefMissingIsNotAnError(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t) // b.txt exists on disk, was never committed
 	got, err := FileAtRef(context.Background(), dir, "HEAD", "b.txt", 0)
 	if err != nil {
@@ -1950,6 +2080,7 @@ func TestFileAtRefMissingIsNotAnError(t *testing.T) {
 }
 
 func TestFileAtRefReportsRootAndPrefix(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeAt(t, dir, "sub/c.txt", "deep\n")
@@ -1981,6 +2112,7 @@ func TestFileAtRefReportsRootAndPrefix(t *testing.T) {
 }
 
 func TestFileAtRefPathWithASpace(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeAt(t, dir, "has space.txt", "spaced\n")
@@ -1997,6 +2129,7 @@ func TestFileAtRefPathWithASpace(t *testing.T) {
 }
 
 func TestFileAtRefBinary(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "bin.dat"), []byte{0x00, 0xff, 0xfe, 0x01}, 0o644); err != nil {
@@ -2015,6 +2148,7 @@ func TestFileAtRefBinary(t *testing.T) {
 }
 
 func TestFileAtRefTooLargeSkipsTheRead(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	got, err := FileAtRef(context.Background(), dir, "HEAD", "a.txt", 4) // "one\ntwo\n" is 8 bytes
 	if err != nil {
@@ -2029,6 +2163,7 @@ func TestFileAtRefTooLargeSkipsTheRead(t *testing.T) {
 }
 
 func TestFileAtRefNotARepo(t *testing.T) {
+	t.Parallel()
 	got, err := FileAtRef(context.Background(), t.TempDir(), "HEAD", "a.txt", 0)
 	if err != nil {
 		t.Fatalf("a non-repo directory must not error: %v", err)
@@ -2044,6 +2179,7 @@ func TestFileAtRefNotARepo(t *testing.T) {
 // Fetching from a real remote is not hermetic, so what is tested is the failure shape: a fetch that
 // cannot run must come back as data carrying git's own words, not as an RPC error.
 func TestFetchFailureCarriesStderr(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	git(t, dir, "add", ".")
 	git(t, dir, "commit", "-m", "second")
@@ -2067,6 +2203,7 @@ func TestFetchFailureCarriesStderr(t *testing.T) {
 }
 
 func TestFetchNotARepo(t *testing.T) {
+	t.Parallel()
 	got, err := Fetch(context.Background(), t.TempDir(), "origin")
 	if err != nil {
 		t.Fatal(err)
@@ -2080,6 +2217,7 @@ func TestFetchNotARepo(t *testing.T) {
 // so a name beginning with a dash would be read as an option instead of a remote; it is refused as a
 // failure rather than handed to git to interpret.
 func TestFetchRefusesAnOptionShapedRemote(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t)
 	got, err := Fetch(context.Background(), dir, "--upload-pack=whatever")
 	if err != nil {
@@ -2096,6 +2234,7 @@ func TestFetchRefusesAnOptionShapedRemote(t *testing.T) {
 // The two forms only diverge when both sides have commits of their own: three-dot hides base's, two-
 // dot shows them inverted. Anything less than a genuine divergence tests nothing.
 func TestCompareChangesTipsIncludesBaseSideChanges(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	git(t, dir, "init", "-b", "main")
 	writeFile(t, dir, "a.txt", "one\n")
@@ -2141,6 +2280,7 @@ func TestCompareChangesTipsIncludesBaseSideChanges(t *testing.T) {
 var hugeBody = strings.Repeat(strings.Repeat("x", 45)+"\n", 60000)
 
 func TestFileInWorktree(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := repoWithChange(t) // a.txt is edited on disk, never committed
 	t.Run("text", func(t *testing.T) {
@@ -2226,6 +2366,7 @@ func TestFileInWorktree(t *testing.T) {
 }
 
 func TestGetChangesTo(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitRun(t, dir, "init", "-q", "-b", "main")
 	writeFile(t, dir, "a.txt", "one\n")
@@ -2262,6 +2403,7 @@ func TestGetChangesTo(t *testing.T) {
 }
 
 func TestHasRemote(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir := repoWithChange(t)
 	if got, err := HasRemote(ctx, dir); err != nil || got {
@@ -2276,6 +2418,7 @@ func TestHasRemote(t *testing.T) {
 }
 
 func TestHistoryLogExcludesStash(t *testing.T) {
+	t.Parallel()
 	dir := repoWithChange(t) // a.txt is dirty
 	gitRun(t, dir, "stash", "push", "-m", "wip")
 	stash := gitRun(t, dir, "rev-parse", "refs/stash")
@@ -2299,6 +2442,7 @@ func TestHistoryLogExcludesStash(t *testing.T) {
 }
 
 func TestHistoryLogUnbornHead(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitAuthored(t, dir, "init", "--initial-branch=main")
 	h, err := HistoryLog(context.Background(), dir, HistoryOpts{Ref: "HEAD"})
@@ -2313,6 +2457,7 @@ func TestHistoryLogUnbornHead(t *testing.T) {
 // GetChanges reads branch, HEAD and cwd's prefix in one rev-parse; every shape of checkout must still
 // report what asking one at a time did, the unborn HEAD (where that one call fails) included.
 func TestGetChangesRepoFacts(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	headOf := func(t *testing.T, dir string) string {
 		out, err := run(ctx, dir, "rev-parse", "HEAD")

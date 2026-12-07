@@ -6,10 +6,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -18,11 +21,33 @@ import (
 // answers as a repo on branch main with an origin remote, so a test can time out one chosen git call.
 const fakeGitHangEnv = "GITINFO_FAKE_GIT_HANG"
 
+// fakeGit is the copy of the test binary useHangingGit puts on PATH, made once per process: a fresh exe's
+// first start is slow on Windows (it is scanned), and a loaded machine stretched it past hangDeadline.
+var fakeGit struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
 func TestMain(m *testing.M) {
 	if hang := os.Getenv(fakeGitHangEnv); hang != "" {
 		runFakeGit(hang, os.Args[1:])
 	}
-	os.Exit(m.Run())
+	// each commit a fixture makes otherwise starts one more git process, "git maintenance run --auto"
+	n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "maintenance.auto")
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "false")
+	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
+	code := m.Run()
+	for _, dir := range []string{fakeGit.dir, repoTemplates.root} {
+		if dir == "" {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove %s: %v\n", dir, err)
+		}
+	}
+	os.Exit(code)
 }
 
 func runFakeGit(hang string, args []string) {
@@ -43,33 +68,56 @@ func runFakeGit(hang string, args []string) {
 // useHangingGit puts a copy of the test binary first on PATH as git, run as the fake above.
 func useHangingGit(t *testing.T, hang string) {
 	t.Helper()
+	fakeGit.once.Do(func() { fakeGit.dir, fakeGit.err = makeFakeGit() })
+	if fakeGit.err != nil {
+		t.Fatal(fakeGit.err)
+	}
+	t.Setenv("PATH", fakeGit.dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(fakeGitHangEnv, hang)
+}
+
+// makeFakeGit copies the test binary into a new directory as git and starts it once, so a test's deadline
+// times the hanging call and not the copy's first start.
+func makeFakeGit() (string, error) {
 	self, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
+		return "", err
 	}
-	bin := t.TempDir()
+	dir, err := os.MkdirTemp("", "gitinfo-fakegit-")
+	if err != nil {
+		return "", err
+	}
 	name := "git"
 	if runtime.GOOS == "windows" {
 		name = "git.exe"
 	}
-	src, err := os.Open(self)
+	path := filepath.Join(dir, name)
+	if err := copyExecutable(self, path); err != nil {
+		return dir, err
+	}
+	warm := exec.Command(path, "--version")
+	warm.Env = append(os.Environ(), fakeGitHangEnv+"=none")
+	if out, err := warm.CombinedOutput(); err != nil {
+		return dir, fmt.Errorf("first start of the fake git: %v\n%s", err, out)
+	}
+	return dir, nil
+}
+
+func copyExecutable(from, to string) error {
+	src, err := os.Open(from)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer src.Close()
-	dst, err := os.OpenFile(filepath.Join(bin, name), os.O_CREATE|os.O_WRONLY, 0o755)
+	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY, 0o755)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	if _, err := io.Copy(dst, src); err != nil {
 		dst.Close()
-		t.Fatal(err)
+		return err
 	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv(fakeGitHangEnv, hang)
+	return dst.Close()
 }
 
 // hangDeadline outlives the fake's quick answers and cuts the hanging call short
@@ -99,6 +147,7 @@ func pushFromOther(t *testing.T, bare string) {
 }
 
 func TestPushWithUpstreamMovesRemoteBranch(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
 	tip := gitRun(t, clone, "rev-parse", "HEAD")
@@ -116,6 +165,7 @@ func TestPushWithUpstreamMovesRemoteBranch(t *testing.T) {
 }
 
 func TestPushPublishesBranchWithoutUpstream(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "switch", "-q", "-c", "feat/x")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
@@ -137,6 +187,7 @@ func TestPushPublishesBranchWithoutUpstream(t *testing.T) {
 }
 
 func TestPushNonFastForwardIsRejectedNotForced(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	pushFromOther(t, bare)
 	theirs := gitRun(t, bare, "rev-parse", "main")
@@ -158,6 +209,7 @@ func TestPushNonFastForwardIsRejectedNotForced(t *testing.T) {
 }
 
 func TestPushDetachedHeadFailsWithoutPushing(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	before := gitRun(t, bare, "rev-parse", "main")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
@@ -176,6 +228,7 @@ func TestPushDetachedHeadFailsWithoutPushing(t *testing.T) {
 }
 
 func TestPushNotARepo(t *testing.T) {
+	t.Parallel()
 	got, err := Push(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +265,7 @@ func TestRemoteStatusTimedOutGitIsAnError(t *testing.T) {
 }
 
 func TestRemoteStatusAheadBehind(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "one")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "two")
@@ -239,6 +293,7 @@ func TestRemoteStatusAheadBehind(t *testing.T) {
 }
 
 func TestRemoteStatusNoUpstream(t *testing.T) {
+	t.Parallel()
 	_, clone := cloneOfBare(t)
 	gitRun(t, clone, "switch", "-q", "-c", "feat/x")
 	got, err := RemoteStatus(context.Background(), clone)
@@ -251,6 +306,7 @@ func TestRemoteStatusNoUpstream(t *testing.T) {
 }
 
 func TestRemoteStatusNoRemote(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitRun(t, dir, "init", "-q", "-b", "main")
 	gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
@@ -266,6 +322,7 @@ func TestRemoteStatusNoRemote(t *testing.T) {
 // the env is the only thing between a network git command and a credential prompt that blocks a
 // headless wavesrv until its timeout
 func TestNetworkCommandsNeverPrompt(t *testing.T) {
+	t.Parallel()
 	cmd := networkCmd(context.Background(), t.TempDir(), "push")
 	for _, v := range []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"} {
 		if !slices.Contains(cmd.Env, v) {

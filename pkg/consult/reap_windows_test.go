@@ -7,7 +7,6 @@ package consult
 
 import (
 	"context"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -15,8 +14,6 @@ import (
 
 	"golang.org/x/sys/windows"
 )
-
-var grandchildRe = regexp.MustCompile(`GRANDCHILD (\d+)`)
 
 // alive is whether pid is still running, waiting up to grace for it to go.
 func alive(t *testing.T, pid int, grace time.Duration) bool {
