@@ -146,6 +146,7 @@ func agentEdits(t *testing.T, cwd, transcript string) *wshrpc.CommandGitAgentEdi
 }
 
 func TestGitAgentEditsNothingToShowHasAReason(t *testing.T) {
+	t.Parallel()
 	repo := editsRepo(t, map[string]string{"a.txt": "a\n"})
 	bashOnly := editsTranscript(t)
 	appendTranscript(t, bashOnly, transcriptLines(t, repo, []transcriptCall{{"Bash", map[string]any{"command": "ls"}}}))
@@ -171,6 +172,7 @@ func TestGitAgentEditsNothingToShowHasAReason(t *testing.T) {
 }
 
 func TestGitAgentEditsSubfolderCwdGetsCwdRelativePaths(t *testing.T) {
+	t.Parallel()
 	repo := editsRepo(t, map[string]string{"sub/a.txt": "one\ntwo\n", "root.txt": "r\n"})
 	cwd := filepath.Join(repo, "sub")
 	transcript := editsTranscript(t)
@@ -206,6 +208,7 @@ func TestGitAgentEditsSubfolderCwdGetsCwdRelativePaths(t *testing.T) {
 
 // a session started in the main checkout that edits a worktree on another branch by absolute path listed nothing
 func TestGitAgentEditsFollowsTheCheckoutTheAgentEdited(t *testing.T) {
+	t.Parallel()
 	cases := map[string]func(t *testing.T, repo string) string{
 		"a sibling worktree": func(t *testing.T, repo string) string { return filepath.Join(t.TempDir(), "wt") },
 		// git worktree add .worktrees/x puts the worktree under the main checkout's root
@@ -285,6 +288,7 @@ func TestGitAgentEditsCachesUntilATranscriptGrows(t *testing.T) {
 // an edit that cannot replay takes the file from the working tree, so a later read must not reuse the commits
 // built from its earlier content
 func TestGitAgentEditsRebuildsWhenAnOutsideFileChanges(t *testing.T) {
+	t.Parallel()
 	repo := editsRepo(t, map[string]string{"a.txt": "a\n"})
 	transcript := editsTranscript(t)
 	appendTranscript(t, transcript, transcriptLines(t, repo, []transcriptCall{
@@ -310,6 +314,7 @@ func TestGitAgentEditsRebuildsWhenAnOutsideFileChanges(t *testing.T) {
 
 // the checkout and anchor are kept between reads, so each way HEAD can move must make the next read follow it
 func TestGitAgentEditsFollowsAMovedHead(t *testing.T) {
+	t.Parallel()
 	// commitA commits a.txt's content in dir, dated before the session so it becomes the anchor
 	commitA := func(t *testing.T, dir, content string) {
 		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte(content), 0o644); err != nil {
@@ -426,6 +431,7 @@ func caseRepo(t *testing.T, ignorecase string, withBackup bool) (repo, transcrip
 }
 
 func TestGitAgentEditsMapsAnotherCaseOntoTheTreeSpelling(t *testing.T) {
+	t.Parallel()
 	cases := map[string]struct {
 		backup bool
 		flag   string
@@ -452,6 +458,7 @@ func TestGitAgentEditsMapsAnotherCaseOntoTheTreeSpelling(t *testing.T) {
 }
 
 func TestGitAgentEditsKeepsTheSpellingWithoutIgnorecase(t *testing.T) {
+	t.Parallel()
 	repo, transcript := caseRepo(t, "false", true)
 	rtn := agentEdits(t, repo, transcript)
 	if want := []wshrpc.GitAgentEditFile{{Path: "SRC/foo.txt"}}; !reflect.DeepEqual(rtn.Files, want) {
@@ -460,6 +467,7 @@ func TestGitAgentEditsKeepsTheSpellingWithoutIgnorecase(t *testing.T) {
 }
 
 func TestGitAgentEditsCreatedFileKeepsTheAgentSpelling(t *testing.T) {
+	t.Parallel()
 	repo := editsRepo(t, map[string]string{"src/Foo.txt": "one\n"})
 	editsGit(t, repo, "config", "core.ignorecase", "true")
 	transcript := editsTranscript(t)
