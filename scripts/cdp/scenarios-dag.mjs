@@ -213,9 +213,9 @@ export const dagLifecycle = {
 
         let st = null;
         for (let i = 0; i < 20; i++) {
-            await h.ev("new Promise((r) => setTimeout(r, 700))");
             st = (await h.rpc("dagstatus", { channelid: ctx.channelId, runid: runId })).group;
             if (taskState(st, "t-0") !== "pending") break;
+            await h.ev("new Promise((r) => setTimeout(r, 700))");
         }
         rec(
             "4. DagSubmit dispatches t-0 (running) or it already finished, t-1/t-2 pending",
@@ -231,9 +231,7 @@ export const dagLifecycle = {
         // there is no channel row to click first. Reload to pick up the RPC-created channel (the Brief
         // reads a boot-primed snapshot the same way the subjects column did), and open the region's
         // overflow first: Sessions caps at ACTIVE_CAP and this DAG adds a parent plus its children.
-        await h.ev("location.reload()");
-        await h.ev("new Promise((r) => setTimeout(r, 4500))");
-        await h.goto("jarvis");
+        await polishReload(h);
         // the overflow is expanded in the same loop as the row is looked for: on a loaded machine the region renders
         // after a separate short "more" retry gave up, and the run then sat past the cap for every try
         const runClicked = await h.ev(`(async () => {
@@ -250,7 +248,8 @@ export const dagLifecycle = {
         const sessionRows = await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="session"]')].map((x) => (x.textContent || '').slice(0, 60))`
         );
-        await h.ev("new Promise((r) => setTimeout(r, 1200))");
+        // the run's tab in Hub's pane, whose head has the Open DAG clicked below
+        await polishWaitFor(h, `${TAB_RUN_ID} === ${JSON.stringify(runId)}`, 5000);
         // task 9 removed the cockpit takeover: Open DAG opens a surface-local modal (the Brief stays
         // mounted underneath) instead of replacing the fleet view.
         const openClicked = await clickRetry(
