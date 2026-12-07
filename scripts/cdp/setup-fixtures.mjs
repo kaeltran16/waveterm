@@ -14,6 +14,7 @@
 import * as nodeFs from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, isAbsolute } from "node:path";
+import { APP_MOD } from "./scenarios-shared.mjs";
 
 export const SETUP_SCENARIO_NAMES = ["setup-instructions", "setup-skills", "setup-import", "setup-narrow"];
 
@@ -770,6 +771,28 @@ export async function readSetupFixture(h) {
 export async function controlSetupFixture(h, op, arg) {
     await assertSetupFixtureInstalled(h);
     await h.ev(`window.${WINDOW_KEY}.runtime.control(${JSON.stringify(op)}, ${JSON.stringify(arg ?? {})})`);
+}
+
+// The Setup tabs keep all their state in these stores' module atoms, which outlive a surface switch. This puts every
+// primitive atom they export back to its initial value, the state a reload booted into, without the reload's ~4 s.
+// The surface must be switched away and back after it, so the tabs mount and make their first read again.
+const SETUP_STORES = ["app/view/agents/setupstore.ts", "app/view/agents/setupskillsstore.ts", "app/view/agents/memorystore.ts"];
+export async function resetSetupStores(h) {
+    const reset = await h.ev(`(async () => {
+        ${APP_MOD}
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        let n = 0;
+        for (const path of ${JSON.stringify(SETUP_STORES)}) {
+            for (const v of Object.values(await mod(path))) {
+                if (v == null || typeof v !== "object" || !("init" in v) || typeof v.write !== "function") continue;
+                globalStore.set(v, v.init);
+                n++;
+            }
+        }
+        return n;
+    })()`);
+    if (!(reset > 0)) throw new Error(`resetting the Setup stores found no atoms (${reset})`);
+    return reset;
 }
 
 // ---- scenario wrappers ----

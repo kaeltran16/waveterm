@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
+    APP_MOD,
     COCKPIT,
     MIN_FONT_PX,
     MODELS_VIEWPORT,
@@ -52,6 +53,24 @@ const surfaceOrder = () =>
 const keydown = (init) => `document.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ ...init, bubbles: true })}))`;
 const WHICH_KEY_TEXT = `[...document.querySelectorAll('span')].find((s) => (s.textContent || '').trim() === 'g →')?.parentElement?.innerText ?? null`;
 const SMOKE_KEY_WAIT_MS = 400;
+// The pet bubble leaves after petbubble.tsx's BUBBLE_MS (6 s) timer, and two steps waited 7 s to see it gone. This cuts
+// the next timer of that length the page sets, which the bubble's mount sets, to BUBBLE_FAST_MS, once: the bubble still
+// leaves through its own timer (one restarted each render would never fire, as before). The waits keep 7 s as their cap.
+const BUBBLE_FAST_MS = 3000;
+const BUBBLE_GONE_WAIT_MS = 7000;
+const fastBubble = (h) =>
+    h.ev(`(async () => {
+        ${APP_MOD}
+        const { BUBBLE_MS } = await mod("app/view/jarvis/bubblecard.tsx");
+        const orig = window.setTimeout;
+        window.setTimeout = function (fn, ms, ...rest) {
+            if (ms !== BUBBLE_MS) return orig.call(this, fn, ms, ...rest);
+            window.setTimeout = orig;
+            return orig.call(this, fn, ${BUBBLE_FAST_MS}, ...rest);
+        };
+        return true;
+    })()`);
+const bubbleGone = (h) => polishWaitFor(h, `!document.querySelector('[data-pet-bubble]')`, BUBBLE_GONE_WAIT_MS);
 
 export const surfaceSmoke = {
     name: "surface-smoke",
@@ -117,18 +136,18 @@ export const surfaceSmoke = {
         // B3: a notify (wsh notify / wave_notify) is spoken by the avatar, which is its only voice: the
         // bubble carries the title and leaves after 6s, and no corner toast repeats it underneath.
         await h.goto("cockpit");
+        await fastBubble(h);
         await h.rpc("notify", { title: "cdp surface-smoke", level: "info" });
         await h.ev("new Promise((r) => setTimeout(r, 600))");
         const spoken = await h.ev(`(() => ({
             bubble: document.querySelector('[data-pet-bubble]')?.textContent?.includes('cdp surface-smoke') ?? false,
             toast: !!document.querySelector('[data-notification-toast]'),
         }))()`);
-        await h.ev("new Promise((r) => setTimeout(r, 7000))");
-        const bubbleGone = await h.ev(`(() => !document.querySelector('[data-pet-bubble]'))()`);
+        const gone = await bubbleGone(h);
         steps.push({
             step: "wsh notify -> the avatar says it once, with no toast, and the bubble leaves",
-            ok: spoken.bubble === true && spoken.toast === false && bubbleGone === true,
-            detail: `bubble=${spoken.bubble} toast=${spoken.toast} gone=${bubbleGone}`,
+            ok: spoken.bubble === true && spoken.toast === false && gone === true,
+            detail: `bubble=${spoken.bubble} toast=${spoken.toast} gone=${gone}`,
         });
         // B2: the steer input renders on a pi session card (AgentDetailsRail, Agent surface). Dev
         // runs rarely have a live pi session focused, so this is conditional: no steer input -> SKIP
@@ -236,6 +255,7 @@ async function cacheMissNoticeSteps(h, ctx) {
     await openPopup();
     await closePopup();
 
+    await fastBubble(h);
     await say(CACHE_MISS_TITLE);
     const first = await bubbleWithAgent();
     await settle(400);
@@ -249,7 +269,7 @@ async function cacheMissNoticeSteps(h, ctx) {
         JSON.stringify(first)
     );
 
-    await settle(7000);
+    await bubbleGone(h);
     const left = await h.ev(`(() => ({
         bubbleGone: !document.querySelector('[data-pet-bubble]'),
         unread: !!document.querySelector('[data-pet-unread]'),
@@ -1244,24 +1264,9 @@ async function toastBubbleAndBriefSteps(h) {
         }
     }
 
-    // both toast systems keep an error past the 6 s an info toast lives
-    const kept = await lookEval(h, `
-        const { pushToast } = await mod("app/cockpit/notificationstore.ts");
-        const { briefUndo } = await mod("app/view/jarvis/briefundo.ts");
-        pushToast({ title: "cdp notification-toasts error", message: "kept", level: "error" });
-        briefUndo.error("cdp notification-toasts: kept past 7 s");
-        await nap(7000);
-        return {
-            global: document.querySelector('[data-notification-toast="error"]') != null,
-            brief: document.querySelector('[data-jarvis-brief-toast="error"]') != null,
-        };
-    `);
-    steps.push({
-        step: "an error toast is still up after 7 s, in the global stack and on the Brief",
-        ok: kept.global && kept.brief,
-        detail: JSON.stringify(kept),
-    });
-
+    // that an error outlives the 6 s an info toast lives is the stores' timers alone (neither toast component keeps one):
+    // notificationstore.test.ts "keeps an error toast past the info lifetime" and briefundo.test.ts "an error toast
+    // lives the error lifetime"
     const f19 = await lookEval(h, `
         const { briefUndo, briefToastAtom, UNDO_WINDOW_MS } = await mod("app/view/jarvis/briefundo.ts");
         const { globalStore } = await mod("app/store/jotaiStore.ts");

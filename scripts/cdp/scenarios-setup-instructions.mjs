@@ -1,15 +1,16 @@
 // setup-instructions: the Setup surface's Instructions tab over the in-page agentsync simulation in
 // setup-fixtures.mjs (files under a temp root), never the real agentsync RPCs or harness files.
-// Each step that needs the tab's first read starts from a reloaded page, since the tab's atoms outlive a
-// surface switch; a reload drops the simulation, so a fresh one is installed after it.
+// Each step that needs the tab's first read starts from cold Setup stores (resetSetupStores), since the tab's atoms
+// outlive a surface switch, and a fresh simulation.
 import {
     arrangeSetupFixture,
     assertSetupFixtureInstalled,
     controlSetupFixture,
     readSetupFixture,
+    resetSetupStores,
     teardownSetupFixture,
 } from "./setup-fixtures.mjs";
-import { polishReload, polishWaitFor } from "./scenarios-shared.mjs";
+import { polishWaitFor } from "./scenarios-shared.mjs";
 
 const NAME = "setup-instructions";
 const WIDE = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
@@ -28,14 +29,16 @@ const OUTSIDE_LINE = "Outside line written by another editor.";
 
 const q = JSON.stringify;
 
-// restores any installed simulation, reloads, installs a fresh one with the given faults, then opens Setup
+// restores any installed simulation, resets the Setup stores, installs a fresh one with the given faults, then opens Setup
 async function freshSetup(h, ctx, faults = [], viewport = WIDE) {
     if (ctx.fx) {
         const fx = ctx.fx;
         ctx.fx = null;
         await teardownSetupFixture(h, fx);
     }
-    await polishReload(h);
+    // off Setup first, so the tabs unmount and mount again on a cold store
+    await h.goto("jarvis");
+    await resetSetupStores(h);
     await h.cdp("Emulation.setDeviceMetricsOverride", viewport);
     ctx.fx = await arrangeSetupFixture(h, NAME);
     for (const f of faults) await controlSetupFixture(h, "fail", f);
@@ -400,9 +403,9 @@ async function setupInstructionsTeardown(h, ctx) {
         }
     };
     if (ctx.fx) await step("restore the setup fixture", () => teardownSetupFixture(h, ctx.fx));
-    // the tab's atoms still hold fixture data; a reload drops them
-    await step("reload", () => polishReload(h));
+    // the tab's atoms still hold fixture data
     await step("return to the cockpit", () => h.goto("cockpit"));
+    await step("reset the Setup stores", () => resetSetupStores(h));
     if (failed.length > 0) throw new Error(`${NAME} teardown: ${failed.join("; ")}`);
 }
 

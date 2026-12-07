@@ -70,6 +70,48 @@ const DREW_ON = (name) => `The drawer drew on ${name}`;
 // past the applier's list read and the toast's entrance
 const TOAST_WAIT_MS = 1500;
 
+// Waits until scope (a page expression) stops moving, in place of the SETTLE_MS nap: two frames for a render and the
+// motion it starts, then a sample each SETTLE_SAMPLE_MS until SETTLE_STILL samples in a row match and no finite
+// animation runs in it. A sample is its box, its text, its inline styles and, on Boards, Excalidraw's view. The nap is
+// the cap, so a scope that never reads still costs what it did before.
+const SETTLE_SAMPLE_MS = 50;
+const SETTLE_STILL = 3;
+const settleIn = (h, scope) =>
+    h.ev(`(async () => {
+        const end = performance.now() + ${SETTLE_MS};
+        // a hidden window runs no frames, so a frame is also over after 100 ms
+        const frame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 100); });
+        const app = () => {
+            const el = document.querySelector("[data-boards-surface] .excalidraw");
+            const key = el && Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+            for (let f = key ? el[key] : null; f != null; f = f.return) {
+                if (typeof f.stateNode?.updateScene === "function" && f.stateNode?.scene != null) return f.stateNode;
+            }
+            return null;
+        };
+        const sig = () => {
+            const s = ${scope};
+            if (!s) return "none";
+            const r = s.getBoundingClientRect();
+            const v = app()?.state;
+            const styles = [s, ...s.querySelectorAll("[style]")].map((e) => e.style.cssText).join("|");
+            return JSON.stringify([r.left, r.top, r.width, r.height, s.textContent.length, styles, v ? [v.scrollX, v.scrollY, v.zoom.value] : null]);
+        };
+        const busy = () => document.getAnimations().some((a) =>
+            a.playState === "running" && a.effect?.getTiming().iterations !== Infinity && !!(${scope})?.parentElement?.contains(a.effect?.target ?? null));
+        await frame();
+        await frame();
+        let prev = sig(), still = 0;
+        while (performance.now() < end) {
+            await new Promise((r) => setTimeout(r, ${SETTLE_SAMPLE_MS}));
+            const next = sig();
+            still = next !== "none" && next === prev && !busy() ? still + 1 : 0;
+            if (still >= ${SETTLE_STILL}) return true;
+            prev = next;
+        }
+        return false;
+    })()`);
+
 // page-side: the app's modules, the stubs' state, and board:update fed to the page's own handler
 const PAGE = `
     const B = await mod("app/view/boards/boardstore.ts");
@@ -339,11 +381,11 @@ export const boardsWorkspace = {
                 return true;`
             );
             const joined = await polishWaitFor(h, `!!${BOARDS_TAB_BUTTON}`, WAIT_MS);
-            await polishNap(SETTLE_MS);
+            await settleIn(h, ASIDE);
             const behind = await readPane(h);
             const shown = await showBoardsTab(h);
             const listed = await polishWaitFor(h, `${TAB}?.querySelectorAll("[data-board-row]").length === 2 && ${rowIs(ctx.needsId, "asks")}`, WAIT_MS);
-            await polishNap(SETTLE_MS);
+            await settleIn(h, ASIDE);
             const after = await readPane(h);
             const s = await readRows(h);
             await h.shot(SHOT("rows", "link-tab"));
@@ -381,7 +423,7 @@ export const boardsWorkspace = {
             const shownRows = await readRows(h);
             const shown = await readPane(h);
             await page(h, `W.activateWorkspaceTab(${q(ctx.agentId)}, "changes"); return true;`);
-            await polishNap(SETTLE_MS);
+            await settleIn(h, ASIDE);
             await page(h, `${drawOn(ctx.boardId, "r4", "The run loop")} return true;`);
             const toasted = await polishWaitFor(h, `!!${toastOn(DREW_ON(BOARD))}`, WAIT_MS);
             const behind = await readPane(h);
@@ -413,7 +455,7 @@ export const boardsWorkspace = {
                 return true;`
             );
             const back = await polishWaitFor(h, `!!${BOARDS_TAB_BUTTON}`, WAIT_MS);
-            await polishNap(SETTLE_MS);
+            await settleIn(h, ASIDE);
             const behind = await readPane(h);
             await showBoardsTab(h);
             await polishWaitFor(h, rowIs(ctx.needsId, "asks"), WAIT_MS);
@@ -485,7 +527,7 @@ export const boardsWorkspace = {
                 `${text(SWITCHER)} === ${q(BOARD)} && !!${BOARDS_SURFACE}?.querySelector(".excalidraw") && !!${BACK}`,
                 WAIT_MS
             );
-            await polishNap(SETTLE_MS);
+            await settleIn(h, BOARDS_SURFACE);
             const openBack = await h.ev(text(BACK));
             await h.shot(SHOT("open", "on-boards"));
             await h.ev(`${BACK}?.click()`);
@@ -541,7 +583,7 @@ export const boardsWorkspace = {
                 `${text(SWITCHER)} === ${q(BOARD)} && !!${BOARDS_SURFACE}?.querySelector(".excalidraw")`,
                 WAIT_MS
             );
-            await polishNap(SETTLE_MS);
+            await settleIn(h, BOARDS_SURFACE);
             const after = await page(h, `return globalStore.get(W.workspaceAtom(${q(ctx.agentId)})).active;`);
             const surface = await h.activeSurfaceLabel();
             const back = await h.ev(`!!${BACK}`);
@@ -564,7 +606,7 @@ export const boardsWorkspace = {
                 `${text(SWITCHER)} === ${q(BOARD)} && !!${BOARDS_SURFACE}?.querySelector(".excalidraw") && !!${BACK}`,
                 WAIT_MS
             );
-            await polishNap(SETTLE_MS);
+            await settleIn(h, BOARDS_SURFACE);
             const header = await page(
                 h,
                 `const bar = ${BOARDS_SURFACE}?.querySelector("[data-surface-toolbar]");
@@ -582,7 +624,7 @@ export const boardsWorkspace = {
             await polishWaitFor(h, `!!${switcherRow(ctx.scratchId)}`, WAIT_MS);
             await h.ev(`${switcherRow(ctx.scratchId)}?.click()`);
             const switched = await polishWaitFor(h, `${text(SWITCHER)} === ${q(SCRATCH)}`, WAIT_MS);
-            await polishNap(SETTLE_MS);
+            await settleIn(h, BOARDS_SURFACE);
             const keptBack = await h.ev(`!!${BACK}`);
             await h.ev(PRESS_ESCAPE);
             const escaped = await polishWaitFor(h, `!${BOARDS_SURFACE} && !!${RV}`, WAIT_MS);
