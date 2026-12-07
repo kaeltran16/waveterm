@@ -1,11 +1,12 @@
 // Code surface: a markdown Preview image opens in the zoom view, which zooms, pans and closes on Esc without
-// leaving Code. The fixture repo's image is generated here: a striped PNG larger than any stage, so the view
+// leaving Code; the PNG opened as a file opens it too. The fixture repo's image is generated here: a striped PNG larger than any stage, so the view
 // fits it below 100% on open and has room to pan once zoomed.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { SURFACE_LABEL } from "./attach.mjs";
+import { openFileInCode } from "./scenarios-code-kit.mjs";
 import { MODELS_VIEWPORT, git, polishWaitFor, waitForProjectInConfig } from "./scenarios-shared.mjs";
 
 const PROJECT = "verify-code-imagezoom";
@@ -66,6 +67,7 @@ const STAGE = `document.querySelector("[data-image-zoom-stage]")`;
 const READOUT = `(document.querySelector("[data-image-zoom-readout]")?.textContent ?? "").trim()`;
 const IMG_POS = `(() => { const r = document.querySelector("[data-image-zoom-img]")?.getBoundingClientRect(); return r ? { x: Math.round(r.left), y: Math.round(r.top) } : null; })()`;
 const PREVIEW_IMG = `document.querySelector('[data-code-preview] .markdown img')`;
+const FILE_IMG = `document.querySelector('[data-code-image] img')`;
 
 export const codeImageZoom = {
     name: "code-image-zoom",
@@ -192,6 +194,29 @@ export const codeImageZoom = {
         const focus = await h.ev(`!!document.activeElement?.closest("[data-code-preview]")`);
         await h.shot("cdp-shots/code-image-zoom-closed.png");
         rec("Esc closes the zoom view, stays on Code and hands focus back to the Preview", closed === true && surface === SURFACE_LABEL.code && focus === true, `closed=${closed} surface=${surface} focusInPreview=${focus}`);
+
+        // the PNG itself, opened as a file: Code's image view zooms the same way
+        const fileOpened = ctx.arrangeError == null && (await openFileInCode(h, "img/stripes.png"));
+        const fileLoaded = fileOpened && (await poll(`(() => { const i = ${FILE_IMG}; return !!i && i.complete && i.naturalWidth > 0; })()`));
+        const fileCursor = await h.ev(`${FILE_IMG} ? getComputedStyle(${FILE_IMG}).cursor : null`);
+        await sleep(300); // the image view's fade in
+        const fileAt = await h.ev(`(() => { const r = ${FILE_IMG}?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`);
+        if (fileAt != null) {
+            await mouse("mousePressed", fileAt.x, fileAt.y);
+            await mouse("mouseReleased", fileAt.x, fileAt.y);
+        }
+        const fileOverlay = await poll(`!!${OVERLAY} && ${READOUT}.endsWith("%")`);
+        const fileFit = await percent();
+        await sleep(300); // the open motion
+        await h.shot("cdp-shots/code-image-zoom-file.png");
+        await key("Escape");
+        const fileClosed = await poll(`!${OVERLAY}`);
+        const fileFocus = await h.ev(`!!document.activeElement?.closest("[data-code-image]")`);
+        rec(
+            "the PNG opened as a file shows a zoom-in cursor, opens the zoom view fitted below 100%, and Esc hands focus back",
+            fileLoaded === true && fileCursor === "zoom-in" && fileOverlay === true && fileFit != null && fileFit < 100 && fileClosed === true && fileFocus === true,
+            `opened=${fileOpened} loaded=${fileLoaded} cursor=${fileCursor} overlay=${fileOverlay} readout=${fileFit}% closed=${fileClosed} focusInImage=${fileFocus}`
+        );
         return steps;
     },
     async teardown(h, ctx) {

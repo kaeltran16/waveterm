@@ -102,10 +102,11 @@ Size each chunk and give it the workflow that fits:
 |---|---|
 | A design question to settle | A brainstorm worker: a worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
 | A mockup to draw | A design worker: a worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
-| A single change | A one-task plan file in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. |
+| A single change | A one-task plan file you write yourself, in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. Never send a single change as a bounded chunk's brief: its lead plans from scratch and it takes the full review, several times the fast track's time. |
+| Several small changes ready at once, each its own chunk | One plan file with a task per chunk, started under the first chunk's label; it stays on the fast track up to 4 tasks. Note on every other chunk that the run builds it, and tick each `done` when the run lands. |
 | A bounded chunk | `wsh runs start "<brief>" --mode orchestrator --autonomous --effort <effort> --chunk "<label>"`. Its lead reads the code to plan and makes and records the design calls itself. |
 | A cross-cutting chunk | Your harness's own in-process fork (in Claude Code, a forked subagent that inherits your conversation) writes the spec at `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; then `wsh runs start "<brief>" --mode orchestrator --spec <spec> --autonomous --effort <effort> --chunk "<label>"`. On pi, which has no such fork, it is a bounded chunk whose lead designs. |
-| Too small for any of these | Fold it into a neighbouring chunk's run, and note that on both chunks. |
+| Too small for a task of its own | Fold it into a neighbouring chunk's run, and note that on both chunks. |
 
 - **No Quick runs.** Every chunk that changes code lands through an orchestrator run, so task review, Verify
   and Final always apply. A run without `--plan` needs `--mode orchestrator` (the default is quick, which Arc
