@@ -415,9 +415,10 @@ func TestLandKeepsUncommittedEdits(t *testing.T) {
 	})
 }
 
-// the lead writes its spec or plan in the checkout before submit, and the engine commits the same file on
-// the run's branch; the untracked copy is the one git would refuse to overwrite. The lead adopts a spec from the checkout and the run revises it: the untracked original is an earlier version
-// of the run's file, so the land replaces it (run dca34385 held on it); a file the run never held stays the human's
+// the lead writes its spec or plan in the checkout before submit, and the engine commits the same file on the run's
+// branch; the untracked copy is the one git would refuse to overwrite. The lead adopts a spec from the checkout and the
+// run revises it: the untracked original is an earlier version of the run's file, so the land replaces it (run
+// dca34385 held on it); a file the run never held stays the human's
 func TestLandUntrackedEarlierVersionOfWhatTheBranchAdds(t *testing.T) {
 	t.Run("a revision on the branch replaces the original", func(t *testing.T) {
 		f, tree := landFixture(t)
