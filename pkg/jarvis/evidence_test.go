@@ -449,8 +449,14 @@ func TestSealEvidenceVerifDedupeAcrossWorkers(t *testing.T) {
 
 func gitCmd(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	gitCmdEnv(t, dir, nil, args...)
+}
+
+// gitCmdEnv adds env to one git command, for a parallel test that cannot t.Setenv
+func gitCmdEnv(t *testing.T, dir string, env []string, args ...string) {
+	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	cmd.Env = append(append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t"), env...)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -1112,8 +1118,8 @@ func TestSealEvidenceFallbackDiffsTheLandingTree(t *testing.T) {
 }
 
 // landedRunWithoutTree builds a branch-landed run with no EndCommit whose land merged wave/<id> --no-ff into
-// main beside a human commit, then removed the landing tree. keepBranch leaves the branch, as a failed removal does.
-func landedRunWithoutTree(t *testing.T, keepBranch bool) *waveobj.Run {
+// main beside a human commit, then removed the landing tree. The branch is left, as a failed removal leaves it.
+func landedRunWithoutTree(t *testing.T) *waveobj.Run {
 	t.Helper()
 	ctx := context.Background()
 	dir := t.TempDir()
@@ -1144,9 +1150,6 @@ func landedRunWithoutTree(t *testing.T, keepBranch bool) *waveobj.Run {
 		t.Fatal(err)
 	}
 	gitCmd(t, dir, "worktree", "remove", tree)
-	if !keepBranch {
-		gitCmd(t, dir, "branch", "-D", "wave/r4")
-	}
 	return &waveobj.Run{
 		ID: "r4", Status: RunStatus_Done, ProjectPath: dir, LandPath: tree, BaseCommit: base, CreatedTs: 1000, // EndCommit empty
 		Land:   &waveobj.RunLand{State: "landed", Commit: landCommit},
@@ -1159,30 +1162,18 @@ func landedRunWithoutTree(t *testing.T, keepBranch bool) *waveobj.Run {
 // freeze nothing
 func TestSealEvidenceAfterLand(t *testing.T) {
 	t.Parallel()
-	withBranch, withoutBranch := landedRunWithoutTree(t, true), landedRunWithoutTree(t, false)
-	mergedTip, err := gitinfo.ResolveCommit(context.Background(), withoutBranch.ProjectPath, withoutBranch.Land.Commit+"^2")
+	landed := landedRunWithoutTree(t)
+	mergedTip, err := gitinfo.ResolveCommit(context.Background(), landed.ProjectPath, landed.Land.Commit+"^2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	cases := []struct {
-		name   string
-		landed *waveobj.Run
-		tip    string
-		sealed bool
-	}{
-		{"reads the land's merge of the branch still on disk", withBranch, "", true},
-		{"a recorded tip the merge did not merge stays unsealed, even while the branch ref matches", withBranch, withBranch.BaseCommit, false},
-		{"without its branch stays unsealed", withoutBranch, "", false},
-		// the land deletes wave/<runId> with its tree, so the tip it recorded is what proves the merge is the run's
-		{"reads the merge of its recorded tip", withoutBranch, mergedTip, true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			run := *c.landed
+	seal := func(name, tip string, sealed bool) {
+		t.Run(name, func(t *testing.T) {
+			run := *landed
 			land := *run.Land
-			land.Tip = c.tip
+			land.Tip = tip
 			run.Land = &land
-			if !c.sealed {
+			if !sealed {
 				if err := SealEvidence(context.Background(), &run); err == nil {
 					t.Errorf("sealed %v, want an error", run.Evidence)
 				}
@@ -1193,4 +1184,12 @@ func TestSealEvidenceAfterLand(t *testing.T) {
 			}
 		})
 	}
+	seal("reads the land's merge of the branch still on disk", "", true)
+	seal("a recorded tip the merge did not merge stays unsealed, even while the branch ref matches", landed.BaseCommit, false)
+
+	// the land deletes wave/<runId> with its tree
+	gitCmd(t, landed.ProjectPath, "branch", "-D", "wave/r4")
+	seal("without its branch stays unsealed", "", false)
+	// so the tip it recorded is what proves the merge is the run's
+	seal("reads the merge of its recorded tip", mergedTip, true)
 }
