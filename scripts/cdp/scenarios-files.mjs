@@ -1544,13 +1544,7 @@ export const diffComments = {
                 join(ctx.dir, "src", "retry", "policy.go"),
                 "package retry\n// retries are per job\n// budgets are per tenant\n\nfunc Budget() int {\n    return 8\n}\n\nfunc Floor() int {\n    return 1\n}\n"
             );
-            // no refresh key: the working-tree poll reloads the open pair by itself. Its tick is run now rather than
-            // waited for (FILES_POLL_MS, 10 s); that the interval runs is diff-scope 19b's step
-            await lookEval(h, `
-                const { globalStore } = await mod("app/store/jotaiStore.ts");
-                const { filesStateAtom, reloadChanges } = await mod("app/view/agents/filesstore.ts");
-                await reloadChanges(globalStore.get(filesStateAtom)?.cwd ?? null);
-            `);
+            // no refresh key: the working-tree poll reloads the open pair by itself
             const moved = await until(`${q("[data-diff-comment-label]")}?.textContent === "Lines 9–11"`, 20000);
             const under11 = await until(cardUnder("modified", 11), 3000);
             const [after] = await cards();
