@@ -51,6 +51,7 @@ func readFile(t *testing.T, path string) string {
 }
 
 func TestProjectSteeringSkipsAbsentHarnesses(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical rules\n", ".codex")
 	actions, err := projectSteering(p, false)
 	if err != nil {
@@ -65,6 +66,7 @@ func TestProjectSteeringSkipsAbsentHarnesses(t *testing.T) {
 }
 
 func TestProjectSteeringIsIdempotentAndDryRunWritesNothing(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical rules\n", ".codex")
 	if _, err := projectSteering(p, false); err != nil {
 		t.Fatal(err)

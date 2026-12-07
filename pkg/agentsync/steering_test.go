@@ -9,6 +9,7 @@ import (
 )
 
 func TestApplyRegionAppendsWhenAbsent(t *testing.T) {
+	t.Parallel()
 	got := applyRegion("# Notes\n\nsome hand-written text\n", "canonical body")
 	if !strings.HasPrefix(got, "# Notes\n\nsome hand-written text\n") {
 		t.Fatalf("existing content not preserved: %q", got)
@@ -19,6 +20,7 @@ func TestApplyRegionAppendsWhenAbsent(t *testing.T) {
 }
 
 func TestApplyRegionReplacesInPlaceAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	existing := "# Prefs\n\n<!-- ARC-MEMORY:BEGIN project=waveterm -->\nfacts\n<!-- ARC-MEMORY:END -->\n"
 	once := applyRegion(existing, "first")
 	updated := applyRegion(once, "second")
@@ -35,6 +37,7 @@ func TestApplyRegionReplacesInPlaceAndIsIdempotent(t *testing.T) {
 
 // the shape codex and opencode had on disk: a region followed by a leftover memory block
 func TestApplyRegionLeavesTextAroundTheRegionByteIdentical(t *testing.T) {
+	t.Parallel()
 	before := "# Prefs\n\n"
 	after := "\n<!-- ARC-MEMORY:BEGIN project=x -->\nfacts\n<!-- ARC-MEMORY:END -->\n"
 	got := applyRegion(before+renderRegion("first")+after, "second")
@@ -46,6 +49,7 @@ func TestApplyRegionLeavesTextAroundTheRegionByteIdentical(t *testing.T) {
 // A shared doc seeded from a harness file carried that file's markers, so each sync closed the nested region at
 // its first end marker and left one more stray end marker in every harness file (20 to 26 by 2026-10-10).
 func TestApplyRegionDropsMarkersInTheBodyAndHealsStrayEnds(t *testing.T) {
+	t.Parallel()
 	body := steeringBegin + "\n# Prefs\n- rule\n" + steeringEnd + "\n"
 	want := "# Notes\n\n" + renderRegion("# Prefs\n- rule") + "after\n"
 	if got := renderRegion(body); got != renderRegion("# Prefs\n- rule") {
@@ -65,6 +69,7 @@ func TestApplyRegionDropsMarkersInTheBodyAndHealsStrayEnds(t *testing.T) {
 }
 
 func TestSteeringStateBlank(t *testing.T) {
+	t.Parallel()
 	withRegion := "# Prefs\n\n" + renderRegion("old rules")
 	for _, shared := range []string{"", "  \n\t\n"} {
 		for _, existing := range []string{"", "# Prefs\n", withRegion} {
@@ -78,6 +83,7 @@ func TestSteeringStateBlank(t *testing.T) {
 // a region whose end marker was lost: the sync cannot tell where it ended, so it keeps every line and
 // drops only the orphan begin, or the next sync would replace everything from it to the new end
 func TestApplyRegionWithALostEndMarkerKeepsTheText(t *testing.T) {
+	t.Parallel()
 	existing := "# Prefs\n\n" + steeringBegin + "\nold rules\n## my own notes\nkeep me\n"
 	got := applyRegion(applyRegion(existing, "new rules"), "new rules")
 	if !strings.Contains(got, "## my own notes\nkeep me\n") {

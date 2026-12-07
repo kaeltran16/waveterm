@@ -138,12 +138,13 @@ func TestDeliverAnswerResolvesWaiterWithoutKeystrokes(t *testing.T) {
 	}
 }
 
-const quotedNotesAnswer = "Approve\n\n> a passage\nreword it"
+// short, since a typed answer costs KeystrokeDelay per rune; TestFoldAnswerLines holds the longer shapes
+const quotedNotesAnswer = "A\n\n> q"
 
 // a terminal takes one line, so an answer carrying quoted notes is folded onto it rather than refused after the
 // cockpit already showed it as sent.
 func TestDeliverAnswerFoldsMultilineText(t *testing.T) {
-	const want = "Approve | > a passage | reword it"
+	const want = "A | > q"
 	cases := map[string]PendingAsk{
 		"picker": {AskId: "a1", BlockId: "b1", Questions: oneQuestion()},
 		"prose":  prosePending(),
@@ -208,7 +209,7 @@ func TestFoldAnswerLines(t *testing.T) {
 		"a  \n \n  b c":         "a | b c",
 		"\n":                    "",
 		"a | b\nc":              "a | b | c",
-		quotedNotesAnswer:       "Approve | > a passage | reword it",
+		quotedNotesAnswer:       "A | > q",
 		"Approve\n\n> q\n\n> r": "Approve | > q | > r",
 	}
 	for in, want := range cases {

@@ -4,11 +4,11 @@
 package jarvisdossier
 
 import (
-	"context"
 	"strings"
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/wavevault"
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 )
 
 // fixedNow pins nowFn for deterministic timestamps/filenames within a test.
@@ -21,11 +21,7 @@ func fixedNow(t *testing.T, ms int64) {
 
 func newVault(t *testing.T) *wavevault.Vault {
 	t.Helper()
-	v, err := wavevault.OpenVaultAtForTest(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return v
+	return vaulttest.Open(t)
 }
 
 func TestCreateAndLoadDossierRoundTrips(t *testing.T) {

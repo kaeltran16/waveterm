@@ -125,25 +125,21 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		{"ordinary initiative", ordinary, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
 		{"finished initiative", done, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
 	}
+	// every case runs on its own run, and a post names its run, so one quiet window at the end catches a
+	// stray or doubled post from any case
+	posted := capturePosts(t)
+	var want []postedLine
 	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			posted := capturePosts(t)
-			runId := seedRun(t, ch.OID, c.mode, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
-			for _, e := range c.events {
-				publishRunEvent(t, ch.OID, runId, e.kind, e.detail)
-			}
-			if c.want == "" {
-				expectPosts(t, posted)
-				return
-			}
-			expectPosts(t, posted, postedLine{c.effort, "initiative: run " + runId[:8] + " " + c.want})
-		})
+		runId := seedRun(t, ch.OID, c.mode, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
+		for _, e := range c.events {
+			publishRunEvent(t, ch.OID, runId, e.kind, e.detail)
+		}
+		if c.want != "" {
+			want = append(want, postedLine{c.effort, "initiative: run " + runId[:8] + " " + c.want})
+		}
 	}
-
-	t.Run("a run with no initiative", func(t *testing.T) {
-		posted := capturePosts(t)
-		runId := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil)
-		publishRunEvent(t, ch.OID, runId, waveobj.RunEventKindLanded, nil)
-		expectPosts(t, posted)
-	})
+	// a run with no initiative posts nothing
+	noInitiative := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil)
+	publishRunEvent(t, ch.OID, noInitiative, waveobj.RunEventKindLanded, nil)
+	expectPosts(t, posted, want...)
 }

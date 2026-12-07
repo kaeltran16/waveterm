@@ -11,6 +11,7 @@ import (
 )
 
 func TestAdoptSeedsTheFirstCopyIntoTheVault(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
 	writeFile(t, filepath.Join(p.Home, ".claude", "skills", "graphify", skillFile), "---\nname: graphify\n---\nbody\n")
@@ -36,6 +37,7 @@ func TestAdoptSeedsTheFirstCopyIntoTheVault(t *testing.T) {
 }
 
 func TestAdoptTurnsAFrontmatterVariantIntoADelta(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".codex", ".claude")
 	writeFile(t, filepath.Join(p.Home, ".codex", "AGENTS.md"), "# Prefs\n")
 	writeFile(t, filepath.Join(p.Home, ".codex", "skills", "orch", skillFile),
@@ -66,6 +68,7 @@ func TestAdoptTurnsAFrontmatterVariantIntoADelta(t *testing.T) {
 }
 
 func TestAdoptTurnsASidecarIntoADelta(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude", ".codex")
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
 	writeFile(t, filepath.Join(p.Home, ".claude", "skills", "simplify", skillFile), "---\nname: simplify\n---\nbody\n")
@@ -87,6 +90,7 @@ func TestAdoptTurnsASidecarIntoADelta(t *testing.T) {
 }
 
 func TestAdoptLeavesABodyConflictExactlyWhereItIs(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude", ".codex")
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
 	writeFile(t, filepath.Join(p.Home, ".claude", "skills", "review", skillFile), "---\nname: review\n---\nclaude body\n")
@@ -111,6 +115,7 @@ func TestAdoptLeavesABodyConflictExactlyWhereItIs(t *testing.T) {
 }
 
 func TestPlanAdoptWritesNothing(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
 	writeFile(t, filepath.Join(p.Home, ".claude", "skills", "graphify", skillFile), "---\nname: graphify\n---\nbody\n")
@@ -131,6 +136,7 @@ func TestPlanAdoptWritesNothing(t *testing.T) {
 }
 
 func TestAdoptSkipsWhatArcAlreadyOwns(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
 	seedSkill(t, p, "graphify")
@@ -159,6 +165,7 @@ func bodyConflict(t *testing.T) Paths {
 }
 
 func TestAdoptKeepSeedsTheChosenCopy(t *testing.T) {
+	t.Parallel()
 	p := bodyConflict(t)
 
 	plan, err := Adopt(p, true, map[string]string{"review": "codex"}, nil)
@@ -186,6 +193,7 @@ func TestAdoptKeepSeedsTheChosenCopy(t *testing.T) {
 }
 
 func TestAdoptKeepSetsTheOtherCopyAsideIntact(t *testing.T) {
+	t.Parallel()
 	p := bodyConflict(t)
 	replaced := filepath.Join(filepath.Dir(p.SkillsRoot), "skills-replaced", "claude", "review")
 	// an earlier replacement already holds the plain name
@@ -207,6 +215,7 @@ func TestAdoptKeepSetsTheOtherCopyAsideIntact(t *testing.T) {
 }
 
 func TestAdoptRefusesAKeepWithNoCopy(t *testing.T) {
+	t.Parallel()
 	p := bodyConflict(t)
 
 	for _, keep := range []map[string]string{{"review": "opencode"}, {"missing": "claude"}} {
@@ -231,6 +240,7 @@ func TestAdoptRefusesAKeepWithNoCopy(t *testing.T) {
 // A harness keeps more than skills in its skills directory: Codex's bundled .system set, another tool's
 // store with no SKILL.md. Adopt must neither list nor move them.
 func TestAdoptIgnoresDirectoriesThatAreNotSkills(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".codex")
 	skills := filepath.Join(p.Home, ".codex", "skills")
 	writeFile(t, filepath.Join(skills, ".system", "imagegen", skillFile), "bundled\n")
@@ -261,6 +271,7 @@ func TestAdoptIgnoresDirectoriesThatAreNotSkills(t *testing.T) {
 }
 
 func TestPlanAdoptSkipsLinks(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	linkedSkill(t, p, filepath.Join(p.Home, ".claude", "skills"), "notes")
 	plan, err := PlanAdopt(p, nil, nil)
@@ -283,6 +294,7 @@ func strayCopy(t *testing.T) (Paths, string) {
 }
 
 func TestPlanAdoptMarksVaultCopy(t *testing.T) {
+	t.Parallel()
 	p, _ := strayCopy(t)
 	plan, err := PlanAdopt(p, nil, nil)
 	if err != nil {
@@ -301,6 +313,7 @@ func TestPlanAdoptMarksVaultCopy(t *testing.T) {
 }
 
 func TestAdoptLeavesVaultCopyByDefault(t *testing.T) {
+	t.Parallel()
 	p, copyDir := strayCopy(t)
 	if _, err := Adopt(p, true, nil, nil); err != nil {
 		t.Fatal(err)
@@ -317,6 +330,7 @@ func TestAdoptLeavesVaultCopyByDefault(t *testing.T) {
 }
 
 func TestAdoptKeepVaultSetsCopyAside(t *testing.T) {
+	t.Parallel()
 	p, copyDir := strayCopy(t)
 	if _, err := Adopt(p, true, map[string]string{"review": KeepVault}, nil); err != nil {
 		t.Fatal(err)
@@ -334,6 +348,7 @@ func TestAdoptKeepVaultSetsCopyAside(t *testing.T) {
 }
 
 func TestClaimKeptVaultOnlyForVaultSkills(t *testing.T) {
+	t.Parallel()
 	p := bodyConflict(t)
 	if _, err := PlanAdopt(p, map[string]string{"review": KeepVault}, nil); err == nil {
 		t.Error(`keep "vault" for a skill the vault does not have: want an error`)
@@ -348,6 +363,7 @@ func TestClaimKeptVaultOnlyForVaultSkills(t *testing.T) {
 }
 
 func TestAdoptSkipList(t *testing.T) {
+	t.Parallel()
 	p := bodyConflict(t)
 	writeFile(t, filepath.Join(p.Home, ".claude", "skills", "graphify", skillFile), "---\nname: graphify\n---\nbody\n")
 
@@ -391,6 +407,7 @@ func TestAdoptSkipList(t *testing.T) {
 }
 
 func TestAdoptLeavesASkillUnderARetiredShippedName(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	p.Shipped = shippedFS()
 	writeFile(t, filepath.Join(p.Home, ".claude", "CLAUDE.md"), "# Prefs\n")
