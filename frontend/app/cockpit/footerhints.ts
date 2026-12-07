@@ -4,7 +4,7 @@
 // Curated footer hints. Presentation source of truth: each chip supplies a terse glyph + label and
 // references the real binding id(s) it stands for. The footer only renders a chip when at least one
 // referenced binding is active for the current KeyContext (footer-visible.ts), so a chip can never
-// show a key that wouldn't fire. footerhints.test.ts asserts every referenced id exists.
+// show a key that wouldn't fire. footer-visible.test.ts asserts every referenced id exists.
 
 import type { SurfaceKey } from "@/app/store/keybindings/types";
 
