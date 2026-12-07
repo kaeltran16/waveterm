@@ -7,6 +7,9 @@ import { buildAttentionQueue, queueActions, type QueueAct } from "./briefingmode
 import { ackAll, actOnQueue, openQueueRow, startAutonomy } from "./briefqueueactions";
 import { queueLine, type BriefLine } from "./briefrows";
 
+// briefqueueactions takes only a constant from petactrun, whose router import is most of this file's import time
+vi.mock("./openref", () => ({}));
+
 const row = (over: Partial<QueueRow>): QueueRow => ({
     key: "k",
     title: "Plan gate",
