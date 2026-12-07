@@ -905,6 +905,7 @@ func TestConfigIsHealthy_requiresThePluginDirsEntry(t *testing.T) {
 }
 
 func TestInstallClaudeMod_writesTheModWithTheWshPath(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := installClaudeMod(home, fakeWshPath(t)); err != nil {
 		t.Fatalf("installClaudeMod: %v", err)
@@ -992,6 +993,7 @@ func TestRemoveRetiredClaudeMods_deletesTheFolder(t *testing.T) {
 }
 
 func TestInstallClaudeMod_equalBytesPreserveMtime(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := installClaudeMod(home, fakeWshPath(t)); err != nil {
 		t.Fatal(err)
@@ -1054,6 +1056,7 @@ func claudeGeneratedFiles(t *testing.T, dir string) []string {
 }
 
 func TestInstallClaudeMod_removesWhatAnEarlierInstallWroteAndNoLongerShips(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	if err := installClaudeMod(home, fakeWshPath(t)); err != nil {
 		t.Fatal(err)
@@ -1083,6 +1086,7 @@ func TestInstallClaudeMod_removesWhatAnEarlierInstallWroteAndNoLongerShips(t *te
 }
 
 func TestInstallClaudeMod_withoutAManifestRemovesStaleFilesBesideTheShippedOnes(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := claudeModDirs(home)[0]
 	stale := writeModFile(t, dir, "hooks/ask-pane.tsx")
@@ -1097,6 +1101,7 @@ func TestInstallClaudeMod_withoutAManifestRemovesStaleFilesBesideTheShippedOnes(
 }
 
 func TestInstallClaudeMod_ignoresAManifestEntryOutsideTheModFolder(t *testing.T) {
+	t.Parallel()
 	home := t.TempDir()
 	dir := claudeModDirs(home)[0]
 	outside := writeModFile(t, home, "keep.txt")
