@@ -734,29 +734,6 @@ func TestCreateRunCancelsAFailedSetupWhenNoLeadStarts(t *testing.T) {
 	assertRunTornDown(t, ch, projectDir, execGit)
 }
 
-func TestCreateRunLandsOnItsOwnBranch(t *testing.T) {
-	ctx := context.Background()
-	projectDir, execGit := newLandingRepo(t)
-	base := execGit("rev-parse", "HEAD")
-	_, run, err := createLandingRun(t, ctx, projectDir, jarvis.RunMode_Orchestrator)
-	if err != nil {
-		t.Fatalf("CreateRunCommand: %v", err)
-	}
-	want := orchestrate.WorktreeDir(projectDir, run.ID)
-	if run.LandPath != want {
-		t.Fatalf("landpath = %q, want %q", run.LandPath, want)
-	}
-	if got := execGit("-C", run.LandPath, "rev-parse", "--abbrev-ref", "HEAD"); got != "wave/"+run.ID {
-		t.Fatalf("landing tree is on %q, want wave/%s", got, run.ID)
-	}
-	if got := execGit("rev-parse", "wave/"+run.ID); got != base {
-		t.Fatalf("landing branch starts at %s, want the run's base %s", got, base)
-	}
-	if got := execGit("rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
-		t.Fatalf("the project checkout moved to %q", got)
-	}
-}
-
 // the spec moves into the run's tree at dispatch, so the checkout holds no draft for the land to trip on
 func TestCreateRunMovesItsSpecIntoTheLandingTree(t *testing.T) {
 	ctx := context.Background()
@@ -978,7 +955,8 @@ func TestCreateRunLandingRequest(t *testing.T) {
 	}
 
 	t.Run("an engine run lands on a branch", func(t *testing.T) {
-		projectDir, _ := newLandingRepo(t)
+		projectDir, execGit := newLandingRepo(t)
+		base := execGit("rev-parse", "HEAD")
 		_, run, err := create(t, projectDir)
 		if err != nil {
 			t.Fatal(err)
@@ -988,6 +966,15 @@ func TestCreateRunLandingRequest(t *testing.T) {
 		}
 		if run.BaseBranch != "main" {
 			t.Fatalf("basebranch = %q, want main", run.BaseBranch)
+		}
+		if got := execGit("-C", run.LandPath, "rev-parse", "--abbrev-ref", "HEAD"); got != "wave/"+run.ID {
+			t.Fatalf("landing tree is on %q, want wave/%s", got, run.ID)
+		}
+		if got := execGit("rev-parse", "wave/"+run.ID); got != base {
+			t.Fatalf("landing branch starts at %s, want the run's base %s", got, base)
+		}
+		if got := execGit("rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+			t.Fatalf("the project checkout moved to %q", got)
 		}
 	})
 

@@ -180,17 +180,6 @@ func TestRunDesignAttachNoWaitingRun(t *testing.T) {
 	}
 }
 
-func TestDesignFirstRunStartsPhaseZero(t *testing.T) {
-	ctx := context.Background()
-	stubDesignSpawn(t)
-	ch := designChannel(t, "design-phase-zero")
-	run := createDesignFirstRun(t, ch, waveobj.RunDesignKind_Brainstorm)
-	events, err := wstore.QueryRunEventsByKind(ctx, ch.OID, run.ID, []string{waveobj.RunEventKindPhaseStarted}, 10)
-	if err != nil || len(events) != 1 || events[0].PhaseIdx == nil || *events[0].PhaseIdx != 0 {
-		t.Fatalf("phase-started events = %+v, %v; want one for phase 0", events, err)
-	}
-}
-
 func TestRunDesignAttachNormalSessionMissingFile(t *testing.T) {
 	stubDesignSpawn(t)
 	rtn, err := (&WshServer{}).RunDesignAttachCommand(context.Background(), wshrpc.CommandRunDesignAttachData{

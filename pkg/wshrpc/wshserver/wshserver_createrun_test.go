@@ -155,6 +155,10 @@ func TestCreateRunDesignFirstStartsNoLead(t *testing.T) {
 	if events, err := wstore.QueryRunEventsByKind(ctx, ch.OID, run.ID, []string{waveobj.RunEventKindDesignStarted}, 10); err != nil || len(events) != 1 {
 		t.Fatalf("design-started events = %+v, %v; want one", events, err)
 	}
+	events, err := wstore.QueryRunEventsByKind(ctx, ch.OID, run.ID, []string{waveobj.RunEventKindPhaseStarted}, 10)
+	if err != nil || len(events) != 1 || events[0].PhaseIdx == nil || *events[0].PhaseIdx != 0 {
+		t.Fatalf("phase-started events = %+v, %v; want one for phase 0", events, err)
+	}
 }
 
 func TestCreateRunRefusesDesignFirstOnAutonomous(t *testing.T) {
