@@ -1,7 +1,7 @@
 // motion-agent: the motion sweep's moments on the Agent surface panes (docs/superpowers/plans/2026-11-10-motion-sweep.md,
 // Task 10). Each pane is mounted over the page with data each step changes (the run-sheet scenario's leaf approach):
 // the changes measured here (a save failing, a monitor event arriving, a run's lead ending) are
-// ones no fixture produces on demand, and the arrange scenarios' own checks run unchanged in agent-composer,
+// ones no fixture produces on demand, and the arrange scenarios' own checks run unchanged in
 // shell-tasks, sessions-list and agent-rendered. Every moment is read in-page in one evaluation, since
 // a CDP round trip per sample is slower than the fade it measures: an observer reads the opacity a node is added with
 // (motion-gaps), a frame sampler what moves while it moves (dag-motion). Steps 21-23 are the follow-ups' (spec

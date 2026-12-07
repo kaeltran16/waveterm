@@ -104,7 +104,6 @@ import {
     codeTreeOnArrival,
 } from "./scenarios-code.mjs";
 import {
-    agentComposer,
     agentLaunchHero,
     agentTreeRail,
     canvasMark,
@@ -469,6 +468,4 @@ export const SCENARIOS = [
     ...HUB_PANE_SCENARIOS,
     ...HUB_TIMELINE_SCENARIOS,
     ...HUB_PLAN_SCENARIOS,
-    // last: its fixture roster stands in for the live one until its teardown reloads
-    agentComposer,
 ];

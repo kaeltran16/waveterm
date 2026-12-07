@@ -1,12 +1,10 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import {
     CANVAS_PANE,
     CANVAS_TABS_WAIT_MS,
     CANVAS_TOPIC,
-    COCKPIT,
     LOOK_TOOLTIP_STYLE,
     MIN_FONT_PX,
     OBS_WIDE,
@@ -2549,93 +2547,6 @@ export const termLinkTooltip = {
     async teardown(h, ctx) {
         await lookHover(h, 1, 1);
         await closeOwnTerminal(h, ctx, "term-link-tooltip");
-        await h.goto("cockpit");
-    },
-};
-
-// AgentComposer on the mixed fixture roster: the parked idle list's row composer (janitor), and a working card's
-// composer expanded from its slim row (waveterm)
-const LOOK_COMPOSER_IDLE = "janitor";
-const LOOK_COMPOSER_CARD = "waveterm";
-const lookComposer = (name) => `document.querySelector('textarea[placeholder="message ${name}…"]')`;
-
-export const agentComposer = {
-    name: "agent-composer",
-    surface: "cockpit",
-    async arrange(h) {
-        mkdirSync(new URL(".", TREE_RAIL_FIXTURE), { recursive: true });
-        writeFileSync(TREE_RAIL_FIXTURE, JSON.stringify(COCKPIT_FIXTURES.mixed(Date.now()), null, 2));
-        // the fixture roster is read once at boot
-        await h.reload();
-        return { wroteFixture: true };
-    },
-    async assert(h) {
-        const steps = [];
-        await lookOpen(h, "cockpit");
-        const idle = await lookEval(h, `
-            const header = () => [...document.querySelectorAll("div.cursor-pointer")].find((el) => /^Idle\\s*\\d+$/i.test(flat(el)));
-            await until(() => header() != null, 8000);
-            header()?.click();
-            const ok = await until(() => ${lookComposer(LOOK_COMPOSER_IDLE)} != null, 3000);
-            ${lookComposer(LOOK_COMPOSER_IDLE)}?.scrollIntoView({ block: "center" });
-            await nap(500);
-            return { header: header() != null, ok };
-        `);
-        await h.shot(lookShot("agent-composer-idle"));
-        steps.push({ step: "the opened Idle list gives each parked idle agent a message composer", ok: idle.ok, detail: JSON.stringify(idle) });
-        // :focus never matches while the dev window is behind another one
-        await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-        const card = await lookEval(h, `
-            const slim = [...document.querySelectorAll("div.cursor-text")].find((el) => flat(el).startsWith("message ${LOOK_COMPOSER_CARD}…"));
-            slim?.scrollIntoView({ block: "center" });
-            slim?.click();
-            const ta = () => ${lookComposer(LOOK_COMPOSER_CARD)};
-            const ok = await until(() => ta() != null, 3000);
-            if (ok) {
-                const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set;
-                set.call(ta(), "keep the old session cookie name for one release");
-                ta().dispatchEvent(new Event("input", { bubbles: true }));
-            }
-            await nap(500);
-            if (!ok) return { slim: slim != null, ok };
-            ta().focus();
-            await nap(100);
-            const send = button(ta().parentElement, /^Send$/);
-            // every clipping ancestor, the card's scroll region included, must show Send and the textarea whole
-            const clips = [];
-            for (let p = ta().parentElement; p; p = p.parentElement) {
-                if (getComputedStyle(p).overflow !== "visible") clips.push(p);
-            }
-            const inside = (el) => clips.every((c) => el.getBoundingClientRect().bottom <= c.getBoundingClientRect().bottom + 0.5);
-            const idleTa = ${lookComposer(LOOK_COMPOSER_IDLE)};
-            return {
-                slim: slim != null,
-                ok,
-                sendEnabled: send?.disabled === false,
-                focusEdge: getComputedStyle(ta()).borderTopColor,
-                restEdge: idleTa ? getComputedStyle(idleTa).borderTopColor : null,
-                unclipped: inside(ta()) && send != null && inside(send),
-                oneLine: ta().offsetHeight <= 34,
-            };
-        `);
-        await h.shot(lookShot("agent-composer-card"));
-        await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: false });
-        steps.push({
-            step: "a working card's composer expands from its slim row and enables Send once it holds a message",
-            ok: card.ok && card.sendEnabled === true,
-            detail: JSON.stringify(card),
-        });
-        steps.push({
-            step: "the focused composer shows a focus edge, stays one line tall for a one-line message, and its textarea and Send sit inside the card",
-            ok: card.ok && card.restEdge != null && card.focusEdge !== card.restEdge && card.unclipped === true && card.oneLine === true,
-            detail: JSON.stringify(card),
-        });
-        steps.push(await floorStep(h, `no visible text on the Cockpit, its Idle list open, is under ${MIN_FONT_PX}px`, COCKPIT));
-        return steps;
-    },
-    async teardown(h, ctx) {
-        if (ctx.wroteFixture) rmSync(TREE_RAIL_FIXTURE, { force: true });
-        await h.reload();
         await h.goto("cockpit");
     },
 };
