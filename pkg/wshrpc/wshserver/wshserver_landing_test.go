@@ -192,12 +192,15 @@ func TestDagSubmitRunsSetupInTheLandingTree(t *testing.T) {
 	t.Run("the plan's Setup line wins over the project default", func(t *testing.T) {
 		tree, _ := newLandingRepo(t)
 		writeProjectSetup(t, tree, "echo ok > default.txt")
-		_, do, dag := newRun(t, tree, "echo ok > plan.txt")
+		project, do, dag := newRun(t, tree, "echo ok > plan.txt")
 		if err := do(ctx); err != nil {
 			t.Fatalf("submit: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(tree, "plan.txt")); err != nil {
-			t.Fatalf("the plan's Setup did not run: %v", err)
+			t.Fatalf("the plan's Setup did not run in the landing tree: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(project, "plan.txt")); err == nil {
+			t.Fatal("setup ran in the project checkout")
 		}
 		if _, err := os.Stat(filepath.Join(tree, "default.txt")); err == nil {
 			t.Fatal("the project default ran although the plan names a Setup")
@@ -268,20 +271,6 @@ func TestDagSubmitRunsSetupInTheLandingTree(t *testing.T) {
 		}
 		if n := strings.Count(string(out), "run"); n != 1 {
 			t.Fatalf("setup ran %d times, want once", n)
-		}
-	})
-
-	t.Run("setup prepares the landing tree, not the checkout", func(t *testing.T) {
-		tree, _ := newLandingRepo(t)
-		project, err := submit(t, tree, "echo ok > prepared.txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(filepath.Join(tree, "prepared.txt")); err != nil {
-			t.Fatalf("setup did not run in the landing tree: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(project, "prepared.txt")); err == nil {
-			t.Fatal("setup ran in the project checkout")
 		}
 	})
 
