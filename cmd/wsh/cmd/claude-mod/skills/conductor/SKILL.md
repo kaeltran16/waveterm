@@ -137,7 +137,15 @@ Start one with `wsh agents start --file <brief>`; read it with `wsh agents read 
   such a prompt sends you no notice, and its question goes to the user instead);
 - for a brainstorm or design worker: the kickoff file's absolute path, and to write it into its
   brainstorm.json as the top-level `"kickofffile": "<absolute path>"`, so the judge weighs its approaches
-  against the kickoff.
+  against the kickoff;
+- that a report leaving a long job running (a bench, a training, a deploy) ends with what a fresh worker needs
+  to pick it up: where it runs, how to check on it, and what to do with its result.
+
+**After a long wait, start a fresh worker; never wake the old one.** A worker's prompt cache lives 5 minutes,
+so a message to a worker idle longer than that re-reads its whole context at full price, mostly stale tool
+output. When a worker hands you a job that runs for longer, set the chunk's wake, then close the worker
+(`wsh agents close <tab>`, below). At the wake, start a new worker on the chunk whose brief carries the old
+worker's pick-up lines; it re-reads the files it needs.
 
 A brainstorm or design worker ends each turn on its question and goes idle, which pushes you a notice. Answer
 as the user would, from the kickoff and what has landed, sending the line Arc's pane would send: the answer's
