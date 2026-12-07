@@ -279,14 +279,16 @@ const pressEscape = async (h) => {
 
 const surface = (h) => page(h, `return globalStore.get(agentsModel().surfaceAtom);`);
 
-const dagModal = (h) =>
+// waits for the modal to be drawn, or with expectOpen false to be gone, then reads it
+const dagModal = (h, expectOpen = true) =>
     page(
         h,
         `const M = await mod("app/view/orchestrate/dagmodalstate.ts");
         const S = await mod("app/view/orchestrate/dagstore.ts");
         // open means drawn: the state atom alone once read open while no surface mounting the modal was showing
-        const drawn = await until(() => document.querySelector("[data-dag-modal-kind]") != null, 3000);
-        return { open: globalStore.get(M.dagModalStateAtom) != null && drawn, task: globalStore.get(S.selectedTaskIdAtom) ?? null };`
+        const drawn = () => document.querySelector("[data-dag-modal-kind]") != null;
+        await until(() => drawn() === ${expectOpen}, 3000);
+        return { open: globalStore.get(M.dagModalStateAtom) != null && drawn(), task: globalStore.get(S.selectedTaskIdAtom) ?? null };`
     );
 const closeDag = (h) => page(h, `const M = await mod("app/view/orchestrate/dagmodalstate.ts"); M.closeDagModal(); await nap(300); return true;`);
 
@@ -603,7 +605,7 @@ export const workspaceRunGraph = {
             const focusModal = await dagModal(h);
             await h.shot(SHOT(7, "open-dag-focus"));
             await closeDag(h);
-            const closed = await dagModal(h);
+            const closed = await dagModal(h, false);
             const ok =
                 inLanes?.mode === "lanes" &&
                 lanesModal.open &&
