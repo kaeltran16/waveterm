@@ -22,6 +22,7 @@ func seedSkill(t *testing.T, p Paths, name string) {
 }
 
 func TestSplitFrontmatterRoundTrips(t *testing.T) {
+	t.Parallel()
 	doc := "---\nname: x\ndescription: |\n  line one\n  line two\ntool: codex\n---\n# Body\n\ntext\n"
 	block, rest, ok := splitFrontmatter(doc)
 	if !ok {
@@ -39,6 +40,7 @@ func TestSplitFrontmatterRoundTrips(t *testing.T) {
 }
 
 func TestParseFrontmatterEntriesKeepsMultilineValues(t *testing.T) {
+	t.Parallel()
 	block := "name: x\ndescription: |\n  line one\n  line two\ntool: codex\n"
 	got := parseFrontmatterEntries(block)
 	if len(got) != 3 {
@@ -54,6 +56,7 @@ func TestParseFrontmatterEntriesKeepsMultilineValues(t *testing.T) {
 
 // an indented line holding a colon is part of the value above, and a line before the first key has no entry to join
 func TestParseFrontmatterEntriesIndentedColonsAndLeadingLines(t *testing.T) {
+	t.Parallel()
 	block := "# leading note\nname: x\ndescription: |\n  sub: y\n\tdeep: z\ntool: codex\n"
 	got := parseFrontmatterEntries(block)
 	want := []fmEntry{
@@ -67,6 +70,7 @@ func TestParseFrontmatterEntriesIndentedColonsAndLeadingLines(t *testing.T) {
 }
 
 func TestMergeFrontmatterReplacesInPlaceAndAppends(t *testing.T) {
+	t.Parallel()
 	block := "name: x\ndescription: |\n  keep me\ntool: codex\n"
 	got := mergeFrontmatter(block, parseFrontmatterEntries("tool: opencode\ncategory: orchestration\n"))
 	want := "name: x\ndescription: |\n  keep me\ntool: opencode\ncategory: orchestration\n"
@@ -76,6 +80,7 @@ func TestMergeFrontmatterReplacesInPlaceAndAppends(t *testing.T) {
 }
 
 func TestApplyOverridesSynthesizesFrontmatterWhenAbsent(t *testing.T) {
+	t.Parallel()
 	got := applyOverrides("# Just a body\n", parseFrontmatterEntries("tool: codex\n"))
 	if got != "---\ntool: codex\n---\n# Just a body\n" {
 		t.Fatalf("overrides dropped on an unfenced doc: %q", got)
@@ -83,6 +88,7 @@ func TestApplyOverridesSynthesizesFrontmatterWhenAbsent(t *testing.T) {
 }
 
 func TestRenderSkillAppliesDeltaAndNeverCopiesIt(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	dir := filepath.Join(p.SkillsRoot, "orchestrator")
 	writeFile(t, filepath.Join(dir, skillFile), "---\nname: orchestrator\ntool: codex\n---\nshared body\n")
@@ -128,6 +134,7 @@ func keysOf(m map[string][]byte) []string {
 }
 
 func TestReconcileSkillsWritesRealFilesAndIsIdempotent(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex", ".claude")
 	seedSkill(t, p, "graphify")
 	actions, err := reconcileSkills(p, false)
@@ -159,6 +166,7 @@ func TestReconcileSkillsWritesRealFilesAndIsIdempotent(t *testing.T) {
 }
 
 func TestReconcileSkillsNeverTouchesAnUnmanagedDirectory(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	seedSkill(t, p, "graphify")
 	occupied := filepath.Join(p.Home, ".codex", "skills", "graphify")
@@ -177,6 +185,7 @@ func TestReconcileSkillsNeverTouchesAnUnmanagedDirectory(t *testing.T) {
 }
 
 func TestReconcileSkillsRemovesOnlyWhatItWrote(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	seedSkill(t, p, "graphify")
 	if _, err := reconcileSkills(p, false); err != nil {
@@ -204,6 +213,7 @@ func TestReconcileSkillsRemovesOnlyWhatItWrote(t *testing.T) {
 }
 
 func TestReconcileSkillsRewritesAnEditedCopy(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	seedSkill(t, p, "graphify")
 	if _, err := reconcileSkills(p, false); err != nil {
@@ -228,6 +238,7 @@ func TestReconcileSkillsRewritesAnEditedCopy(t *testing.T) {
 }
 
 func TestSkillRowsReportsPerHarnessState(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex", ".claude")
 	seedSkill(t, p, "graphify")
 	seedSkill(t, p, "initiatives")
@@ -259,6 +270,7 @@ func TestSkillRowsReportsPerHarnessState(t *testing.T) {
 }
 
 func TestSkillRowsMarksAHarnessWithNoConfigRootAbsent(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	seedSkill(t, p, "graphify")
 	if _, err := Apply(p, false); err != nil {
@@ -275,6 +287,7 @@ func TestSkillRowsMarksAHarnessWithNoConfigRootAbsent(t *testing.T) {
 }
 
 func TestSkillRowsDiffersBeforeTheFirstApply(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	seedSkill(t, p, "graphify")
 	rows, err := SkillRows(p)
@@ -287,6 +300,7 @@ func TestSkillRowsDiffersBeforeTheFirstApply(t *testing.T) {
 }
 
 func TestSkillRowsReportsDeltas(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	dir := filepath.Join(p.SkillsRoot, "orchestrator")
 	writeFile(t, filepath.Join(dir, skillFile), "---\nname: orchestrator\n---\nbody\n")
@@ -308,6 +322,7 @@ func TestSkillRowsReportsDeltas(t *testing.T) {
 }
 
 func TestSkillRowsReadsDescriptionFromFrontmatter(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	writeFile(t, filepath.Join(p.SkillsRoot, "graphify", skillFile),
 		"---\nname: graphify\ndescription: turn any input into a knowledge graph\n---\n# Graphify\n")
@@ -321,6 +336,7 @@ func TestSkillRowsReadsDescriptionFromFrontmatter(t *testing.T) {
 }
 
 func TestSkillRowsSurvivesAMissingSkillDoc(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	if err := os.MkdirAll(filepath.Join(p.SkillsRoot, "bare"), 0o755); err != nil {
 		t.Fatal(err)
@@ -345,6 +361,7 @@ func shippedFS() fstest.MapFS {
 }
 
 func TestSeedShippedSkillsFillsAnEmptyRoot(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "skills")
 	if err := seedShippedSkills(root, shippedFS()); err != nil {
 		t.Fatal(err)
@@ -362,6 +379,7 @@ func TestSeedShippedSkillsFillsAnEmptyRoot(t *testing.T) {
 }
 
 func TestSeedShippedSkillsOverwritesAStaleCopyAndDropsExtraFiles(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "skills")
 	writeFile(t, filepath.Join(root, "design", skillFile), "old\n")
 	writeFile(t, filepath.Join(root, "design", "retired.md"), "gone\n")
@@ -377,6 +395,7 @@ func TestSeedShippedSkillsOverwritesAStaleCopyAndDropsExtraFiles(t *testing.T) {
 }
 
 func TestSeedShippedSkillsKeepsTheDeltaDir(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "skills")
 	delta := filepath.Join(root, "runs", deltaDirName, "codex.yaml")
 	writeFile(t, delta, "description: codex wording\n")
@@ -389,6 +408,7 @@ func TestSeedShippedSkillsKeepsTheDeltaDir(t *testing.T) {
 }
 
 func TestSeedShippedSkillsWritesNothingWhenIdentical(t *testing.T) {
+	t.Parallel()
 	root := filepath.Join(t.TempDir(), "skills")
 	if err := seedShippedSkills(root, shippedFS()); err != nil {
 		t.Fatal(err)
@@ -411,6 +431,7 @@ func TestSeedShippedSkillsWritesNothingWhenIdentical(t *testing.T) {
 }
 
 func TestApplySeedsShippedSkillsOnlyWhenNotDryRun(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	p.Shipped = shippedFS()
 	if _, err := Apply(p, true); err != nil {
@@ -429,6 +450,7 @@ func TestApplySeedsShippedSkillsOnlyWhenNotDryRun(t *testing.T) {
 }
 
 func TestApplyLeavesShippedSkillsToTheClaudePlugin(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	p.Shipped = shippedFS()
 	seedSkill(t, p, "graphify")
@@ -459,6 +481,7 @@ func TestApplyLeavesShippedSkillsToTheClaudePlugin(t *testing.T) {
 }
 
 func TestSeedShippedSkillsRemovesRetiredNames(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	p.Shipped = shippedFS()
 	seedSkill(t, p, "cockpit-runs")
@@ -522,6 +545,7 @@ func linkedSkill(t *testing.T, p Paths, dir, name string) (link, target string) 
 }
 
 func TestObserveSkillsLinkedEntry(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		link func(t *testing.T, link, target string)
@@ -552,6 +576,7 @@ func TestObserveSkillsLinkedEntry(t *testing.T) {
 
 // a junction left pointing at a folder that has since moved must fail nothing, and is no skill
 func TestObserveSkillsDanglingLink(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	dir := filepath.Join(p.Home, ".claude", "skills")
 	link, target := linkedSkill(t, p, dir, "graphify")
@@ -590,6 +615,7 @@ func TestObserveSkillsDanglingLink(t *testing.T) {
 }
 
 func TestReconcileNeverWritesThroughLink(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	seedSkill(t, p, "graphify")
 	_, target := linkedSkill(t, p, filepath.Join(p.Home, ".claude", "skills"), "graphify")
@@ -620,6 +646,7 @@ func TestReconcileNeverWritesThroughLink(t *testing.T) {
 }
 
 func TestSkillRowsLinkedState(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude")
 	seedSkill(t, p, "graphify")
 	linkedSkill(t, p, filepath.Join(p.Home, ".claude", "skills"), "graphify")
@@ -633,6 +660,7 @@ func TestSkillRowsLinkedState(t *testing.T) {
 }
 
 func TestSkillLinksListsEveryLink(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".claude", ".codex")
 	seedSkill(t, p, "graphify")
 	dir := filepath.Join(p.Home, ".claude", "skills")
@@ -663,6 +691,7 @@ func TestSkillLinksListsEveryLink(t *testing.T) {
 // on Windows Review and review are one directory, so a vault skill must not write over a user's own
 // directory whose name differs only in case
 func TestReconcileLeavesAnUnmanagedDirDifferingOnlyInCase(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "", ".claude")
 	seedSkill(t, p, "Review")
 	own := filepath.Join(p.Home, ".claude", "skills", "review")
@@ -683,6 +712,7 @@ func TestReconcileLeavesAnUnmanagedDirDifferingOnlyInCase(t *testing.T) {
 // a SKILL.md checked out with CRLF line endings still has frontmatter, so a delta merges into it
 // rather than stacking a second block on top
 func TestApplyOverridesMergesIntoACRLFFrontmatter(t *testing.T) {
+	t.Parallel()
 	doc := "---\r\nname: x\r\ndescription: d\r\n---\r\n# Body\r\n"
 	got := applyOverrides(doc, []fmEntry{{key: "model", text: "model: opus\n"}})
 	if want := "---\nname: x\r\ndescription: d\r\nmodel: opus\n---\n# Body\r\n"; got != want {
