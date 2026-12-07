@@ -65,7 +65,7 @@ func TestWatchdogMovesOnFromATickThatNeverFinishes(t *testing.T) {
 	other := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "other"}})
 	var spawned []string
 	stubSpawn(t, &spawned)
-	setWatchdogBounds(t, 200*time.Millisecond, time.Hour, time.Hour)
+	setWatchdogBounds(t, 50*time.Millisecond, time.Hour, time.Hour)
 
 	// a holder of the dag's lock that no context ends
 	held, release := make(chan struct{}), make(chan struct{})
@@ -124,6 +124,9 @@ func TestAVerifyPastItsBoundIsReportedOnce(t *testing.T) {
 	f.setPlanCommands(t, verifyCmd, "")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
+	// t-9 dispatches on every tick; a real spawn fails for want of a workspace and is retried each time
+	var spawned []string
+	stubSpawn(t, &spawned)
 	verify, _ := stubBlockingVerify(t)
 	await := awaitVerify(t)
 	setWatchdogBounds(t, 5*time.Second, time.Hour, time.Hour)

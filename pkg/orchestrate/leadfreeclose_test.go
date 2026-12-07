@@ -77,6 +77,14 @@ func TestScheduleClosesLeadFreeRunWhenDagCompletes(t *testing.T) {
 	if len(*sealed) != 1 || (*sealed)[0] != [2]string{f.channel, f.ownerID} {
 		t.Fatalf("evidence must be sealed once for the owner, got %v", *sealed)
 	}
+
+	// every later tick re-enters Schedule on the same done dag; closing is a one-time transition
+	if err := Schedule(f.ctx, f.dagID); err != nil {
+		t.Fatal(err)
+	}
+	if len(*sealed) != 1 {
+		t.Fatalf("want 1 seal across two ticks, got %d", len(*sealed))
+	}
 }
 
 // a run with a lead is not the engine's to close: the lead reports the completion, and may still owe
@@ -100,23 +108,5 @@ func TestScheduleLeavesRunWithLeadToItsLead(t *testing.T) {
 	}
 	if len(*sealed) != 0 {
 		t.Fatalf("no evidence seal without a completion, got %v", *sealed)
-	}
-}
-
-// every later tick re-enters Schedule on the same done dag; closing is a one-time transition.
-func TestScheduleClosesLeadFreeRunOnlyOnce(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "only"}})
-	f.finish(t, "t-0")
-	stubMerge(t, func(context.Context, string, string, string) (string, error) { return "sha-1", nil })
-	sealed := stubSealHook(t)
-
-	for i := 0; i < 2; i++ {
-		if err := Schedule(f.ctx, f.dagID); err != nil {
-			t.Fatalf("tick %d: %v", i, err)
-		}
-	}
-
-	if len(*sealed) != 1 {
-		t.Fatalf("want 1 seal across two ticks, got %d", len(*sealed))
 	}
 }
