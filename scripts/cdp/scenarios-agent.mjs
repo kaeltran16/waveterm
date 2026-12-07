@@ -41,7 +41,7 @@ import {
     waveService,
 } from "./scenarios-shared.mjs";
 import { pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
-import { arrangeLiveRuns, injectLiveAsks, LIVE_IDS, LIVE_TASKS_A, liveRoster, publishLiveEvents, setLiveRoster, teardownLiveRuns } from "./live-run-fixture.mjs";
+import { arrangeLiveRuns, injectLiveAsks, LIVE_IDS, LIVE_TASKS_A, liveRoster, publishLiveEvents, setLiveRoster, settleAll, teardownLiveRuns } from "./live-run-fixture.mjs";
 
 async function openOwnTerminal(h, label) {
     const bootTab = String(await h.ev("window.TabRpcClient.routeId")).replace(/^tab:/, "");
@@ -847,20 +847,23 @@ export const agentTreeRail = {
             } catch (e) {
                 ctx.workerTermError = String(e?.message ?? e);
             }
-            // the live-run states: three runs held in unborn repos, which no tick can start
-            try {
-                await arrangeLiveRuns(h, ctx);
-            } catch (e) {
-                ctx.liveError = String(e?.message ?? e);
-            }
-            // the block of run D's lead, which P12b reads
-            ctx.landedLeadTerm = await openAgentTerm(h, LANDED_LEAD_TOPIC);
-            // a fourth held run, finished and landed; in ctx.held, so teardownLiveRuns removes it with the others
-            try {
-                await arrangeLandedRun(h, ctx);
-            } catch (e) {
-                ctx.landedError = String(e?.message ?? e);
-            }
+            // the live-run states: three runs held in unborn repos, which no tick can start. Run D and its lead's
+            // block share nothing with them, so both are made at once
+            await settleAll([
+                arrangeLiveRuns(h, ctx).catch((e) => {
+                    ctx.liveError = String(e?.message ?? e);
+                }),
+                (async () => {
+                    // the block of run D's lead, which P12b reads
+                    ctx.landedLeadTerm = await openAgentTerm(h, LANDED_LEAD_TOPIC);
+                    // a fourth held run, finished and landed; in ctx.held, so teardownLiveRuns removes it with the others
+                    try {
+                        await arrangeLandedRun(h, ctx);
+                    } catch (e) {
+                        ctx.landedError = String(e?.message ?? e);
+                    }
+                })(),
+            ]);
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
