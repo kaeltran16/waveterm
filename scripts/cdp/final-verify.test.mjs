@@ -53,13 +53,16 @@ const close = (srv) => new Promise((r) => srv.close(r));
 // verify runs these while workers build, so the hook needs the same load allowance as the tests
 const CHILD_DIR_RM = { recursive: true, force: true, maxRetries: 3 };
 const CHILD_DIR_RM_TIMEOUT_MS = 30_000;
+// the CLI's wait loops otherwise sleep 1s between checks, which every stage test below would pay after its fake exits
+const TEST_POLL_MS = 50;
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
 function run(env, args = [], cwd) {
     const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), "final-verify-cwd-"));
     return new Promise((resolve) => {
-        execFile(process.execPath, [SCRIPT, ...args], { env, cwd: cwd ?? scratch, timeout: 30_000 }, (err, stdout) => {
+        const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS) }, cwd: cwd ?? scratch, timeout: 30_000 };
+        execFile(process.execPath, [SCRIPT, ...args], opts, (err, stdout) => {
             if (scratch) rmSync(scratch, CHILD_DIR_RM);
             const lines = stdout.trim().split(/\r?\n/);
             resolve({ code: err ? err.code : 0, killed: Boolean(err?.killed), last: lines[lines.length - 1] });
@@ -221,9 +224,15 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
         expect(existsSync(join(out, "webview2-profile"))).toBe(false);
     }, 30_000);
 
-    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, and whether the dir existed
+    // runs final-verify with a fake dev app that records CLAUDE_CONFIG_DIR, its store, and whether the dir existed.
+    // Each run has its own dir, LOCALAPPDATA and tree, so several can run at once
+    const claudeDirs = [];
+    afterEach(() => {
+        for (const d of claudeDirs.splice(0)) rmSync(d, CHILD_DIR_RM);
+    }, CHILD_DIR_RM_TIMEOUT_MS);
     async function runRecordingClaudeDir(args, callerEnv) {
-        dir = mkdtempSync(join(tmpdir(), "final-verify-"));
+        const dir = mkdtempSync(join(tmpdir(), "final-verify-"));
+        claudeDirs.push(dir);
         const envFile = join(dir, "env.json");
         const fakeDev = join(dir, "fake-dev.cjs");
         writeFileSync(
@@ -248,23 +257,21 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
         return JSON.parse(readFileSync(envFile, "utf8"));
     }
 
-    it("with --isolate-claude-config, gives the dev app a claude config dir inside its store", async () => {
-        const rec = await runRecordingClaudeDir(["--isolate-claude-config", "settings-claude-apikey"], {
-            ...process.env,
-            CLAUDE_CONFIG_DIR: join(tmpdir(), "caller-claude"),
-        });
-        expect(rec.dir).toBe(join(rec.store, "claude"));
-        expect(rec.exists).toBe(true);
-    }, 30_000);
-
-    it("without the flag, passes the caller's CLAUDE_CONFIG_DIR through unchanged", async () => {
+    it("with --isolate-claude-config, gives the dev app a claude config dir inside its store; without, passes the caller's through unchanged", async () => {
         const callerDir = join(tmpdir(), "caller-claude");
-        expect((await runRecordingClaudeDir([], { ...process.env, CLAUDE_CONFIG_DIR: callerDir })).dir).toBe(callerDir);
-        rmSync(dir, CHILD_DIR_RM);
-        const env = { ...process.env };
-        delete env.CLAUDE_CONFIG_DIR;
-        expect((await runRecordingClaudeDir([], env)).dir).toBeNull();
-    }, 60_000);
+        const withCallerDir = { ...process.env, CLAUDE_CONFIG_DIR: callerDir };
+        const withoutCallerDir = { ...process.env };
+        delete withoutCallerDir.CLAUDE_CONFIG_DIR;
+        const [isolated, passed, unset] = await Promise.all([
+            runRecordingClaudeDir(["--isolate-claude-config", "settings-claude-apikey"], withCallerDir),
+            runRecordingClaudeDir([], withCallerDir),
+            runRecordingClaudeDir([], withoutCallerDir),
+        ]);
+        expect(isolated.dir).toBe(join(isolated.store, "claude"));
+        expect(isolated.exists).toBe(true);
+        expect(passed.dir).toBe(callerDir);
+        expect(unset.dir).toBeNull();
+    }, 30_000);
 });
 
 describe("parseFinalArgs", () => {
@@ -349,8 +356,8 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         return readFileSync(logFile, "utf8").trim().split(/\r?\n/);
     }
 
-    it("runs two final stages at once, each on its own target dir, stores and ports", async () => {
-        makeBase();
+    it("runs two final stages at once, each on its own target dir, stores, ports and vite cache", async () => {
+        const base = makeBase();
         expect(await runTwo(join(dir, "dev.log"))).toEqual(["start", "start", "end", "end"]);
 
         const read = (name, file) => JSON.parse(readFileSync(join(dir, name, file), "utf8"));
@@ -362,17 +369,10 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         expect(dirname(a.env.ARC_DEV_DATA_DIR)).not.toBe(dirname(b.env.ARC_DEV_DATA_DIR));
         expect(a.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).not.toBe(b.env.WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS);
         expect(a.devUrl).not.toBe(b.devUrl);
-    }, 60_000);
-
-    // node_modules is a junction to the main checkout's, so its .vite cache is shared with every dev app on the
-    // machine: one re-optimizing mid-boot swaps react's chunks under another and loads two copies of react
-    it("gives each slot its own vite cache, outside node_modules", async () => {
-        const base = makeBase();
-        await runTwo(join(dir, "dev.log"));
-
-        const [a, b] = ["out-a", "out-b"].map((name) => JSON.parse(readFileSync(join(dir, name, "env.json"), "utf8")));
-        expect(a.ARC_VITE_CACHE_DIR).not.toBe(b.ARC_VITE_CACHE_DIR);
-        for (const env of [a, b]) {
+        // node_modules is a junction to the main checkout's, so its .vite cache is shared with every dev app on the
+        // machine: one re-optimizing mid-boot swaps react's chunks under another and loads two copies of react
+        expect(a.env.ARC_VITE_CACHE_DIR).not.toBe(b.env.ARC_VITE_CACHE_DIR);
+        for (const { env } of [a, b]) {
             expect(dirname(env.ARC_VITE_CACHE_DIR)).toBe(base);
             expect(env.ARC_VITE_CACHE_DIR).not.toContain("node_modules");
         }
@@ -395,9 +395,9 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         const held = await holdSlots(base, BUILD_SLOTS);
         try {
             expect(await acquireBuildSlot(base, 0)).toBeNull();
-            const r = await run({ ...fakeDevEnv("out", join(dir, "dev.log"), 0), ARC_FINAL_LOCK_WAIT_MS: "1500" }, [], dir);
+            const r = await run({ ...fakeDevEnv("out", join(dir, "dev.log"), 0), ARC_FINAL_LOCK_WAIT_MS: "500" }, [], dir);
             expect(r.code).toBe(EXIT_UNVERIFIED);
-            expect(r.last).toBe("other final stages held every build slot for 2s");
+            expect(r.last).toBe("other final stages held every build slot for 1s");
             expect(existsSync(join(dir, "dev.log"))).toBe(false);
         } finally {
             await Promise.all(held.map(close));
@@ -438,14 +438,19 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
 
     // run dca34385: a worker started its own dev app with slot 0's target dir, so the next stage on slot 0 got the lock
     // and cargo then could not replace the exe that app ran
-    // windows scans the freshly copied exe on its first launch, which can outlast the default timeout under a full suite
+    // any running image under the exe's name holds it. cmd.exe, not node: windows scans a freshly copied exe on its
+    // first launch, ~4s for node's 90 MB against ~0.2s for cmd's. /k on an open stdin pipe keeps it running, and the
+    // image is mapped by the time spawn resolves
     it.skipIf(process.platform !== "win32")("skips a slot whose exe a dev app started without the lock is running", async () => {
         const base = makeBase();
         const exe = join(base, "target", "debug", "wave-tauri.exe");
         mkdirSync(dirname(exe), { recursive: true });
-        copyFileSync(process.execPath, exe);
-        const app = spawn(exe, ["-e", `console.log("up"); setTimeout(() => {}, 30000);`]);
-        await new Promise((resolve) => app.stdout.once("data", resolve));
+        copyFileSync(process.env.COMSPEC, exe);
+        const app = spawn(exe, ["/d", "/k"]);
+        await new Promise((resolve, reject) => {
+            app.once("spawn", resolve);
+            app.once("error", reject);
+        });
         try {
             const held = await acquireBuildSlot(base, 0);
             expect(held.slot).toBe(1);
@@ -696,7 +701,7 @@ describe("closeMainWindow", () => {
             srv.close();
         });
         try {
-            expect(await closeMainWindow(host.port, 5000)).toEqual({ state: "exited" });
+            expect(await closeMainWindow(host.port, 5000, TEST_POLL_MS)).toEqual({ state: "exited" });
         } finally {
             await host.stop();
         }
@@ -705,7 +710,7 @@ describe("closeMainWindow", () => {
     it("is alive when the app keeps answering past the wait", async () => {
         const host = await fakeCdpHost(() => undefined);
         try {
-            expect(await closeMainWindow(host.port, 1500)).toEqual({ state: "alive" });
+            expect(await closeMainWindow(host.port, 300, TEST_POLL_MS)).toEqual({ state: "alive" });
         } finally {
             await host.stop();
         }
@@ -714,7 +719,7 @@ describe("closeMainWindow", () => {
     it("is unclosed with the invoke's error when the close is rejected", async () => {
         const host = await fakeCdpHost(() => "window not found");
         try {
-            expect(await closeMainWindow(host.port, 5000)).toEqual({
+            expect(await closeMainWindow(host.port, 5000, TEST_POLL_MS)).toEqual({
                 state: "unclosed",
                 reason: "could not close the main window: window not found",
             });

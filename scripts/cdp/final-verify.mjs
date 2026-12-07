@@ -19,8 +19,8 @@
 // that exe directly, pointed at this tree's dist through ARC_DEV_APP_PATH, and cargo never runs.
 //
 // ARC_FINAL_DEV_CMD (replaces both steps), ARC_FINAL_BOOT_MS (default 10 min, a cold cargo build; it covers both
-// steps), ARC_FINAL_VITE_PORT (the first port tried) and ARC_FINAL_LOCK_WAIT_MS (default 10 min) exist so the test
-// can drive the boot path without a real app. The lock wait is for a free build slot.
+// steps), ARC_FINAL_VITE_PORT (the first port tried), ARC_FINAL_LOCK_WAIT_MS (default 10 min) and ARC_FINAL_POLL_MS
+// (default 1s) exist so the test can drive the boot path without a real app. The lock wait is for a free build slot.
 //
 // BUILD_SLOTS final stages run at once, each holding one slot: a slot is a cargo target dir, and `cargo tauri dev`
 // runs the exe it builds there, so a second stage building into it would overwrite the exe the first is running.
@@ -41,7 +41,7 @@ export const EXIT_UNVERIFIED = 3;
 const DEFAULT_PORT = 9230;
 const PORT_SCAN = 100;
 const DEFAULT_BOOT_MS = 600_000;
-const POLL_MS = 1_000;
+const POLL_MS = Number(process.env.ARC_FINAL_POLL_MS) || 1_000;
 const PROBE_TIMEOUT_MS = 2_000;
 // frontend/tauri/vite.config.ts pins the main dev app's vite here; the final one starts past it, so a dev app
 // started while this one runs still gets its port
@@ -445,7 +445,7 @@ const CLOSE_MAIN_EXPR = `(async () => {
 // closes the main window and waits for the app to exit by itself: the hidden attention-popup's webview is served on
 // the same port, so a port that still answers is a host still alive. Resolves { state: "exited" | "alive" }, or
 // { state: "unclosed", reason } when the window could not be closed at all
-export async function closeMainWindow(port, waitMs = CLOSE_EXIT_MS) {
+export async function closeMainWindow(port, waitMs = CLOSE_EXIT_MS, pollMs = POLL_MS) {
     let page;
     try {
         // closing needs no rpc client, and a page that never booted must still close at once
@@ -462,7 +462,7 @@ export async function closeMainWindow(port, waitMs = CLOSE_EXIT_MS) {
     try {
         for (const deadline = Date.now() + waitMs; Date.now() < deadline && !rejection; ) {
             if (!(await answers(port))) return { state: "exited" };
-            await new Promise((r) => setTimeout(r, POLL_MS));
+            await new Promise((r) => setTimeout(r, pollMs));
         }
     } finally {
         page.close();
