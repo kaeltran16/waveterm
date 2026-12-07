@@ -1,6 +1,6 @@
 // Brainstorm scenarios, and BS_KIT, the helpers the scenarios-brainstorm-*.mjs modules are handed.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
+import { agentPage, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -45,14 +45,12 @@ import {
     fstWriteRun,
     openCanvasTerminal,
     polishNap,
-    polishReload,
     polishWaitFor,
     pressCanvasKey,
     seedDag,
     seedFinalShots,
     skipStep,
     teardownFixtureRun,
-    waitForProjectInConfig,
     waveService,
 } from "./scenarios-shared.mjs";
 
@@ -166,6 +164,53 @@ const BS_READY = bsFile({ done: true, parts: BS_HANDOFF_PARTS, history: BS_HISTO
 
 function bsWrite(ctx, file) {
     writeFileSync(ctx.file, typeof file === "string" ? file : JSON.stringify(file, null, 2));
+}
+
+// The poller reads each attached brainstorm.json once a BRAINSTORM_POLL_MS tick (3 s), so every step that writes the
+// file, or plays the agent going idle, waited up to a tick to see it drawn. While on, the page also polls every
+// attached brainstorm each BS_FAST_POLL_MS through pollBrainstormNow, the poll a reveal starts (the agent's hook
+// reveals after each write). It only brings the next read forward: what a read makes of the file is unchanged, and a
+// state that takes two reads (a broken file, a removed one) still takes two. Off by a reload too.
+// The focused agent's canvas is read the same way (useCanvasPoller polls only the focused agent, each CANVAS_POLL_MS,
+// also 3 s) through pollAndMerge, one read in flight at a time, flagged on window.__bsCanvasPolling: a read merges its
+// base back, so a step that drops the base waits for none to be in flight.
+const BS_FAST_POLL_MS = 250;
+export const bsFastPoll = (h, on) =>
+    agentPage(
+        h,
+        `clearInterval(window.__bsFastPoll);
+        delete window.__bsFastPoll;
+        if (${on === true}) {
+            const P = await mod("app/view/agents/brainstormpoller.ts");
+            const S = await mod("app/view/agents/brainstormstore.ts");
+            const CP = await mod("app/view/agents/canvaspoller.ts");
+            const C = await mod("app/view/agents/canvasstore.ts");
+            const model = agentsModel();
+            window.__bsCanvasPolling = false;
+            window.__bsFastPoll = setInterval(() => {
+                for (const id of Object.keys(globalStore.get(S.brainstormsAtom))) P.pollBrainstormNow(model, id);
+                const focus = globalStore.get(model.focusIdAtom);
+                if (window.__bsCanvasPolling || focus == null || C.getCanvas(focus) == null) return;
+                window.__bsCanvasPolling = true;
+                CP.pollAndMerge(model, focus)
+                    .catch((e) => console.warn("fast canvas poll failed", focus, e))
+                    .finally(() => (window.__bsCanvasPolling = false));
+            }, ${BS_FAST_POLL_MS});
+        }
+        return true;`
+    );
+
+// a rewrite the pane may already draw (the same contents) shows nothing to wait on, and a line sent before the poller
+// reads it is taken the moment it does (the file changed after the send): this waits for the read itself
+async function bsWriteRead(h, ctx, file) {
+    const modified = `(async () => {
+        ${APP_MOD}
+        const B = await mod("app/view/agents/brainstormstore.ts");
+        return B.getBrainstorm(${JSON.stringify(ctx.tabId)})?.modifiedMs ?? null;
+    })()`;
+    const before = await h.ev(modified);
+    bsWrite(ctx, file);
+    return polishWaitFor(h, `${modified}.then((m) => m !== ${JSON.stringify(before)})`, BS_POLL_WAIT_MS);
 }
 
 // everything a step judges on the Agent surface, in one read. innerText, so text in sibling elements reads apart
@@ -558,11 +603,6 @@ export const brainstormMode = {
         try {
             // the pane's way back is checked against the terminal, so the agent opens there
             await pinDefaultView(h, "terminal");
-            // the New run window approve opens needs a registered project; the agent's project label names it
-            await h.rpc("createproject", { name: BS_TOPIC, path: cwd });
-            ctx.project = BS_TOPIC;
-            await waitForProjectInConfig(h, BS_TOPIC);
-            await polishReload(h);
             mkdirSync(dirname(ctx.file), { recursive: true });
             const project = join(cwd, ".superpowers", "design", BS_TOPIC, "project");
             mkdirSync(project, { recursive: true });
@@ -591,6 +631,7 @@ export const brainstormMode = {
             `!!document.querySelector('[data-agent-terminal="${ctx.tabId}"]') && !document.querySelector('[data-tree-terminal="${ctx.tabId}"]')`,
             BS_ROSTER_WAIT_MS
         );
+        await bsFastPoll(h, true);
         return ctx;
     },
     async assert(h, ctx) {
@@ -1473,15 +1514,14 @@ export const brainstormMode = {
         // the app's own hide: the main window gaining focus
         await step("hide the popup", () => h.ev(`window.dispatchEvent(new Event("focus"))`));
         await step("close the popup's session", () => ctx.popup?.close());
-        await step("close the New run window", () => h.ev(`${NEW_RUN} ? (${PEEKS_ESC}, true) : false`));
         await step("stop recording sent lines", () => h.ev(BS_TYPED_REMOVE));
+        await step("stop the fast poll", () => bsFastPoll(h, false));
         if (ctx.blockId) await step("clear the exit", () => bsPublishProc(h, ctx, "running", 0));
         if (ctx.tabId) {
             await step("close the terminal tab", () =>
                 waveService(h, "workspace", "CloseTab", [ctx.workspaceId, ctx.tabId, false])
             );
         }
-        if (ctx.project) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.project }));
         await step("remove the temp dir", () => rmSync(ctx.cwd, { recursive: true, force: true }));
         await step("go home", () => h.goto("cockpit"));
     },
@@ -1514,6 +1554,7 @@ async function bsArrangeAgent(h, topic, file) {
         `!!document.querySelector('[data-agent-terminal="${ctx.tabId}"]') && !document.querySelector('[data-tree-terminal="${ctx.tabId}"]')`,
         BS_ROSTER_WAIT_MS
     );
+    await bsFastPoll(h, true);
     return ctx;
 }
 
@@ -1542,6 +1583,7 @@ async function bsTeardownAgent(h, ctx, name) {
             console.error(`${name} teardown: ${what} failed: ${e?.message ?? e}`);
         }
     };
+    await step("stop the fast poll", () => bsFastPoll(h, false));
     if (ctx.tabId) {
         await step("close the terminal tab", () => waveService(h, "workspace", "CloseTab", [ctx.workspaceId, ctx.tabId, false]));
     }
@@ -2418,6 +2460,8 @@ export const brainstormAnswerBoards = {
 
 // the brainstorm helpers the scenarios-brainstorm-*.mjs modules build on, which scenarios.mjs hands them
 export const BS_KIT = {
+    bsFastPoll,
+    bsWriteRead,
     bsBoardScenario,
     bsArrangeAgent,
     bsShowFile,
