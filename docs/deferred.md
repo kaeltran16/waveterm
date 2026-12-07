@@ -57,6 +57,11 @@ in the Rendered view. Nothing here writes one: no transcript under `~/.claude/pr
 
 ## Native heap-corruption crashes of wave-tauri.exe: waiting on upstream tao (deferred 2026-11-13)
 
+**RESOLVED 2026-12-07, commit `03506a9dc`:** `src-tauri` moved to tauri 2.13.0 (tao 0.38.0, wry 0.58.2), which
+ships the fix (tauri#15411). A snapshot dev app took 40 `Page.reload`s plus a 20-reload burst with no native exit,
+and IPC (`get_init`, `plugin:app|version`) and a `tauri-plugin-http` fetch to wavesrv passed after every reload.
+If the packaged app is ever seen to crash this way again, the patch notes below still apply.
+
 The dev app's native exits (0xc0000374, 0xc0000005, 0xc000001d, 0xc000041d), mostly within seconds of a page
 reload, are tauri-apps/tauri#15408. tao's Windows `EventLoopRunnerShared` is a non-atomic `Rc`, and Tauri
 clones it off the main thread (`AppHandle`/`Webview` clones in async commands and the IPC protocol handler).
