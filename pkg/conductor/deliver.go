@@ -303,6 +303,26 @@ func replaceable(e *waveobj.Effort) bool {
 	return a.Conductor == "" && a.Workspace != "" && a.State == waveobj.EffortAuto_Auto && e.Status == effortActive
 }
 
+// hostedHere reports a conductor this Arc runs: its tab, or for one closed at rest the workspace its replacement opens
+// in, is in this Arc's store. The vault syncs initiatives between machines but not tabs or workspaces, so another
+// machine's conductor reads as not hosted here, and owing it a wake or holding it for this machine's usage would race
+// that machine's own write (12-05: the merge of two such writes dropped the autonomy record).
+func hostedHere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
+	if a.Conductor != "" {
+		oref, err := waveobj.ParseORef(a.Conductor)
+		if err != nil {
+			return false
+		}
+		tab, err := wstore.DBGet[*waveobj.Tab](ctx, oref.OID)
+		return err == nil && tab != nil
+	}
+	if a.Workspace == "" {
+		return false
+	}
+	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, a.Workspace)
+	return err == nil && ws != nil
+}
+
 // replaceLocked opens a new conductor carrying the lines owed, which then leave Pending. On a refusal they stay owed
 // and the next tick tries again.
 func replaceLocked(ctx context.Context, e *waveobj.Effort) {

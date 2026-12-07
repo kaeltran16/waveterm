@@ -161,7 +161,7 @@ func sessionTick(ctx context.Context) {
 	mu.Lock()
 	defer mu.Unlock()
 	for _, e := range efforts {
-		if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done {
+		if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done && hostedHere(ctx, a) {
 			oweDueWakes(ctx, e)
 			tickSession(ctx, e)
 		}

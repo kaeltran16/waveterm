@@ -170,6 +170,29 @@ func TestDueChunkWakeResumesAStoppedConductorOnce(t *testing.T) {
 	}
 }
 
+// the vault syncs initiatives across machines: a conductor whose tab is not in this Arc's store runs on another one,
+// which owes it its wakes (12-05: both machines owing one wake raced, and the merge dropped the autonomy record)
+func TestDueWakeOfAnotherMachinesConductorIsLeftToIt(t *testing.T) {
+	fake(t)
+	ctx := context.Background()
+	due := time.Now().Add(-time.Minute).UnixMilli()
+	oid := uuid.NewString()
+	if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x", Status: effortActive,
+		Chunks:   []waveobj.EffortChunk{{Label: "gpu bench", Status: "pending", WakeTs: due}},
+		Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + uuid.NewString(), Kickoff: "kickoff.md"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionTick(ctx)
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Chunks[0].WakeTs != due || len(e.Autonomy.Pending) != 0 {
+		t.Fatalf("wake %d, owed %q; want the wake kept and nothing owed here", e.Chunks[0].WakeTs, e.Autonomy.Pending)
+	}
+}
+
 func TestConductorThatExitsMidTurnIsOwedARestart(t *testing.T) {
 	cases := []struct {
 		name string

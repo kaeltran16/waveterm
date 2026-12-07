@@ -244,11 +244,12 @@ func TestClosingTheConductorsTab(t *testing.T) {
 func TestDueWakeOpensANewConductorOnceTheLastOnesTabIsClosed(t *testing.T) {
 	cases := []struct {
 		name, state, status string
-		opens               bool
+		opens, elsewhere    bool
 	}{
-		{"running on", waveobj.EffortAuto_Auto, effortActive, true},
-		{"paused since", waveobj.EffortAuto_Paused, effortActive, false},
-		{"archived since", waveobj.EffortAuto_Auto, "archived", false},
+		{"running on", waveobj.EffortAuto_Auto, effortActive, true, false},
+		{"paused since", waveobj.EffortAuto_Paused, effortActive, false, false},
+		{"archived since", waveobj.EffortAuto_Auto, "archived", false, false},
+		{"closed on another machine", waveobj.EffortAuto_Auto, effortActive, false, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -264,10 +265,14 @@ func TestDueWakeOpensANewConductorOnceTheLastOnesTabIsClosed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			wsId := ws.OID
+			if c.elsewhere {
+				wsId = uuid.NewString()
+			}
 			oid := uuid.NewString()
 			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x", Project: "proj", Status: c.status,
 				Chunks:   []waveobj.EffortChunk{{Label: "gpu bench", Status: "pending", WakeTs: time.Now().Add(-time.Minute).UnixMilli()}},
-				Autonomy: &waveobj.EffortAutonomy{State: c.state, Workspace: ws.OID, Kickoff: "kickoff.md"}}); err != nil {
+				Autonomy: &waveobj.EffortAutonomy{State: c.state, Workspace: wsId, Kickoff: "kickoff.md"}}); err != nil {
 				t.Fatal(err)
 			}
 

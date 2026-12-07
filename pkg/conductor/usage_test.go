@@ -23,6 +23,12 @@ func autonomyOf(t *testing.T, oid string) *waveobj.EffortAutonomy {
 	return e.Autonomy
 }
 
+// localConductor is a conductor ref whose tab this Arc's store holds
+func localConductor(t *testing.T) string {
+	tabId, _ := seedTab(t, nil)
+	return "tab:" + tabId
+}
+
 func limitStatus(fivePct, weekPct float64, fiveReset, weekReset int64) *baseds.AgentStatusData {
 	return &baseds.AgentStatusData{
 		ORef:  "block:" + uuid.NewString(),
@@ -40,16 +46,22 @@ func TestUsageLimitHoldsAutoInitiatives(t *testing.T) {
 
 	cases := []struct {
 		name, state, harness, want string
+		elsewhere                  bool
 	}{
-		{"auto on claude", waveobj.EffortAuto_Auto, "claude", waveobj.EffortAuto_Usage},
-		{"auto on the default harness", waveobj.EffortAuto_Auto, "", waveobj.EffortAuto_Usage},
-		{"auto on pi", waveobj.EffortAuto_Auto, "pi", waveobj.EffortAuto_Auto},
-		{"paused", waveobj.EffortAuto_Paused, "claude", waveobj.EffortAuto_Paused},
-		{"check-in", waveobj.EffortAuto_CheckIn, "claude", waveobj.EffortAuto_CheckIn},
+		{"auto on claude", waveobj.EffortAuto_Auto, "claude", waveobj.EffortAuto_Usage, false},
+		{"auto on the default harness", waveobj.EffortAuto_Auto, "", waveobj.EffortAuto_Usage, false},
+		{"auto on pi", waveobj.EffortAuto_Auto, "pi", waveobj.EffortAuto_Auto, false},
+		{"paused", waveobj.EffortAuto_Paused, "claude", waveobj.EffortAuto_Paused, false},
+		{"check-in", waveobj.EffortAuto_CheckIn, "claude", waveobj.EffortAuto_CheckIn, false},
+		{"auto on another machine", waveobj.EffortAuto_Auto, "claude", waveobj.EffortAuto_Auto, true},
 	}
 	oids := make([]string, len(cases))
 	for i, c := range cases {
-		oids[i] = seedEffort(t, &waveobj.EffortAutonomy{State: c.state, Harness: c.harness})
+		conductor := "tab:" + uuid.NewString()
+		if !c.elsewhere {
+			conductor = localConductor(t)
+		}
+		oids[i] = seedEffort(t, &waveobj.EffortAutonomy{State: c.state, Harness: c.harness, Conductor: conductor})
 	}
 	NoteStatus(ctx, limitStatus(100, 40, fiveReset, weekReset))
 	for i, c := range cases {
@@ -83,8 +95,8 @@ func TestUsageTickReturnsAfterReset(t *testing.T) {
 	t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
 	posted := capturePosts(t)
 	now := time.Now().UnixMilli()
-	reset := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: now - 1000})
-	waiting := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: now + 3600_000})
+	reset := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: now - 1000, Conductor: localConductor(t)})
+	waiting := seedEffort(t, &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Usage, UsageResetTs: now + 3600_000, Conductor: localConductor(t)})
 
 	usageTick(context.Background())
 

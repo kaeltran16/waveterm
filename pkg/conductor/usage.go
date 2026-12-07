@@ -91,7 +91,8 @@ func forEachAutonomous(ctx context.Context, change func(*waveobj.EffortAutonomy)
 		return
 	}
 	for _, e := range efforts {
-		if e.Autonomy == nil || !change(e.Autonomy.Clone()) {
+		// this Arc's usage limit is its own: another machine's conductor runs on that machine's
+		if e.Autonomy == nil || !hostedHere(ctx, e.Autonomy) || !change(e.Autonomy.Clone()) {
 			continue
 		}
 		err := effortstore.Update(ctx, e.OID, func(cur *waveobj.Effort) error {
