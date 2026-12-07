@@ -100,15 +100,19 @@ func scriptAgents(t *testing.T, facts *agentRosterFacts) *[]agentsDelivery {
 // workerCalls is what the worker seams were handed: each resume as a tab id and its prompt, and each block whose
 // notice was set owed.
 type workerCalls struct {
-	resumed []agentsDelivery
-	owed    []string
+	resumed  []agentsDelivery
+	owed     []string
+	answered []agentsDelivery // each answer recorded on an initiative, as a tab id and the sent text
 }
 
 // scriptWorkers records resumes and owed notices in place of a process and the store; a resume fails with resumeErr.
 func scriptWorkers(t *testing.T, resumeErr error) *workerCalls {
 	t.Helper()
-	oldResume, oldOwed := resumeWorker, setNoticeOwed
+	oldResume, oldOwed, oldAnswered := resumeWorker, setNoticeOwed, noteWorkerAnswered
 	calls := &workerCalls{}
+	noteWorkerAnswered = func(_ context.Context, tabId, text string) {
+		calls.answered = append(calls.answered, agentsDelivery{tabId, text})
+	}
 	resumeWorker = func(_ context.Context, tabId, prompt string) error {
 		calls.resumed = append(calls.resumed, agentsDelivery{tabId, prompt})
 		return resumeErr
@@ -119,7 +123,7 @@ func scriptWorkers(t *testing.T, resumeErr error) *workerCalls {
 		}
 		return nil
 	}
-	t.Cleanup(func() { resumeWorker, setNoticeOwed = oldResume, oldOwed })
+	t.Cleanup(func() { resumeWorker, setNoticeOwed, noteWorkerAnswered = oldResume, oldOwed, oldAnswered })
 	return calls
 }
 
@@ -896,11 +900,16 @@ func TestAgentsSendToAWorker(t *testing.T) {
 				t.Errorf("message %q is not the enveloped text", text)
 			}
 			wantOwed := []string(nil)
+			wantAnswered := []agentsDelivery(nil)
 			if c.wantOwed {
 				wantOwed = []string{agentsBlockB}
+				wantAnswered = []agentsDelivery{{agentsTabB, "check the tests"}}
 			}
 			if !slices.Equal(calls.owed, wantOwed) {
 				t.Errorf("owed set on %v, want %v", calls.owed, wantOwed)
+			}
+			if !slices.Equal(calls.answered, wantAnswered) {
+				t.Errorf("answers recorded %v, want %v: only the worker's parent answers it", calls.answered, wantAnswered)
 			}
 		})
 	}
@@ -913,8 +922,8 @@ func TestAgentsSendFailsWithTheResumeRefusal(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "memory is short: 1.0 GB free") {
 		t.Fatalf("err = %v, want the gate's shortfall", err)
 	}
-	if len(calls.owed) != 0 || len(*sent) != 0 {
-		t.Errorf("a refused resume set owed %v and delivered %+v", calls.owed, *sent)
+	if len(calls.owed) != 0 || len(*sent) != 0 || len(calls.answered) != 0 {
+		t.Errorf("a refused resume set owed %v, recorded %v and delivered %+v", calls.owed, calls.answered, *sent)
 	}
 	if agentmsg.SendBackLocked(agentsBlockB, agentsBlockA) {
 		t.Error("a refused send locked the worker's send-back")

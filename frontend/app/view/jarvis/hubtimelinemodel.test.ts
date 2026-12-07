@@ -84,8 +84,8 @@ describe("hubTimeline: fresh and seen", () => {
 
     it("runs newest first and splits at the seen mark, calls included", () => {
         const t = hubTimeline(input({ effort: e, seenTs: at(20) }));
-        expect(t.fresh).toEqual([{ kind: "call", ts: at(10), text: "second call", chunk: 1, isNew: true }]);
-        expect(t.seen).toEqual([{ kind: "call", ts: at(30), text: "first call", chunk: 1 }]);
+        expect(t.fresh).toEqual([{ kind: "call", ts: at(10), text: "second call", why: null, chunk: 1, isNew: true }]);
+        expect(t.seen).toEqual([{ kind: "call", ts: at(30), text: "first call", why: null, chunk: 1 }]);
         expect(t.newCount).toBe(1);
     });
 
@@ -121,12 +121,32 @@ describe("hubTimeline: calls", () => {
         ["a reopen with its reason", "reopened · the fix regressed", "the fix regressed"],
     ])("%s", (_, text, want) => {
         const entries = feed(input({ effort: effort([chunk("a", "active", { notes: [note(5, text)] })]) }));
-        expect(entries).toEqual(want == null ? [] : [{ kind: "call", ts: at(5), text: want, chunk: 1 }]);
+        expect(entries).toEqual(want == null ? [] : [{ kind: "call", ts: at(5), text: want, why: null, chunk: 1 }]);
+    });
+
+    it.each([
+        [
+            "a decision with its why",
+            "Started 49 as a run. Why: two producers need the plan review.",
+            "Started 49 as a run.",
+            "two producers need the plan review.",
+        ],
+        [
+            "a status mark's reason with its why",
+            "marked blocked · Parked 21 on you. Why: the tests need the live collector",
+            "Parked 21 on you.",
+            "the tests need the live collector",
+        ],
+        ["a why with no decision before it", "Why: because", "Why: because", null],
+        ["a lowercase why", "Asked why: it fails", "Asked why: it fails", null],
+    ])("splits %s", (_, text, want, why) => {
+        const entries = feed(input({ effort: effort([chunk("a", "active", { notes: [note(5, text)] })]) }));
+        expect(entries).toEqual([{ kind: "call", ts: at(5), text: want, why, chunk: 1 }]);
     });
 
     it("names the chunk the note sits on", () => {
         const e = effort([chunk("a", "done"), chunk("b", "active", { notes: [note(5, "on b")] })]);
-        expect(feed(input({ effort: e }))).toEqual([{ kind: "call", ts: at(5), text: "on b", chunk: 2 }]);
+        expect(feed(input({ effort: e }))).toEqual([{ kind: "call", ts: at(5), text: "on b", why: null, chunk: 2 }]);
     });
 });
 
@@ -244,6 +264,62 @@ describe("hubTimeline: workers", () => {
         const entries = feed(input({ effort: e([ev(5, "worker-ended", text)]) }));
         expect(entries).toEqual([{ kind: "worker", ts: at(5), tabId: "w1", name: "w1", state, reason, chunk: null }]);
     });
+
+    it("turns an answered end into one ask, and unpins the worker at its next end", () => {
+        const events = [
+            ev(40, "worker-started", "w1 scout", "b"),
+            ev(30, "worker-ended", "w1 done · keep top_values for the fallback?", "b"),
+            ev(20, "worker-answered", "w1 yes, the fallback reads them", "b"),
+            ev(10, "worker-ended", "w1 done · kept them", "b"),
+        ];
+        const t = hubTimeline(input({ effort: e(events), workers: [agent("w1")] }));
+        expect(t.pinned).toEqual([]);
+        expect(feed(input({ effort: e(events) }))).toEqual([
+            { kind: "worker", ts: at(10), tabId: "w1", name: "scout", state: "done", reason: "kept them", chunk: 2 },
+            {
+                kind: "ask",
+                ts: at(20),
+                tabId: "w1",
+                name: "scout",
+                question: "keep top_values for the fallback?",
+                answer: "yes, the fallback reads them",
+                chunk: 2,
+            },
+            { kind: "worker", ts: at(40), tabId: "w1", name: "scout", state: "started", reason: null, chunk: 2 },
+        ]);
+    });
+
+    it("pins an answered worker again", () => {
+        const events = [ev(30, "worker-ended", "w1 done · which table?"), ev(20, "worker-answered", "w1 the new one")];
+        const t = hubTimeline(input({ effort: e(events), workers: [agent("w1")] }));
+        expect(t.pinned.map((p) => p.id)).toEqual(["w1"]);
+    });
+
+    it.each([
+        ["no end before it", [ev(20, "worker-answered", "w1 go on")]],
+        ["an end after it", [ev(20, "worker-answered", "w1 go on"), ev(10, "worker-ended", "w1 done · later")]],
+        ["another tab's end", [ev(30, "worker-ended", "w2 done · mine?"), ev(20, "worker-answered", "w1 go on")]],
+        ["an orphaned end", [ev(30, "worker-ended", "w1 orphaned"), ev(20, "worker-answered", "w1 go on")]],
+        [
+            "an end already answered",
+            [
+                ev(30, "worker-ended", "w1 done · which?"),
+                ev(25, "worker-answered", "w1 this one"),
+                ev(20, "worker-answered", "w1 go on"),
+            ],
+        ],
+    ])("gives an answer with %s no question", (_, events) => {
+        const asks = feed(input({ effort: e(events) })).filter((x) => x.kind === "ask");
+        expect(asks).toContainEqual({
+            kind: "ask",
+            ts: at(20),
+            tabId: "w1",
+            name: "w1",
+            question: null,
+            answer: "go on",
+            chunk: null,
+        });
+    });
 });
 
 describe("hubTimeline: initiative events", () => {
@@ -307,6 +383,8 @@ describe("hubTimeline: initiative events", () => {
         ["a worker start with nothing", ev(5, "worker-started", "")],
         ["a worker end with an unknown outcome", ev(5, "worker-ended", "w1 exploded")],
         ["a worker end with no outcome", ev(5, "worker-ended", "w1")],
+        ["a worker answer with no answer", ev(5, "worker-answered", "w1")],
+        ["a worker answer with nothing", ev(5, "worker-answered", "")],
         ["a parked chunk that is gone", ev(5, "chunk-status", "", "gone")],
         ["a status change with no status note", ev(5, "chunk-status", "", "a")],
     ])("yields no entry for %s", (_, bad) => {

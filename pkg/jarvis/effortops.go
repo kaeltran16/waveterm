@@ -44,6 +44,7 @@ const (
 	EffortEvent_CheckInAnswered = "checkin-answered" // text "keep going" or "stop"
 	EffortEvent_WorkerStarted   = "worker-started"   // text "<tabId> <worker name>"
 	EffortEvent_WorkerEnded     = "worker-ended"     // text WorkerEndedText; label the chunk it was attached to
+	EffortEvent_WorkerAnswered  = "worker-answered"  // text WorkerAnsweredText; label the chunk it is attached to
 )
 
 // a worker-ended event's outcome: its turn settled and its notice was delivered or held, its parent was gone, or its
@@ -60,6 +61,7 @@ const workerEndReasonMax = 200
 var initiativeEventKinds = map[string]bool{
 	EffortEvent_AutoPaused: true, EffortEvent_AutoResumed: true, EffortEvent_CheckInRaised: true,
 	EffortEvent_CheckInAnswered: true, EffortEvent_WorkerStarted: true, EffortEvent_WorkerEnded: true,
+	EffortEvent_WorkerAnswered: true,
 }
 
 // IsInitiativeEvent reports one of the event kinds Arc records for an initiative's timeline.
@@ -70,28 +72,40 @@ func RecordInitiativeEvent(e *waveobj.Effort, kind, label, text string, now int6
 	e.Events = append(e.Events, waveobj.EffortEvent{Ts: now, Kind: kind, Label: label, Text: text})
 }
 
+// firstLineCapped is the first non-empty line of s, capped at workerEndReasonMax runes.
+func firstLineCapped(s string) string {
+	line := strings.TrimSpace(s)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if r := []rune(line); len(r) > workerEndReasonMax {
+		line = string(r[:workerEndReasonMax-1]) + "…"
+	}
+	return line
+}
+
 // WorkerEndedText is a worker-ended event's text: the worker's tab and outcome, then " · " and the first line of its
 // answer when it has one.
 func WorkerEndedText(tabId, outcome, answer string) string {
 	text := tabId + " " + outcome
-	reason := strings.TrimSpace(answer)
-	if i := strings.IndexByte(reason, '\n'); i >= 0 {
-		reason = strings.TrimSpace(reason[:i])
-	}
-	if r := []rune(reason); len(r) > workerEndReasonMax {
-		reason = string(r[:workerEndReasonMax-1]) + "…"
-	}
-	if reason != "" {
+	if reason := firstLineCapped(answer); reason != "" {
 		text += " · " + reason
 	}
 	return text
 }
 
-// WorkerEndRecorded reports whether e already holds the worker-ended event of the worker in tabId.
+// WorkerAnsweredText is a worker-answered event's text: the worker's tab, then the first line of what its conductor sent.
+func WorkerAnsweredText(tabId, sent string) string {
+	return tabId + " " + firstLineCapped(sent)
+}
+
+// WorkerEndRecorded reports whether the newest end-or-answer event of the worker in tabId is its worker-ended: a
+// worker's end is recorded once per turn its conductor answered, so an answer reopens it.
 func WorkerEndRecorded(e *waveobj.Effort, tabId string) bool {
-	for _, ev := range e.Events {
-		if ev.Kind == EffortEvent_WorkerEnded && strings.HasPrefix(ev.Text, tabId+" ") {
-			return true
+	for i := len(e.Events) - 1; i >= 0; i-- {
+		ev := e.Events[i]
+		if (ev.Kind == EffortEvent_WorkerEnded || ev.Kind == EffortEvent_WorkerAnswered) && strings.HasPrefix(ev.Text, tabId+" ") {
+			return ev.Kind == EffortEvent_WorkerEnded
 		}
 	}
 	return false

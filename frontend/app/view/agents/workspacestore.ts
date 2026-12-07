@@ -160,8 +160,11 @@ export function rendersNow(model: AgentsViewModel, agentId: string): boolean {
     return transcriptLook(agentId, rendered);
 }
 
-// the rows whose pane was seeded this session: a closed tab stays closed, so the app never forgets one
+// the rows whose pane was seeded this session: a closed tab stays closed, so the app never forgets one. A conductor's
+// row is seeded once per phase, its kickoff and after handoff (conductorPhaseKey)
 const seededRows = new Set<string>();
+const HANDED_OFF = ":handed-off";
+const conductorPhaseKey = (agentId: string, handedOff: boolean) => (handedOff ? agentId + HANDED_OFF : agentId);
 
 // a finished row's first focus opens its tabs (finishedRowTabs) into an empty workspace, the first one active and
 // Changes behind it unseen. A row the lineage has not placed yet is tried again on a later call
@@ -170,13 +173,14 @@ export function seedFinishedRow(agentId: string, lineage: Lineage): void {
 }
 
 // a conductor's first focus puts its initiative, the work it conducts, first in its pane and drops the run tabs the pane
-// held from before it conducted (seedConductor)
-export function seedConductorRow(agentId: string, effortId: string): void {
-    if (seededRows.has(agentId)) {
+// held from before it conducted; its first focus once handed off, the Conductor tab before it (seedConductor)
+export function seedConductorRow(agentId: string, effortId: string, handedOff: boolean): void {
+    const key = conductorPhaseKey(agentId, handedOff);
+    if (seededRows.has(key)) {
         return;
     }
-    seededRows.add(agentId);
-    apply(agentId, (s) => seedConductor(s, effortId));
+    seededRows.add(key);
+    apply(agentId, (s) => seedConductor(s, effortId, handedOff));
 }
 
 function seedRow(agentId: string, tabs: WorkspaceTab[]): void {
@@ -198,6 +202,7 @@ function seedRow(agentId: string, tabs: WorkspaceTab[]): void {
 export function forgetFinishedRows(agentIds: string[]): void {
     for (const id of agentIds) {
         seededRows.delete(id);
+        seededRows.delete(conductorPhaseKey(id, true));
     }
 }
 

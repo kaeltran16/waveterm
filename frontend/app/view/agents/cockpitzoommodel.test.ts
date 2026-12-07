@@ -97,10 +97,11 @@ describe("zoomTabs", () => {
         expect(zoomTabs(session([live]), {}, new Map(), before).activate).toBe("run:live");
     });
 
-    it("adds only a conductor's initiative and shows it, with no Run tab for its runs", () => {
+    it("adds only a conductor's initiative and shows it in its kickoff, with no Run tab for its runs", () => {
         const a = run({ id: "a", effortref: { effortoid: "e1", chunklabel: "Second" } });
         const efforts = new Map([["effort:e1", effort("e1", ["First", "Second"])]]);
-        const conducting = { ...session([a, live]), initiative: { oref: "effort:e1" } as EffortSummary };
+        const initiative = { oref: "effort:e1", autonomy: { state: "kickoff" } } as EffortSummary;
+        const conducting = { ...session([a, live]), initiative };
         const before = ws([{ kind: "docs", selected: null }], "docs");
         expect(zoomTabs(conducting, {}, efforts, before)).toEqual({
             tabs: [{ kind: "initiative", effortId: "e1" }],
@@ -109,6 +110,18 @@ describe("zoomTabs", () => {
         expect(zoomTabs({ ...conducting, runs: [] }, {}, efforts, EMPTY_WORKSPACE).tabs).toEqual([
             { kind: "initiative", effortId: "e1" },
         ]);
+    });
+
+    it("adds a handed-off conductor's Conductor tab before its initiative and shows it", () => {
+        const initiative = { oref: "effort:e1", autonomy: { state: "auto" } } as EffortSummary;
+        const before = ws([{ kind: "docs", selected: null }], "docs");
+        expect(zoomTabs({ ...session([live]), initiative }, {}, new Map(), before)).toEqual({
+            tabs: [
+                { kind: "conductor", effortId: "e1" },
+                { kind: "initiative", effortId: "e1" },
+            ],
+            activate: "conductor:e1",
+        });
     });
 
     it("adds none for a session with no runs and no tabs", () => {
@@ -160,6 +173,7 @@ describe("tabNeeds", () => {
         brainstormAsking: false,
         failedFinals: [],
         kickoffEffort: null,
+        conductorWaits: 0,
     });
     it.each<[string, RunWait | null, number, number]>([
         ["a wait the conductor holds counts nothing, though the run has asks", wait({}), 2, 0],
@@ -171,9 +185,19 @@ describe("tabNeeds", () => {
     });
 
     it("counts an asking kickoff once, on its initiative's tab", () => {
-        const kickoff = { runAsks: {}, brainstormAsking: true, failedFinals: [], kickoffEffort: "e1" };
+        const kickoff = {
+            runAsks: {},
+            brainstormAsking: true,
+            failedFinals: [],
+            kickoffEffort: "e1",
+            conductorWaits: 0,
+        };
         expect(tabNeeds({ kind: "initiative", effortId: "e1" }, null, kickoff)).toBe(1);
         expect(tabNeeds({ kind: "brainstorm" }, null, kickoff)).toBe(0);
+    });
+
+    it("counts the Conductor tab's wait cards", () => {
+        expect(tabNeeds({ kind: "conductor", effortId: "e1" }, null, { ...input(0), conductorWaits: 2 })).toBe(2);
     });
 });
 

@@ -230,6 +230,21 @@ and restarts it for the next line you are owed.
 - **The check-in is Arc's.** When the chunk count reaches twice the kickoff's, Arc raises a check-in card and
   refuses your starts until the user answers; you neither count nor ask.
 
+## Where it stands
+
+End every wake, after your calls are logged, by rewriting the status the user reads first on your Conductor tab:
+`wsh effort standing <effort> --headline "<line>" [--point "<label>: <text>"]... [--risk "<line>"]`. Each call
+replaces the last, so say the whole of it every time, even when nothing changed.
+
+- **`--headline`**: how close the done line is, in one sentence ("Close. Passes the bench on DEV; merges
+  after the migration and a re-bench.").
+- **`--point`** (at most three): what decides it, as `<label>: <text>`, the label at most 12 characters.
+- **`--risk`** (optional): the main thing that could still go wrong.
+
+Every field is one line of at most 200 characters. Never restate what the tab already shows: the waits on the
+user, the live runs and workers, or the chunk counts. Arc refuses the call in the kickoff and once the
+initiative is done, so skip it when you finish.
+
 ## The lines Arc sends
 
 Every line Arc types into your terminal begins `initiative:`; several owed while you worked arrive joined in

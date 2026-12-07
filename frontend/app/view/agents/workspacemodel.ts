@@ -7,6 +7,7 @@
 
 import { ASK_OWNER_USER } from "./childaskmodel";
 import { finalStageRunId } from "./finalstage";
+import { AUTONOMY_KICKOFF } from "./kickoffmodel";
 import { endedVerifierOf, isEndedWorkerId, type Lineage } from "./runlineage";
 import type { SessionSection } from "./sessiontabmodel";
 
@@ -31,6 +32,8 @@ export type WorkspaceTab =
     // view, undefined being Timeline with a conductor and Plan without; showAdded marks on Plan the chunks added since
     // handoff (the band's "what it added")
     | { kind: "initiative"; effortId: string; open?: number | null; view?: "timeline" | "plan"; showAdded?: boolean }
+    // a handed-off conductor's own account of its initiative (conductortab.tsx)
+    | { kind: "conductor"; effortId: string }
     | { kind: "brainstorm" }
     | { kind: "canvas" }
     // the newest /judge of the agent's session (judgepane.tsx)
@@ -85,6 +88,8 @@ export function tabKey(tab: WorkspaceTab): string {
             return `file:${tab.path}`;
         case "initiative":
             return `initiative:${tab.effortId}`;
+        case "conductor":
+            return `conductor:${tab.effortId}`;
         case "task":
             return `task:${tab.runId}:${tab.taskId}`;
         case "final":
@@ -234,6 +239,8 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return "Docs";
         case "initiative":
             return name ? `Initiative · ${name}` : "Initiative";
+        case "conductor":
+            return "Conductor";
         case "brainstorm":
             return name ? `Brainstorm · ${name}` : "Brainstorm";
         case "canvas":
@@ -286,24 +293,44 @@ export function conductorRefuses(tab: WorkspaceTab): tab is Extract<WorkspaceTab
     return tab.kind === "run" || tab.kind === "task" || tab.kind === "final";
 }
 
+// a conductor is past its kickoff: the Conductor tab joins its pane
+export function handedOff(initiative: EffortSummary | undefined): boolean {
+    const state = initiative?.autonomy?.state;
+    return state != null && state !== AUTONOMY_KICKOFF;
+}
+
+function moveFirst(state: WorkspaceState, key: string): WorkspaceState {
+    const at = state.tabs.findIndex((t) => tabKey(t) === key);
+    return { ...state, tabs: [state.tabs[at], ...state.tabs.filter((_, i) => i !== at)] };
+}
+
 // a conductor's pane: its initiative first (a held one moved there, keeping its open chunk), its run, task and final
-// tabs gone. The initiative shows when the pane showed nothing or a dropped tab, else joins unseen
-export function seedConductor(state: WorkspaceState, effortId: string): WorkspaceState {
+// tabs gone. The initiative shows when the pane showed nothing or a dropped tab, else joins unseen. Once handed off, the
+// Conductor tab goes before it, and shows when the initiative would show or already did: during the kickoff the
+// Initiative tab holds the kickoff, so it alone is seeded
+export function seedConductor(state: WorkspaceState, effortId: string, handedOff: boolean): WorkspaceState {
     const kept = state.tabs.filter(conductorRefuses).reduce((s, t) => closeTab(s, tabKey(t)), state);
     const tab: WorkspaceTab = { kind: "initiative", effortId };
     const key = tabKey(tab);
     const held = kept.tabs.some((t) => tabKey(t) === key);
-    const s = kept.active !== state.active ? openTab(kept, tab) : held ? kept : addTab(kept, tab);
-    const at = s.tabs.findIndex((t) => tabKey(t) === key);
-    return { ...s, tabs: [s.tabs[at], ...s.tabs.filter((_, i) => i !== at)] };
+    const s = moveFirst(kept.active !== state.active ? openTab(kept, tab) : held ? kept : addTab(kept, tab), key);
+    if (!handedOff) {
+        return s;
+    }
+    const conductor: WorkspaceTab = { kind: "conductor", effortId };
+    const conductorKey = tabKey(conductor);
+    const has = s.tabs.some((t) => tabKey(t) === conductorKey);
+    return moveFirst(s.active === key ? openTab(s, conductor) : has ? s : addTab(s, conductor), conductorKey);
 }
 
-// the conductor's own Initiative tab stays while it conducts, and Hub's History always: the pane has no close for them
+// the conductor's own Initiative and Conductor tabs stay while it conducts, and Hub's History always: the pane has no
+// close for them
 export function tabFixed(tab: WorkspaceTab, conductorEffortId: string | null): boolean {
     if (tab.kind === "history") {
         return true;
     }
-    return tab.kind === "initiative" && conductorEffortId != null && tab.effortId === conductorEffortId;
+    const own = tab.kind === "initiative" || tab.kind === "conductor";
+    return own && conductorEffortId != null && tab.effortId === conductorEffortId;
 }
 
 export const TAB_GAP_PX = 2;
@@ -324,6 +351,8 @@ export type WaitInput = {
     failedFinals: string[];
     // the initiative the agent's brainstorm is the kickoff of, whose tab holds the kickoff and its wait
     kickoffEffort: string | null;
+    // the wait cards of the initiative the pane's agent conducts (its overview's), 0 when none or not loaded
+    conductorWaits: number;
 };
 
 function userAsks(input: WaitInput, runId: string): number {
@@ -332,7 +361,7 @@ function userAsks(input: WaitInput, runId: string): number {
 
 // what a tab holds that waits on you: a Run tab's user-owned asks, one for an asking Brainstorm tab (on the initiative's
 // tab instead when the brainstorm is its kickoff), and one for a Final tab whose current round failed while its run asks
-// you something
+// you something, and the Conductor tab's wait cards
 export function tabWaiting(tab: WorkspaceTab, input: WaitInput): number {
     switch (tab.kind) {
         case "run":
@@ -343,6 +372,8 @@ export function tabWaiting(tab: WorkspaceTab, input: WaitInput): number {
             return input.brainstormAsking && input.kickoffEffort == null ? 1 : 0;
         case "initiative":
             return input.brainstormAsking && input.kickoffEffort === tab.effortId ? 1 : 0;
+        case "conductor":
+            return input.conductorWaits;
         default:
             return 0;
     }

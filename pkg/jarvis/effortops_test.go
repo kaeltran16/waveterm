@@ -718,15 +718,61 @@ func TestWorkerEndedText(t *testing.T) {
 	}
 }
 
-func TestWorkerEndRecorded(t *testing.T) {
-	e := mkEffort()
-	RecordInitiativeEvent(e, EffortEvent_WorkerStarted, "", "tab-1 fix the parser", effortNow)
-	RecordInitiativeEvent(e, EffortEvent_WorkerEnded, "", "tab-12 done", effortNow)
-	if WorkerEndRecorded(e, "tab-1") {
-		t.Fatal("another tab's end, or a start, reads as this tab's end")
+func TestWorkerAnsweredText(t *testing.T) {
+	long := strings.Repeat("é", 250)
+	cases := []struct {
+		name, answer, want string
+	}{
+		{"the answer's first non-empty line", "\n  Use the cache.  \nDetails follow.", "tab-1 Use the cache."},
+		{"a long line capped", long, "tab-1 " + strings.Repeat("é", 199) + "…"},
 	}
-	RecordInitiativeEvent(e, EffortEvent_WorkerEnded, "Phase 2", "tab-1 closed", effortNow)
-	if !WorkerEndRecorded(e, "tab-1") {
-		t.Fatal("the tab's recorded end is not found")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := WorkerAnsweredText("tab-1", tc.answer); got != tc.want {
+				t.Fatalf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWorkerEndRecorded(t *testing.T) {
+	cases := []struct {
+		name   string
+		events []waveobj.EffortEvent
+		want   bool
+	}{
+		{"another tab's end, or a start", []waveobj.EffortEvent{
+			{Kind: EffortEvent_WorkerStarted, Text: "tab-1 fix the parser"},
+			{Kind: EffortEvent_WorkerEnded, Text: "tab-12 done"},
+		}, false},
+		{"its end", []waveobj.EffortEvent{{Kind: EffortEvent_WorkerEnded, Label: "Phase 2", Text: "tab-1 closed"}}, true},
+		{"an end the conductor then answered", []waveobj.EffortEvent{
+			{Kind: EffortEvent_WorkerEnded, Text: "tab-1 done · which cache?"},
+			{Kind: EffortEvent_WorkerAnswered, Text: "tab-1 the shared one"},
+		}, false},
+		{"an answer, then its next end", []waveobj.EffortEvent{
+			{Kind: EffortEvent_WorkerEnded, Text: "tab-1 done · which cache?"},
+			{Kind: EffortEvent_WorkerAnswered, Text: "tab-1 the shared one"},
+			{Kind: EffortEvent_WorkerEnded, Text: "tab-1 done · fixed"},
+		}, true},
+		{"another tab's answer after its end", []waveobj.EffortEvent{
+			{Kind: EffortEvent_WorkerEnded, Text: "tab-1 done"},
+			{Kind: EffortEvent_WorkerAnswered, Text: "tab-2 go on"},
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := mkEffort()
+			e.Events = tc.events
+			if got := WorkerEndRecorded(e, "tab-1"); got != tc.want {
+				t.Fatalf("WorkerEndRecorded = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsInitiativeEvent(t *testing.T) {
+	if !IsInitiativeEvent(EffortEvent_WorkerAnswered) {
+		t.Fatal("a worker-answered event reaches the briefing's Timeline and Delta")
 	}
 }

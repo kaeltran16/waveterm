@@ -97,6 +97,29 @@ var effortFinishCmd = &cobra.Command{
 	},
 }
 
+var effortStandingCmd = &cobra.Command{
+	Use:     "standing <effort> --headline \"<line>\" [--point \"<label>: <text>\"]... [--risk \"<line>\"]",
+	Short:   "the conductor's account of where its initiative stands, shown on the Conductor tab; each call replaces the last",
+	Args:    cobra.ExactArgs(1),
+	PreRunE: preRunSetupRpcClient,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		points, _ := cmd.Flags().GetStringArray("point")
+		data, err := effortStandingData(args[0], mustFlagString(cmd, "headline"), points, mustFlagString(cmd, "risk"), RpcContext.BlockId)
+		if err != nil {
+			return err
+		}
+		rtn, err := wshclient.EffortAutoCommand(RpcClient, data, nil)
+		if err != nil {
+			return err
+		}
+		if isJSON(cmd) {
+			return jsonOut(rtn)
+		}
+		fmt.Printf("set the standing of effort %s\n", rtn.Effort.OID)
+		return nil
+	},
+}
+
 var effortManualCmd = &cobra.Command{
 	Use:     "manual <effort>",
 	Short:   "take an autonomous initiative out of conductor mode: it becomes ordinary and its conductor's tab closes (its workers keep running)",
@@ -143,6 +166,29 @@ func effortFinishData(effort, report, summary, blockId string) (wshrpc.CommandEf
 		return d, fmt.Errorf("resolving --report %s: %w", report, err)
 	}
 	return wshrpc.CommandEffortAutoData{EffortOID: effort, Action: "finish", Report: abs, Summary: summary, SourceBlock: "block:" + blockId}, nil
+}
+
+// effortStandingData is standing's request, with each --point split at its first colon into label and text. The
+// server enforces the limits; this only refuses what it cannot split, and a call outside a terminal, since only the
+// initiative's conductor sets its status.
+func effortStandingData(effort, headline string, points []string, risk, blockId string) (wshrpc.CommandEffortAutoData, error) {
+	var d wshrpc.CommandEffortAutoData
+	if blockId == "" {
+		return d, fmt.Errorf("standing runs in the conductor's terminal: no calling block")
+	}
+	s := &waveobj.EffortStanding{Headline: strings.TrimSpace(headline), Risk: strings.TrimSpace(risk)}
+	if s.Headline == "" {
+		return d, fmt.Errorf("standing needs --headline \"<line>\"")
+	}
+	for _, p := range points {
+		label, text, ok := strings.Cut(p, ":")
+		label, text = strings.TrimSpace(label), strings.TrimSpace(text)
+		if !ok || label == "" || text == "" {
+			return d, fmt.Errorf("--point %q is not \"<label>: <text>\"", p)
+		}
+		s.Points = append(s.Points, waveobj.EffortStandingPoint{Label: label, Text: text})
+	}
+	return wshrpc.CommandEffortAutoData{EffortOID: effort, Action: "standing", Standing: s, SourceBlock: "block:" + blockId}, nil
 }
 
 // effortCreateProject is --project, else the project holding the current directory: an agent filing
@@ -690,6 +736,10 @@ func init() {
 	effortFinishCmd.Flags().String("report", "", "the final report file (required)")
 	effortFinishCmd.Flags().String("summary", "", "one line for the done card (required)")
 	effortFinishCmd.Flags().Bool("json", false, "JSON output")
+	effortStandingCmd.Flags().String("headline", "", "how close the done line is, one line (required)")
+	effortStandingCmd.Flags().StringArray("point", nil, "what decides it, \"<label>: <text>\" (repeatable, at most 3)")
+	effortStandingCmd.Flags().String("risk", "", "the main risk, one line")
+	effortStandingCmd.Flags().Bool("json", false, "JSON output")
 	effortManualCmd.Flags().Bool("json", false, "JSON output")
 	effortListCmd.Flags().String("project", "", "filter by project")
 	effortListCmd.Flags().Bool("archived", false, "include archived efforts")
@@ -715,7 +765,7 @@ func init() {
 
 	effortCmd.AddCommand(effortCreateCmd, effortListCmd, effortShowCmd, effortRenameCmd,
 		effortProjectCmd, effortTicketCmd, effortStatusCmd, effortUnarchiveCmd, effortLinkCmd, effortUnlinkCmd,
-		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortManualCmd, effortChunkCmd)
+		effortDeleteCmd, effortAdvanceCmd, effortReopenCmd, effortFinishCmd, effortStandingCmd, effortManualCmd, effortChunkCmd)
 	effortChunkCmd.AddCommand(effortChunkAddCmd, effortChunkRenameCmd, effortChunkMoveCmd,
 		effortChunkRemoveCmd, effortChunkStatusCmd, effortChunkNoteCmd, effortChunkOwnerCmd,
 		effortChunkStageCmd, effortChunkAttachCmd, effortChunkDetachCmd, effortChunkWakeCmd)

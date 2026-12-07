@@ -365,8 +365,9 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 globalStore.set(agentsModel().surfaceAtom, "agent");
                 return true;`
             );
-            // main-focus-seeds: in Rendered view the conductor's first focus opens its Initiative tab; closed, the tab
-            // stays closed on the next focus. main-open-beside: then the line opens it again beside the transcript
+            // main-focus-seeds: in Rendered view the handed-off conductor's first focus opens its Conductor tab, the
+            // Initiative tab behind it; closed, they stay closed on the next focus. main-open-beside: then the line opens
+            // the Initiative tab again beside the transcript
             const beside = await agentPage(
                 h,
                 `const R = await mod("app/view/agents/renderedmode.ts");
@@ -374,26 +375,32 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const model = agentsModel();
                 const cond = ${JSON.stringify(COND)};
                 const key = ${JSON.stringify(`initiative:${oid}`)};
-                const active = () => globalStore.get(W.workspaceAtom(cond)).active;
+                const conductorKey = ${JSON.stringify(`conductor:${oid}`)};
+                const pane = () => globalStore.get(W.workspaceAtom(cond));
+                const active = () => pane().active;
                 W.forgetFinishedRows([cond]);
+                W.closeWorkspaceTab(cond, conductorKey);
                 W.closeWorkspaceTab(cond, key);
                 globalStore.set(R.viewModeAtom(cond), "rendered");
                 document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
-                const seeded = await until(() => active() === key, ${WAIT_MS});
+                const seeded = await until(() => active() === conductorKey, ${WAIT_MS});
+                const seededTabs = pane().tabs.map((t) => t.kind);
+                W.closeWorkspaceTab(cond, conductorKey);
                 W.closeWorkspaceTab(cond, key);
                 globalStore.set(model.focusIdAtom, ${JSON.stringify(FOCUS)});
                 await nap(300);
                 document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
                 await nap(600);
-                const reseeded = active() === key;
+                const reseeded = pane().tabs.some((t) => t.kind === "conductor" || t.kind === "initiative");
                 document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"] [data-conductor-line]')?.click();
                 const tabbed = await until(() => active() === key, ${WAIT_MS});
                 await nap(400);
-                return { seeded, reseeded, tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
+                return { seeded, seededTabs, reseeded, tabbed, focus: globalStore.get(model.focusIdAtom), surface: globalStore.get(model.surfaceAtom), tabShown: document.querySelector("[data-workspace-initiative]") != null };`
             );
             await h.shot(SHOT(5, "main-open-beside"));
-            // pane-no-run-tabs: the conductor's pane refuses a pushed Run tab, and openBeside with one lands on the
-            // run's lead row instead. pane-file-joins: a File tab joins after the Initiative tab, closable
+            // pane-no-run-tabs: the conductor's pane, seeded again, refuses a pushed Run tab, and openBeside with one
+            // lands on the run's lead row instead. pane-file-joins: a File tab joins after the Conductor and Initiative
+            // tabs, closable
             const paneRun = f.runs.find((r) => r.effortref?.effortoid && r.title === e.activechunk);
             const PANE_TABS = `[...document.querySelectorAll("[data-workspace-tab]")].map((el) => ({ key: el.dataset.workspaceTab, close: el.querySelector("[data-workspace-tab-close]") != null }))`;
             const noRun = await agentPage(
@@ -402,7 +409,14 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const model = agentsModel();
                 const cond = ${JSON.stringify(COND)};
                 const run = { kind: "run", runId: ${JSON.stringify(paneRun?.oid)}, view: "tasks" };
+                W.forgetFinishedRows([cond]);
+                globalStore.set(model.focusIdAtom, ${JSON.stringify(FOCUS)});
+                await nap(300);
+                document.querySelector('[data-agent-tree] [data-tree-agent="' + cond + '"]')?.click();
+                await until(() => globalStore.get(W.workspaceAtom(cond)).tabs[0]?.kind === "conductor", ${WAIT_MS});
+                await nap(400);
                 const before = ${PANE_TABS};
+                const shown = globalStore.get(W.workspaceAtom(cond)).active;
                 W.pushWorkspaceTab(cond, run);
                 await nap(300);
                 const pushed = ${PANE_TABS};
@@ -410,15 +424,19 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 const focused = await until(() => globalStore.get(model.focusIdAtom) === ${JSON.stringify(LIVE_LEAD)}, ${WAIT_MS});
                 // the surface's swap to the lead settles before the shot
                 await nap(800);
-                return { before, pushed, opened, focused, store: globalStore.get(W.workspaceAtom(cond)).tabs.map((t) => t.kind) };`
+                return { before, shown, pushed, opened, focused, store: globalStore.get(W.workspaceAtom(cond)).tabs.map((t) => t.kind) };`
             );
             await h.shot(SHOT(5, "pane-no-run-tabs"));
             const initiativeKey = `initiative:${oid}`;
+            const conductorKey = `conductor:${oid}`;
             rec(
-                "pane-no-run-tabs: cond-work in Rendered view shows its pane with the Initiative tab first and no close control on it; a pushed Run tab adds none, and openBeside with its live run's tab adds none and focuses that run's lead row",
-                noRun?.before?.[0]?.key === initiativeKey &&
+                "pane-no-run-tabs: cond-work in Rendered view shows its pane with the Conductor tab first and active and the Initiative tab second, neither with a close control; a pushed Run tab adds none, and openBeside with its live run's tab adds none and focuses that run's lead row",
+                noRun?.before?.[0]?.key === conductorKey &&
                     noRun.before[0].close === false &&
-                    noRun.pushed[0]?.key === initiativeKey &&
+                    noRun.shown === conductorKey &&
+                    noRun.before[1]?.key === initiativeKey &&
+                    noRun.before[1].close === false &&
+                    noRun.pushed[0]?.key === conductorKey &&
                     !noRun.pushed.some((t) => t.key.startsWith("run:")) &&
                     !noRun.store.includes("run") &&
                     noRun.opened === true &&
@@ -445,18 +463,21 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 return true;`
             );
             rec(
-                "pane-file-joins: a pushed File tab sits after the Initiative tab, which stays first with no close, and the File tab has one",
-                fileJoins?.length === 2 &&
-                    fileJoins[0].key === initiativeKey &&
+                "pane-file-joins: a pushed File tab sits after the Conductor and Initiative tabs, which stay first with no close, and the File tab has one",
+                fileJoins?.length === 3 &&
+                    fileJoins[0].key === conductorKey &&
                     fileJoins[0].close === false &&
-                    fileJoins[1].key === "file:README.md" &&
-                    fileJoins[1].close === true,
+                    fileJoins[1].key === initiativeKey &&
+                    fileJoins[1].close === false &&
+                    fileJoins[2].key === "file:README.md" &&
+                    fileJoins[2].close === true,
                 JSON.stringify(fileJoins)
             );
             await agentPage(
                 h,
                 `const R = await mod("app/view/agents/renderedmode.ts");
                 const W = await mod("app/view/agents/workspacestore.ts");
+                W.closeWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(`conductor:${oid}`)});
                 W.closeWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(`initiative:${oid}`)});
                 globalStore.set(R.viewModeAtom(${JSON.stringify(COND)}), window.__condTreeViewPrev);
                 delete window.__condTreeViewPrev;
@@ -465,8 +486,8 @@ export const CONDUCTOR_TREE_SCENARIOS = [
             await focusAgent(h, FOCUS);
             await clearStartErrors(h, f);
             rec(
-                "main-focus-seeds: in Rendered view the conductor's first focus opens its Initiative tab, and once closed a later focus leaves it closed",
-                beside?.seeded === true && beside.reseeded === false,
+                "main-focus-seeds: in Rendered view the handed-off conductor's first focus opens its Conductor tab with the Initiative tab second, and once closed a later focus leaves them closed",
+                beside?.seeded === true && beside.seededTabs.join(",") === "conductor,initiative" && beside.reseeded === false,
                 JSON.stringify(beside)
             );
             rec(

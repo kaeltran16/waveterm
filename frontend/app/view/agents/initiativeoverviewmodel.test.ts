@@ -275,9 +275,24 @@ describe("initiativeOverview: cards", () => {
                 since: NOW - 3 * MIN,
                 ref: runRef("r1"),
             },
-            { kind: "parked", n: 3, chunk: "Resmon", text: "Parked: needs your call on the layout" },
+            { kind: "parked", n: 3, chunk: "Resmon", text: "Parked: needs your call on the layout", since: null },
             { kind: "agent-ask", agentId: "w1", n: 2, chunk: "Manual", text: "Allow the migration?", since: NOW - MIN },
         ]);
+    });
+
+    it("dates a parked card from the newest note that marked its chunk blocked", () => {
+        const e = effort([
+            chunk("Resmon", "blocked", {
+                notes: [
+                    { ts: NOW - 50 * MIN, text: "marked blocked · the first time" },
+                    { ts: NOW - 40 * MIN, text: "reopened" },
+                    { ts: NOW - 30 * MIN, text: "marked blocked · needs the live collector" },
+                    { ts: NOW - 5 * MIN, text: "still waiting" },
+                ],
+            }),
+        ]);
+        const card = initiativeOverview(input(e)).cards[0];
+        expect(card.kind === "parked" && card.since).toBe(NOW - 30 * MIN);
     });
 
     it("cards a run of the conductor's that no chunk names, with no chunk", () => {
