@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -32,10 +33,18 @@ func TestMain(m *testing.M) {
 	if hang := os.Getenv(fakeGitHangEnv); hang != "" {
 		runFakeGit(hang, os.Args[1:])
 	}
+	// each commit a fixture makes otherwise starts one more git process, "git maintenance run --auto"
+	n, _ := strconv.Atoi(os.Getenv("GIT_CONFIG_COUNT"))
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "maintenance.auto")
+	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "false")
+	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
 	code := m.Run()
-	if fakeGit.dir != "" {
-		if err := os.RemoveAll(fakeGit.dir); err != nil {
-			fmt.Fprintf(os.Stderr, "remove the fake git: %v\n", err)
+	for _, dir := range []string{fakeGit.dir, repoTemplates.root} {
+		if dir == "" {
+			continue
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			fmt.Fprintf(os.Stderr, "remove %s: %v\n", dir, err)
 		}
 	}
 	os.Exit(code)

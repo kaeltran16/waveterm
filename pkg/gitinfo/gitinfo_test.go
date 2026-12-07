@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,22 +22,65 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func repoWithChange(t *testing.T) string {
+// repoTemplates holds fixture repos built once per process (removed by TestMain): copying one costs less than
+// the git launches that build it.
+var repoTemplates = struct {
+	mu   sync.Mutex
+	root string
+	dirs map[string]string
+}{dirs: map[string]string{}}
+
+// copyOfTemplate returns a copy, in a new temp dir, of the repo build makes in its dir, building it the first
+// time name is asked for.
+func copyOfTemplate(t *testing.T, name string, build func(t *testing.T, dir string)) string {
 	t.Helper()
+	tmpl := repoTemplate(t, name, build)
 	dir := t.TempDir()
-	git(t, dir, "init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	git(t, dir, "add", ".")
-	git(t, dir, "commit", "-m", "init")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
-		t.Fatal(err)
+	if err := os.CopyFS(dir, os.DirFS(tmpl)); err != nil {
+		t.Fatalf("copy the %s template: %v", name, err)
 	}
 	return dir
+}
+
+func repoTemplate(t *testing.T, name string, build func(t *testing.T, dir string)) string {
+	t.Helper()
+	repoTemplates.mu.Lock()
+	defer repoTemplates.mu.Unlock()
+	if dir, ok := repoTemplates.dirs[name]; ok {
+		return dir
+	}
+	if repoTemplates.root == "" {
+		root, err := os.MkdirTemp("", "gitinfo-templates-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		repoTemplates.root = root
+	}
+	dir, err := os.MkdirTemp(repoTemplates.root, name+"-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	build(t, dir)
+	repoTemplates.dirs[name] = dir
+	return dir
+}
+
+func repoWithChange(t *testing.T) string {
+	t.Helper()
+	return copyOfTemplate(t, "change", func(t *testing.T, dir string) {
+		git(t, dir, "init", "-b", "main")
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-m", "init")
+		if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\nthree\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 func TestHeadCommit(t *testing.T) {
@@ -1070,15 +1114,15 @@ func commitAuthored(t *testing.T, dir, name, body, msg string) {
 // with two parents and a branch ref to decorate.
 func repoBranchMerge(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	gitAuthored(t, dir, "init", "--initial-branch=main")
-	commitAuthored(t, dir, "root.txt", "root\n", "root commit")
-	commitAuthored(t, dir, "a.txt", "a\n", "second on main")
-	gitAuthored(t, dir, "checkout", "-b", "feature")
-	commitAuthored(t, dir, "b.txt", "b\n", "only on feature")
-	gitAuthored(t, dir, "checkout", "main")
-	gitAuthored(t, dir, "merge", "--no-ff", "feature", "-m", "merge feature into main")
-	return dir
+	return copyOfTemplate(t, "branchmerge", func(t *testing.T, dir string) {
+		gitAuthored(t, dir, "init", "--initial-branch=main")
+		commitAuthored(t, dir, "root.txt", "root\n", "root commit")
+		commitAuthored(t, dir, "a.txt", "a\n", "second on main")
+		gitAuthored(t, dir, "checkout", "-b", "feature")
+		commitAuthored(t, dir, "b.txt", "b\n", "only on feature")
+		gitAuthored(t, dir, "checkout", "main")
+		gitAuthored(t, dir, "merge", "--no-ff", "feature", "-m", "merge feature into main")
+	})
 }
 
 func TestHistoryLogParentsAndOrder(t *testing.T) {
@@ -1197,15 +1241,15 @@ func TestHistoryLogNotARepo(t *testing.T) {
 // branches have genuinely divergent commits and a merge base that is neither tip.
 func repoDiverged(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	gitAuthored(t, dir, "init", "--initial-branch=main")
-	commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
-	gitAuthored(t, dir, "checkout", "-b", "feature")
-	commitAuthored(t, dir, "f1.txt", "f1.txt\n", "feature one")
-	commitAuthored(t, dir, "f2.txt", "f2.txt\n", "feature two")
-	gitAuthored(t, dir, "checkout", "main")
-	commitAuthored(t, dir, "m1.txt", "m1.txt\n", "main one")
-	return dir
+	return copyOfTemplate(t, "diverged", func(t *testing.T, dir string) {
+		gitAuthored(t, dir, "init", "--initial-branch=main")
+		commitAuthored(t, dir, "root.txt", "root.txt\n", "root commit")
+		gitAuthored(t, dir, "checkout", "-b", "feature")
+		commitAuthored(t, dir, "f1.txt", "f1.txt\n", "feature one")
+		commitAuthored(t, dir, "f2.txt", "f2.txt\n", "feature two")
+		gitAuthored(t, dir, "checkout", "main")
+		commitAuthored(t, dir, "m1.txt", "m1.txt\n", "main one")
+	})
 }
 
 func TestGetDivergenceSplitsBothSides(t *testing.T) {
@@ -1716,23 +1760,23 @@ func TestListFilesNonRepoReportsIsRepoFalse(t *testing.T) {
 // ignored, binary, and a CRLF line (this is a Windows checkout, so real files have CRLF).
 func repoForGrep(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	git(t, dir, "init", "-b", "main")
-	write := func(name, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
-			t.Fatal(err)
+	return copyOfTemplate(t, "grep", func(t *testing.T, dir string) {
+		git(t, dir, "init", "-b", "main")
+		write := func(name, body string) {
+			t.Helper()
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	write("tracked.txt", "alpha NEEDLE here\nsecond line\n")
-	write("crlf.txt", "carriage NEEDLE return\r\n")
-	write(".gitignore", "ignored.txt\n")
-	git(t, dir, "add", ".")
-	git(t, dir, "commit", "-m", "init")
-	write("untracked.txt", "another needle line\n")
-	write("ignored.txt", "NEEDLE in an ignored file\n")
-	write("bin.dat", "NEEDLE\x00binary\n")
-	return dir
+		write("tracked.txt", "alpha NEEDLE here\nsecond line\n")
+		write("crlf.txt", "carriage NEEDLE return\r\n")
+		write(".gitignore", "ignored.txt\n")
+		git(t, dir, "add", ".")
+		git(t, dir, "commit", "-m", "init")
+		write("untracked.txt", "another needle line\n")
+		write("ignored.txt", "NEEDLE in an ignored file\n")
+		write("bin.dat", "NEEDLE\x00binary\n")
+	})
 }
 
 func grepPaths(res *GrepResult) map[string]bool {
