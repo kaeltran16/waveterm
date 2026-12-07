@@ -99,6 +99,7 @@ func pushFromOther(t *testing.T, bare string) {
 }
 
 func TestPushWithUpstreamMovesRemoteBranch(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
 	tip := gitRun(t, clone, "rev-parse", "HEAD")
@@ -116,6 +117,7 @@ func TestPushWithUpstreamMovesRemoteBranch(t *testing.T) {
 }
 
 func TestPushPublishesBranchWithoutUpstream(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "switch", "-q", "-c", "feat/x")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
@@ -137,6 +139,7 @@ func TestPushPublishesBranchWithoutUpstream(t *testing.T) {
 }
 
 func TestPushNonFastForwardIsRejectedNotForced(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	pushFromOther(t, bare)
 	theirs := gitRun(t, bare, "rev-parse", "main")
@@ -158,6 +161,7 @@ func TestPushNonFastForwardIsRejectedNotForced(t *testing.T) {
 }
 
 func TestPushDetachedHeadFailsWithoutPushing(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	before := gitRun(t, bare, "rev-parse", "main")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "mine")
@@ -176,6 +180,7 @@ func TestPushDetachedHeadFailsWithoutPushing(t *testing.T) {
 }
 
 func TestPushNotARepo(t *testing.T) {
+	t.Parallel()
 	got, err := Push(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -212,6 +217,7 @@ func TestRemoteStatusTimedOutGitIsAnError(t *testing.T) {
 }
 
 func TestRemoteStatusAheadBehind(t *testing.T) {
+	t.Parallel()
 	bare, clone := cloneOfBare(t)
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "one")
 	gitRun(t, clone, "commit", "-q", "--allow-empty", "-m", "two")
@@ -239,6 +245,7 @@ func TestRemoteStatusAheadBehind(t *testing.T) {
 }
 
 func TestRemoteStatusNoUpstream(t *testing.T) {
+	t.Parallel()
 	_, clone := cloneOfBare(t)
 	gitRun(t, clone, "switch", "-q", "-c", "feat/x")
 	got, err := RemoteStatus(context.Background(), clone)
@@ -251,6 +258,7 @@ func TestRemoteStatusNoUpstream(t *testing.T) {
 }
 
 func TestRemoteStatusNoRemote(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitRun(t, dir, "init", "-q", "-b", "main")
 	gitRun(t, dir, "commit", "-q", "--allow-empty", "-m", "base")
@@ -266,6 +274,7 @@ func TestRemoteStatusNoRemote(t *testing.T) {
 // the env is the only thing between a network git command and a credential prompt that blocks a
 // headless wavesrv until its timeout
 func TestNetworkCommandsNeverPrompt(t *testing.T) {
+	t.Parallel()
 	cmd := networkCmd(context.Background(), t.TempDir(), "push")
 	for _, v := range []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"} {
 		if !slices.Contains(cmd.Env, v) {

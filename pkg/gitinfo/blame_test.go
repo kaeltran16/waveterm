@@ -36,6 +36,7 @@ func commitFile(t *testing.T, dir, file, content, subject string, unixSec int64)
 }
 
 func TestBlameGroups(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	first := commitFile(t, dir, "a.txt", "one\ntwo\nthree\n", "first commit", 1700000000)
 	second := commitFile(t, dir, "a.txt", "one\nTWO\nthree\n", "second commit", 1700001000)
@@ -63,6 +64,7 @@ func TestBlameGroups(t *testing.T) {
 }
 
 func TestBlameGroupsConsecutiveLinesOfOneCommit(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	sha := commitFile(t, dir, "a.txt", "one\ntwo\nthree\n", "only commit", 1700000000)
 	res, err := Blame(context.Background(), dir, "a.txt")
@@ -75,6 +77,7 @@ func TestBlameGroupsConsecutiveLinesOfOneCommit(t *testing.T) {
 }
 
 func TestBlameUncommitted(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	commitFile(t, dir, "a.txt", "one\ntwo\n", "first", 1700000000)
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\nedited\n"), 0o644); err != nil {
@@ -91,6 +94,7 @@ func TestBlameUncommitted(t *testing.T) {
 }
 
 func TestBlameUntracked(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	commitFile(t, dir, "a.txt", "one\n", "first", 1700000000)
 	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x\n"), 0o644); err != nil {
@@ -106,6 +110,7 @@ func TestBlameUntracked(t *testing.T) {
 }
 
 func TestBlameNoCommits(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "staged.txt", "x\n")
 	gitRun(t, dir, "add", "staged.txt")
@@ -122,6 +127,7 @@ func TestBlameNoCommits(t *testing.T) {
 }
 
 func TestBlameNotRepo(t *testing.T) {
+	t.Parallel()
 	res, err := Blame(context.Background(), t.TempDir(), "a.txt")
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +138,7 @@ func TestBlameNotRepo(t *testing.T) {
 }
 
 func TestBlameSubdirPath(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o755); err != nil {
 		t.Fatal(err)
