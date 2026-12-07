@@ -4,9 +4,7 @@
 // option and the task (85), a help call draws no change card and no row ends on an empty noun (14, 27, 71), and the
 // one-line events (Retried, Asked Arc to merge, Run complete, Saved a note) share one flat row (71, 89).
 
-import { bash, clearTranscript, HOSTS, openFolds, prose, ROOT, showAt, user, waitSeam } from "./transcript-fixture.mjs";
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { bash, clearTranscript, HOSTS, openFolds, prose, ROOT, settle, showAt, user, waitSeam } from "./transcript-fixture.mjs";
 
 const T0 = Date.UTC(2026, 10, 18, 9, 0, 0);
 const S = 1000;
@@ -253,7 +251,7 @@ async function hostSteps(h, name, host) {
 
     await show(h, host, attention, { seed: attentionSeed() });
     const opened = await h.ev(openStep(ATTENTION_CMD));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const att = await h.ev(ATTENTION);
     await h.shot(`cdp-shots/transcript-census-wsh-attention-${name}.png`);
     steps.push({

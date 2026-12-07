@@ -3,7 +3,12 @@
 // Every real host of the feed needs a live session or run, so the feed is mounted over the fixture below through
 // the dev-only window.__narrationFeedFixture seam (frontend/app/view/agents/narrationfeedfixture.tsx).
 
+import { settle } from "./transcript-fixture.mjs";
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// the caps of settle(): a fold or panel's reveal, and the modal's open with the rows' fade-in
+const MOTION_MS = 600;
+const OPEN_MS = 900;
 
 // one unbroken token, long enough to overflow a 360px panel if the line did not wrap
 const LONG = "C:/Users/dev/waveterm/pkg/retry/testdata/" + "segment/".repeat(12) + "retry_loop_output.log";
@@ -245,9 +250,9 @@ async function panelSteps(h) {
     const steps = [];
     await show(h, 360, PANEL_ENTRIES);
     await h.ev(OPEN_FOLDS);
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const openedEdit = await h.ev(openStep(DEEP_PATH));
-    await sleep(600);
+    await settle(h, MOTION_MS);
     // cut a whole segment at a time (census C6), so it starts at a segment, not mid-word
     // found by its row: the header no longer holds the whole path
     const edit = await h.ev(`(() => {
@@ -271,9 +276,9 @@ async function panelSteps(h) {
 
     await show(h, 640, PANEL_ENTRIES);
     await h.ev(OPEN_FOLDS);
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const openedGrep = await h.ev(openStep(GREP_TARGET));
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const grep = await h.ev(`(() => {
         const p = ${panelWith("src/client.ts")};
         if (!p) return null;
@@ -298,7 +303,7 @@ async function panelSteps(h) {
     await shotPanel(h, "src/client.ts", "cdp-shots/narration-feed-grep.png");
 
     const openedRead = await h.ev(openStep("Read src/retry.ts"));
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const read = await h.ev(`(() => {
         const p = ${panelWith("export const max")};
         if (!p) return null;
@@ -332,7 +337,7 @@ async function panelSteps(h) {
     await shotPanel(h, "export const max", "cdp-shots/narration-feed-read.png");
 
     const openedWrite = await h.ev(openStep("Wrote src/jitter.ts"));
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const write = await h.ev(`(() => {
         const p = ${panelWith("src/jitter.ts")};
         if (!p) return null;
@@ -363,14 +368,14 @@ async function show(h, width, entries = ENTRIES) {
     // the modal's key is stable, so a show during the exit motion revives the old feed with its panels still open
     for (let i = 0; i < 25 && (await h.ev(`${ROOT} != null`)); i++) await sleep(100);
     await h.ev(`window.__narrationFeedFixture.show(${JSON.stringify(entries)}, ${width})`);
-    await sleep(900); // the modal's open motion and the rows' fade-in settle before styles are read
+    await settle(h, OPEN_MS); // the modal's open motion and the rows' fade-in settle before styles are read
 }
 
 async function staticSteps(h, label) {
     const s = await h.ev(STATIC_PROBE);
     if (!s) return [{ step: `[${label}] feed rendered`, ok: false, detail: "no [data-narration-fixture]" }];
     await h.ev(OPEN_FOLDS);
-    await sleep(600);
+    await settle(h, MOTION_MS);
     const boxes = await h.ev(BOXES);
     const insight = await h.ev(INSIGHT);
     return [
@@ -429,7 +434,7 @@ export const narrationFeed = {
         });
         const opened = await h.ev(clickRow(BASH_TARGET));
         const openedOk = await h.ev(clickRow("task check:ts"));
-        await sleep(600);
+        await settle(h, MOTION_MS);
         const panels = await h.ev(PANEL_PROBE);
         const fail = panels.find((p) => p.text.includes("TestBackoff"));
         const ok = await h.ev(`(() => {
@@ -455,7 +460,7 @@ export const narrationFeed = {
         steps.push(...(await staticSteps(h, "360")));
         const openedBash = await h.ev(clickRow(BASH_TARGET));
         const openedEdit = await h.ev(clickRow("Edited pkg/retry/retry.go"));
-        await sleep(600);
+        await settle(h, MOTION_MS);
         const narrow = await h.ev(PANEL_PROBE);
         steps.push({
             step: "[360] bash and edit panels do not scroll sideways",
@@ -476,10 +481,10 @@ export const narrationFeed = {
         const expanded = await h.ev(foldState);
         await h.shot("cdp-shots/narration-feed-fold-open.png");
         await h.ev(`${FOLD}?.click()`);
-        await sleep(600);
+        await settle(h, MOTION_MS);
         const closed = await h.ev(foldState);
         await h.ev(`${FOLD}?.click()`);
-        await sleep(600);
+        await settle(h, MOTION_MS);
         const reopened = await h.ev(foldState);
         steps.push({
             step: "[360] an open fold keeps its header: a click folds it, a second click opens it again",

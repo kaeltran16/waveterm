@@ -2,7 +2,7 @@
 // summary with the token bar, runs attention to "nothing waiting", runs answer is "Answered for you", runs start is
 // "Run started" with its chunks; each at the Rendered column's width, the start card also at a card's (380 px).
 
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript as showFixture, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript as showFixture, until, user, waitSeam } from "./transcript-fixture.mjs";
 
 // every fixture is a finished turn, so its steps and cards sit behind the turn's fold
 async function showTranscript(h, opts) {
@@ -10,13 +10,13 @@ async function showTranscript(h, opts) {
     await openFolds(h);
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
 const MIN = 60 * S;
 // the open motion of a step settles before a step reads it
 const MOTION_MS = 600;
+// the cap of the wait for a missing run's load error
+const LOAD_FAIL_MS = 3_000;
 const WIDE = 736;
 const NARROW = 380;
 
@@ -244,7 +244,7 @@ async function showSteps(h) {
     const steps = [];
     await showTranscript(h, { ...fixtures.runsShow, width: WIDE });
     const opened = await h.ev(openStep("Show the run"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const show = await h.ev(SHOW_STATE);
     await h.shot("cdp-shots/transcript-runs-show.png");
     steps.push({
@@ -290,7 +290,7 @@ async function showSteps(h) {
     });
 
     const attOpened = await h.ev(openStep("Check what's waiting"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const att = await h.ev(ATTENTION_STATE);
     await h.shot("cdp-shots/transcript-runs-attention.png");
     steps.push({
@@ -324,7 +324,7 @@ async function answerSteps(h) {
 
     // no seed and no such run: the card still draws from argv, with the load error inline
     await showTranscript(h, { entries: [user("answer the other run", T0), goneAnswerCall], width: WIDE, seed: {} });
-    await sleep(MOTION_MS);
+    await until(h, `(${CARD_STATE("runs-answer")})?.text.includes("Could not read the question")`, LOAD_FAIL_MS);
     const gone = await h.ev(CARD_STATE("runs-answer"));
     await h.shot("cdp-shots/transcript-runs-answered-gone.png");
     steps.push({
@@ -343,7 +343,7 @@ async function answerSteps(h) {
 async function startSteps(h, width, compact) {
     const tag = `[${width}]`;
     await showTranscript(h, { ...fixtures.runsStarted, width, compact });
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const card = await h.ev(CARD_STATE("runs-start"));
     await h.shot(`cdp-shots/transcript-runs-start-${width}.png`);
     return [

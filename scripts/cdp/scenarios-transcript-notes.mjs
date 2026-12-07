@@ -4,7 +4,7 @@
 
 import { restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { APP_MOD } from "./scenarios-shared.mjs";
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
@@ -252,7 +252,7 @@ const clickOnPage = (selector, label) =>
 
 async function openJiraStep(h) {
     await h.ev(probe(`root.querySelector('[data-step] button[aria-expanded]')?.click(); return true;`));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     return h.ev(JIRA_CARD);
 }
 
