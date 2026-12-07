@@ -12,22 +12,24 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { MONO_FAINT, ROW_BORDER } from "@/app/view/jarvis/briefstyle";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
-import { atom, useAtomValue } from "jotai";
+import { atom, useAtomValue, type PrimitiveAtom } from "jotai";
+import { atomWithStorage } from "jotai/utils";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { formatAge, projectOf, type AgentVM } from "./agentsviewmodel";
 import { leadlessCardId } from "./cardgridlayout";
-import { seenTsFor } from "./cockpitevents";
-import { agentEventsAtom, railSeenAtom } from "./cockpiteventsrail";
+import { agentEventsAtom } from "./cockpiteventsrail";
 import { RegionHead, RegionNote, type OverviewRegionProps } from "./overviewregion";
 import {
     finishedRows,
     isQuiet,
     runningRows,
+    stampSeen,
     type FinishedRow,
     type RunningRow,
     type TerminalRead,
 } from "./projectnowmodel";
+import { projectsAtom } from "./projectsstore";
 import { ensureRunEvents, runEventsAtom } from "./runeventstore";
 import { leadAgentOf, type Lineage } from "./runlineage";
 
@@ -35,6 +37,33 @@ const RUNNING_COMMAND = "running-command";
 const INSTANT: Transition = { duration: 0 };
 
 type CommandSeen = { command: string; since: number };
+
+// the Overview is where a finish is read: per project, the newest finish it showed before it was left. Stored, since
+// a run's land comes back from the engine with every launch. getOnInit: the first frame must not show read rows.
+const finishedSeenAtom = atomWithStorage<Record<string, number>>(
+    "cockpit.overview.finishedseen",
+    {},
+    undefined,
+    {
+        getOnInit: true,
+    }
+) as PrimitiveAtom<Record<string, number>>;
+
+// leaving a project's Overview (closing it, or turning it to another project) marks the finishes it showed read
+function useReadOnLeave(project: string, finished: FinishedRow[]): void {
+    const shown = useRef<Record<string, number>>({});
+    shown.current[project] = Math.max(shown.current[project] ?? 0, ...finished.map((f) => f.ts));
+    useEffect(
+        () => () => {
+            const ts = shown.current[project];
+            if (ts > 0) {
+                const registered = new Set(Object.keys(globalStore.get(projectsAtom)));
+                globalStore.set(finishedSeenAtom, (prev) => stampSeen(prev, project, ts, registered));
+            }
+        },
+        [project]
+    );
+}
 
 // each project terminal's running command, from its block's RT info (osc-handlers.ts writes it), read when the
 // region opens and when the project's terminals change. A shell without integration never reads as running. The
@@ -92,11 +121,12 @@ export function ProjectNow({ model, project, close }: OverviewRegionProps) {
     const allTerminals = useAtomValue(model.terminalsAtom);
     const now = useAtomValue(model.structuralNowAtom);
     const agentEvents = useAtomValue(agentEventsAtom);
-    const seenTs = seenTsFor(useAtomValue(railSeenAtom), project);
+    const seenTs = useAtomValue(finishedSeenAtom)[project] ?? 0;
     const terminals = useTerminalReads(allTerminals.filter((t) => projectOf(t) === project));
     const runEvents = useRunEvents(lineage);
     const running = runningRows(agents, terminals, lineage, project, now);
     const finished = finishedRows({ agentEvents, runEvents, seenTs, project, agents, lineage });
+    useReadOnLeave(project, finished);
 
     const open = (kind: "agent" | "run" | "terminal", id: string) => {
         if (kind === "run") {

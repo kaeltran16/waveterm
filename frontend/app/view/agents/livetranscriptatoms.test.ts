@@ -3,7 +3,7 @@
 
 import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
-import { lastActivityByIdAtom, liveEntriesByIdAtom, tasksByIdAtom } from "./livetranscript";
+import { lastActivityByIdAtom, liveEntriesByIdAtom } from "./livetranscript";
 import { dropLiveId, earlierAtomFor, earlierByIdAtom, entriesAtomFor } from "./livetranscriptatoms";
 
 describe("per-id atom slices", () => {
@@ -25,18 +25,15 @@ describe("per-id atom slices", () => {
         const store = createStore();
         store.set(liveEntriesByIdAtom, { a: [], b: [] });
         store.set(lastActivityByIdAtom, { a: 1, b: 2 });
-        store.set(tasksByIdAtom, { a: [], b: [] });
         store.set(earlierByIdAtom, { a: "shown", b: "hidden" });
         const before = entriesAtomFor("a");
         dropLiveId("a", store);
         expect("a" in store.get(liveEntriesByIdAtom)).toBe(false);
         expect("a" in store.get(lastActivityByIdAtom)).toBe(false);
-        expect("a" in store.get(tasksByIdAtom)).toBe(false);
         expect(store.get(earlierAtomFor("a"))).toBeUndefined();
         expect(store.get(earlierAtomFor("b"))).toBe("hidden");
         expect("b" in store.get(liveEntriesByIdAtom)).toBe(true);
         expect("b" in store.get(lastActivityByIdAtom)).toBe(true);
-        expect("b" in store.get(tasksByIdAtom)).toBe(true);
         // atomFamily returns the same instance for a given id until .remove() is called; a fresh
         // instance here proves dropLiveId actually cleared the family cache for "a".
         const after = entriesAtomFor("a");

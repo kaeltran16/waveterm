@@ -13,13 +13,11 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { atomFamily, selectAtom } from "jotai/utils";
-import type { AgentEntry, CardTask } from "./agentsviewmodel";
+import type { AgentEntry } from "./agentsviewmodel";
 import type { WaitingPrompt } from "./queuedprompts";
 
 export const liveEntriesByIdAtom = atom<Record<string, AgentEntry[]>>({}) as PrimitiveAtom<Record<string, AgentEntry[]>>;
 export const lastActivityByIdAtom = atom<Record<string, number>>({}) as PrimitiveAtom<Record<string, number>>;
-// latest TodoWrite task list per agent, projected from the same open stream (card task chip)
-export const tasksByIdAtom = atom<Record<string, CardTask[]>>({}) as PrimitiveAtom<Record<string, CardTask[]>>;
 // whether the file holds turns before the streamed tail: "hidden" until the reader asks for them, "loading" while the
 // whole file is read, "shown" once it landed; absent when the tail is the whole file
 export type EarlierTurns = "hidden" | "loading" | "shown";
@@ -68,7 +66,6 @@ function dropFromMap<T>(store: Store, mapAtom: PrimitiveAtom<Record<string, T>>,
 export function dropLiveId(id: string, store: Store = globalStore): void {
     dropFromMap(store, liveEntriesByIdAtom, id);
     dropFromMap(store, lastActivityByIdAtom, id);
-    dropFromMap(store, tasksByIdAtom, id);
     dropFromMap(store, earlierByIdAtom, id);
     dropFromMap(store, waitingByIdAtom, id);
     entriesFamily.remove(id);

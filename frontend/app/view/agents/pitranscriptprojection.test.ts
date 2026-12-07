@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { extractPiTasks, extractPiTitle, projectPiTranscript } from "./pitranscriptprojection";
+import { extractPiTitle, projectPiTranscript } from "./pitranscriptprojection";
 
 // every projection here runs over deep-frozen records: the live stream hands the same records to every chunk's
 // projection, so a projector that mutates one throws here (modules are strict)
@@ -368,61 +368,6 @@ describe("projectPiTranscript", () => {
     });
 });
 
-describe("extractPiTasks", () => {
-    it("tracks tasks from TaskCreate results and TaskUpdate statuses", () => {
-        const lines = [
-            session,
-            user("u", "plan"),
-            toolCall("t1", "TaskCreate", { subject: "Fix auth bug" }),
-            toolResult("t1", "TaskCreate", "Task #1 created successfully: Fix auth bug"),
-            toolCall("t2", "TaskCreate", { subject: "Ship dashboard" }),
-            toolResult("t2", "TaskCreate", "Task #2 created successfully: Ship dashboard"),
-            toolCall("t3", "TaskUpdate", { taskId: "1", status: "in_progress" }),
-            toolResult("t3", "TaskUpdate", "Task #1 updated"),
-            toolCall("t4", "TaskUpdate", { taskId: "1", status: "completed" }),
-            toolResult("t4", "TaskUpdate", "Task #1 updated"),
-        ];
-        expect(extractPiTasks(lines)).toEqual([
-            { text: "Fix auth bug", done: true },
-            { text: "Ship dashboard", done: false },
-        ]);
-    });
-
-    it("uses a TaskList snapshot as a full-state fallback", () => {
-        const lines = [
-            session,
-            user("u", "check"),
-            toolCall("t1", "TaskList", {}),
-            toolResult("t1", "TaskList", "#1 [completed] Fix auth bug\n#2 [pending] Ship dashboard"),
-        ];
-        expect(extractPiTasks(lines)).toEqual([
-            { text: "Fix auth bug", done: true },
-            { text: "Ship dashboard", done: false },
-        ]);
-    });
-
-    it("returns undefined when the task tools were never used", () => {
-        const lines = [
-            session,
-            user("u", "hello"),
-            L({ type: "message", id: "a", parentId: "u", message: { role: "assistant", content: "hi" } }),
-        ];
-        expect(extractPiTasks(lines)).toBeUndefined();
-    });
-
-    it("ignores a TaskList result that reports no tasks", () => {
-        const lines = [
-            session,
-            user("u", "check"),
-            toolCall("t1", "TaskCreate", { subject: "Seed" }),
-            toolResult("t1", "TaskCreate", "Task #1 created successfully: Seed"),
-            toolCall("t2", "TaskList", {}),
-            toolResult("t2", "TaskList", "No tasks found"),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Seed", done: false }]);
-    });
-});
-
 describe("extractPiTitle", () => {
     it("uses the latest session_info name on the active branch", () => {
         const lines = [
@@ -547,99 +492,6 @@ describe("projectPiTranscript malformed and mistyped records", () => {
         });
         const lines = [session, user("u", "go"), call, toolResult("b1", "bash", "out")];
         expect((projectPiTranscript(lines)[1] as any).durationMs).toBeUndefined();
-    });
-});
-
-describe("extractPiTasks edge cases", () => {
-    const created = (id: string, subject: string) =>
-        toolResult("c" + id, "TaskCreate", `Task #${id} created successfully: ${subject}`);
-    const update = (args: unknown) => toolCall("t", "TaskUpdate", args);
-    const msg = (message: unknown) => L({ type: "message", message });
-
-    it("skips records that are not messages", () => {
-        const lines = [
-            session,
-            "null",
-            L({ type: "message" }),
-            L({
-                type: "compaction",
-                message: { role: "toolResult", toolName: "TaskCreate", content: "Task #1 created successfully: Ghost" },
-            }),
-        ];
-        expect(extractPiTasks(lines)).toBeUndefined();
-    });
-
-    it("reads the subject from a padded TaskCreate result and keeps the first of a repeated id", () => {
-        const lines = [
-            toolResult("a", "TaskCreate", "  Task #1 created successfully:   Fix it  \n"),
-            toolResult("b", "TaskCreate", "Failed to create task"),
-            created("1", "Other name"),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Fix it", done: false }]);
-    });
-
-    it("ignores task-list text from a tool that is not TaskList", () => {
-        expect(extractPiTasks([toolResult("t", "bash", "#3 [pending] sneaky")])).toBeUndefined();
-    });
-
-    it("reads TaskList lines with stray whitespace and updates a known task in place", () => {
-        const lines = [created("1", "Fix"), toolResult("l", "TaskList", "  #1 [completed] Fix\r\n#2 [pending] Ship\r")];
-        expect(extractPiTasks(lines)).toEqual([
-            { text: "Fix", done: true },
-            { text: "Ship", done: false },
-        ]);
-    });
-
-    it("reopens a task on a status other than completed", () => {
-        const lines = [
-            created("1", "Fix"),
-            update({ taskId: "1", status: "completed" }),
-            update({ taskId: "1", status: "pending" }),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Fix", done: false }]);
-    });
-
-    it("ignores a TaskUpdate for an unknown id, without arguments, or without a status", () => {
-        const lines = [
-            created("1", "Fix"),
-            update({ taskId: "1", status: "completed" }),
-            update({ taskId: "9", status: "completed" }),
-            update(undefined),
-            L({
-                type: "message",
-                message: { role: "assistant", content: [{ type: "tool_use", name: "TaskUpdate", args: null }] },
-            }),
-            update({ taskId: "1" }),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Fix", done: true }]);
-    });
-
-    it("only lets an assistant TaskUpdate tool call change a task", () => {
-        const lines = [
-            created("1", "Fix"),
-            msg({
-                role: "assistant",
-                content: [{ type: "text", name: "TaskUpdate", arguments: { taskId: "1", status: "completed" } }],
-            }),
-            toolCall("t", "TaskGet", { taskId: "1", status: "completed" }),
-            msg({
-                role: "user",
-                content: [{ type: "toolCall", name: "TaskUpdate", arguments: { taskId: "1", status: "completed" } }],
-            }),
-            msg({ role: "assistant" }),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Fix", done: false }]);
-    });
-
-    it("reads a TaskUpdate in the older tool_use / args spelling", () => {
-        const lines = [
-            created("1", "Fix"),
-            msg({
-                role: "assistant",
-                content: [{ type: "tool_use", name: "TaskUpdate", args: { taskId: "1", status: "completed" } }],
-            }),
-        ];
-        expect(extractPiTasks(lines)).toEqual([{ text: "Fix", done: true }]);
     });
 });
 

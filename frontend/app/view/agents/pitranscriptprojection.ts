@@ -9,8 +9,8 @@
 // Renders the same entry kinds as the Claude projector, adapted to Pi's record shapes:
 // skill invocations are user messages carrying a <skill> block (chip + separate user bubble,
 // mirroring Pi's own TUI parse); edit/write calls carry inline diffs; read/grep/bash results
-// enrich their action with detail (routed by the result's toolName); TaskCreate/TaskUpdate/
-// TaskList power the card task list (extractPiTasks); subagent/TaskExecute read as "spawned".
+// enrich their action with detail (routed by the result's toolName); subagent/TaskExecute read as
+// "spawned".
 //
 // Pi records are parent-linked ({id, parentId}): abandoned sibling branches stay on disk but are
 // never rendered. The active branch is the parent chain of the final record, projected root-first.
@@ -18,7 +18,7 @@
 // suffix instead of erroring — strict file diagnostics are backend-owned (pkg/pisession), the
 // frontend projection must survive any file shape.
 
-import type { AgentEntry, CardTask } from "./agentsviewmodel";
+import type { AgentEntry } from "./agentsviewmodel";
 import { buildEditDiff, cleanToolText, parseGrep, sliceRead, toolResultText } from "./tooldetail";
 import { readableVerb } from "./transcriptprojection";
 import { parseTranscriptLines, type TranscriptRecord } from "./transcriptrecords";
@@ -494,85 +494,6 @@ export function projectPiTranscriptRecords(parsed: readonly TranscriptRecord[]):
         }
     }
     return entries;
-}
-
-const TASK_CREATED_RE = /^Task #(\d+) created successfully: (.+)$/;
-const TASK_LIST_RE = /^#(\d+) \[(\w+)\] (.+)$/;
-
-/** Pure: the card task list from the pi-tasks tools in the transcript, or undefined when the agent
- *  never used them. TaskCreate results ("Task #N created successfully: X") seed subjects,
- *  TaskUpdate {taskId, status} flips done flags, and a TaskList result ("#N [status] subject") is a
- *  full snapshot. `completed` -> done; every other status is not-done. Tasks keep creation order. */
-export function extractPiTasks(lines: string[]): CardTask[] | undefined {
-    return extractPiTasksRecords(parseTranscriptLines(lines));
-}
-
-/** Pure: extractPiTasks over records parsed once (transcriptrecords.ts); reads them, never mutates one. */
-export function extractPiTasksRecords(records: readonly TranscriptRecord[]): CardTask[] | undefined {
-    const byId = new Map<string, { text: string; done: boolean }>();
-    const order: string[] = [];
-    for (const r of records) {
-        const rec = r as PiRecord;
-        if (rec == null) {
-            continue;
-        }
-        if (rec?.type !== "message" || rec.message == null) {
-            continue;
-        }
-        const msg = rec.message;
-        if (msg.role === "toolResult") {
-            if (msg.toolName === "TaskCreate") {
-                const m = TASK_CREATED_RE.exec(toolResultText(msg.content).trim());
-                if (m != null && !byId.has(m[1])) {
-                    byId.set(m[1], { text: m[2].trim(), done: false });
-                    order.push(m[1]);
-                }
-                continue;
-            }
-            if (msg.toolName === "TaskList") {
-                const text = toolResultText(msg.content);
-                let updated = false;
-                for (const l of text.split("\n")) {
-                    const m = TASK_LIST_RE.exec(l.trim());
-                    if (m == null) {
-                        continue;
-                    }
-                    const id = m[1];
-                    if (!byId.has(id)) {
-                        byId.set(id, { text: m[3], done: m[2] === "completed" });
-                        order.push(id);
-                    } else {
-                        byId.get(id)!.done = m[2] === "completed";
-                    }
-                    updated = true;
-                }
-                if (updated) {
-                    continue;
-                }
-            }
-            continue;
-        }
-        if (msg.role === "assistant" && Array.isArray(msg.content)) {
-            for (const b of msg.content as PiBlock[]) {
-                if ((b?.type !== "toolCall" && b?.type !== "tool_use") || b.name !== "TaskUpdate") {
-                    continue;
-                }
-                const a = (b.arguments ?? b.args) as Record<string, unknown> | null;
-                if (a == null || typeof a !== "object") {
-                    continue;
-                }
-                const id = String(a.taskId ?? "");
-                const task = byId.get(id);
-                if (task != null && typeof a.status === "string") {
-                    task.done = a.status === "completed";
-                }
-            }
-        }
-    }
-    if (order.length === 0) {
-        return undefined;
-    }
-    return order.map((id) => ({ text: byId.get(id)!.text, done: byId.get(id)!.done }));
 }
 
 /** Pure: the session's display title — the latest session_info.name on the active branch, else the

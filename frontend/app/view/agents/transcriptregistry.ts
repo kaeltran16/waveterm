@@ -5,29 +5,15 @@
 // format. AgentEntry[] is the shared, format-neutral contract every consumer renders, so adding a
 // new agent (e.g. opencode) is a new projector file + one entry here + its tests — nothing else.
 
-import type { AgentEntry, CardTask } from "./agentsviewmodel";
-import {
-    extractCodexTasksRecords,
-    projectCodexTranscript,
-    projectCodexTranscriptRecords,
-} from "./codextranscriptprojection";
+import type { AgentEntry } from "./agentsviewmodel";
+import { projectCodexTranscript, projectCodexTranscriptRecords } from "./codextranscriptprojection";
 import {
     extractOpencodeTitle,
     projectOpencodeTranscript,
     projectOpencodeTranscriptRecords,
 } from "./opencodetranscriptprojection";
-import {
-    extractPiTasksRecords,
-    extractPiTitle,
-    projectPiTranscript,
-    projectPiTranscriptRecords,
-} from "./pitranscriptprojection";
-import {
-    extractAiTitle,
-    extractTasksRecords,
-    projectTranscript,
-    projectTranscriptRecords,
-} from "./transcriptprojection";
+import { extractPiTitle, projectPiTranscript, projectPiTranscriptRecords } from "./pitranscriptprojection";
+import { extractAiTitle, projectTranscript, projectTranscriptRecords } from "./transcriptprojection";
 import type { TranscriptRecord } from "./transcriptrecords";
 
 export interface TranscriptProjector {
@@ -36,8 +22,6 @@ export interface TranscriptProjector {
     projectRecords(records: readonly TranscriptRecord[]): AgentEntry[];
     // optional because title derivation is format-specific and not yet implemented for every agent
     extractTitle?(lines: string[]): string | undefined;
-    // optional because a card task list needs a TodoWrite-equivalent; Codex maps its update_plan
-    extractTasks?(records: readonly TranscriptRecord[]): CardTask[] | undefined;
 }
 
 const PROJECTORS: Record<string, TranscriptProjector> = {
@@ -45,12 +29,10 @@ const PROJECTORS: Record<string, TranscriptProjector> = {
         project: projectTranscript,
         projectRecords: projectTranscriptRecords,
         extractTitle: extractAiTitle,
-        extractTasks: extractTasksRecords,
     },
     codex: {
         project: projectCodexTranscript,
         projectRecords: projectCodexTranscriptRecords,
-        extractTasks: extractCodexTasksRecords,
     },
     opencode: {
         project: projectOpencodeTranscript,
@@ -61,7 +43,6 @@ const PROJECTORS: Record<string, TranscriptProjector> = {
         project: projectPiTranscript,
         projectRecords: projectPiTranscriptRecords,
         extractTitle: extractPiTitle,
-        extractTasks: extractPiTasksRecords,
     },
 };
 

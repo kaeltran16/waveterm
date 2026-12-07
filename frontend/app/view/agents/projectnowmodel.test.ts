@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import type { RailEvent } from "./cockpitevents";
-import { finishedRows, isQuiet, runningRows, type FinishedRow, type RunningRow } from "./projectnowmodel";
+import { finishedRows, isQuiet, runningRows, stampSeen, type FinishedRow, type RunningRow } from "./projectnowmodel";
 import type { Lineage, RunInfo } from "./runlineage";
 
 const NOW = 1_000_000;
@@ -202,5 +202,18 @@ describe("isQuiet", () => {
         expect(isQuiet([], [])).toBe(true);
         expect(isQuiet([r], [])).toBe(false);
         expect(isQuiet([], [f])).toBe(false);
+    });
+});
+
+describe("stampSeen", () => {
+    const registered = new Set([P, "arc"]);
+    it.each([
+        ["stamps the project it showed", {}, P, 300, { [P]: 300 }],
+        ["never moves a stamp back", { [P]: 500 }, P, 300, { [P]: 500 }],
+        ["keeps other registered projects' stamps", { arc: 100 }, P, 300, { arc: 100, [P]: 300 }],
+        ["drops a removed project's stamp", { gone: 100 }, P, 300, { [P]: 300 }],
+        ["stamps no unregistered project", {}, "gone", 300, {}],
+    ])("%s", (_name, seen, project, ts, want) => {
+        expect(stampSeen(seen, project, ts, registered)).toEqual(want);
     });
 });

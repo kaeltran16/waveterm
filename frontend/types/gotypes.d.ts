@@ -2080,11 +2080,6 @@ declare global {
         port?: number;
     };
 
-    // wshrpc.CommandRemoveBackgroundAgentData
-    type CommandRemoveBackgroundAgentData = {
-        sessionid: string;
-    };
-
     // wshrpc.CommandReportRunPhaseData
     type CommandReportRunPhaseData = {
         oref: string;

@@ -1194,12 +1194,6 @@ export class RpcApiType {
         return client.wshRpcCall("remotewritefile", data, opts);
     }
 
-    // command "removebackgroundagent" [call]
-    RemoveBackgroundAgentCommand(client: WshClient, data: CommandRemoveBackgroundAgentData, opts?: RpcOpts): Promise<void> {
-        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "removebackgroundagent", data, opts);
-        return client.wshRpcCall("removebackgroundagent", data, opts);
-    }
-
     // command "reportrunphase" [call]
     ReportRunPhaseCommand(client: WshClient, data: CommandReportRunPhaseData, opts?: RpcOpts): Promise<CommandReportRunPhaseRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "reportrunphase", data, opts);

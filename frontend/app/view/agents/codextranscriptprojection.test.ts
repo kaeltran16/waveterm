@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { extractCodexTasks, projectCodexTranscript } from "./codextranscriptprojection";
+import { projectCodexTranscript } from "./codextranscriptprojection";
 
 // every projection here runs over deep-frozen records: the live stream hands the same records to every chunk's
 // projection, so a projector that mutates one throws here (modules are strict)
@@ -290,92 +290,6 @@ describe("projectCodexTranscript tool outcomes", () => {
         expect(outcomeOf(JSON.stringify({ output: "fine", metadata: {} }))).toEqual([
             { kind: "action", verb: "ran", target: "ls", outcome: "ok" },
         ]);
-    });
-});
-
-const plan = (steps: Array<{ step?: unknown; status?: unknown }>) =>
-    ri({ type: "function_call", name: "update_plan", arguments: JSON.stringify({ plan: steps }), call_id: "p" });
-
-describe("extractCodexTasks", () => {
-    it("projects the latest update_plan into CardTask[] (completed -> done)", () => {
-        const out = extractCodexTasks([
-            plan([{ step: "Explore", status: "completed" }]),
-            plan([
-                { step: "Explore", status: "completed" },
-                { step: "Ask questions", status: "in_progress" },
-                { step: "Propose", status: "pending" },
-            ]),
-        ]);
-        expect(out).toEqual([
-            { text: "Explore", done: true },
-            { text: "Ask questions", done: false },
-            { text: "Propose", done: false },
-        ]);
-    });
-
-    it("returns undefined when the transcript has no update_plan", () => {
-        expect(
-            extractCodexTasks([ri({ type: "function_call", name: "shell_command", arguments: "{}", call_id: "c" })])
-        ).toBeUndefined();
-        expect(extractCodexTasks([])).toBeUndefined();
-    });
-
-    it("returns [] for an empty plan and skips malformed steps", () => {
-        expect(extractCodexTasks([plan([])])).toEqual([]);
-        expect(
-            extractCodexTasks([
-                plan([
-                    { step: 42, status: "pending" },
-                    { step: "real", status: "pending" },
-                ]),
-            ])
-        ).toEqual([{ text: "real", done: false }]);
-    });
-
-    describe("reads only an update_plan function call", () => {
-        const validPlan = JSON.stringify({ plan: [{ step: "s", status: "completed" }] });
-
-        it("from a response_item record", () => {
-            expect(
-                extractCodexTasks([em({ type: "function_call", name: "update_plan", arguments: validPlan })])
-            ).toBeUndefined();
-        });
-
-        it("not from another payload type, another tool or arguments that are not text", () => {
-            expect(
-                extractCodexTasks([ri({ type: "custom_tool_call", name: "update_plan", arguments: validPlan })])
-            ).toBeUndefined();
-            expect(
-                extractCodexTasks([ri({ type: "function_call", name: "shell_command", arguments: validPlan })])
-            ).toBeUndefined();
-            // an array of one string coerces to that string, so only the type check keeps it out
-            expect(
-                extractCodexTasks([ri({ type: "function_call", name: "update_plan", arguments: [validPlan] })])
-            ).toBeUndefined();
-        });
-
-        it("and skips a response_item with no payload", () => {
-            expect(extractCodexTasks([JSON.stringify({ type: "response_item" })])).toBeUndefined();
-        });
-    });
-
-    it("does not count arguments whose plan is not an array", () => {
-        expect(
-            extractCodexTasks([
-                ri({
-                    type: "function_call",
-                    name: "update_plan",
-                    arguments: JSON.stringify({ plan: "nope" }),
-                    call_id: "p",
-                }),
-            ])
-        ).toBeUndefined();
-    });
-
-    it("ignores malformed arguments (returns undefined if no valid plan seen)", () => {
-        expect(
-            extractCodexTasks([ri({ type: "function_call", name: "update_plan", arguments: "not json", call_id: "p" })])
-        ).toBeUndefined();
     });
 });
 

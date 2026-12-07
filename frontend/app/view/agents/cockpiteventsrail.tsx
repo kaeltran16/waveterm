@@ -14,11 +14,9 @@ import {
     fillAskedText,
     leadAskEvents,
     mergeRailEvents,
-    NO_RAIL_SEEN,
     RAIL_MAX,
     type AgentSnap,
     type RailEvent,
-    type RailSeen,
 } from "./cockpitevents";
 import type { Lineage } from "./runlineage";
 import { isStandingBy } from "./shelltasks";
@@ -27,10 +25,8 @@ import { subagentsByIdAtom } from "./subagentsstore";
 
 const snapsAtom = atom<Record<string, AgentSnap>>({}) as PrimitiveAtom<Record<string, AgentSnap>>;
 const leadSnapsAtom = atom<Record<string, AgentState>>({}) as PrimitiveAtom<Record<string, AgentState>>;
-// exported for reading only (the project Overview's Finished region): useRailTracking writes the events, and the
-// seen marks were written by the Events rail, which is gone, so they stay at none
+// exported for reading only (the project Overview's Finished region): useRailTracking writes the events
 export const agentEventsAtom = atom<RailEvent[]>([]) as PrimitiveAtom<RailEvent[]>;
-export const railSeenAtom = atom<RailSeen>(NO_RAIL_SEEN) as PrimitiveAtom<RailSeen>;
 
 // useRailTracking observes plain agents' state changes, and a run lead's own questions. Workers and reviewers
 // are covered by their run's events.

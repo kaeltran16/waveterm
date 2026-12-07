@@ -54,7 +54,7 @@ const nowEval = (h, body) => pageEval(h, `${NOW_LIB} ${body}`);
 
 // stubs the terminal's RT info and the runs' events, swaps in the fixture terminal, and saves what it replaces
 function install(h, ctx, { leadRun, landedRun }) {
-    const landed = { id: "fx-now-landed", runid: landedRun.run.oid, channelid: landedRun.run.channeloid, ts: Date.now(), kind: "task-merged", detail: JSON.stringify({ taskid: "t-1" }) };
+    const landed = { id: "fx-now-landed", runid: landedRun.run.oid, channelid: landedRun.run.channeloid, kind: "task-merged", detail: JSON.stringify({ taskid: "t-1" }) };
     const terminal = { id: "fx-now-term", name: "dev server", task: "", state: "idle", kind: "terminal", agent: "terminal", project: ctx.project, blockId: TERM_BLOCK };
     return nowEval(h, `
         if (!("mock" in fx)) fx.mock = S.globalStore.get(D.devMockAgentsAtom);
@@ -68,7 +68,8 @@ function install(h, ctx, { leadRun, landedRun }) {
         const landed = ${JSON.stringify(landed)};
         const runIds = ${JSON.stringify([leadRun.run.oid, landedRun.run.oid])};
         RpcApi.JarvisRunEventsCommand = async (client, data, opts) =>
-            data?.runid === landed.runid ? { events: [landed] } : runIds.includes(data?.runid) ? { events: [] } : realEvents(client, data, opts);
+            // stamped when read, so the land is newer than the finish an earlier step read
+            data?.runid === landed.runid ? { events: [{ ...landed, ts: Date.now() }] } : runIds.includes(data?.runid) ? { events: [] } : realEvents(client, data, opts);
         fx.orefs = runIds.map((id) => "run:" + id).concat(${JSON.stringify([leadRun.dag.oid, landedRun.dag.oid])}.map((id) => "dag:" + id));
         if (!("terminals" in fx)) fx.terminals = model.terminalsAtom;
         fx.termAtom = fixedAtom([${JSON.stringify(terminal)}]);
@@ -165,6 +166,17 @@ export async function steps(h, ctx) {
                 clicked.focus === finisher.id &&
                 reopenedAgent?.shown === true,
             detail: JSON.stringify({ finished, clicked, reopenedAgent }),
+        });
+
+        // Main board, Finished: leaving the Overview reads what it showed, so the finish does not come back
+        const reread = await nowEval(h, `
+            await nap(400);
+            return { gone: rowButton("Finished, not read yet", ${JSON.stringify(finisher.name)}) == null, rows: rows("Finished, not read yet") };
+        `);
+        out.push({
+            step: "project-overview: Main board, now: a finish the Overview showed is read once it closes and does not come back",
+            ok: reopenedAgent?.shown === true && reread?.gone === true,
+            detail: JSON.stringify(reread),
         });
 
         // Main board, Finished: a run's landed task loads through the region itself, with the Cockpit unmounted
