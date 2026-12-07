@@ -130,8 +130,7 @@ func prepareTaskTree(ctx context.Context, job treePrepJob) {
 	}
 }
 
-// prepareTree checks out job's lane tree on wtCtx and runs Setup in it on its own SetupTimeout. The spawn pass calls it
-// too, under the dag lock, for a prepared tree that vanished.
+// prepareTree checks out job's lane tree on wtCtx and runs Setup in it on its own SetupTimeout.
 func prepareTree(ctx, wtCtx context.Context, job treePrepJob) treePrep {
 	var out treePrep
 	// a lane's tasks share one tree, so each starts from the commits of the task before it

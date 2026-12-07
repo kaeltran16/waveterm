@@ -30,8 +30,7 @@ var dagMutationLocks = keyedmutex.New()
 // changes silently reverted by an overlapping tick. Exported because the merge handlers live in
 // wshserver (which imports this package) and are dag writers too. Not reentrant. Work on a tree or a process
 // runs outside it, and only its result is recorded under it: a hold of tens of seconds makes every exit it causes
-// wait. The one exception is a prepared tree that vanished before its spawn, which the spawn pass makes again,
-// Setup and all, under it.
+// wait.
 func WithDagMutation(dagID string, fn func() error) error {
 	if dagID == "" {
 		return fmt.Errorf("dag id is required")
@@ -57,6 +56,61 @@ func logSlowDagLock(dagID string, wait, hold time.Duration) {
 	log.Printf("dag %s lock: waited %v, held %v, by %s\n", dagID, wait.Round(time.Millisecond), hold.Round(time.Millisecond), dagLockCaller())
 }
 
+// tickPhases times one scheduling pass for the line a slow runTick hold logs, since the hold total alone cannot say
+// which phase took it. mark closes the phase since the previous mark; add sums timed calls inside one (count, total,
+// slowest). A nil *tickPhases times nothing.
+type tickPhases struct {
+	start, last time.Time
+	parts       []string
+	sums        []phaseSum
+}
+
+type phaseSum struct {
+	name       string
+	n          int
+	total, max time.Duration
+}
+
+func newTickPhases() *tickPhases {
+	now := time.Now()
+	return &tickPhases{start: now, last: now}
+}
+
+func (p *tickPhases) mark(name string) {
+	if p == nil {
+		return
+	}
+	now := time.Now()
+	p.parts = append(p.parts, fmt.Sprintf("%s=%v", name, now.Sub(p.last).Round(time.Millisecond)))
+	p.last = now
+}
+
+func (p *tickPhases) add(name string, d time.Duration) {
+	if p == nil {
+		return
+	}
+	for i := range p.sums {
+		if s := &p.sums[i]; s.name == name {
+			s.n, s.total, s.max = s.n+1, s.total+d, max(s.max, d)
+			return
+		}
+	}
+	p.sums = append(p.sums, phaseSum{name: name, n: 1, total: d, max: d})
+}
+
+// logIfSlow logs the phases when the pass held the lock for slowDagLock or more, beside the hold line
+func (p *tickPhases) logIfSlow(dagID string) {
+	held := time.Since(p.start)
+	if held < slowDagLock {
+		return
+	}
+	parts := p.parts
+	for _, s := range p.sums {
+		parts = append(parts, fmt.Sprintf("%s=%v/%d(max %v)", s.name, s.total.Round(time.Millisecond), s.n, s.max.Round(time.Millisecond)))
+	}
+	log.Printf("dag %s tick phases, held %v: %s\n", dagID, held.Round(time.Millisecond), strings.Join(parts, " "))
+}
+
 func dagLockCaller() string {
 	pcs := make([]uintptr, 16)
 	// skip runtime.Callers, this function and logSlowDagLock
@@ -74,9 +128,8 @@ func dagLockCaller() string {
 }
 
 // TryWithDagMutation runs fn only if the dag's lock is free, reporting whether it ran. For a write with
-// nothing to gain by waiting: a tick's spawn pass holds this lock for a spawn budget per task, and up to
-// SetupTimeout more when it remakes a prepared tree that vanished, and a cosmetic write that queues behind it
-// delays whatever its own caller does next.
+// nothing to gain by waiting: a tick's spawn pass holds this lock for a spawn budget per task, and a cosmetic write
+// that queues behind it delays whatever its own caller does next.
 func TryWithDagMutation(dagID string, fn func() error) (bool, error) {
 	if dagID == "" {
 		return false, fmt.Errorf("dag id is required")
@@ -593,7 +646,7 @@ func settleEndedRun(ctx context.Context, dagID string) (bool, error) {
 
 // cancelDag is Cancel, or settleEndedRun with runEnded, and reports whether it cancelled the dag.
 func cancelDag(ctx context.Context, dagID string, runEnded bool) (bool, error) {
-	// the lock can be held for minutes (a tick's spawns, or a vanished prepared tree's Setup) and the wait spends
+	// the lock can be held for minutes (a tick's spawns) and the wait spends
 	// the caller's rpc budget; a cancel must still
 	// land after its caller stops waiting, or the run keeps going
 	ctx = context.WithoutCancel(ctx)

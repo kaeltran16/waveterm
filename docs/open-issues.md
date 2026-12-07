@@ -23,11 +23,7 @@ Status legend:
 
 ## 1 · Actionable
 
-- **A tick holds the dag lock through slow worktree creation** (2026-11-11, run `65ce3ef3`). `runTick` held it
-  1m6s-2m39s while `git worktree add` failed and `git worktree remove --force` hit its deadline, and every merge,
-  `--continue`, review verdict and child outcome queued behind it (one `--continue` waited 2m37s). Those callers
-  now finish on their own context, so nothing is lost, but they still wait. Evidence: `dag 45b2e6ea... lock:` lines
-  in the packaged app's `waveapp.log` (`dev.arc.app`), 11:22-12:10. Measure where the tick spends the time before moving git out of the lock.
+Nothing actionable.
 
 ---
 
