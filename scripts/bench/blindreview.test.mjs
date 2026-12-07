@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { armDiff, buildPrompt, claudeEnv, combineOrders, judgePick, parseVerdict, reviewBench } from "./blindreview.mjs";
 
 let dir;
@@ -21,31 +21,48 @@ function put(root, rel, text) {
     writeFileSync(join(root, rel), text);
 }
 
-// a repo with a base commit and a branch that touches code, a plan doc and the design scratch dir
-function repoWithBranch(name, branch, files) {
-    const root = join(dir, name);
-    mkdirSync(root);
+const PICKS = ["pwa", "rendered"];
+const ARMS = ["plan", "writing-plans"];
+
+// each branch, off the base commit, touches code, a plan doc and the design scratch dir
+const BRANCHES = {
+    "bench/x-plan": {
+        "pkg/feature.go": "package pkg\n",
+        "docs/superpowers/plans/2026-01-01-x.md": "plan form\n",
+        ".superpowers/design/mock.html": "<html>\n",
+        "docs/superpowers/specs/keep-me.md": "spec edit\n",
+    },
+    ...Object.fromEntries(
+        PICKS.flatMap((pick) =>
+            ARMS.map((arm) => [
+                `bench/${pick}-${arm}`,
+                { [`src/${pick}-${arm}.go`]: `package ${arm.replace("-", "")}\n`, [`docs/superpowers/plans/${arm}.md`]: "plan\n" },
+            ])
+        )
+    ),
+};
+
+// one repo holding every branch, built once: the tests only diff it, and a repo per arm per test cost ~100 git spawns
+let repo;
+beforeAll(() => {
+    const root = mkdtempSync(join(tmpdir(), "blindreview-repo-"));
     git(root, "init", "-q", "-b", "main");
     put(root, "keep.txt", "base\n");
     git(root, "add", "-A");
     git(root, "commit", "-q", "-m", "base");
-    const base = git(root, "rev-parse", "HEAD");
-    git(root, "checkout", "-q", "-b", branch);
-    for (const [rel, text] of Object.entries(files)) put(root, rel, text);
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "work");
-    return { root, base };
-}
+    repo = { root, base: git(root, "rev-parse", "HEAD") };
+    for (const [branch, files] of Object.entries(BRANCHES)) {
+        git(root, "checkout", "-q", "-b", branch, repo.base);
+        for (const [rel, text] of Object.entries(files)) put(root, rel, text);
+        git(root, "add", "-A");
+        git(root, "commit", "-q", "-m", "work");
+    }
+});
+afterAll(() => rmSync(repo.root, { recursive: true, force: true }));
 
 describe("armDiff", () => {
     it("leaves out docs/superpowers/plans/ and .superpowers/, which would reveal the skill", () => {
-        const { root, base } = repoWithBranch("a", "bench/x-plan", {
-            "pkg/feature.go": "package pkg\n",
-            "docs/superpowers/plans/2026-01-01-x.md": "plan form\n",
-            ".superpowers/design/mock.html": "<html>\n",
-            "docs/superpowers/specs/keep-me.md": "spec edit\n",
-        });
-        const diff = armDiff(root, base, "bench/x-plan");
+        const diff = armDiff(repo.root, repo.base, "bench/x-plan");
         expect(diff).toContain("pkg/feature.go");
         expect(diff).toContain("docs/superpowers/specs/keep-me.md");
         expect(diff).not.toContain("docs/superpowers/plans/");
@@ -139,13 +156,7 @@ describe("reviewBench", () => {
         const runs = [];
         for (const pick of picks) {
             put(bench, `specs/${pick}.md`, `spec of ${pick}\n`);
-            for (const arm of ["plan", "writing-plans"]) {
-                const { root, base } = repoWithBranch(`${pick}-${arm}`, `bench/${pick}-${arm}`, {
-                    [`src/${pick}-${arm}.go`]: `package ${arm.replace("-", "")}\n`,
-                    [`docs/superpowers/plans/${arm}.md`]: "plan\n",
-                });
-                runs.push({ pick, arm, base, branch: `bench/${pick}-${arm}`, worktree: root });
-            }
+            for (const arm of ARMS) runs.push({ pick, arm, base: repo.base, branch: `bench/${pick}-${arm}`, worktree: repo.root });
         }
         put(bench, "runs.json", JSON.stringify(runs));
         return bench;
@@ -163,11 +174,11 @@ describe("reviewBench", () => {
     };
 
     it.each([0.1, 0.9])("writes shuffled diffs, a key, and verdicts unblinded through the key (rng %s)", async (draw) => {
-        const bench = benchWith(["pwa", "rendered"]);
+        const bench = benchWith(PICKS);
         const result = await reviewBench({ bench, run: preferPlan, rng: () => draw });
         const written = JSON.parse(readFileSync(join(bench, "results", "blind.json"), "utf8"));
         expect(written).toEqual(result);
-        for (const pick of ["pwa", "rendered"]) {
+        for (const pick of PICKS) {
             expect(written[pick].winner).toBe("plan");
             expect(readdirSync(join(bench, "blind"))).toEqual(expect.arrayContaining([`${pick}-X.diff`, `${pick}-Y.diff`]));
             const key = sealed(bench)[pick];
