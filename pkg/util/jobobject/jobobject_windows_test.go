@@ -8,20 +8,17 @@ package jobobject
 import (
 	"bufio"
 	"bytes"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
 )
@@ -159,7 +156,9 @@ func findLiveJob(o Owner) (LiveJob, bool) {
 	return LiveJob{}, false
 }
 
-func TestMembersIncludesOrphanedGrandchild(t *testing.T) {
+// a descendant born into the job stays a member after its parent exits, and killing the job ends it: what keeps
+// an agent's processes from outliving its closed block
+func TestMembersAndKillTreeReachAnOrphanedGrandchild(t *testing.T) {
 	mid, err := helperCmd("spawn")
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +207,9 @@ func TestMembersIncludesOrphanedGrandchild(t *testing.T) {
 	if !isRunning(grandchild) {
 		t.Fatalf("grandchild %d is not running", grandchild)
 	}
+
+	KillTree(job)
+	waitForExit(t, grandchild)
 }
 
 func TestLiveJobsDropsClosedJob(t *testing.T) {
@@ -326,76 +328,6 @@ func processExists(pid int) bool {
 	}
 	windows.CloseHandle(h)
 	return true
-}
-
-// powershellEncodedCommand base64-encodes a command as UTF-16LE for -EncodedCommand.
-func powershellEncodedCommand(cmd string) string {
-	u16 := utf16.Encode([]rune(cmd))
-	buf := make([]byte, 0, len(u16)*2)
-	for _, v := range u16 {
-		buf = append(buf, byte(v), byte(v>>8))
-	}
-	return base64.StdEncoding.EncodeToString(buf)
-}
-
-// TestJobObjectKillsDescendants verifies that killing the job terminates not just the
-// direct child but its descendants too — the behavior that prevents orphaned agent
-// processes when a block is closed.
-func TestJobObjectKillsDescendants(t *testing.T) {
-	dir := t.TempDir()
-	pidFile := filepath.Join(dir, "child.pid")
-	// inner powershell writes its own pid then sleeps; outer powershell waits on it
-	inner := fmt.Sprintf("$pid | Out-File -Encoding ascii -FilePath '%s'; Start-Sleep -Seconds 60", pidFile)
-	outer := fmt.Sprintf("Start-Process -NoNewWindow -Wait powershell -ArgumentList '-NoProfile','-EncodedCommand','%s'; Start-Sleep -Seconds 60", powershellEncodedCommand(inner))
-	cmd := exec.Command("powershell", "-NoProfile", "-Command", outer)
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("starting outer process: %v", err)
-	}
-	defer func() {
-		if cmd.Process != nil {
-			cmd.Process.Kill()
-		}
-	}()
-
-	job, err := Attach(cmd.Process)
-	if err != nil {
-		t.Fatalf("Attach: %v", err)
-	}
-	if job == 0 {
-		t.Fatal("Attach returned zero handle")
-	}
-	defer Close(job)
-
-	// wait for the descendant to write its pid
-	var childPid int
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		data, rerr := os.ReadFile(pidFile)
-		if rerr == nil {
-			pidStr := strings.TrimSpace(string(data))
-			if _, serr := fmt.Sscanf(pidStr, "%d", &childPid); serr == nil && childPid > 0 {
-				break
-			}
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if childPid == 0 {
-		t.Fatal("descendant never wrote its pid")
-	}
-	if !processExists(childPid) {
-		t.Fatalf("descendant %d not running before job kill", childPid)
-	}
-
-	KillTree(job)
-
-	deadline = time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if !processExists(childPid) {
-			return
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	t.Fatalf("descendant %d still alive after job kill", childPid)
 }
 
 func priorityClass(t *testing.T, pid int) uint32 {
