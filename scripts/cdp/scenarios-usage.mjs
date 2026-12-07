@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SURFACE_LABEL } from "./attach.mjs";
 import {
+    APP_MOD,
     ATTN_TICK_SETTLE_MS,
     HUB_PANE_SEL,
     MIN_FONT_PX,
@@ -2193,8 +2194,8 @@ export const attentionCrossChannel = {
 // the engine raises nothing for it and the worker's ask is the human's. Arc is made to look unfocused by
 // overriding document.hasFocus on the main page, which is what the poller reads (attentionpoller.tsx); the
 // override is installed for new documents before the reload, so the reloaded poller's first load sees it too.
-// Each item is raised just after one of the page's own polls has landed, so it is new in the poll after it and
-// the seed has the whole interval to settle.
+// Each item is raised just after one of the page's polls has landed, so it is new in the poll after it. The scenario
+// runs those polls itself (popupTick) rather than waiting out the poller's 10s interval.
 const POPUP_URL = "popup.html";
 const POPUP_LABEL = "attention-popup";
 const POPUP_CARD = `document.querySelector("button[data-attention-popup]")`;
@@ -2214,7 +2215,9 @@ const POPUP_RAISE_WAIT_MS = 15_000;
 const POPUP_OPEN_WAIT_MS = 5000;
 const POPUP_HIDE_WAIT_MS = 3000;
 const POPUP_FOCUS_HIDE_MS = 2000;
-const POPUP_QUIET_MS = 12_000;
+// watched from the moment the poll carrying the new items has landed (step 11), and no later poll carries anything new:
+// a popup that poll raised shows within about 0.4s (steps 2, 7 and 9 read 190-370ms from a driven poll)
+const POPUP_QUIET_MS = 4000;
 // the items the scenario raises; only the first is a task of the fixture run's dag, whose one worker it needs
 const POPUP_TASK_IDS = ["t-1", "t-2", "t-3", "t-4"];
 const POPUP_LABELS = POPUP_TASK_IDS.map((_, i) => `noop ${i + 1}`);
@@ -2238,11 +2241,12 @@ const popupItem = (ctx, id) => ({
     phaseidx: 0,
 });
 
-// what every poll from now on appends: exactly these ids' items, in this order
-const popupRaise = (h, ctx, ids) => {
+// what every poll from now on appends: exactly these ids' items, in this order; a poll is run at once to carry them
+const popupRaise = async (h, ctx, ids) => {
     ctx.raisedAt ??= Date.now();
     ctx.raised = ids.map((id) => popupItem(ctx, id));
-    return h.ev(`localStorage.setItem(${JSON.stringify(POPUP_ITEMS_KEY)}, ${JSON.stringify(JSON.stringify(ctx.raised))})`);
+    await h.ev(`localStorage.setItem(${JSON.stringify(POPUP_ITEMS_KEY)}, ${JSON.stringify(JSON.stringify(ctx.raised))})`);
+    return popupTick(h);
 };
 
 // runs in every new document of the main page: Arc reads as unfocused, and what the page logs as an error is
@@ -2295,11 +2299,20 @@ const POPUP_COUNT_POLLS = `(() => {
     return true;
 })()`;
 
+// runs what AttentionPoller's 10s tick runs (loadAttention, refreshCockpitRuns; stepCockpit follows from the waits
+// changing), so a step does not wait out the interval. The loaded list is still handed to the poller's own effect.
+const POPUP_TICK = `
+    ${APP_MOD}
+    void (await mod("app/view/agents/attentionstore.ts")).loadAttention();
+    void (await mod("app/view/agents/cockpitsessionstore.ts")).refreshCockpitRuns();`;
+const popupTick = (h) => h.ev(`(async () => { ${POPUP_TICK} return true; })()`);
+
 // the keys the page's next poll delivered, once the poller has acted on them; null when none landed
 const popupNextPoll = (h) =>
     h.ev(`(async () => {
         const from = window.__popupPolls;
         if (typeof from !== "number") return null;
+        ${POPUP_TICK}
         for (let i = 0; i < 56 && window.__popupPolls === from; i++) await new Promise((r) => setTimeout(r, 250));
         if (window.__popupPolls === from) return null;
         await new Promise((r) => setTimeout(r, 300));
@@ -2625,6 +2638,7 @@ export const attentionPopup = {
                 questions: [{ header: "Port", question: POPUP_QUESTION, options: [{ label: "9222" }, { label: "9223" }] }],
             });
             ctx.askORef = askORef;
+            await popupTick(h);
             const asked = await popupUntil(popup, popupShown, POPUP_RAISE_WAIT_MS);
             const askedAt = Date.now();
             let askCard = null;

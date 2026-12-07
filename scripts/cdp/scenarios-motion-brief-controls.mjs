@@ -42,8 +42,11 @@ const START_REFUSAL = "motion-brief-controls refused this start on the page";
 const START_RPCS = ["CreateRunCommand", "GetJarvisProfileCommand"];
 
 // Runs `act` and follows the first added node that is or holds `sel`: the opacity the node mounted with, whether any
-// sample caught it mid-fade or `sel` mid-transform, and both once `ms` has passed.
-const watchMount = (sel, act, ms = 700) => `(async () => {
+// sample caught it mid-fade or `sel` mid-transform, and both once `ms` has passed. With untilSettled, `ms` is a cap
+// for a mount whose start is unknown: the window ends once the node reads settled (SETTLED_OPACITY, no transform) in
+// SETTLED_SAMPLES samples in a row.
+const SETTLED_SAMPLES = 3;
+const watchMount = (sel, act, ms = 700, untilSettled = false) => `(async () => {
     const sel = ${JSON.stringify(sel)};
     let node = null;
     let target = null;
@@ -63,6 +66,8 @@ const watchMount = (sel, act, ms = 700) => `(async () => {
     while (performance.now() < end) {
         await new Promise((r) => setTimeout(r, ${SAMPLE_MS}));
         if (node != null) frames.push(read());
+        if (${untilSettled} && frames.length >= ${SETTLED_SAMPLES} &&
+            frames.slice(-${SETTLED_SAMPLES}).every((f) => Number(f.opacity) >= ${SETTLED_OPACITY} && f.transform === 'none')) break;
     }
     obs.disconnect();
     if (node == null) return null;
@@ -359,7 +364,7 @@ async function newRunSteps(h, rec) {
     rec("10. picking Plan file fades its row in from 0 to 1", mountedFadingIn(start), JSON.stringify(start));
 
     const plan = await h.ev(
-        watchMount('[data-crossfade="result"]', setInputExpr(`${NEW_RUN}?.querySelector('[data-jarvis-plan-path]')`, MODELS_PLAN), 8000)
+        watchMount('[data-crossfade="result"]', setInputExpr(`${NEW_RUN}?.querySelector('[data-jarvis-plan-path]')`, MODELS_PLAN), 8000, true)
     );
     await h.shot("cdp-shots/motion-brief-controls-5-plan.png");
     rec("11. a parsed plan cross-fades its table in from 0 to 1", mountedFadingIn(plan), JSON.stringify(plan && { ...plan, settled: { ...plan.settled, text: plan.settled.text.slice(0, 60) } }));
