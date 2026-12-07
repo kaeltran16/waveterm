@@ -752,7 +752,19 @@ export const briefProfile = {
         // the modal's loading frame: reopened with the profile read held
         await closeProfile(h);
         await holdRpc(h, "GetJarvisProfileCommand");
-        await openProfileOn(h, BRIEF_PROFILE_PROJECT);
+        // openProfileOn's steps, but not its last wait: that is for the loaded rows, which a held read never draws.
+        // lookPlaceholders waits for the loading block itself.
+        if (!(await h.ev(`!!${PROFILE_MODAL}`))) {
+            await h.ev(`document.querySelector('[data-jarvis-brief-profile]')?.click()`);
+            await polishWaitFor(h, `!!${PROFILE_MODAL}`, 5000);
+        }
+        await h.ev(`${PROFILE_MODAL}?.querySelector('[data-jarvis-profile-tab="project"]')?.click()`);
+        const chip = `${PROFILE_MODAL}?.querySelector('button[title="${BRIEF_PROFILE_PROJECT}"]')`;
+        if (!(await polishWaitFor(h, `!!${chip}`, 3000))) {
+            await h.ev(setInputExpr(`${PROFILE_MODAL}?.querySelector('input[aria-label="Search projects"]')`, BRIEF_PROFILE_PROJECT));
+            await polishWaitFor(h, `!!${chip}`, 3000);
+        }
+        await h.ev(`${chip}?.click()`);
         const loading = await lookPlaceholders(h, PROFILE_MODAL);
         await h.shot(lookShot("brief-profile-loading"));
         await releaseRpc(h, "GetJarvisProfileCommand");

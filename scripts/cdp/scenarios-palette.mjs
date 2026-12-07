@@ -2021,6 +2021,8 @@ export const paletteReviewFixes = {
             const all = await paletteStateWhen(h, (st) => st.groups.some((g) => g.rows.some((r) => r.includes(`${s} ship the lead goal`))), 8000);
             const allRows = all?.groups.flatMap((g) => g.rows) ?? [];
             await h.shot("cdp-shots/palette-review-all-runs.png");
+            // a prefix narrows only from an empty query (palette-scope.ts typeQuery)
+            await h.ev(setInputExpr(PALETTE_INPUT, ""));
             await h.ev(setInputExpr(PALETTE_INPUT, "r:"));
             await paletteStateWhen(h, (st) => st.token === "Runs", 2000);
             await h.ev(setInputExpr(PALETTE_INPUT, s));
@@ -2092,7 +2094,9 @@ export const paletteReviewFixes = {
             await h.ev(setInputExpr(PALETTE_INPUT, "switch theme"));
             await paletteStateWhen(h, (st) => (st.selected ?? "").startsWith("Switch theme"), 3000);
             await h.ev(paletteKey("Enter"));
-            await paletteStateWhen(h, (st) => st.drill != null, 3000);
+            // a command drill draws its "Commands › Theme" chip, which carries no data-palette-drill (only an item's
+            // actions level does), so PALETTE_STATE's drill stays null here
+            await polishWaitFor(h, `!!document.querySelector('[aria-label="Back to all commands"]')`, 3000);
             await h.ev(setInputExpr(PALETTE_INPUT, target ?? ""));
             const drill = await paletteStateWhen(h, (st) => (st.selected ?? "").startsWith(target ?? "\u0000"), 3000);
             await h.shot("cdp-shots/palette-review-theme-drill.png");
