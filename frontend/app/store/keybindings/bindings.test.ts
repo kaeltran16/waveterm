@@ -120,6 +120,10 @@ import { listNavAtom } from "./listnav";
 import { matchBinding } from "./matcher";
 import type { KeyContext } from "./types";
 
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
+// escapeCanvasWindow is all this file takes from canvaswindow.tsx; the pane it renders pulls in the transcript renderer
+vi.mock("@/app/view/agents/canvaspane", () => ({ CanvasPane: () => null }));
 vi.mock("@/app/view/jarvis/openref", async (orig) => ({
     ...(await orig<typeof import("@/app/view/jarvis/openref")>()),
     peekTarget: vi.fn(async () => ({ ok: true })),
