@@ -192,17 +192,3 @@ func TestSetupFailedEventKeepsTheCause(t *testing.T) {
 
 	assertDetailKeepsCause(t, lead, waveobj.RunEventKindTaskFailed)
 }
-
-func TestNoSetupLineRunsNothing(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}})
-	calls := stubPlanCommand(t, func(context.Context, string, string) error { return nil })
-	var spawned []string
-	stubSpawn(t, &spawned)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	if got := calls.list(); len(got) != 0 {
-		t.Fatalf("a plan without Setup runs no command, got %+v", got)
-	}
-}

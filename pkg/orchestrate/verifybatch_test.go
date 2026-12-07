@@ -55,7 +55,8 @@ func TestReadyLanesMergeAsOneBatchWithOneVerify(t *testing.T) {
 	}
 }
 
-// merges that cannot be read in git (stubbed shas) still get one Verify; a failure blames the oldest and holds the rest
+// merges that cannot be read in git (stubbed shas) still get one Verify; a failure blames the oldest and holds the
+// rest until --continue
 func TestAFailedBatchBlamesTheOldestAndHoldsTheRest(t *testing.T) {
 	lead := newFakeLead(t)
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "a"}, {ID: "t-1", Label: "b"}})
@@ -63,8 +64,13 @@ func TestAFailedBatchBlamesTheOldestAndHoldsTheRest(t *testing.T) {
 	f.finish(t, "t-0")
 	f.finish(t, "t-1")
 	stubMerge(t, func(_ context.Context, _, _, title string) (string, error) { return "sha-" + title, nil })
+	failed := false
 	calls := stubPlanCommand(t, func(context.Context, string, string) error {
-		return &planCommandError{exitCode: 1, output: "--- FAIL: TestX"}
+		if !failed {
+			failed = true
+			return &planCommandError{exitCode: 1, output: "--- FAIL: TestX"}
+		}
+		return nil
 	})
 	await := awaitVerify(t)
 
@@ -89,38 +95,14 @@ func TestAFailedBatchBlamesTheOldestAndHoldsTheRest(t *testing.T) {
 	if n := len(calls.list()); n != 1 {
 		t.Fatalf("a held lane waits for --continue, got %d Verify runs", n)
 	}
-}
 
-// --continue on the blamed lane runs one Verify that also judges the held lanes
-func TestContinueVerifiesTheFailedLaneWithTheHeldOnes(t *testing.T) {
-	newFakeLead(t)
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "a"}, {ID: "t-1", Label: "b"}})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	f.finish(t, "t-1")
-	stubMerge(t, func(_ context.Context, _, _, title string) (string, error) { return "sha-" + title, nil })
-	failed := false
-	calls := stubPlanCommand(t, func(context.Context, string, string) error {
-		if !failed {
-			failed = true
-			return &planCommandError{exitCode: 1, output: "--- FAIL: TestX"}
-		}
-		return nil
-	})
-	await := awaitVerify(t)
-	AutoMergeReady(f.ctx, f.dagID)
-	await()
-	if got := f.dag(t).Tasks[0].State; got != TaskState_VerifyFailed {
-		t.Fatalf("setup: t-0 must be verify-failed, got %s", got)
-	}
-
+	// --continue on the blamed lane runs one Verify that also judges the held lanes
 	if err := ContinueMerge(f.ctx, f.channel, f.ownerID, "t-0"); err != nil {
 		t.Fatal(err)
 	}
 	await()
 
-	g := f.dag(t)
-	for _, task := range g.Tasks {
+	for _, task := range f.dag(t).Tasks {
 		if task.State != TaskState_Done {
 			t.Fatalf("the continue's Verify passes the failed lane and the held one, %s is %s", task.ID, task.State)
 		}

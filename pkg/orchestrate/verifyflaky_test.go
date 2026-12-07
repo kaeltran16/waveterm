@@ -37,54 +37,40 @@ func stubFlakyVerify(t *testing.T, dir, report string) {
 	restoreAfterStages(t, func() { runPlanCommand = orig })
 }
 
+// a clean Verify adding no item is TestTheLastMergeLeavesItsVerifyToTheFinalStage's passed stage
 func TestAMergeVerifysFlakyTestsReachTheUnverifiedItemsAndTheLead(t *testing.T) {
 	item := flakyItem("pkg/x TestRace", "in the Verify after merging t-0")
-	cases := []struct {
-		name, report string
-		want         []string
-		state        string
-	}{
-		{"flaky", "pkg/x TestRace\n", []string{item}, FinalState_Unverified},
-		{"clean", "", nil, FinalState_Passed},
+	lead := newFakeLead(t)
+	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
+	tree := f.land(t)
+	f.setPlanCommands(t, verifyCmd, "")
+	f.finish(t, "t-0")
+	stubMerge(t, landedSha)
+	// only the first Verify, the merge's, reports flaky tests; the final stage's runs in the same tree
+	stubFlakyVerify(t, tree, "pkg/x TestRace\n")
+	await := awaitVerify(t)
+	finalDone := awaitFinal(t)
+
+	if err := Schedule(f.ctx, f.dagID); err != nil {
+		t.Fatal(err)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			lead := newFakeLead(t)
-			f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
-			tree := f.land(t)
-			f.setPlanCommands(t, verifyCmd, "")
-			f.finish(t, "t-0")
-			stubMerge(t, landedSha)
-			// only the first Verify, the merge's, reports flaky tests; the final stage's runs in the same tree
-			stubFlakyVerify(t, tree, c.report)
-			await := awaitVerify(t)
-			finalDone := awaitFinal(t)
+	await()
+	// the last merge runs no Verify of its own, and the final stage follows it
+	f.finish(t, stillOpen.ID)
+	if err := Schedule(f.ctx, f.dagID); err != nil {
+		t.Fatal(err)
+	}
+	finalDone()
 
-			if err := Schedule(f.ctx, f.dagID); err != nil {
-				t.Fatal(err)
-			}
-			await()
-			// the last merge runs no Verify of its own, and the final stage follows it
-			f.finish(t, stillOpen.ID)
-			if err := Schedule(f.ctx, f.dagID); err != nil {
-				t.Fatal(err)
-			}
-			finalDone()
-
-			g := f.dag(t)
-			if g.Tasks[0].State != TaskState_Done || g.Tasks[0].VerifyError != "" {
-				t.Fatalf("a Verify that reported flaky tests still passes, got %s %q", g.Tasks[0].State, g.Tasks[0].VerifyError)
-			}
-			if g.Final.State != c.state || !reflect.DeepEqual(g.Final.Unverified, c.want) {
-				t.Fatalf("want %s with %q, got %s %q", c.state, c.want, g.Final.State, g.Final.Unverified)
-			}
-			if len(lead.sends) != 1 {
-				t.Fatalf("want one run-finished wake, got %q", lead.sends)
-			}
-			if got := strings.Contains(lead.sends[0], item); got != (c.report != "") {
-				t.Fatalf("the lead's wake names the flaky test only when one was reported, got %q", lead.sends[0])
-			}
-		})
+	g := f.dag(t)
+	if g.Tasks[0].State != TaskState_Done || g.Tasks[0].VerifyError != "" {
+		t.Fatalf("a Verify that reported flaky tests still passes, got %s %q", g.Tasks[0].State, g.Tasks[0].VerifyError)
+	}
+	if want := []string{item}; g.Final.State != FinalState_Unverified || !reflect.DeepEqual(g.Final.Unverified, want) {
+		t.Fatalf("want unverified with %q, got %s %q", want, g.Final.State, g.Final.Unverified)
+	}
+	if len(lead.sends) != 1 || !strings.Contains(lead.sends[0], item) {
+		t.Fatalf("want one run-finished wake naming the flaky test, got %q", lead.sends)
 	}
 }
 
