@@ -5,6 +5,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { editCall } from "./agent-page-fixtures.mjs";
+import { appendCommits } from "./scenarios-files.mjs";
 import { FINAL_SHOTS_UICTX, git, lookEval, reloadApp, teardownFixtureRun, TREE_RAIL_FIXTURE, waveService } from "./scenarios-shared.mjs";
 
 // the history page is 50 rows, so more than that makes a second page
@@ -744,10 +745,11 @@ function seedScopeRepo() {
     writeFileSync(join(dir, "notes.txt"), "notes\n");
     git(dir, "add", ".");
     git(dir, "commit", "-q", "-m", SCOPE.seed);
-    for (let i = 0; i < SCOPE_FILLER_COMMITS; i++) {
-        writeFileSync(join(dir, "notes.txt"), `notes\nentry ${i}\n`);
-        git(dir, "commit", "-q", "-a", "-m", `filler commit ${i}`);
-    }
+    appendCommits(
+        dir,
+        Array.from({ length: SCOPE_FILLER_COMMITS }, (_, i) => ({ message: `filler commit ${i}`, files: { "notes.txt": `notes\nentry ${i}\n` } }))
+    );
+    writeFileSync(join(dir, "notes.txt"), `notes\nentry ${SCOPE_FILLER_COMMITS - 1}\n`);
 
     // the side branch lives in a second worktree, outside the project folder
     const sideRoot = mkdtempSync(join(tmpdir(), "verify-diff-scope-side-"));
