@@ -19,6 +19,10 @@ const KEPT_MARK = "motion-final kept check output";
 // past a macro entrance (360ms), and past a wait-mode step swap's exit then entrance (280 + 360ms), with room for
 // the slow frames of a machine running other dev apps
 const SETTLE_MS = 1500;
+// a macro moment's tween (360ms), done
+const MACRO_MS = 400;
+// how long arm records a nudge's transform, every frame
+const FRAME_WINDOW_MS = 600;
 // the engine tick a rerun schedules, which would land over a seed written before it
 const RERUN_TICK_MS = 3000;
 const WAIT_MS = 10_000;
@@ -35,18 +39,19 @@ const READ = `(el) => {
 }`;
 
 // records the first added element `match` (page-side source of el => element | null) returns, as it is added;
-// with frames, also its transform every frame for 600ms, for moments that start and end at rest (a nudge)
+// with frames, also its transform every frame for FRAME_WINDOW_MS, for moments that start and end at rest (a nudge)
 const arm = (h, key, match, { frames = false } = {}) =>
     h.ev(`(() => {
         const read = ${READ};
         const match = ${match};
-        const rec = { first: null, node: null, frames: [], addedAlone: null };
+        const rec = { first: null, node: null, frames: [], addedAlone: null, framed: ${frames} };
         (window.__motionFinal ??= {})[${JSON.stringify(key)}] = rec;
         const obs = new MutationObserver((muts) => {
             for (const m of muts) for (const n of m.addedNodes) {
                 const hit = n instanceof Element ? match(n) : null;
                 if (!hit) continue;
                 obs.disconnect();
+                rec.at = performance.now();
                 rec.node = hit;
                 rec.first = read(hit);
                 // whether the element it replaced was already gone when it arrived
@@ -55,7 +60,7 @@ const arm = (h, key, match, { frames = false } = {}) =>
                     const start = performance.now();
                     const tick = () => {
                         rec.frames.push(getComputedStyle(hit).transform);
-                        if (performance.now() - start < 600) requestAnimationFrame(tick);
+                        if (performance.now() - start < ${FRAME_WINDOW_MS}) requestAnimationFrame(tick);
                     };
                     requestAnimationFrame(tick);
                 }
@@ -69,7 +74,27 @@ const arm = (h, key, match, { frames = false } = {}) =>
 
 // nowExpr: where to read the settled look when a re-render replaced the recorded node (a republished event)
 const collect = async (h, key, nowExpr = "null") => {
-    await polishNap(SETTLE_MS);
+    // SETTLE_MS at most: until the recorded node has arrived, is past a macro moment (past its frame window for a
+    // nudge), runs no animation, and reads the same look twice 100ms apart. Every moment here is a tween, so its
+    // look changes on every frame until it lands
+    await h.ev(`(async () => {
+        const read = ${READ};
+        const rec = window.__motionFinal?.[${JSON.stringify(key)}];
+        const t0 = performance.now();
+        let last = null;
+        while (performance.now() - t0 < ${SETTLE_MS}) {
+            await new Promise((r) => setTimeout(r, 100));
+            const now = rec?.node?.isConnected ? rec.node : ${nowExpr};
+            if (!rec?.node || !now || performance.now() - rec.at < (rec.framed ? ${FRAME_WINDOW_MS} : ${MACRO_MS})) {
+                last = null;
+                continue;
+            }
+            const look = JSON.stringify(read(now));
+            if (look === last && now.getAnimations().every((a) => a.playState !== "running")) return true;
+            last = look;
+        }
+        return false;
+    })()`);
     // motion runs opacity as a browser animation and height in its own frames, so on a loaded machine the nap can
     // end with the height done and the fade still running (run 2089c1d0 round 3 read opacity 0.50): read the settled
     // look once the node's animations stopped, still failing a fade that ends short of 1 or never ends
