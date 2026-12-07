@@ -1,6 +1,6 @@
 // Brainstorm scenarios, and BS_KIT, the helpers the scenarios-brainstorm-*.mjs modules are handed.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
+import { agentPage, pinDefaultView, restoreDefaultView } from "./agent-page-fixtures.mjs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -166,6 +166,41 @@ const BS_READY = bsFile({ done: true, parts: BS_HANDOFF_PARTS, history: BS_HISTO
 
 function bsWrite(ctx, file) {
     writeFileSync(ctx.file, typeof file === "string" ? file : JSON.stringify(file, null, 2));
+}
+
+// The poller reads each attached brainstorm.json once a BRAINSTORM_POLL_MS tick (3 s), so every step that writes the
+// file, or plays the agent going idle, waited up to a tick to see it drawn. While on, the page also polls every
+// attached brainstorm each BS_FAST_POLL_MS through pollBrainstormNow, the poll a reveal starts (the agent's hook
+// reveals after each write). It only brings the next read forward: what a read makes of the file is unchanged, and a
+// state that takes two reads (a broken file, a removed one) still takes two. Off by a reload too.
+const BS_FAST_POLL_MS = 250;
+export const bsFastPoll = (h, on) =>
+    agentPage(
+        h,
+        `clearInterval(window.__bsFastPoll);
+        delete window.__bsFastPoll;
+        if (${on === true}) {
+            const P = await mod("app/view/agents/brainstormpoller.ts");
+            const S = await mod("app/view/agents/brainstormstore.ts");
+            const model = agentsModel();
+            window.__bsFastPoll = setInterval(() => {
+                for (const id of Object.keys(globalStore.get(S.brainstormsAtom))) P.pollBrainstormNow(model, id);
+            }, ${BS_FAST_POLL_MS});
+        }
+        return true;`
+    );
+
+// a rewrite the pane may already draw (the same contents) shows nothing to wait on, and a line sent before the poller
+// reads it is taken the moment it does (the file changed after the send): this waits for the read itself
+async function bsWriteRead(h, ctx, file) {
+    const modified = `(async () => {
+        ${APP_MOD}
+        const B = await mod("app/view/agents/brainstormstore.ts");
+        return B.getBrainstorm(${JSON.stringify(ctx.tabId)})?.modifiedMs ?? null;
+    })()`;
+    const before = await h.ev(modified);
+    bsWrite(ctx, file);
+    return polishWaitFor(h, `${modified}.then((m) => m !== ${JSON.stringify(before)})`, BS_POLL_WAIT_MS);
 }
 
 // everything a step judges on the Agent surface, in one read. innerText, so text in sibling elements reads apart
@@ -591,6 +626,7 @@ export const brainstormMode = {
             `!!document.querySelector('[data-agent-terminal="${ctx.tabId}"]') && !document.querySelector('[data-tree-terminal="${ctx.tabId}"]')`,
             BS_ROSTER_WAIT_MS
         );
+        await bsFastPoll(h, true);
         return ctx;
     },
     async assert(h, ctx) {
@@ -1475,6 +1511,7 @@ export const brainstormMode = {
         await step("close the popup's session", () => ctx.popup?.close());
         await step("close the New run window", () => h.ev(`${NEW_RUN} ? (${PEEKS_ESC}, true) : false`));
         await step("stop recording sent lines", () => h.ev(BS_TYPED_REMOVE));
+        await step("stop the fast poll", () => bsFastPoll(h, false));
         if (ctx.blockId) await step("clear the exit", () => bsPublishProc(h, ctx, "running", 0));
         if (ctx.tabId) {
             await step("close the terminal tab", () =>
@@ -1514,6 +1551,7 @@ async function bsArrangeAgent(h, topic, file) {
         `!!document.querySelector('[data-agent-terminal="${ctx.tabId}"]') && !document.querySelector('[data-tree-terminal="${ctx.tabId}"]')`,
         BS_ROSTER_WAIT_MS
     );
+    await bsFastPoll(h, true);
     return ctx;
 }
 
@@ -1542,6 +1580,7 @@ async function bsTeardownAgent(h, ctx, name) {
             console.error(`${name} teardown: ${what} failed: ${e?.message ?? e}`);
         }
     };
+    await step("stop the fast poll", () => bsFastPoll(h, false));
     if (ctx.tabId) {
         await step("close the terminal tab", () => waveService(h, "workspace", "CloseTab", [ctx.workspaceId, ctx.tabId, false]));
     }
@@ -2418,6 +2457,8 @@ export const brainstormAnswerBoards = {
 
 // the brainstorm helpers the scenarios-brainstorm-*.mjs modules build on, which scenarios.mjs hands them
 export const BS_KIT = {
+    bsFastPoll,
+    bsWriteRead,
     bsBoardScenario,
     bsArrangeAgent,
     bsShowFile,

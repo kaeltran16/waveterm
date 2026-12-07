@@ -306,7 +306,7 @@ export default function (kit) {
 // pane calls then turns it stopped
 function judgeWaitScenario(kit) {
     const { bsArrangeAgent, bsShowFile, bsTeardownAgent, skipStep, waveService, polishWaitFor, polishNap } = kit;
-    const { bsWrite, bsUntil, bsBrief, bsClick, bsMouseClick, bsMark, bsTyped, bsNothingTyped, bsAgentTook } = kit;
+    const { bsWrite, bsWriteRead, bsUntil, bsBrief, bsClick, bsMouseClick, bsMark, bsTyped, bsNothingTyped, bsAgentTook } = kit;
     const { bsOpenDesign, bsCloseDesign, bsKeysArrive, bsKey, bsFill, bsTermText, BS_PANE, BS_ANSWER, BS_TREE_LINE } = kit;
     const name = WAIT_NAME;
 
@@ -364,7 +364,7 @@ function judgeWaitScenario(kit) {
     };
     // the wait as the agent left it: its file written back and the judge reading again
     const rearm = async (h, ctx, file = WAIT) => {
-        bsWrite(ctx, file);
+        await bsWriteRead(h, ctx, file);
         await setReading(h, ctx);
         return polishWaitFor(h, `!!${BS_PANE}?.querySelector("[data-brainstorm-judging]") && !${BS_PANE}?.querySelector("[data-brainstorm-working]")`, 7000);
     };

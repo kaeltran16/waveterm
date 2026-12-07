@@ -30,6 +30,7 @@ import question from "./scenarios-rendered-bs-question.mjs";
 import review from "./scenarios-rendered-bs-review.mjs";
 import rows from "./scenarios-rendered-bs-rows.mjs";
 import run from "./scenarios-rendered-bs-run.mjs";
+import { bsFastPoll } from "./scenarios-brainstorm.mjs";
 import {
     BS_HISTORY,
     BS_POLL_WAIT_MS,
@@ -132,6 +133,7 @@ async function arrange(h, name, opts = {}) {
         if (!opts.noBrainstorm && !(await brainstormRead(h, ctx))) {
             throw new Error("the poller never read the fixture's brainstorm.json");
         }
+        await bsFastPoll(h, true);
     } catch (e) {
         ctx.arrangeError = String(e?.message ?? e);
     }
@@ -302,6 +304,7 @@ async function teardown(h, ctx) {
         }
     };
     await step("stop recording sends", () => stopRecording(h));
+    await step("stop the fast poll", () => bsFastPoll(h, false));
     await step("stop watching for the Brainstorm tab", () =>
         h.ev(`(() => {
             const id = ${JSON.stringify(ctx.agentId ?? "")};
