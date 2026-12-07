@@ -14,7 +14,7 @@ import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import { fmtClock } from "@/app/view/agents/runcompletion";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { ArrowUpRight, Bot, Pause, Play, Workflow } from "lucide-react";
+import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Workflow } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { briefingCursorAtom } from "./briefingstore";
@@ -29,6 +29,7 @@ type CardTone = "live" | "ok" | "held" | "failed" | "quiet";
 const STATE_TONE: Record<string, CardTone> = {
     started: "live",
     resumed: "live",
+    answered: "live",
     landed: "ok",
     held: "held",
     orphaned: "held",
@@ -143,6 +144,8 @@ function entryKey(e: Entry): string {
             return `run:${e.runId}:${e.state}`;
         case "worker":
             return `worker:${e.tabId}:${e.state}`;
+        case "ask":
+            return `ask:${e.tabId}:${e.ts}`;
         case "call":
             return `call:${e.ts}:${e.chunk}:${e.text.slice(0, 40)}`;
         case "parked":
@@ -196,10 +199,10 @@ function OpenLink({ kind, onClick, children }: { kind: string; onClick: () => vo
 }
 
 // a line's words and its tag, for the entries that are not cards
-function lineOf(e: Entry): { text: string; tag: string; chunk: number | null } | null {
+function lineOf(e: Entry): { text: string; why?: string | null; tag: string; chunk: number | null } | null {
     switch (e.kind) {
         case "call":
-            return { text: e.text, tag: "call", chunk: e.chunk };
+            return { text: e.text, why: e.why, tag: "call", chunk: e.chunk };
         case "chunks-added":
             return { text: `Added ${plural(e.count, "chunk")}`, tag: "plan", chunk: e.chunk };
         case "done-line":
@@ -250,6 +253,11 @@ function LineEntry({ e, actions }: { e: Entry; actions: TimelineActions }) {
                 >
                     {line.text}
                 </span>
+                {line.why ? (
+                    <span data-hub-timeline-why className="text-[12px] leading-[1.45] break-words text-ink-mid">
+                        {line.why}
+                    </span>
+                ) : null}
                 <Foot>
                     {line.chunk != null ? <ChunkLink n={line.chunk} onChunk={actions.onChunk} /> : null}
                     <span>{line.tag}</span>
@@ -265,6 +273,8 @@ type CardFace = {
     title: string;
     state: string;
     reason: string | null;
+    // an ask's answer, drawn under the worker's question
+    answer?: string;
     icon: ReactNode;
     foot: ReactNode;
 };
@@ -296,6 +306,24 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
                 state: e.state,
                 reason: e.reason,
                 icon: <Bot size={10} aria-hidden />,
+                foot: (
+                    <>
+                        {e.chunk != null ? <ChunkLink n={e.chunk} onChunk={actions.onChunk} /> : null}
+                        <OpenLink kind="agent" onClick={() => actions.onOpenAgent(e.tabId)}>
+                            Open agent
+                        </OpenLink>
+                    </>
+                ),
+            };
+        case "ask":
+            return {
+                chip: "worker",
+                id: shortId(e.tabId),
+                title: e.name,
+                state: "answered",
+                reason: e.question != null ? `Asked: ${e.question}` : null,
+                answer: e.answer,
+                icon: <MessagesSquare size={10} aria-hidden />,
                 foot: (
                     <>
                         {e.chunk != null ? <ChunkLink n={e.chunk} onChunk={actions.onChunk} /> : null}
@@ -365,6 +393,11 @@ function CardEntry({ e, face }: { e: Entry; face: CardFace }) {
                 </div>
                 {face.reason ? (
                     <span className="text-[12px] leading-[1.45] break-words text-ink-mid">{face.reason}</span>
+                ) : null}
+                {face.answer != null ? (
+                    <span data-hub-timeline-answer className="text-[12px] leading-[1.45] break-words text-ink-hi">
+                        <span className="text-accent-soft">Conductor:</span> {face.answer}
+                    </span>
                 ) : null}
                 {face.foot != null ? <Foot>{face.foot}</Foot> : null}
             </div>

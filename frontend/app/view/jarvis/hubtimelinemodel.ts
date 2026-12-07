@@ -4,9 +4,10 @@
 // Pure: what an initiative's Timeline draws in Hub: its live runs and workers pinned, then one newest-first feed of
 // the conductor's calls, its runs and workers starting and ending, and the moves of its plan, split at the seen mark.
 // Calls are the chunk notes someone wrote; the trail notes effortops stamps are dropped, since the run, worker and
-// plan entries tell them, except a status mark's or reopen's reason, which is the call explaining the move. The
-// conductor-only events are written by Arc as `<kind>` + `text` (pkg/jarvis); a text that does not parse yields no
-// entry rather than a wrong one.
+// plan entries tell them, except a status mark's or reopen's reason, which is the call explaining the move. A call's
+// why is the text after the skill's `Why:` marker. A worker's question (its turn end) and the conductor's answer read
+// as one ask entry. The conductor-only events are written by Arc as `<kind>` + `text` (pkg/jarvis); a text that does
+// not parse yields no entry rather than a wrong one.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
@@ -87,6 +88,7 @@ const EV = {
     checkinAnswered: "checkin-answered",
     workerStarted: "worker-started",
     workerEnded: "worker-ended",
+    workerAnswered: "worker-answered",
 } as const;
 const CHECKIN_ANSWERS = new Set(["keep going", "stop"]);
 const AGENT_TEXT: Record<AgentVM["state"], string> = { working: "Working", asking: "Asks you", idle: "Idle" };
@@ -100,6 +102,9 @@ const STATUS_NOTE = /^marked (\w+)\b/;
 const CHECKIN_RAISED = /^(\d+) (\d+)$/;
 const WORKER_STARTED = /^(\S+) (\S[\s\S]*)$/;
 const WORKER_ENDED = /^(\S+) (done|orphaned|closed)(?: · ([\s\S]+))?$/;
+const WORKER_ANSWERED = /^(\S+) (\S[\s\S]*)$/;
+// the arc:conductor skill's call note, "<decision>. Why: <reason>"
+const CALL_WHY = /^([\s\S]*?\S)\s+Why:\s+(\S[\s\S]*)$/;
 
 const newestFirst = (a: { ts: number }, b: { ts: number }) => b.ts - a.ts;
 
@@ -126,11 +131,16 @@ function callText(text: string): string | null {
     return text;
 }
 
+function splitWhy(text: string): { text: string; why: string | null } {
+    const m = CALL_WHY.exec(text);
+    return m ? { text: m[1], why: m[2].trim() } : { text, why: null };
+}
+
 function calls(e: Effort): TimelineEntry[] {
     return e.chunks.flatMap((c, k) =>
         (c.notes ?? []).flatMap((n) => {
             const text = callText(n.text);
-            return text != null ? [{ kind: "call" as const, ts: n.ts, text, why: null, chunk: k + 1 }] : [];
+            return text != null ? [{ kind: "call" as const, ts: n.ts, ...splitWhy(text), chunk: k + 1 }] : [];
         })
     );
 }
@@ -196,7 +206,44 @@ function workerStarts(events: EffortEvent[]): WorkerStart[] {
     });
 }
 
-function workerEntries(e: Effort, events: EffortEvent[], starts: WorkerStart[]): TimelineEntry[] {
+// a worker's turn end, or the conductor's answer that started its next turn
+type WorkerTurn =
+    | { kind: "ended"; ts: number; tabId: string; state: WorkerEndState; reason: string | null; label?: string }
+    | { kind: "answered"; ts: number; tabId: string; answer: string; label?: string };
+
+// the worker-ended and worker-answered events that parse, oldest first
+function workerTurns(events: EffortEvent[]): WorkerTurn[] {
+    const turns = events.flatMap((ev): WorkerTurn[] => {
+        const text = ev.text ?? "";
+        if (ev.kind === EV.workerEnded) {
+            const m = WORKER_ENDED.exec(text);
+            return m
+                ? [
+                      {
+                          kind: "ended",
+                          ts: ev.ts,
+                          tabId: m[1],
+                          state: m[2] as WorkerEndState,
+                          reason: m[3]?.trim() || null,
+                          label: ev.label,
+                      },
+                  ]
+                : [];
+        }
+        if (ev.kind === EV.workerAnswered) {
+            const m = WORKER_ANSWERED.exec(text);
+            return m ? [{ kind: "answered", ts: ev.ts, tabId: m[1], answer: m[2].trim(), label: ev.label }] : [];
+        }
+        return [];
+    });
+    return turns.sort((a, b) => a.ts - b.ts);
+}
+
+type WorkerEntry = Extract<TimelineEntry, { kind: "worker" }>;
+
+// each answer pairs with the newest unpaired done end of its tab before it: the two read as one ask
+function workerEntries(e: Effort, turns: WorkerTurn[], starts: WorkerStart[]): TimelineEntry[] {
+    const nameOf = (tabId: string) => starts.find((s) => s.tabId === tabId)?.name ?? tabId;
     const entries: TimelineEntry[] = starts.map((s) => ({
         kind: "worker",
         ts: s.ts,
@@ -206,21 +253,42 @@ function workerEntries(e: Effort, events: EffortEvent[], starts: WorkerStart[]):
         reason: null,
         chunk: chunkNumber(e, s.label),
     }));
-    for (const ev of events) {
-        const m = ev.kind === EV.workerEnded ? WORKER_ENDED.exec(ev.text ?? "") : null;
-        if (m) {
-            entries.push({
+    const unpaired = new Map<string, WorkerEntry[]>();
+    const paired = new Set<TimelineEntry>();
+    for (const t of turns) {
+        const chunk = chunkNumber(e, t.label);
+        if (t.kind === "ended") {
+            const end: WorkerEntry = {
                 kind: "worker",
-                ts: ev.ts,
-                tabId: m[1],
-                name: starts.find((s) => s.tabId === m[1])?.name ?? m[1],
-                state: m[2] as WorkerEndState,
-                reason: m[3]?.trim() || null,
-                chunk: chunkNumber(e, ev.label),
-            });
+                ts: t.ts,
+                tabId: t.tabId,
+                name: nameOf(t.tabId),
+                state: t.state,
+                reason: t.reason,
+                chunk,
+            };
+            entries.push(end);
+            if (t.state === DONE) {
+                unpaired.set(t.tabId, [...(unpaired.get(t.tabId) ?? []), end]);
+            }
+            continue;
         }
+        const end = unpaired.get(t.tabId)?.pop();
+        if (end != null) {
+            paired.add(end);
+        }
+        const question = end?.reason ?? null;
+        entries.push({
+            kind: "ask",
+            ts: t.ts,
+            tabId: t.tabId,
+            name: nameOf(t.tabId),
+            question,
+            answer: t.answer,
+            chunk,
+        });
     }
-    return entries;
+    return entries.filter((x) => !paired.has(x));
 }
 
 // how long the worker has been in its state, when the roster says
@@ -234,15 +302,14 @@ function agentSince(a: AgentVM, now: number): number | null {
     return a.idleSince ?? null;
 }
 
-function workerPins(i: TimelineInput, events: EffortEvent[], starts: WorkerStart[]): PinnedLine[] {
+// a worker is live until its newest turn event is an end: an answer starts its next turn
+function workerPins(i: TimelineInput, turns: WorkerTurn[], starts: WorkerStart[]): PinnedLine[] {
     if (i.conductorTab == null) {
         return [];
     }
-    const ended = new Set(
-        events.flatMap((ev) => (ev.kind === EV.workerEnded ? [WORKER_ENDED.exec(ev.text ?? "")?.[1]] : []))
-    );
+    const newest = new Map(turns.map((t) => [t.tabId, t.kind]));
     return i.workers
-        .filter((a) => a.parentTabId === i.conductorTab && !ended.has(a.id))
+        .filter((a) => a.parentTabId === i.conductorTab && newest.get(a.id) !== "ended")
         .map((a) => {
             const start = starts.find((s) => s.tabId === a.id);
             return {
@@ -329,8 +396,9 @@ export function hubTimeline(i: TimelineInput): HubTimeline {
     // a manual initiative's timeline holds its notes and its runs only
     if (e.autonomy?.conductor) {
         const starts = workerStarts(events);
-        entries.push(...workerEntries(e, events, starts), ...planEntries(e, events), ...autonomyEntries(events));
-        pinned.push(...workerPins(i, events, starts));
+        const turns = workerTurns(events);
+        entries.push(...workerEntries(e, turns, starts), ...planEntries(e, events), ...autonomyEntries(events));
+        pinned.push(...workerPins(i, turns, starts));
     }
     entries.sort(newestFirst);
     const isFresh = (x: TimelineEntry) => i.seenTs == null || x.ts > i.seenTs;
