@@ -26,7 +26,9 @@ const SOLO_ID = "motion-agent-solo";
 const SOLO_PATH = "C:/motion-agent/solo.jsonl";
 // claude's tail read (sessionstranscript.ts TAIL_LINES): a reread returning this many lines may be cut off
 const TAIL_LINES = 2000;
-// a live session is reread every LIVE_REFRESH_MS (5s); wait past one
+// a live session is reread every LIVE_REFRESH_MS (5s); the scenario's mount rereads every FAST_REREAD_MS, and the step
+// waits past one tick on a loaded machine
+const FAST_REREAD_MS = 250;
 const REREAD_MS = 8000;
 
 const LIB = `
@@ -511,8 +513,22 @@ async function sessionDetailSteps(h, rec) {
             task: "Motion session", tokenstotal: 0, lastactivets: t0, resumecommand: "", transcriptpath: ${JSON.stringify(SOLO_PATH)},
             status: "working", startedts: t0 - 600000, durationms: 600000, events: [], live: true, needsAttention: false,
         };
-        const host = await mount("app/view/agents/sessionsdetail.tsx", "SoloDetail", { model, session }, { style: ${JSON.stringify(DETAIL_STYLE)} });
-        if (!(await until(() => flat(host).includes("motion reply"), 4000))) return { error: "no transcript", text: flat(host) };
+        // the detail's live reread is a LIVE_REFRESH_MS interval; the one it starts on mount ticks every
+        // FAST_REREAD_MS instead, so the reread step waits a short tick, not 5s. Only that one interval is changed
+        const { LIVE_REFRESH_MS } = await mod("app/view/agents/sessionstranscript.ts");
+        const realSetInterval = window.setInterval;
+        window.setInterval = (fn, ms, ...rest) => {
+            if (ms !== LIVE_REFRESH_MS) return realSetInterval(fn, ms, ...rest);
+            window.setInterval = realSetInterval;
+            return realSetInterval(fn, ${FAST_REREAD_MS}, ...rest);
+        };
+        let host;
+        try {
+            host = await mount("app/view/agents/sessionsdetail.tsx", "SoloDetail", { model, session }, { style: ${JSON.stringify(DETAIL_STYLE)} });
+            if (!(await until(() => flat(host).includes("motion reply"), 4000))) return { error: "no transcript", text: flat(host) };
+        } finally {
+            window.setInterval = realSetInterval;
+        }
         if (host.querySelector("[data-sessions-earlier]")) return { error: "Show earlier turns at mount" };
 
         const ew = watchAdded((n) => (host.contains(n) && n.matches("[data-sessions-earlier]") ? n : null));
