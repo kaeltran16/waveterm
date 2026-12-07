@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -25,6 +26,7 @@ const (
 	Action_KeepGoing = "keepgoing"
 	Action_Stop      = "stop"
 	Action_Finish    = "finish"
+	Action_Standing  = "standing"
 	Action_Ack       = "ack"
 	// leave makes the initiative ordinary again from any state; the server drops the record, so Apply never sees it
 	Action_Leave = "leave"
@@ -41,6 +43,11 @@ const (
 	// the check-in's answers, as the conductor's line and the initiative's event say them
 	checkInKeepGoing = "keep going"
 	checkInStop      = "stop"
+
+	// the conductor's status is a card, not a report: these keep it short
+	standingMaxPoints = 3
+	standingMaxLabel  = 12
+	standingMaxText   = 200
 )
 
 // ErrState is an action the initiative's current state does not take.
@@ -54,7 +61,10 @@ var allowedFrom = map[string][]string{
 	Action_KeepGoing: {waveobj.EffortAuto_CheckIn},
 	Action_Stop:      {waveobj.EffortAuto_CheckIn},
 	Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
-	Action_Ack:       {waveobj.EffortAuto_Done},
+	// every state with a conductor at work: not the kickoff, which holds no status yet, and not done
+	Action_Standing: {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn, waveobj.EffortAuto_Usage,
+		waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review},
+	Action_Ack: {waveobj.EffortAuto_Done},
 }
 
 // Facts is what an action reads beyond the record.
@@ -62,7 +72,9 @@ type Facts struct {
 	Chunks  int    // the initiative's chunk total
 	Landing string // handoff
 	Done    string // handoff: the done line
-	Now     int64
+	// Standing is the status a standing action sets; Apply keeps a trimmed copy stamped with Now
+	Standing *waveobj.EffortStanding
+	Now      int64
 }
 
 // Line is a line owed to the conductor.
@@ -89,6 +101,13 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		return "", fmt.Errorf("%w: cannot %s an initiative that is %s", ErrState, action, a.State)
 	}
 	switch action {
+	case Action_Standing:
+		s, err := checkStanding(f.Standing)
+		if err != nil {
+			return "", err
+		}
+		s.Ts = f.Now
+		a.Standing = s
 	case Action_Handoff:
 		if err := checkHandoff(f); err != nil {
 			return "", err
@@ -114,6 +133,56 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		a.Acked = true
 	}
 	return "", nil
+}
+
+// checkStanding validates a status that came from a model and returns it trimmed, as a copy.
+func checkStanding(in *waveobj.EffortStanding) (*waveobj.EffortStanding, error) {
+	if in == nil {
+		return nil, standingErr("headline", "is empty")
+	}
+	headline, err := standingLine("headline", in.Headline, standingMaxText, true)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.Points) > standingMaxPoints {
+		return nil, standingErr("points", "holds %d, at most %d", len(in.Points), standingMaxPoints)
+	}
+	out := &waveobj.EffortStanding{Headline: headline}
+	for i, p := range in.Points {
+		field := fmt.Sprintf("points[%d]", i+1)
+		label, err := standingLine(field+" label", p.Label, standingMaxLabel, true)
+		if err != nil {
+			return nil, err
+		}
+		text, err := standingLine(field+" text", p.Text, standingMaxText, true)
+		if err != nil {
+			return nil, err
+		}
+		out.Points = append(out.Points, waveobj.EffortStandingPoint{Label: label, Text: text})
+	}
+	if out.Risk, err = standingLine("risk", in.Risk, standingMaxText, false); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// standingLine is one field of a status: a single line of at most max runes, trimmed.
+func standingLine(field, s string, max int, required bool) (string, error) {
+	if strings.ContainsAny(s, "\r\n") {
+		return "", standingErr(field, "must be one line")
+	}
+	s = strings.TrimSpace(s)
+	if s == "" && required {
+		return "", standingErr(field, "is empty")
+	}
+	if n := utf8.RuneCountInString(s); n > max {
+		return "", standingErr(field, "is %d characters, at most %d", n, max)
+	}
+	return s, nil
+}
+
+func standingErr(field, format string, args ...any) error {
+	return fmt.Errorf("EC-AUTO-STANDING: %s %s", field, fmt.Sprintf(format, args...))
 }
 
 func checkHandoff(f Facts) error {

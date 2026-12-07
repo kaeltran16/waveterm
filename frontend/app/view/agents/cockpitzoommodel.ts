@@ -6,7 +6,14 @@
 
 import { defaultRun, waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
 import { bareEffortId } from "./initiativecards";
-import { tabKey, tabWaiting, type WaitInput, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
+import {
+    handedOff,
+    tabKey,
+    tabWaiting,
+    type WaitInput,
+    type WorkspaceState,
+    type WorkspaceTab,
+} from "./workspacemodel";
 
 export interface ZoomTabs {
     tabs: WorkspaceTab[];
@@ -22,7 +29,8 @@ function chunkIndex(efforts: ReadonlyMap<string, Effort>, ref: RunEffortRef): nu
 
 // A Run tab per listed run and an Initiative tab per initiative those runs work on, its open chunk the default run's
 // when that run is in it, else its newest run's. A chunk the tab already has open stays. efforts is the cached
-// initiative detail, keyed by oref. A conductor's zoom shows only its initiative: its runs live on their own rows.
+// initiative detail, keyed by oref. A conductor's zoom shows only its initiative: its runs live on their own rows. Once
+// handed off, its Conductor tab comes first and shows.
 export function zoomTabs(
     session: CockpitSession,
     waits: Record<string, RunWait | null>,
@@ -30,8 +38,13 @@ export function zoomTabs(
     ws: WorkspaceState
 ): ZoomTabs {
     if (session.initiative != null) {
-        const tab: WorkspaceTab = { kind: "initiative", effortId: bareEffortId(session.initiative.oref) };
-        return { tabs: [tab], activate: tabKey(tab) };
+        const effortId = bareEffortId(session.initiative.oref);
+        const tab: WorkspaceTab = { kind: "initiative", effortId };
+        if (!handedOff(session.initiative)) {
+            return { tabs: [tab], activate: tabKey(tab) };
+        }
+        const conductor: WorkspaceTab = { kind: "conductor", effortId };
+        return { tabs: [conductor, tab], activate: tabKey(conductor) };
     }
     const runs = session.runs;
     const first = defaultRun(runs, waits);

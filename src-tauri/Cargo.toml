@@ -30,3 +30,8 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 # in the tree via Tauri/wry so no duplicate copy is pulled.
 webview2-com = "=0.39.1"
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
+
+# release turns incremental off, so every frontend change re-codegened all the tauri code this crate
+# monomorphizes (~48 s); incremental reuses the unchanged units (~14 s). dependencies stay non-incremental
+[profile.release.package.wave-tauri]
+incremental = true

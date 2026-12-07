@@ -20,6 +20,7 @@
     "active": true,
     "targets": ["nsis"],
     "icon": ["icons/icon.ico"],
+    "windows": { "nsis": { "compression": "none" } },
     "resources": {
       "../dist/bin/wavesrv.x64.exe": "bin/wavesrv.x64.exe",
       "../dist/bin/wsh-*-windows.x64.exe": "bin/"

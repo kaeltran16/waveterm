@@ -221,7 +221,8 @@ const ws = (h) =>
         return { tabs: s.tabs.map((t) => t.kind === "file" ? "file:" + t.path : t.kind), active: s.active };`
     );
 
-// cond-work focused on the Agent surface with its Initiative tab in front
+// cond-work focused on the Agent surface with its Initiative tab in front. Its first focus seeds the Conductor tab in
+// front, so the Initiative tab opens once that has landed
 const showCond = (h, f) =>
     agentPage(
         h,
@@ -229,6 +230,7 @@ const showCond = (h, f) =>
         const model = agentsModel();
         globalStore.set(model.focusIdAtom, ${JSON.stringify(COND)});
         globalStore.set(model.surfaceAtom, "agent");
+        await until(() => globalStore.get(W.workspaceAtom(${JSON.stringify(COND)})).tabs.some((t) => t.kind === "conductor"), ${WAIT_MS});
         W.openWorkspaceTab(${JSON.stringify(COND)}, { kind: "initiative", effortId: ${JSON.stringify(f.effortId)} });
         return true;`
     );

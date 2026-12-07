@@ -22,6 +22,7 @@ import {
 import { sendBrainstorm } from "./brainstormsend";
 import type { BrainstormState } from "./brainstormstore";
 import { isFinalStageId } from "./finalstage";
+import { AUTONOMY_KICKOFF } from "./kickoffmodel";
 import { isPiPickerCommand, PI_HARNESS } from "./picommands";
 import { isEndedWorkerId } from "./runlineage";
 import { runtimeMeta } from "./runtimemeta";
@@ -79,10 +80,20 @@ export function askDocked(agent: AgentVM): boolean {
 // the talk phase's design card already says what it waits on (a guess to confirm)
 export type BrainstormRoute = { kind: "talk"; n: number } | { kind: "builder" } | { kind: "line"; hint: boolean };
 
-// null while the pane's view is working (a sent line not yet taken included), once a run started, or with no
-// brainstorm: the box is then the normal one. The judge's wait routes to its question, since an answer stops it
-export function brainstormRoute(s: BrainstormState | null, check: BuilderCheckView): BrainstormRoute | null {
+// null while the pane's view is working (a sent line not yet taken included), once a run started, once a kickoff's
+// initiative moved on from it (autonomy: brainstormWaitOf's), or with no brainstorm: the box is then the normal one.
+// The judge's wait routes to its question, since an answer stops it
+export function brainstormRoute(
+    s: BrainstormState | null,
+    check: BuilderCheckView,
+    autonomy?: string
+): BrainstormRoute | null {
     if (s == null || s.removed || s.file == null) {
+        return null;
+    }
+    // a handed-off kickoff's file stays done and open, so a line routed to it would go to a brainstorm that is over:
+    // the conductor never answers it, and the next line, sent while that one reads as pending, is the one it gets
+    if (s.file.kickoff != null && autonomy != null && autonomy !== AUTONOMY_KICKOFF) {
         return null;
     }
     const f = shownFile(s.file, s.sent);

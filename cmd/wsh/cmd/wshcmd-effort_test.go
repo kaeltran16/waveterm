@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -225,6 +226,37 @@ func TestEffortFinishData(t *testing.T) {
 	}
 	for name, args := range map[string][3]string{"no report": {"", "s", "blk-1"}, "no summary": {"r.md", " ", "blk-1"}, "no terminal": {"r.md", "s", ""}} {
 		if _, err := effortFinishData("effort:3f81", args[0], args[1], args[2]); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+func TestEffortStandingData(t *testing.T) {
+	if !hasSub(effortCmd, "standing") {
+		t.Fatal("`effort standing` subcommand is not registered")
+	}
+	got, err := effortStandingData("effort:3f81", " two chunks out ", []string{"tests: one flaky", " docs :done: all"}, " the merge ", "blk-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := wshrpc.CommandEffortAutoData{EffortOID: "effort:3f81", Action: "standing", SourceBlock: "block:blk-1", Standing: &waveobj.EffortStanding{
+		Headline: "two chunks out", Risk: "the merge",
+		Points: []waveobj.EffortStandingPoint{{Label: "tests", Text: "one flaky"}, {Label: "docs", Text: "done: all"}}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("data = %+v, want %+v", got, want)
+	}
+	for name, c := range map[string]struct {
+		headline string
+		points   []string
+		blockId  string
+	}{
+		"no headline":    {"", nil, "blk-1"},
+		"no label split": {"h", []string{"no split here"}, "blk-1"},
+		"an empty label": {"h", []string{": text"}, "blk-1"},
+		"an empty text":  {"h", []string{"label:  "}, "blk-1"},
+		"no terminal":    {"h", nil, ""},
+	} {
+		if _, err := effortStandingData("effort:3f81", c.headline, c.points, "", c.blockId); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}

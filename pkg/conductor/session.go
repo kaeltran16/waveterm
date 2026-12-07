@@ -32,6 +32,13 @@ const (
 	compactTimeout = 5 * time.Minute
 	// deliverTimeout bounds a delivery made outside a caller's context
 	deliverTimeout = time.Minute
+	// expiryCompactLead is how long before its prompt cache expires an idle conductor is compacted: a wake past the
+	// expiry re-writes its whole context at the cache-write rate, while the compaction still reads it cached. Five
+	// ticks of slack, since the cache's clock starts at the last request, a little before the idle status.
+	expiryCompactLead = 5 * time.Minute
+	// expiryCompactMinTokens is the context under which that compaction frees too little to pay for itself: a
+	// compacted conductor starts again at ~40-60k tokens
+	expiryCompactMinTokens = 100_000
 )
 
 func nowMs() int64 { return time.Now().UnixMilli() }
@@ -55,6 +62,9 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	// a share reported while a compaction runs still measures the context it replaces
 	if data.Usage != nil && st.compactSent == 0 {
 		st.ctxPct = data.Usage.ContextPct
+		if data.Usage.ContextMax > 0 {
+			st.ctxMax = data.Usage.ContextMax
+		}
 		if st.shareCheck == shareInTurn {
 			st.checkShare(oid)
 		}
@@ -220,7 +230,15 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 		// before the idle stop below: the line is delivered first, and the sweep it starts is a turn
 		oweIdle(ctx, oid, s, st)
 	}
-	if !deliverLocked(ctx, oid) || !running || !idleTooLong(ctx, s) {
+	if !deliverLocked(ctx, oid) || !running {
+		return
+	}
+	if expiryCompactDue(e.Autonomy, s, st) {
+		sendCompact(s.blockId)
+		st.compacting(false)
+		return
+	}
+	if !idleTooLong(ctx, s) {
 		return
 	}
 	// past the prompt cache's lifetime a resume costs no more than staying alive
@@ -280,6 +298,21 @@ func runLive(ctx context.Context, oid string) bool {
 func idleTooLong(ctx context.Context, s *session) bool {
 	status := orchestrate.LatestAgentStatus(s.blockId, s.tabId)
 	return time.Since(time.UnixMilli(status.Ts)) >= consult.LongSessionCacheLife && atRest(ctx, s)
+}
+
+// expiryCompactDue reports a handed-off claude conductor of an auto initiative, at its prompt, whose prompt cache is
+// about to expire over a context worth compacting. One already compacted reports a share under the floor, so it is
+// not compacted again.
+func expiryCompactDue(a *waveobj.EffortAutonomy, s *session, st *sessionState) bool {
+	if !handedOffClaude(a) || a.State != waveobj.EffortAuto_Auto || st.compactSent != 0 || st.booting {
+		return false
+	}
+	if st.ctxPct/100*float64(st.ctxMax) < expiryCompactMinTokens {
+		return false
+	}
+	idleFor := time.Since(time.UnixMilli(orchestrate.LatestAgentStatus(s.blockId, s.tabId).Ts))
+	cacheLife := consult.LongSessionCacheLife
+	return idleFor >= cacheLife-expiryCompactLead && idleFor < cacheLife && s.atPrompt()
 }
 
 // atRest reports a conductor whose end cuts nothing off: at its prompt with no background task a stop would kill, or

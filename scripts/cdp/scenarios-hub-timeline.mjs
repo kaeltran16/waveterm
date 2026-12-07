@@ -8,8 +8,8 @@
 // of a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark (briefingCursorAtom) is set an
 // hour back, so what moved since is fresh; teardown puts the user's mark back.
 //
-// Steps: timeline (board HubPane), nothing-fresh, paused (board HubPaused), alone-600 (board InitTimeline), open-run,
-// chunk-link.
+// Steps: timeline (board HubPane), ask-and-why, nothing-fresh, paused (board HubPaused), alone-600 (board
+// InitTimeline), open-run, chunk-link.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -37,6 +37,10 @@ const PARKED = ["Check-in card copy", "Retry budget for the lane merge"];
 const HELD_OID = "c0d0b001-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 const BRANCH = "arc/conductor-mode";
 const OLD_WORKER = "c0d0b002-old-worker";
+// the old worker asked at its turn end and the conductor answered it; the worker's call carries a why
+const ASKED = "Take the lane lock in the merge, or retry it?";
+const ANSWERED = "Take the lane lock: a retry hides the race.";
+const WHY = "it reads them while the gate run builds.";
 // a run the conductor started that no chunk names: the timeline reads every loaded run, not the chunks' workrefs
 const LOOSE_OID = "c0d0b004-1a2b-4c3d-8e4f-5a6b7c8d9e00";
 // the channel the fixture's runs are loaded under, apart from any real one
@@ -115,7 +119,7 @@ function working(f, now) {
         }),
         chunk(WORKER_CHUNK, "active", {
             workrefs: [{ kind: "agent", oref: `agent:${WORKER}`, ts: now - 8 * MIN }],
-            notes: [note(now - 7 * MIN, "Put the flake logs to a worker: it reads them while the gate run builds.")],
+            notes: [note(now - 7 * MIN, `Put the flake logs to a worker. Why: ${WHY}`)],
         }),
         chunk("Lane merge flake", "pending"),
         chunk("Conductor guide in the docs", "pending"),
@@ -123,6 +127,8 @@ function working(f, now) {
     const events = [
         ...f.landed.map((r, i) => ({ ts: r.completedts, kind: "chunk-done", label: LANDED_TITLES[i] })),
         { ts: now - 100 * MIN, kind: "worker-started", label: "Lane merge flake", text: `${OLD_WORKER} Reproduce the lane merge flake` },
+        { ts: now - 90 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · ${ASKED}` },
+        { ts: now - 88 * MIN, kind: "worker-answered", label: "Lane merge flake", text: `${OLD_WORKER} ${ANSWERED}` },
         { ts: now - 80 * MIN, kind: "worker-ended", label: "Lane merge flake", text: `${OLD_WORKER} done · The flake is a lock race in the lane merge.` },
         { ts: now - 8 * MIN, kind: "worker-started", label: WORKER_CHUNK, text: `${WORKER} ${WORKER_CHUNK}` },
     ];
@@ -242,6 +248,8 @@ const READ = `(() => {
             divider: c.querySelector("[data-hub-timeline-divider]") != null,
             state: c.querySelector("[data-hub-timeline-card]")?.dataset.hubTimelineState ?? null,
             chunk: c.querySelector("[data-hub-timeline-chunk]")?.dataset.hubTimelineChunk ?? null,
+            why: flat(c.querySelector("[data-hub-timeline-why]")) || null,
+            answer: flat(c.querySelector("[data-hub-timeline-answer]")) || null,
             text: flat(c),
         })),
     };
@@ -338,6 +346,29 @@ export const HUB_TIMELINE_SCENARIOS = [
                     o.newLabel === `${fresh} new` &&
                     o.switch.find((s) => s.view === "timeline")?.selected === true;
                 return [ok, { view: o?.view, band: o?.band, pins: o?.pins, held, loose, retry, divider, fresh, newLabel: o?.newLabel, feed: feed.map((e) => `${e.isNew ? "*" : " "}${e.kind}:${e.state ?? ""}`) }];
+            });
+
+            await step(`${NAME}: ask-and-why`, async () => {
+                // the answered turn end reads as one ask card holding the question and the answer, and is not drawn
+                // again as a worker end; the call's why sits under its decision
+                await agentPage(h, `document.querySelector("[data-hub-initiative-view] [data-hub-timeline-entry=ask]")?.scrollIntoView({ block: "center" }); await nap(${SETTLE_MS}); return true;`);
+                const o = await read(h);
+                await h.shot(SHOT(4, "ask-and-why"));
+                const feed = o?.feed ?? [];
+                const asks = feed.filter((e) => e.kind === "ask");
+                const ask = asks[0];
+                const call = feed.find((e) => e.kind === "call" && e.why != null);
+                const askedEnd = feed.some((e) => e.kind === "worker" && e.text.includes(ASKED));
+                const ok =
+                    asks.length === 1 &&
+                    ask.state === "answered" &&
+                    ask.text.includes(ASKED) &&
+                    ask.answer === `Conductor: ${ANSWERED}` &&
+                    !askedEnd &&
+                    call?.why === WHY &&
+                    call.text.includes("Put the flake logs to a worker.") &&
+                    !call.text.includes("Why:");
+                return [ok, { asks, call, askedEnd }];
             });
 
             await step(`${NAME}: nothing-fresh`, async () => {

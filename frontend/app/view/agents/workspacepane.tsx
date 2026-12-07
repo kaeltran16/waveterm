@@ -30,6 +30,7 @@ import {
     LayoutDashboard,
     Lightbulb,
     ListChecks,
+    LocateFixed,
     Maximize2,
     Minimize2,
     PanelRight,
@@ -61,6 +62,7 @@ import type { RunWait } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { runTabDot, tabNeeds, type TabDot } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
+import { ConductorTab } from "./conductortab";
 import { bareEffortId } from "./initiativecards";
 import { JudgePane } from "./judgepane";
 import { useRunInfo } from "./runlineagestore";
@@ -72,6 +74,7 @@ import { DocsTab } from "./workspacedocstab";
 import { FileTab } from "./workspacefiletab";
 import { FinalTab } from "./workspacefinaltab";
 import { InitiativeTab } from "./workspaceinitiativetab";
+import { useWaitCardCount } from "./workspaceoverview";
 import {
     DEFAULT_PANE_PX,
     HUB_PANE,
@@ -104,6 +107,7 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
     file: Code,
     docs: FileText,
     initiative: Flag,
+    conductor: LocateFixed,
     brainstorm: Lightbulb,
     canvas: LayoutDashboard,
     board: Shapes,
@@ -279,12 +283,21 @@ function useWaitInput(model: AgentsViewModel, agent: AgentVM | null): WaitInput 
     const brainstorm = useAtomValue(agent ? brainstormAtom(agent.id) : NO_BRAINSTORM);
     const runs = useAtomValue(model.lineageAtom).runs;
     // the header's rule: the brainstorm asks while the agent waits on a question or press its file holds
-    const autonomy = useAtomValue(conductorsAtom)[agent?.id]?.autonomy?.state;
+    const conducted = useAtomValue(conductorsAtom)[agent?.id];
+    const autonomy = conducted?.autonomy?.state;
     const brainstormAsking = agent?.state === "asking" && brainstormWaitOf(brainstorm, agent, autonomy) != null;
     const failedFinals = Object.values(runs)
         .filter((r) => r.dag?.final?.state === "failed")
         .map((r) => r.runId);
-    return { runAsks, brainstormAsking, failedFinals, kickoffEffort: brainstorm?.file?.kickoff?.effort ?? null };
+    const conductedEffort = useAtomValue(effortDetailAtom).get(conducted?.oref ?? "");
+    const conductorWaits = useWaitCardCount(model, conductedEffort);
+    return {
+        runAsks,
+        brainstormAsking,
+        failedFinals,
+        kickoffEffort: brainstorm?.file?.kickoff?.effort ?? null,
+        conductorWaits,
+    };
 }
 
 function ResizeHandle({
@@ -636,6 +649,8 @@ function TabBody({
                 <DocsTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "initiative" ? (
                 <InitiativeTab model={model} agent={agent} tab={tab} />
+            ) : tab.kind === "conductor" ? (
+                <ConductorTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "brainstorm" ? (
                 <BrainstormPane model={model} agent={agent} inTab />
             ) : tab.kind === "board" ? (

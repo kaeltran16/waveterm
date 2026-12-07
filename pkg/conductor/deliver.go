@@ -69,6 +69,8 @@ var (
 
 type sessionState struct {
 	ctxPct float64
+	// ctxMax is the session's context window in tokens, 0 before its status line reported one
+	ctxMax int
 	// compactSent is when a compaction was sent, 0 when none is outstanding; compactWorked that its turn began
 	compactSent   int64
 	compactWorked bool

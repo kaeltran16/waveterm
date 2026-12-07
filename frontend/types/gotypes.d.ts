@@ -1212,6 +1212,7 @@ declare global {
         failedif?: string;
         report?: string;
         summary?: string;
+        standing?: EffortStanding;
         sourceblock?: string;
     };
 
@@ -2723,6 +2724,7 @@ declare global {
         merge?: RunLand;
         acked?: boolean;
         startedts?: number;
+        standing?: EffortStanding;
     };
 
     // waveobj.EffortChunk
@@ -2823,6 +2825,20 @@ declare global {
         kind?: string;
         oref?: string;
         wakets?: number;
+    };
+
+    // waveobj.EffortStanding
+    type EffortStanding = {
+        headline: string;
+        points?: EffortStandingPoint[];
+        risk?: string;
+        ts: number;
+    };
+
+    // waveobj.EffortStandingPoint
+    type EffortStandingPoint = {
+        label: string;
+        text: string;
     };
 
     // wshrpc.EffortSummary

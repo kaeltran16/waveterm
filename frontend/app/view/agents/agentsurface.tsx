@@ -55,7 +55,7 @@ import { RenderedView, useUnflipOnPrompt } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
-import { paneShape } from "./workspacemodel";
+import { handedOff, paneShape } from "./workspacemodel";
 import { WorkspacePane } from "./workspacepane";
 import { seedConductorRow, seedFinishedRow, workspaceAtom, workspaceWidthAtom } from "./workspacestore";
 
@@ -130,17 +130,19 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     // a row's first focus this session opens its tabs: a finished row's once its lineage places it, a conductor's
     // initiative once the efforts load
     const lineage = useAtomValue(model.lineageAtom);
-    const conductorEffort = useAtomValue(conductorsAtom)[agent?.id ?? ""]?.oref;
+    const conducted = useAtomValue(conductorsAtom)[agent?.id ?? ""];
+    const conductorEffort = conducted?.oref;
+    const conductorHandedOff = handedOff(conducted);
     useEffect(() => {
         if (agent == null) {
             return;
         }
         if (conductorEffort != null) {
-            seedConductorRow(agent.id, bareEffortId(conductorEffort));
+            seedConductorRow(agent.id, bareEffortId(conductorEffort), conductorHandedOff);
         } else {
             seedFinishedRow(agent.id, lineage);
         }
-    }, [agent?.id, lineage, conductorEffort]);
+    }, [agent?.id, lineage, conductorEffort, conductorHandedOff]);
 
     // the stage's row becomes its verifier's session once that is in the roster, and the focus goes with the row
     const stageFocusId = stage ? finalRowFocusId(stage.run, agents) : undefined;
