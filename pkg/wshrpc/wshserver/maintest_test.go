@@ -21,7 +21,8 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-var testVaultDir string
+// testTmpDir is the process-wide temp dir TestMain removes at exit
+var testVaultDir, testTmpDir string
 
 // TestMain points the wave data dir at a throwaway temp dir and initializes the wstore SQLite DB
 // (running the embedded migrations) so the resolver/dispatch tests can exercise routing to the
@@ -31,6 +32,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	testTmpDir = dir
 	wavebase.DataHome_VarCache = dir
 	// the transcript, session and usage readers all resolve under the home dir: against the real one a run
 	// globbed ~/.claude/projects for 11 lookups and opened 229 of the user's transcripts

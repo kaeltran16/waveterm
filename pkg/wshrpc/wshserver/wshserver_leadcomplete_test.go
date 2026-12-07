@@ -52,14 +52,8 @@ func (f *leadCompleteFixture) write(t *testing.T, rel, content string) {
 // cancelled earlier attempt left in the project tree
 func newLeadCompleteFixture(t *testing.T) *leadCompleteFixture {
 	ctx := context.Background()
-	f := &leadCompleteFixture{projectDir: t.TempDir()}
-	useTestWorktreeRoot(t)
-	f.git(t, "init", "-b", "main")
-	f.git(t, "config", "user.email", "t@test")
-	f.git(t, "config", "user.name", "t")
-	f.write(t, "base.txt", "base\n")
-	f.git(t, "add", ".")
-	f.git(t, "commit", "-m", "base")
+	projectDir, _ := newLandingRepo(t)
+	f := &leadCompleteFixture{projectDir: projectDir}
 	base := f.git(t, "rev-parse", "HEAD")
 
 	ch, err := wstore.CreateChannel(ctx, "lead-complete", f.projectDir)

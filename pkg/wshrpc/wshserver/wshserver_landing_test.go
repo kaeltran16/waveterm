@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,28 +23,57 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// newLandingRepo is a git project with one commit on main.
+var landingRepoTemplate struct {
+	once sync.Once
+	dir  string
+}
+
+// gitIn runs git in dir and returns its trimmed output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newLandingRepo is a git project with one commit on main. It copies a repo built once per test process: building
+// each took six git launches, a fifth of the package's.
 func newLandingRepo(t *testing.T) (string, func(args ...string) string) {
 	t.Helper()
+	landingRepoTemplate.once.Do(func() {
+		dir, err := os.MkdirTemp(testTmpDir, "repo-template-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "init", "-b", "main")
+		gitIn(t, dir, "config", "user.email", "t@test")
+		gitIn(t, dir, "config", "user.name", "t")
+		// each commit would otherwise launch a `git maintenance run --auto`
+		gitIn(t, dir, "config", "maintenance.auto", "false")
+		if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "add", ".")
+		gitIn(t, dir, "commit", "-m", "base")
+		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		landingRepoTemplate.dir = dir
+	})
+	if landingRepoTemplate.dir == "" {
+		t.Fatal("the repo template failed to build in an earlier test")
+	}
 	dir := t.TempDir()
 	useTestWorktreeRoot(t)
-	execGit := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	execGit("init", "-b", "main")
-	execGit("config", "user.email", "t@test")
-	execGit("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(landingRepoTemplate.dir)); err != nil {
 		t.Fatal(err)
 	}
-	execGit("add", ".")
-	execGit("commit", "-m", "base")
-	return dir, execGit
+	return dir, func(args ...string) string {
+		t.Helper()
+		return gitIn(t, dir, args...)
+	}
 }
 
 // a lead's bare `wsh jarvis complete` records the landing branch's tip, not the checkout's head, which is
