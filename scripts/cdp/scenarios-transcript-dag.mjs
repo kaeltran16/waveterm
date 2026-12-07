@@ -3,16 +3,14 @@
 // opened `wsh jarvis dag status` step shows, each drawn from argv and the seeded dag and run (wshcards-dag.tsx).
 // The compact checks run at a card's width; the last step's run was never seeded, so its card stands on argv.
 
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, until, user, waitSeam } from "./transcript-fixture.mjs";
 
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
 const M = 60 * S;
 // an opened step's body settles before a step reads it
 const MOTION_MS = 600;
-// a fetch for a run that does not exist has failed by then
+// a fetch for a run that does not exist has failed by then: the cap of the wait for its load error
 const FETCH_FAIL_MS = 3_000;
 const WIDTH = 736;
 const COMPACT_WIDTH = 380;
@@ -383,7 +381,7 @@ const includesAll = (text, parts) => text != null && parts.every((p) => text.inc
 
 async function openStatus(h) {
     const clicked = await h.ev(OPEN_STATUS_STEP);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     return { clicked, view: await h.ev(STATUS_STATE) };
 }
 
@@ -507,7 +505,7 @@ async function fullSteps(h) {
     });
 
     await show(h, "runMissing");
-    await sleep(FETCH_FAIL_MS);
+    await until(h, `(${cardState("jarvis-complete")})?.[0]?.loadError != null`, FETCH_FAIL_MS);
     const [missing] = (await h.ev(cardState("jarvis-complete"))) ?? [];
     await h.shot("cdp-shots/transcript-dag-run-missing.png");
     steps.push({

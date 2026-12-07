@@ -4,15 +4,13 @@
 // Each check runs at the Rendered column's width; the cards also run at a card's (compact).
 
 import { APP_MOD } from "./scenarios-shared.mjs";
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript as showFixture, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript as showFixture, user, waitSeam } from "./transcript-fixture.mjs";
 
 // every fixture is a finished turn, so its steps and cards sit behind the turn's fold
 async function showTranscript(h, opts) {
     await showFixture(h, opts);
     await openFolds(h);
 }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
@@ -220,7 +218,7 @@ async function rosterErrorStep(h) {
     try {
         await showTranscript(h, { ...fixtures.agentsListNotLoaded, width: COLUMN, active: false });
         await h.ev(clickFirstStep);
-        await sleep(MOTION_MS);
+        await settle(h, MOTION_MS);
         const text = await h.ev(LIST_VIEW_TEXT);
         await h.shot("cdp-shots/transcript-agents-list-not-loaded.png");
         return {
@@ -240,7 +238,7 @@ async function listSteps(h) {
     const steps = [];
     await showTranscript(h, { ...fixtures.agentsList, width: COLUMN, active: false });
     await h.ev(clickFirstStep);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const list = await h.ev(LIST_STATE);
     await h.shot("cdp-shots/transcript-agents-list.png");
     steps.push({
@@ -261,7 +259,7 @@ async function listSteps(h) {
 
     await showTranscript(h, { ...fixtures.agentsListJson, width: COLUMN, active: false });
     await h.ev(clickFirstStep);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const printed = await h.ev(LIST_STATE);
     steps.push({
         step: "agents list --json draws the call's own rows, not the roster, and is not marked as of now",

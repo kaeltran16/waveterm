@@ -9,7 +9,7 @@
 // call's error, a refused command's note, and the Raw output toggle under a wsh view.
 // Cards: a finished turn's diff and test cards draw as their header until clicked; the latest turn's draw open.
 
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript, tool, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, tool, until, user, waitSeam } from "./transcript-fixture.mjs";
 import { isFlexEnd } from "./scenarios-shared.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -18,7 +18,7 @@ const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
 // the fold's motion settles before a step reads it
 const MOTION_MS = 600;
-// past one tick of the running step's elapsed
+// past one tick of the running step's elapsed: the cap of the wait for it to tick
 const TICK_MS = 2_100;
 const RENAME = 'wsh effort rename e-fixture "Retry fix"';
 const RENAME_FAILED = 'wsh effort rename e-missing "Retry fix"';
@@ -240,11 +240,11 @@ async function widthSteps(h, width, compact) {
 
     const closed = await h.ev(FOLD_STATE);
     await h.ev(`document.querySelector(${JSON.stringify(ROOT)}).querySelector('[data-fold]')?.click()`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(FOLD_STATE);
     await h.shot(`cdp-shots/transcript-base-fold-${width}.png`);
     await h.ev(`document.querySelector(${JSON.stringify(ROOT)}).querySelector('[data-fold]')?.click()`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const refolded = await h.ev(FOLD_STATE);
     steps.push({
         step: `${tag} fold: one Worked for line per finished turn; the first reads its N, phrase and +/−, opens on a click and folds again`,
@@ -268,7 +268,7 @@ async function widthSteps(h, width, compact) {
 
     const shut = await h.ev(CHANGE_STATE);
     const second = await h.ev(openNthFold(1));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const boxes = await h.ev(BOX_STATE);
     await h.shot(`cdp-shots/transcript-base-box-${width}.png`);
     steps.push({
@@ -302,7 +302,7 @@ async function widthSteps(h, width, compact) {
 
     await showTranscript(h, { entries: running(), width, compact, active: true });
     const first = await h.ev(RUNNING_STATE);
-    await sleep(TICK_MS);
+    await until(h, `(${RUNNING_STATE})?.elapsed !== ${JSON.stringify(first?.elapsed ?? null)}`, TICK_MS);
     const later = await h.ev(RUNNING_STATE);
     await h.shot(`cdp-shots/transcript-base-running-${width}.png`);
     steps.push({
@@ -337,9 +337,9 @@ const MAIN_STATE = probe(`
 async function mainStep(h) {
     await showTranscript(h, { entries: MAIN, width: 736, renderers: true });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(openStep("Edited"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const s = await h.ev(MAIN_STATE);
     await h.shot("cdp-shots/transcript-base-main.png");
     const step = (t) => s?.steps.find((x) => x.includes(t)) ?? "";
@@ -395,10 +395,10 @@ async function stepsOpenStep(h) {
     await showTranscript(h, { entries: STEPS_OPEN, width: 736, renderers: true });
     // the fold starts closed even with a test card in it; open it, then the other two steps as the board draws them
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const grep = await h.ev(openStep("Searched"));
     const log = await h.ev(openStep("Show the last commit"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const s = await h.ev(STEPS_OPEN_STATE);
     await h.shot("cdp-shots/transcript-base-steps-open.png");
     return {
@@ -461,7 +461,7 @@ async function eventsStep(h) {
     await h.ev(`${R}.querySelectorAll('[data-fold][aria-expanded="false"]').forEach((f) => f.click())`);
     await h.ev(`${R}.querySelector('[data-compaction] button')?.click()`);
     await h.ev(`${R}.querySelector('[data-task-notification] button')?.click()`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const s = await h.ev(EVENTS_STATE);
     await h.shot("cdp-shots/transcript-base-events.png");
     return {
@@ -620,7 +620,7 @@ async function clampModeStep(h) {
     const all = await h.ev(CLAMP_STATE);
     await h.shot("cdp-shots/transcript-base-bubble-clamp.png");
     await h.ev(`${R}.querySelector('[data-user-bubble] [data-clamp-more]')?.click()`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const allOpened = await h.ev(CLAMP_STATE);
     await showTranscript(h, { entries: LONG_TURN, width: 736, renderAll: true, unfold: true });
     const unfolded = await h.ev(CLAMP_STATE);
@@ -657,7 +657,7 @@ const HEREDOC_STATE = probe(`
 async function heredocStep(h) {
     await showTranscript(h, { entries: HEREDOC_TURN, width: 736 });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const s = await h.ev(HEREDOC_STATE);
     await h.shot("cdp-shots/transcript-base-heredoc.png");
     return {
@@ -693,9 +693,9 @@ const BARE_STATE = probe(`
 async function bareCommandStep(h) {
     await showTranscript(h, { entries: BARE_TURN, width: 736 });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     await h.ev(openStep("git status --short"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const s = await h.ev(BARE_STATE);
     await h.shot("cdp-shots/transcript-base-bare-command.png");
     return {
@@ -761,10 +761,10 @@ const CD_STATE = probe(`
 async function cdPreviewStep(h) {
     await showTranscript(h, { entries: CD_TURN, width: 736 });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const closed = await h.ev(CD_STATE);
     await h.ev(openStep("Run the tests"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(CD_STATE);
     await h.shot("cdp-shots/transcript-base-cd-preview.png");
     return {
@@ -798,7 +798,7 @@ async function noticeStep(h) {
     await showTranscript(h, { entries: NOTICE_TURN, width: 736 });
     const closed = await h.ev(NOTICE_STATE);
     await h.ev(`${R}.querySelector('[data-notice] button')?.click()`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(NOTICE_STATE);
     await h.shot("cdp-shots/transcript-base-notice.png");
     const [first, second] = NOTICE_TEXT.split("\n");
@@ -971,10 +971,10 @@ async function stepRowSteps(h) {
     const steps = [];
     await showTranscript(h, { entries: ROWS, width: 736 });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
 
     await h.ev(openStep(RETRY));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const merged = await h.ev(MERGED_STATE);
     await h.shot("cdp-shots/transcript-base-merged-edits.png");
     steps.push({
@@ -1001,7 +1001,7 @@ async function stepRowSteps(h) {
     });
 
     await h.ev(openStep("queue.js"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const edit = await h.ev(failedOf("queue.js"));
     await h.ev(scrollToRow("queue.js"));
     await h.shot("cdp-shots/transcript-base-failed-edit.png");
@@ -1019,7 +1019,7 @@ async function stepRowSteps(h) {
     });
 
     await h.ev(openStep("the release"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const monitor = await h.ev(failedOf("the release"));
     await h.ev(scrollToRow("the release"));
     await h.shot("cdp-shots/transcript-base-failed-monitor.png");
@@ -1030,7 +1030,7 @@ async function stepRowSteps(h) {
     });
 
     await h.ev(openStep(REFUSED_COMMAND));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const refused = await h.ev(REFUSED_STATE);
     await h.ev(scrollToRow(REFUSED_COMMAND));
     await h.shot("cdp-shots/transcript-base-refused.png");
@@ -1120,16 +1120,16 @@ const clickRawToggle = probe(`
 async function rawToggleStep(h) {
     await showTranscript(h, { entries: RAW_TURN, width: 736, seed: RAW_SEED });
     await h.ev(openFold);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     await h.ev(openStep("Show the initiative"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const closed = await h.ev(RAW_STATE);
     const clicked = await h.ev(clickRawToggle);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(RAW_STATE);
     await h.shot("cdp-shots/transcript-base-raw-toggle.png");
     await h.ev(clickRawToggle);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const shut = await h.ev(RAW_STATE);
     return {
         step: "Raw output: under a wsh view it is a toggle (aria-pressed) that reveals the call's recorded output and hides it again",
@@ -1220,7 +1220,7 @@ async function foldedCardSteps(h) {
     });
 
     await h.ev(openNthFold(0));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const heads = await h.ev(CARDS_STATE);
     await h.shot("cdp-shots/transcript-base-cards-headers.png");
     const { diff, test, image } = heads?.first ?? {};
@@ -1247,7 +1247,7 @@ async function foldedCardSteps(h) {
     });
 
     const clicked = [await h.ev(clickCardHead("git-diff")), await h.ev(clickCardHead("test"))];
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const opened = await h.ev(CARDS_STATE);
     await h.ev(probe(`root.querySelector('[data-tool-card="git-diff"]')?.scrollIntoView({ block: "start" }); return true;`));
     await h.shot("cdp-shots/transcript-base-cards-header-click.png");
@@ -1264,7 +1264,7 @@ async function foldedCardSteps(h) {
     });
 
     await h.ev(openNthFold(2));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const last = await h.ev(CARDS_STATE);
     await h.ev(probe(`root.querySelectorAll('[data-tool-card="git-diff"]')[1]?.scrollIntoView({ block: "center" }); return true;`));
     await h.shot("cdp-shots/transcript-base-cards-latest.png");

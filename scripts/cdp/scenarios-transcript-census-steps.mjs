@@ -6,7 +6,7 @@
 // (C6), the command-output gap (C8), no Open full view on a step body, status words (E4), and the user's kept ligatures
 // (decision 3).
 
-import { clearTranscript, HOSTS, openFolds, ROOT, showAt, waitSeam } from "./transcript-fixture.mjs";
+import { clearTranscript, HOSTS, openFolds, ROOT, settle, showAt, waitSeam } from "./transcript-fixture.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const NL = String.fromCharCode(10);
@@ -336,7 +336,7 @@ async function openAll(h) {
     await openFolds(h);
     for (let i = 0; i < OPEN_PASSES; i++) {
         await h.ev(`${R}?.querySelectorAll('[data-step-head][aria-expanded="false"], [data-card-head][aria-expanded="false"]').forEach((b) => b.click())`);
-        await sleep(MOTION_MS);
+        await settle(h, MOTION_MS);
     }
 }
 
@@ -641,7 +641,7 @@ async function narrowedPathStep(h, label, host) {
     await openAll(h);
     const wide = await h.ev(PATHS_STATE);
     await h.ev(`${R}.style.width = '${host.width}px'`);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const narrow = await h.ev(PATHS_STATE);
     const whole = (t) => t != null && t.startsWith(SIEM);
     const segment = (t) => t != null && /^…[\\/]/.test(t);
@@ -723,7 +723,7 @@ async function expandSteps(h, label, host) {
     const before = await h.ev(EXPAND_STATE);
     await h.ev(clickMore("git status --short"));
     await h.ev(clickMore("Run the memadmit tests"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const open = await h.ev(EXPAND_STATE);
     await h.ev(probe(`rowOf('Run the memadmit tests')?.scrollIntoView({ block: "start" }); return true;`));
     await sleep(200);
@@ -733,10 +733,10 @@ async function expandSteps(h, label, host) {
     await sleep(200);
     const lessAt = await h.ev(probe(`return rect(rowOf('git status --short')?.querySelector('[data-more-lines]'))?.top ?? null;`));
     await h.ev(clickMore("git status --short"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const lessThen = await h.ev(probe(`return rect(rowOf('git status --short')?.querySelector('[data-more-lines]'))?.top ?? null;`));
     await h.ev(clickMore("Run the memadmit tests"));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const after = await h.ev(EXPAND_STATE);
     const whole = FAILURE_MESSAGE.join(NL);
     const clamped = FAILURE_MESSAGE.slice(0, CLAMPED_LINES).join(NL);

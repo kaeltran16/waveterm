@@ -8,12 +8,11 @@
 // draws a wake's body flush with its head; rendered keeps the indent. Cut start: a lead's oldest prompt is its run brief
 // only when the entries reach the transcript's start.
 
-import { clearTranscript, HOSTS, prose, ROOT, showAt, user, waitSeam } from "./transcript-fixture.mjs";
+import { clearTranscript, HOSTS, prose, ROOT, settle, showAt, user, waitSeam } from "./transcript-fixture.mjs";
 
 const T0 = Date.UTC(2026, 10, 18, 9, 0, 0);
 const S = 1000;
 const R = `document.querySelector(${JSON.stringify(ROOT)})`;
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const MOTION_MS = 500;
 // the rendered view's body sits ml-6 past the bell; anything under that is no indent
 const RENDERED_INDENT_MIN_PX = 19;
@@ -411,7 +410,7 @@ export const transcriptCensusRows = {
                 detail: JSON.stringify(clamped),
             });
             await h.ev(`${R}?.querySelector('[data-user-bubble] [data-clamp-more]')?.click()`);
-            await sleep(MOTION_MS);
+            await settle(h, MOTION_MS);
             const opened = await h.ev(BUBBLE);
             await h.shot(`cdp-shots/transcript-census-rows-bubble-open-${name}.png`);
             steps.push({

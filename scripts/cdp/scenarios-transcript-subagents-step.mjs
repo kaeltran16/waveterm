@@ -180,19 +180,21 @@ export default function (_kit) {
                 // 4. the parent turns idle with its turn ended: the turn folds, both running background steps under it
                 writeSubagentsFixture(ctx.dir, { turnEnded: true, now: ctx.now });
                 await setParentState(h, ctx, "idle");
-                const heldBoth = (a) =>
+                const held = [S.research.agentId, S.audit.agentId];
+                const folded = `spawned ${FOLDED_SPAWNS} agents`;
+                const heldBoth = (a, ids, line) =>
                     a != null &&
                     a.line.startsWith("Worked for") &&
-                    a.after.includes(S.research.agentId) &&
-                    a.after.includes(S.audit.agentId);
-                await polishWaitFor(h, `(${heldBoth.toString()})(${AFTER_FOLD})`, LIST_WAIT_MS);
+                    ids.every((id) => a.after.includes(id)) &&
+                    a.line.includes(line) &&
+                    !a.line.includes("other tool");
+                // the page has no S, so what the check needs goes in as arguments: a wait that throws runs to its cap
+                await polishWaitFor(h, `(${heldBoth.toString()})(${AFTER_FOLD}, ${JSON.stringify(held)}, ${JSON.stringify(folded)})`, LIST_WAIT_MS);
                 const after4 = await h.ev(AFTER_FOLD);
                 await h.shot("cdp-shots/transcript-subagents-step-4-held.png");
                 rec(
                     "4. the ended turn folds into Worked for, counting its folded Agent calls as spawned agents, both running background steps right under the fold line",
-                    heldBoth(after4) &&
-                        after4.line.includes(`spawned ${FOLDED_SPAWNS} agents`) &&
-                        !after4.line.includes("other tool"),
+                    heldBoth(after4, held, folded),
                     JSON.stringify(after4)
                 );
 
