@@ -45,14 +45,12 @@ import {
     fstWriteRun,
     openCanvasTerminal,
     polishNap,
-    polishReload,
     polishWaitFor,
     pressCanvasKey,
     seedDag,
     seedFinalShots,
     skipStep,
     teardownFixtureRun,
-    waitForProjectInConfig,
     waveService,
 } from "./scenarios-shared.mjs";
 
@@ -593,11 +591,6 @@ export const brainstormMode = {
         try {
             // the pane's way back is checked against the terminal, so the agent opens there
             await pinDefaultView(h, "terminal");
-            // the New run window approve opens needs a registered project; the agent's project label names it
-            await h.rpc("createproject", { name: BS_TOPIC, path: cwd });
-            ctx.project = BS_TOPIC;
-            await waitForProjectInConfig(h, BS_TOPIC);
-            await polishReload(h);
             mkdirSync(dirname(ctx.file), { recursive: true });
             const project = join(cwd, ".superpowers", "design", BS_TOPIC, "project");
             mkdirSync(project, { recursive: true });
@@ -1509,7 +1502,6 @@ export const brainstormMode = {
         // the app's own hide: the main window gaining focus
         await step("hide the popup", () => h.ev(`window.dispatchEvent(new Event("focus"))`));
         await step("close the popup's session", () => ctx.popup?.close());
-        await step("close the New run window", () => h.ev(`${NEW_RUN} ? (${PEEKS_ESC}, true) : false`));
         await step("stop recording sent lines", () => h.ev(BS_TYPED_REMOVE));
         await step("stop the fast poll", () => bsFastPoll(h, false));
         if (ctx.blockId) await step("clear the exit", () => bsPublishProc(h, ctx, "running", 0));
@@ -1518,7 +1510,6 @@ export const brainstormMode = {
                 waveService(h, "workspace", "CloseTab", [ctx.workspaceId, ctx.tabId, false])
             );
         }
-        if (ctx.project) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.project }));
         await step("remove the temp dir", () => rmSync(ctx.cwd, { recursive: true, force: true }));
         await step("go home", () => h.goto("cockpit"));
     },
