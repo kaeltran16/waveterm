@@ -93,6 +93,7 @@ func keyOnly(key string) claudeTrustTarget {
 // a linked worktree resolves it back to the main repository. A run worktree therefore shares its
 // project's entry and must never get one of its own.
 func TestResolveClaudeTrustKeysWorktreeByMainRepo(t *testing.T) {
+	t.Parallel()
 	repo := newTrustRepo(t)
 	wt := newTrustWorktree(t, repo, "run-1")
 
@@ -106,6 +107,7 @@ func TestResolveClaudeTrustKeysWorktreeByMainRepo(t *testing.T) {
 }
 
 func TestMainCheckout(t *testing.T) {
+	t.Parallel()
 	repo := newTrustRepo(t)
 	wt := newTrustWorktree(t, repo, "run-1")
 	// a worktree outside the main checkout, where a channel-path prefix cannot place it
@@ -130,6 +132,7 @@ func TestMainCheckout(t *testing.T) {
 }
 
 func TestResolveClaudeTrustKeysRepoAndSubdirByRepoRoot(t *testing.T) {
+	t.Parallel()
 	repo := newTrustRepo(t)
 	sub := filepath.Join(repo, "pkg", "deep")
 	if err := os.MkdirAll(sub, 0o755); err != nil {
@@ -420,6 +423,9 @@ func TestEnsureClaudeDirTrustedRefusesMalformedConfig(t *testing.T) {
 // A held lock must surface as an error rather than a forced write — the caller turns that into a
 // failed spawn, which is visible, where a worker blocked on the trust prompt is not.
 func TestEnsureClaudeDirTrustedFailsWhileLockIsHeld(t *testing.T) {
+	// parallel so its lock wait overlaps the git tests; the only parallel test that swaps claudeConfigPath, and
+	// no other parallel test reads it
+	t.Parallel()
 	path := withTempClaudeConfig(t, `{}`)
 	if err := os.Mkdir(path+".lock", 0o700); err != nil {
 		t.Fatal(err)

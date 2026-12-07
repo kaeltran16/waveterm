@@ -181,6 +181,7 @@ func TestBuildAttentionInitiativeGatesSortAheadOfAsks(t *testing.T) {
 }
 
 func TestInitiativeGitFacts(t *testing.T) {
+	t.Parallel()
 	main := t.TempDir()
 	write := func(dir, name, body string) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
@@ -203,17 +204,16 @@ func TestInitiativeGitFacts(t *testing.T) {
 	write(main, "other.txt", "x\ny\n")
 	gitCmd(t, main, "add", ".")
 	gitCmd(t, main, "commit", "-m", "main moved")
-	t.Setenv("GIT_COMMITTER_DATE", "2026-03-01T10:00:00Z")
-	gitCmd(t, wt, "merge", "--no-ff", "-m", "sync", "main")
+	syncDate := []string{"GIT_COMMITTER_DATE=2026-03-01T10:00:00Z"}
+	gitCmdEnv(t, wt, syncDate, "merge", "--no-ff", "-m", "sync", "main")
 
 	// a --no-ff merge of a run's branch into the initiative branch is not a sync with main
 	gitCmd(t, wt, "checkout", "-b", "wave/run1")
 	write(wt, "run.txt", "r\n")
 	gitCmd(t, wt, "add", ".")
-	gitCmd(t, wt, "commit", "-m", "run work")
+	gitCmdEnv(t, wt, syncDate, "commit", "-m", "run work")
 	gitCmd(t, wt, "checkout", "wave/init-e1")
-	t.Setenv("GIT_COMMITTER_DATE", "2026-03-02T10:00:00Z")
-	gitCmd(t, wt, "merge", "--no-ff", "-m", "land run1", "wave/run1")
+	gitCmdEnv(t, wt, []string{"GIT_COMMITTER_DATE=2026-03-02T10:00:00Z"}, "merge", "--no-ff", "-m", "land run1", "wave/run1")
 
 	got := initiativeGitFacts(context.Background(), &waveobj.EffortAutonomy{Worktree: wt, Branch: "wave/init-e1"})
 	// the branch's own changes against main: new.txt +3, base.txt -1, run.txt +1; main's other.txt is not the branch's

@@ -87,7 +87,9 @@ func TestAssertedLineKilledUnassertedSurvives(t *testing.T) {
 			"\n" +
 			"func Add(a, b int) int { return a + b }\n" + // line 3
 			"\n" +
-			"func Small(x int) bool { return x < 10 }\n", // line 5
+			"func Small(x int) bool { return x < 10 }\n" + // line 5
+			"\n" +
+			"func Join(a, b string) string { return a + b }\n", // line 7: - on strings does not compile
 		"calc/calc_test.go": "package calc\n" +
 			"\n" +
 			"import \"testing\"\n" +
@@ -100,8 +102,9 @@ func TestAssertedLineKilledUnassertedSurvives(t *testing.T) {
 	})
 	rep := run(t, Config{Dir: dir, Base: base})
 
-	if rep.Killed != 1 || rep.Survived != 1 || rep.TimedOut != 0 || rep.Invalid != 0 {
-		t.Fatalf("counts = killed %d survived %d timedOut %d invalid %d, want 1/1/0/0",
+	// the invalid mutant stays out of the score and the file counts
+	if rep.Killed != 1 || rep.Survived != 1 || rep.TimedOut != 0 || rep.Invalid != 1 {
+		t.Fatalf("counts = killed %d survived %d timedOut %d invalid %d, want 1/1/0/1",
 			rep.Killed, rep.Survived, rep.TimedOut, rep.Invalid)
 	}
 	want := []Survivor{{Path: "calc/calc.go", Line: 5, Op: "< to <="}}
@@ -176,33 +179,6 @@ func TestNoMutantsScoresNull(t *testing.T) {
 	}
 }
 
-func TestUncompilableMutantIsInvalidAndExcludedFromScore(t *testing.T) {
-	t.Parallel()
-	dir, base := fixture(t, map[string]string{"s/s.go": "package s\n"}, map[string]string{
-		"s/s.go": "package s\n" +
-			"\n" +
-			"func Join(a, b string) string { return a + b }\n" + // - on strings does not compile
-			"\n" +
-			"func Neg(x int) bool { return x < 0 }\n",
-		"s/s_test.go": "package s\n" +
-			"\n" +
-			"import \"testing\"\n" +
-			"\n" +
-			"func TestNeg(t *testing.T) {\n" +
-			"\tif Neg(0) {\n" +
-			"\t\tt.Fatal(\"neg\")\n" +
-			"\t}\n" +
-			"}\n",
-	})
-	rep := run(t, Config{Dir: dir, Base: base})
-	if rep.Invalid != 1 || rep.Killed != 1 || rep.Survived != 0 {
-		t.Fatalf("counts = invalid %d killed %d survived %d, want 1/1/0", rep.Invalid, rep.Killed, rep.Survived)
-	}
-	if rep.Score == nil || *rep.Score != 1 {
-		t.Fatalf("score = %v, want 1", rep.Score)
-	}
-}
-
 func TestBoolAndIfMutants(t *testing.T) {
 	t.Parallel()
 	dir, base := fixture(t, map[string]string{"b/b.go": "package b\n"}, map[string]string{
@@ -265,7 +241,7 @@ func TestTimeoutCountsAsTimedOut(t *testing.T) {
 			"\n" +
 			"func step() int { return other() }\n",
 	})
-	rep := run(t, Config{Dir: dir, Base: base, Timeout: 5 * time.Second})
+	rep := run(t, Config{Dir: dir, Base: base, Timeout: 2 * time.Second})
 	if rep.TimedOut != 1 || rep.Killed+rep.Survived+rep.Invalid != 0 {
 		t.Fatalf("counts = %+v, want one timedOut", rep)
 	}
