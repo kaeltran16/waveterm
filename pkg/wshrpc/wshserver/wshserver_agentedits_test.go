@@ -215,6 +215,7 @@ func TestGitAgentEditsFollowsTheCheckoutTheAgentEdited(t *testing.T) {
 	}
 	for name, wtPath := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			repo := editsRepo(t, map[string]string{"sub/a.txt": "one\n", ".gitignore": ".worktrees/\n"})
 			wt := wtPath(t, repo)
 			editsGit(t, repo, "worktree", "add", "-q", "-b", "feature", wt)
@@ -357,6 +358,7 @@ func TestGitAgentEditsFollowsAMovedHead(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			repo := editsRepo(t, map[string]string{"a.txt": "one\ntwo\n"})
 			cwd := repo
 			if c.prepare != nil {
@@ -433,6 +435,7 @@ func TestGitAgentEditsMapsAnotherCaseOntoTheTreeSpelling(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			repo, transcript := caseRepo(t, "true", c.backup)
 			rtn := agentEdits(t, repo, transcript)
 			if rtn.Base == "" {
