@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import type { BrainstormFile, BuilderCheckView } from "./brainstormmodel";
 import { brainstormAnswersAtom, brainstormsAtom, type BrainstormState } from "./brainstormstore";
+import { AUTONOMY_KICKOFF } from "./kickoffmodel";
 import {
     answersLabel,
     BASH_PLACEHOLDER,
@@ -354,6 +355,15 @@ describe("brainstormRoute and the box's words", () => {
         expect(brainstormRoute(bs(null), NO_CHECK)).toBeNull();
         expect(brainstormRoute(null, NO_CHECK)).toBeNull();
         expect(composerBox(agent(), true, false, null)).toEqual(NORMAL_IDLE);
+    });
+    it("a kickoff routes the box until the hand off moves its initiative on, then the conductor's box is the normal one", () => {
+        const kickoff = bs({
+            ...BS_FILE,
+            kickoff: { effort: "e-1", done: "D", notdoing: "N", failedif: "F", landing: "branch" },
+        });
+        expect(brainstormRoute(kickoff, NO_CHECK, AUTONOMY_KICKOFF)).toEqual({ kind: "line", hint: true });
+        expect(brainstormRoute(kickoff, NO_CHECK, undefined)).toEqual({ kind: "line", hint: true });
+        expect(brainstormRoute(kickoff, NO_CHECK, "auto")).toBeNull();
     });
     it("bash mode drops the route: the bash box, unrouted", () => {
         const box = composerBox(agent(), true, true, routed({ ...BS_FILE, done: false, question: Q5 }));

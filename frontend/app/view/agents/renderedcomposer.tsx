@@ -43,6 +43,7 @@ import { boxKey, promptHistory } from "./boxrecallmodel";
 import { builderCheckView } from "./brainstormmodel";
 import { brainstormAtom } from "./brainstormstore";
 import { appendAttachments, pickFilePaths, useComposerAttachments } from "./composerattachments";
+import { conductorsAtom } from "./conductorstore";
 import { MIRRORED_TEXTAREA, useAgentCwd, useFileMention } from "./filemention";
 import { BoxControls } from "./headercontrols";
 import { carriesJudge } from "./judgemodel";
@@ -272,6 +273,7 @@ function useStagedJudge(agentId: string): JudgeRecord | null {
 // the agent's brainstorm route for the box, with the builder check as the pane reads it
 function useBrainstormRoute(agent: AgentVM): BrainstormRoute | null {
     const s = useAtomValue(brainstormAtom(agent.id));
+    const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
     if (s == null) {
         return null;
     }
@@ -284,7 +286,7 @@ function useBrainstormRoute(agent: AgentVM): BrainstormRoute | null {
         s.turnStartMs,
         s.checkTakenTs
     );
-    return brainstormRoute(s, check);
+    return brainstormRoute(s, check, autonomy);
 }
 
 export const RenderedComposer = forwardRef<
