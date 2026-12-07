@@ -533,10 +533,11 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 await settle(h);
                 await h.shot(SHOT(6, "hub-open"));
                 await leaveHub(h, f);
+                // swapped while the Agent surface is off-screen on Hub: the feed settles to the model's rows, not the old
+                // ones kept as stalled exits
                 await seedDetail(h, many(f, now));
                 await showCond(h, f);
-                const drawn = await waitRead(h, `(o) => o.body?.more != null`);
-                await settle(h);
+                const drawn = await waitRead(h, `(o) => o.body?.more != null && o.body.feed.length === ${FEED_MAX}`);
                 const o = await read(h);
                 await h.shot(SHOT(6, "hub-more"));
                 await click(h, `${AGENT_PANE} [data-conductor-more]`);

@@ -17,7 +17,7 @@ import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { Clock, TriangleAlert } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, type ReactNode } from "react";
+import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import {
@@ -30,6 +30,7 @@ import {
     type FeedTone,
     type WorkingRow,
 } from "./conductortabmodel";
+import { OnScreenContext } from "./railgit";
 import { openWorkRef } from "./workrefnav";
 import type { WorkspaceTab } from "./workspacemodel";
 import { cardKey, ReportCard, useOverview, WaitCardView } from "./workspaceoverview";
@@ -87,6 +88,20 @@ export function ConductorTab({
     return <ConductorBody model={model} agent={agent} effort={effort} />;
 }
 
+// a key for a list's AnimatePresence that changes when the list changes while the Agent surface is off-screen: an
+// exit started under display:none can stall unstarted, keeping the old rows, and the user never saw them leave, so
+// the list is replaced rather than animated
+function useOffscreenSwapKey(rowsKey: string): number {
+    const onScreen = useContext(OnScreenContext);
+    const [seen, setSeen] = useState({ rowsKey, swaps: 0 });
+    if (seen.rowsKey === rowsKey) {
+        return seen.swaps;
+    }
+    const swaps = onScreen ? seen.swaps : seen.swaps + 1;
+    setSeen({ rowsKey, swaps });
+    return swaps;
+}
+
 // each pinned run's dag: through the lineage when its lead is in the roster, else its own dagoref
 function dagsAtom(model: AgentsViewModel, runIds: string[]) {
     return atom((get) => {
@@ -117,6 +132,7 @@ function ConductorBody({ model, agent, effort }: { model: AgentsViewModel; agent
         () => conductorTab({ effort, overview, timeline, conductor: agent, workers, dags, seenTs, now }),
         [effort, overview, timeline, agent, workers, dags, seenTs, now]
     );
+    const cardsSwap = useOffscreenSwapKey(m.cards.map(cardKey).join("|"));
     const initiative: WorkspaceTab = { kind: "initiative", effortId: effort.oid };
     const actions: Actions = {
         onChunk: (n) => {
@@ -134,7 +150,7 @@ function ConductorBody({ model, agent, effort }: { model: AgentsViewModel; agent
                 {m.report != null ? <ReportCard report={m.report} onFile={openFile} /> : null}
                 {m.cards.length > 0 ? (
                     <Section name="waits" title="Waits on you" count={m.cards.length} gap="gap-2">
-                        <AnimatePresence initial={false}>
+                        <AnimatePresence key={cardsSwap} initial={false}>
                             {m.cards.map((c) => (
                                 <motion.div
                                     key={cardKey(c)}
@@ -386,6 +402,7 @@ function feedKeys(rows: FeedRow[]): string[] {
 
 function Feed({ feed, actions }: { feed: ConductorFeed; actions: Actions }) {
     const keys = feedKeys(feed.rows);
+    const swap = useOffscreenSwapKey(keys.join("|"));
     return (
         <section aria-label="Since you looked" data-conductor-section="feed" className="flex flex-none flex-col">
             <div className={SECTION_HEAD}>
@@ -399,7 +416,7 @@ function Feed({ feed, actions }: { feed: ConductorFeed; actions: Actions }) {
                 ) : null}
             </div>
             <div role="list" className="flex flex-col">
-                <AnimatePresence initial={false}>
+                <AnimatePresence key={swap} initial={false}>
                     {feed.rows.map((r, i) => (
                         <motion.div
                             key={keys[i]}
