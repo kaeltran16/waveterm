@@ -105,7 +105,7 @@ func TestDirtyCheckoutDoesNotHoldBranchMerges(t *testing.T) {
 func TestVerifyIsScopedToWhatTheMergeChanged(t *testing.T) {
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
 	f.setPlanCommands(t, verifyCmd, "")
-	f.land(t)
+	tree := f.land(t)
 	f.finish(t, "t-0")
 	f.laneCommit(t, "t-0", "feature.txt")
 	calls := stubPlanCommand(t, func(context.Context, string, string) error { return nil })
@@ -116,8 +116,8 @@ func TestVerifyIsScopedToWhatTheMergeChanged(t *testing.T) {
 	}
 	await()
 	got := calls.list()
-	if len(got) != 1 || got[0].command != verifyCmd {
-		t.Fatalf("want the plan's Verify command unchanged, once, got %+v", got)
+	if len(got) != 1 || got[0].command != verifyCmd || got[0].dir != tree {
+		t.Fatalf("want the plan's Verify command unchanged, once, in the landing tree %s, got %+v", tree, got)
 	}
 	path := envValue(got[0].env, verifyChangedEnv)
 	if path == "" || strings.Contains(path, `\`) {
@@ -148,25 +148,6 @@ func TestVerifyRunsUnscopedWhenTheMergeCannotBeListed(t *testing.T) {
 	}
 	if f.dag(t).Tasks[0].State != TaskState_Done {
 		t.Fatalf("the Verify ran and passed, got %s", f.dag(t).Tasks[0].State)
-	}
-}
-
-func TestVerifyRunsInTheLandingTree(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
-	f.setPlanCommands(t, verifyCmd, "")
-	tree := f.land(t)
-	f.finish(t, "t-0")
-	f.laneCommit(t, "t-0", "feature.txt")
-	calls := stubPlanCommand(t, func(context.Context, string, string) error { return nil })
-	await := awaitVerify(t)
-
-	if err := MergeTask(f.ctx, f.channel, f.ownerID, "t-0"); err != nil {
-		t.Fatal(err)
-	}
-	await()
-	list := calls.list()
-	if len(list) != 1 || list[0].dir != tree {
-		t.Fatalf("verify ran in %+v, want once in %s", list, tree)
 	}
 }
 
@@ -252,7 +233,7 @@ func TestLaneSpawnsFromTheLandingBranchWithoutItsTree(t *testing.T) {
 func TestRecoveryPatchHoldsOnlyTheLanesOwnWork(t *testing.T) {
 	dir := newGitRepo(t)
 	ctx := context.Background()
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	tree, err := CreateRunWorktree(ctx, dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)

@@ -24,7 +24,7 @@ func mklinkJunction(t *testing.T, link, target string) {
 // worktree, and git worktree remove --force deletes through a junction on Windows.
 func TestRemoveRunWorktreeLeavesJunctionTargetsIntact(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestRemoveRunWorktreeLeavesJunctionTargetsIntact(t *testing.T) {
 // remove the directory has to say so rather than emit task-cleanup-completed over it.
 func TestRemoveRunWorktreeReportsADirItCannotDelete(t *testing.T) {
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	wt, err := CreateRunWorktree(context.Background(), dir, "run-1", base)
 	if err != nil {
 		t.Fatal(err)
