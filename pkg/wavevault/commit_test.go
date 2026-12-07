@@ -35,6 +35,7 @@ func commitCount(t *testing.T, root string) int {
 }
 
 func TestCommitAuthorsMachineChangeAsJarvis(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	base := ContentHash(mustRead(t, p))
 	if _, err := v.Write("t-1", wspec, []RegionEdit{{Kind: FrontmatterKey, Name: "status", Value: "active"}}, base); err != nil {
@@ -56,6 +57,7 @@ func TestCommitAuthorsMachineChangeAsJarvis(t *testing.T) {
 }
 
 func TestCommitAuthorsHumanEditAsUser(t *testing.T) {
+	t.Parallel()
 	v, _ := writeVaultWithDossier(t)
 	// a purely human file (A never wrote it), created directly on disk
 	hp := filepath.Join(v.Root, "memory", "human-note.md")
@@ -71,6 +73,7 @@ func TestCommitAuthorsHumanEditAsUser(t *testing.T) {
 }
 
 func TestCommitMixedFileGoesToUser(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	base := ContentHash(mustRead(t, p))
 	if _, err := v.Write("t-1", wspec, []RegionEdit{{Kind: FrontmatterKey, Name: "status", Value: "active"}}, base); err != nil {
@@ -91,6 +94,7 @@ func TestCommitMixedFileGoesToUser(t *testing.T) {
 }
 
 func TestCommitNothingStagedIsNoop(t *testing.T) {
+	t.Parallel()
 	v, _ := writeVaultWithDossier(t)
 	// no writes; the seeded dossier is untracked, so a commit stages it as the user, then a second
 	// commit with nothing pending must not error or add a commit.

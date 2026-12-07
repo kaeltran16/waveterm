@@ -34,6 +34,7 @@ func seedVault(t *testing.T) *Vault {
 }
 
 func TestQueryByFrontmatter(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	got, err := v.Retriever(AllScope()).Query(Filter{FrontmatterEquals: map[string]string{"status": "active"}})
 	if err != nil {
@@ -45,6 +46,7 @@ func TestQueryByFrontmatter(t *testing.T) {
 }
 
 func TestReadReturnsBody(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	nb, err := v.Retriever(AllScope()).Read("d-1")
 	if err != nil {
@@ -56,6 +58,7 @@ func TestReadReturnsBody(t *testing.T) {
 }
 
 func TestScopeWithoutTasksCannotSeeTasks(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	noTasks := Scope{Collections: []string{CollMemory, CollDecisions}}
 	// interactive scope sees the task...
@@ -78,6 +81,7 @@ func TestScopeWithoutTasksCannotSeeTasks(t *testing.T) {
 }
 
 func TestGraphReturnsAllNodesAndResolvedEdges(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	sg, err := v.Retriever(AllScope()).Graph()
 	if err != nil {
@@ -101,6 +105,7 @@ func TestGraphReturnsAllNodesAndResolvedEdges(t *testing.T) {
 }
 
 func TestGraphScopeExcludesTasks(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	sg, err := v.Retriever(Scope{Collections: []string{CollMemory, CollDecisions}}).Graph()
 	if err != nil {
@@ -116,6 +121,7 @@ func TestGraphScopeExcludesTasks(t *testing.T) {
 // a memory note's scope is its explicit frontmatter scope, else its first subdirectory, else "shared";
 // notes outside memory carry no scope
 func TestMemoryNoteScope(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	if err := os.MkdirAll(filepath.Join(v.Root, "memory", "proj-a"), 0o755); err != nil {
 		t.Fatal(err)
@@ -141,6 +147,7 @@ func TestMemoryNoteScope(t *testing.T) {
 }
 
 func TestNodeUpdatedTsIsFileModTime(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	mtime := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 	if err := os.Chtimes(filepath.Join(v.Root, "memory", "m-2.md"), mtime, mtime); err != nil {
@@ -157,6 +164,7 @@ func TestNodeUpdatedTsIsFileModTime(t *testing.T) {
 
 // only .md files are notes, and a scope collection with no directory on disk is skipped
 func TestLoadSkipsNonMarkdownAndMissingCollections(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	if err := os.WriteFile(filepath.Join(v.Root, "memory", "draft.txt"), []byte("---\nid: draft\n---\n\nNot a note.\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -182,6 +190,7 @@ func ids(ns []Node) []string {
 }
 
 func TestMemoryNoteCRLF(t *testing.T) {
+	t.Parallel()
 	v := seedVault(t)
 	raw := "---\r\nid: m-crlf\r\ndescription: crlf note\r\n---\r\n\r\nBody.\r\n"
 	if err := os.WriteFile(filepath.Join(v.Root, "memory", "m-crlf.md"), []byte(raw), 0o644); err != nil {
