@@ -58,6 +58,7 @@ func discoverSamePath(a, b string) bool {
 }
 
 func TestDiscoverUsesGitToplevel(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	sub := discoverMkdir(t, filepath.Join(repo, "src", "sub"))
 	claudeHome := t.TempDir()
@@ -77,6 +78,7 @@ func TestDiscoverUsesGitToplevel(t *testing.T) {
 }
 
 func TestDiscoverAutoMemoryPrecedence(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	claudeHome := t.TempDir()
 	discoverMemDir(t, claudeHome, agentobserve.SlugifyCwd(repo))
@@ -111,6 +113,7 @@ func TestDiscoverAutoMemoryPrecedence(t *testing.T) {
 }
 
 func TestDiscoverAutoMemoryExpandsHome(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	home := t.TempDir()
 	claudeHome := filepath.Join(home, ".claude")
@@ -123,6 +126,7 @@ func TestDiscoverAutoMemoryExpandsHome(t *testing.T) {
 }
 
 func TestDiscoverBadSettingsSkipsWithReason(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	claudeHome := t.TempDir()
 	discoverMemDir(t, claudeHome, agentobserve.SlugifyCwd(repo))
@@ -136,6 +140,7 @@ func TestDiscoverBadSettingsSkipsWithReason(t *testing.T) {
 }
 
 func TestDiscoverSlugCaseInsensitive(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	claudeHome := t.TempDir()
 	slug := agentobserve.SlugifyCwd(repo)
@@ -156,6 +161,7 @@ func TestDiscoverSlugCaseInsensitive(t *testing.T) {
 }
 
 func TestDiscoverSharedFolder(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	subA := discoverMkdir(t, filepath.Join(repo, "sub_a"))
 	subB := discoverMkdir(t, filepath.Join(repo, "sub_b"))
@@ -190,6 +196,7 @@ func TestDiscoverSharedFolder(t *testing.T) {
 }
 
 func TestDiscoverTranscriptPrefixes(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	oldDataDir := wavebase.DataHome_VarCache
 	// a data dir inside the project puts the headless slug under the project's "--" prefix
@@ -224,6 +231,7 @@ func TestDiscoverTranscriptPrefixes(t *testing.T) {
 }
 
 func TestDiscoverSkipsMissingPathAndFolder(t *testing.T) {
+	t.Parallel()
 	gone := filepath.Join(t.TempDir(), "gone")
 	noFolder := initRepo(t)
 	claudeHome := t.TempDir()
@@ -253,6 +261,7 @@ func TestDiscoverNotARepoUnderALocalizedGit(t *testing.T) {
 }
 
 func TestDiscoverNotARepoUsesPath(t *testing.T) {
+	t.Parallel()
 	path := t.TempDir()
 	claudeHome := t.TempDir()
 	want := discoverMemDir(t, claudeHome, agentobserve.SlugifyCwd(path))

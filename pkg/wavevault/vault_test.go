@@ -11,6 +11,7 @@ import (
 )
 
 func TestOpenVaultAtScaffoldsAndInitsGit(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	v, err := openVaultAt(context.Background(), root)
 	if err != nil {
@@ -34,6 +35,7 @@ func TestOpenVaultAtScaffoldsAndInitsGit(t *testing.T) {
 }
 
 func TestOpenVaultAtIdempotent(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	if _, err := openVaultAt(context.Background(), root); err != nil {
 		t.Fatal(err)
@@ -54,6 +56,7 @@ func TestOpenVaultAtIdempotent(t *testing.T) {
 // The migration must hang off OpenVault, never openVaultAt — otherwise every fixture vault in the
 // suite would reach into the developer's real ~/.waveterm/memory.
 func TestOpenVaultAtForTestDoesNotMigrate(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	legacy := filepath.Join(base, "legacy")
 	if err := os.MkdirAll(legacy, 0o755); err != nil {

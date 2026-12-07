@@ -29,6 +29,7 @@ func writeVaultWithDossier(t *testing.T) (*Vault, string) {
 var wspec = RegionSpec{MachineKeys: []string{"status"}, Blocks: []string{"state"}}
 
 func TestWriteSplicesMachineRegionsOnly(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	base := ContentHash(mustRead(t, p))
 	res, err := v.Write("t-1", wspec, []RegionEdit{
@@ -54,6 +55,7 @@ func TestWriteSplicesMachineRegionsOnly(t *testing.T) {
 }
 
 func TestWriteRejectsNonMachineEdit(t *testing.T) {
+	t.Parallel()
 	v, _ := writeVaultWithDossier(t)
 	base := ContentHash(mustRead(t, filepath.Join(v.Root, "tasks/active/t-1.md")))
 	_, err := v.Write("t-1", wspec, []RegionEdit{{Kind: FrontmatterKey, Name: "title", Value: "hijack"}}, base)
@@ -63,6 +65,7 @@ func TestWriteRejectsNonMachineEdit(t *testing.T) {
 }
 
 func TestWriteConflictWhenChangedUnderneath(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	staleBase := "deadbeef" // not the real hash -> simulates an edit since the caller last read
 	res, err := v.Write("t-1", wspec, []RegionEdit{{Kind: FrontmatterKey, Name: "status", Value: "active"}}, staleBase)
@@ -82,6 +85,7 @@ func TestWriteConflictWhenChangedUnderneath(t *testing.T) {
 }
 
 func TestWriteTracksMachineHash(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	base := ContentHash(mustRead(t, p))
 	res, err := v.Write("t-1", wspec, []RegionEdit{{Kind: FrontmatterKey, Name: "status", Value: "active"}}, base)
@@ -97,6 +101,7 @@ func TestWriteTracksMachineHash(t *testing.T) {
 }
 
 func TestCreateTracksAsMachineAndCommitsAsJarvis(t *testing.T) {
+	t.Parallel()
 	v, err := openVaultAt(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -124,6 +129,7 @@ func TestCreateTracksAsMachineAndCommitsAsJarvis(t *testing.T) {
 }
 
 func TestCreateRejectsExistingFile(t *testing.T) {
+	t.Parallel()
 	v, err := openVaultAt(context.Background(), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -137,6 +143,7 @@ func TestCreateRejectsExistingFile(t *testing.T) {
 }
 
 func TestCreateHumanCommitsAsUserNotJarvis(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	v, err := openVaultAt(ctx, t.TempDir())
 	if err != nil {
@@ -191,6 +198,7 @@ func indexOf(s, sub string) int {
 }
 
 func TestWriteStatusCRLF(t *testing.T) {
+	t.Parallel()
 	v, p := writeVaultWithDossier(t)
 	orig := strings.ReplaceAll(string(mustRead(t, p)), "\n", "\r\n")
 	if err := os.WriteFile(p, []byte(orig), 0o644); err != nil {

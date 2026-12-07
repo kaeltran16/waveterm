@@ -227,33 +227,7 @@ func TestClearBranchWithAUniqueCommit(t *testing.T) {
 	}
 }
 
-func TestClearBranchOnlyRowOnAnotherBranch(t *testing.T) {
-	useScanEnv(t)
-	ctx := context.Background()
-	repo := newRepo(t)
-	registerProject(t, "proj", repo)
-	run := storeRun(t, &waveobj.Run{ProjectPath: repo, Status: "done", BaseBranch: "main"})
-	branch := "wave/" + run.OID
-	gitT(t, repo, "checkout", "-q", "-b", branch)
-	tip := commitFile(t, repo, "a.txt", "a\n", "work")
-	gitT(t, repo, "branch", "backup")
-	gitT(t, repo, "checkout", "-q", "main")
-	row := branchRow(t, scanItems(t), branch)
-	if !row.Clearable || row.Path != "" {
-		t.Fatalf("branch row = %+v, want a clearable branch-only row", row)
-	}
-	if _, err := clearItem(ctx, row, false, ""); err != nil {
-		t.Fatal(err)
-	}
-	if hasBranch(repo, branch) {
-		t.Fatal("the branch is still there")
-	}
-	if got := gitT(t, repo, "rev-parse", "backup"); got != tip {
-		t.Fatalf("backup = %s, want %s", got, tip)
-	}
-}
-
-// each one's commit is on the other, so the scan shows both as losing nothing
+// each one's commit is on the other, so the scan shows both as branch-only rows losing nothing
 func TestClearTwoBranchesSharingACommitKeepsTheCommit(t *testing.T) {
 	useScanEnv(t)
 	ctx := context.Background()
@@ -269,20 +243,25 @@ func TestClearTwoBranchesSharingACommitKeepsTheCommit(t *testing.T) {
 	items := scanItems(t)
 	rows := []wshrpc.StorageItem{branchRow(t, items, a), branchRow(t, items, b)}
 	for _, row := range rows {
-		if !row.Clearable {
-			t.Fatalf("%s = %+v, want clearable at scan time", row.Branch, row)
+		if !row.Clearable || row.Path != "" {
+			t.Fatalf("%s = %+v, want a clearable branch-only row at scan time", row.Branch, row)
 		}
 	}
 
 	if _, err := clearItem(ctx, rows[0], false, ""); err != nil {
 		t.Fatal(err)
 	}
+	if hasBranch(repo, a) {
+		t.Fatal("the first branch is still there")
+	}
 	_, err := clearItem(ctx, rows[1], false, "")
 	wantClearError(t, err, true, false, "commits on no other branch")
 	if !hasBranch(repo, b) {
 		t.Fatal("the second branch, now the commit's only home, was deleted")
 	}
-	gitT(t, repo, "cat-file", "-e", shared+"^{commit}")
+	if got := gitT(t, repo, "rev-parse", b); got != shared {
+		t.Fatalf("%s = %s, want %s", b, got, shared)
+	}
 }
 
 func TestClearLegacyTreeWithAMergedBranch(t *testing.T) {
