@@ -102,15 +102,16 @@ Size each chunk and give it the workflow that fits:
 |---|---|
 | A design question to settle | A brainstorm worker: a worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
 | A mockup to draw | A design worker: a worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
+| A small change that needs no review: docs, config, a rename, a test-only fix, or a one-file fix whose check you run yourself | A quick run: `wsh runs start "<brief>" --effort <effort> --chunk "<label>"`. One worker does it and commits straight into the tree, with no review, Verify or Final, and never asks: it stops and says why in its report instead. Arc starts one only while no other run of the initiative is working, and starts nothing beside it (`EC-TREE-BUSY`): end your turn and start it on the next line. |
 | A single change | A one-task plan file you write yourself, in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. Never send a single change as a bounded chunk's brief: its lead plans from scratch and it takes the full review, several times the fast track's time. |
 | Several small changes ready at once, each its own chunk | One plan file with a task per chunk, started under the first chunk's label; it stays on the fast track up to 4 tasks. Note on every other chunk that the run builds it, and tick each `done` when the run lands. |
 | A bounded chunk | `wsh runs start "<brief>" --mode orchestrator --autonomous --effort <effort> --chunk "<label>"`. Its lead reads the code to plan and makes and records the design calls itself. |
 | A cross-cutting chunk | Your harness's own in-process fork (in Claude Code, a forked subagent that inherits your conversation) writes the spec at `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; then `wsh runs start "<brief>" --mode orchestrator --spec <spec> --autonomous --effort <effort> --chunk "<label>"`. On pi, which has no such fork, it is a bounded chunk whose lead designs. |
 | Too small for a task of its own | Fold it into a neighbouring chunk's run, and note that on both chunks. |
 
-- **No Quick runs.** Every chunk that changes code lands through an orchestrator run, so task review, Verify
-  and Final always apply. A run without `--plan` needs `--mode orchestrator` (the default is quick, which Arc
-  refuses).
+- **Quick runs only for what needs no review.** A change with behaviour risk takes the fast track, which keeps
+  task review, Verify and Final at a small run's cost. A run without `--plan` is quick unless you pass
+  `--mode orchestrator`. When a quick run's report says it stopped short, plan the rest as a fast-track run.
 - **The brief** (a run's goal, a worker's task) says: the chunk's intent; the kickoff file's path, to read
   first and weigh every call against (its done line, non-goals and failure criteria); the runs whose reports
   bear on it, by id, to read with `wsh runs show <id>`; and that the lead decides the design calls itself and
@@ -173,7 +174,7 @@ Everything you dispatch closes once it is finished, so attach every worker to it
 
 ## When things go wrong
 
-- **A held run or a failed worker gets one retry.** Read its report (`wsh runs show <id>`), change the plan or
+- **A held run, a failed quick run or a failed worker gets one retry.** Read its report (`wsh runs show <id>`), change the plan or
   the design where the report shows the cause, and start the chunk once more.
 - **A second failure parks the chunk** with both reports:
   `wsh effort chunk status <effort> "<label>" blocked --note "Parked: <why>. Runs <id8>, <id8>."`
@@ -230,6 +231,8 @@ one message, and each is handled. A line about a run ends with its chunk's label
 |---|---|
 | `initiative: run <id8> landed` | Read the report (`wsh runs show`), tick the chunk, re-plan the chunks that depended on it from what landed and what it left open, start what is now ready. |
 | `initiative: run <id8> held: <reason>` | Retry once with a changed plan, or park on a second failure (above). |
+| `initiative: run <id8> done` | A quick run finished: read its report (`wsh runs show`); tick the chunk if it did the whole change, else plan what it stopped short of. Then re-plan and start what is ready, as for a landed run. |
+| `initiative: run <id8> failed: <reason>` | A quick run's worker ended without completing: retry once, or park on a second failure (above). |
 | `initiative: run <id8> cancelled` | A run you cancelled yourself needs nothing. Otherwise the user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
 | `initiative: chunk due: <label>` | The wake you set on the chunk came (Arc has cleared it): check its gate and start it, or its now-part; if the gate still holds, set a new wake and note why. |

@@ -271,7 +271,7 @@ func TestLeadPromptsReadAsRunPrompts(t *testing.T) {
 			t.Errorf("%s prompt does not read as a run's:\n%s", name, p)
 		}
 	}
-	if agentsessions.IsRunPrompt(BuildQuickPrompt("ship auth", ps, "claude")) {
+	if agentsessions.IsRunPrompt(BuildQuickPrompt("ship auth", ps, "claude", false)) {
 		t.Error("a quick run's prompt is the user's own work, not a run agent's")
 	}
 }
@@ -323,7 +323,7 @@ func TestPlanAuthorIsToldToSplitByIndependentWork(t *testing.T) {
 // squashes, and a quick run's commit lands straight on the branch.
 func TestEveryCommittingPromptCarriesTheCommitRule(t *testing.T) {
 	for name, p := range map[string]string{
-		"quick":               BuildQuickPrompt("add a spinner", nil, "claude"),
+		"quick":               BuildQuickPrompt("add a spinner", nil, "claude", false),
 		"orchestrate launch":  BuildOrchestratePrompt(&waveobj.Run{Goal: "ship auth", Runtime: "claude"}),
 		"orchestration rules": OrchestrationRules("run-1", "", "", "", false),
 	} {

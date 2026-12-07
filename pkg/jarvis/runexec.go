@@ -451,7 +451,7 @@ func phasePrompt(run *waveobj.Run) string {
 	if run.Mode == RunMode_Orchestrator {
 		return BuildOrchestratePrompt(run)
 	}
-	return BuildQuickPrompt(run.Goal, run.Principles, run.Runtime)
+	return BuildQuickPrompt(run.Goal, run.Principles, run.Runtime, run.ConductorEffort != "")
 }
 
 const (

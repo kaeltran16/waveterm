@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -63,10 +64,10 @@ func seedEffort(t *testing.T, autonomy *waveobj.EffortAutonomy) string {
 	return e.OID
 }
 
-func seedRun(t *testing.T, channelId string, ref *waveobj.RunEffortRef) string {
+func seedRun(t *testing.T, channelId, mode string, ref *waveobj.RunEffortRef) string {
 	t.Helper()
 	runId := uuid.NewString()
-	if err := wstore.AppendRun(context.Background(), channelId, waveobj.Run{ID: runId, EffortRef: ref}); err != nil {
+	if err := wstore.AppendRun(context.Background(), channelId, waveobj.Run{ID: runId, Mode: mode, EffortRef: ref}); err != nil {
 		t.Fatal(err)
 	}
 	return runId
@@ -100,28 +101,34 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		kind   string
 		detail map[string]any
 	}
+	orch, quick := jarvis.RunMode_Orchestrator, jarvis.RunMode_Quick
 	cases := []struct {
 		name   string
 		effort string
+		mode   string
 		chunk  string
 		events []ev
 		want   string // after "initiative: run <id8> "; "" posts nothing
 	}{
-		{"landed", auto, "Parser", []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
-		{"held", auto, "Parser", []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, `held: checkout is dirty (chunk "Parser")`},
-		{"run without a chunk", auto, "", []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
-		{"cancelled dag run says it once", auto, "Lexer", []ev{
+		{"landed", auto, orch, "Parser", []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
+		{"held", auto, orch, "Parser", []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, `held: checkout is dirty (chunk "Parser")`},
+		{"run without a chunk", auto, orch, "", []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
+		{"cancelled dag run says it once", auto, orch, "Lexer", []ev{
 			{waveobj.RunEventKindDagCancelled, map[string]any{"source": "cancel"}},
 			{waveobj.RunEventKindRunCancelled, nil},
 		}, `cancelled (chunk "Lexer")`},
-		{"an event the conductor is not woken for", auto, "Parser", []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
-		{"ordinary initiative", ordinary, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
-		{"finished initiative", done, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+		{"quick run completed", auto, quick, "Docs", []ev{{waveobj.RunEventKindPhaseComplete, map[string]any{"commit": "abc"}}}, `done (chunk "Docs")`},
+		{"quick worker exited", auto, quick, "Docs", []ev{{waveobj.RunEventKindWorkerExited, map[string]any{"reason": "worker exited before completing its phase"}}}, `failed: worker exited before completing its phase (chunk "Docs")`},
+		{"orchestrator phase completes", auto, orch, "Parser", []ev{{waveobj.RunEventKindPhaseComplete, nil}}, ""},
+		{"orchestrator worker exit", auto, orch, "Parser", []ev{{waveobj.RunEventKindWorkerExited, nil}}, ""},
+		{"an event the conductor is not woken for", auto, orch, "Parser", []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
+		{"ordinary initiative", ordinary, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+		{"finished initiative", done, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			posted := capturePosts(t)
-			runId := seedRun(t, ch.OID, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
+			runId := seedRun(t, ch.OID, c.mode, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
 			for _, e := range c.events {
 				publishRunEvent(t, ch.OID, runId, e.kind, e.detail)
 			}
@@ -135,7 +142,7 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 
 	t.Run("a run with no initiative", func(t *testing.T) {
 		posted := capturePosts(t)
-		runId := seedRun(t, ch.OID, nil)
+		runId := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil)
 		publishRunEvent(t, ch.OID, runId, waveobj.RunEventKindLanded, nil)
 		expectPosts(t, posted)
 	})

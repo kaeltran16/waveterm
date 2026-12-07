@@ -71,7 +71,7 @@ func fixtureGroup() *waveobj.TaskGroup {
 }
 
 func TestViewModFixtures(t *testing.T) {
-	quick := jarvis.BuildQuickPrompt("fix the flaky parser test", fixturePrinciples, "claude")
+	quick := jarvis.BuildQuickPrompt("fix the flaky parser test", fixturePrinciples, "claude", false)
 	checkViewModFixture(t, "quick", quick)
 
 	goalRun := &waveobj.Run{Goal: "Build Interview practice app. Make a new dir for this project", Runtime: "claude", Principles: fixturePrinciples}

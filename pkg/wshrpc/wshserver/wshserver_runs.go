@@ -195,21 +195,29 @@ func sealDoneRunEvidence(channelId, runId string) {
 // refuseBusyChunk refuses a run on a chunk another run is still working: two would build the chunk twice and land
 // over each other. Initiative 6d175339 had two, from a conductor still running beside its restarted session. A held
 // run does not count, so a chunk's retry can start while it waits.
-func refuseBusyChunk(ctx context.Context, eff *waveobj.Effort, idx int) error {
-	runs, err := wstore.GetAllRunsShared(ctx)
-	if err != nil {
-		return fmt.Errorf("listing runs to check chunk %q is free: %w", eff.Chunks[idx].Label, err)
-	}
-	for _, r := range runs {
-		if r.EffortRef == nil || effortstore.BareOID(r.EffortRef.EffortOID) != eff.OID || !jarvis.RunWorking(r.Status) {
-			continue
-		}
+func refuseBusyChunk(eff *waveobj.Effort, idx int, live []*waveobj.Run) error {
+	for _, r := range live {
 		if i, err := jarvis.ResolveChunkIndex(eff, r.EffortRef.ChunkLabel); err == nil && i == idx {
 			return fmt.Errorf("EC-CHUNK-BUSY: run %s (%s) is already working chunk %q; cancel it first (wsh runs cancel %s --yes) or wait for it to land",
 				r.ID, r.Status, eff.Chunks[idx].Label, r.ID)
 		}
 	}
 	return nil
+}
+
+// liveEffortRuns is the initiative's runs still working.
+func liveEffortRuns(ctx context.Context, effortOID string) ([]*waveobj.Run, error) {
+	runs, err := wstore.GetAllRunsShared(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("listing runs of initiative %s: %w", effortOID, err)
+	}
+	var live []*waveobj.Run
+	for _, r := range runs {
+		if r.EffortRef != nil && effortstore.BareOID(r.EffortRef.EffortOID) == effortOID && jarvis.RunWorking(r.Status) {
+			live = append(live, r)
+		}
+	}
+	return live, nil
 }
 
 // noteFinishedRunOnChunk leaves the sealed run's note (and its oref, which the Chunk sidebar renders the
@@ -435,8 +443,17 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		if err != nil {
 			return nil, err
 		}
-		if err := refuseBusyChunk(ctx, eff, idx); err != nil {
+		live, err := liveEffortRuns(ctx, eff.OID)
+		if err != nil {
 			return nil, err
+		}
+		if err := refuseBusyChunk(eff, idx, live); err != nil {
+			return nil, err
+		}
+		if conductorEffort != "" {
+			if err := effortauto.GateTree(data.Mode != jarvis.RunMode_Orchestrator, live); err != nil {
+				return nil, err
+			}
 		}
 		effortRef = &waveobj.RunEffortRef{EffortOID: data.EffortOID, ChunkLabel: data.ChunkLabel}
 	}

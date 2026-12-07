@@ -35,7 +35,8 @@ days they landed 62 runs and answered 10 run asks on their own. This mode remove
 - An initiative that keeps growing unnoticed and never reaches its end.
 - Controlling the mode through a chat panel: the human acts on structured objects (the initiative, Hub cards,
   buttons) and the conductor's own terminal.
-- A chunk's work landing without the review and verification a run gives it.
+- A chunk's work landing without the review and verification a run gives it, unless the change needs no review
+  (decision 11, amended 2026-12-07).
 - Re-reading the same code in fresh sessions where an existing context already holds it.
 
 ## Constraints
@@ -148,15 +149,20 @@ check-in, a parked chunk, and the end.
      chunk.
 
    A brainstorm or design worker's output (a spec, a mockup) feeds the run that builds it. A chunk too small for any
-   of these is folded into a neighbouring chunk's run. Every chunk that changes code lands through an orchestrator
-   run, so task review, Verify and Final always apply. Why: chunks differ in shape, and these are the flows Arc
+   of these is folded into a neighbouring chunk's run. Every chunk that changes code with behaviour risk lands
+   through an orchestrator run, so task review, Verify and Final apply; one that needs no review may take a quick
+   run (decision 11). Why: chunks differ in shape, and these are the flows Arc
    already has; a run lead reads the code to plan anyway, so letting it make the design calls avoids a second fresh
    read, and a fork reuses the conductor's context and prompt cache instead of starting cold.
 
-11. **Quick runs are not on the menu.** A Quick run has no task review, Verify or Final and no autonomous approvals,
-    and its worker stops to ask when the goal grows. The fast track keeps all three checks at a small run's cost.
-    Why: the anti-goal bars a chunk landing unchecked, and adding checks to Quick runs would change the existing
-    pipeline.
+11. **Quick runs are on the menu for changes that need no review** (amended 2026-12-07; first written as "not on
+    the menu"). Docs, config, a rename, a test-only fix or a one-file fix the conductor checks itself takes a quick
+    run; a change with behaviour risk keeps the fast track. A conductor's quick run never asks: its asks would reach
+    the human, so its worker stops and says why in its report. It has no land, so Arc wakes the conductor with
+    `run <id8> done` on its complete and `run <id8> failed: <reason>` on its worker's exit. It commits straight into
+    the tree a live run's land also writes, so Arc starts it only with no other run of the initiative working and
+    starts nothing beside it (`EC-TREE-BUSY`). Why: the owner judged the fast track's checks too heavy for chunks
+    that small; the review-free path is limited to changes where review has nothing to catch.
 
 12. **The fork is the harness's own in-process fork.** It inherits the conductor's context and prompt cache and
     needs nothing new in Arc; its output is the spec file, which is what the run and the human see. A pi conductor,

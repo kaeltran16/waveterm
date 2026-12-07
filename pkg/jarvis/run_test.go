@@ -206,7 +206,7 @@ func TestNewRunQuick(t *testing.T) {
 func TestBuildQuickPrompt(t *testing.T) {
 	// a single legacy-ID principle renders as its bare text (see RenderPrinciples)
 	principles := waveobj.PrincipleList{{ID: waveobj.LegacyGlobalPrincipleID, Text: "be tidy"}}
-	p := BuildQuickPrompt("add a spinner", principles, "claude")
+	p := BuildQuickPrompt("add a spinner", principles, "claude", false)
 	for _, want := range []string{
 		"add a spinner",
 		"be tidy",
@@ -222,7 +222,7 @@ func TestBuildQuickPrompt(t *testing.T) {
 // a worker told to get its plan approved asks in the shape the cockpit opens as a review dialog (docreview.ts);
 // run 3e019630 asked under a bare `Plan` header with prose for a first line, and no dialog opened
 func TestBuildQuickPromptGivesThePlanApprovalAsk(t *testing.T) {
-	p := BuildQuickPrompt("write the plan and get my approval", nil, "claude")
+	p := BuildQuickPrompt("write the plan and get my approval", nil, "claude", false)
 	for _, want := range []string{
 		"with AskUserQuestion as one ask with the header `Plan approval`",
 		"the document's absolute path as the question's first line",
@@ -238,12 +238,25 @@ func TestBuildQuickPromptGivesThePlanApprovalAsk(t *testing.T) {
 
 // a pi worker told to call Claude's tool asks in plain text, which never reaches the cockpit
 func TestBuildQuickPromptNamesTheRuntimeAskTool(t *testing.T) {
-	p := BuildQuickPrompt("add a spinner", nil, "pi")
+	p := BuildQuickPrompt("add a spinner", nil, "pi", false)
 	if !strings.Contains(p, "ask_user_question") {
 		t.Fatalf("a pi quick worker asks with ask_user_question:\n%s", p)
 	}
 	if strings.Contains(p, "AskUserQuestion") {
 		t.Fatalf("a pi quick worker must not be told to call AskUserQuestion:\n%s", p)
+	}
+}
+
+// a conductor's quick worker that asked would reach the human the conductor stands in for
+func TestBuildQuickPromptForAConductorDropsTheAsks(t *testing.T) {
+	p := BuildQuickPrompt("add a spinner", nil, "claude", true)
+	for _, banned := range []string{AskTool("claude"), "Plan approval"} {
+		if strings.Contains(p, banned) {
+			t.Errorf("a conductor's quick worker is told %q:\n%s", banned, p)
+		}
+	}
+	if !strings.Contains(p, "wsh jarvis complete --commit $(git rev-parse HEAD) --report <that file>") {
+		t.Errorf("a conductor's quick worker still completes with its report:\n%s", p)
 	}
 }
 

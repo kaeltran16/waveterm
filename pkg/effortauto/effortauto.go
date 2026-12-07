@@ -204,8 +204,8 @@ func GateStart(a *waveobj.EffortAutonomy) error {
 	return fmt.Errorf("EC-AUTO-GATE: the initiative is %s; nothing new starts until it is back in auto", a.State)
 }
 
-// GateRun is GateStart for a run, which it also shapes: an orchestrator run only, with Autonomous approvals,
-// attributed to the initiative and, on the branch landing, built in the initiative's tree.
+// GateRun is GateStart for a run, which it also shapes: an orchestrator run with Autonomous approvals or a quick
+// run, attributed to the initiative and, on the branch landing, built in the initiative's tree.
 func GateRun(effortOID string, a *waveobj.EffortAutonomy, data *wshrpc.CommandCreateRunData) error {
 	if a == nil {
 		return nil
@@ -213,16 +213,27 @@ func GateRun(effortOID string, a *waveobj.EffortAutonomy, data *wshrpc.CommandCr
 	if err := GateStart(a); err != nil {
 		return err
 	}
-	if data.Mode != jarvis.RunMode_Orchestrator {
-		return fmt.Errorf("EC-AUTO-GATE: an autonomous initiative starts orchestrator runs only, not %q: quick runs skip review, Verify and Final", data.Mode)
+	if data.Mode == jarvis.RunMode_Orchestrator {
+		autonomous := true
+		data.Autonomous = &autonomous
 	}
-	autonomous := true
-	data.Autonomous = &autonomous
 	if data.EffortOID == "" {
 		data.EffortOID = effortOID
 	}
 	if a.Landing == Landing_Branch && a.Worktree != "" {
 		data.Worktree = a.Worktree
+	}
+	return nil
+}
+
+// GateTree refuses a conductor's run that would share the initiative's tree with a quick run, given the runs of
+// the initiative still working. A quick run commits straight into that tree, where a live run's land writes too
+// and holds on the edits, so a quick run starts only with nothing else live, and nothing starts beside one.
+func GateTree(quick bool, live []*waveobj.Run) error {
+	for _, r := range live {
+		if quick || r.Mode == jarvis.RunMode_Quick {
+			return fmt.Errorf("EC-TREE-BUSY: run %s (%s) is working in the initiative's tree, and a quick run shares it with no other run; start this once that run is done", r.ID, r.Mode)
+		}
 	}
 	return nil
 }

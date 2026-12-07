@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -59,6 +60,9 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	if e.Autonomy == nil || e.Autonomy.State == waveobj.EffortAuto_Done {
 		return
 	}
+	if quickOnly(data.Event.Kind) && run.Mode != jarvis.RunMode_Quick {
+		return
+	}
 	if isCancel(data.Event.Kind) {
 		if _, told := cancelPosted.LoadOrStore(run.ID, struct{}{}); told {
 			return
@@ -71,28 +75,44 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	Post(ctx, effortOID, line)
 }
 
-// runOutcome is the line's outcome for a run event the conductor is woken for, "" for any other.
+// runOutcome is the line's outcome for a run event the conductor is woken for, "" for any other. A quick run has
+// no land: its worker's complete is its end, and its worker's exit its failure.
 func runOutcome(ev waveobj.RunEvent) string {
 	switch {
 	case ev.Kind == waveobj.RunEventKindLanded:
 		return "landed"
 	case ev.Kind == waveobj.RunEventKindLandHeld:
-		var detail struct {
-			Reason string `json:"reason"`
-		}
-		if len(ev.Detail) > 0 {
-			if err := json.Unmarshal(ev.Detail, &detail); err != nil {
-				log.Printf("conductor: land-held detail of run %s: %v", ev.RunID, err)
-			}
-		}
-		if detail.Reason == "" {
-			return "held"
-		}
-		return "held: " + detail.Reason
+		return withReason("held", ev)
+	case ev.Kind == waveobj.RunEventKindPhaseComplete:
+		return "done"
+	case ev.Kind == waveobj.RunEventKindWorkerExited:
+		return withReason("failed", ev)
 	case isCancel(ev.Kind):
 		return "cancelled"
 	}
 	return ""
+}
+
+// quickOnly is an outcome only a quick run is woken for: an orchestrator run completes phases and its lead exits
+// too, and its land is its outcome.
+func quickOnly(kind string) bool {
+	return kind == waveobj.RunEventKindPhaseComplete || kind == waveobj.RunEventKindWorkerExited
+}
+
+// withReason appends the event's reason detail to the outcome, when it has one.
+func withReason(outcome string, ev waveobj.RunEvent) string {
+	var detail struct {
+		Reason string `json:"reason"`
+	}
+	if len(ev.Detail) > 0 {
+		if err := json.Unmarshal(ev.Detail, &detail); err != nil {
+			log.Printf("conductor: %s detail of run %s: %v", ev.Kind, ev.RunID, err)
+		}
+	}
+	if detail.Reason == "" {
+		return outcome
+	}
+	return outcome + ": " + detail.Reason
 }
 
 func isCancel(kind string) bool {

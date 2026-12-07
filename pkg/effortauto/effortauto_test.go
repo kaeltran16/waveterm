@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
 const now = int64(1_000)
@@ -219,6 +221,56 @@ func TestGateStartAllowsOnlyAuto(t *testing.T) {
 		}
 		if err == nil || !strings.Contains(err.Error(), state) {
 			t.Fatalf("%s: err = %v, want a refusal naming it", state, err)
+		}
+	}
+}
+
+func TestGateRunShapesEachMode(t *testing.T) {
+	auto := &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}
+	for _, c := range []struct {
+		mode           string
+		wantAutonomous bool
+	}{
+		{jarvis.RunMode_Orchestrator, true},
+		{jarvis.RunMode_Quick, false},
+		{"", false},
+	} {
+		data := wshrpc.CommandCreateRunData{Mode: c.mode}
+		if err := GateRun("eff", auto, &data); err != nil {
+			t.Fatalf("mode %q refused: %v", c.mode, err)
+		}
+		if got := data.Autonomous != nil && *data.Autonomous; got != c.wantAutonomous {
+			t.Fatalf("mode %q: autonomous = %v, want %v", c.mode, got, c.wantAutonomous)
+		}
+		if data.EffortOID != "eff" {
+			t.Fatalf("mode %q: effort = %q, want the initiative", c.mode, data.EffortOID)
+		}
+	}
+}
+
+func TestGateTreeKeepsAQuickRunAlone(t *testing.T) {
+	quickRun := &waveobj.Run{ID: "q1", Mode: jarvis.RunMode_Quick}
+	engineRun := &waveobj.Run{ID: "o1", Mode: jarvis.RunMode_Orchestrator}
+	for _, c := range []struct {
+		name    string
+		quick   bool
+		live    []*waveobj.Run
+		refused string // the live run the refusal names; "" starts
+	}{
+		{"quick with nothing live", true, nil, ""},
+		{"quick beside an orchestrator run", true, []*waveobj.Run{engineRun}, "o1"},
+		{"orchestrator beside a quick run", false, []*waveobj.Run{engineRun, quickRun}, "q1"},
+		{"orchestrator beside orchestrator runs", false, []*waveobj.Run{engineRun}, ""},
+	} {
+		err := GateTree(c.quick, c.live)
+		if c.refused == "" {
+			if err != nil {
+				t.Fatalf("%s: refused: %v", c.name, err)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), "EC-TREE-BUSY") || !strings.Contains(err.Error(), c.refused) {
+			t.Fatalf("%s: err = %v, want EC-TREE-BUSY naming %s", c.name, err, c.refused)
 		}
 	}
 }

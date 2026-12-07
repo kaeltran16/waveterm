@@ -37,7 +37,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { execGit("worktree", "remove", "--force", tree) })
-		e := &waveobj.Effort{OID: oid, Title: "gated", Chunks: []waveobj.EffortChunk{{Label: "c1", Status: "pending"}},
+		e := &waveobj.Effort{OID: oid, Title: "gated", Chunks: []waveobj.EffortChunk{{Label: "c1", Status: "pending"}, {Label: "c2", Status: "pending"}},
 			Autonomy: &waveobj.EffortAutonomy{State: state, Landing: effortauto.Landing_Branch, Worktree: tree}}
 		if err := effortstore.Create(ctx, e); err != nil {
 			t.Fatal(err)
@@ -49,17 +49,18 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 		}
 		return oid, strings.TrimPrefix(block, "block:"), tree
 	}
-	start := func(originBlockId, mode string) (*waveobj.Run, error) {
+	startOn := func(originBlockId, mode, chunk string) (*waveobj.Run, error) {
 		asking := false
 		rtn, err := (&WshServer{}).CreateRunCommand(ctx, wshrpc.CommandCreateRunData{
 			ChannelId: ch.OID, WorkspaceId: "ws", Goal: "a chunk", Runtime: "pi", Mode: mode, DeferStart: true,
-			ChunkLabel: "c1", Autonomous: &asking, OriginBlockId: originBlockId,
+			ChunkLabel: chunk, Autonomous: &asking, OriginBlockId: originBlockId,
 		})
 		if err != nil {
 			return nil, err
 		}
 		return rtn.Run, nil
 	}
+	start := func(originBlockId, mode string) (*waveobj.Run, error) { return startOn(originBlockId, mode, "c1") }
 
 	for _, state := range []string{waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
 		waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done} {
@@ -82,10 +83,20 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 		}
 	}
 
-	t.Run("auto refuses a quick run", func(t *testing.T) {
-		_, origin, _ := arrange(t, waveobj.EffortAuto_Auto, false)
-		if _, err := start(origin, ""); err == nil || !strings.Contains(err.Error(), "EC-AUTO-GATE") {
-			t.Fatalf("err = %v, want the quick run refused", err)
+	t.Run("auto starts a quick run alone in the tree", func(t *testing.T) {
+		_, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false)
+		run, err := start(origin, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if run.Mode != jarvis.RunMode_Quick || run.Autonomous {
+			t.Errorf("mode = %q, autonomous = %v; want a quick run without autonomous approvals", run.Mode, run.Autonomous)
+		}
+		if a, aerr := os.Stat(run.ProjectPath); aerr != nil || !os.SameFile(a, mustStat(t, tree)) {
+			t.Errorf("projectpath = %q, want the initiative's tree %s", run.ProjectPath, tree)
+		}
+		if _, err := startOn(origin, jarvis.RunMode_Orchestrator, "c2"); err == nil || !strings.Contains(err.Error(), "EC-TREE-BUSY") {
+			t.Fatalf("err = %v, want a run beside the quick run refused", err)
 		}
 	})
 
