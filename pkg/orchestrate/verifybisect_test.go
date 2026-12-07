@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -114,6 +113,26 @@ func TestBisectFindsTheMiddleLaneAndLandsTheOneBefore(t *testing.T) {
 			t.Fatalf("one %s row with the two bisect steps as its count, got %v", kind, bisect)
 		}
 	}
+
+	// after --continue with a fix commit on top, HEAD is past the newest lane: no bisect, the continued lane is blamed
+	tree := f.landPath(t)
+	if err := os.WriteFile(filepath.Join(tree, "fix.txt"), []byte("fix\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, tree, "add", ".")
+	gitCmd(t, tree, "commit", "-m", "fix")
+
+	if err := ContinueMerge(f.ctx, f.channel, f.ownerID, "t-1"); err != nil {
+		t.Fatal(err)
+	}
+	await()
+
+	if n := len(calls.list()); n != 4 {
+		t.Fatalf("the continue's Verify runs once, unbisected: want 4 runs in all, got %d", n)
+	}
+	if got := states(f.dag(t)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("after the continue: states = %v, want %v", got, want)
+	}
 }
 
 func TestABatchOfOneFailsWithoutBisecting(t *testing.T) {
@@ -184,43 +203,6 @@ func TestABisectWhoseSetupFailsBlamesTheOldestUnverifiedLane(t *testing.T) {
 	}
 	if len(lead.sends) != 1 || !strings.Contains(lead.sends[0], "Setup failed in the bisect tree") {
 		t.Fatalf("the wake says why the bisect stopped, got %q", lead.sends)
-	}
-}
-
-// after --continue with a fix commit on top, HEAD is past the newest lane: no bisect, the continued lane is blamed
-func TestAFailureAfterAFixCommitIsNotBisected(t *testing.T) {
-	newFakeLead(t)
-	f := threeLaneBatch(t, "")
-	calls := stubVerifyBreaksOn(t, "t-1.txt", "", nil)
-	await := awaitVerify(t)
-	AutoMergeReady(f.ctx, f.dagID)
-	await()
-	if n := len(calls.list()); n != 3 {
-		t.Fatalf("setup: want the batch run and two bisect steps, got %d", n)
-	}
-
-	owner, err := wstore.GetRun(f.ctx, f.channel, f.ownerID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree := jarvis.LandPath(owner)
-	if err := os.WriteFile(filepath.Join(tree, "fix.txt"), []byte("fix\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCmd(t, tree, "add", ".")
-	gitCmd(t, tree, "commit", "-m", "fix")
-
-	if err := ContinueMerge(f.ctx, f.channel, f.ownerID, "t-1"); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	if n := len(calls.list()); n != 4 {
-		t.Fatalf("the continue's Verify runs once, unbisected: want 4 runs in all, got %d", n)
-	}
-	want := []string{TaskState_Done, TaskState_VerifyFailed, TaskState_Verifying}
-	if got := states(f.dag(t)); !reflect.DeepEqual(got, want) {
-		t.Fatalf("states = %v, want %v", got, want)
 	}
 }
 
