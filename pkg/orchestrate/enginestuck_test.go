@@ -21,8 +21,7 @@ func setWatchdogBounds(t *testing.T, wait, tick, verify time.Duration) {
 	restoreAfterStages(t, func() { tickWait, tickOverdue, verifyOverdue = oldWait, oldTick, oldVerify })
 }
 
-// engineStuckWakes are the stuck wakes among what the lead was sent: the watchdog also ticks dags other tests
-// left in the store, and those wake the same scripted lead.
+// engineStuckWakes are the stuck wakes among what the lead was sent.
 func engineStuckWakes(lead *fakeLead) []string {
 	var wakes []string
 	for _, text := range lead.sends {
@@ -43,8 +42,8 @@ func engineStuckRows(lead *fakeLead) []map[string]any {
 	return rows
 }
 
-// waitOnlyStage waits until name is the only background stage left: the watchdog also ticks dags other
-// tests left in the store, and one of those still running would read as stuck too.
+// waitOnlyStage waits until name is the only background stage left: another dag's tick still running would
+// read as stuck too.
 func waitOnlyStage(t *testing.T, name string) {
 	t.Helper()
 	deadline := time.Now().Add(stageLeakTimeout)

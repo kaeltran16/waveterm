@@ -71,7 +71,7 @@ func silentSiblingDag(t *testing.T, name string, mutate func(*waveobj.TaskGroup)
 	spawns := 0
 	old := spawnWorker
 	spawnWorker = func(_ context.Context, _ runroute.Capability, _, _, cwd, _ string, _ jarvis.RunWorkerOptions) (string, error) {
-		// watchdogTick also ticks dags other tests left in the store; only this dag's spawns break the rule
+		// only this dag's spawns break the rule
 		if strings.HasPrefix(filepath.Clean(cwd), filepath.Clean(ch.ProjectPath)) {
 			spawns++
 		}
