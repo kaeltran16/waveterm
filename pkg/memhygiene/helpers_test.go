@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 // the package's shared test helpers: every task's tests use these and define no git or temp-repo
@@ -29,10 +31,19 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(128)
 	}
+	// entryRun finishes on its own goroutine and can outlive the test that started it; once that test restores the
+	// data dir, a default of "" sent its late state write into the package directory
+	dataDir, err := os.MkdirTemp("", "memhygiene-test")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	wavebase.DataHome_VarCache = dataDir
 	code := m.Run()
 	if tmpl.dir != "" {
 		os.RemoveAll(tmpl.dir)
 	}
+	os.RemoveAll(dataDir)
 	os.Exit(code)
 }
 
