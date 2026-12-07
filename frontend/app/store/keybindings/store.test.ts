@@ -33,7 +33,7 @@ import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
 import { graphPeekOpenAtom } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { atom, type PrimitiveAtom } from "jotai";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     buildAgentBindings,
     buildCockpitBindings,
@@ -48,6 +48,9 @@ import { listNavAtom } from "./listnav";
 import { bindingsAtom, registerBindings, unregisterBindings } from "./store";
 import type { Binding, KeyContext, SurfaceKey } from "./types";
 import { PREDICATE_ATOMS } from "./whenstate";
+
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
 
 // the canvas guards read the focused agent id from the model
 function stubModel(focusId?: string): any {
