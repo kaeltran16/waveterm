@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -28,7 +29,11 @@ func TestMain(m *testing.M) {
 		fmt.Fprintln(os.Stderr, msg)
 		os.Exit(128)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if tmpl.dir != "" {
+		os.RemoveAll(tmpl.dir)
+	}
+	os.Exit(code)
 }
 
 // useLocalizedGit puts a copy of the test binary first on PATH as git, run as the fake above, with a
@@ -67,24 +72,53 @@ func useLocalizedGit(t *testing.T) {
 }
 
 // initRepo makes a temp repo on branch main, hermetic against the user's git config, with one
-// initial commit.
+// initial commit: a copy of a repo built once per process.
 func initRepo(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	for _, args := range [][]string{
-		{"init", "-q", "--initial-branch=main"},
-		{"config", "user.name", "dana k"},
-		{"config", "user.email", "dana@example.com"},
-		{"config", "commit.gpgsign", "false"},
-		// git for windows defaults core.autocrlf=true, which would rewrite line endings the tests assert
-		{"config", "core.autocrlf", "false"},
-	} {
-		if _, err := runGit(dir, args...); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(repoTemplate(t))); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+var tmpl struct {
+	once sync.Once
+	dir  string
+}
+
+// repoTemplate builds the repo initRepo copies, where each fixture building its own took eight git launches.
+func repoTemplate(t *testing.T) string {
+	t.Helper()
+	tmpl.once.Do(func() {
+		dir, err := os.MkdirTemp("", "memhygiene-repo-*")
+		if err != nil {
 			t.Fatal(err)
 		}
+		for _, args := range [][]string{
+			{"init", "-q", "--initial-branch=main"},
+			{"config", "user.name", "dana k"},
+			{"config", "user.email", "dana@example.com"},
+			{"config", "commit.gpgsign", "false"},
+			// git for windows defaults core.autocrlf=true, which would rewrite line endings the tests assert
+			{"config", "core.autocrlf", "false"},
+			// each commit would otherwise launch a background `git maintenance run --auto`
+			{"config", "maintenance.auto", "false"},
+		} {
+			if _, err := runGit(dir, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		commit(t, dir, "initial", map[string]string{"README.md": "init\n"})
+		tmpl.dir = dir
+	})
+	if tmpl.dir == "" {
+		t.Fatal("the repo template failed to build in an earlier test")
 	}
-	commit(t, dir, "initial", map[string]string{"README.md": "init\n"})
-	return dir
+	return tmpl.dir
 }
 
 // commit writes files (paths relative to dir), commits them, and returns the commit hash.

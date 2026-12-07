@@ -56,6 +56,7 @@ func evidenceTestPinNow(t *testing.T, now time.Time) {
 }
 
 func TestEvidenceGonePath(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	commit(t, repo, "add", map[string]string{"pkg/old/gone.go": "package old\n", "pkg/keep.go": "package pkg\n"})
 	if _, err := runGit(repo, "rm", "-q", "pkg/old/gone.go"); err != nil {
@@ -73,6 +74,7 @@ func TestEvidenceGonePath(t *testing.T) {
 }
 
 func TestEvidenceLinePastEnd(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	commit(t, repo, "add", map[string]string{"src/a.go": "one\ntwo\nthree\n"})
 
@@ -91,6 +93,7 @@ func TestEvidenceLinePastEnd(t *testing.T) {
 }
 
 func TestEvidenceCommitNotOnDefaultBranch(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	onMain := commit(t, repo, "on main", map[string]string{"a.txt": "a\n"})
 	if _, err := runGit(repo, "checkout", "-q", "-b", "side"); err != nil {
@@ -122,6 +125,7 @@ func TestEvidenceCommitNotOnDefaultBranch(t *testing.T) {
 }
 
 func TestEvidenceHarvesterFrontmatter(t *testing.T) {
+	t.Parallel()
 	repo := initRepo(t)
 	harvested := evidenceTestMemory(t, repo, "---\nname: h\nmetadata:\n  type: reference\n  source: codex\n  source_hash: abc123\n  harvested_at: 2026-07-01\n---\nUse Postgres.\n")
 	if !evidenceTestFind(harvested, "none", "Written by the old harvester on 2026-07-01, from codex", "") {
@@ -229,6 +233,7 @@ func TestReadCountsIgnoreBareNameMatches(t *testing.T) {
 }
 
 func TestEvidenceUnlinkedAndDeadLink(t *testing.T) {
+	t.Parallel()
 	folder := t.TempDir()
 	writeFile(t, filepath.Join(folder, "MEMORY.md"), "- [Hub](hub.md) links [Gone](gone.md)\n")
 	writeFile(t, filepath.Join(folder, "hub.md"), "hub\n")

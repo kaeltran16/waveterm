@@ -9,6 +9,7 @@ import (
 )
 
 func TestRunGit(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	hash := commit(t, dir, "second", map[string]string{"docs/a.md": "a\n"})
 	if branch, err := runGit(dir, "rev-parse", "--abbrev-ref", "HEAD"); err != nil || branch != "main" {
