@@ -456,60 +456,16 @@ func gitCmd(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func TestSealEvidenceBaseAnchored(t *testing.T) {
-	dir := t.TempDir()
-	gitCmd(t, dir, "init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCmd(t, dir, "add", ".")
-	gitCmd(t, dir, "commit", "-m", "init")
-	base, err := gitinfo.HeadCommit(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the run's work: modify + commit on top of the base
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCmd(t, dir, "commit", "-am", "work")
-
-	run := &waveobj.Run{
-		ID: "r1", Status: RunStatus_Done, ProjectPath: dir, BaseCommit: base, CreatedTs: 1000,
-		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Execute, State: PhaseState_Done, DoneTs: 5000}},
-	}
-	if err := SealEvidence(context.Background(), run); err != nil {
-		t.Fatal(err)
-	}
-	if run.Evidence == nil || len(run.Evidence.Files) == 0 {
-		t.Fatalf("expected committed files in evidence, got %+v", run.Evidence)
-	}
-	if run.Evidence.AddTotal == 0 {
-		t.Fatalf("expected AddTotal > 0, got %d", run.Evidence.AddTotal)
-	}
-}
-
 // TestSealEvidenceRecordsRoute proves the seal wires the run's actual route (harness + observed model)
 // into the evidence, using a stubbed observedModelFn so the test does not need a real transcript on disk.
 func TestSealEvidenceRecordsRoute(t *testing.T) {
-	dir := t.TempDir()
-	gitCmd(t, dir, "init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCmd(t, dir, "add", ".")
-	gitCmd(t, dir, "commit", "-m", "init")
-	base, err := gitinfo.HeadCommit(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	prev := observedModelFn
 	observedModelFn = func(*waveobj.Run) string { return "claude-opus-5" }
 	t.Cleanup(func() { observedModelFn = prev })
 
+	// the route does not depend on the files, so a plain dir stands in for the project
 	run := &waveobj.Run{
-		ID: "r1", Status: RunStatus_Done, ProjectPath: dir, BaseCommit: base, CreatedTs: 1000, Runtime: "claude",
+		ID: "r1", Status: RunStatus_Done, ProjectPath: t.TempDir(), CreatedTs: 1000, Runtime: "claude",
 		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Execute, State: PhaseState_Done, DoneTs: 5000}},
 	}
 	if err := SealEvidence(context.Background(), run); err != nil {
@@ -549,20 +505,9 @@ func TestRunRouteReadsTheLastResolvableWorkerModel(t *testing.T) {
 // wrap-up text never reaches a transcript SealEvidence can read. The report it sent with --report is the
 // only way that text survives into the sealed summary.
 func TestSealEvidenceUsesTheCompleteReport(t *testing.T) {
-	dir := t.TempDir()
-	gitCmd(t, dir, "init", "-b", "main")
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	gitCmd(t, dir, "add", ".")
-	gitCmd(t, dir, "commit", "-m", "init")
-	base, err := gitinfo.HeadCommit(context.Background(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
+	// the summary does not depend on the files, so a plain dir stands in for the project
 	run := &waveobj.Run{
-		ID: "r1", Status: RunStatus_Done, ProjectPath: dir, BaseCommit: base, CreatedTs: 1000,
+		ID: "r1", Status: RunStatus_Done, ProjectPath: t.TempDir(), CreatedTs: 1000,
 		Report: "landed 3 tasks, forwarded 1",
 		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Execute, State: PhaseState_Done, DoneTs: 5000}},
 	}
@@ -754,6 +699,7 @@ func TestSessionTranscriptPathFindsTheWorkerTranscript(t *testing.T) {
 // must reflect only the run's own commit (mine.txt), never a sibling that merged into the shared tree
 // afterward (sibling.txt) — which a working-tree-vs-baseline diff (today's behavior) would wrongly list.
 func TestSealEvidenceScopesToEndCommit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitCmd(t, dir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
@@ -846,6 +792,7 @@ func sealedPaths(t *testing.T, run *waveobj.Run) map[string]bool {
 // a checkout-landed run shares main with other sessions, so only the lane merges its dag stamped count: not
 // another session's commit, not another run's lane, and not the lead's own commit, which nothing marks as the run's
 func TestSealEvidenceCountsOnlyACheckoutRunsLaneMerges(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	dir, base, lane, end := sharedMainRepo(t)
 	ch, err := wstore.CreateChannel(ctx, "checkout-evidence", dir)
@@ -877,6 +824,7 @@ func TestSealEvidenceCountsOnlyACheckoutRunsLaneMerges(t *testing.T) {
 
 // a branch-landed run's range is the branch's own history, so it keeps the plain range diff
 func TestSealEvidenceKeepsTheRangeForABranchRun(t *testing.T) {
+	t.Parallel()
 	dir, base, _, end := sharedMainRepo(t)
 	run := &waveobj.Run{
 		ID: "R", Status: RunStatus_Done, ProjectPath: dir, LandPath: dir, DagORef: uuid.NewString(), BaseCommit: base, EndCommit: end, CreatedTs: 1000,
@@ -891,8 +839,10 @@ func TestSealEvidenceKeepsTheRangeForABranchRun(t *testing.T) {
 }
 
 // TestSealEvidenceFallsBackWithoutEndCommit guards the common single-run case: no reported commit falls
-// back to the working-tree-vs-baseline diff, so uncommitted work the worker left is still captured.
+// back to the working-tree-vs-baseline diff, so work the worker committed on top of the base and uncommitted
+// work it left are both captured.
 func TestSealEvidenceFallsBackWithoutEndCommit(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitCmd(t, dir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
@@ -904,6 +854,11 @@ func TestSealEvidenceFallsBackWithoutEndCommit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// committed work: modify + commit on top of the base
+	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitCmd(t, dir, "commit", "-am", "work")
 	// uncommitted working-tree change (EndCommit stays empty)
 	if err := os.WriteFile(filepath.Join(dir, "wt.txt"), []byte("w\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -916,14 +871,15 @@ func TestSealEvidenceFallsBackWithoutEndCommit(t *testing.T) {
 	if err := SealEvidence(context.Background(), run); err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	paths := map[string]bool{}
 	for _, f := range run.Evidence.Files {
-		if f.Path == "wt.txt" {
-			found = true
-		}
+		paths[f.Path] = true
 	}
-	if !found {
-		t.Errorf("expected working-tree file wt.txt in fallback, got %+v", run.Evidence.Files)
+	if !paths["wt.txt"] || !paths["base.txt"] {
+		t.Errorf("expected committed base.txt and working-tree wt.txt in fallback, got %+v", run.Evidence.Files)
+	}
+	if run.Evidence.AddTotal == 0 {
+		t.Errorf("expected AddTotal > 0, got %d", run.Evidence.AddTotal)
 	}
 }
 
@@ -1125,6 +1081,7 @@ func verificationCommands(lines []string) []waveobj.EvidenceVerif {
 // a branch-landed lead with no commit works in its own tree: the fallback diffs that tree, not the checkout,
 // where the human's own uncommitted edits sit
 func TestSealEvidenceFallbackDiffsTheLandingTree(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	gitCmd(t, dir, "init", "-b", "main")
 	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
@@ -1197,40 +1154,43 @@ func landedRunWithoutTree(t *testing.T, keepBranch bool) *waveobj.Run {
 	}
 }
 
-// the land removed the tree but its --no-ff merge of the branch still on disk is exactly the run's work
-func TestSealEvidenceAfterLandReadsTheLandsMerge(t *testing.T) {
-	run := landedRunWithoutTree(t, true)
-	if got := sealedPaths(t, run); !got["run.txt"] || got["human.txt"] || len(got) != 1 {
-		t.Errorf("sealed files = %v, want only the merge's run.txt", got)
-	}
-}
-
-// with the tree and the branch gone nothing proves what the run changed: the seal must wait, not freeze nothing
-func TestSealEvidenceAfterLandWithoutItsBranchStaysUnsealed(t *testing.T) {
-	run := landedRunWithoutTree(t, false)
-	if err := SealEvidence(context.Background(), run); err == nil {
-		t.Errorf("sealed %v from a missing landing tree, want an error", run.Evidence)
-	}
-}
-
-// the land deletes wave/<runId> with its tree, so the tip it recorded is what proves the merge is the run's
-func TestSealEvidenceAfterLandReadsTheMergeOfItsRecordedTip(t *testing.T) {
-	run := landedRunWithoutTree(t, false)
-	tip, err := gitinfo.ResolveCommit(context.Background(), run.ProjectPath, run.Land.Commit+"^2")
+// the land removed the tree, so its --no-ff merge is the run's work only when the branch still on disk or the tip
+// the land recorded proves it; with neither, or a recorded tip the merge did not merge, the seal must wait, not
+// freeze nothing
+func TestSealEvidenceAfterLand(t *testing.T) {
+	t.Parallel()
+	withBranch, withoutBranch := landedRunWithoutTree(t, true), landedRunWithoutTree(t, false)
+	mergedTip, err := gitinfo.ResolveCommit(context.Background(), withoutBranch.ProjectPath, withoutBranch.Land.Commit+"^2")
 	if err != nil {
 		t.Fatal(err)
 	}
-	run.Land.Tip = tip
-	if got := sealedPaths(t, run); !got["run.txt"] || got["human.txt"] || len(got) != 1 {
-		t.Errorf("sealed files = %v, want only the merge's run.txt", got)
+	cases := []struct {
+		name   string
+		landed *waveobj.Run
+		tip    string
+		sealed bool
+	}{
+		{"reads the land's merge of the branch still on disk", withBranch, "", true},
+		{"a recorded tip the merge did not merge stays unsealed, even while the branch ref matches", withBranch, withBranch.BaseCommit, false},
+		{"without its branch stays unsealed", withoutBranch, "", false},
+		// the land deletes wave/<runId> with its tree, so the tip it recorded is what proves the merge is the run's
+		{"reads the merge of its recorded tip", withoutBranch, mergedTip, true},
 	}
-}
-
-// a recorded tip the merge did not merge is not the run's land, even while the branch ref still matches
-func TestSealEvidenceAfterLandWithAnotherRecordedTipStaysUnsealed(t *testing.T) {
-	run := landedRunWithoutTree(t, true)
-	run.Land.Tip = run.BaseCommit
-	if err := SealEvidence(context.Background(), run); err == nil {
-		t.Errorf("sealed %v from a merge of another tip, want an error", run.Evidence)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			run := *c.landed
+			land := *run.Land
+			land.Tip = c.tip
+			run.Land = &land
+			if !c.sealed {
+				if err := SealEvidence(context.Background(), &run); err == nil {
+					t.Errorf("sealed %v, want an error", run.Evidence)
+				}
+				return
+			}
+			if got := sealedPaths(t, &run); !got["run.txt"] || got["human.txt"] || len(got) != 1 {
+				t.Errorf("sealed files = %v, want only the merge's run.txt", got)
+			}
+		})
 	}
 }
