@@ -20,6 +20,8 @@ const RUN_PREFIX = "run:";
 const AGENT_PREFIX = "agent:";
 const TAB_PREFIX = "tab:";
 const CHUNK_DONE = "chunk-done";
+// the note setChunkStatus writes when it blocks a chunk (pkg/jarvis/effortops.go), as jarvisstate's blockedOf reads it
+const BLOCKED_NOTE = "marked blocked";
 const DONE_STATE = "done";
 // a long plan's Next shows this many rows until expanded
 const NEXT_SHOWN = 5;
@@ -56,7 +58,8 @@ export type OverviewGroup = {
 export type WaitCard =
     | { kind: "ask"; n: number | null; chunk: string | null; text: string; since: number; ref: ChunkWorkRef }
     | { kind: "paused"; since: number | null }
-    | { kind: "parked"; n: number; chunk: string; text: string }
+    // since: when its chunk was marked blocked, null when no note records it
+    | { kind: "parked"; n: number; chunk: string; text: string; since: number | null }
     | { kind: "agent-ask"; agentId: string; n: number | null; chunk: string | null; text: string; since: number | null }
     | { kind: "checkin"; from: number; to: number }
     | { kind: "review"; summary: string; report: string | null };
@@ -248,10 +251,22 @@ function askCards(i: OverviewInput): WaitCard[] {
         }));
 }
 
-function parkedCards(rows: { tone: ChunkTone; row: OverviewRow }[]): WaitCard[] {
+// the newest note that marked a chunk blocked
+function blockedSince(c: EffortChunk): number | null {
+    const marks = (c.notes ?? []).filter((n) => n.text.startsWith(BLOCKED_NOTE)).map((n) => n.ts);
+    return marks.length > 0 ? Math.max(...marks) : null;
+}
+
+function parkedCards(e: Effort, rows: { tone: ChunkTone; row: OverviewRow }[]): WaitCard[] {
     return rows
         .filter((r) => r.tone === "blocked")
-        .map(({ row }) => ({ kind: "parked" as const, n: row.n, chunk: row.label, text: row.notes[0]?.text ?? "" }));
+        .map(({ row }) => ({
+            kind: "parked" as const,
+            n: row.n,
+            chunk: row.label,
+            text: row.notes[0]?.text ?? "",
+            since: blockedSince(e.chunks[row.n - 1]),
+        }));
 }
 
 function agentAskCards(i: OverviewInput): WaitCard[] {
@@ -281,7 +296,7 @@ function cardsOf(i: OverviewInput, rows: { tone: ChunkTone; row: OverviewRow }[]
     if (a?.state === "paused") {
         cards.push({ kind: "paused", since: a.pausedts ?? null });
     }
-    cards.push(...askCards(i), ...parkedCards(rows), ...agentAskCards(i));
+    cards.push(...askCards(i), ...parkedCards(i.effort, rows), ...agentAskCards(i));
     if (a?.state === "checkin") {
         cards.push({ kind: "checkin", from: a.baseline ?? 0, to: i.effort.chunks.length });
     }
