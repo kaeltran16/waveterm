@@ -59,7 +59,7 @@ func assertCredit(t *testing.T, dir string, runId string, credited, notCredited 
 // noFFFixture lands wave/x (two commits) into main with --no-ff after main moved on; it returns base,
 // the branch commits, main's own commit and the merge.
 func noFFFixture(t *testing.T) (dir, base, b1, b2, m1, merge string) {
-	dir, git := newLandingRepo(t)
+	dir, git := copyBaseRepo(t)
 	base = git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 = blameCommit(git, "task 1")
@@ -72,7 +72,8 @@ func noFFFixture(t *testing.T) (dir, base, b1, b2, m1, merge string) {
 }
 
 func TestRunsForCommitsNoFFMovedTip(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 := blameCommit(git, "task 1")
@@ -85,7 +86,8 @@ func TestRunsForCommitsNoFFMovedTip(t *testing.T) {
 }
 
 func TestRunsForCommitsNoFFForeignMerge(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	end := blameCommit(git, "task 1")
@@ -98,7 +100,8 @@ func TestRunsForCommitsNoFFForeignMerge(t *testing.T) {
 }
 
 func TestRunsForCommitsFastForward(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 := blameCommit(git, "task 1")
@@ -113,13 +116,15 @@ func TestRunsForCommitsFastForward(t *testing.T) {
 }
 
 func TestRunsForCommitsNoEndCommit(t *testing.T) {
+	t.Parallel()
 	dir, base, b1, b2, _, merge := noFFFixture(t)
 	run := seedBlameRun(t, dir, landedRun(base, "", merge))
 	assertCredit(t, dir, run.ID, nil, []string{b1, b2})
 }
 
 func TestRunsForCommitsLiveBranch(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	run := seedBlameRun(t, dir, waveobj.Run{ID: uuid.NewString(), Goal: "blame goal", BaseCommit: base})
 	git("checkout", "-b", "wave/"+run.ID)

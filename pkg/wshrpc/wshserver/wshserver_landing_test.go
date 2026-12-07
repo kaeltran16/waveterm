@@ -38,9 +38,16 @@ func gitIn(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newLandingRepo is a git project with one commit on main. It copies a repo built once per test process: building
-// each took six git launches, a fifth of the package's.
+// newLandingRepo is a git project with one commit on main, with the test's own engine worktree root.
 func newLandingRepo(t *testing.T) (string, func(args ...string) string) {
+	t.Helper()
+	useTestWorktreeRoot(t)
+	return copyBaseRepo(t)
+}
+
+// copyBaseRepo is a git project with one commit on main. It copies a repo built once per test process: building
+// each took six git launches, a fifth of the package's. It sets no package global, so a parallel test may call it.
+func copyBaseRepo(t *testing.T) (string, func(args ...string) string) {
 	t.Helper()
 	landingRepoTemplate.once.Do(func() {
 		dir, err := os.MkdirTemp(testTmpDir, "repo-template-*")
@@ -66,7 +73,6 @@ func newLandingRepo(t *testing.T) (string, func(args ...string) string) {
 		t.Fatal("the repo template failed to build in an earlier test")
 	}
 	dir := t.TempDir()
-	useTestWorktreeRoot(t)
 	if err := os.CopyFS(dir, os.DirFS(landingRepoTemplate.dir)); err != nil {
 		t.Fatal(err)
 	}
