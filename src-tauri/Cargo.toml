@@ -7,7 +7,8 @@ edition = "2021"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# 2.13 carries the fix for tauri#15408 (heap corruption from an Rc cloned off the main thread)
+tauri = { version = "2.13", features = [] }
 tauri-plugin-http = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
@@ -27,5 +28,5 @@ tokio = { version = "1", features = ["sync"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects"] }
 # WebView2 CapturePreview into an in-memory stream (canvas.rs). Pinned to the versions already
 # in the tree via Tauri/wry so no duplicate copy is pulled.
-webview2-com = "=0.38.2"
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }
+webview2-com = "=0.39.1"
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging"] }

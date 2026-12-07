@@ -46,9 +46,7 @@ Tracked in their own initiatives, not here:
 
 ## 2 · Blocked
 
-- **wave-tauri.exe heap-corruption crashes, mostly on reload** (2026-11-13). Blocked on upstream
-  tauri-apps/tauri#15408 (tao's non-atomic `Rc` cloned off the main thread); patching tao here was declined.
-  Bump `src-tauri` once a fix ships. Why and how to confirm: `docs/deferred.md`.
+Nothing blocked.
 
 ---
 
