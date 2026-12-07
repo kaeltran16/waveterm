@@ -1,10 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Always-mounted (cockpit root) 10s poll driver for the background-agents section, mirroring
-// NowTicker. Renders nothing. 10s (vs usage's 60s) so a `blocked`/needs-input background agent
-// surfaces quickly; each tick is one `claude agents --json` shell-out, skipped while the window is
-// hidden and caught up the moment it shows again.
+// Always-mounted (cockpit root) 10s poll driver for the pet's background-agent finished event, mirroring
+// NowTicker. Renders nothing. 10s (vs usage's 60s) so a finish is announced soon after it happens; each tick is
+// one `claude agents --json` shell-out, skipped while the window is hidden and caught up the moment it shows again.
 
 import { useEffect } from "react";
 import { pollBackgroundAgents } from "./backgroundagentsstore";

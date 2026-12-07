@@ -1,44 +1,21 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// Background-agents poll store. `claude agents --json` has no event stream, so this polls. On RPC
-// failure the last-good list is kept (a transient websocket drop must not blank the section) and
-// backgroundAgentsErrorAtom is set. loadSeq drops out-of-order responses (usagestore pattern).
+// Background-agents poll store. `claude agents --json` has no event stream, so this polls; its one reader is the
+// pet's finished event, a presence->absence diff between two listings. On RPC failure the last-good list is kept,
+// so a transient websocket drop cannot read as every agent finishing. loadSeq drops out-of-order responses
+// (usagestore pattern).
 
-import { atoms } from "@/app/store/global-atoms";
-import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { agentFinishedFromDiff } from "@/app/view/jarvis/petjoin";
 import { pushPetEvent } from "@/app/view/jarvis/petstore";
-import { atom, type Atom, type PrimitiveAtom } from "jotai";
-import { backgroundAgentToVM, type AgentVM } from "./agentsviewmodel";
-import { projectLabel } from "./projectlabel";
 
-export const backgroundAgentsAtom = atom<BackgroundAgentData[]>([]) as PrimitiveAtom<BackgroundAgentData[]>;
-export const backgroundAgentsErrorAtom = atom<boolean>(false) as PrimitiveAtom<boolean>;
-
+// the last listing that loaded: what the next one is diffed against
+let listed: BackgroundAgentData[] = [];
 let loadSeq = 0;
-
-// ids the user dismissed via the strip's × button — a disappearance they caused must not read as a
-// completion. Session-scoped: a reload forgets it, and the poll diff has nothing to prove to history.
-const dismissedAgentIds = new Set<string>();
-
-// Dismiss a background agent: delete its ~/.claude/jobs record at the source (the transcript is
-// kept, so resume/attach still work). Optimistically drop it from the atom for instant feedback,
-// then reconcile against a fresh listing. On failure the reload restores the true state.
-export async function dismissBackgroundAgent(sessionId: string): Promise<void> {
-    dismissedAgentIds.add(sessionId);
-    globalStore.set(
-        backgroundAgentsAtom,
-        globalStore.get(backgroundAgentsAtom).filter((a) => a.sessionid !== sessionId)
-    );
-    try {
-        await RpcApi.RemoveBackgroundAgentCommand(TabRpcClient, { sessionid: sessionId });
-    } finally {
-        await loadBackgroundAgents();
-    }
-}
+// a failing listing is logged once per outage, not on every 10 s tick
+let failing = false;
 
 // the poller's tick: a hidden window skips the shell-out (~0.5 s of CPU each, measured), as resmon does
 export async function pollBackgroundAgents(): Promise<void> {
@@ -48,21 +25,6 @@ export async function pollBackgroundAgents(): Promise<void> {
     await loadBackgroundAgents();
 }
 
-function sameBackgroundAgents(a: BackgroundAgentData[], b: BackgroundAgentData[]): boolean {
-    return (
-        a.length === b.length &&
-        a.every(
-            (x, i) =>
-                x.sessionid === b[i].sessionid &&
-                x.cwd === b[i].cwd &&
-                x.kind === b[i].kind &&
-                x.name === b[i].name &&
-                x.state === b[i].state &&
-                x.startedts === b[i].startedts
-        )
-    );
-}
-
 export async function loadBackgroundAgents(): Promise<void> {
     const seq = ++loadSeq;
     try {
@@ -70,32 +32,18 @@ export async function loadBackgroundAgents(): Promise<void> {
         if (seq !== loadSeq) {
             return;
         }
-        const prev = globalStore.get(backgroundAgentsAtom);
+        failing = false;
+        const prev = listed;
         const next = rtn.agents ?? [];
-        globalStore.set(backgroundAgentsErrorAtom, false);
-        // an unchanged listing keeps prev, so the derived atoms and the strip do not re-run every tick
-        if (sameBackgroundAgents(prev, next)) {
-            return;
-        }
-        globalStore.set(backgroundAgentsAtom, next);
+        listed = next;
         // the one place prev and next meet; a failed load kept the last-good list and runs no diff
-        for (const ev of agentFinishedFromDiff(prev, next, dismissedAgentIds, Date.now())) {
+        for (const ev of agentFinishedFromDiff(prev, next, Date.now())) {
             pushPetEvent(ev);
         }
-    } catch {
-        if (seq !== loadSeq) {
-            return;
+    } catch (e) {
+        if (seq === loadSeq && !failing) {
+            failing = true;
+            console.warn("listing background agents failed; keeping the last listing:", e);
         }
-        globalStore.set(backgroundAgentsErrorAtom, true);
     }
 }
-
-// Background entries -> AgentVMs. Only kind:"background" enters the lane (interactive sessions are
-// Wave terminals or foreign shells, owned by the hook roster). Project name is resolved with the same
-// projectLabel the rest of the cockpit uses, so the existing project switcher scopes these too.
-export const backgroundAgentVMsAtom: Atom<AgentVM[]> = atom((get) => {
-    const raw = get(backgroundAgentsAtom).filter((a) => a.kind === "background");
-    const config = get(atoms.fullConfigAtom);
-    const now = Date.now();
-    return raw.map((a) => backgroundAgentToVM(a, projectLabel(a.cwd, config?.projects ?? {}), now));
-});

@@ -43,14 +43,17 @@ each is either rare, once a day, or not yet large.
 Chunk 16 of `effort:f283ad11-bcef-4053-b3f8-cda2e04998a2` asked to draw a Claude agent's TodoWrite plan as a checklist
 in the Rendered view. Nothing here writes one: no transcript under `~/.claude/projects` (all of them, scanned
 2026-11-16) holds a TodoWrite or TaskCreate call. Claude Code 2.1.325 turns its todo tools off for first-party models unless
-`CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so a checklist would never draw, and the agent row's done/total chip
-(`extractTasks` in `transcriptprojection.ts`, `agentrow.tsx`) is just as idle.
+`CLAUDE_CODE_ENABLE_TODO_TOOLS` is set, so a checklist would never draw. The agent row's done/total chip that
+once read TodoWrite went with the Cockpit cards.
 
 - **Why held:** a view with no source here; turning the tools on for Arc's agents changes what the model does
   and costs tool tokens, which is the user's call, not this run's.
-- **Plug-in point:** `extractTasksRecords` already reads the latest TodoWrite. It would carry each todo's
-  `status` (`pending`, `in_progress`, `completed`) instead of `done`, and the layout would draw a turn's first
-  TodoWrite step as one checklist holding that turn's latest list.
+- **Plug-in point:** `extractTasksRecords` read the latest TodoWrite; it was removed with the unread task-list
+  projections on 2026-12-07 and is recovered with
+  `git show a0fbf3b93:frontend/app/view/agents/transcriptprojection.ts` (its tests: the `extractTasks` block of
+  `transcriptprojection.test.ts` at the same commit). It would carry each todo's `status` (`pending`,
+  `in_progress`, `completed`) instead of `done`, and the layout would draw a turn's first TodoWrite step as one
+  checklist holding that turn's latest list.
 - **Revive when:** a transcript shows TodoWrite or TaskCreate calls (count them with a scan of
   `~/.claude/projects/*/*.jsonl` for `"name":"TodoWrite"`), or Arc decides to set `CLAUDE_CODE_ENABLE_TODO_TOOLS`
   for the agents it starts.

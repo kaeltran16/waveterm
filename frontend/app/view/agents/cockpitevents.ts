@@ -289,17 +289,7 @@ function railEventAgent(agents: AgentVM[], lineage: Lineage): (e: RailEvent) => 
     };
 }
 
-/** Pure: events after the last "mark all read" are new. */
+/** Pure: events after the read stamp are new. */
 export function splitUnread(events: RailEvent[], seenTs: number): { fresh: RailEvent[]; old: RailEvent[] } {
     return { fresh: events.filter((e) => e.ts > seenTs), old: events.filter((e) => e.ts <= seenTs) };
-}
-
-// "Mark all read" stamps the scope it was pressed in: one stamp taken from a project-scoped list would read every
-// older unread event in the other projects as seen without its ever being shown.
-export type RailSeen = { all: number; byProject: Record<string, number> };
-export const NO_RAIL_SEEN: RailSeen = { all: 0, byProject: {} };
-
-/** Pure: the read stamp for one project's events: the latest of its own and the all-projects one. */
-export function seenTsFor(seen: RailSeen, project: string): number {
-    return Math.max(seen.all, seen.byProject[project] ?? 0);
 }

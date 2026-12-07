@@ -16,7 +16,6 @@ import {
     earlierByIdAtom,
     lastActivityByIdAtom,
     liveEntriesByIdAtom,
-    tasksByIdAtom,
     waitingByIdAtom,
     type EarlierTurns,
 } from "./livetranscriptatoms";
@@ -42,7 +41,7 @@ const STREAM_TIMEOUT_MS = 31536000000;
 // The whole-map atoms are defined in livetranscriptatoms.ts (the leaf module also owning the
 // per-id slices derived from them); re-exported here so existing consumers importing from
 // this file keep working unchanged.
-export { lastActivityByIdAtom, liveEntriesByIdAtom, tasksByIdAtom } from "./livetranscriptatoms";
+export { lastActivityByIdAtom, liveEntriesByIdAtom } from "./livetranscriptatoms";
 
 interface StreamHandle {
     stop: () => void;
@@ -115,10 +114,6 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
             const entries = projector.projectRecords(records);
             globalStore.set(liveEntriesByIdAtom, { ...globalStore.get(liveEntriesByIdAtom), [id]: entries });
             globalStore.set(lastActivityByIdAtom, { ...globalStore.get(lastActivityByIdAtom), [id]: Date.now() });
-            const tasks = projector.extractTasks?.(records);
-            if (tasks != null) {
-                globalStore.set(tasksByIdAtom, { ...globalStore.get(tasksByIdAtom), [id]: tasks });
-            }
             // an unchanged empty queue keeps its slot, so a chunk does not wake the foot's readers
             const waiting = waitingPrompts(records);
             const waitingById = globalStore.get(waitingByIdAtom);

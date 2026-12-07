@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The project Overview's Now region (projectnow.tsx), pure: what runs in the project right now, and what
-// finished there that the Events rail has not marked read. Running is live work only: an asking agent is the
+// finished there since the Overview last showed it. Running is live work only: an asking agent is the
 // Brief's, not this region's.
 
 import { projectOf, type AgentVM } from "./agentsviewmodel";
@@ -83,7 +83,7 @@ export function runningRows(
 
 const FINISH_KINDS = new Set(["finished", "landed"]);
 
-/** Pure: the project's finishes and lands after the rail's read cursor, newest per agent or run, newest first.
+/** Pure: the project's finishes and lands after its read stamp, newest per agent or run, newest first.
  *  A run's event belongs to the project its lead works in, as in the rail. */
 export function finishedRows(input: {
     agentEvents: RailEvent[];
@@ -112,6 +112,21 @@ export function finishedRows(input: {
         rows.push({ id, kind: e.group != null ? "run" : "agent", name: e.who, line: e.text, ts: e.ts });
     }
     return rows;
+}
+
+/** Pure: the Overview's read stamps once it showed `project`'s finishes up to `ts`. A stamp never moves back, and
+ *  only registered projects keep one, so a removed project's stamp does not outlive it. */
+export function stampSeen(
+    seen: Record<string, number>,
+    project: string,
+    ts: number,
+    registered: ReadonlySet<string>
+): Record<string, number> {
+    const next = Object.fromEntries(Object.entries(seen).filter(([p]) => registered.has(p)));
+    if (registered.has(project)) {
+        next[project] = Math.max(next[project] ?? 0, ts);
+    }
+    return next;
 }
 
 /** Pure: nothing runs and nothing finished unread, so the region collapses to one "Now". */

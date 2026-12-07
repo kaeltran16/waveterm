@@ -364,30 +364,24 @@ describe("eventFromRunLanded", () => {
 
 describe("agentFinishedFromDiff", () => {
     it("reports a background agent that disappeared between polls", () => {
-        expect(agentFinishedFromDiff([bg()], [], new Set(), 3000)).toEqual([
+        expect(agentFinishedFromDiff([bg()], [], 3000)).toEqual([
             { id: "bgdone:s1:3000", at: 3000, kind: "bg-agent-done", text: "nightly-audit finished" },
         ]);
     });
 
     it("ignores agents still present", () => {
-        expect(agentFinishedFromDiff([bg()], [bg()], new Set(), 3000)).toEqual([]);
-    });
-
-    it("ignores dismissed ids", () => {
-        expect(agentFinishedFromDiff([bg()], [], new Set(["s1"]), 3000)).toEqual([]);
+        expect(agentFinishedFromDiff([bg()], [bg()], 3000)).toEqual([]);
     });
 
     it("ignores non-background entries", () => {
-        expect(agentFinishedFromDiff([bg({ kind: "agent" })], [], new Set(), 3000)).toEqual([]);
+        expect(agentFinishedFromDiff([bg({ kind: "agent" })], [], 3000)).toEqual([]);
     });
 
     it("never reports on a first load (empty prev)", () => {
-        expect(agentFinishedFromDiff([], [bg()], new Set(), 3000)).toEqual([]);
+        expect(agentFinishedFromDiff([], [bg()], 3000)).toEqual([]);
     });
 
     it("falls back to a generic name when the agent has none", () => {
-        expect(agentFinishedFromDiff([bg({ name: "" })], [], new Set(), 3000)[0]?.text).toBe(
-            "A background agent finished"
-        );
+        expect(agentFinishedFromDiff([bg({ name: "" })], [], 3000)[0]?.text).toBe("A background agent finished");
     });
 });

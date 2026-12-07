@@ -29,19 +29,6 @@ Status legend:
   now finish on their own context, so nothing is lost, but they still wait. Evidence: `dag 45b2e6ea... lock:` lines
   in the packaged app's `waveapp.log` (`dev.arc.app`), 11:22-12:10. Measure where the tick spends the time before moving git out of the lock.
 
-- **Old Cockpit leftovers** (2026-11-27, run `3b49300f`). The Cockpit rethink removed the cards and the Events
-  rail and left these behind:
-  - `railSeenAtom` lost its only writer, so the project Overview's Finished region treats every finish as unread.
-    Give it a seen moment of its own, or drop the unread split.
-  - `tasksByIdAtom` and the `extract*Tasks` projections still run on every transcript chunk, but nothing reads them.
-  - The background-agents poll now feeds only the pet's finished event. `backgroundAgentVMsAtom` and
-    `dismissBackgroundAgent` have no caller.
-
-Tracked in their own initiatives, not here:
-
-- **Orchestrator wall-clock** — effort `b1fe5d7e`: live-verify the unit-tested fixes, the Timing section live check.
-- **Initiatives balloon with run fallout** — effort `728d3e5b`: the lead adds every open issue as a flat chunk (`pkg/jarvis/leadprompt.go:180`); decide how it sorts them against the goal.
-
 ---
 
 ## 2 · Blocked

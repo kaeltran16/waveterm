@@ -129,7 +129,6 @@ vi.mock("./transcriptregistry", () => ({
     projectorFor: () =>
         projectorOverride ?? {
             projectRecords: (r: unknown[]) => [{ kind: "message", text: String(r.length) }],
-            extractTasks: () => undefined,
         },
 }));
 
@@ -251,7 +250,6 @@ describe("stream chunks", () => {
         return {
             live: () => get(atoms.liveEntriesByIdAtom),
             activity: () => get(atoms.lastActivityByIdAtom),
-            tasks: () => get(atoms.tasksByIdAtom),
             waiting: () => get(atoms.waitingByIdAtom),
         };
     };
@@ -334,34 +332,12 @@ describe("stream chunks", () => {
         }
     });
 
-    it("records a task list only when the projector extracts one", async () => {
-        const feed = makeFeedGen();
-        genFactory = () => feed.gen;
-        const list = [{ text: "write tests", done: false }];
-        projectorOverride = {
-            projectRecords: () => [],
-            extractTasks: (r: unknown[]) => (r.length > 1 ? list : undefined),
-        };
-        const { startTranscriptStream, stopTranscriptStream } = await import("./livetranscript");
-        const s = await readStore();
-        startTranscriptStream("chunk-tasks", "/p/k.jsonl", "claude");
-        feed.push(["a"]);
-        await settle();
-        expect(Object.keys(s.tasks())).not.toContain("chunk-tasks");
-        feed.push(["b"]);
-        await settle();
-        expect(s.tasks()["chunk-tasks"]).toEqual(list);
-        stopTranscriptStream("chunk-tasks");
-    });
-
     it("parses each line once: a later chunk's projection gets the same record objects", async () => {
         const feed = makeFeedGen();
         genFactory = () => feed.gen;
         const seen: unknown[][] = [];
-        const tasksSeen: unknown[][] = [];
         projectorOverride = {
             projectRecords: (r: unknown[]) => (seen.push([...r]), []),
-            extractTasks: (r: unknown[]) => (tasksSeen.push([...r]), undefined),
         };
         const { startTranscriptStream, stopTranscriptStream } = await import("./livetranscript");
         startTranscriptStream("chunk-once", "/p/once.jsonl", "claude");
@@ -373,8 +349,6 @@ describe("stream chunks", () => {
         expect(seen[0]).toEqual([{ n: 1 }, undefined]);
         expect(seen[1]).toEqual([{ n: 1 }, undefined, { n: 2 }]);
         expect(seen[1][0]).toBe(seen[0][0]);
-        // both passes of a chunk read the same records
-        expect(tasksSeen[1][2]).toBe(seen[1][2]);
         stopTranscriptStream("chunk-once");
     });
 
@@ -473,7 +447,6 @@ describe("showEarlierTranscript", () => {
         let projected: unknown[] = [];
         projectorOverride = {
             projectRecords: (r: unknown[]) => ((projected = [...r]), []),
-            extractTasks: () => undefined,
         };
         const live = await import("./livetranscript");
         const store = (await import("@/app/store/jotaiStore")) as unknown as { __store: Map<any, any> };
@@ -560,7 +533,6 @@ describe("restartActiveStreams and earlier turns", () => {
         let projected: unknown[] = [];
         projectorOverride = {
             projectRecords: (r: unknown[]) => ((projected = [...r]), []),
-            extractTasks: () => undefined,
         };
         const live = await import("./livetranscript");
         const store = (await import("@/app/store/jotaiStore")) as unknown as { __store: Map<any, any> };

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { bashNeverRan, extractAiTitle, extractSubagentSpawns, extractTasks, projectTranscript } from "./transcriptprojection";
+import { bashNeverRan, extractAiTitle, extractSubagentSpawns, projectTranscript } from "./transcriptprojection";
 
 // every projection here runs over deep-frozen records: the live stream hands the same records to every chunk's
 // projection, so a projector that mutates one throws here (modules are strict)
@@ -569,103 +569,6 @@ describe("extractAiTitle", () => {
             JSON.stringify({ type: "ai-title", aiTitle: "   " }),
         ];
         expect(extractAiTitle(lines)).toBe("Real title");
-    });
-});
-
-describe("extractTasks", () => {
-    const todoUse = (todos: unknown[]) =>
-        JSON.stringify({
-            type: "assistant",
-            message: { content: [{ type: "tool_use", id: "tw1", name: "TodoWrite", input: { todos } }] },
-        });
-
-    it("returns undefined when the transcript has no TodoWrite", () => {
-        expect(extractTasks([])).toBeUndefined();
-        expect(
-            extractTasks([
-                JSON.stringify({
-                    type: "assistant",
-                    message: { content: [{ type: "tool_use", id: "e", name: "Edit", input: {} }] },
-                }),
-            ])
-        ).toBeUndefined();
-    });
-
-    it("maps content to text and completed status to done:true, others to false", () => {
-        const out = extractTasks([
-            todoUse([
-                { content: "Read the failing test", status: "completed", activeForm: "Reading the failing test" },
-                { content: "Patch the handler", status: "in_progress", activeForm: "Patching the handler" },
-                { content: "Add a regression test", status: "pending", activeForm: "Adding a regression test" },
-            ]),
-        ]);
-        expect(out).toEqual([
-            { text: "Read the failing test", done: true },
-            { text: "Patch the handler", done: false },
-            { text: "Add a regression test", done: false },
-        ]);
-    });
-
-    it("uses the LAST TodoWrite when several are present", () => {
-        const out = extractTasks([
-            todoUse([{ content: "old task", status: "pending" }]),
-            todoUse([
-                { content: "new a", status: "completed" },
-                { content: "new b", status: "pending" },
-            ]),
-        ]);
-        expect(out).toEqual([
-            { text: "new a", done: true },
-            { text: "new b", done: false },
-        ]);
-    });
-
-    it("returns [] for an empty todos list", () => {
-        expect(extractTasks([todoUse([])])).toEqual([]);
-    });
-
-    it("skips unparseable lines and malformed todo entries", () => {
-        const out = extractTasks([
-            "{ not json",
-            todoUse([
-                { content: "kept", status: "completed" },
-                { status: "pending" },
-                { content: 42, status: "pending" },
-            ]),
-        ]);
-        expect(out).toEqual([{ text: "kept", done: true }]);
-    });
-
-    it("ignores a TodoWrite in a record that is not an assistant message", () => {
-        const user = JSON.stringify({
-            type: "user",
-            message: {
-                content: [{ type: "tool_use", id: "u1", name: "TodoWrite", input: { todos: [{ content: "x" }] } }],
-            },
-        });
-        expect(extractTasks([user])).toBeUndefined();
-    });
-
-    it("skips an assistant record without a content array and still finds a later list", () => {
-        const noContent = JSON.stringify({ type: "assistant", message: {} });
-        const stringContent = JSON.stringify({ type: "assistant", message: { content: "plain" } });
-        const out = extractTasks([noContent, stringContent, todoUse([{ content: "later", status: "pending" }])]);
-        expect(out).toEqual([{ text: "later", done: false }]);
-    });
-
-    it("takes only a tool_use block named TodoWrite whose todos are an array", () => {
-        const block = (b: unknown) => JSON.stringify({ type: "assistant", message: { content: [b] } });
-        const todos = [{ content: "wrong", status: "completed" }];
-        const lines = [
-            block({ type: "text", text: "hello" }),
-            block(null),
-            block({ type: "tool_use", id: "o1", name: "Other", input: { todos } }),
-            block({ type: "text", name: "TodoWrite", input: { todos } }),
-            block({ type: "tool_use", id: "o2", name: "TodoWrite", input: { todos: "not a list" } }),
-            block({ type: "tool_use", id: "o3", name: "TodoWrite" }),
-        ];
-        expect(extractTasks(lines)).toBeUndefined();
-        expect(extractTasks([todoUse([{ content: "kept" }]), ...lines])).toEqual([{ text: "kept", done: false }]);
     });
 });
 

@@ -196,18 +196,16 @@ export function shouldSpeakAsk(askOref: string | undefined, ctx: AskGateCtx): bo
 }
 
 // A background agent finishing is a presence→absence transition in the poll listing. The first load
-// diffs against nothing (prev is empty) so it can never fabricate completions, and a dismissed id is
-// excluded so the Dismiss button cannot fake one either. Each finisher is one event; the voice speaks
-// the newest and the peek keeps the rest.
+// diffs against nothing (prev is empty) so it can never fabricate completions. Each finisher is one event; the
+// voice speaks the newest and the peek keeps the rest.
 export function agentFinishedFromDiff(
     prev: ReadonlyArray<BackgroundAgentData>,
     next: ReadonlyArray<BackgroundAgentData>,
-    dismissed: ReadonlySet<string>,
     nowMs: number
 ): PetEvent[] {
     const nextIds = new Set(next.filter((a) => a?.kind === "background").map((a) => a.sessionid));
     return prev
-        .filter((a) => a?.kind === "background" && a.sessionid && !nextIds.has(a.sessionid) && !dismissed.has(a.sessionid))
+        .filter((a) => a?.kind === "background" && a.sessionid && !nextIds.has(a.sessionid))
         .map((a) => ({
             id: `bgdone:${a.sessionid}:${nowMs}`,
             at: nowMs,

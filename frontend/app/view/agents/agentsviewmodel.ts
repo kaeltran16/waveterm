@@ -965,19 +965,12 @@ export function filterAgents(
 }
 
 // --- card data types --------------------------------------------------------
-// Real sources: diff stats from cardgitstore.ts (GitChangesCommand per card); task list from the
-// transcript's latest TodoWrite (transcriptprojection.extractTasks, streamed via
-// livetranscript.tasksByIdAtom).
+// Real source: diff stats from cardgitstore.ts (GitChangesCommand per card).
 
 export interface DiffStats {
     files: number;
     adds: number;
     dels: number;
-}
-
-export interface CardTask {
-    text: string;
-    done: boolean;
 }
 
 /** A just-launched agent that doesn't exist in the roster yet (the reporter hasn't emitted a status).
@@ -1043,24 +1036,4 @@ export function mergePendingLaunches(
             return vm;
         });
     return [...base, ...overlay];
-}
-
-/** Pure: one `claude agents --json` entry -> an AgentVM in the background lane. `blocked` (parked on
- *  input) maps to working + needsInput so it reads as live and flags for attention; `idle` stays idle;
- *  everything else is working. id IS the sessionId (the resume target); no transcriptPath/blockId
- *  exists for a detached agent, so it never enters the transcript-stream or block-input paths. */
-export function backgroundAgentToVM(bg: BackgroundAgentData, projectName: string, now: number): AgentVM {
-    const state: AgentState = bg.state === "idle" ? "idle" : "working";
-    return {
-        id: bg.sessionid,
-        name: bg.name || "background agent",
-        task: "",
-        state,
-        kind: "background",
-        agent: "claude",
-        project: projectName,
-        cwd: bg.cwd,
-        needsInput: bg.state === "blocked",
-        activeMs: bg.startedts ? Math.max(0, now - bg.startedts) : undefined,
-    };
 }
