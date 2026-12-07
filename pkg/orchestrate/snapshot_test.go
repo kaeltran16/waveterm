@@ -49,6 +49,9 @@ func commitCount(t *testing.T, tree string) string {
 
 func TestSnapshotDocsCommitsBothDocsOnTheRunsBranch(t *testing.T) {
 	tree, spec, plan := snapshotFixture(t)
+	// the lead's own staged work stays out of the engine's docs commit
+	writeDoc(t, filepath.Join(tree, "wip.txt"), "wip\n")
+	gitCmd(t, tree, "add", "wip.txt")
 	rels, err := SnapshotDocs(context.Background(), tree, "run-1", "coupons", spec, plan)
 	if err != nil {
 		t.Fatal(err)
@@ -175,18 +178,6 @@ func TestSnapshotDocsSubjectFitsOneLogLine(t *testing.T) {
 	}
 }
 
-// the lead's own staged work stays out of the engine's docs commit
-func TestSnapshotDocsCommitsOnlyTheDocs(t *testing.T) {
-	tree, spec, plan := snapshotFixture(t)
-	writeDoc(t, filepath.Join(tree, "wip.txt"), "wip\n")
-	gitCmd(t, tree, "add", "wip.txt")
-	if _, err := SnapshotDocs(context.Background(), tree, "run-1", "coupons", spec, plan); err != nil {
-		t.Fatal(err)
-	}
-	if files := gitCmd(t, tree, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "wip.txt") {
-		t.Fatalf("the docs commit took the lead's staged file: %v", files)
-	}
-}
 
 func TestSnapshotDocsRefusesADocFromAnotherRepository(t *testing.T) {
 	tree, _, plan := snapshotFixture(t)

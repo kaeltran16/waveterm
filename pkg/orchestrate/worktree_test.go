@@ -190,22 +190,6 @@ func TestIsGitRepo(t *testing.T) {
 	}
 }
 
-func TestRecoveryPatch(t *testing.T) {
-	dir := newGitRepo(t)
-	base := templateBase(t)
-	wt, _ := CreateRunWorktree(context.Background(), dir, "run-1", base)
-	os.WriteFile(filepath.Join(wt, "new.txt"), []byte("work\n"), 0o644)
-	gitCmd(t, wt, "add", ".")
-	gitCmd(t, wt, "commit", "-m", "wip")
-	if err := DumpRecoveryPatch(context.Background(), dir, "run-1", ""); err != nil {
-		t.Fatal(err)
-	}
-	patch := filepath.Join(dir, ".waveterm", "recovery", "run-1.patch")
-	if _, err := os.Stat(patch); err != nil {
-		t.Fatalf("recovery patch missing: %v", err)
-	}
-}
-
 // a git its context killed has given no answer: on Windows a killed process exits 1, which gitAsk read as "no"
 func TestGitAskReportsAGitItsContextKilled(t *testing.T) {
 	old := gitWaitDelay
@@ -319,31 +303,6 @@ func TestEnsureRunWorktreeKeepsCommittedWorkWhenBaseAdvanced(t *testing.T) {
 	}
 }
 
-func TestEnsureRunWorktreeRecreatesDirtyAndDumpsPatch(t *testing.T) {
-	dir := newGitRepo(t)
-	base := templateBase(t)
-	key := TaskWorktreeKey("owner-1", "t-1")
-	wt, err := CreateRunWorktree(context.Background(), dir, key, base)
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.WriteFile(filepath.Join(wt, "uncommitted.txt"), []byte("wip"), 0o644)
-
-	if _, _, created, err := EnsureRunWorktree(context.Background(), dir, key, base); err != nil || !created {
-		t.Fatalf("a dirty tree is rebuilt, so this call creates it: created=%v err=%v", created, err)
-	}
-	if status := gitCmd(t, wt, "status", "--porcelain"); strings.TrimSpace(status) != "" {
-		t.Fatalf("dirty tree must be recreated clean, status = %q", status)
-	}
-	patch, err := os.ReadFile(filepath.Join(dir, ".waveterm", "recovery", key+".patch"))
-	if err != nil {
-		t.Fatalf("recovery patch missing: %v", err)
-	}
-	if !strings.Contains(string(patch), "uncommitted.txt") {
-		t.Fatalf("patch must capture uncommitted work, got:\n%s", patch)
-	}
-}
-
 // testRootOwner is the test whose own worktree root is installed.
 var testRootOwner *testing.T
 
@@ -415,6 +374,9 @@ func TestEnsureRunWorktreeRebuildsADirtyTreeFromItsBranch(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(wt, "leftover.txt")); !os.IsNotExist(err) {
 		t.Fatalf("uncommitted state must not survive the rebuild, stat err = %v", err)
+	}
+	if status := gitCmd(t, wt, "status", "--porcelain"); status != "" {
+		t.Fatalf("the rebuilt tree must be clean, status = %q", status)
 	}
 	patch, err := os.ReadFile(filepath.Join(dir, ".waveterm", "recovery", key+".patch"))
 	if err != nil || !strings.Contains(string(patch), "leftover.txt") {
