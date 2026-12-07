@@ -59,6 +59,7 @@ func waitOnlyStage(t *testing.T, name string) {
 // Run c3d06b56: one dag's tick never finished, and the watchdog loop waited on it, so no other dag was
 // ticked and no lead was woken for the 27 minutes until the app was restarted.
 func TestWatchdogMovesOnFromATickThatNeverFinishes(t *testing.T) {
+	clearWatchdogWork(t)
 	lead := newFakeLead(t)
 	stuck := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "stuck"}})
 	other := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "other"}})
@@ -117,6 +118,7 @@ func TestWatchdogMovesOnFromATickThatNeverFinishes(t *testing.T) {
 
 // A Verify whose goroutine never records a result holds its project claim, so every later merge waits on it.
 func TestAVerifyPastItsBoundIsReportedOnce(t *testing.T) {
+	clearWatchdogWork(t)
 	lead := newFakeLead(t)
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
 	f.setPlanCommands(t, verifyCmd, "")

@@ -114,6 +114,36 @@ func waitStages(t *testing.T) {
 	}
 }
 
+// clearWatchdogWork deletes, with their channels, every dag a watchdog tick would visit and every held land it
+// would retry. The store outlives each test, and fixtures leave open dags in it: a test that ticks would otherwise
+// schedule every one of them, at a few git launches and store writes each.
+func clearWatchdogWork(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	channels := map[string]bool{}
+	for _, status := range watchdogStatuses {
+		dags, err := wstore.GetDagsByStatus(ctx, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range dags {
+			channels[g.ChannelId] = true
+		}
+	}
+	held, err := wstore.GetRunsByLandState(ctx, LandState_Held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, run := range held {
+		channels[run.ChannelOID] = true
+	}
+	for id := range channels {
+		if err := wstore.DeleteChannel(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // restoreAfterStages restores a swapped hook once the test's background stages have finished with it.
 func restoreAfterStages(t *testing.T, restore func()) {
 	t.Helper()

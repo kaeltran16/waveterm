@@ -44,7 +44,7 @@ func seamTree(t *testing.T) (project, key, wt string) {
 	t.Helper()
 	project = newGitRepo(t)
 	key = uuid.NewString() + "-t-1"
-	wt, err := CreateRunWorktree(context.Background(), project, key, gitCmd(t, project, "rev-parse", "HEAD"))
+	wt, err := CreateRunWorktree(context.Background(), project, key, templateBase(t))
 	if err != nil {
 		t.Fatal(err)
 	}
