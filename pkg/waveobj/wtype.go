@@ -964,9 +964,24 @@ type EffortAutonomy struct {
 	Merge        *RunLand `json:"merge,omitempty"`
 	Acked        bool     `json:"acked,omitempty"`
 	StartedTs    int64    `json:"startedts,omitempty"`
+	// Standing is the conductor's own account of where the initiative stands, rewritten at every wake.
+	Standing *EffortStanding `json:"standing,omitempty"`
 }
 
-// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending or Merge with a caller.
+// EffortStanding is the status a conductor writes with `wsh effort standing`.
+type EffortStanding struct {
+	Headline string                `json:"headline"`
+	Points   []EffortStandingPoint `json:"points,omitempty"`
+	Risk     string                `json:"risk,omitempty"`
+	Ts       int64                 `json:"ts"` // stamped by the server
+}
+
+type EffortStandingPoint struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
+}
+
+// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, Merge or Standing with a caller.
 func (a *EffortAutonomy) Clone() *EffortAutonomy {
 	if a == nil {
 		return nil
@@ -977,6 +992,11 @@ func (a *EffortAutonomy) Clone() *EffortAutonomy {
 		m := *a.Merge
 		m.Notes = slices.Clone(a.Merge.Notes)
 		c.Merge = &m
+	}
+	if a.Standing != nil {
+		s := *a.Standing
+		s.Points = slices.Clone(a.Standing.Points)
+		c.Standing = &s
 	}
 	return &c
 }

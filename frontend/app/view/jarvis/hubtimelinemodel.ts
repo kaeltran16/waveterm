@@ -32,7 +32,17 @@ export type PinnedLine = {
 export type RunEndState = "landed" | "held" | "failed" | "cancelled" | "done";
 export type WorkerEndState = "done" | "orphaned" | "closed";
 export type TimelineEntry =
-    | { kind: "call"; ts: number; text: string; chunk: number | null }
+    | { kind: "call"; ts: number; text: string; why: string | null; chunk: number | null }
+    // question: the paired worker-ended's reason, null when the conductor wrote with no unanswered turn end before it
+    | {
+          kind: "ask";
+          ts: number;
+          tabId: string;
+          name: string;
+          question: string | null;
+          answer: string;
+          chunk: number | null;
+      }
     | {
           kind: "run";
           ts: number;
@@ -120,7 +130,7 @@ function calls(e: Effort): TimelineEntry[] {
     return e.chunks.flatMap((c, k) =>
         (c.notes ?? []).flatMap((n) => {
             const text = callText(n.text);
-            return text != null ? [{ kind: "call" as const, ts: n.ts, text, chunk: k + 1 }] : [];
+            return text != null ? [{ kind: "call" as const, ts: n.ts, text, why: null, chunk: k + 1 }] : [];
         })
     );
 }

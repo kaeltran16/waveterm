@@ -84,8 +84,8 @@ describe("hubTimeline: fresh and seen", () => {
 
     it("runs newest first and splits at the seen mark, calls included", () => {
         const t = hubTimeline(input({ effort: e, seenTs: at(20) }));
-        expect(t.fresh).toEqual([{ kind: "call", ts: at(10), text: "second call", chunk: 1, isNew: true }]);
-        expect(t.seen).toEqual([{ kind: "call", ts: at(30), text: "first call", chunk: 1 }]);
+        expect(t.fresh).toEqual([{ kind: "call", ts: at(10), text: "second call", why: null, chunk: 1, isNew: true }]);
+        expect(t.seen).toEqual([{ kind: "call", ts: at(30), text: "first call", why: null, chunk: 1 }]);
         expect(t.newCount).toBe(1);
     });
 
@@ -121,12 +121,12 @@ describe("hubTimeline: calls", () => {
         ["a reopen with its reason", "reopened · the fix regressed", "the fix regressed"],
     ])("%s", (_, text, want) => {
         const entries = feed(input({ effort: effort([chunk("a", "active", { notes: [note(5, text)] })]) }));
-        expect(entries).toEqual(want == null ? [] : [{ kind: "call", ts: at(5), text: want, chunk: 1 }]);
+        expect(entries).toEqual(want == null ? [] : [{ kind: "call", ts: at(5), text: want, why: null, chunk: 1 }]);
     });
 
     it("names the chunk the note sits on", () => {
         const e = effort([chunk("a", "done"), chunk("b", "active", { notes: [note(5, "on b")] })]);
-        expect(feed(input({ effort: e }))).toEqual([{ kind: "call", ts: at(5), text: "on b", chunk: 2 }]);
+        expect(feed(input({ effort: e }))).toEqual([{ kind: "call", ts: at(5), text: "on b", why: null, chunk: 2 }]);
     });
 });
 

@@ -512,6 +512,8 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	e := mustCreate(t, &waveobj.Effort{Title: "Autonomous", Autonomy: &waveobj.EffortAutonomy{
 		State: waveobj.EffortAuto_Auto, Conductor: "tab:t1", Baseline: 6, Pending: []string{"initiative: resumed"},
 		Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
+		Standing: &waveobj.EffortStanding{Headline: "on track", Ts: 5,
+			Points: []waveobj.EffortStandingPoint{{Label: "next", Text: "chunk 3"}}},
 	}})
 	got, err := Get(context.Background(), e.OID)
 	if err != nil {
@@ -519,14 +521,20 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	}
 	a := got.Autonomy
 	if a == nil || a.State != waveobj.EffortAuto_Auto || a.Conductor != "tab:t1" || a.Baseline != 6 ||
-		!slices.Equal(a.Pending, []string{"initiative: resumed"}) || a.Merge == nil || a.Merge.Reason != "dirty" {
+		!slices.Equal(a.Pending, []string{"initiative: resumed"}) || a.Merge == nil || a.Merge.Reason != "dirty" ||
+		a.Standing == nil || a.Standing.Headline != "on track" || a.Standing.Ts != 5 ||
+		len(a.Standing.Points) != 1 || a.Standing.Points[0].Text != "chunk 3" {
 		t.Fatalf("autonomy lost in the round trip: %+v", a)
 	}
 	a.Pending[0] = "mutated"
 	a.Merge.Notes[0] = "mutated"
+	a.Standing.Points[0].Text = "mutated"
 	again, err := Get(context.Background(), e.OID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if again.Autonomy.Standing.Points[0].Text != "chunk 3" {
+		t.Fatalf("a caller's mutation reached the cache through standing: %+v", again.Autonomy.Standing)
 	}
 	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.Merge.Notes[0] != "n" {
 		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)

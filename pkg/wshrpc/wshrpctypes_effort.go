@@ -38,7 +38,7 @@ type CommandEffortCreateData struct {
 // CommandEffortAutoData is one action on an initiative's Autonomy record.
 type CommandEffortAutoData struct {
 	EffortOID string `json:"effortoid"`
-	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | ack | leave
+	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | standing | ack | leave
 	// start
 	WorkspaceId string `json:"workspaceid,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`
@@ -50,6 +50,8 @@ type CommandEffortAutoData struct {
 	// finish
 	Report  string `json:"report,omitempty"`  // the conductor's report file
 	Summary string `json:"summary,omitempty"` // one line for the done card
+	// standing: the conductor's status; the server stamps its time
+	Standing *waveobj.EffortStanding `json:"standing,omitempty"`
 	// SourceBlock is the calling terminal ("block:<id>"), sent by wsh.
 	SourceBlock string `json:"sourceblock,omitempty"`
 }
