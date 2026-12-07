@@ -56,6 +56,8 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 		return handoffAutonomy(ctx, data)
 	case effortauto.Action_Finish:
 		return finishAutonomy(ctx, data)
+	case effortauto.Action_Standing:
+		return standingAutonomy(ctx, data)
 	case effortauto.Action_Leave:
 		return leaveAutonomy(ctx, data.EffortOID)
 	}
@@ -293,6 +295,23 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 			log.Printf("effort %s: marking a finished initiative done: %v", s.OID, err)
 		}
 	})
+}
+
+// standingAutonomy takes the conductor's account of where the initiative stands. Only its conductor writes it, so a
+// worker or the user's agent cannot overwrite it. It records no event: a status must not make itself stale.
+func standingAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	facts := effortauto.Facts{Standing: data.Standing}
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	if err := checkAutonomy(e, effortauto.Action_Standing, facts); err != nil {
+		return nil, err
+	}
+	if tab := tabOfBlock(ctx, data.SourceBlock); tab == "" || tab != e.Autonomy.Conductor {
+		return nil, fmt.Errorf("EC-AUTO-STANDING: only the initiative's conductor sets its status")
+	}
+	return applyAutonomy(ctx, e.OID, effortauto.Action_Standing, facts, nil)
 }
 
 // leaveAutonomy makes an autonomous initiative ordinary again, from any state: it drops the record, with the lines

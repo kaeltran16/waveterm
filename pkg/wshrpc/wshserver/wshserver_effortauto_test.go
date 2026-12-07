@@ -580,6 +580,91 @@ func TestFinish(t *testing.T) {
 	}
 }
 
+func TestStanding(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, nil)
+	status := &waveobj.EffortStanding{Headline: "two chunks from the done line", Risk: "the merge",
+		Points: []waveobj.EffortStandingPoint{{Label: "tests", Text: "one flaky"}}}
+	seed := func(t *testing.T, state string) (oid, conductorBlock, otherBlock string) {
+		oid = uuid.NewString()
+		tabId, block := seedConductorTab(t, oid, nil)
+		e := &waveobj.Effort{OID: oid, Title: "Standing " + state, Chunks: []waveobj.EffortChunk{{Label: "a", Status: "pending"}},
+			Events:   []waveobj.EffortEvent{{Ts: 1, Kind: "run-started", Text: "r1"}},
+			Autonomy: &waveobj.EffortAutonomy{State: state, Conductor: "tab:" + tabId, Standing: &waveobj.EffortStanding{Headline: "old", Risk: "old risk", Ts: 1}}}
+		if err := effortstore.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		cleanupEffort(t, oid)
+		_, other := seedConductorTab(t, oid, waveobj.MetaMapType{})
+		return oid, block, other
+	}
+	standing := func(oid, from string, s *waveobj.EffortStanding) error {
+		return autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Standing, Standing: s, SourceBlock: from})
+	}
+
+	t.Run("the conductor replaces the status and the events stay", func(t *testing.T) {
+		oid, block, _ := seed(t, waveobj.EffortAuto_Auto)
+		before := mustEffort(t, oid)
+		start := time.Now().UnixMilli()
+		if err := standing(oid, block, &waveobj.EffortStanding{Headline: "  close  ", Ts: 42, Points: status.Points}); err != nil {
+			t.Fatal(err)
+		}
+		got := mustEffort(t, oid)
+		s := got.Autonomy.Standing
+		if s == nil || s.Headline != "close" || s.Risk != "" || !slices.Equal(s.Points, status.Points) || s.Ts < start || s.Ts > time.Now().UnixMilli() {
+			t.Fatalf("standing = %+v, want the new status with no risk and the server's time", s)
+		}
+		if !slices.Equal(got.Events, before.Events) || got.Autonomy.State != waveobj.EffortAuto_Auto {
+			t.Fatalf("standing changed events %+v or state %s", got.Events, got.Autonomy.State)
+		}
+	})
+
+	t.Run("refusals leave the status", func(t *testing.T) {
+		oid, block, other := seed(t, waveobj.EffortAuto_Auto)
+		cases := []struct {
+			name, from string
+			s          *waveobj.EffortStanding
+			want       string
+		}{
+			{"no block", "", status, "only the initiative's conductor"},
+			{"another tab", other, status, "only the initiative's conductor"},
+			{"an invalid status", block, &waveobj.EffortStanding{}, "EC-AUTO-STANDING: headline"},
+		}
+		for _, c := range cases {
+			if err := standing(oid, c.from, c.s); err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("%s: err = %v, want %q", c.name, err, c.want)
+			}
+		}
+		if s := mustEffort(t, oid).Autonomy.Standing; s.Headline != "old" {
+			t.Fatalf("a refused standing left %+v", s)
+		}
+	})
+
+	for _, state := range []string{waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Done} {
+		t.Run("refused in "+state, func(t *testing.T) {
+			oid, block, _ := seed(t, state)
+			if err := standing(oid, block, status); !errors.Is(err, effortauto.ErrState) {
+				t.Fatalf("err = %v, want ErrState", err)
+			}
+			if s := mustEffort(t, oid).Autonomy.Standing; s.Headline != "old" {
+				t.Fatalf("a refused standing left %+v", s)
+			}
+		})
+	}
+
+	t.Run("refused on an initiative that is not autonomous", func(t *testing.T) {
+		e := &waveobj.Effort{Title: "Ordinary"}
+		if err := effortstore.Create(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+		cleanupEffort(t, e.OID)
+		_, block := seedConductorTab(t, e.OID, nil)
+		if err := standing(e.OID, block, status); !errors.Is(err, effortauto.ErrState) {
+			t.Fatalf("err = %v, want ErrState", err)
+		}
+	})
+}
+
 // the compaction hook reads the conductor's opening through the RPC, by the calling terminal's block
 func TestEffortRegroundAnswersTheConductorsBlock(t *testing.T) {
 	ctx := context.Background()

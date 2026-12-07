@@ -54,6 +54,16 @@ func TestApplyAllowedTransitions(t *testing.T) {
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch}, ""},
 		{"ack", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}, Action_Ack, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Acked: true}, ""},
+		// the whole status is replaced: the old point and risk go, the server's time is stamped over the sent one
+		{"standing replaces the status", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Standing: &waveobj.EffortStanding{
+			Headline: "old", Points: []waveobj.EffortStandingPoint{{Label: "a", Text: "b"}}, Risk: "old risk", Ts: 5}},
+			Action_Standing, Facts{Now: now, Standing: &waveobj.EffortStanding{Headline: " close ", Ts: 99}},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, Standing: &waveobj.EffortStanding{Headline: "close", Ts: now}}, ""},
+		{"standing with points and a risk", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review}, Action_Standing,
+			Facts{Now: now, Standing: &waveobj.EffortStanding{Headline: "close", Points: []waveobj.EffortStandingPoint{
+				{Label: "tests", Text: "two left"}, {Label: "docs", Text: "done"}, {Label: "perf", Text: "ok"}}, Risk: "the merge"}},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Standing: &waveobj.EffortStanding{Headline: "close", Points: []waveobj.EffortStandingPoint{
+				{Label: "tests", Text: "two left"}, {Label: "docs", Text: "done"}, {Label: "perf", Text: "ok"}}, Risk: "the merge", Ts: now}}, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -78,6 +88,8 @@ func TestApplyRefusesFromOtherStates(t *testing.T) {
 		Action_Stop:      {waveobj.EffortAuto_CheckIn},
 		Action_Finish:    {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Stopped},
 		Action_Ack:       {waveobj.EffortAuto_Done},
+		Action_Standing: {waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn, waveobj.EffortAuto_Usage,
+			waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review},
 	}
 	for action, ok := range allowed {
 		for _, state := range allStates {
@@ -117,6 +129,54 @@ func TestHandoffRefusals(t *testing.T) {
 				t.Fatalf("err = %v, state %q; want a refusal that stays in kickoff", err, a.State)
 			}
 		})
+	}
+}
+
+func TestStandingRefusals(t *testing.T) {
+	long := func(n int) string { return strings.Repeat("é", n) } // runes, not bytes
+	point := func(label, text string) waveobj.EffortStandingPoint {
+		return waveobj.EffortStandingPoint{Label: label, Text: text}
+	}
+	cases := []struct {
+		name  string
+		s     waveobj.EffortStanding
+		field string
+	}{
+		{"empty headline", waveobj.EffortStanding{Headline: "  "}, "headline"},
+		{"headline over 200", waveobj.EffortStanding{Headline: long(201)}, "headline"},
+		{"headline newline", waveobj.EffortStanding{Headline: "a\nb"}, "headline"},
+		{"trailing newline", waveobj.EffortStanding{Headline: "a\n"}, "headline"},
+		{"four points", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{
+			point("a", "b"), point("a", "b"), point("a", "b"), point("a", "b")}}, "points"},
+		{"empty label", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point(" ", "b")}}, "points[1]"},
+		{"empty point text", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point("a", "b"), point("a", "")}}, "points[2]"},
+		{"label over 12", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point(long(13), "b")}}, "points[1]"},
+		{"point text over 200", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point("a", long(201))}}, "points[1]"},
+		{"label newline", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point("a\nb", "c")}}, "points[1]"},
+		{"point text newline", waveobj.EffortStanding{Headline: "h", Points: []waveobj.EffortStandingPoint{point("a", "b\r\nc")}}, "points[1]"},
+		{"risk over 200", waveobj.EffortStanding{Headline: "h", Risk: long(201)}, "risk"},
+		{"risk newline", waveobj.EffortStanding{Headline: "h", Risk: "a\nb"}, "risk"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			old := &waveobj.EffortStanding{Headline: "kept", Ts: 7}
+			a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Standing: old}
+			_, err := Apply(&a, Action_Standing, Facts{Now: now, Standing: &c.s})
+			if err == nil || !strings.HasPrefix(err.Error(), "EC-AUTO-STANDING: ") || !strings.Contains(err.Error(), c.field) {
+				t.Fatalf("err = %v, want EC-AUTO-STANDING naming %q", err, c.field)
+			}
+			if a.Standing != old || old.Headline != "kept" {
+				t.Fatalf("a refused status replaced the old one: %+v", a.Standing)
+			}
+		})
+	}
+	// the limits themselves are allowed
+	ok := waveobj.EffortStanding{Headline: long(200), Risk: long(200), Points: []waveobj.EffortStandingPoint{point(long(12), long(200))}}
+	if _, err := Apply(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Action_Standing, Facts{Now: now, Standing: &ok}); err != nil {
+		t.Fatalf("a status at every limit was refused: %v", err)
+	}
+	if _, err := Apply(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Action_Standing, Facts{Now: now}); err == nil {
+		t.Fatal("a standing action with no status was accepted")
 	}
 }
 
