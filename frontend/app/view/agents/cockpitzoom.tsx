@@ -22,7 +22,7 @@ import { bareEffortId } from "./initiativecards";
 import { canRender } from "./renderedmode";
 import { RenderedView } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
-import { paneShape, tabKey, type WorkspaceTab } from "./workspacemodel";
+import { handedOff, paneShape, tabKey, type WorkspaceTab } from "./workspacemodel";
 import { WorkspacePane } from "./workspacepane";
 import {
     activateWorkspaceTab,
@@ -70,7 +70,7 @@ function useZoomTabs(model: AgentsViewModel, agentId: string, tab: WorkspaceTab 
         // a conductor zoomed before its first focus on the Agent surface: its initiative still comes first
         const conducted = globalStore.get(conductorsAtom)[agentId];
         if (conducted != null) {
-            seedConductorRow(agentId, bareEffortId(conducted.oref));
+            seedConductorRow(agentId, bareEffortId(conducted.oref), handedOff(conducted));
         }
         applyZoomTabs(agentId, first, tab == null);
         if (tab != null) {

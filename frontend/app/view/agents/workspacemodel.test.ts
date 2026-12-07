@@ -36,6 +36,7 @@ const changes: WorkspaceTab = { kind: "changes", selected: null };
 const docs = (selected: string | null): WorkspaceTab => ({ kind: "docs", selected });
 const initiative = (effortId: string, open?: number | null): WorkspaceTab => ({ kind: "initiative", effortId, open });
 const history: WorkspaceTab = { kind: "history" };
+const conductor = (effortId: string): WorkspaceTab => ({ kind: "conductor", effortId });
 
 function withTabs(...tabs: WorkspaceTab[]): WorkspaceState {
     return tabs.reduce(openTab, EMPTY_WORKSPACE);
@@ -57,10 +58,11 @@ describe("tabKey", () => {
         expect(tabKey({ kind: "final", runId: "r1", round: 2, session: "v1" })).toBe("final:r1");
     });
 
-    it("keys one Docs tab per agent and one Initiative tab per effort", () => {
+    it("keys one Docs tab per agent and one Initiative and one Conductor tab per effort", () => {
         expect(tabKey(docs("a.md"))).toBe("docs");
         expect(tabKey(docs(null))).toBe("docs");
         expect(tabKey(initiative("e1"))).toBe("initiative:e1");
+        expect(tabKey(conductor("e1"))).toBe("conductor:e1");
         expect(withTabs(initiative("e1"), initiative("e2"), initiative("e1")).tabs.map(tabKey)).toEqual([
             "initiative:e1",
             "initiative:e2",
@@ -285,6 +287,7 @@ describe("tabLabel", () => {
         expect(tabLabel(docs(null), undefined)).toBe("Docs");
         expect(tabLabel(initiative("e1"), "Stats and dedupe")).toBe("Initiative · Stats and dedupe");
         expect(tabLabel(initiative("e1"), undefined)).toBe("Initiative");
+        expect(tabLabel(conductor("e1"), "Stats and dedupe")).toBe("Conductor");
     });
 
     it("names a Task tab by its task id, and the Final and Judge tabs plainly", () => {
@@ -304,16 +307,28 @@ describe("tabWaiting", () => {
 
     it("counts a Run tab's user-owned asks, not the lead's", () => {
         const runAsks = asks(ask("r1", "user"), ask("r1", "lead"), ask("r1", "user"), ask("r2", "user"));
-        expect(tabWaiting(run("r1"), { runAsks, brainstormAsking: false, failedFinals: [], kickoffEffort: null })).toBe(
-            2
-        );
-        expect(tabWaiting(run("r3"), { runAsks, brainstormAsking: false, failedFinals: [], kickoffEffort: null })).toBe(
-            0
-        );
+        expect(
+            tabWaiting(run("r1"), {
+                runAsks,
+                brainstormAsking: false,
+                failedFinals: [],
+                kickoffEffort: null,
+                conductorWaits: 0,
+            })
+        ).toBe(2);
+        expect(
+            tabWaiting(run("r3"), {
+                runAsks,
+                brainstormAsking: false,
+                failedFinals: [],
+                kickoffEffort: null,
+                conductorWaits: 0,
+            })
+        ).toBe(0);
     });
 
     it("counts one for an asking Brainstorm tab and nothing for the other kinds", () => {
-        const input = { runAsks: {}, brainstormAsking: true, failedFinals: [], kickoffEffort: null };
+        const input = { runAsks: {}, brainstormAsking: true, failedFinals: [], kickoffEffort: null, conductorWaits: 0 };
         expect(tabWaiting({ kind: "brainstorm" }, input)).toBe(1);
         expect(
             tabWaiting(
@@ -327,7 +342,13 @@ describe("tabWaiting", () => {
     });
 
     it("moves an asking kickoff's one from the Brainstorm tab to its initiative's tab", () => {
-        const kickoff = { runAsks: {}, brainstormAsking: true, failedFinals: [], kickoffEffort: "e1" };
+        const kickoff = {
+            runAsks: {},
+            brainstormAsking: true,
+            failedFinals: [],
+            kickoffEffort: "e1",
+            conductorWaits: 0,
+        };
         const initiative = (effortId: string): WorkspaceTab => ({ kind: "initiative", effortId });
         expect(tabWaiting(initiative("e1"), kickoff)).toBe(1);
         expect(tabWaiting(initiative("e2"), kickoff)).toBe(0);
@@ -343,10 +364,24 @@ describe("tabWaiting", () => {
             brainstormAsking: false,
             failedFinals: ["r1"],
             kickoffEffort: null,
+            conductorWaits: 0,
         };
         expect(tabWaiting(final, input)).toBe(1);
         expect(tabWaiting(final, { ...input, failedFinals: [] })).toBe(0);
         expect(tabWaiting(final, { ...input, runAsks: asks(ask("r1", "lead")) })).toBe(0);
+    });
+
+    it("counts the Conductor tab's wait cards, on that tab alone", () => {
+        const input = {
+            runAsks: {},
+            brainstormAsking: false,
+            failedFinals: [],
+            kickoffEffort: null,
+            conductorWaits: 2,
+        };
+        expect(tabWaiting(conductor("e1"), input)).toBe(2);
+        expect(tabWaiting(initiative("e1"), input)).toBe(0);
+        expect(tabWaiting(conductor("e1"), { ...input, conductorWaits: 0 })).toBe(0);
     });
 });
 
@@ -526,38 +561,93 @@ describe("seedConductor", () => {
     const task: WorkspaceTab = { kind: "task", runId: "r1", taskId: "t-1" };
     const final: WorkspaceTab = { kind: "final", runId: "r1", round: null };
 
-    it.each<[string, WorkspaceState, WorkspaceTab[], string]>([
-        ["an empty pane opens the initiative", EMPTY_WORKSPACE, [initiative("e1")], "initiative:e1"],
+    // handedOff false is the kickoff: the Initiative tab alone
+    it.each<[string, WorkspaceState, boolean, WorkspaceTab[], string, string[]]>([
+        ["an empty pane opens the initiative", EMPTY_WORKSPACE, false, [initiative("e1")], "initiative:e1", []],
         [
             "drops run, task and final tabs, the initiative taking the shown run's place",
             withTabs(file("a.ts", null), task, final, run("r1")),
+            false,
             [initiative("e1"), file("a.ts", null)],
             "initiative:e1",
+            [],
         ],
         [
             "moves a held initiative first with its open chunk, leaving the shown tab shown",
             withTabs(docs(null), initiative("e1", 3), file("a.ts", null)),
+            false,
             [initiative("e1", 3), docs(null), file("a.ts", null)],
             "file:a.ts",
+            [],
         ],
         [
             "a pane of only run tabs leaves the initiative alone",
             withTabs(run("r1"), task),
+            false,
             [initiative("e1")],
             "initiative:e1",
+            [],
         ],
-    ])("%s", (_what, before, tabs, active) => {
-        const s = seedConductor(before, "e1");
+        [
+            "joins a new initiative behind a shown tab that stays, unseen",
+            withTabs(file("a.ts", null)),
+            false,
+            [initiative("e1"), file("a.ts", null)],
+            "file:a.ts",
+            ["initiative:e1"],
+        ],
+        [
+            "handed off, an empty pane opens the Conductor tab before the initiative",
+            EMPTY_WORKSPACE,
+            true,
+            [conductor("e1"), initiative("e1")],
+            "conductor:e1",
+            [],
+        ],
+        [
+            "handed off, the Conductor tab takes over a shown initiative, which keeps its open chunk",
+            withTabs(file("a.ts", null), initiative("e1", 3)),
+            true,
+            [conductor("e1"), initiative("e1", 3), file("a.ts", null)],
+            "conductor:e1",
+            [],
+        ],
+        [
+            "handed off, the Conductor tab takes a dropped run's place",
+            withTabs(file("a.ts", null), run("r1")),
+            true,
+            [conductor("e1"), initiative("e1"), file("a.ts", null)],
+            "conductor:e1",
+            [],
+        ],
+        [
+            "handed off, both join behind a shown tab that stays, unseen",
+            withTabs(file("a.ts", null)),
+            true,
+            [conductor("e1"), initiative("e1"), file("a.ts", null)],
+            "file:a.ts",
+            ["initiative:e1", "conductor:e1"],
+        ],
+        [
+            "handed off, a pane that has both is left as it is",
+            withTabs(conductor("e1"), initiative("e1"), file("a.ts", null)),
+            true,
+            [conductor("e1"), initiative("e1"), file("a.ts", null)],
+            "file:a.ts",
+            [],
+        ],
+    ])("%s", (_what, before, handedOff, tabs, active, unseen) => {
+        const s = seedConductor(before, "e1", handedOff);
         expect(s.tabs).toEqual(tabs);
         expect(s.active).toBe(active);
-        expect(s.unseen).toEqual([]);
+        expect(s.unseen).toEqual(unseen);
     });
 
-    it("joins a new initiative behind a shown tab that stays, unseen", () => {
-        const s = seedConductor(withTabs(file("a.ts", null)), "e1");
-        expect(s.tabs).toEqual([initiative("e1"), file("a.ts", null)]);
-        expect(s.active).toBe("file:a.ts");
-        expect(s.unseen).toEqual(["initiative:e1"]);
+    it("a handoff after the kickoff's seed puts the Conductor tab first and shows it", () => {
+        const kickoff = seedConductor(withTabs(file("a.ts", null)), "e1", false);
+        const s = seedConductor(activateTab(kickoff, "initiative:e1"), "e1", true);
+        expect(s.tabs).toEqual([conductor("e1"), initiative("e1"), file("a.ts", null)]);
+        expect(s.active).toBe("conductor:e1");
     });
 });
 
@@ -567,6 +657,8 @@ describe("tabFixed", () => {
         ["another initiative in a conductor's pane", initiative("e2"), "e1", false],
         ["another tab in a conductor's pane", file("a.ts", null), "e1", false],
         ["an initiative in a pane that is no conductor's", initiative("e1"), null, false],
+        ["the conductor's own Conductor tab", conductor("e1"), "e1", true],
+        ["a Conductor tab in a pane that is no conductor's", conductor("e1"), null, false],
         ["Hub's History", history, null, true],
     ])("%s", (_what, tab, conductorEffort, fixed) => {
         expect(tabFixed(tab, conductorEffort)).toBe(fixed);

@@ -118,9 +118,18 @@ function runReadsAtom(model: AgentsViewModel, runIds: string[]) {
 }
 
 export function useOverview(model: AgentsViewModel, effort: Effort): InitiativeOverview {
+    return useOverviewOf(model, effort)!;
+}
+
+// the wait cards an initiative's overview holds, 0 while it is not loaded: the Conductor tab's dot and the strip's count
+export function useWaitCardCount(model: AgentsViewModel, effort: Effort | undefined): number {
+    return useOverviewOf(model, effort)?.cards.length ?? 0;
+}
+
+function useOverviewOf(model: AgentsViewModel, effort: Effort | undefined): InitiativeOverview | null {
     const runKey = [
         ...new Set(
-            effort.chunks
+            (effort?.chunks ?? [])
                 .flatMap((c) => c.workrefs ?? [])
                 .filter((r) => r.oref.startsWith(RUN_PREFIX))
                 .map((r) => r.oref.slice(RUN_PREFIX.length))
@@ -135,7 +144,10 @@ export function useOverview(model: AgentsViewModel, effort: Effort): InitiativeO
     );
     const agents = useAtomValue(model.agentsAtom);
     const now = useAtomValue(model.structuralNowAtom);
-    return useMemo(() => initiativeOverview({ effort, runs: reads, agents, now }), [effort, reads, agents, now]);
+    return useMemo(
+        () => (effort != null ? initiativeOverview({ effort, runs: reads, agents, now }) : null),
+        [effort, reads, agents, now]
+    );
 }
 
 // an age from a stamp; 0 or null is unknown
@@ -174,7 +186,7 @@ export function InitiativeOverviewView({
                             exit="exit"
                             className="flex-none"
                         >
-                            <Card
+                            <WaitCardView
                                 card={c}
                                 now={now}
                                 onOpen={(ref) => openWorkRef(model, ref)}
@@ -255,7 +267,7 @@ function Bar({ bar }: { bar: OverviewBar }) {
     );
 }
 
-function cardKey(c: WaitCard): string {
+export function cardKey(c: WaitCard): string {
     switch (c.kind) {
         case "ask":
             return `ask:${c.ref.oref}`;
@@ -319,7 +331,7 @@ function WaitFrame({
     );
 }
 
-function Card({
+export function WaitCardView({
     card,
     now,
     onOpen,
@@ -373,7 +385,13 @@ function Card({
             );
         case "parked":
             return (
-                <WaitFrame kind={card.kind} title="Parked" sub={chunkAt(card.n, card.chunk)} time="" text={card.text}>
+                <WaitFrame
+                    kind={card.kind}
+                    title="Parked"
+                    sub={chunkAt(card.n, card.chunk)}
+                    time={card.since ? `since ${fmtClock(card.since)}` : ""}
+                    text={card.text}
+                >
                     <CardLink onClick={() => onNotes(card.n)}>Open its notes</CardLink>
                 </WaitFrame>
             );
@@ -401,7 +419,7 @@ function Card({
     }
 }
 
-function ReportCard({
+export function ReportCard({
     report,
     onFile,
 }: {

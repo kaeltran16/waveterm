@@ -294,12 +294,25 @@ describe("seedFinishedRow", () => {
         expect(globalStore.get(workspaceAtom(id)).tabs.map((t) => t.kind)).toEqual(["task", "changes"]);
     });
 
-    it("a conductor's first focus opens its initiative active", () => {
+    it("a conductor's first focus in its kickoff opens its initiative active", () => {
         const id = freshId("cond");
-        seedConductorRow(id, "e-1");
+        seedConductorRow(id, "e-1", false);
         const ws = globalStore.get(workspaceAtom(id));
         expect(ws.tabs).toEqual([{ kind: "initiative", effortId: "e-1" }]);
         expect(ws.active).toBe("initiative:e-1");
+    });
+
+    it("seeds a conductor once per phase: a handoff adds the Conductor tab, a later focus nothing", () => {
+        const id = freshId("cond");
+        const conductorTab: WorkspaceTab = { kind: "conductor", effortId: "e-1" };
+        seedConductorRow(id, "e-1", false);
+        seedConductorRow(id, "e-1", true);
+        const ws = globalStore.get(workspaceAtom(id));
+        expect(ws.tabs).toEqual([conductorTab, { kind: "initiative", effortId: "e-1" }]);
+        expect(ws.active).toBe("conductor:e-1");
+        closeWorkspaceTab(id, "conductor:e-1");
+        seedConductorRow(id, "e-1", true);
+        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([{ kind: "initiative", effortId: "e-1" }]);
     });
 });
 
@@ -381,7 +394,7 @@ describe("a conductor's pane", () => {
         const id = agentOf(false);
         openWorkspaceTab(id, FILE);
         openWorkspaceTab(id, RUN);
-        seedConductorRow(id, "e-1");
+        seedConductorRow(id, "e-1", false);
         const ws = globalStore.get(workspaceAtom(id));
         expect(ws.tabs).toEqual([INITIATIVE, FILE]);
         expect(ws.active).toBe("initiative:e-1");
