@@ -308,7 +308,14 @@ func leaveAutonomy(ctx context.Context, oid string) (*wshrpc.CommandEffortMutate
 			return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
 		}
 		conductorORef, e.Autonomy, updated = e.Autonomy.Conductor, nil, e
-		return nil
+		// only a conductor is woken, so a wake left set would show as pending and never fire
+		var clears []wshrpc.EffortOp
+		for _, c := range e.Chunks {
+			if c.WakeTs != 0 {
+				clears = append(clears, wshrpc.EffortOp{Op: "setChunkWake", Chunk: c.Label})
+			}
+		}
+		return jarvis.ApplyEffortOps(e, clears, "", time.Now().UnixMilli())
 	})
 	startLock.Unlock()
 	if err != nil {

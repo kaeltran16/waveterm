@@ -264,6 +264,32 @@ func TestMergeEffort(t *testing.T) {
 			},
 		},
 		{
+			// 12-05: a merge like this one dropped the record, and the conductor got no line after it
+			name: "the conductor record survives a merge: the side that changed it wins",
+			base: &waveobj.Effort{OID: "e1", Autonomy: &waveobj.EffortAutonomy{State: "auto", Conductor: "tab:c"}},
+			ours: &waveobj.Effort{OID: "e1", Title: "noted", Autonomy: &waveobj.EffortAutonomy{State: "auto", Conductor: "tab:c"},
+				UpdatedTs: 9},
+			theirs: &waveobj.Effort{OID: "e1", UpdatedTs: 5,
+				Autonomy: &waveobj.EffortAutonomy{State: "auto", Conductor: "tab:c", Pending: []string{"initiative: chunk due: a"}}},
+			check: func(t *testing.T, got *waveobj.Effort) {
+				if got.Autonomy == nil || got.Autonomy.Conductor != "tab:c" ||
+					!reflect.DeepEqual(got.Autonomy.Pending, []string{"initiative: chunk due: a"}) {
+					t.Fatalf("autonomy = %+v, want the record with theirs' owed line", got.Autonomy)
+				}
+			},
+		},
+		{
+			name:   "a conductor record one side left stays left",
+			base:   &waveobj.Effort{OID: "e1", Autonomy: &waveobj.EffortAutonomy{State: "auto"}},
+			ours:   &waveobj.Effort{OID: "e1", UpdatedTs: 5},
+			theirs: &waveobj.Effort{OID: "e1", Autonomy: &waveobj.EffortAutonomy{State: "auto"}, UpdatedTs: 9},
+			check: func(t *testing.T, got *waveobj.Effort) {
+				if got.Autonomy != nil {
+					t.Fatalf("autonomy = %+v, want nil: ours left the mode", got.Autonomy)
+				}
+			},
+		},
+		{
 			name:   "scalar tie goes to ours",
 			base:   &waveobj.Effort{OID: "e1", Title: "base"},
 			ours:   &waveobj.Effort{OID: "e1", Title: "ours", UpdatedTs: 5},

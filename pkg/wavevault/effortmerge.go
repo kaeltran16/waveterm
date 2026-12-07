@@ -47,7 +47,8 @@ func MarshalEffort(e *waveobj.Effort) ([]byte, error) {
 
 // MergeEffort three-way merges two concurrent versions of one effort against their common ancestor
 // (base, nil when the file is new on both sides). Scalars merge per field against the base (pickField);
-// Jira, the last-seen copy of Ticket's issue, follows Ticket's side when the tickets differ. Chunks merge
+// Jira, the last-seen copy of Ticket's issue, follows Ticket's side when the tickets differ; Autonomy, the
+// conductor's record, merges whole like a scalar. Chunks merge
 // by Label, an edit outliving a concurrent delete; notes, events and workrefs merge as sets against the
 // base (mergeByTs). It never mutates its inputs.
 func MergeEffort(base, ours, theirs *waveobj.Effort) *waveobj.Effort {
@@ -78,6 +79,7 @@ func MergeEffort(base, ours, theirs *waveobj.Effort) *waveobj.Effort {
 		Status:    pickField(hasBase, theirsNewer, base.Status, ours.Status, theirs.Status),
 		ParentOID: pickField(hasBase, theirsNewer, base.ParentOID, ours.ParentOID, theirs.ParentOID),
 		Jira:      jira.Clone(),
+		Autonomy:  pickField(hasBase, theirsNewer, base.Autonomy, ours.Autonomy, theirs.Autonomy).Clone(),
 		Chunks:    mergeChunks(base.Chunks, ours.Chunks, theirs.Chunks, newer.Chunks, other.Chunks),
 		Notes:     mergeByTs(base.Notes, ours.Notes, theirs.Notes, func(n waveobj.EffortNote) int64 { return n.Ts }),
 		Events:    mergeByTs(base.Events, ours.Events, theirs.Events, func(ev waveobj.EffortEvent) int64 { return ev.Ts }),

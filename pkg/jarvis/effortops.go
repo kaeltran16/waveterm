@@ -276,6 +276,10 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 				if op.WakeTs < 0 {
 					return fmt.Errorf("EC-INVALID-WAKE: wake time %d is negative", op.WakeTs)
 				}
+				// only a conductor is woken; on an ordinary initiative the wake would sit set and never fire
+				if op.WakeTs > 0 && e.Autonomy == nil {
+					return fmt.Errorf("EC-AUTO-WAKE: a chunk wake fires only on an autonomous initiative, and this one is ordinary")
+				}
 			}
 		case "reopen":
 			idx, err := ResolveChunkIndex(e, op.Chunk)

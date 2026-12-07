@@ -491,19 +491,25 @@ func TestApplyOpsSetChunkStageUnknownChunk(t *testing.T) {
 
 func TestApplyOpsSetChunkWake(t *testing.T) {
 	cases := []struct {
-		name    string
-		chunk   string
-		wake    int64
-		errCode string
+		name     string
+		chunk    string
+		wake     int64
+		ordinary bool
+		errCode  string
 	}{
-		{"sets it", "Phase 3", effortNow + 1000, ""},
-		{"0 clears it", "Phase 3", 0, ""},
-		{"a negative time is refused", "Phase 3", -1, "EC-INVALID-WAKE"},
-		{"an unknown chunk is refused", "nope", effortNow, "EC-UNKNOWN-CHUNK"},
+		{"sets it", "Phase 3", effortNow + 1000, false, ""},
+		{"0 clears it", "Phase 3", 0, false, ""},
+		{"a negative time is refused", "Phase 3", -1, false, "EC-INVALID-WAKE"},
+		{"an unknown chunk is refused", "nope", effortNow, false, "EC-UNKNOWN-CHUNK"},
+		{"a wake on an ordinary initiative is refused", "Phase 3", effortNow + 1000, true, "EC-AUTO-WAKE"},
+		{"a wake on an ordinary initiative still clears", "Phase 3", 0, true, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := mkEffort()
+			if !tc.ordinary {
+				e.Autonomy = &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}
+			}
 			e.Chunks[2].WakeTs = 5
 			err := ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "setChunkWake", Chunk: tc.chunk, WakeTs: tc.wake}}, "", effortNow)
 			if tc.errCode != "" {

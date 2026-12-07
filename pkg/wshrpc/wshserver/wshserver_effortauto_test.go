@@ -623,6 +623,12 @@ func TestLeaveMakesAnOrdinaryInitiativeAndClosesItsConductor(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { wstore.DBDelete(ctx, waveobj.OType_Workspace, ws.OID) })
+			if err := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+				s.Chunks[0].WakeTs = time.Now().Add(time.Hour).UnixMilli()
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 
 			if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Leave}); err != nil {
 				t.Fatal(err)
@@ -630,6 +636,9 @@ func TestLeaveMakesAnOrdinaryInitiativeAndClosesItsConductor(t *testing.T) {
 			after := mustEffort(t, e.OID)
 			if after.Autonomy != nil || len(after.Chunks) != 2 {
 				t.Fatalf("after leave: autonomy %+v, %d chunks; want none and the 2 chunks kept", after.Autonomy, len(after.Chunks))
+			}
+			if after.Chunks[0].WakeTs != 0 {
+				t.Fatalf("after leave: chunk wake %d, want it cleared (it could never fire)", after.Chunks[0].WakeTs)
 			}
 			if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId); tab != nil {
 				t.Fatalf("the conductor's tab %s stayed open", tabId)
