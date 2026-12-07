@@ -71,8 +71,8 @@ export function initiativeGone(effort: Effort | undefined, failed: boolean, show
 
 // how many of the asked question's answers a digit picks while the tab holds the kickoff
 export function kickoffPickable(file: BrainstormFile | null, effort: Effort): number {
-    // digits claim only a question the tab draws on a line
-    if (file == null || !showsKickoff(file, effort) || kickoffView(file)?.asked == null) {
+    // digits claim only a question the tab draws: none while the conductor writes
+    if (file == null || !showsKickoff(file, effort) || kickoffView(file)?.phase !== "asking") {
         return 0;
     }
     return Math.min(file.question?.options?.length ?? 0, OPTION_KEYS.length);

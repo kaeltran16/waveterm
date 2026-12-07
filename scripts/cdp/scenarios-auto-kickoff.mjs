@@ -463,7 +463,7 @@ const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) =
         return [ok, { row, open }];
     });
 
-    await step("7. handed off: the approved line reads “Kickoff handed off” with the chunks, the landing and kickoff.md, which opens in a File tab; the live card is gone", async () => {
+    await step("7. handed off: the approved line reads “Kickoff handed off” with the chunks, the landing and kickoff.md, which opens in a File tab; the live card is gone and the Initiative tab no longer waits", async () => {
         const kickoffMd = join(ctx.dir, "kickoff.md");
         writeFileSync(kickoffMd, `# ${CARD_TITLE}\n`);
         appendFileSync(ctx.transcript, `${userText("brainstorm: approved")}\n${assistantText("Handed off; starting chunk 1.")}\n`);
@@ -476,10 +476,15 @@ const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) =
             if (cur == null) return false;
             next.set(oref, { ...cur, autonomy: { state: "auto", conductor: ${JSON.stringify(`tab:${ctx.agentId}`)}, landing: "branch", kickoff: ${JSON.stringify(kickoffMd)}, baseline: ${CARD_CHUNKS.length} } });
             globalStore.set(E.effortDetailAtom, next);
+            // the conductor binding reads the listed summary, so it must leave kickoff too or the done file still waits
+            const D = await mod("app/view/agents/devmock.ts");
+            globalStore.set(D.devMockEffortsAtom, (globalStore.get(D.devMockEffortsAtom) ?? []).map((s) =>
+                s.oref === oref ? { ...s, autonomy: { ...s.autonomy, state: "auto" }, updatedts: Date.now() } : s));
             return true;`
         );
         const drawn = await polishWaitFor(h, `(${HANDED_OFF}?.innerText ?? "").includes("lands on")`, WAIT_MS);
         const gone = await polishWaitFor(h, `${KICKOFF} == null`, WAIT_MS);
+        const calm = await polishWaitFor(h, `document.querySelector('[data-workspace-tab="${tabKey}"]') != null && document.querySelector('[data-workspace-tab="${tabKey}"] [data-workspace-tab-waiting]') == null`, WAIT_MS);
         const row = await h.ev(`(() => {
             ${FLAT_FN}
             const r = ${HANDED_OFF};
@@ -493,11 +498,12 @@ const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) =
             seeded &&
             drawn &&
             gone &&
+            calm &&
             row.text.startsWith(`Kickoff handed off ${CARD_TITLE}`) &&
             row.line === `${CARD_CHUNKS.length} chunks · lands on the initiative branch` &&
             row.file === "kickoff.md" &&
             ws.active === `file:${kickoffMd}`;
-        return [ok, { seeded, drawn, gone, row, ws }];
+        return [ok, { seeded, drawn, gone, calm, row, ws }];
     });
 
     await step("8. the conductor's first prompt reads as the “Arc · kickoff for <initiative>” pill, opening to the prompt", async () => {

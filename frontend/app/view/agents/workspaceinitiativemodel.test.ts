@@ -167,10 +167,10 @@ describe("kickoffPickable", () => {
         { name: "none past the kickoff", f: asked(3), e: autonomous("auto"), want: 0 },
         { name: "none with no brainstorm", f: null, e: autonomous("kickoff"), want: 0 },
         {
-            name: "none for a question the tab draws on no line",
+            name: "the answers of a question naming no line once every line is settled",
             f: bsFile({}, { question: { n: 5, text: "q", part: "scope", options: options(3) } }),
             e: autonomous("kickoff"),
-            want: 0,
+            want: 3,
         },
     ])("$name", ({ f, e, want }) => {
         expect(kickoffPickable(f, e)).toBe(want);

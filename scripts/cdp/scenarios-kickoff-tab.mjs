@@ -89,6 +89,17 @@ const DONE_Q = {
         { label: "Threads with replies, resolved from the Diff surface", detail: "" },
     ],
 };
+// a question naming no line, asked once all four are settled
+const PAST_Q = {
+    n: 5,
+    part: "chunks",
+    text: "Should owner routing come before the lag rule?",
+    why: "The rule pages nobody until owners resolve.",
+    options: [
+        { label: "Owner routing first", detail: "", pick: true },
+        { label: "Keep the drafted order", detail: "" },
+    ],
+};
 const OWN = "Replies are out; one line to the agent is the finish.";
 
 const bsFile = (kickoff, over = {}) => ({
@@ -108,6 +119,7 @@ const bsFile = (kickoff, over = {}) => ({
 const ASKING = bsFile({}, { question: FAILED_Q });
 const WRITING = bsFile({ failedif: LINES.failedif }, { working: "Sizing the chunks." });
 const LANDING = bsFile({ failedif: LINES.failedif }, { question: LANDING_Q });
+const PAST = bsFile({ failedif: LINES.failedif, landing: "branch" }, { question: PAST_Q });
 const READY = bsFile({ failedif: LINES.failedif, landing: "branch" }, { done: true });
 const LEFT = bsFile({ done: "", notdoing: "" }, { question: DONE_Q });
 
@@ -357,7 +369,8 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             `return until(() => document.querySelector('[data-kickoff-line="failedif"][data-kickoff-wash]') != null, ${BS_POLL_WAIT_MS});`
         );
         await h.shot(SHOT(3, "writing-settled"));
-        const r = await waitRead(h, (r) => r.working !== "" && r.step !== "" && r.elapsed !== "");
+        // the settled count's old digit stays in the DOM while it ticks out
+        const r = await waitRead(h, (r) => r.working !== "" && r.step !== "" && r.elapsed !== "" && r.settled === "3 of 4 settled");
         const fresh = await store(
             h,
             ctx,
@@ -399,6 +412,23 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             eq(r.options.map((o) => o.pick), ["Conductor’s pick", ""]) &&
             r.own === null &&
             r.footerLine === "Lands on is still open";
+        return [ok, r];
+    });
+
+    await step("kickoff-tab past the lines: all four settled, a question naming no line draws under them with its why, answers and your own words, and the tab still waits", async () => {
+        write(PAST);
+        const r = await waitRead(h, (r) => r.q === PAST_Q.text && r.settled === "4 of 4 settled");
+        await polishNap(SETTLE_MS);
+        await h.shot(SHOT(4, "past-lines"));
+        const ok =
+            r.kickoff === "asking" &&
+            r.settled === "4 of 4 settled" &&
+            Object.values(r.lines).every((l) => l?.state === "settled") &&
+            r.asked === null &&
+            r.why === PAST_Q.why &&
+            eq(r.options.map((o) => o.label), PAST_Q.options.map((o) => o.label)) &&
+            r.own != null &&
+            r.dot;
         return [ok, r];
     });
 

@@ -97,6 +97,10 @@ export function KickoffRecord({
                     <LineRow key={l.key} line={l} ready={ready} />
                 )
             )}
+            {/* a question naming no line once every line is settled still waits on you */}
+            {view.phase === "asking" && view.asked == null && f.question != null ? (
+                <AskedLine agent={agent} line={null} q={f.question} act={act} />
+            ) : null}
             {view.phase === "writing" && f.working != null ? (
                 <WorkingRow agent={agent} s={s} working={f.working} nowAtom={nowAtom} />
             ) : null}
@@ -136,9 +140,9 @@ function LineRow({ line, ready }: { line: KickoffLine; ready: boolean }) {
     );
 }
 
-// the asked line opened as its question: its why, its numbered answers with the conductor's pick and each one's
-// reasons, and a box for your own words (none for where it lands, which is one of two). A new question trades in
-// place (moment 10)
+// the asked line opened as its question (no line: a question past the four lines): its why, its numbered answers with
+// the conductor's pick and each one's reasons, and a box for your own words (none for where it lands, which is one of
+// two). A new question trades in place (moment 10)
 function AskedLine({
     agent,
     line,
@@ -146,7 +150,7 @@ function AskedLine({
     act,
 }: {
     agent: AgentVM;
-    line: KickoffLine;
+    line: KickoffLine | null;
     q: BrainstormQuestion;
     act: KickoffAction;
 }) {
@@ -161,14 +165,16 @@ function AskedLine({
     };
     return (
         <div
-            data-kickoff-line={line.key}
+            data-kickoff-line={line?.key}
             data-kickoff-line-state="asked"
             className="flex flex-col gap-[10px] border-b border-edge-faint bg-warning/6 px-[14px] py-3 last:rounded-b-[9px] last:border-b-0 @max-[420px]:gap-[9px] @max-[420px]:px-3 @max-[420px]:py-[10px]"
         >
-            <span className={cn(LINE_LABEL, "text-warning")}>
-                <span aria-hidden className={cn(DOT, "bg-warning")} />
-                {line.label}
-            </span>
+            {line != null ? (
+                <span className={cn(LINE_LABEL, "text-warning")}>
+                    <span aria-hidden className={cn(DOT, "bg-warning")} />
+                    {line.label}
+                </span>
+            ) : null}
             <ViewSwap swapKey={`q:${q.n}`} className="flex flex-col gap-[10px] @max-[420px]:gap-[9px]">
                 <span
                     data-kickoff-q
@@ -230,7 +236,7 @@ function AskedLine({
                         })}
                     </div>
                 ) : null}
-                {line.key !== "landing" ? (
+                {line?.key !== "landing" ? (
                     <textarea
                         data-kickoff-own
                         aria-label="Your answer"
