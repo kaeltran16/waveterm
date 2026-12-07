@@ -23,15 +23,15 @@ function lines(n, prefix = "line") {
 function makeRepo() {
     const root = mkdtempSync(join(tmpdir(), "tsmutate-"));
     git(root, "init", "-q");
-    git(root, "config", "user.email", "t@example.com");
-    git(root, "config", "user.name", "t");
-    git(root, "config", "core.autocrlf", "false");
     return root;
 }
 
+// per command rather than written to the repo's config: a git spawn costs ~0.2 s here
+const COMMIT_CONFIG = ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "core.autocrlf=false"];
+
 function commit(root) {
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "c");
+    git(root, ...COMMIT_CONFIG, "add", "-A");
+    git(root, ...COMMIT_CONFIG, "commit", "-q", "-m", "c");
     return git(root, "rev-parse", "HEAD");
 }
 

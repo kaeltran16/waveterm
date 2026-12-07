@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
 import {
     MEMORY_DID_WINDOW_MS,
     MEMORY_PROJECTS,
@@ -30,6 +30,20 @@ afterEach(() => {
 });
 
 const NOW = 1_800_000_000_000;
+
+// one build for the tests that only read the fixture and its files: each build is two git inits and hundreds of
+// files. A test that writes into a fixture's root builds its own
+let shared;
+function sharedFixture() {
+    if (!shared) {
+        const root = mkdtempSync(join(tmpdir(), "memory-fixtures-shared-"));
+        shared = { root, fx: buildMemoryFixture(root, NOW) };
+    }
+    return shared;
+}
+afterAll(() => {
+    if (shared) rmSync(shared.root, { recursive: true, force: true });
+});
 
 const under = (root, path) => {
     const rel = relative(root, path);
@@ -71,8 +85,7 @@ describe("memoryFileName mirrors pkg/memhygiene FileName", () => {
 
 describe("buildMemoryFixture", () => {
     it("writes only under its temp root and names no path outside it", () => {
-        const root = tempRoot();
-        const fx = buildMemoryFixture(root, NOW);
+        const { root, fx } = sharedFixture();
         expect(fx.written.length).toBeGreaterThan(0);
         for (const p of fx.written) expect(under(root, p), p).toBe(true);
         for (const { path } of fx.projects) expect(under(root, path), path).toBe(true);
@@ -86,7 +99,7 @@ describe("buildMemoryFixture", () => {
     }, 30_000);
 
     it("hashes every undecided change's files as they are on disk, and ids each change the way the backend does", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const open = allChanges(fx).filter((c) => c.status === "open");
         expect(open.length).toBeGreaterThan(60);
         for (const c of open) {
@@ -103,7 +116,7 @@ describe("buildMemoryFixture", () => {
     }, 30_000);
 
     it("gives each sharing state a sort entry with its sha256 for every memory in the shared folder", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const sharing = Object.values(fx.states).filter((s) => s.sharedwith.length > 0);
         expect(sharing.map((s) => s.project).sort()).toEqual([MEMORY_PROJECTS.splitA, MEMORY_PROJECTS.splitB]);
         const names = mdNames(fx.paths.shared);
@@ -130,7 +143,7 @@ describe("buildMemoryFixture", () => {
     }, 30_000);
 
     it("backs up each routine change the way Apply does, so Undo finds no conflict and restores the original", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const own = fx.states[MEMORY_PROJECTS.own];
         const batch = own.batches.find((b) => b.id === fx.batches.ownRoutine);
         const byApplyId = new Map(fx.backups.map((b) => [b.id, b]));
@@ -150,7 +163,7 @@ describe("buildMemoryFixture", () => {
     }, 30_000);
 
     it("measures each index the way the backend does", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const own = fx.states[MEMORY_PROJECTS.own];
         expect(own.index).toEqual(indexStats(fx.paths.ownIndex));
         expect(own.index.exists).toBe(true);
@@ -159,7 +172,7 @@ describe("buildMemoryFixture", () => {
     }, 30_000);
 
     it("gives every board its state", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const s = fx.states;
         // three projects on one shared folder: two splits waiting, one switched
         for (const name of [MEMORY_PROJECTS.splitA, MEMORY_PROJECTS.splitB]) {
@@ -196,7 +209,7 @@ describe("buildMemoryFixture", () => {
 
 describe("writeMemoryStates", () => {
     it("writes each state under <data dir>/memhygiene and nothing else", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const dataDir = tempRoot("memory-fixtures-data-");
         const paths = writeMemoryStates(dataDir, fx.states);
         expect(readdirSync(dataDir)).toEqual(["memhygiene"]);
@@ -211,8 +224,7 @@ describe("writeMemoryStates", () => {
 
 describe("memory backups", () => {
     it("writes each backup's manifest and files, and finds only the backups of files under a root", () => {
-        const root = tempRoot();
-        const fx = buildMemoryFixture(root, NOW);
+        const { root, fx } = sharedFixture();
         const dataDir = tempRoot("memory-fixtures-data-");
         writeMemoryBackups(dataDir, fx.backups);
         const [b] = fx.backups;
@@ -229,7 +241,7 @@ describe("memory backups", () => {
 
 describe("settleMemoryStates", () => {
     it("leaves nothing waiting: every undecided change kept, no failed check, decided ones as they were", () => {
-        const fx = buildMemoryFixture(tempRoot(), NOW);
+        const { fx } = sharedFixture();
         const settled = settleMemoryStates(fx.states, 1234);
         for (const s of Object.values(settled)) {
             expect(s.lasterror, s.project).toBe("");

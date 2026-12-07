@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { prepare } from "./worktree-junctions.mjs";
 
 const script = fileURLToPath(new URL("./worktree-junctions.mjs", import.meta.url));
@@ -45,14 +45,12 @@ function gitIn(cwd, ...args) {
 }
 
 describe("prepare: node_modules", () => {
-    let root, main, cache, counter, install;
-    beforeEach(() => {
-        root = mkdtempSync(join(tmpdir(), "wt-prepare-"));
-        main = join(root, "main");
-        cache = join(root, "cache");
-        counter = join(root, "installs.log");
-        // stands in for npm ci: makes the install's node_modules and counts the runs
-        install = `node -e "require('fs').mkdirSync('node_modules/pkg',{recursive:true});require('fs').appendFileSync(process.argv[1],'x')" "${counter}"`;
+    // the main checkout is built once: no test changes it, and each test's worktrees, shared installs and install
+    // count live in that test's own root, its branch names unique across the tests
+    let mainRoot, main, root, cache, counter, install;
+    beforeAll(() => {
+        mainRoot = mkdtempSync(join(tmpdir(), "wt-prepare-main-"));
+        main = join(mainRoot, "main");
         mkdirSync(join(main, "node_modules"), { recursive: true });
         writeFileSync(join(main, "package.json"), "{}");
         writeFileSync(join(main, "package-lock.json"), "v1");
@@ -60,6 +58,14 @@ describe("prepare: node_modules", () => {
         gitIn(main, "init", "-q");
         gitIn(main, "add", ".");
         gitIn(main, "commit", "-q", "-m", "init");
+    });
+    afterAll(() => rmSync(mainRoot, { recursive: true, force: true }));
+    beforeEach(() => {
+        root = mkdtempSync(join(tmpdir(), "wt-prepare-"));
+        cache = join(root, "cache");
+        counter = join(root, "installs.log");
+        // stands in for npm ci: makes the install's node_modules and counts the runs
+        install = `node -e "require('fs').mkdirSync('node_modules/pkg',{recursive:true});require('fs').appendFileSync(process.argv[1],'x')" "${counter}"`;
     });
     // rm unlinks a junction rather than following it
     afterEach(() => rmSync(root, { recursive: true, force: true }));
