@@ -303,7 +303,8 @@ export default (kit) => {
 
         await step("Arc could not serve the canvas: the card says so with the pane's explanation", async () => {
             await blockServe(h);
-            await store(h, ctx, `C.updateCanvas(id, (s) => ({ ...s, base: null })); return true;`);
+            // a fast-poll read in flight would merge the old base back
+            await store(h, ctx, `await until(() => !window.__bsCanvasPolling, ${WAIT_MS}); C.updateCanvas(id, (s) => ({ ...s, base: null })); return true;`);
             const down = await polishWaitFor(h, kindIs("server-down"), BS_POLL_WAIT_MS);
             const text = await flat(h, CARD);
             await h.shot(SHOT(6, "not-served"));

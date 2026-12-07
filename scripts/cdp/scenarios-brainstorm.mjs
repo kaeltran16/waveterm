@@ -171,6 +171,9 @@ function bsWrite(ctx, file) {
 // attached brainstorm each BS_FAST_POLL_MS through pollBrainstormNow, the poll a reveal starts (the agent's hook
 // reveals after each write). It only brings the next read forward: what a read makes of the file is unchanged, and a
 // state that takes two reads (a broken file, a removed one) still takes two. Off by a reload too.
+// The focused agent's canvas is read the same way (useCanvasPoller polls only the focused agent, each CANVAS_POLL_MS,
+// also 3 s) through pollAndMerge, one read in flight at a time, flagged on window.__bsCanvasPolling: a read merges its
+// base back, so a step that drops the base waits for none to be in flight.
 const BS_FAST_POLL_MS = 250;
 export const bsFastPoll = (h, on) =>
     agentPage(
@@ -180,9 +183,18 @@ export const bsFastPoll = (h, on) =>
         if (${on === true}) {
             const P = await mod("app/view/agents/brainstormpoller.ts");
             const S = await mod("app/view/agents/brainstormstore.ts");
+            const CP = await mod("app/view/agents/canvaspoller.ts");
+            const C = await mod("app/view/agents/canvasstore.ts");
             const model = agentsModel();
+            window.__bsCanvasPolling = false;
             window.__bsFastPoll = setInterval(() => {
                 for (const id of Object.keys(globalStore.get(S.brainstormsAtom))) P.pollBrainstormNow(model, id);
+                const focus = globalStore.get(model.focusIdAtom);
+                if (window.__bsCanvasPolling || focus == null || C.getCanvas(focus) == null) return;
+                window.__bsCanvasPolling = true;
+                CP.pollAndMerge(model, focus)
+                    .catch((e) => console.warn("fast canvas poll failed", focus, e))
+                    .finally(() => (window.__bsCanvasPolling = false));
             }, ${BS_FAST_POLL_MS});
         }
         return true;`

@@ -769,7 +769,7 @@ const canvasFacts = (h, ctx) =>
 // the poller has listed n boards in the canvas state
 async function waitBoardCount(h, ctx, n) {
     const deadline = Date.now() + RBS_KIT.BS_POLL_WAIT_MS;
-    while ((await canvasFacts(h, ctx)).boards !== n && Date.now() < deadline) await polishNap(500);
+    while ((await canvasFacts(h, ctx)).boards !== n && Date.now() < deadline) await polishNap(250);
 }
 
 // the Canvas tab's head and rows as drawn, colors compared through the theme's tokens
