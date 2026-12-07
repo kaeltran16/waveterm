@@ -497,20 +497,26 @@ func closeLeadAfterSettle(ctx context.Context, g *waveobj.TaskGroup) {
 // runTick runs one scheduling pass under the dag lock, then, outside the lock, prepares the trees of the tasks it
 // claimed and retries the tasks it found stalled with nobody to judge them, and runs again to spawn or dispatch them.
 // The prepares run in order, so one tick's checkouts do not multiply its memory and disk load. The loop ends because
-// a task whose dispatch failed in this call is not claimed again by it (retried), and each stalled task is retried at
-// most MaxAutoStallRetries times.
+// a task whose dispatch failed in this call is not claimed again by it (retried), a task whose prepared tree vanished
+// is prepared again at most once by it, and each stalled task is retried at most MaxAutoStallRetries times. The
+// progress probe's git runs before the first pass, also outside the lock; the later passes follow within seconds and
+// check nobody's progress.
 func runTick(ctx context.Context, dagID string) error {
 	retried := map[string]bool{}
+	probes := probeProgress(ctx, dagID)
 	for {
 		var stalled []stalledTask
 		var jobs []treePrepJob
 		if err := withDagMutation(dagID, func() error {
+			phases := newTickPhases()
 			var err error
-			stalled, jobs, err = scheduleLocked(ctx, dagID, retried)
+			stalled, jobs, err = scheduleLocked(ctx, dagID, retried, probes, phases)
+			phases.logIfSlow(dagID)
 			return err
 		}); err != nil {
 			return err
 		}
+		probes = nil
 		for _, job := range jobs {
 			prepareTaskTree(ctx, job)
 		}
@@ -528,7 +534,8 @@ func runTick(ctx context.Context, dagID string) error {
 // retries itself, left stalled: stopping a worker is not done under the lock. It also returns the tree prepares of
 // the tasks it claimed, for the caller to run once the lock is released. retried holds the tasks whose dispatch
 // failed in an earlier pass of the same Schedule, which this pass does not claim: their retry waits for the next call.
-func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool) ([]stalledTask, []treePrepJob, error) {
+// probes are the progress fingerprints taken before the lock, and phases times the pass for a slow hold's log line.
+func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool, probes map[string]progressProbe, phases *tickPhases) ([]stalledTask, []treePrepJob, error) {
 	// an action is working on a task outside the dag lock (taskActions), and ticks when it is done
 	if !taskActions.TryLock(dagID) {
 		return nil, nil, nil
@@ -559,25 +566,32 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool) 
 			return nil, nil, fmt.Errorf("resolving project head for dag %s: %w", g.ID, err)
 		}
 	}
+	phases.mark("head")
 	spawnCtx := budget.next()
 	runs, prevStates := loadTaskRuns(ctx, g)
 	DeriveTaskStates(g, runs)
+	phases.mark("runs")
 	// liveness + stall detection: refresh each running task's last-activity from its child's own
 	// transcript writes; a running task silent past StallThreshold is flagged stalled (nothing else ever
 	// notices a headless child that stopped progressing). A stalled task whose worker works again goes back to
 	// running (revived); one whose child later completes still derives done (DeriveTaskStates).
 	now := time.Now().UnixMilli()
-	observeWorkers(ctx, g, runs, now, &afterCommit)
+	observeWorkers(ctx, g, runs, probes, now, phases, &afterCommit)
+	phases.mark("observe")
 	// review: apply verdicts, replace a reviewer that ended without one, spawn the missing ones. Before the
 	// task-done accounting below, so a pass is counted done in the tick that applied it.
 	advanceReviews(ctx, spawnCtx, g, owner, runs, now, &afterCommit)
+	phases.mark("reviews")
 	// the plan reviewer, before dispatch: NextToSpawn holds every task until its review clears
 	advancePlanReview(ctx, spawnCtx, g, owner, now, &afterCommit)
+	phases.mark("planreview")
 	// the plan's Check on the base, beside the plan review, so a broken base is named once before any worker
 	advanceBaseCheck(ctx, g, owner, &afterCommit)
+	phases.mark("basecheck")
 	stalled := recordTaskTransitions(ctx, g, runs, prevStates, now, &afterCommit)
 	countFailures(ctx, g, runs, prevStates, &afterCommit)
 	ready, preps := settlePreparing(ctx, g, retried, &afterCommit)
+	phases.mark("settle")
 	// a claim its dispatch never bound (a failed spawn, a tick that failed part-way, the tasks after it) is the
 	// tick's to release; a bound one belongs to its worker's job. A claim handed to a prepare leaves the map: the
 	// registry holds it until the spawn pass.
@@ -590,32 +604,35 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool) 
 			c.ReleaseIfUnbound()
 		}
 	}()
-	spawned, err := dispatchTasks(ctx, &budget, g, owner, spawnBase, runs, recorded, ready, claims, preps, now, &afterCommit)
+	spawned, jobs, err := dispatchTasks(ctx, &budget, g, owner, spawnBase, runs, recorded, ready, claims, preps, retried, now, phases, &afterCommit)
 	if err != nil {
 		return nil, nil, err
 	}
 	markRetried(g, ready, retried)
+	phases.mark("dispatch")
 	// what the memory gate holds back stays pending, and a later tick dispatches it once memory frees up
 	next, newClaims := claimWorkers(g, owner, slices.DeleteFunc(NextToSpawn(g), func(id string) bool { return retried[id] }))
 	maps.Copy(claims, newClaims)
-	var jobs []treePrepJob
 	if IsGitRepo(owner.ProjectPath) {
-		jobs = startPrepares(ctx, g, owner, spawnBase, next, claims, retried, &afterCommit)
+		jobs = append(jobs, startPrepares(ctx, g, owner, spawnBase, next, claims, retried, &afterCommit)...)
 	} else {
 		// no tree to make, so the task spawns in this pass; a project without git prepares nothing, so the dispatch
 		// above spawned nothing either
-		direct, err := dispatchTasks(ctx, &budget, g, owner, spawnBase, runs, recorded, next, claims, nil, now, &afterCommit)
+		direct, _, err := dispatchTasks(ctx, &budget, g, owner, spawnBase, runs, recorded, next, claims, nil, retried, now, phases, &afterCommit)
 		if err != nil {
 			return nil, nil, err
 		}
 		spawned = append(spawned, direct...)
 		markRetried(g, next, retried)
 	}
+	phases.mark("claim")
 	spawnCtx = budget.next()
 	RecomputeDagStatus(g)
 	// every task landed: the final stage judges the merged result before the dag is done
 	advanceFinal(ctx, spawnCtx, g, owner, now, &afterCommit)
+	phases.mark("final")
 	notifyCondition(ctx, spawnCtx, g, owner, &afterCommit)
+	phases.mark("notify")
 	g.UpdatedTs = time.Now().UnixMilli()
 	// whole-object replace: the snapshot was loaded under the dag mutation lock, so it cannot have
 	// gone stale. This is only sound while EVERY dag writer holds that lock — a write made outside it
@@ -628,11 +645,13 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool) 
 	}); err != nil {
 		return nil, nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, err)
 	}
+	phases.mark("commit")
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Dag, g.OID))
 	publishSpawnedRunUpdates(g.ChannelId, spawned)
 	for _, publish := range afterCommit {
 		publish()
 	}
+	phases.mark("aftercommit")
 	// the one place a dag goes terminal regardless of what triggered the tick, so both closures hang
 	// here: complete a run that has no lead to report its own completion, then close a lead tab whose
 	// process may already be idle (keeponexit kept it), which the shell layer will not delete. The first
@@ -646,6 +665,7 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool) 
 			}
 		}
 	}
+	phases.mark("close")
 	return stalled, jobs, nil
 }
 
@@ -768,7 +788,7 @@ func loadTaskRuns(ctx context.Context, g *waveobj.TaskGroup) (map[string]*waveob
 
 // observeWorkers reads each running task's worker: its activity, CPU, told lines and progress, and stalls it when
 // it has gone quiet. The events it finds wait in afterCommit for the dag's commit.
-func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, now int64, afterCommit *[]func()) {
+func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, probes map[string]progressProbe, now int64, phases *tickPhases, afterCommit *[]func()) {
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
 		if t.RunID == "" {
@@ -782,7 +802,9 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		}
 		verdict := cpuNone
 		if t.State == TaskState_Running || t.State == TaskState_Stalled {
+			cpuStart := time.Now()
 			verdict = sampleWorkerCPU(ctx, t, runs[t.RunID], now)
+			phases.add("cpu", time.Since(cpuStart))
 			t.LatestTool = workerLatestTool(ctx, runs[t.RunID])
 		}
 		activity, tracked := lastActivityForRun(runs[t.RunID])
@@ -831,7 +853,7 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// active but not progressing: liveness calls a worker that loops for an hour healthy. Every runtime; the lead
 		// judges, the engine does not act.
 		if t.State == TaskState_Running {
-			if reason, detail, flagged := checkProgress(ctx, t, runs[t.RunID], now); flagged {
+			if reason, detail, flagged := checkProgress(ctx, t, runs[t.RunID], probes, now); flagged {
 				taskID := t.ID
 				*afterCommit = append(*afterCommit, func() {
 					appendRunEvent(ctx, g.ChannelId, g.RunID, waveobj.RunEventKindTaskSuspect, nil, detail)
@@ -997,17 +1019,34 @@ func countFailures(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*w
 
 // dispatchTasks starts a worker for each task in next, in its lane's tree, and records its child run. A task with a
 // prep spawns into the tree the prepare made, which is never checked again: EnsureRunWorktree would take the files a
-// Setup left untracked for a dirty tree and rebuild it. A failure to record a started worker unwinds the tick's spawns
-// (cleanupScheduleFailure) and is returned. Each started worker's gate claim is bound to its block's job; the caller
-// releases the claims left unbound.
-func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGroup, owner *waveobj.Run, spawnBase string, runs map[string]*waveobj.Run, recorded []string, next []string, claims map[string]*memgate.Claim, preps map[string]*treePrep, now int64, afterCommit *[]func()) ([]spawnedWorkerInfo, error) {
+// Setup left untracked for a dirty tree and rebuild it. A prepared tree that vanished before its spawn is prepared
+// again, outside the lock like the first time (repreparePrep), and its job is returned. A failure to record a started
+// worker unwinds the tick's spawns (cleanupScheduleFailure) and is returned. Each started worker's gate claim is bound
+// to its block's job; the caller releases the claims left unbound.
+func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGroup, owner *waveobj.Run, spawnBase string, runs map[string]*waveobj.Run, recorded []string, next []string, claims map[string]*memgate.Claim, preps map[string]*treePrep, retried map[string]bool, now int64, phases *tickPhases, afterCommit *[]func()) ([]spawnedWorkerInfo, []treePrepJob, error) {
 	var spawned []spawnedWorkerInfo
+	var jobs []treePrepJob
 	for _, taskID := range next {
 		task := taskByID(g, taskID)
 		capability, pin, kind, err := resolveWorker(g, owner, task)
 		if err != nil {
 			failDispatch(ctx, g, taskID, kind, err, afterCommit)
 			continue
+		}
+		var p *treePrep
+		if IsGitRepo(owner.ProjectPath) {
+			p = preps[taskID]
+			var wt string
+			if p != nil {
+				wt = p.wt
+			}
+			// a removal reached the prepared tree between the passes; a task with no tree never spawns in the project
+			if _, err := os.Stat(wt); err != nil {
+				if job, ok := repreparePrep(ctx, g, owner, task, wt, spawnBase, claims, retried, afterCommit); ok {
+					jobs = append(jobs, job)
+				}
+				continue
+			}
 		}
 		// dispatch timing: worktree creation and the spawn call are in-process and separately
 		// fixable (a warm tree vs. a warm worker), so they are measured separately rather than
@@ -1018,29 +1057,12 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 		var branch string
 		var worktreeMs, setupMs int64
 		var notLinked []string
-		if IsGitRepo(owner.ProjectPath) {
-			p := preps[taskID]
-			if p != nil {
-				if _, err := os.Stat(p.wt); err != nil {
-					p = nil
-				}
-			}
-			if p == nil {
-				// the prepared tree is gone (a removal reached it between the passes), so it is made again here, under
-				// the dag lock, as every tree was before prepares moved off it
-				made := prepareTree(ctx, spawnCtx, newTreePrepJob(g, owner, taskID, spawnBase))
-				if made.err != nil {
-					failPrep(ctx, g, task, &made, afterCommit)
-					continue
-				}
-				recordLeftovers(task, made.leftovers, made.wt)
-				// the tree and its Setup had their own bounds, and their wall clock is not the spawn's to pay
-				spawnCtx = budget.next()
-				p = &made
-			}
+		if p != nil {
 			worktreeMs, setupMs, notLinked = p.worktreeMs, p.setupMs, p.notLinked
 			cwd = p.wt
+			baseStart := time.Now()
 			taskBase = attemptBase(spawnCtx, g, taskID, p.wt, p.head)
+			phases.add("attemptbase", time.Since(baseStart))
 			branch = "wave/" + LaneWorktreeKey(g, taskID)
 		}
 		reportPath := WorkerReportPath(g.OID, taskID)
@@ -1063,6 +1085,7 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 		oref, err := spawnWorker(spawnCtx, capability, owner.WorkspaceId, channelProjectName(spawnCtx, g.ChannelId), cwd, prompt,
 			jarvis.RunWorkerOptions{SessionId: sessionId, RunId: runID, TaskId: taskID, Label: task.Label, ShortCache: true, StrictMCP: true, Tools: workerTools})
 		spawnMs := time.Since(spawnStart).Milliseconds()
+		phases.add("spawn", time.Since(spawnStart))
 		spawnedAt := time.Now().UnixMilli()
 		if err != nil {
 			failDispatch(ctx, g, taskID, FailureKindSpawn, err, afterCommit)
@@ -1083,13 +1106,13 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 		}
 		spawned = append(spawned, spawnedWorkerInfo{childRun: childRun, oref: oref, taskID: taskID})
 		if !attached {
-			return nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, fmt.Errorf("child run for task %s has no running phase", taskID))
+			return nil, nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, fmt.Errorf("child run for task %s has no running phase", taskID))
 		}
 		// spawnCtx, not ctx: the row that records a spawned worker must outlive exactly as long as the
 		// spawn it records. Persisting on the caller's budget is what leaves a live process with no run
 		// row, and the task's RunID is cleared on this failure, so nothing can ever reap it.
 		if err := appendChildRun(spawnCtx, g.ChannelId, childRun); err != nil {
-			return nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, fmt.Errorf("persisting child run for task %s: %w", taskID, err))
+			return nil, nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, fmt.Errorf("persisting child run for task %s: %w", taskID, err))
 		}
 		spawned[len(spawned)-1].persisted = true
 		runORef := waveobj.MakeORef(waveobj.OType_Run, childRun.ID).String()
@@ -1099,7 +1122,10 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 		}
 		// last: the exit hook finds this worker's run through the row and the stamp above, and waits on the
 		// dag lock this tick holds
-		if err := startWorker(spawnCtx, oref); err != nil {
+		startStart := time.Now()
+		err = startWorker(spawnCtx, oref)
+		phases.add("start", time.Since(startStart))
+		if err != nil {
 			abandonUnstartedWorker(spawnCtx, g.ChannelId, childRun.ID, oref)
 			spawned = spawned[:len(spawned)-1]
 			failDispatch(ctx, g, taskID, FailureKindSpawn, err, afterCommit)
@@ -1111,7 +1137,7 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 		// before the dag commit names the run.
 		wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, childRun.ID))
 		if err := MarkRunning(g, taskID, childRun.ID); err != nil {
-			return nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, err)
+			return nil, nil, cleanupScheduleFailure(ctx, spawnCtx, g, recorded, spawned, err)
 		}
 		g.Tasks[taskIdx(g, taskID)].LastActivity = now
 		spawnedTaskID := taskID
@@ -1121,7 +1147,25 @@ func dispatchTasks(ctx context.Context, budget *spawnBudget, g *waveobj.TaskGrou
 			appendRunEventAt(ctx, spawnedAt, g.ChannelId, g.RunID, waveobj.RunEventKindTaskSpawned, nil, map[string]any{"taskid": spawnedTaskID, "worktreems": worktreeMs, "setupms": setupMs, "spawnms": spawnMs})
 		})
 	}
-	return spawned, nil
+	return spawned, jobs, nil
+}
+
+// repreparePrep puts a task whose prepared tree vanished back to preparing, with its claim moved into the registry, and
+// returns the prepare for the caller to run once the dag lock is released: making a tree waits on every other run's
+// worktree removal (repoAdminMu), and under the lock that wait holds the dag's exits and rpcs. No child run or spawn
+// is recorded for it in this pass; settlePreparing hands it to the next pass's spawn. A tree that vanishes again in
+// the same Schedule fails the dispatch instead (retried), so the two passes cannot chase each other.
+func repreparePrep(ctx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, task *waveobj.TaskNode, wt, spawnBase string, claims map[string]*memgate.Claim, retried map[string]bool, afterCommit *[]func()) (treePrepJob, bool) {
+	if retried[task.ID] {
+		failDispatch(ctx, g, task.ID, FailureKindWorktree, fmt.Errorf("the prepared tree %s vanished again before its spawn", wt), afterCommit)
+		return treePrepJob{}, false
+	}
+	log.Printf("schedule dag %s task %s: the prepared tree %s vanished before its spawn; preparing it again outside the dag lock", g.OID, task.ID, wt)
+	retried[task.ID] = true
+	task.State = TaskState_Preparing
+	registerTreePrep(g.OID, task.ID, claims[task.ID])
+	delete(claims, task.ID)
+	return newTreePrepJob(g, owner, task.ID, spawnBase), true
 }
 
 // notifyCondition announces the dag's condition once: blocked, or done with the run-finished wake.

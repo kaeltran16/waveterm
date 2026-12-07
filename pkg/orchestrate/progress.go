@@ -17,6 +17,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 // StagnationThreshold is how long a worker's worktree may stay unchanged while the worker is active before the
@@ -36,9 +37,11 @@ var progressFingerprint = worktreeFingerprint
 
 // worktreeFingerprint hashes the tree's status (HEAD's commit, changed and untracked paths) with the size and
 // mtime of every listed path, which catch a further edit to an already-changed file that the status text alone
-// does not show. Ignored paths are not listed, so a test run's artifacts are not progress.
+// does not show. Ignored paths are not listed, so a test run's artifacts are not progress. --no-optional-locks
+// (GIT_OPTIONAL_LOCKS=0) keeps status from refreshing the index under index.lock, which the worker's own git commit in
+// the same tree needs.
 func worktreeFingerprint(ctx context.Context, dir string) (string, error) {
-	out, err := git(ctx, dir, "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
+	out, err := git(ctx, dir, "--no-optional-locks", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all")
 	if err != nil {
 		return "", err
 	}
@@ -94,12 +97,51 @@ func suspectReason(unchangedMs int64, latestTool string) string {
 	return reason
 }
 
+// progressProbe is a running task's tree fingerprint, taken without the dag lock for the attempt (runID) and tree it
+// names.
+type progressProbe struct {
+	runID, projectPath string
+	fp                 string
+	err                error
+}
+
+func progressDue(t *waveobj.TaskNode, now int64) bool {
+	return now-t.ProgressCheckTs >= progressCheckEvery.Milliseconds()
+}
+
+// probeProgress fingerprints the tree of each running task whose progress check is due, before the tick takes the dag
+// lock: git status takes seconds in a busy tree, and the lock holds the dag's exits and rpcs meanwhile. It reads the
+// dag unlocked, so a probe may be stale when it applies; checkProgress drops one whose task moved on.
+func probeProgress(ctx context.Context, dagID string) map[string]progressProbe {
+	g, err := wstore.GetDag(ctx, dagID)
+	if err != nil || g.Status == DagStatus_Cancelled {
+		return nil
+	}
+	now := time.Now().UnixMilli()
+	probes := map[string]progressProbe{}
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		if t.State != TaskState_Running || t.RunID == "" || !progressDue(t, now) {
+			continue
+		}
+		run, err := wstore.GetRun(ctx, g.ChannelId, t.RunID)
+		// a worker on an ask is not checked, so its tree is not read
+		if err != nil || run.ProjectPath == "" || workerAsking(ctx, run) {
+			continue
+		}
+		fp, err := progressFingerprint(ctx, run.ProjectPath)
+		probes[t.ID] = progressProbe{runID: t.RunID, projectPath: run.ProjectPath, fp: fp, err: err}
+	}
+	return probes
+}
+
 // checkProgress flags a running task whose worker is active but not progressing: its worktree unchanged for
 // StagnationThreshold while active. It fires once per episode and re-arms on a tree change. A worker waiting on an
-// ask is the question queue's, and its unchanged-tree clock restarts while it waits.
+// ask is the question queue's, and its unchanged-tree clock restarts while it waits. The fingerprint is the task's
+// probe from before the lock; without one for this attempt and tree the check waits for the next tick.
 // detail is the task-suspect row's.
-func checkProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, now int64) (reason string, detail map[string]any, flagged bool) {
-	if run == nil || run.ProjectPath == "" || now-t.ProgressCheckTs < progressCheckEvery.Milliseconds() {
+func checkProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, probes map[string]progressProbe, now int64) (reason string, detail map[string]any, flagged bool) {
+	if run == nil || run.ProjectPath == "" || !progressDue(t, now) {
 		return "", nil, false
 	}
 	if blockId, _ := workerBlockFn(ctx, run); blockId != "" {
@@ -109,13 +151,17 @@ func checkProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, n
 			return "", nil, false
 		}
 	}
-	t.ProgressCheckTs = now
-	fp, err := progressFingerprint(ctx, run.ProjectPath)
-	if err != nil {
-		log.Printf("orchestrate: progress check for dag task %s (run %s): %v", t.ID, run.ID, err)
+	// a probe of an earlier attempt (a retry while it ran) or of another tree says nothing about this one
+	probe, ok := probes[t.ID]
+	if !ok || probe.runID != t.RunID || probe.projectPath != run.ProjectPath {
 		return "", nil, false
 	}
-	if fp != t.ProgressHash {
+	t.ProgressCheckTs = now
+	if probe.err != nil {
+		log.Printf("orchestrate: progress check for dag task %s (run %s): %v", t.ID, run.ID, probe.err)
+		return "", nil, false
+	}
+	if fp := probe.fp; fp != t.ProgressHash {
 		t.ProgressHash, t.ProgressTs = fp, now
 		t.SuspectTs, t.SuspectReason = 0, ""
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -211,6 +212,76 @@ func TestAPreparingTaskLostToARestartIsPreparedAgain(t *testing.T) {
 
 	f.schedule(t)
 	f.wantRunning(t, calls, len(spawned))
+}
+
+// A removal reaches the prepared tree between the prepare and the spawn pass. The tree is made again outside the dag
+// lock on the task's one claim, with no child run recorded before its spawn; a tree that vanishes again in the same
+// tick fails the dispatch rather than looping.
+func TestAVanishedPreparedTreeIsPreparedAgainOutsideTheLock(t *testing.T) {
+	cases := []struct {
+		name       string
+		vanishes   int // how many of the prepares lose their tree
+		wantState  string
+		wantSpawns int
+	}{
+		{"once", 1, TaskState_Running, 1},
+		{"again", 2, TaskState_Pending, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newPrepFixture(t)
+			claimsBefore := memgate.LiveClaimsForTest()
+			var unlocked []bool
+			var claims []int
+			calls := stubPlanCommand(t, func(_ context.Context, dir, _ string) error {
+				ok, _ := TryWithDagMutation(f.dagID, func() error { return nil })
+				unlocked = append(unlocked, ok)
+				claims = append(claims, memgate.LiveClaimsForTest()-claimsBefore)
+				if len(unlocked) <= tc.vanishes {
+					if err := os.RemoveAll(dir); err != nil {
+						t.Errorf("removing the prepared tree: %v", err)
+					}
+				}
+				return nil
+			})
+			var spawned []string
+			stubSpawn(t, &spawned)
+
+			f.schedule(t)
+			if n := len(calls.list()); n != 2 {
+				t.Fatalf("want two prepares, got %d", n)
+			}
+			for i := range unlocked {
+				if !unlocked[i] || claims[i] != 1 {
+					t.Fatalf("prepare %d: want it outside the dag lock on one claim, got unlocked %t with %d claims", i+1, unlocked[i], claims[i])
+				}
+			}
+			task := f.dag(t).Tasks[0]
+			if len(spawned) != tc.wantSpawns || task.State != tc.wantState {
+				t.Fatalf("want %d spawns and %s, got %d and %s", tc.wantSpawns, tc.wantState, len(spawned), task.State)
+			}
+			runs, err := wstore.GetChannelRuns(f.ctx, f.channel)
+			if err != nil {
+				t.Fatal(err)
+			}
+			children := 0
+			for _, r := range runs {
+				if r.DagORef == f.dagID && r.TaskId == "t-0" {
+					children++
+				}
+			}
+			if children != tc.wantSpawns {
+				t.Fatalf("want %d child runs, got %d", tc.wantSpawns, children)
+			}
+			if n := treePrepCount(f.dagID); n != 0 {
+				t.Fatalf("the registry still holds %d prepares", n)
+			}
+			// the stub worker has no job to bind a claim to, so a spawned task's is released as an unspawned one's is
+			if n := memgate.LiveClaimsForTest() - claimsBefore; n != 0 {
+				t.Fatalf("the tick leaked %d claims", n)
+			}
+		})
+	}
 }
 
 func TestSpawnedEventCarriesThePrepareTimings(t *testing.T) {

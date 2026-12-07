@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -188,6 +189,50 @@ func TestSuspectProbeErrorSkipsTheCheck(t *testing.T) {
 	}
 	if task := g.Tasks[0]; task.SuspectTs != 0 || task.ProgressHash != "fp-1" {
 		t.Fatalf("a probe error leaves the progress alone, got ts %d hash %q", task.SuspectTs, task.ProgressHash)
+	}
+}
+
+// The probe runs before the tick takes the dag lock. A retry that lands while it runs makes its fingerprint the old
+// attempt's, which must not move the new attempt's progress; the next tick probes the new attempt.
+func TestSuspectProbeOfAnEarlierAttemptIsDropped(t *testing.T) {
+	ctx, g, _, _ := seedSuspectChild(t, "suspect-stale-probe", 21*time.Minute)
+	oldRunID := g.Tasks[0].RunID
+	swapped, unlocked := false, false
+	var swapErr error
+	progressFingerprint = func(context.Context, string) (string, error) {
+		if !swapped {
+			swapped = true
+			unlocked, swapErr = TryWithDagMutation(g.OID, func() error {
+				run, err := wstore.GetRun(ctx, g.ChannelId, oldRunID)
+				if err != nil {
+					return err
+				}
+				next := *run
+				next.ID = uuid.NewString()
+				if err := wstore.AppendRun(ctx, g.ChannelId, next); err != nil {
+					return err
+				}
+				return wstore.UpdateDag(ctx, g.OID, func(cur *waveobj.TaskGroup) error {
+					cur.Tasks[0].RunID = next.ID
+					return nil
+				})
+			})
+		}
+		return "fp-2", nil
+	}
+
+	task := tick(t, ctx, g)
+	if !unlocked {
+		t.Fatal("the progress probe ran under the dag lock")
+	}
+	if swapErr != nil || task.RunID == oldRunID {
+		t.Fatalf("setup: the retry did not land: %v", swapErr)
+	}
+	if task.ProgressHash != "fp-1" || task.ProgressCheckTs != 0 {
+		t.Fatalf("a probe of the earlier attempt moved the new one's progress, got hash %q check %d", task.ProgressHash, task.ProgressCheckTs)
+	}
+	if task := tick(t, ctx, g); task.ProgressHash != "fp-2" {
+		t.Fatalf("the next tick probes the new attempt, got hash %q", task.ProgressHash)
 	}
 }
 
