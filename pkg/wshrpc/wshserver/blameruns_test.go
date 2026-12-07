@@ -59,7 +59,7 @@ func assertCredit(t *testing.T, dir string, runId string, credited, notCredited 
 // noFFFixture lands wave/x (two commits) into main with --no-ff after main moved on; it returns base,
 // the branch commits, main's own commit and the merge.
 func noFFFixture(t *testing.T) (dir, base, b1, b2, m1, merge string) {
-	dir, git := newLandingRepo(t)
+	dir, git := copyBaseRepo(t)
 	base = git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 = blameCommit(git, "task 1")
@@ -71,14 +71,9 @@ func noFFFixture(t *testing.T) (dir, base, b1, b2, m1, merge string) {
 	return
 }
 
-func TestRunsForCommitsNoFF(t *testing.T) {
-	dir, base, b1, b2, m1, merge := noFFFixture(t)
-	run := seedBlameRun(t, dir, landedRun(base, b2, merge))
-	assertCredit(t, dir, run.ID, []string{b1, b2}, []string{m1, base, merge})
-}
-
 func TestRunsForCommitsNoFFMovedTip(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 := blameCommit(git, "task 1")
@@ -91,7 +86,8 @@ func TestRunsForCommitsNoFFMovedTip(t *testing.T) {
 }
 
 func TestRunsForCommitsNoFFForeignMerge(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	end := blameCommit(git, "task 1")
@@ -104,7 +100,8 @@ func TestRunsForCommitsNoFFForeignMerge(t *testing.T) {
 }
 
 func TestRunsForCommitsFastForward(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	git("checkout", "-b", "wave/x")
 	b1 := blameCommit(git, "task 1")
@@ -119,13 +116,15 @@ func TestRunsForCommitsFastForward(t *testing.T) {
 }
 
 func TestRunsForCommitsNoEndCommit(t *testing.T) {
+	t.Parallel()
 	dir, base, b1, b2, _, merge := noFFFixture(t)
 	run := seedBlameRun(t, dir, landedRun(base, "", merge))
 	assertCredit(t, dir, run.ID, nil, []string{b1, b2})
 }
 
 func TestRunsForCommitsLiveBranch(t *testing.T) {
-	dir, git := newLandingRepo(t)
+	t.Parallel()
+	dir, git := copyBaseRepo(t)
 	base := git("rev-parse", "HEAD")
 	run := seedBlameRun(t, dir, waveobj.Run{ID: uuid.NewString(), Goal: "blame goal", BaseCommit: base})
 	git("checkout", "-b", "wave/"+run.ID)
@@ -139,8 +138,9 @@ func TestRunsForCommitsLiveBranch(t *testing.T) {
 	assertCredit(t, dir, run.ID, []string{b1, b2}, []string{mm, m1, base})
 }
 
-func TestRunsForCommitsCachesLanded(t *testing.T) {
-	dir, base, b1, b2, _, merge := noFFFixture(t)
+// a no-ff land credits the merge's second side, not main's own work, and the second read is cached
+func TestRunsForCommitsNoFFCachesLanded(t *testing.T) {
+	dir, base, b1, b2, m1, merge := noFFFixture(t)
 	run := seedBlameRun(t, dir, landedRun(base, b2, merge))
 	var mu sync.Mutex
 	calls := 0
@@ -154,7 +154,7 @@ func TestRunsForCommitsCachesLanded(t *testing.T) {
 		return prev(ctx, cwd, args...)
 	}
 	t.Cleanup(func() { revList = prev })
-	assertCredit(t, dir, run.ID, []string{b1, b2}, nil)
+	assertCredit(t, dir, run.ID, []string{b1, b2}, []string{m1, base, merge})
 	if calls == 0 {
 		t.Fatal("the first call must read the landed run's commits")
 	}

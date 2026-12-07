@@ -528,23 +528,7 @@ func TestDagActionEscalatesToModel(t *testing.T) {
 // never exist and finished child work was unlandable.
 func TestDagMergeTargetsChildWorktree(t *testing.T) {
 	ctx := context.Background()
-	projectDir := t.TempDir()
-	useTestWorktreeRoot(t)
-	execGit := func(args ...string) string {
-		out, err := exec.Command("git", append([]string{"-C", projectDir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	execGit("init", "-b", "main")
-	execGit("config", "user.email", "t@test")
-	execGit("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(projectDir, "base.txt"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	execGit("add", ".")
-	execGit("commit", "-m", "base")
+	projectDir, execGit := newLandingRepo(t)
 	baseSha := execGit("rev-parse", "HEAD")
 
 	ch, err := wstore.CreateChannel(ctx, "dag-merge", projectDir)
@@ -637,23 +621,7 @@ func TestDagMergeTargetsChildWorktree(t *testing.T) {
 // child worktree — regression for G4 where blocked-merge had no wired exit in the UI.
 func TestDagMergeContinueFinishesBlockedMerge(t *testing.T) {
 	ctx := context.Background()
-	projectDir := t.TempDir()
-	useTestWorktreeRoot(t)
-	execGit := func(args ...string) string {
-		out, err := exec.Command("git", append([]string{"-C", projectDir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	execGit("init", "-b", "main")
-	execGit("config", "user.email", "t@test")
-	execGit("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(projectDir, "base.txt"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	execGit("add", ".")
-	execGit("commit", "-m", "base")
+	projectDir, execGit := newLandingRepo(t)
 	baseSha := execGit("rev-parse", "HEAD")
 
 	ch, err := wstore.CreateChannel(ctx, "dag-merge-continue", projectDir)
@@ -773,23 +741,7 @@ func TestDagMergeContinueFinishesBlockedMerge(t *testing.T) {
 // re-integrate on a retry, and leave removal to the retry/startup sweep.
 func TestDagMergeCleanupFailurePersistsDebt(t *testing.T) {
 	ctx := context.Background()
-	projectDir := t.TempDir()
-	useTestWorktreeRoot(t)
-	execGit := func(args ...string) string {
-		out, err := exec.Command("git", append([]string{"-C", projectDir}, args...)...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	execGit("init", "-b", "main")
-	execGit("config", "user.email", "t@test")
-	execGit("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(projectDir, "base.txt"), []byte("base\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	execGit("add", ".")
-	execGit("commit", "-m", "base")
+	projectDir, execGit := newLandingRepo(t)
 	baseSha := execGit("rev-parse", "HEAD")
 
 	ch, err := wstore.CreateChannel(ctx, "dag-merge-cleanup", projectDir)
