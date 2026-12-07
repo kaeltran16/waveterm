@@ -221,23 +221,28 @@ function testSource(dir) {
 // goTest runs the packages like go test, except that a package with many tests is built once and its tests are
 // dealt across SHARDS processes; go test runs one package's tests in one process however many cores are idle.
 // The plain and the sharded packages run at the same time: each took ~75 s alone, and together they take ~105 s
-// rather than ~150 s. Each half runs to its end, so the fix round sees every failure.
-async function goTest(args) {
+// rather than ~150 s. Each half runs to its end, so the fix round sees every failure. afterPlain starts when the plain
+// half ends: the sharded packages run on for a minute or more after it on a few cores, which other work can use.
+// Resolves to whether every package passed.
+async function goTest(args, afterPlain = () => {}) {
     const env = goTestEnv(process.env, process.platform, process.arch);
     const { sharded, plain } = partitionPackages(goPackages(args), (dir) => countTopLevelTests(testSource(dir)));
     const flaky = [];
     const [plainOk, shardedOk] = await Promise.all([
-        plain.length === 0 || goTestPlain(plain.map((p) => p.importPath), env, flaky),
+        (plain.length === 0 ? Promise.resolve(true) : goTestPlain(plain.map((p) => p.importPath), env, flaky)).then((ok) => {
+            afterPlain();
+            return ok;
+        }),
         sharded.length === 0 || goTestSharded(sharded, env, flaky),
     ]);
     const ok = plainOk && shardedOk;
     if (flaky.length > 0) {
         console.log(`verify: flaky, failed and then passed when rerun alone: ${flaky.join(", ")}`);
     }
-    if (!ok) {
-        process.exit(1);
+    if (ok) {
+        reportFlaky(flaky, process.env);
     }
-    reportFlaky(flaky, process.env);
+    return ok;
 }
 
 // reportFlaky appends each flaky test, one per line, to the file the engine names in ARC_VERIFY_FLAKY, so the run
@@ -414,8 +419,18 @@ async function main(patterns) {
     const listFile = process.env.ARC_VERIFY_CHANGED;
     const changed = listFile ? readChangedFile(listFile) : null;
     if (!changed) {
-        await goTest(patterns);
-        run("node", VITEST);
+        // vitest runs in the sharded packages' tail, saving 26-28 s of 250-310 s; its output still follows go test's, as
+        // when it ran after it, and it runs even when a Go test failed, so the fix round sees both
+        let vitest;
+        const goOk = await goTest(patterns, () => {
+            console.log(`verify: node ${VITEST.join(" ")}, beside the rest of go test`);
+            vitest = capture("node", VITEST, {});
+        });
+        const tests = await vitest;
+        process.stdout.write(tests.output);
+        if (!goOk || !tests.ok) {
+            process.exit(1);
+        }
         return;
     }
     const modulePath = readFileSync("go.mod", "utf8").match(/^module\s+(\S+)/m)[1];
@@ -428,8 +443,8 @@ async function main(patterns) {
         console.log(`verify: nothing to test for the ${changed.length} changed path(s)`);
         return;
     }
-    if (goArgs.length > 0) {
-        await goTest(goArgs);
+    if (goArgs.length > 0 && !(await goTest(goArgs))) {
+        process.exit(1);
     }
     if (plan.tsc) {
         run("node", TSC);
