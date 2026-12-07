@@ -143,9 +143,9 @@ func (s seeded) ended(t *testing.T) {
 	NoteStatus(context.Background(), &data)
 }
 
-// contextAt reports the conductor's context share, as its status line does.
+// contextAt reports the conductor's context share of a 1M window, as its status line does.
 func (s seeded) contextAt(pct float64) {
-	NoteStatus(context.Background(), &baseds.AgentStatusData{ORef: "block:" + s.blockId, Usage: &baseds.AgentUsage{ContextPct: pct}})
+	NoteStatus(context.Background(), &baseds.AgentStatusData{ORef: "block:" + s.blockId, Usage: &baseds.AgentUsage{ContextPct: pct, ContextMax: 1_000_000}})
 }
 
 func (s seeded) pending(t *testing.T) []string {

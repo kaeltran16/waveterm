@@ -81,6 +81,47 @@ func TestIdleConductorIsStoppedOnlyWithNothingLeftToWaitOn(t *testing.T) {
 	}
 }
 
+// a conductor waiting on a worker is compacted just before its prompt cache expires, while the compaction still reads
+// its context cached
+func TestIdleConductorIsCompactedBeforeItsCacheExpires(t *testing.T) {
+	nearExpiry := -consult.LongSessionCacheLife + expiryCompactLead - time.Minute
+	usageHeld := func(a *waveobj.EffortAutonomy) { a.State = waveobj.EffortAuto_Usage }
+	cases := []struct {
+		name    string
+		edit    func(a *waveobj.EffortAutonomy)
+		pct     float64
+		idleFor time.Duration
+		compact bool
+	}{
+		{"near expiry over the floor", nil, 15, nearExpiry, true},
+		{"near expiry under the floor", nil, 5, nearExpiry, false},
+		{"well before expiry", nil, 15, -consult.LongSessionCacheLife / 2, false},
+		{"past expiry", nil, 15, -consult.LongSessionCacheLife - time.Minute, false},
+		{"in the kickoff", inKickoff, 15, nearExpiry, false},
+		{"held for usage", usageHeld, 15, nearExpiry, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, true)
+			c.edit(t, tc.edit)
+			seedWorker(t, f, c, true)
+			c.contextAt(tc.pct)
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(tc.idleFor))
+
+			sessionTick(context.Background())
+			sessionTick(context.Background())
+			var want []string
+			if tc.compact {
+				want = []string{typedCompact}
+			}
+			if got := f.typedLines(); !slices.Equal(got, want) {
+				t.Fatalf("typed %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestIdleLineIsOwedOncePerIdleStretch(t *testing.T) {
 	landed := "initiative: run aaaa1111 landed"
 	seedRunAs := func(status string) func(*testing.T, *fakes, seeded) {
