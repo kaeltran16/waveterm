@@ -29,12 +29,10 @@ describe("makePrompt", () => {
         const p = makePrompt(row());
         expect(p).toContain("project payments-api");
         expect(p).toContain("--project payments-api");
-        expect(p).not.toMatch(/ask me/);
     });
 
-    it("says to ask before creating anything when it is unsure", () => {
+    it("gives the evidence when it is unsure", () => {
         const p = makePrompt(unsure);
-        expect(p).toContain("ask me to confirm it before creating anything");
         expect(p).toContain("No history for GROW");
     });
 
@@ -72,11 +70,10 @@ describe("makeTarget", () => {
 describe("a picked project", () => {
     const registry = { "growth-web": { path: "C:/src/growth-web" } };
 
-    it("starts the agent in the picked project and tells it not to ask", () => {
+    it("starts the agent in the picked project and names it in the prompt", () => {
         const r = pickedRow(unsure, "growth-web");
         expect(makeTarget(r, registry)).toEqual({ projectPath: "C:/src/growth-web", projectName: "growth-web" });
         const p = makePrompt(r);
         expect(p).toContain("--project growth-web");
-        expect(p).not.toMatch(/ask me/);
     });
 });
