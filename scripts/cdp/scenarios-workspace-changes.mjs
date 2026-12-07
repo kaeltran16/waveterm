@@ -256,6 +256,15 @@ const diffSurface = (h) =>
         };`
     );
 
+// the Diff surface has loaded its selection: the pair read and its file named in the pane's header. Not Monaco: the
+// scope's first file is the binary one, whose pane draws no editor
+const DIFF_LOADED = `await (async () => {
+    const P = await mod("app/view/agents/diffcontentstore.ts");
+    const pair = globalStore.get(P.diffPairAtom)?.path ?? null;
+    const file = flat(document.querySelector("[data-diff-pane] [data-diff-filename]"));
+    return globalStore.get(agentsModel().surfaceAtom) === "files" && pair != null && file === pair.split("/").pop();
+})()`;
+
 const rosterAgent = (id, blockId, name, transcriptPath, agent = "claude") => ({
     id,
     name,
@@ -877,11 +886,7 @@ export const workspaceChanges = {
 
         await step("Open on Diff lands on the agent's scope", async () => {
             await h.ev(`${TAB}?.querySelector("[data-workspace-open-diff]")?.click()`);
-            await waitPage(
-                h,
-                `globalStore.get(agentsModel().surfaceAtom) === "files" && document.querySelector("[data-diff-pane] .monaco-editor") != null`,
-                GIT_WAIT_MS
-            );
+            await waitPage(h, DIFF_LOADED, GIT_WAIT_MS);
             await polishNap(SETTLE_MS);
             const d = await diffSurface(h);
             ctx.diffOwn = d.pair;
@@ -900,7 +905,7 @@ export const workspaceChanges = {
             await polishNap(SETTLE_MS);
             const tabOpen = await page(h, `return block(${q(other)})?.dataset.changesOpen != null;`);
             await h.goto("files");
-            await polishWaitFor(h, `document.querySelector("[data-diff-pane] .monaco-editor") != null`, GIT_WAIT_MS);
+            await waitPage(h, DIFF_LOADED, GIT_WAIT_MS);
             await polishNap(SETTLE_MS);
             const d = await diffSurface(h);
             const ok = tabOpen && d.origin?.kind === "agent" && d.origin?.id === ctx.aId && d.pair === own && d.file === basename(own);
