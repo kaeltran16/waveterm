@@ -458,6 +458,76 @@ func TestConductorsWorkerEventsOnItsInitiative(t *testing.T) {
 	}
 }
 
+// a conductor's answer to its worker lands on the initiative, and reopens the worker's end for its next turn
+func TestConductorsAnswerToItsWorker(t *testing.T) {
+	cases := []struct {
+		name    string
+		stamped bool
+		steps   []string // "end", "answer" or "close", in order
+		want    []string // kind, chunk label and text of each worker-ended and worker-answered event, <tab> for the worker's tab
+	}{
+		{"an answer", true, []string{"answer"}, []string{"worker-answered[design] <tab> Use the shared one."}},
+		{"settled, answered, settled again", true, []string{"end", "answer", "end"},
+			[]string{"worker-ended[design] <tab> done · which cache?", "worker-answered[design] <tab> Use the shared one.", "worker-ended[design] <tab> done · which cache?"}},
+		{"answered, then closed before it settled", true, []string{"answer", "close"},
+			[]string{"worker-answered[design] <tab> Use the shared one.", "worker-ended[design] <tab> closed"}},
+		{"settled, answered, then closed", true, []string{"end", "answer", "close"},
+			[]string{"worker-ended[design] <tab> done · which cache?", "worker-answered[design] <tab> Use the shared one.", "worker-ended[design] <tab> closed"}},
+		{"a worker started before Arc recorded workers", false, []string{"answer"}, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			oid := uuid.NewString()
+			parentTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
+			meta := waveobj.MetaMapType{agentworker.MetaParentTab: parentTab}
+			if c.stamped {
+				meta[agentworker.MetaWorkerInitiative] = "effort:" + oid
+			}
+			workerTab, _ := seedTab(t, meta)
+			e := &waveobj.Effort{OID: oid, Title: "x", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: "tab:" + parentTab},
+				Chunks: []waveobj.EffortChunk{{Label: "design", Status: "active", WorkRefs: []waveobj.ChunkWorkRef{{Kind: "agent", ORef: "agent:" + workerTab}}}}}
+			if err := effortstore.Create(ctx, e); err != nil {
+				t.Fatal(err)
+			}
+			ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ws.TabIds = append(ws.TabIds, parentTab, workerTab)
+			if err := wstore.DBUpdate(ctx, ws); err != nil {
+				t.Fatal(err)
+			}
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, workerTab)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for _, step := range c.steps {
+				switch step {
+				case "end":
+					agentworker.WorkerEnded(ctx, tab, "done", "which cache?\nIt matters.")
+				case "answer":
+					WorkerAnswered(ctx, workerTab, "\nUse the shared one.\nThe local one is stale.")
+				case "close":
+					if _, err := wcore.DeleteTab(ctx, ws.OID, workerTab, false); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var got []string
+			for _, ev := range mustGet(t, oid).Events {
+				if ev.Kind == "worker-ended" || ev.Kind == "worker-answered" {
+					got = append(got, ev.Kind+"["+ev.Label+"] "+strings.Replace(ev.Text, workerTab, "<tab>", 1))
+				}
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("events %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 func TestConductorsWorkerStartLandsOnItsInitiative(t *testing.T) {
 	ctx := context.Background()
 	oid := uuid.NewString()

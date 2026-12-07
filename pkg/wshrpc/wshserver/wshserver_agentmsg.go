@@ -85,6 +85,9 @@ var messageConductor = conductor.Message
 // setNoticeOwed records that a worker owes its parent a notice. A var so tests need no store.
 var setNoticeOwed = agentworker.SetNoticeOwed
 
+// noteWorkerAnswered records a conductor's line to its worker on its initiative. A var so tests need no store.
+var noteWorkerAnswered = conductor.WorkerAnswered
+
 // tabAgentBlock is the block a tab's agent runs in, "" for a tab that is gone. A var so tests need no store.
 var tabAgentBlock = readTabAgentBlock
 
@@ -431,6 +434,9 @@ func (ws *WshServer) AgentsSendCommand(ctx context.Context, data wshrpc.CommandA
 		return nil, err
 	}
 	agentmsg.NoteSent(senderBlock, target.blockId)
+	if sentFromParent(target, sender.OID) {
+		noteWorkerAnswered(ctx, target.TabId, text)
+	}
 	return &wshrpc.CommandAgentsSendRtnData{
 		TabId:   target.TabId,
 		SentTs:  time.Now().UnixMilli(),
@@ -467,10 +473,15 @@ func refuseUnsettledApproval(facts *agentRosterFacts, target *agentRow) error {
 	return nil
 }
 
+// sentFromParent reports whether the sender is the tab that started the worker target.
+func sentFromParent(target *agentRow, senderTabId string) bool {
+	return target.parentTab != "" && target.parentTab == senderTabId
+}
+
 // sendToAgent hands msg to the target's session, resuming a stopped worker with it as the turn's prompt. A message
 // from a worker's parent makes the worker owe its parent a notice when the turn ends.
 func sendToAgent(ctx context.Context, target *agentRow, senderTabId, msg string) error {
-	fromParent := target.parentTab != "" && target.parentTab == senderTabId
+	fromParent := sentFromParent(target, senderTabId)
 	if target.State != wshrpc.AgentsState_Stopped {
 		if fromParent {
 			if err := setNoticeOwed(ctx, target.blockId, true); err != nil {

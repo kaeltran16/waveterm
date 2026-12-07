@@ -264,6 +264,31 @@ func workerEnded(ctx context.Context, tab *waveobj.Tab, outcome, answer string) 
 	}
 }
 
+// WorkerAnswered records a conductor's line to its worker (tab tabId) on the initiative the worker is stamped with, so
+// the worker's next turn end is recorded again (jarvis.WorkerEndRecorded). A tab with no stamp records nothing. A
+// failure is logged: the line is already sent.
+func WorkerAnswered(ctx context.Context, tabId, text string) {
+	tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		log.Printf("conductor: loading worker %s to record its answer: %v", tabId, err)
+		return
+	}
+	if tab == nil {
+		return
+	}
+	oid := effortstore.BareOID(tab.Meta.GetString(agentworker.MetaWorkerInitiative, ""))
+	if oid == "" {
+		return
+	}
+	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_WorkerAnswered, attachedChunk(e, tabId), jarvis.WorkerAnsweredText(tabId, text), nowMs())
+		return nil
+	})
+	if err != nil && !errors.Is(err, wstore.ErrNotFound) {
+		log.Printf("conductor: recording the answer to worker %s on initiative %s: %v", tabId, oid, err)
+	}
+}
+
 // attachedChunk is the label of the chunk the worker in tabId is attached to, "" when none.
 func attachedChunk(e *waveobj.Effort, tabId string) string {
 	for _, c := range e.Chunks {
