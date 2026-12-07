@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -22,6 +23,7 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	code := m.Run()
+	vaulttest.Cleanup()
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
