@@ -532,6 +532,15 @@ func (ws *WshServer) AgentPromptCommand(ctx context.Context, data wshrpc.Command
 	if err != nil {
 		return fmt.Errorf("%w: nothing was sent", err)
 	}
+	// the session's own mod was refused it: routed again it would reach the same refusal, and typing is the input
+	// that lifts it
+	if data.Dropped {
+		if !pb.ShellRunning {
+			return fmt.Errorf("block %s has no live terminal: nothing was sent", data.BlockId)
+		}
+		typeAgentMessage(data.BlockId, text)
+		return nil
+	}
 	// a stopped worker's process is gone, so its resume carries the text as the person's message
 	if pb.WorkerTab != "" && !pb.ShellRunning {
 		if err := resumeWorker(ctx, pb.WorkerTab, text); err != nil {

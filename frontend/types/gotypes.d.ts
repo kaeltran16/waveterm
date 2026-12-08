@@ -642,6 +642,7 @@ declare global {
         blockid: string;
         text: string;
         person?: boolean;
+        dropped?: boolean;
     };
 
     // wshrpc.CommandAgentSyncAdoptData

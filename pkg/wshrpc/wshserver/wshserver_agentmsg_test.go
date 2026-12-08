@@ -427,6 +427,34 @@ func TestAgentPromptFromThePersonIsTyped(t *testing.T) {
 	}
 }
 
+// a line the session's own mod was refused (after the person's Stop) is typed, never routed again: a conductor's mod
+// offered it back would be refused the same way
+func TestAgentPromptDroppedByTheModIsTyped(t *testing.T) {
+	facts := threeAgents()
+	facts.Tabs[1].Tab.Meta = waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:eff-1"}
+	facts.Tabs[2].ShellRunning, facts.Tabs[2].HasStream = false, true
+	sent := scriptAgents(t, facts)
+	oldType, oldConductor := typeAgentMessage, messageConductor
+	t.Cleanup(func() { typeAgentMessage, messageConductor = oldType, oldConductor })
+	var typed []agentsDelivery
+	typeAgentMessage = func(blockId, text string) { typed = append(typed, agentsDelivery{blockId, text}) }
+	messageConductor = func(context.Context, string, string) (bool, error) {
+		t.Error("a dropped line was offered to the conductor")
+		return false, nil
+	}
+	ws := &WshServer{}
+	if err := ws.AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockB, Text: " Bench grade only\n", Dropped: true}); err != nil {
+		t.Fatal(err)
+	}
+	err := ws.AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockC, Text: "go on", Dropped: true})
+	if err == nil || !strings.Contains(err.Error(), "no live terminal") {
+		t.Errorf("stream-only block: err = %v, want a no live terminal refusal", err)
+	}
+	if want := []agentsDelivery{{agentsBlockB, "Bench grade only"}}; !slices.Equal(typed, want) || len(*sent) != 0 {
+		t.Fatalf("typed %+v and delivered %+v, want only %+v typed", typed, *sent, want)
+	}
+}
+
 func TestAgentPromptRefusesABlockNoTerminalCanTake(t *testing.T) {
 	const missing = "d0000000-0000-4000-8000-000000000004"
 	facts := threeAgents()

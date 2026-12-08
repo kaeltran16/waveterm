@@ -172,6 +172,8 @@ type CommandAgentPromptData struct {
 	BlockId string `json:"blockid"`
 	Text    string `json:"text"`
 	Person  bool   `json:"person,omitempty"`
+	// the session's own mod was refused the text (after the person's Stop), so it can only be typed
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 type CommandAgentBashData struct {

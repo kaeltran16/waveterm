@@ -7,7 +7,7 @@
 // the text and reach the agent as paths appended to the prompt, as an agent picked with @ (filemention.tsx) does.
 // While the agent's question is shown Send is held, since typing into the pty would land in its picker. In ! bash mode the text runs in the agent's shell instead, and the
 // tray's attachments wait for the next message. ↑ in the empty box takes back what the arc mod holds, or with nothing
-// held steps through the session's typed prompts (boxrecallmodel.ts); a message the mod lost comes back into the box.
+// held steps through the session's typed prompts (boxrecallmodel.ts).
 // With the agent's brainstorm asking (or open to pushback) the line goes to it as the pane's own answer
 // (brainstormRoute). A landed /judge verdict staged on the box (judgestore.ts) rides with the next typed message, after
 // its text, through JudgeSendCommand; a bash line, a routed answer or a slash command leaves it staged.
@@ -242,7 +242,7 @@ function ChangesRow({ model, agent }: { model: AgentsViewModel; agent: AgentVM }
     );
 }
 
-// ↑ / ↓ in the box (boxrecallmodel.ts), and the mod's lost messages put back into it while it is mounted
+// ↑ / ↓ in the box (boxrecallmodel.ts)
 function useBoxRecall(agentId: string, text: string, setText: (fn: (cur: string) => string) => void) {
     const entries = useAtomValue(entriesAtomFor(agentId));
     const history = useMemo(() => promptHistory(entries), [entries]);

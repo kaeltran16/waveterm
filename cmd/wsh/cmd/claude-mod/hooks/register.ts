@@ -348,15 +348,36 @@ async function onControl($: EngineInterface, session: Session, line: string) {
         void onMcpToggle($, session, msg);
         return;
     }
+    // read before isHeld, whose false branch narrows every text away though a text not held reaches the deliver
+    const text = "compact" in msg ? null : msg.text;
     // a text that arrives while the turn's end is still sending waits behind what it sends
     if (isHeld(msg, isTurnOpen || queue.isOut)) {
         hold(queue, msg.text);
         return;
     }
     // not awaited: a prompt resolves only when its turn starts, and the next line may be due first
-    void entered(deliver(session, msg)).catch((err) => {
-        $.ui.log(`arc: running the cockpit's prompt failed: ${String(err)}`, { to: "debug" });
-    });
+    void deliver(session, msg)
+        .then((result) => {
+            if (!isDropped(result)) {
+                return;
+            }
+            if (text !== null) {
+                return typeDropped($, text);
+            }
+            throw new Error(`refused: ${(result as { drop: string }).drop}`);
+        })
+        .catch((err) => {
+            $.ui.log(`arc: running the cockpit's prompt failed: ${String(err)}`, { to: "debug" });
+        });
+}
+
+// after the person's Stop the engine drops the mod's prompts until they type, so a dropped one is typed into the
+// terminal, which is that input; left to the log it would be lost, the cockpit having already called it sent
+async function typeDropped($: EngineInterface, text: string): Promise<void> {
+    const ran = await $.process.run([WSH, "agentctl", "--dropped"], { stdin: text });
+    if (ran.exitCode !== 0) {
+        throw new Error(`typing a dropped prompt: wsh agentctl --dropped exited ${ran.exitCode}: ${ran.stderr.trim()}`);
+    }
 }
 
 // true while the cockpit's prompt stream is held, so a second session.start (a /clear) opens no second one
