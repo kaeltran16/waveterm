@@ -15,7 +15,7 @@ import {
     peekStat,
     resolvePeekPath,
     tabDiffBody,
-    uniqueBareNameMatch,
+    uniqueSuffixMatch,
     type PeekFile,
     type PeekGit,
     type PeekHead,
@@ -87,19 +87,25 @@ describe("resolvePeekPath", () => {
     });
 });
 
-describe("uniqueBareNameMatch", () => {
+describe("uniqueSuffixMatch", () => {
     const files = ["frontend/app/a.tsx", "pkg/b.go", "pkg/x/b.go", "c.md", "docs/xc.md"];
-    it("finds the one file with that name at any depth", () => {
-        expect(uniqueBareNameMatch("a.tsx", files)).toBe("frontend/app/a.tsx");
-        expect(uniqueBareNameMatch("c.md", files)).toBe("c.md");
+    it("finds the one file that path ends, at any depth", () => {
+        expect(uniqueSuffixMatch("a.tsx", files)).toBe("frontend/app/a.tsx");
+        expect(uniqueSuffixMatch("c.md", files)).toBe("c.md");
+        expect(uniqueSuffixMatch("app/a.tsx", files)).toBe("frontend/app/a.tsx");
+        expect(uniqueSuffixMatch("x\\b.go", files)).toBe("pkg/x/b.go");
     });
-    it("gives null when several files share the name, or none has it", () => {
-        expect(uniqueBareNameMatch("b.go", files)).toBeNull();
-        expect(uniqueBareNameMatch("z.ts", files)).toBeNull();
+    it("gives null when several files end with it, or none does", () => {
+        expect(uniqueSuffixMatch("b.go", files)).toBeNull();
+        expect(uniqueSuffixMatch("z.ts", files)).toBeNull();
+        expect(uniqueSuffixMatch("pp/a.tsx", files)).toBeNull();
     });
-    it("gives null for a path with a folder in it", () => {
-        expect(uniqueBareNameMatch("app/a.tsx", files)).toBeNull();
-        expect(uniqueBareNameMatch("app\\a.tsx", files)).toBeNull();
+    it("gives null for a path that names its place exactly", () => {
+        expect(uniqueSuffixMatch("./app/a.tsx", files)).toBeNull();
+        expect(uniqueSuffixMatch("../app/a.tsx", files)).toBeNull();
+        expect(uniqueSuffixMatch("~/app/a.tsx", files)).toBeNull();
+        expect(uniqueSuffixMatch("/app/a.tsx", files)).toBeNull();
+        expect(uniqueSuffixMatch("C:\\app\\a.tsx", files)).toBeNull();
     });
 });
 

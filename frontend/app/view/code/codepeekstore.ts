@@ -17,11 +17,11 @@ import { lineCountsShown, parseGitChanges } from "../agents/gitstatus";
 import { classifyFile, hasNulByte, HEAD_BINARY, HEAD_TOOLARGE, MAX_VIEW_BYTES } from "./codeclassify";
 import {
     initialPeekMode,
-    isBareName,
+    isPartialPath,
     needsHome,
     peekModes,
     resolvePeekPath,
-    uniqueBareNameMatch,
+    uniqueSuffixMatch,
     type PeekChange,
     type PeekFile,
     type PeekGit,
@@ -164,16 +164,15 @@ async function loadFile(abs: string, current: () => boolean): Promise<PeekFile |
     return { kind: "text", text, git, open };
 }
 
-// the file a bare name means when it is missing at the cwd. A failed listing is a nicety lost: the card stays on the
-// honest missing state
-async function findBareName(raw: string, abs: string, current: () => boolean): Promise<string | null> {
-    if (!isBareName(raw)) {
+// the file a partial path means when it is missing at the cwd. A failed listing is a nicety lost: the card stays on
+// the honest missing state
+async function findPartialPath(raw: string, dir: string | null, current: () => boolean): Promise<string | null> {
+    if (dir == null || !isPartialPath(raw)) {
         return null;
     }
-    const { dir } = splitAbs(abs);
     try {
         const list = await RpcApi.GitListFilesCommand(TabRpcClient, { cwd: dir });
-        const rel = current() ? uniqueBareNameMatch(raw, list?.files ?? []) : null;
+        const rel = current() ? uniqueSuffixMatch(raw, list?.files ?? []) : null;
         return rel == null ? null : resolvePeekPath(rel, dir, "");
     } catch {
         return null;
@@ -220,7 +219,8 @@ async function loadPeek(req: PeekRequest): Promise<void> {
     let file: PeekFile | null;
     try {
         file = await loadFile(abs, current);
-        const found = file?.kind === "missing" ? await findBareName(req.raw, abs, current) : null;
+        const dir = resolvePeekPath(".", req.cwd, home);
+        const found = file?.kind === "missing" ? await findPartialPath(req.raw, dir, current) : null;
         if (found != null) {
             peek = { ...peek, abs: found };
             file = await loadFile(found, current);

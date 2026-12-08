@@ -91,17 +91,19 @@ export function resolvePeekPath(raw: string, cwd: string | null, home: string): 
     return base ? joinNormalized(base, base.rest, path) : null;
 }
 
-// an agent often names a file without its folder; when only one file under the cwd has that name, it is the one meant.
-// files are cwd-relative and forward-slashed, as ls-files gives them
-export function isBareName(raw: string): boolean {
-    return !/[/\\]/.test(raw);
+// an agent often names a file without its leading folders ("a.tsx", "jarvis/evidence.go" for pkg/jarvis/evidence.go);
+// when only one file under the cwd ends with that path, it is the one meant. A rooted, ~ or ./ ../ path names its
+// place exactly, so it gets no search. files are cwd-relative and forward-slashed, as ls-files gives them
+export function isPartialPath(raw: string): boolean {
+    return splitRoot(raw) == null && !/^(?:~|\.{1,2}(?:[\\/]|$))/.test(raw);
 }
 
-export function uniqueBareNameMatch(raw: string, files: string[]): string | null {
-    if (!isBareName(raw)) {
+export function uniqueSuffixMatch(raw: string, files: string[]): string | null {
+    if (!isPartialPath(raw)) {
         return null;
     }
-    const hits = files.filter((f) => f === raw || f.endsWith(`/${raw}`));
+    const path = raw.replace(/\\/g, "/");
+    const hits = files.filter((f) => f === path || f.endsWith(`/${path}`));
     return hits.length === 1 ? hits[0] : null;
 }
 

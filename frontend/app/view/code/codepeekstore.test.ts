@@ -146,13 +146,13 @@ describe("togglePeek", () => {
         expect(rpc.FileReadCommand).not.toHaveBeenCalled();
     });
 
-    it("opens a bare name missing at the cwd from the one file of that name under it", async () => {
+    it("opens a partial path missing at the cwd from the one file under the cwd it ends", async () => {
         rpc.FileInfoCommand.mockImplementation(async (_client: unknown, { info }: { info: { path: string } }) =>
-            info.path === "C:\\repo\\docs\\tab.tsx" ? { notfound: true } : fileInfo()
+            info.path === "C:\\repo\\docs\\view\\tab.tsx" ? { notfound: true } : fileInfo()
         );
         rpc.GitListFilesCommand.mockResolvedValue({ files: ["app/view/tab.tsx", "app/other.ts"], isrepo: true });
 
-        await togglePeek({ ...anchor, raw: "tab.tsx" });
+        await togglePeek({ ...anchor, raw: "view/tab.tsx" });
 
         expect(rpc.GitListFilesCommand).toHaveBeenCalledWith(expect.anything(), { cwd: CWD });
         const peek = globalStore.get(codePeekAtom);
@@ -172,10 +172,10 @@ describe("togglePeek", () => {
         });
     });
 
-    it("keeps a missing path with a folder in it missing, without listing files", async () => {
+    it("keeps a missing ./ path missing, without listing files", async () => {
         rpc.FileInfoCommand.mockResolvedValue({ notfound: true });
 
-        await togglePeek({ ...anchor, raw: "src/tab.tsx" });
+        await togglePeek({ ...anchor, raw: "./src/tab.tsx" });
 
         expect(globalStore.get(codePeekAtom)?.file).toEqual({ kind: "missing" });
         expect(rpc.GitListFilesCommand).not.toHaveBeenCalled();
