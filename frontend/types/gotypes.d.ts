@@ -1212,8 +1212,14 @@ declare global {
         failedif?: string;
         report?: string;
         summary?: string;
+        reportdata?: EffortReport;
         standing?: EffortStanding;
         sourceblock?: string;
+    };
+
+    // wshrpc.CommandEffortChangeMapData
+    type CommandEffortChangeMapData = {
+        effortoid: string;
     };
 
     // wshrpc.CommandEffortChunkSeed
@@ -2727,6 +2733,37 @@ declare global {
         acked?: boolean;
         startedts?: number;
         standing?: EffortStanding;
+        reportdata?: EffortReport;
+    };
+
+    // wshrpc.EffortChangeGroup
+    type EffortChangeGroup = {
+        name: string;
+        code: number;
+        test: number;
+        add: number;
+        del: number;
+        top: EffortChangeSub[];
+        paths: string[];
+    };
+
+    // wshrpc.EffortChangeMap
+    type EffortChangeMap = {
+        cwd: string;
+        base: string;
+        head: string;
+        form: string;
+        commits: number;
+        files: number;
+        add: number;
+        del: number;
+        groups: EffortChangeGroup[];
+    };
+
+    // wshrpc.EffortChangeSub
+    type EffortChangeSub = {
+        name: string;
+        files: number;
     };
 
     // waveobj.EffortChunk
@@ -2827,6 +2864,71 @@ declare global {
         kind?: string;
         oref?: string;
         wakets?: number;
+    };
+
+    // waveobj.EffortReport
+    type EffortReport = {
+        ts: number;
+        done: EffortReportClause[];
+        calls?: EffortReportCall[];
+        guards?: EffortReportGuard[];
+        metrics?: EffortReportMetric[];
+        spend?: EffortReportSpend;
+        jobs?: number;
+        chunks?: EffortReportChunk[];
+        left?: EffortReportNote[];
+    };
+
+    // waveobj.EffortReportCall
+    type EffortReportCall = {
+        text: string;
+        why?: string;
+        refs?: string[];
+    };
+
+    // waveobj.EffortReportChunk
+    type EffortReportChunk = {
+        n: number;
+        name: string;
+        usd?: number;
+        refs?: string[];
+    };
+
+    // waveobj.EffortReportClause
+    type EffortReportClause = {
+        text: string;
+        refs?: string[];
+        reading?: string;
+    };
+
+    // waveobj.EffortReportGuard
+    type EffortReportGuard = {
+        clause: string;
+        guard: string;
+        status: string;
+        refs?: string[];
+    };
+
+    // waveobj.EffortReportMetric
+    type EffortReportMetric = {
+        label: string;
+        before: number;
+        after: number;
+        unit?: string;
+        refs?: string[];
+    };
+
+    // waveobj.EffortReportNote
+    type EffortReportNote = {
+        text: string;
+        refs?: string[];
+        warn?: boolean;
+    };
+
+    // waveobj.EffortReportSpend
+    type EffortReportSpend = {
+        usd: number;
+        budget?: number;
     };
 
     // waveobj.EffortStanding

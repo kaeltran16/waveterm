@@ -967,6 +967,104 @@ type EffortAutonomy struct {
 	StartedTs    int64    `json:"startedts,omitempty"`
 	// Standing is the conductor's own account of where the initiative stands, rewritten at every wake.
 	Standing *EffortStanding `json:"standing,omitempty"`
+	// ReportData is what a finished initiative's interactive report is drawn from; nil shows the report link alone.
+	ReportData *EffortReport `json:"reportdata,omitempty"`
+}
+
+// EffortReport is the data a conductor files with `wsh effort finish`. Refs are "#n" (a 1-based chunk),
+// "run:<id>" or a commit sha.
+type EffortReport struct {
+	Ts      int64                `json:"ts"` // stamped by the server at finish
+	Done    []EffortReportClause `json:"done"`
+	Calls   []EffortReportCall   `json:"calls,omitempty"`
+	Guards  []EffortReportGuard  `json:"guards,omitempty"`
+	Metrics []EffortReportMetric `json:"metrics,omitempty"`
+	Spend   *EffortReportSpend   `json:"spend,omitempty"`
+	Jobs    int                  `json:"jobs,omitempty"` // jobs run outside Arc's runs and workers
+	Chunks  []EffortReportChunk  `json:"chunks,omitempty"`
+	Left    []EffortReportNote   `json:"left,omitempty"`
+}
+
+type EffortReportClause struct {
+	Text    string   `json:"text"`
+	Refs    []string `json:"refs,omitempty"`
+	Reading string   `json:"reading,omitempty"`
+}
+
+type EffortReportCall struct {
+	Text string   `json:"text"`
+	Why  string   `json:"why,omitempty"`
+	Refs []string `json:"refs,omitempty"`
+}
+
+type EffortReportGuard struct {
+	Clause string   `json:"clause"`
+	Guard  string   `json:"guard"`
+	Status string   `json:"status"` // ok | caught
+	Refs   []string `json:"refs,omitempty"`
+}
+
+type EffortReportMetric struct {
+	Label  string   `json:"label"`
+	Before float64  `json:"before"`
+	After  float64  `json:"after"`
+	Unit   string   `json:"unit,omitempty"`
+	Refs   []string `json:"refs,omitempty"`
+}
+
+type EffortReportSpend struct {
+	USD    float64 `json:"usd"`
+	Budget float64 `json:"budget,omitempty"`
+}
+
+type EffortReportChunk struct {
+	N    int      `json:"n"`
+	Name string   `json:"name"`
+	USD  float64  `json:"usd,omitempty"`
+	Refs []string `json:"refs,omitempty"` // its commits
+}
+
+type EffortReportNote struct {
+	Text string   `json:"text"`
+	Refs []string `json:"refs,omitempty"`
+	Warn bool     `json:"warn,omitempty"` // the user must act on it
+}
+
+// Clone deep-copies r (nil stays nil).
+func (r *EffortReport) Clone() *EffortReport {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	c.Done = slices.Clone(r.Done)
+	for i := range c.Done {
+		c.Done[i].Refs = slices.Clone(c.Done[i].Refs)
+	}
+	c.Calls = slices.Clone(r.Calls)
+	for i := range c.Calls {
+		c.Calls[i].Refs = slices.Clone(c.Calls[i].Refs)
+	}
+	c.Guards = slices.Clone(r.Guards)
+	for i := range c.Guards {
+		c.Guards[i].Refs = slices.Clone(c.Guards[i].Refs)
+	}
+	c.Metrics = slices.Clone(r.Metrics)
+	for i := range c.Metrics {
+		c.Metrics[i].Refs = slices.Clone(c.Metrics[i].Refs)
+	}
+	if r.Spend != nil {
+		spend := *r.Spend
+		c.Spend = &spend
+	}
+	c.Chunks = slices.Clone(r.Chunks)
+	for i := range c.Chunks {
+		c.Chunks[i].Refs = slices.Clone(c.Chunks[i].Refs)
+	}
+	c.Left = slices.Clone(r.Left)
+	for i := range c.Left {
+		c.Left[i].Refs = slices.Clone(c.Left[i].Refs)
+	}
+	return &c
 }
 
 // EffortStanding is the status a conductor writes with `wsh effort standing`.
@@ -982,7 +1080,8 @@ type EffortStandingPoint struct {
 	Text  string `json:"text"`
 }
 
-// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, Merge or Standing with a caller.
+// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, Merge, Standing or ReportData
+// with a caller.
 func (a *EffortAutonomy) Clone() *EffortAutonomy {
 	if a == nil {
 		return nil
@@ -999,6 +1098,7 @@ func (a *EffortAutonomy) Clone() *EffortAutonomy {
 		s.Points = slices.Clone(a.Standing.Points)
 		c.Standing = &s
 	}
+	c.ReportData = a.ReportData.Clone()
 	return &c
 }
 

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -511,6 +512,21 @@ func TestFailedOrNoopChangesPublishNothing(t *testing.T) {
 	}
 }
 
+// every field set, so a slice or pointer Clone forgets shows up as a mutation reaching the cache
+func fullReport() *waveobj.EffortReport {
+	return &waveobj.EffortReport{
+		Ts:      9,
+		Done:    []waveobj.EffortReportClause{{Text: "parses", Refs: []string{"#1"}, Reading: "one pass"}},
+		Calls:   []waveobj.EffortReportCall{{Text: "cut", Why: "slow", Refs: []string{"run:r1"}}},
+		Guards:  []waveobj.EffortReportGuard{{Clause: "no loss", Guard: "test", Status: "ok", Refs: []string{"abcdef1"}}},
+		Metrics: []waveobj.EffortReportMetric{{Label: "Final", Before: 10, After: 8, Unit: "s", Refs: []string{"#2"}}},
+		Spend:   &waveobj.EffortReportSpend{USD: 1.5, Budget: 2},
+		Jobs:    3,
+		Chunks:  []waveobj.EffortReportChunk{{N: 1, Name: "parser", USD: 0.5, Refs: []string{"abcdef2"}}},
+		Left:    []waveobj.EffortReportNote{{Text: "rebuild", Refs: []string{"#3"}, Warn: true}},
+	}
+}
+
 func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	useTempRoot(t)
 	e := mustCreate(t, &waveobj.Effort{Title: "Autonomous", Autonomy: &waveobj.EffortAutonomy{
@@ -518,6 +534,7 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 		Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
 		Standing: &waveobj.EffortStanding{Headline: "on track", Ts: 5,
 			Points: []waveobj.EffortStandingPoint{{Label: "next", Text: "chunk 3"}}},
+		ReportData: fullReport(),
 	}})
 	got, err := Get(context.Background(), e.OID)
 	if err != nil {
@@ -530,9 +547,20 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 		len(a.Standing.Points) != 1 || a.Standing.Points[0].Text != "chunk 3" {
 		t.Fatalf("autonomy lost in the round trip: %+v", a)
 	}
+	if !reflect.DeepEqual(a.ReportData, fullReport()) {
+		t.Fatalf("report data lost in the round trip: %+v", a.ReportData)
+	}
 	a.Pending[0] = "mutated"
 	a.Merge.Notes[0] = "mutated"
 	a.Standing.Points[0].Text = "mutated"
+	r := a.ReportData
+	r.Done[0].Text, r.Done[0].Refs[0] = "mutated", "mutated"
+	r.Calls[0].Text, r.Calls[0].Refs[0] = "mutated", "mutated"
+	r.Guards[0].Clause, r.Guards[0].Refs[0] = "mutated", "mutated"
+	r.Metrics[0].Label, r.Metrics[0].Refs[0] = "mutated", "mutated"
+	r.Spend.USD = 99
+	r.Chunks[0].Name, r.Chunks[0].Refs[0] = "mutated", "mutated"
+	r.Left[0].Text, r.Left[0].Refs[0] = "mutated", "mutated"
 	again, err := Get(context.Background(), e.OID)
 	if err != nil {
 		t.Fatal(err)
@@ -542,6 +570,9 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	}
 	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.Merge.Notes[0] != "n" {
 		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
+	}
+	if !reflect.DeepEqual(again.Autonomy.ReportData, fullReport()) {
+		t.Fatalf("a caller's mutation reached the cache through report data: %+v", again.Autonomy.ReportData)
 	}
 }
 
