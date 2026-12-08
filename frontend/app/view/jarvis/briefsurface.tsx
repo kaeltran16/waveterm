@@ -115,6 +115,7 @@ import { BriefToolbar } from "./brieftoolbar";
 import { briefUndo, effortKey, pendingDeleteKeysAtom, settleChunk, settledChunksAtom } from "./briefundo";
 import { WaitingTrayView } from "./briefwaiting";
 import type { TrayItem } from "./briefwaitingtray";
+import { mergeEffort } from "./effortmerge";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import {
     addChunkAt,
@@ -219,8 +220,7 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     // the workspace lets an answer start a new conductor when the last one's tab was closed
     effortAuto: (data) =>
         RpcApi.EffortAutoCommand(TabRpcClient, { workspaceid: globalStore.get(atoms.workspaceId), ...data }),
-    // the final Merge re-runs Check and Verify on the merged result, as a run's land does
-    effortMerge: (data) => RpcApi.EffortMergeCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
+    effortMerge: (data) => mergeEffort(data.effortoid),
 };
 
 // The regions scroll as one column, so a cursor moved off-screen has to be brought back.

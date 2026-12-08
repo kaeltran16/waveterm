@@ -237,6 +237,7 @@ import { AUTO_KICKOFF_SCENARIOS } from "./scenarios-auto-kickoff.mjs";
 import { CONDUCTOR_TREE_SCENARIOS } from "./scenarios-conductor-tree.mjs";
 import { CONDUCTOR_PANE_SCENARIOS } from "./scenarios-conductor-pane.mjs";
 import { CONDUCTOR_TAB_SCENARIOS } from "./scenarios-conductor-tab.mjs";
+import { CONDUCTOR_REPORT_SCENARIOS } from "./scenarios-conductor-report.mjs";
 import { HUB_LAYOUT_SCENARIOS } from "./scenarios-hub-layout.mjs";
 import { HUB_WAITING_SCENARIOS } from "./scenarios-hub-waiting.mjs";
 import { HUB_INITIATIVES_SCENARIOS } from "./scenarios-hub-initiatives.mjs";
@@ -463,6 +464,7 @@ export const SCENARIOS = [
     ...CONDUCTOR_TREE_SCENARIOS,
     ...CONDUCTOR_PANE_SCENARIOS,
     ...CONDUCTOR_TAB_SCENARIOS,
+    ...CONDUCTOR_REPORT_SCENARIOS,
     ...HUB_LAYOUT_SCENARIOS,
     ...HUB_WAITING_SCENARIOS,
     ...HUB_INITIATIVES_SCENARIOS,

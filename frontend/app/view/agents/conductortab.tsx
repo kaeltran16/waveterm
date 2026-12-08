@@ -20,6 +20,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import { ReportBody, ReportFooter, useConductorReport } from "./conductorreport";
 import {
     conductorTab,
     type ConductorFeed,
@@ -133,6 +134,7 @@ function ConductorBody({ model, agent, effort }: { model: AgentsViewModel; agent
         [effort, overview, timeline, agent, workers, dags, seenTs, now]
     );
     const cardsSwap = useOffscreenSwapKey(m.cards.map(cardKey).join("|"));
+    const report = useConductorReport(model, effort);
     const initiative: WorkspaceTab = { kind: "initiative", effortId: effort.oid };
     const actions: Actions = {
         onChunk: (n) => {
@@ -142,6 +144,22 @@ function ConductorBody({ model, agent, effort }: { model: AgentsViewModel; agent
         onHub: () => fireAndForget(() => openTarget(model, { kind: "effort", effortId: effort.oid })),
     };
     const openFile = (path: string) => openWorkspaceTab(agent.id, { kind: "file", path, line: null });
+    // once finished with report data, the report is the whole tab, its landing pinned at the bottom
+    if (report != null) {
+        return (
+            <div data-conductor-tab={effort.oid} className="@container flex min-h-0 flex-1 flex-col">
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-[18px] pt-[18px] pb-5">
+                    <ReportBody
+                        model={model}
+                        effort={effort}
+                        report={report}
+                        host={{ onChunk: actions.onChunk, onFile: openFile }}
+                    />
+                </div>
+                <ReportFooter model={model} effort={effort} report={report} />
+            </div>
+        );
+    }
     return (
         <div data-conductor-tab={effort.oid} className="@container flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-[18px] pt-[14px] pb-[18px]">
