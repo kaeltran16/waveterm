@@ -73,11 +73,24 @@ async function publishCommands($: EngineInterface): Promise<void> {
         return;
     }
     try {
-        const payload = commandsPayload(await $.command.list());
+        const list = await $.command.list();
+        const payload = commandsPayload(list);
         if (payload === lastCommands) {
             return;
         }
-        const ran = await $.process.run([WSH, ...claudecmdsArgs()], { stdin: payload, timeoutMs: 10_000 });
+        let ran;
+        try {
+            ran = await $.process.run([WSH, ...claudecmdsArgs()], { stdin: payload, timeoutMs: 10_000 });
+        } catch (err) {
+            // sec-default's guarded paths have grown under SETTINGS_PATH before: lose the descriptions, not the list
+            $.ui.log(`arc: the slash commands were refused, sending them without descriptions: ${String(err)}`, {
+                to: "debug",
+            });
+            ran = await $.process.run([WSH, ...claudecmdsArgs()], {
+                stdin: commandsPayload(list, false),
+                timeoutMs: 10_000,
+            });
+        }
         if (ran.exitCode === 0) {
             lastCommands = payload;
         } else {

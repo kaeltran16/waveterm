@@ -47,20 +47,29 @@ describe("commandsPayload", () => {
     });
 
     // Claude Code's sec-default refuses a $.process.run whose stdin names a settings path, so one such
-    // description (2.1.327's fewer-permission-prompts) kept the whole list from publishing
-    it("blanks a description that names a Claude settings path, keeping the command", () => {
+    // description (2.1.327's fewer-permission-prompts, 2.1.339's keybindings-help) kept the whole list from publishing
+    it("blanks a description that names a path under .claude, keeping the command", () => {
         const parsed = JSON.parse(
             commandsPayload([
                 { name: "a", description: "add an allowlist to project .claude/settings.json", source: "builtin" },
                 { name: "b", description: "edits ~\\.claude\\settings.local.json", source: "user" },
                 { name: "c", description: "changes to settings.json files", source: "user" },
+                { name: "d", description: "or modify ~/.claude/keybindings.json", source: "builtin" },
             ])
         );
         expect(parsed).toEqual([
             { name: "a", description: "", source: "builtin" },
             { name: "b", description: "", source: "user" },
             { name: "c", description: "changes to settings.json files", source: "user" },
+            { name: "d", description: "", source: "builtin" },
         ]);
+    });
+
+    it("blanks every description without descriptions, keeping names, sources and plugins", () => {
+        const parsed = JSON.parse(
+            commandsPayload([{ name: "a", description: "Show help", source: "plugin", plugin: "arc" }], false)
+        );
+        expect(parsed).toEqual([{ name: "a", description: "", source: "plugin", plugin: "arc" }]);
     });
 
     it("is an empty list for no commands", () => {

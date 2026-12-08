@@ -7,15 +7,17 @@ export type CommandEntry = { name: string; description: string; source: string; 
 
 // Claude Code's sec-default refuses a $.process.run whose stdin names a Claude settings file ("a Claude Code settings
 // file is not for plugins outside policy to write"), so a description naming one would keep the whole list from
-// publishing; such a description goes out blank, its command still listed
-export const SETTINGS_PATH = /\.claude[\\/]+settings/iu;
+// publishing; such a description goes out blank, its command still listed. any path under .claude, not only the
+// files refused today: 2.1.339 added keybindings.json to settings*, and only interactive sessions enforce it
+export const SETTINGS_PATH = /\.claude[\\/]/iu;
 
 // the list as one JSON string, in the order given (the typeahead's), an entry's fields in a fixed order, so the same
-// list is always the same string and register.ts can send only when it changed. `plugin` only when it names one
-export function commandsPayload(list: readonly CommandEntry[]): string {
+// list is always the same string and register.ts can send only when it changed. `plugin` only when it names one.
+// withDescriptions false blanks every description: the fallback when sec-default still refuses the list
+export function commandsPayload(list: readonly CommandEntry[], withDescriptions = true): string {
     return JSON.stringify(
         list.map((c) => {
-            const description = SETTINGS_PATH.test(c.description) ? "" : c.description;
+            const description = withDescriptions && !SETTINGS_PATH.test(c.description) ? c.description : "";
             const entry: CommandEntry = { name: c.name, description, source: c.source };
             if (typeof c.plugin === "string" && c.plugin !== "") {
                 entry.plugin = c.plugin;
