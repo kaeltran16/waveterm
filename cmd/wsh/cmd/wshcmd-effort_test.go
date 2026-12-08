@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,9 +216,22 @@ func TestEffortFinishData(t *testing.T) {
 	if !hasSub(effortCmd, "finish") {
 		t.Fatal("`effort finish` subcommand is not registered")
 	}
-	got, err := effortFinishData("effort:3f81", "report.md", " all landed ", "blk-1")
+	dir := t.TempDir()
+	file := func(name, body string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	data := file("data.json", `{"done":[{"text":"it ships","refs":["#1"]}],"jobs":2}`)
+	got, err := effortFinishData("effort:3f81", "report.md", " all landed ", data, "blk-1")
 	if err != nil {
 		t.Fatal(err)
+	}
+	wantData := &waveobj.EffortReport{Done: []waveobj.EffortReportClause{{Text: "it ships", Refs: []string{"#1"}}}, Jobs: 2}
+	if !reflect.DeepEqual(got.ReportData, wantData) {
+		t.Fatalf("report data = %+v, want %+v", got.ReportData, wantData)
 	}
 	if got.Action != "finish" || got.EffortOID != "effort:3f81" || got.Summary != "all landed" || got.SourceBlock != "block:blk-1" {
 		t.Fatalf("data = %+v", got)
@@ -224,9 +239,21 @@ func TestEffortFinishData(t *testing.T) {
 	if !filepath.IsAbs(got.Report) || filepath.Base(got.Report) != "report.md" {
 		t.Fatalf("report = %q, want the absolute path of report.md", got.Report)
 	}
-	for name, args := range map[string][3]string{"no report": {"", "s", "blk-1"}, "no summary": {"r.md", " ", "blk-1"}, "no terminal": {"r.md", "s", ""}} {
-		if _, err := effortFinishData("effort:3f81", args[0], args[1], args[2]); err == nil {
-			t.Errorf("%s was accepted", name)
+	refused := []struct {
+		name, report, summary, data, block, says string
+	}{
+		{"no report", "", "s", data, "blk-1", "--report"},
+		{"no summary", "r.md", " ", data, "blk-1", "--summary"},
+		{"no terminal", "r.md", "s", data, "", "terminal"},
+		{"no data", "r.md", "s", "", "blk-1", "--data"},
+		{"unreadable data", "r.md", "s", filepath.Join(dir, "missing.json"), "blk-1", "missing.json"},
+		{"unknown field", "r.md", "s", file("unknown.json", `{"done":[{"text":"t","note":"x"}]}`), "blk-1", `"note"`},
+		{"two objects", "r.md", "s", file("two.json", `{"done":[]} {"jobs":1}`), "blk-1", "two.json"},
+		{"not JSON", "r.md", "s", file("bad.json", `done: yes`), "blk-1", "bad.json"},
+	}
+	for _, c := range refused {
+		if _, err := effortFinishData("effort:3f81", c.report, c.summary, c.data, c.block); err == nil || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: err = %v, want a refusal naming %s", c.name, err, c.says)
 		}
 	}
 }

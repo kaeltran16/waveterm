@@ -4,8 +4,10 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -76,12 +78,12 @@ var effortCreateCmd = &cobra.Command{
 }
 
 var effortFinishCmd = &cobra.Command{
-	Use:     "finish <effort> --report <file> --summary \"<line>\"",
+	Use:     "finish <effort> --report <file> --summary \"<line>\" --data <file.json>",
 	Short:   "the conductor's end of an autonomous initiative: store its final report and move it to review (branch) or done (main)",
 	Args:    cobra.ExactArgs(1),
 	PreRunE: preRunSetupRpcClient,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		data, err := effortFinishData(args[0], mustFlagString(cmd, "report"), mustFlagString(cmd, "summary"), RpcContext.BlockId)
+		data, err := effortFinishData(args[0], mustFlagString(cmd, "report"), mustFlagString(cmd, "summary"), mustFlagString(cmd, "data"), RpcContext.BlockId)
 		if err != nil {
 			return err
 		}
@@ -151,12 +153,13 @@ var effortManualCmd = &cobra.Command{
 }
 
 // effortFinishData is finish's request: the report as an absolute path, since wavesrv reads it from another
-// directory, and the calling terminal, since only the initiative's conductor may finish it.
-func effortFinishData(effort, report, summary, blockId string) (wshrpc.CommandEffortAutoData, error) {
+// directory, the interactive report's data as read from dataFile, and the calling terminal, since only the
+// initiative's conductor may finish it.
+func effortFinishData(effort, report, summary, dataFile, blockId string) (wshrpc.CommandEffortAutoData, error) {
 	var d wshrpc.CommandEffortAutoData
 	summary = strings.TrimSpace(summary)
-	if report == "" || summary == "" {
-		return d, fmt.Errorf("finish needs --report <file> and --summary \"<line>\"")
+	if report == "" || summary == "" || dataFile == "" {
+		return d, fmt.Errorf("finish needs --report <file>, --summary \"<line>\" and --data <file.json>")
 	}
 	if blockId == "" {
 		return d, fmt.Errorf("finish runs in the conductor's terminal: no calling block")
@@ -165,7 +168,30 @@ func effortFinishData(effort, report, summary, blockId string) (wshrpc.CommandEf
 	if err != nil {
 		return d, fmt.Errorf("resolving --report %s: %w", report, err)
 	}
-	return wshrpc.CommandEffortAutoData{EffortOID: effort, Action: "finish", Report: abs, Summary: summary, SourceBlock: "block:" + blockId}, nil
+	reportData, err := readEffortReport(dataFile)
+	if err != nil {
+		return d, fmt.Errorf("reading --data %s: %w", dataFile, err)
+	}
+	return wshrpc.CommandEffortAutoData{EffortOID: effort, Action: "finish", Report: abs, Summary: summary, ReportData: reportData, SourceBlock: "block:" + blockId}, nil
+}
+
+// readEffortReport reads the JSON a conductor wrote, refusing a field the report has no place for: a misspelled one
+// would otherwise vanish without a word. The server checks the values.
+func readEffortReport(path string) (*waveobj.EffortReport, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var r waveobj.EffortReport
+	if err := dec.Decode(&r); err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("it holds more than one JSON object")
+	}
+	return &r, nil
 }
 
 // effortStandingData is standing's request, with each --point split at its first colon into label and text. The
@@ -735,6 +761,7 @@ func init() {
 	effortCreateCmd.Flags().Bool("json", false, "JSON output")
 	effortFinishCmd.Flags().String("report", "", "the final report file (required)")
 	effortFinishCmd.Flags().String("summary", "", "one line for the done card (required)")
+	effortFinishCmd.Flags().String("data", "", "the interactive report's data, a JSON file (required)")
 	effortFinishCmd.Flags().Bool("json", false, "JSON output")
 	effortStandingCmd.Flags().String("headline", "", "how close the done line is, one line (required)")
 	effortStandingCmd.Flags().StringArray("point", nil, "what decides it, \"<label>: <text>\" (repeatable, at most 3)")

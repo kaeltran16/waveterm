@@ -319,7 +319,8 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 	if err != nil {
 		return nil, err
 	}
-	if err := checkAutonomy(e, effortauto.Action_Finish, effortauto.Facts{}); err != nil {
+	facts := effortauto.Facts{ReportData: data.ReportData}
+	if err := checkAutonomy(e, effortauto.Action_Finish, facts); err != nil {
 		return nil, err
 	}
 	if tab := tabOfBlock(ctx, data.SourceBlock); tab == "" || tab != e.Autonomy.Conductor {
@@ -334,7 +335,7 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, effortauto.Facts{}, func(s *waveobj.Effort) {
+	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, facts, func(s *waveobj.Effort) {
 		s.Autonomy.Report, s.Autonomy.Summary = path, strings.TrimSpace(data.Summary)
 		if s.Autonomy.State != waveobj.EffortAuto_Done {
 			return
