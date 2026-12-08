@@ -8,6 +8,7 @@ import { queueAction, type QueueAct, type QueueRow } from "./briefingmodel";
 import type { UndoOps } from "./briefmutations";
 import type { BriefLine, LineTarget } from "./briefrows";
 import { chunkKey } from "./briefundo";
+import { mergeNotice } from "./effortmerge";
 import { LAND_STATE_LANDED } from "./petactrun";
 
 export type QueueActionDeps = {
@@ -101,12 +102,7 @@ export async function actOnQueue(
         // a merge that holds is not a failed call: the card turns held and says why
         case "merge-initiative":
             try {
-                const result = await deps.rpc.effortMerge({ effortoid });
-                deps.undo.notify(
-                    result?.state === LAND_STATE_LANDED
-                        ? `Merged · ${q.title}`
-                        : ["Merge held", result?.reason].filter(Boolean).join(" · ")
-                );
+                deps.undo.notify(mergeNotice(await deps.rpc.effortMerge({ effortoid }), q.title));
             } catch (e) {
                 deps.undo.error(message(e));
             }

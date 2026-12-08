@@ -528,6 +528,12 @@ export class RpcApiType {
         return client.wshRpcCall("effortauto", data, opts);
     }
 
+    // command "effortchangemap" [call]
+    EffortChangeMapCommand(client: WshClient, data: CommandEffortChangeMapData, opts?: RpcOpts): Promise<EffortChangeMap> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortchangemap", data, opts);
+        return client.wshRpcCall("effortchangemap", data, opts);
+    }
+
     // command "effortcreate" [call]
     EffortCreateCommand(client: WshClient, data: CommandEffortCreateData, opts?: RpcOpts): Promise<CommandEffortCreateRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "effortcreate", data, opts);

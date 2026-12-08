@@ -9,7 +9,9 @@ package effortauto
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -50,6 +52,21 @@ const (
 	standingMaxPoints = 3
 	standingMaxLabel  = 12
 	standingMaxText   = 200
+
+	// the report's rows are as short as the status's lines
+	reportMaxText    = standingMaxText
+	reportMaxUnit    = 8
+	reportMaxEntries = 20
+	reportMaxRefs    = 6
+	guardOk          = "ok"
+	guardCaught      = "caught"
+)
+
+// the ref grammar of a filed report, which the report view parses: a chunk, a run or a commit
+var (
+	chunkRefRe  = regexp.MustCompile(`^#([1-9][0-9]*)$`)
+	runRefRe    = regexp.MustCompile(`^run:[0-9A-Za-z-]+$`)
+	commitRefRe = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
 )
 
 // ErrState is an action the initiative's current state does not take.
@@ -76,7 +93,9 @@ type Facts struct {
 	Done    string // handoff: the done line
 	// Standing is the status a standing action sets; Apply keeps a trimmed copy stamped with Now
 	Standing *waveobj.EffortStanding
-	Now      int64
+	// ReportData is a finish's report, nil from a wsh that files none; Apply keeps a trimmed copy stamped with Now
+	ReportData *waveobj.EffortReport
+	Now        int64
 }
 
 // Line is a line owed to the conductor.
@@ -127,6 +146,14 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		a.State = waveobj.EffortAuto_Stopped
 		return Line("check-in: " + checkInStop), nil
 	case Action_Finish:
+		if f.ReportData != nil {
+			r, err := checkReport(f.ReportData, f.Chunks)
+			if err != nil {
+				return "", err
+			}
+			r.Ts = f.Now
+			a.ReportData = r
+		}
 		a.State = waveobj.EffortAuto_Done
 		if a.Landing == Landing_Branch {
 			a.State = waveobj.EffortAuto_Review
@@ -168,23 +195,164 @@ func checkStanding(in *waveobj.EffortStanding) (*waveobj.EffortStanding, error) 
 	return out, nil
 }
 
-// standingLine is one field of a status: a single line of at most max runes, trimmed.
+// standingLine is one field of a status.
 func standingLine(field, s string, max int, required bool) (string, error) {
+	out, err := oneLine(s, max, required)
+	if err != nil {
+		return "", standingErr(field, "%v", err)
+	}
+	return out, nil
+}
+
+// oneLine is a model's text field: a single line of at most max runes, trimmed. The error says only what is wrong,
+// for the caller to name the field.
+func oneLine(s string, max int, required bool) (string, error) {
 	if strings.ContainsAny(s, "\r\n") {
-		return "", standingErr(field, "must be one line")
+		return "", errors.New("must be one line")
 	}
 	s = strings.TrimSpace(s)
 	if s == "" && required {
-		return "", standingErr(field, "is empty")
+		return "", errors.New("is empty")
 	}
 	if n := utf8.RuneCountInString(s); n > max {
-		return "", standingErr(field, "is %d characters, at most %d", n, max)
+		return "", fmt.Errorf("is %d characters, at most %d", n, max)
 	}
 	return s, nil
 }
 
 func standingErr(field, format string, args ...any) error {
 	return fmt.Errorf("EC-AUTO-STANDING: %s %s", field, fmt.Sprintf(format, args...))
+}
+
+// checkReport validates a finish's report, which came from a model, against the initiative's chunk total, and
+// returns it trimmed, as a copy.
+func checkReport(in *waveobj.EffortReport, chunks int) (*waveobj.EffortReport, error) {
+	r := in.Clone()
+	c := &reportCheck{chunks: chunks}
+	if len(r.Done) == 0 {
+		c.fail("done", "holds no clause")
+	}
+	c.list("done", len(r.Done))
+	for i := range r.Done {
+		d, at := &r.Done[i], entry("done", i)
+		c.text(at+" text", &d.Text)
+		c.line(at+" reading", &d.Reading, reportMaxText, false)
+		c.refs(at, d.Refs)
+	}
+	c.list("calls", len(r.Calls))
+	for i := range r.Calls {
+		call, at := &r.Calls[i], entry("calls", i)
+		c.text(at+" text", &call.Text)
+		c.line(at+" why", &call.Why, reportMaxText, false)
+		c.refs(at, call.Refs)
+	}
+	c.list("guards", len(r.Guards))
+	for i := range r.Guards {
+		g, at := &r.Guards[i], entry("guards", i)
+		c.text(at+" clause", &g.Clause)
+		c.text(at+" guard", &g.Guard)
+		if g.Status != guardOk && g.Status != guardCaught {
+			c.fail(at+" status", "must be %s or %s, not %q", guardOk, guardCaught, g.Status)
+		}
+		c.refs(at, g.Refs)
+	}
+	c.list("metrics", len(r.Metrics))
+	for i := range r.Metrics {
+		m, at := &r.Metrics[i], entry("metrics", i)
+		c.text(at+" label", &m.Label)
+		c.line(at+" unit", &m.Unit, reportMaxUnit, false)
+		c.refs(at, m.Refs)
+	}
+	if r.Spend != nil {
+		c.notNegative("spend usd", r.Spend.USD)
+		c.notNegative("spend budget", r.Spend.Budget)
+	}
+	c.notNegative("jobs", float64(r.Jobs))
+	c.list("chunks", len(r.Chunks))
+	named := map[int]bool{}
+	for i := range r.Chunks {
+		ch, at := &r.Chunks[i], entry("chunks", i)
+		if ch.N < 1 || ch.N > chunks {
+			c.fail(at+" n", "is %d, the initiative has chunks 1 to %d", ch.N, chunks)
+		}
+		if named[ch.N] {
+			c.fail(at+" n", "names chunk %d a second time", ch.N)
+		}
+		named[ch.N] = true
+		c.text(at+" name", &ch.Name)
+		c.notNegative(at+" usd", ch.USD)
+		c.refs(at, ch.Refs)
+	}
+	c.list("left", len(r.Left))
+	for i := range r.Left {
+		n, at := &r.Left[i], entry("left", i)
+		c.text(at+" text", &n.Text)
+		c.refs(at, n.Refs)
+	}
+	if c.err != nil {
+		return nil, c.err
+	}
+	return r, nil
+}
+
+// entry names a list's i'th element in an error, counted from 1 like a chunk.
+func entry(list string, i int) string { return fmt.Sprintf("%s[%d]", list, i+1) }
+
+// reportCheck keeps the first thing wrong with a report, so checkReport reads as the list of its rules.
+type reportCheck struct {
+	chunks int
+	err    error
+}
+
+func (c *reportCheck) fail(field, format string, args ...any) {
+	if c.err == nil {
+		c.err = fmt.Errorf("EC-AUTO-REPORT: %s %s", field, fmt.Sprintf(format, args...))
+	}
+}
+
+// line trims s in place.
+func (c *reportCheck) line(field string, s *string, max int, required bool) {
+	out, err := oneLine(*s, max, required)
+	if err != nil {
+		c.fail(field, "%v", err)
+		return
+	}
+	*s = out
+}
+
+func (c *reportCheck) text(field string, s *string) { c.line(field, s, reportMaxText, true) }
+
+func (c *reportCheck) list(field string, n int) {
+	if n > reportMaxEntries {
+		c.fail(field, "holds %d, at most %d", n, reportMaxEntries)
+	}
+}
+
+func (c *reportCheck) notNegative(field string, v float64) {
+	if v < 0 {
+		c.fail(field, "is negative")
+	}
+}
+
+func (c *reportCheck) refs(at string, refs []string) {
+	if len(refs) > reportMaxRefs {
+		c.fail(at+" refs", "holds %d, at most %d", len(refs), reportMaxRefs)
+	}
+	for i := range refs {
+		field := entry(at+" refs", i)
+		c.text(field, &refs[i])
+		if !c.isRef(refs[i]) {
+			c.fail(field, "is %q, not #n (1 to %d), run:<id> or a commit sha of 7 to 40 hex digits", refs[i], c.chunks)
+		}
+	}
+}
+
+func (c *reportCheck) isRef(ref string) bool {
+	if m := chunkRefRe.FindStringSubmatch(ref); m != nil {
+		n, err := strconv.Atoi(m[1])
+		return err == nil && n <= c.chunks
+	}
+	return runRefRe.MatchString(ref) || commitRefRe.MatchString(ref)
 }
 
 func checkHandoff(f Facts) error {

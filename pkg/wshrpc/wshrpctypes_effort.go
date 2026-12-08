@@ -20,6 +20,7 @@ type EffortCommands interface {
 	EffortAutoCommand(ctx context.Context, data CommandEffortAutoData) (*CommandEffortMutateRtnData, error)
 	EffortMergeCommand(ctx context.Context, data CommandEffortMergeData) (*waveobj.RunLand, error)
 	EffortRegroundCommand(ctx context.Context, data CommandEffortRegroundData) (*CommandEffortRegroundRtnData, error)
+	EffortChangeMapCommand(ctx context.Context, data CommandEffortChangeMapData) (*EffortChangeMap, error)
 }
 
 type CommandEffortCreateData struct {
@@ -50,6 +51,8 @@ type CommandEffortAutoData struct {
 	// finish
 	Report  string `json:"report,omitempty"`  // the conductor's report file
 	Summary string `json:"summary,omitempty"` // one line for the done card
+	// ReportData is the interactive report's data; the server stamps its time
+	ReportData *waveobj.EffortReport `json:"reportdata,omitempty"`
 	// standing: the conductor's status; the server stamps its time
 	Standing *waveobj.EffortStanding `json:"standing,omitempty"`
 	// SourceBlock is the calling terminal ("block:<id>"), sent by wsh.
@@ -58,6 +61,38 @@ type CommandEffortAutoData struct {
 
 type CommandEffortMergeData struct {
 	EffortOID string `json:"effortoid"`
+}
+
+type CommandEffortChangeMapData struct {
+	EffortOID string `json:"effortoid"`
+}
+
+// EffortChangeMap is what an initiative changed, read from git.
+type EffortChangeMap struct {
+	Cwd     string              `json:"cwd"`  // the repo root; every path is relative to it
+	Base    string              `json:"base"` // the range Open the diff opens
+	Head    string              `json:"head"`
+	Form    string              `json:"form"` // "mergebase" | "tips", the Diff surface's CompareForm
+	Commits int                 `json:"commits"`
+	Files   int                 `json:"files"`
+	Add     int                 `json:"add"`
+	Del     int                 `json:"del"`
+	Groups  []EffortChangeGroup `json:"groups"`
+}
+
+type EffortChangeGroup struct {
+	Name  string            `json:"name"` // "frontend/", or "(root)" for top-level files
+	Code  int               `json:"code"`
+	Test  int               `json:"test"`
+	Add   int               `json:"add"`
+	Del   int               `json:"del"`
+	Top   []EffortChangeSub `json:"top"`   // at most 5, then a "+ n more" entry with Files 0
+	Paths []string          `json:"paths"` // most-changed first
+}
+
+type EffortChangeSub struct {
+	Name  string `json:"name"`
+	Files int    `json:"files"`
 }
 
 // CommandEffortRegroundData asks for the opening a compaction dropped from a conductor's session.

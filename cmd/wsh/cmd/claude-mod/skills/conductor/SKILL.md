@@ -279,9 +279,46 @@ When the done line (as moved) is met, and no run or worker of yours is live:
 
 1. Read the whole initiative with `wsh effort show <effort>` (every chunk's note trail is your call log), and
    write the final report to a file: what landed (chunks and runs), the calls you made and why, how the done
-   line moved, and what went to follow-ups (the `deferred` chunks).
-2. `wsh effort finish <effort> --report <file> --summary "<one line>"`. Arc keeps the report beside the
-   initiative and raises the user's card: on the branch landing a review card whose Merge lands the
-   initiative branch into main through Arc's land; on the main landing a done card.
+   line moved, and what went to follow-ups (the `deferred` chunks). This is the long form.
+2. Write the report data to a JSON file (below). Arc draws the user's report from it: six questions, answered
+   from these fields, the chunks and git.
+3. `wsh effort finish <effort> --report <file> --summary "<one line>" --data <file.json>`. Arc keeps the report
+   beside the initiative and raises the user's card: on the branch landing a review card whose Merge lands the
+   initiative branch into main through Arc's land; on the main landing a done card. A refusal names the field
+   and the entry (counted from 1): fix the file and run it again.
 
 Do not merge the initiative branch, archive the initiative or start anything after finishing; end your turn.
+
+### The report data
+
+```json
+{
+  "done": [{"text": "Every consumer group pages its owning team", "refs": ["#2"], "reading": "groups that consume in production"}],
+  "calls": [{"text": "Dropped the digest page", "why": "the kickoff rules out new dashboards", "refs": ["#3"]}],
+  "guards": [{"clause": "A planned pause pages anyone", "guard": "a pause test in Verify", "status": "ok", "refs": ["a1b2c3d"]}],
+  "metrics": [{"label": "Full Final", "before": 5610, "after": 4505, "unit": "s", "refs": ["#4"]}],
+  "spend": {"usd": 177.47, "budget": 200},
+  "jobs": 3,
+  "chunks": [{"n": 1, "name": "Lag alert rules", "usd": 24.1, "refs": ["a1b2c3d"]}],
+  "left": [{"text": "Run the rota import on PROD", "warn": true, "refs": ["#5"]}]
+}
+```
+
+| Field | What it holds |
+|---|---|
+| `done` | One entry per clause of the done line as moved; at least one. `reading` only where you read a clause some way the user might not have: say how. |
+| `calls` | The decisions you made alone that the user should know of, most important first (the row quotes the first two): `text` what you decided, `why` the reason. |
+| `guards` | One per Failed-if clause of the kickoff: `clause` the failure, `guard` what you checked it with, `status` `ok` when it did not happen, `caught` when it did and you caught it. |
+| `metrics` | Measured before and after numbers, when you have them: `label`, `before`, `after`, `unit` (at most 8 characters). |
+| `spend` | What the initiative cost, when you know it: `usd`, and `budget` when it had one. |
+| `jobs` | How many jobs ran outside Arc's runs and workers (a bench, a training, a deploy). |
+| `chunks` | One per chunk that landed: `n` its number in `wsh effort show`, `name` a short name, `refs` its landing commits, `usd` its cost when you know it. |
+| `left` | What is left for later or for the user, beyond the `deferred` chunks (Arc lists those itself). `warn: true` on a note the user must act on. |
+
+- **Refs** point the user at the evidence: `#n` (chunk `n` as `wsh effort show` numbers it), `run:<id>` (the
+  full id, as `wsh runs list` prints it) or a commit sha of 7 to 40 hex digits. Nothing else is accepted. At
+  most 6 per entry.
+- **Limits.** Every text is one line of at most 200 characters, and every list holds at most 20 entries. A field
+  not shown here is refused. Leave out what you have nothing for; never guess a number.
+- **After `initiative: check-in: stop`** the done line may be unmet. Still list its clauses, and give each unmet
+  one `"reading": "not met: <why>"`.

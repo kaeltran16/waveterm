@@ -552,16 +552,16 @@ func dagRecordTask(t *waveobj.TaskNode, worker *waveobj.Run, forLead bool) waveo
 	return row
 }
 
-// landsOnCheckout reports whether run is an engine run landing straight on its checkout. Its commits
+// LandsOnCheckout reports whether run is an engine run landing straight on its checkout. Its commits
 // interleave there with other sessions', so BaseCommit..EndCommit is not its own history; a run landing
 // on its own branch, and a dag child in its own worktree, keep the plain range.
-func landsOnCheckout(run *waveobj.Run) bool {
+func LandsOnCheckout(run *waveobj.Run) bool {
 	return run.DagORef != "" && run.TaskId == "" && run.LandPath == ""
 }
 
-// laneMergeCommits is the set of squash commits run's dag landed, the commit stamped on each task's worker run.
+// LaneMergeCommits is the set of squash commits run's dag landed, the commit stamped on each task's worker run.
 // A commit the lead made itself is not in it: a commit carries no mark of the run that made it.
-func laneMergeCommits(ctx context.Context, run *waveobj.Run) map[string]bool {
+func LaneMergeCommits(ctx context.Context, run *waveobj.Run) map[string]bool {
 	shas := map[string]bool{}
 	for _, r := range DagChildRuns(ctx, run.ChannelOID, run.DagORef, run.ID) {
 		if r.EndCommit != "" {
@@ -662,9 +662,9 @@ func SealEvidence(ctx context.Context, run *waveobj.Run) error {
 	var gerr error
 	if run.EndCommit != "" && run.EndCommit != run.BaseCommit {
 		rangeChanges := gitinfo.GetRangeChanges
-		if landsOnCheckout(run) {
+		if LandsOnCheckout(run) {
 			rangeChanges = func(ctx context.Context, cwd, from, to string) (*gitinfo.Changes, error) {
-				merges := laneMergeCommits(ctx, run)
+				merges := LaneMergeCommits(ctx, run)
 				return gitinfo.GetCommitsChanges(ctx, cwd, from, to, func(sha string) bool { return merges[sha] })
 			}
 		}

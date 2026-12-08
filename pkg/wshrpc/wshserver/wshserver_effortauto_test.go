@@ -536,13 +536,15 @@ func TestFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	cases := []struct {
-		landing, state, status string
+		name, landing, state, status string
+		filed                        bool // report data sent; an older wsh sends none
 	}{
-		{effortauto.Landing_Branch, waveobj.EffortAuto_Review, "active"},
-		{effortauto.Landing_Main, waveobj.EffortAuto_Done, "done"},
+		{"branch", effortauto.Landing_Branch, waveobj.EffortAuto_Review, "active", true},
+		{"main", effortauto.Landing_Main, waveobj.EffortAuto_Done, "done", true},
+		{"no report data", effortauto.Landing_Main, waveobj.EffortAuto_Done, "done", false},
 	}
 	for _, c := range cases {
-		t.Run(c.landing, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			oid := uuid.NewString()
 			tabId, block := seedConductorTab(t, oid, nil)
 			e := &waveobj.Effort{OID: oid, Title: "Finishing", Chunks: []waveobj.EffortChunk{{Label: "a", Status: "done"}},
@@ -565,12 +567,32 @@ func TestFinish(t *testing.T) {
 			}
 
 			finish.SourceBlock = block
+			// the initiative has one chunk, so #2 is out of range
+			finish.ReportData = &waveobj.EffortReport{Done: []waveobj.EffortReportClause{{Text: "shipped", Refs: []string{"#2"}}}}
+			if err := autoAction(t, finish); err == nil || !strings.Contains(err.Error(), "done[1] refs[1]") {
+				t.Fatalf("err = %v, want a refusal naming done[1] refs[1]", err)
+			}
+			if a := mustEffort(t, oid).Autonomy; a.State != waveobj.EffortAuto_Auto || a.Report != "" || a.Summary != "" || a.ReportData != nil {
+				t.Fatalf("a refused finish stored %+v", a)
+			}
+
+			finish.ReportData = nil
+			if c.filed {
+				finish.ReportData = &waveobj.EffortReport{Done: []waveobj.EffortReportClause{{Text: "shipped", Refs: []string{"#1"}}}}
+			}
+			before := time.Now().UnixMilli()
 			if err := autoAction(t, finish); err != nil {
 				t.Fatal(err)
 			}
 			got := mustEffort(t, oid)
 			if got.Autonomy.State != c.state || got.Status != c.status || got.Autonomy.Summary != "all landed" {
 				t.Fatalf("finish left state %s status %s summary %q", got.Autonomy.State, got.Status, got.Autonomy.Summary)
+			}
+			switch data := got.Autonomy.ReportData; {
+			case !c.filed && data != nil:
+				t.Fatalf("a finish with no report data stored %+v", data)
+			case c.filed && (data == nil || data.Ts < before || data.Done[0].Text != "shipped"):
+				t.Fatalf("stored report data %+v, want it stamped from %d", data, before)
 			}
 			b, err := os.ReadFile(got.Autonomy.Report)
 			if err != nil || string(b) != "# What landed\n" || got.Autonomy.Report == report {

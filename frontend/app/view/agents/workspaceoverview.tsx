@@ -27,6 +27,7 @@ import type { AgentsViewModel } from "./agents";
 import { formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { isLiveRun } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
+import { ReportBody, ReportFooter, useConductorReport } from "./conductorreport";
 import {
     initiativeOverview,
     type InitiativeOverview,
@@ -172,12 +173,15 @@ export function InitiativeOverviewView({
     const now = useAtomValue(model.structuralNowAtom);
     const held = heldTo(effort);
     const openFile = (path: string) => openWorkspaceTab(agent.id, { kind: "file", path, line: null });
+    const report = useConductorReport(model, effort);
+    // the report's footer holds Merge, so the review card's pointer to it is not drawn beside it
+    const cards = report != null ? o.cards.filter((c) => c.kind !== "review") : o.cards;
     return (
         <div data-workspace-initiative={effort.oid} className="@container flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-[18px] py-[16px]">
                 <Header o={o} />
                 <AnimatePresence initial={false}>
-                    {o.cards.map((c) => (
+                    {cards.map((c) => (
                         <motion.div
                             key={cardKey(c)}
                             variants={cardVariants}
@@ -196,7 +200,19 @@ export function InitiativeOverviewView({
                         </motion.div>
                     ))}
                 </AnimatePresence>
-                {o.report != null ? <ReportCard report={o.report} onFile={openFile} /> : null}
+                {report != null ? (
+                    <div className="flex flex-none flex-col gap-3">
+                        <ReportBody
+                            model={model}
+                            effort={effort}
+                            report={report}
+                            host={{ onChunk: (n) => n !== open && onToggle(n), onFile: openFile }}
+                        />
+                        <ReportFooter model={model} effort={effort} report={report} inline />
+                    </div>
+                ) : o.report != null ? (
+                    <ReportCard report={o.report} onFile={openFile} />
+                ) : null}
                 {held != null ? <HeldToFold held={held} onOpenFile={openFile} /> : null}
                 <ChunkGroups
                     groups={o.groups}

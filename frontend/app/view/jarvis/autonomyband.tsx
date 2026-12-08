@@ -26,8 +26,8 @@ import {
 } from "./autonomymodel";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
+import { mergeEffort, mergeNotice } from "./effortmerge";
 import { openOrPeek, openTarget } from "./openref";
-import { LAND_STATE_LANDED, LAND_TIMEOUT_MS } from "./petactrun";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // how long a reopened conductor gets to reach the roster before its open is tried anyway
@@ -195,18 +195,7 @@ export function AutonomyBandView({
         report: () => a.report && fireAndForget(() => openFileInCode(model, a.report!)),
         // a merge that holds is not a failed call: the band turns to the hold and says why
         merge: () =>
-            send("Merge", async () => {
-                const result = await RpcApi.EffortMergeCommand(
-                    TabRpcClient,
-                    { effortoid: effort.oid },
-                    { timeout: LAND_TIMEOUT_MS }
-                );
-                briefUndo.notify(
-                    result?.state === LAND_STATE_LANDED
-                        ? `Merged · ${effort.title}`
-                        : ["Merge held", result?.reason].filter(Boolean).join(" · ")
-                );
-            }),
+            send("Merge", async () => briefUndo.notify(mergeNotice(await mergeEffort(effort.oid), effort.title))),
     };
 
     return (

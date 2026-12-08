@@ -522,6 +522,12 @@ func EffortAutoCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortAutoData, opt
 	return resp, err
 }
 
+// command "effortchangemap", wshserver.EffortChangeMapCommand
+func EffortChangeMapCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortChangeMapData, opts *wshrpc.RpcOpts) (*wshrpc.EffortChangeMap, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.EffortChangeMap](w, "effortchangemap", data, opts)
+	return resp, err
+}
+
 // command "effortcreate", wshserver.EffortCreateCommand
 func EffortCreateCommand(w *wshutil.WshRpc, data wshrpc.CommandEffortCreateData, opts *wshrpc.RpcOpts) (*wshrpc.CommandEffortCreateRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandEffortCreateRtnData](w, "effortcreate", data, opts)

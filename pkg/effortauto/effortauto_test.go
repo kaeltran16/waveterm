@@ -180,6 +180,110 @@ func TestStandingRefusals(t *testing.T) {
 	}
 }
 
+const reportChunks = 3
+
+func finishFacts(r *waveobj.EffortReport) Facts {
+	return Facts{Chunks: reportChunks, Now: now, ReportData: r}
+}
+
+// fullReport fills every field of the filed data, each at a value the check allows.
+func fullReport() *waveobj.EffortReport {
+	return &waveobj.EffortReport{
+		Done:    []waveobj.EffortReportClause{{Text: "it ships", Refs: []string{"#1", "#3", "run:9c1e-42", "abc1234"}, Reading: "on main"}},
+		Calls:   []waveobj.EffortReportCall{{Text: "cut the cache", Why: "measured", Refs: []string{strings.Repeat("A1", 20)}}},
+		Guards:  []waveobj.EffortReportGuard{{Clause: "no new pages", Guard: "a test", Status: "ok"}, {Clause: "c", Guard: "g", Status: "caught"}},
+		Metrics: []waveobj.EffortReportMetric{{Label: "Final", Before: 10, After: 8, Unit: "s"}},
+		Spend:   &waveobj.EffortReportSpend{USD: 12.5, Budget: 20},
+		Jobs:    2,
+		Chunks:  []waveobj.EffortReportChunk{{N: 1, Name: "types", USD: 1}, {N: 3, Name: "views"}},
+		Left:    []waveobj.EffortReportNote{{Text: "rebuild", Warn: true}},
+	}
+}
+
+func TestFinishStoresATrimmedReport(t *testing.T) {
+	filed := &waveobj.EffortReport{Ts: 99, Done: []waveobj.EffortReportClause{{Text: " it ships ", Refs: []string{" #1 "}, Reading: " "}}}
+	a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main}
+	if _, err := Apply(&a, Action_Finish, finishFacts(filed)); err != nil {
+		t.Fatal(err)
+	}
+	want := &waveobj.EffortReport{Ts: now, Done: []waveobj.EffortReportClause{{Text: "it ships", Refs: []string{"#1"}}}}
+	if !reflect.DeepEqual(a.ReportData, want) {
+		t.Fatalf("stored %+v, want %+v", a.ReportData, want)
+	}
+	if filed.Ts != 99 || filed.Done[0].Text != " it ships " || filed.Done[0].Refs[0] != " #1 " {
+		t.Fatalf("the caller's report was changed: %+v", filed)
+	}
+}
+
+func TestReportRefusals(t *testing.T) {
+	long := func(n int) string { return strings.Repeat("é", n) }
+	cases := []struct {
+		name  string
+		spoil func(r *waveobj.EffortReport)
+		field string
+	}{
+		{"no done clause", func(r *waveobj.EffortReport) { r.Done = nil }, "done "},
+		{"empty clause", func(r *waveobj.EffortReport) { r.Done[0].Text = " " }, "done[1] text"},
+		{"clause over 200", func(r *waveobj.EffortReport) { r.Done[0].Text = long(201) }, "done[1] text"},
+		{"clause newline", func(r *waveobj.EffortReport) { r.Done[0].Text = "a\nb" }, "done[1] text"},
+		{"reading over 200", func(r *waveobj.EffortReport) { r.Done[0].Reading = long(201) }, "done[1] reading"},
+		{"empty call", func(r *waveobj.EffortReport) { r.Calls[0].Text = "" }, "calls[1] text"},
+		{"why over 200", func(r *waveobj.EffortReport) { r.Calls[0].Why = long(201) }, "calls[1] why"},
+		{"empty guard clause", func(r *waveobj.EffortReport) { r.Guards[1].Clause = "" }, "guards[2] clause"},
+		{"empty guard", func(r *waveobj.EffortReport) { r.Guards[0].Guard = "" }, "guards[1] guard"},
+		{"unknown guard status", func(r *waveobj.EffortReport) { r.Guards[0].Status = "fine" }, "guards[1] status"},
+		{"empty metric label", func(r *waveobj.EffortReport) { r.Metrics[0].Label = "" }, "metrics[1] label"},
+		{"unit over 8", func(r *waveobj.EffortReport) { r.Metrics[0].Unit = long(9) }, "metrics[1] unit"},
+		{"negative spend", func(r *waveobj.EffortReport) { r.Spend.USD = -1 }, "spend usd"},
+		{"negative budget", func(r *waveobj.EffortReport) { r.Spend.Budget = -1 }, "spend budget"},
+		{"negative jobs", func(r *waveobj.EffortReport) { r.Jobs = -1 }, "jobs"},
+		{"chunk 0", func(r *waveobj.EffortReport) { r.Chunks[0].N = 0 }, "chunks[1] n"},
+		{"chunk past the total", func(r *waveobj.EffortReport) { r.Chunks[1].N = reportChunks + 1 }, "chunks[2] n"},
+		{"chunk named twice", func(r *waveobj.EffortReport) { r.Chunks[1].N = 1 }, "chunks[2] n"},
+		{"empty chunk name", func(r *waveobj.EffortReport) { r.Chunks[0].Name = "" }, "chunks[1] name"},
+		{"negative chunk usd", func(r *waveobj.EffortReport) { r.Chunks[0].USD = -0.5 }, "chunks[1] usd"},
+		{"empty note", func(r *waveobj.EffortReport) { r.Left[0].Text = "" }, "left[1] text"},
+		{"21 done clauses", func(r *waveobj.EffortReport) { r.Done = slices.Repeat(r.Done, 21) }, "done "},
+		{"21 calls", func(r *waveobj.EffortReport) { r.Calls = slices.Repeat(r.Calls, 21) }, "calls "},
+		{"21 guards", func(r *waveobj.EffortReport) { r.Guards = slices.Repeat(r.Guards[:1], 21) }, "guards "},
+		{"21 metrics", func(r *waveobj.EffortReport) { r.Metrics = slices.Repeat(r.Metrics, 21) }, "metrics "},
+		{"21 chunks", func(r *waveobj.EffortReport) { r.Chunks = slices.Repeat(r.Chunks[:1], 21) }, "chunks "},
+		{"21 notes", func(r *waveobj.EffortReport) { r.Left = slices.Repeat(r.Left, 21) }, "left "},
+		{"7 refs", func(r *waveobj.EffortReport) { r.Done[0].Refs = slices.Repeat([]string{"#1"}, 7) }, "done[1] refs"},
+		{"empty ref", func(r *waveobj.EffortReport) { r.Done[0].Refs = []string{""} }, "done[1] refs[1]"},
+		{"chunk ref 0", func(r *waveobj.EffortReport) { r.Done[0].Refs = []string{"#0"} }, "done[1] refs[1]"},
+		{"chunk ref past the total", func(r *waveobj.EffortReport) { r.Calls[0].Refs = []string{"#4"} }, "calls[1] refs[1]"},
+		{"signed chunk ref", func(r *waveobj.EffortReport) { r.Calls[0].Refs = []string{"#+1"} }, "calls[1] refs[1]"},
+		{"run ref with no id", func(r *waveobj.EffortReport) { r.Guards[0].Refs = []string{"run:"} }, "guards[1] refs[1]"},
+		{"sha of 6", func(r *waveobj.EffortReport) { r.Metrics[0].Refs = []string{"abc123"} }, "metrics[1] refs[1]"},
+		{"sha of 41", func(r *waveobj.EffortReport) { r.Chunks[0].Refs = []string{strings.Repeat("a", 41)} }, "chunks[1] refs[1]"},
+		{"not hex", func(r *waveobj.EffortReport) { r.Left[0].Refs = []string{"abc1234", "report.md"} }, "left[1] refs[2]"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := fullReport()
+			c.spoil(r)
+			a := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main}
+			_, err := Apply(&a, Action_Finish, finishFacts(r))
+			if err == nil || !strings.HasPrefix(err.Error(), "EC-AUTO-REPORT: "+c.field) {
+				t.Fatalf("err = %v, want EC-AUTO-REPORT naming %q", err, c.field)
+			}
+			if a.State != waveobj.EffortAuto_Auto || a.ReportData != nil {
+				t.Fatalf("a refused finish left state %s data %+v", a.State, a.ReportData)
+			}
+		})
+	}
+	// everything the grammar and the limits allow passes
+	atLimits := fullReport()
+	atLimits.Done = slices.Repeat([]waveobj.EffortReportClause{{Text: long(200), Reading: long(200), Refs: slices.Repeat([]string{"#3"}, 6)}}, 20)
+	atLimits.Metrics[0].Unit = long(8)
+	for name, r := range map[string]*waveobj.EffortReport{"every field": fullReport(), "at the limits": atLimits} {
+		if _, err := Apply(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Action_Finish, finishFacts(r)); err != nil {
+			t.Fatalf("%s was refused: %v", name, err)
+		}
+	}
+}
+
 func TestStartRefusesAnInitiativeAlreadyInTheMode(t *testing.T) {
 	got, err := Start(nil, " the goal ", "", now)
 	if err != nil {

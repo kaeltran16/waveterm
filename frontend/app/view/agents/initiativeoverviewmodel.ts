@@ -100,8 +100,9 @@ const MARKER: Record<ChunkTone, OverviewMarker> = {
 const AGENT_TEXT: Record<AgentVM["state"], string> = { working: "Working", asking: "Asks you", idle: "Idle" };
 
 const newestFirst = (a: ChunkWorkRef, b: ChunkWorkRef) => b.ts - a.ts;
-const runIdOf = (ref: ChunkWorkRef) => (ref.oref.startsWith(RUN_PREFIX) ? ref.oref.slice(RUN_PREFIX.length) : null);
-const agentIdOf = (ref: ChunkWorkRef) =>
+export const runIdOf = (ref: ChunkWorkRef) =>
+    ref.oref.startsWith(RUN_PREFIX) ? ref.oref.slice(RUN_PREFIX.length) : null;
+export const agentIdOf = (ref: ChunkWorkRef) =>
     ref.oref.startsWith(AGENT_PREFIX) ? ref.oref.slice(AGENT_PREFIX.length) : null;
 const yours = (wait: RunWait | null) => wait?.owner === "you";
 
@@ -154,7 +155,7 @@ const newestChunkDone = (e: Effort, labels: Set<string>): number | null =>
         .reduce<number | null>((max, ev) => Math.max(max ?? ev.ts, ev.ts), null);
 
 // from the earliest work ref to the newest chunk-done; null with either missing
-function workSpan(e: Effort, chunks: EffortChunk[]): number | null {
+export function workSpan(e: Effort, chunks: EffortChunk[]): number | null {
     const refs = chunks.flatMap((c) => c.workrefs ?? []);
     const end = newestChunkDone(e, new Set(chunks.map((c) => c.label)));
     if (refs.length === 0 || end == null) {
