@@ -1,5 +1,5 @@
 import { globalStore } from "@/app/store/jotaiStore";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import type { BrainstormFile, BuilderCheckView } from "./brainstormmodel";
 import { brainstormAnswersAtom, brainstormsAtom, type BrainstormState } from "./brainstormstore";
@@ -24,6 +24,12 @@ import {
     transcriptLook,
     viewModeAtom,
 } from "./renderedmode";
+
+const agentPrompt = vi.fn(async (..._: unknown[]) => {});
+vi.mock("@/app/store/wshclientapi", () => ({
+    RpcApi: { AgentPromptCommand: (...a: unknown[]) => agentPrompt(...a) },
+}));
+vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 const agent = (over: Partial<AgentVM> = {}): AgentVM => ({
     id: "tab-1",
@@ -416,6 +422,14 @@ describe("sendRoutedLine", () => {
         await sendRoutedLine(AGENT, { kind: "line", hint: true }, "Why daily?", fake, 6000);
         expect(fake.sent).toEqual([["blk-9", "Why daily?"]]);
         expect(records()).toHaveLength(before);
+    });
+    // after the person's Stop the engine drops a mod's prompts until they type, so a line sent over the mod's
+    // stream cleared the box and never reached the agent
+    it("goes as the person's own typed prompt, not over the mod's stream", async () => {
+        put({ ...BS_FILE, done: false, question: Q5 });
+        agentPrompt.mockClear();
+        await sendRoutedLine(AGENT, { kind: "talk", n: 5 }, "Keep it", undefined, 7000);
+        expect(agentPrompt.mock.calls).toEqual([[{}, { blockid: "blk-9", text: "Keep it", person: true }]]);
     });
 });
 

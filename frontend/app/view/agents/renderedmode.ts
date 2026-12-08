@@ -19,7 +19,7 @@ import {
     shownFile,
     type BuilderCheckView,
 } from "./brainstormmodel";
-import { sendBrainstorm } from "./brainstormsend";
+import { sendBrainstorm, typedPromptIO, type PromptIO } from "./brainstormsend";
 import type { BrainstormState } from "./brainstormstore";
 import { isFinalStageId } from "./finalstage";
 import { AUTONOMY_KICKOFF } from "./kickoffmodel";
@@ -197,12 +197,12 @@ export function answersLabel(box: ComposerBox, filled: boolean): string | null {
 }
 
 // a routed line goes as the pane's own answer, so waiting picks ride along and a running judge stops; the answer is
-// recorded as picked here
+// recorded as picked here. It is still the person's typed line, so it is typed (typedPromptIO)
 export function sendRoutedLine(
     agent: AgentVM,
     route: BrainstormRoute,
     text: string,
-    io?: Parameters<typeof sendBrainstorm>[2],
+    io: PromptIO = typedPromptIO,
     now: number = Date.now()
 ): Promise<void> {
     return sendBrainstorm(

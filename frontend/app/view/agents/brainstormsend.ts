@@ -38,7 +38,7 @@ import {
 } from "./brainstormstore";
 import { routeDesign, tauriDesignAttach, type DesignAttach } from "./designroute";
 
-type PromptIO = {
+export type PromptIO = {
     prompt(blockId: string, text: string): Promise<void>;
     stopJudge(blockId: string): Promise<void>;
 };
@@ -52,6 +52,15 @@ const tauriPromptIO: PromptIO = {
     async stopJudge(blockId) {
         await RpcApi.BrainstormJudgeStopCommand(TabRpcClient, { blockid: blockId });
     },
+};
+
+// a line the person typed in the message box is typed into the terminal, as the box's other lines are: after the
+// person's Stop the engine drops a mod's prompts until they type, which would clear the box and lose the line
+export const typedPromptIO: PromptIO = {
+    async prompt(blockId, text) {
+        await RpcApi.AgentPromptCommand(TabRpcClient, { blockid: blockId, text, person: true });
+    },
+    stopJudge: tauriPromptIO.stopJudge,
 };
 
 // the answer a line gives the question open as Arc shows it, or null for a line that answers none (pushback, a guess)
