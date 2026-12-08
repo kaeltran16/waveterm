@@ -471,15 +471,18 @@ const kickoffCard = RBS_KIT.scenario(CARD_NAME, cardOpts, async (h, ctx, step) =
             h,
             `const E = await mod("app/view/jarvis/effortstore.ts");
             const oref = ${JSON.stringify(`effort:${effortId}`)};
-            const next = new Map(globalStore.get(E.effortDetailAtom));
-            const cur = next.get(oref);
-            if (cur == null) return false;
-            next.set(oref, { ...cur, autonomy: { state: "auto", conductor: ${JSON.stringify(`tab:${ctx.agentId}`)}, landing: "branch", kickoff: ${JSON.stringify(kickoffMd)}, baseline: ${CARD_CHUNKS.length} } });
-            globalStore.set(E.effortDetailAtom, next);
+            const before = globalStore.get(E.effortDetailAtom).get(oref);
+            if (before == null) return false;
             // the conductor binding reads the listed summary, so it must leave kickoff too or the done file still waits
             const D = await mod("app/view/agents/devmock.ts");
             globalStore.set(D.devMockEffortsAtom, (globalStore.get(D.devMockEffortsAtom) ?? []).map((s) =>
                 s.oref === oref ? { ...s, autonomy: { ...s.autonomy, state: "auto" }, updatedts: Date.now() } : s));
+            // the handoff adds the Conductor tab, whose mount refetches the server's copy (still in its kickoff), which
+            // would replace the handed-off detail: seed it once that refetch has landed
+            await until(() => globalStore.get(E.effortDetailAtom).get(oref) !== before, ${WAIT_MS});
+            const next = new Map(globalStore.get(E.effortDetailAtom));
+            next.set(oref, { ...next.get(oref), autonomy: { state: "auto", conductor: ${JSON.stringify(`tab:${ctx.agentId}`)}, landing: "branch", kickoff: ${JSON.stringify(kickoffMd)}, baseline: ${CARD_CHUNKS.length} } });
+            globalStore.set(E.effortDetailAtom, next);
             return true;`
         );
         const drawn = await polishWaitFor(h, `(${HANDED_OFF}?.innerText ?? "").includes("lands on")`, WAIT_MS);

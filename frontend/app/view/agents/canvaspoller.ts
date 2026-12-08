@@ -148,8 +148,9 @@ export const tauriCanvasIO: CanvasIO = {
     },
 };
 
-// A result that lands after the focus moved to another agent, or after the canvas was detached or re-attached
-// to another topic, is dropped rather than written over the newer state.
+// A result that lands after the focus moved to another agent, after the canvas was detached or re-attached, or
+// after its base was dropped or replaced, is dropped rather than written over the newer state: merged, it would put
+// back a dead base the poll then never asks wavesrv to replace.
 export async function pollAndMerge(
     model: AgentsViewModel,
     agentId: string,
@@ -161,7 +162,9 @@ export async function pollAndMerge(
     }
     const onScreen = globalStore.get(canvasWindowAtom) === agentId || paneShown(model, agentId) === "canvas";
     const patch = await pollCanvasOnce(s, io, Date.now(), onScreen);
-    updateCanvas(agentId, (cur) => (cur.topic === s.topic && cur.dir === s.dir ? mergePoll(cur, patch) : cur));
+    updateCanvas(agentId, (cur) =>
+        cur.topic === s.topic && cur.dir === s.dir && cur.base === s.base ? mergePoll(cur, patch) : cur
+    );
 }
 
 // the patch's viewed time comes from the poll's snapshot, so a mode switch that landed while it was reading is newer:

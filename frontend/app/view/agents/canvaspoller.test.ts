@@ -302,6 +302,16 @@ describe("pollAndMerge", () => {
         expect(getCanvas(AGENT).lastViewedMs).toBe(LATER);
     });
 
+    it("drops a read whose base was dropped while it was reading, so the next tick asks wavesrv again", async () => {
+        attached({ mode: "canvas" });
+        await pollAndMerge(
+            TERMINAL,
+            AGENT,
+            pollWith(() => updateCanvas(AGENT, (s) => ({ ...s, base: null, status: "probing" })))
+        );
+        expect(getCanvas(AGENT).base).toBeNull();
+    });
+
     it("records the canvas on screen as viewed at the poll's time when nothing else moved it", async () => {
         attached({ mode: "canvas", board: "States.dc.html", lastViewedMs: 7 });
         await pollAndMerge(
