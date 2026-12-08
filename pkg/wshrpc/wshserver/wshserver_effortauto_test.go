@@ -738,3 +738,54 @@ func TestLeaveMakesAnOrdinaryInitiativeAndClosesItsConductor(t *testing.T) {
 		})
 	}
 }
+
+func TestReopenGivesAClosedConductorBack(t *testing.T) {
+	closed := "tab:" + uuid.NewString()
+	cases := []struct {
+		name       string
+		a          waveobj.EffortAutonomy
+		workspace  string
+		wantReopen bool
+		wantErr    string
+	}{
+		{"done, its tab closed", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed, Session: "sess-1"}, "ws-1", true, ""},
+		{"its tab still open", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Session: "sess-1"}, "ws-1", false, ""},
+		{"closed before its session was recorded", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed}, "ws-1", false, "EC-AUTO-REOPEN"},
+		{"no workspace to open it in", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed, Session: "sess-1"}, "", false, "EC-AUTO-WORKSPACE"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stubConductor(t, nil)
+			var reopened []string
+			prev := reopenConductor
+			reopenConductor = func(_ context.Context, oid, workspaceId string) (string, error) {
+				reopened = append(reopened, oid+" "+workspaceId)
+				return uuid.NewString(), nil
+			}
+			t.Cleanup(func() { reopenConductor = prev })
+			e := autoEffort(t, c.a, 1)
+
+			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Reopen, WorkspaceId: c.workspace})
+			if c.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+					t.Fatalf("err = %v, want %s", err, c.wantErr)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			a := mustEffort(t, e.OID).Autonomy
+			if !c.wantReopen {
+				if len(reopened) != 0 || a.Conductor != e.Autonomy.Conductor {
+					t.Fatalf("reopened %q, conductor %q; want neither changed", reopened, a.Conductor)
+				}
+				return
+			}
+			if !slices.Equal(reopened, []string{e.OID + " ws-1"}) {
+				t.Fatalf("reopened %q", reopened)
+			}
+			if a.Conductor == closed || !strings.HasPrefix(a.Conductor, "tab:") || a.State != c.a.State {
+				t.Fatalf("conductor %q in state %s, want the reopened tab and the state kept", a.Conductor, a.State)
+			}
+		})
+	}
+}

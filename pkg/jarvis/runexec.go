@@ -81,7 +81,7 @@ const ResumeNudge = "The app restarted or your process stopped mid-task. Check t
 
 // ResumeWorkerArgs is the command line that reopens a run worker's session, launched with --session-id
 // sessionId, and nudges it on: the runtime's resume flag, the worker's launch flags, then nudge as the prompt.
-// An empty runtime is a legacy run, which is claude.
+// An empty nudge opens the session at its prompt. An empty runtime is a legacy run, which is claude.
 func ResumeWorkerArgs(runtime, sessionId string, baseArgs []string, nudge string) ([]string, bool) {
 	var flag string
 	switch runtime {
@@ -93,6 +93,9 @@ func ResumeWorkerArgs(runtime, sessionId string, baseArgs []string, nudge string
 		return nil, false
 	}
 	args := append([]string{flag, sessionId}, baseArgs...)
+	if nudge == "" {
+		return args, true
+	}
 	return append(args, nudge), true
 }
 

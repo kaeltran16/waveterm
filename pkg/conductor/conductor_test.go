@@ -146,6 +146,52 @@ func TestStartOpensTheConductorsTabWithItsLaunchPrompt(t *testing.T) {
 	}
 }
 
+func TestReopenResumesTheClosedConductorsSession(t *testing.T) {
+	f := fake(t)
+	ctx := context.Background()
+	prev := projectDir
+	dir := t.TempDir()
+	projectDir = func(string) string { return dir }
+	t.Cleanup(func() { projectDir = prev })
+	ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.conductor(t, false)
+	if err := effortstore.Update(ctx, s.oid, func(e *waveobj.Effort) error {
+		e.Project = "proj"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Reopen(ctx, s.oid, ws.OID); err == nil || !strings.Contains(err.Error(), "not recorded") {
+		t.Fatalf("Reopen with no recorded session: err = %v", err)
+	}
+	s.edit(t, func(a *waveobj.EffortAutonomy) { a.State, a.Session = waveobj.EffortAuto_Done, "sess-old" })
+
+	tabId, err := Reopen(ctx, s.oid, ws.OID)
+	if err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, tabId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: tab.BlockIds[0]}) })
+	if got := tab.Meta.GetString(waveobj.MetaKey_SessionConductor, ""); got != "effort:"+s.oid {
+		t.Errorf("tab is the conductor of %q, want effort:%s", got, s.oid)
+	}
+	m := blockMeta(t, tab.BlockIds[0])
+	args := m.GetStringList(waveobj.MetaKey_CmdArgs)
+	if len(args) < 2 || args[0] != "--resume" || args[1] != "sess-old" || m.GetString(agentworker.MetaSessionId, "") != "sess-old" {
+		t.Fatalf("launched %q (session %q), want a resume of sess-old", args, m.GetString(agentworker.MetaSessionId, ""))
+	}
+	// it opens at its prompt: nothing is sent, so nothing is spent until the user types
+	if slices.ContainsFunc(args, func(a string) bool { return strings.Contains(a, conductorSkill) }) {
+		t.Fatalf("launched %q with a prompt", args)
+	}
+}
+
 func TestStartRefusesWithoutAProjectFolderOrTheMode(t *testing.T) {
 	fake(t)
 	ctx := context.Background()
@@ -186,6 +232,7 @@ func TestClosingTheConductorsTab(t *testing.T) {
 		{name: "idle at the usage limit", state: waveobj.EffortAuto_Usage, session: atPrompt, wantState: waveobj.EffortAuto_Usage, wantOpen: true},
 		{name: "in its kickoff", state: waveobj.EffortAuto_Kickoff, session: atPrompt, wantState: waveobj.EffortAuto_Paused},
 		{name: "waiting on the user's check-in", state: waveobj.EffortAuto_CheckIn, session: atPrompt, wantState: waveobj.EffortAuto_CheckIn},
+		{name: "done", state: waveobj.EffortAuto_Done, session: stopped, wantState: waveobj.EffortAuto_Done},
 		{name: "a stale tab of a replaced conductor", state: waveobj.EffortAuto_Auto, session: atPrompt, replaced: true, wantState: waveobj.EffortAuto_Auto},
 	}
 	for _, c := range cases {
@@ -236,6 +283,10 @@ func TestClosingTheConductorsTab(t *testing.T) {
 			}
 			if open := e.Autonomy.Conductor == "" && e.Autonomy.Workspace == ws.OID; open != c.wantOpen {
 				t.Fatalf("conductor %q, workspace %q: open to a new conductor = %v, want %v", e.Autonomy.Conductor, e.Autonomy.Workspace, open, c.wantOpen)
+			}
+			// kept so the closed conductor can be reopened; a stale tab's session is not the initiative's
+			if want := map[bool]string{false: "sess-" + s.oid[:8], true: ""}[c.replaced]; e.Autonomy.Session != want {
+				t.Fatalf("session = %q, want %q", e.Autonomy.Session, want)
 			}
 		})
 	}

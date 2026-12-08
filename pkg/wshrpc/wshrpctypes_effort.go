@@ -38,7 +38,7 @@ type CommandEffortCreateData struct {
 // CommandEffortAutoData is one action on an initiative's Autonomy record.
 type CommandEffortAutoData struct {
 	EffortOID string `json:"effortoid"`
-	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | standing | ack | leave
+	Action    string `json:"action"` // start | handoff | pause | resume | keepgoing | stop | finish | standing | ack | leave | reopen
 	// start
 	WorkspaceId string `json:"workspaceid,omitempty"`
 	Runtime     string `json:"runtime,omitempty"`

@@ -47,32 +47,59 @@ var projectDir = func(name string) string {
 // with the initiative (session:conductor, session:effort); the launch prompt names it and the skill to load, and
 // prompt, when given, is added to it. runtime "" is claude.
 func Start(ctx context.Context, effortOID, workspaceId, runtime, prompt string) (string, error) {
-	e, err := effortstore.Get(ctx, effortOID)
+	e, cwd, err := loadForStart(ctx, effortOID)
 	if err != nil {
 		return "", err
 	}
+	return agentworker.StartSession(ctx, sessionStart(e, cwd, workspaceId, runtime, launchPrompt(e, prompt), ""))
+}
+
+// Reopen opens a conductor tab for the initiative that resumes the session of the conductor whose tab closed last
+// (Autonomy.Session), at its prompt, and returns the tab's id.
+func Reopen(ctx context.Context, effortOID, workspaceId string) (string, error) {
+	e, cwd, err := loadForStart(ctx, effortOID)
+	if err != nil {
+		return "", err
+	}
+	if e.Autonomy.Session == "" {
+		return "", fmt.Errorf("the session of initiative %s's conductor was not recorded when its tab closed", e.OID)
+	}
+	return agentworker.StartSession(ctx, sessionStart(e, cwd, workspaceId, e.Autonomy.Harness, "", e.Autonomy.Session))
+}
+
+// loadForStart is an autonomous initiative and the folder its conductor runs in.
+func loadForStart(ctx context.Context, effortOID string) (*waveobj.Effort, string, error) {
+	e, err := effortstore.Get(ctx, effortOID)
+	if err != nil {
+		return nil, "", err
+	}
 	if e.Autonomy == nil {
-		return "", fmt.Errorf("initiative %s is not autonomous", e.OID)
+		return nil, "", fmt.Errorf("initiative %s is not autonomous", e.OID)
 	}
 	if e.Project == "" {
-		return "", fmt.Errorf("initiative %s names no project to start its conductor in", e.OID)
+		return nil, "", fmt.Errorf("initiative %s names no project to start its conductor in", e.OID)
 	}
 	cwd := projectDir(e.Project)
 	if cwd == "" {
-		return "", fmt.Errorf("project %q has no registered folder to start the conductor in", e.Project)
+		return nil, "", fmt.Errorf("project %q has no registered folder to start the conductor in", e.Project)
 	}
+	return e, cwd, nil
+}
+
+// sessionStart is a conductor's session, tagged with its initiative (session:conductor, session:effort).
+func sessionStart(e *waveobj.Effort, cwd, workspaceId, runtime, prompt, resume string) agentworker.SessionStart {
 	if runtime == "" {
 		runtime = defaultHarness
 	}
 	ref := waveobj.MakeORef(waveobj.OType_Effort, e.OID).String()
-	return agentworker.StartSession(ctx, agentworker.SessionStart{
-		WorkspaceId: workspaceId, Cwd: cwd, Harness: runtime, Name: "Conductor: " + e.Title, Prompt: launchPrompt(e, prompt),
+	return agentworker.SessionStart{
+		WorkspaceId: workspaceId, Cwd: cwd, Harness: runtime, Name: "Conductor: " + e.Title, Prompt: prompt, Resume: resume,
 		TabMeta: waveobj.MetaMapType{
 			waveobj.MetaKey_SessionConductor: ref,
 			waveobj.MetaKey_SessionEffort:    ref,
 			waveobj.MetaKey_SessionProject:   e.Project,
 		},
-	})
+	}
 }
 
 // launchPrompt names the initiative, says whether the kickoff is fresh or for what is left (the chunks not done),
@@ -141,11 +168,16 @@ func tabClosed(ctx context.Context, tabId string) {
 		return
 	}
 	ref := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
-	workspaceId := ""
+	workspaceId, sessionId := "", ""
 	// mu is not held: a delivery that starts a conductor and is refused closes its tab, which comes here
-	if s := sessionOf(ctx, ref); s != nil && atRest(ctx, s) {
-		if workspaceId, err = wstore.DBFindWorkspaceForTabId(ctx, tabId); err != nil {
-			log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
+	if s := sessionOf(ctx, ref); s != nil {
+		if block, err := wstore.DBGet[*waveobj.Block](ctx, s.blockId); err == nil && block != nil {
+			sessionId = block.Meta.GetString(agentworker.MetaSessionId, "")
+		}
+		if atRest(ctx, s) {
+			if workspaceId, err = wstore.DBFindWorkspaceForTabId(ctx, tabId); err != nil {
+				log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
+			}
 		}
 	}
 	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
@@ -153,11 +185,16 @@ func tabClosed(ctx context.Context, tabId string) {
 		if e.Autonomy == nil || e.Autonomy.Conductor != ref {
 			return errNotPausable
 		}
+		recorded := sessionId != "" && e.Autonomy.Session != sessionId
+		if recorded {
+			e.Autonomy.Session = sessionId
+		}
 		if workspaceId != "" && (e.Autonomy.State == waveobj.EffortAuto_Auto || e.Autonomy.State == waveobj.EffortAuto_Usage) {
 			e.Autonomy.Conductor, e.Autonomy.Workspace = "", workspaceId
 			return nil
 		}
-		if _, err := effortauto.ApplyTo(e, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil {
+		// a state the close cannot pause (one waiting on the user, or done) keeps its state
+		if _, err := effortauto.ApplyTo(e, effortauto.Action_Pause, effortauto.Facts{Now: nowMs()}); err != nil && !recorded {
 			return errNotPausable
 		}
 		return nil

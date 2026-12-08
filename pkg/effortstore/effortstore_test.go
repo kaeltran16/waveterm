@@ -79,6 +79,10 @@ func TestCreateDefaults(t *testing.T) {
 	if err := Create(context.Background(), &waveobj.Effort{OID: "fixed-oid", Title: "dup"}); err == nil {
 		t.Fatal("creating an existing oid succeeded")
 	}
+	// a plan not made yet reads as no chunks, never null: the frontend's Hub tab crashed reading null chunks
+	if got, err := Get(context.Background(), e.OID); err != nil || got.Chunks == nil {
+		t.Fatalf("Get of an effort created without chunks: chunks %v, err %v; want an empty list", got.Chunks, err)
+	}
 }
 
 func TestUpdateBumpsVersionAndTs(t *testing.T) {

@@ -945,6 +945,7 @@ type EffortAutonomy struct {
 	PausedTs     int64    `json:"pausedts,omitempty"`
 	Conductor    string   `json:"conductor,omitempty"` // "tab:<id>"; "" while its tab is closed and Workspace is set
 	Workspace    string   `json:"workspace,omitempty"` // where an idle conductor's tab was closed, and its replacement opens
+	Session      string   `json:"session,omitempty"`   // the session of the conductor whose tab closed last, which reopen resumes
 	Harness      string   `json:"harness,omitempty"`
 	Goal         string   `json:"goal,omitempty"`
 	Landing      string   `json:"landing,omitempty"` // "branch" | "main"

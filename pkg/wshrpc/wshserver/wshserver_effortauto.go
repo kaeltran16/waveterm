@@ -34,6 +34,9 @@ const (
 // startConductor opens an initiative's conductor tab; a var so tests start no session.
 var startConductor = conductor.Start
 
+// reopenConductor opens a tab resuming the session of an initiative's closed conductor; a var for the same reason.
+var reopenConductor = conductor.Reopen
+
 // startLock makes one press at a time start an initiative's conductor, its first or the one replacing a closed one,
 // from reading that it has none to recording the new one.
 var startLock sync.Mutex
@@ -60,6 +63,8 @@ func (ws *WshServer) EffortAutoCommand(ctx context.Context, data wshrpc.CommandE
 		return standingAutonomy(ctx, data)
 	case effortauto.Action_Leave:
 		return leaveAutonomy(ctx, data.EffortOID)
+	case effortauto.Action_Reopen:
+		return reopenAutonomy(ctx, data.EffortOID, data.WorkspaceId)
 	}
 	return actOnAutonomy(ctx, data.EffortOID, data.Action, func(context.Context) (string, error) {
 		if data.WorkspaceId == "" {
@@ -100,6 +105,50 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 	return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) {
 		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
 	})
+}
+
+// reopenAutonomy gives an initiative whose conductor's tab was closed that conductor back: a tab in workspaceId resuming
+// its session, recorded as the conductor. One whose tab is open is returned as it is.
+func reopenAutonomy(ctx context.Context, oid, workspaceId string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	startLock.Lock()
+	defer startLock.Unlock()
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	if e.Autonomy == nil {
+		return nil, fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
+	}
+	if !conductorClosed(ctx, e) {
+		return &wshrpc.CommandEffortMutateRtnData{Effort: e}, nil
+	}
+	if e.Autonomy.Session == "" {
+		return nil, fmt.Errorf("EC-AUTO-REOPEN: the conductor's session was not recorded when its tab closed, so it cannot be reopened")
+	}
+	if workspaceId == "" {
+		return nil, fmt.Errorf("EC-AUTO-WORKSPACE: workspaceid is required to reopen the conductor")
+	}
+	tabId, err := reopenConductor(ctx, oid, workspaceId)
+	if err != nil {
+		return nil, fmt.Errorf("reopening the conductor: %w", err)
+	}
+	var updated *waveobj.Effort
+	err = effortstore.Update(ctx, oid, func(s *waveobj.Effort) error {
+		if s.Autonomy == nil {
+			return fmt.Errorf("%w: the initiative left the mode while its conductor reopened (tab %s)", effortauto.ErrState, tabId)
+		}
+		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		updated = s
+		return nil
+	})
+	if err != nil {
+		// unrecorded, it would be a conductor nothing feeds or stops
+		if cerr := closeConductorTab(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); cerr != nil {
+			log.Printf("effort %s: closing the unrecorded reopened conductor %s: %v", oid, tabId, cerr)
+		}
+		return nil, err
+	}
+	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
 }
 
 // conductorClosed reports an autonomous initiative whose conductor's tab was closed.

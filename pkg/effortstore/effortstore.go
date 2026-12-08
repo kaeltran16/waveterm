@@ -358,6 +358,11 @@ func Delete(ctx context.Context, oid string) error {
 func clone(e *waveobj.Effort) *waveobj.Effort {
 	c := *e
 	c.Chunks = slices.Clone(e.Chunks)
+	// an initiative has no chunks until it is planned (a conductor's, through its kickoff); nil would reach the
+	// frontend as null, which its Effort type does not allow
+	if c.Chunks == nil {
+		c.Chunks = []waveobj.EffortChunk{}
+	}
 	for i := range c.Chunks {
 		c.Chunks[i].WorkRefs = slices.Clone(c.Chunks[i].WorkRefs)
 		c.Chunks[i].Notes = slices.Clone(c.Chunks[i].Notes)

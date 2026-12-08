@@ -26,10 +26,13 @@ import {
 } from "./autonomymodel";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
-import { openOrPeek } from "./openref";
+import { openOrPeek, openTarget } from "./openref";
 import { LAND_STATE_LANDED, LAND_TIMEOUT_MS } from "./petactrun";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// how long a reopened conductor gets to reach the roster before its open is tried anyway
+const REOPEN_LISTED_TIMEOUT_MS = 15_000;
+const TAB_PREFIX = "tab:";
 
 const BAND_TONE: Record<AutonomyBand["tone"], string> = {
     live: "border-accent/25 bg-accent/8",
@@ -70,6 +73,26 @@ function useSpent(oid: string, createdts: number): number | null {
     return spent?.oid === oid ? spent.usd : null;
 }
 
+const listed = (model: AgentsViewModel, tabId: string) => globalStore.get(model.agentsAtom).some((a) => a.id === tabId);
+
+// resolves once the agent in tabId is in the roster, or after the timeout: a tab the server just opened is listed
+// only once its first status arrives
+function whenListed(model: AgentsViewModel, tabId: string): Promise<void> {
+    return new Promise((resolve) => {
+        if (listed(model, tabId)) {
+            resolve();
+            return;
+        }
+        const done = () => {
+            clearTimeout(timer);
+            unsub();
+            resolve();
+        };
+        const timer = setTimeout(done, REOPEN_LISTED_TIMEOUT_MS);
+        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && done());
+    });
+}
+
 function BandMark({ band }: { band: AutonomyBand }) {
     if (band.mark === "live") {
         return <span className="h-1.5 w-1.5 flex-none rounded-full bg-accent ring-[3px] ring-accent/20" />;
@@ -106,7 +129,7 @@ export function AutonomyBandView({
         spent,
         now: Date.now(),
     });
-    const conductorTab = a.conductor?.startsWith("tab:") ? a.conductor.slice("tab:".length) : null;
+    const conductorTab = a.conductor?.startsWith(TAB_PREFIX) ? a.conductor.slice(TAB_PREFIX.length) : null;
 
     const send = (label: string, call: () => Promise<unknown>) => {
         setBusy(true);
@@ -129,6 +152,30 @@ export function AutonomyBandView({
                 workspaceid: globalStore.get(atoms.workspaceId),
             })
         );
+    // a conductor whose tab was closed is reopened in its own session first
+    const goToConductor = (tabId: string, e: React.MouseEvent) => {
+        if (listed(model, tabId)) {
+            fireAndForget(() => openOrPeek(model, { kind: "agent", tabId }, e));
+            return;
+        }
+        send("Reopen the conductor", async () => {
+            const rtn = await RpcApi.EffortAutoCommand(TabRpcClient, {
+                effortoid: effort.oid,
+                action: "reopen",
+                workspaceid: globalStore.get(atoms.workspaceId),
+            });
+            const conductor = rtn?.effort?.autonomy?.conductor ?? "";
+            if (!conductor.startsWith(TAB_PREFIX)) {
+                throw new Error("the initiative has no conductor to reopen");
+            }
+            const reopened = conductor.slice(TAB_PREFIX.length);
+            // the same tab is one the server still has open: nothing new to wait for
+            if (reopened !== tabId) {
+                await whenListed(model, reopened);
+            }
+            await openTarget(model, { kind: "agent", tabId: reopened });
+        });
+    };
     // it closes the conductor's tab, so it waits out the undo window first
     const leave = () =>
         briefUndo.schedule([], `Making manual · ${effort.title}`, async () => {
@@ -200,11 +247,10 @@ export function AutonomyBandView({
                     <button
                         type="button"
                         data-jarvis-autonomy-go
-                        title="Go to the conductor's session"
-                        onClick={(e) =>
-                            fireAndForget(() => openOrPeek(model, { kind: "agent", tabId: conductorTab }, e))
-                        }
-                        className={cn(SMALL_BTN, "flex-none font-mono")}
+                        disabled={busy}
+                        title="Go to the conductor's session; reopened if its tab was closed"
+                        onClick={(e) => goToConductor(conductorTab, e)}
+                        className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
                     >
                         Go to it
                     </button>

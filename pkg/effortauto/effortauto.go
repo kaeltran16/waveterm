@@ -30,6 +30,8 @@ const (
 	Action_Ack       = "ack"
 	// leave makes the initiative ordinary again from any state; the server drops the record, so Apply never sees it
 	Action_Leave = "leave"
+	// reopen resumes the session of a conductor whose tab was closed, in any state; the server handles it, as leave
+	Action_Reopen = "reopen"
 
 	Landing_Branch = "branch"
 	Landing_Main   = "main"

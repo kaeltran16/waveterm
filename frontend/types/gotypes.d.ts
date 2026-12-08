@@ -2706,6 +2706,7 @@ declare global {
         pausedts?: number;
         conductor?: string;
         workspace?: string;
+        session?: string;
         harness?: string;
         goal?: string;
         landing?: string;

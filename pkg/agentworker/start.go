@@ -118,13 +118,15 @@ const unattendedPermissionMode = "bypassPermissions"
 // harness and label the start sets.
 type SessionStart struct {
 	WorkspaceId, Cwd, Harness, Name, Prompt string
-	TabMeta                                 waveobj.MetaMapType
+	// Resume is a session id to reopen in the new tab instead of starting a new session; its Prompt may be empty
+	Resume  string
+	TabMeta waveobj.MetaMapType
 }
 
 // StartSession opens and starts an un-parented agent session through a worker's launch and memory admission, with
 // permission prompts skipped. Like Start it leaves nothing behind on a refusal.
 func StartSession(ctx context.Context, s SessionStart) (string, error) {
-	if strings.TrimSpace(s.Prompt) == "" {
+	if strings.TrimSpace(s.Prompt) == "" && s.Resume == "" {
 		return "", fmt.Errorf("the session's prompt is empty")
 	}
 	if s.WorkspaceId == "" || s.Cwd == "" {
@@ -138,13 +140,25 @@ func StartSession(ctx context.Context, s SessionStart) (string, error) {
 		return "", fmt.Errorf("snapshot store: not starting a session in %q, only inside %s", s.Cwd, wavebase.SnapshotScratchDir())
 	}
 	sessionId := uuid.NewString()
-	prompt, err := jarvis.LaunchPrompt(s.Prompt, sessionId)
-	if err != nil {
-		return "", err
+	if s.Resume != "" {
+		sessionId = s.Resume
+	}
+	prompt := s.Prompt
+	if prompt != "" {
+		if prompt, err = jarvis.LaunchPrompt(prompt, sessionId); err != nil {
+			return "", err
+		}
 	}
 	tabMeta := waveobj.MetaMapType{metaTabHarness: launch.Harness, waveobj.MetaKey_SessionLabel: s.Name}
 	maps.Copy(tabMeta, s.TabMeta)
 	blockMeta := workerBlockMeta(launch, s.Cwd, sessionId, prompt)
+	if s.Resume != "" {
+		args, ok := jarvis.ResumeWorkerArgs(launch.Harness, s.Resume, launch.BaseArgs, prompt)
+		if !ok {
+			return "", fmt.Errorf("harness %q cannot resume a session", launch.Harness)
+		}
+		blockMeta[waveobj.MetaKey_CmdArgs] = args
+	}
 	// no parent waits on it
 	delete(blockMeta, MetaNoticeOwed)
 	blockMeta[waveobj.MetaKey_CmdEnv] = longCacheEnv(blockMeta)
