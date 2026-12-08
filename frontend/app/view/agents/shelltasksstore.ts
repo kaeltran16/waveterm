@@ -155,14 +155,19 @@ export function shellTaskPollIds(trackedIds: string[], byId: Record<string, Shel
     return trackedIds.filter((id) => (byId[id]?.length ?? 0) > 0);
 }
 
-/** The last lines of a task's output file, trimmed for the output peek. A missing or unreadable file
- *  reads as no output rather than an error. */
-export async function readShellTaskOutput(path: string): Promise<string[]> {
+export interface ShellTaskOutput {
+    lines: string[];
+    modTs?: number; // the file's last write
+}
+
+/** The last lines of a task's output file, trimmed for the output peek, and when it was last written. A
+ *  missing or unreadable file reads as no output rather than an error. */
+export async function readShellTaskOutput(path: string): Promise<ShellTaskOutput> {
     try {
         const tr = await RpcApi.GetAgentTranscriptCommand(TabRpcClient, { path, maxlines: OUTPUT_TAIL_LINES });
-        return outputTail(tr.lines ?? []);
+        return { lines: outputTail(tr.lines ?? []), ...(tr.modts ? { modTs: tr.modts } : {}) };
     } catch {
-        return [];
+        return { lines: [] };
     }
 }
 

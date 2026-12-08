@@ -4,6 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import {
+    bufferedBy,
     clockTime,
     extractShellTasks,
     isStandingBy,
@@ -12,6 +13,7 @@ import {
     monitorOutputPath,
     monitorSubline,
     monitorTimeLeft,
+    outputFreshness,
     outputTail,
     redirectTarget,
     shellKillNote,
@@ -691,6 +693,42 @@ describe("redirectTarget", () => {
 
     it("leaves a relative target unresolved without a cwd", () => {
         expect(redirectTarget("task dev > out.log", undefined)).toBeUndefined();
+    });
+});
+
+describe("bufferedBy", () => {
+    it.each([
+        ['./build.sh 2>&1 | grep -vE "^\\[INFO\\] (Download|Copying)" ; echo "exit=${PIPESTATUS[0]}"', "grep"],
+        ["tsc --noEmit 2>&1 | tail -20; echo exit=$?", "tail"],
+        ["pytest -q 2>&1 |& sed -n '1,40p'", "sed"],
+        ["pytest 2>&1 | grep --line-buffered FAIL | tail -5", "tail"],
+        ["make | sort -u", "sort"],
+    ])("%s -> %s", (command, want) => {
+        expect(bufferedBy(command)).toBe(want);
+    });
+
+    it.each([
+        "task dev > /tmp/a.log 2>&1",
+        "pytest 2>&1 | grep --line-buffered FAIL",
+        "build | sed -u 's/a/b/'",
+        "tail -f /dev/null | task dev",
+        "build | tee /tmp/a.log",
+        "test -f x || grep -q y z",
+        'node -e "a | grep"',
+        "build | stdbuf -oL grep x",
+    ])("%s streams", (command) => {
+        expect(bufferedBy(command)).toBeUndefined();
+    });
+});
+
+describe("outputFreshness", () => {
+    const NOW = 1_000_000_000;
+    it.each([
+        [undefined, "live"],
+        [NOW - 59_000, "live"],
+        [NOW - 10 * 60_000, "no new output for 10m"],
+    ])("modTs %s -> %s", (modTs, want) => {
+        expect(outputFreshness(modTs, NOW)).toBe(want);
     });
 });
 

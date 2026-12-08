@@ -39,20 +39,22 @@ afterEach(() => {
 describe("readShellTaskOutput", () => {
     it("resolves to no lines when the file cannot be read", async () => {
         transcript.mockRejectedValue(new Error("reading agent transcript: open x.output: no such file"));
-        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual([]);
+        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual({ lines: [] });
     });
 
-    it("returns the last 64 KB of the last 1000 lines, dropping a cut leading line", async () => {
+    it("returns the last 64 KB of the last 1000 lines, dropping a cut leading line, with the file's last write", async () => {
         const lines = ["a".repeat(40000), "b".repeat(40000), "tail"];
-        transcript.mockResolvedValue({ lines });
+        transcript.mockResolvedValue({ lines, modts: 1234 });
         const out = await readShellTaskOutput("C:/tmp/tasks/x.output");
-        expect(out).toEqual(["b".repeat(40000), "tail"]);
+        expect(out).toEqual({ lines: ["b".repeat(40000), "tail"], modTs: 1234 });
         expect(transcript).toHaveBeenCalledWith({}, { path: "C:/tmp/tasks/x.output", maxlines: 1000 });
     });
 
     it("returns short output unchanged", async () => {
         transcript.mockResolvedValue({ lines: ["[exited with code 0]"] });
-        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual(["[exited with code 0]"]);
+        await expect(readShellTaskOutput("C:/tmp/tasks/x.output")).resolves.toEqual({
+            lines: ["[exited with code 0]"],
+        });
     });
 });
 

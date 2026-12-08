@@ -32,11 +32,17 @@ func (ws *WshServer) GetAgentTranscriptCommand(ctx context.Context, data wshrpc.
 	if data.FromStart {
 		read = readTranscriptHead
 	}
-	lines, err := read(nativeReadPath(data.Path), data.MaxLines)
+	path := nativeReadPath(data.Path)
+	lines, err := read(path, data.MaxLines)
 	if err != nil {
 		return nil, fmt.Errorf("reading agent transcript: %w", err)
 	}
-	return &wshrpc.CommandGetAgentTranscriptRtnData{Lines: lines}, nil
+	rtn := &wshrpc.CommandGetAgentTranscriptRtnData{Lines: lines}
+	// optional: the lines were read, so a stat lost to a race only leaves the staleness hint off
+	if info, err := os.Stat(path); err == nil {
+		rtn.ModTs = info.ModTime().UnixMilli()
+	}
+	return rtn, nil
 }
 
 func (ws *WshServer) GetSubagentsCommand(ctx context.Context, data wshrpc.CommandGetSubagentsData) (*wshrpc.CommandGetSubagentsRtnData, error) {

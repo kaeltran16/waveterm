@@ -299,6 +299,7 @@ type CommandGetAgentTranscriptData struct {
 
 type CommandGetAgentTranscriptRtnData struct {
 	Lines []string `json:"lines"`
+	ModTs int64    `json:"modts,omitempty"` // the file's last write, unix ms
 }
 
 type CommandGetSubagentsData struct {

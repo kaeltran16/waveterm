@@ -179,6 +179,40 @@ function resolvePath(path: string, base: string | undefined): string | undefined
     return base ? `${base.replace(/[\\/]$/, "")}/${path}` : undefined;
 }
 
+// a pipe stage (not `||`) into a filter that block-buffers when it writes to a file, or prints only at its end
+const FILTER_STAGE = /(?<!\|)\|&?(?!\|)\s*(grep|egrep|fgrep|sed|awk|tail|head|sort|uniq|cut|tr|wc)\b([^|;&]*)/g;
+// the flags that make a filter stream line by line
+const STREAMING_FLAGS: Record<string, RegExp> = {
+    grep: /--line-buffered/,
+    egrep: /--line-buffered/,
+    fgrep: /--line-buffered/,
+    sed: /(?:^|\s)(?:-u|--unbuffered)(?=\s|$)/,
+    tail: /(?:^|\s)(?:-[fF]|--follow\S*)(?=\s|$)/,
+};
+
+/** Pure: the first pipe stage that holds a command's output back from its output file until its buffer fills
+ *  or the command ends, or undefined when the output streams. */
+export function bufferedBy(command: string): string | undefined {
+    const masked = command.replace(QUOTED, (q) => q[0] + "_".repeat(q.length - 2) + q[0]);
+    for (const m of masked.matchAll(FILTER_STAGE)) {
+        if (!STREAMING_FLAGS[m[1]]?.test(m[2])) {
+            return m[1];
+        }
+    }
+    return undefined;
+}
+
+// a running command's output file unchanged this long reads as stalled rather than live
+const STALE_OUTPUT_MS = 60_000;
+
+/** Pure: "live", or how long a running task's output file has gone unwritten. */
+export function outputFreshness(modTs: number | undefined, now: number): string {
+    if (modTs == null || now - modTs < STALE_OUTPUT_MS) {
+        return "live";
+    }
+    return `no new output for ${formatAgeShort(now - modTs)}`;
+}
+
 function notificationContent(rec: any): string | null {
     if (rec.type === "queue-operation" && rec.operation === "enqueue" && typeof rec.content === "string") {
         return rec.content;

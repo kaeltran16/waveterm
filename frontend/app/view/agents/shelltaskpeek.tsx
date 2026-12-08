@@ -23,15 +23,17 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import {
+    bufferedBy,
     clockTime,
     monitorEventsSummary,
     monitorExpiresAt,
     monitorTimeLeft,
     OUTPUT_MAX_CHARS,
+    outputFreshness,
     type MonitorEvent,
     type ShellTask,
 } from "./shelltasks";
-import { readShellTaskOutput, shellTaskPeekAtom } from "./shelltasksstore";
+import { readShellTaskOutput, shellTaskPeekAtom, type ShellTaskOutput } from "./shelltasksstore";
 import { JumpToLatestPill, useStickToBottom } from "./sticktobottom";
 
 const OUTPUT_POLL_MS = 2000;
@@ -40,18 +42,17 @@ const PEEK_GAP_PX = 16;
 const NO_LINES: string[] = [];
 const NO_EVENTS: MonitorEvent[] = [];
 type MonitorView = "events" | "output";
-const TAIL_LABEL = `last ${OUTPUT_MAX_CHARS / 1024} KB · live`;
 
 // a running task's output is still growing, so it is re-read on a timer
-function useTaskOutput(path: string | undefined): string[] | null {
-    const [lines, setLines] = useState<string[] | null>(null);
+function useTaskOutput(path: string | undefined): ShellTaskOutput | null {
+    const [output, setOutput] = useState<ShellTaskOutput | null>(null);
     useEffect(() => {
         if (!path) {
-            setLines([]);
+            setOutput({ lines: [] });
             return;
         }
         let mounted = true;
-        const read = () => void readShellTaskOutput(path).then((l) => mounted && setLines(l));
+        const read = () => void readShellTaskOutput(path).then((o) => mounted && setOutput(o));
         read();
         const timer = setInterval(read, OUTPUT_POLL_MS);
         return () => {
@@ -59,13 +60,36 @@ function useTaskOutput(path: string | undefined): string[] | null {
             clearInterval(timer);
         };
     }, [path]);
-    return lines;
+    return output;
 }
 
 const close = () => globalStore.set(shellTaskPeekAtom, null);
 
-function OutputBody({ path }: { path: string | undefined }) {
-    const lines = useTaskOutput(path);
+// the output file, read once for the body and the footer's freshness
+function OutputView({ path, command, now }: { path: string | undefined; command: string | undefined; now: number }) {
+    const output = useTaskOutput(path);
+    const filter = command ? bufferedBy(command) : undefined;
+    return (
+        <>
+            {filter ? (
+                <div
+                    data-output-buffered={filter}
+                    className="border-t border-edge-mid px-[10px] py-[6px] font-mono text-[10.5px] text-warning"
+                >
+                    {`piped through ${filter}: output arrives in chunks or when the command ends`}
+                </div>
+            ) : null}
+            <OutputBody lines={output?.lines ?? null} />
+            <PeekFooter left={path?.split(/[\\/]/).pop()} leftTitle={path}>
+                <span data-output-freshness className="flex-none">
+                    {`last ${OUTPUT_MAX_CHARS / 1024} KB · ${outputFreshness(output?.modTs, now)}`}
+                </span>
+            </PeekFooter>
+        </>
+    );
+}
+
+function OutputBody({ lines }: { lines: string[] | null }) {
     const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(lines ?? NO_LINES);
     return (
         <div className="relative border-t border-edge-mid bg-surface-code">
@@ -257,22 +281,11 @@ function MonitorPeekBody({ task, now }: { task: ShellTask; now: number }) {
                             </PeekFooter>
                         </>
                     ) : (
-                        <>
-                            <OutputBody path={task.outputPath} />
-                            <OutputFooter path={task.outputPath} />
-                        </>
+                        <OutputView path={task.outputPath} command={task.command} now={now} />
                     )}
                 </motion.div>
             </AnimatePresence>
         </>
-    );
-}
-
-function OutputFooter({ path }: { path: string | undefined }) {
-    return (
-        <PeekFooter left={path?.split(/[\\/]/).pop()} leftTitle={path}>
-            <span className="flex-none">{TAIL_LABEL}</span>
-        </PeekFooter>
     );
 }
 
@@ -344,10 +357,7 @@ export function ShellTaskPeek({
                 {monitor ? (
                     <MonitorPeekBody task={task} now={now} />
                 ) : (
-                    <>
-                        <OutputBody path={task.outputPath} />
-                        <OutputFooter path={task.outputPath} />
-                    </>
+                    <OutputView path={task.outputPath} command={task.command} now={now} />
                 )}
             </div>
         </FloatingPortal>

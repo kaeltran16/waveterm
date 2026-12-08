@@ -1,5 +1,5 @@
 // Shell and monitor task scenarios: an agent's background shell and monitor tasks in the Agent tree.
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { APP_MOD, RAIL_VISIBLE_KEY, TREE_RAIL_FIXTURE, restoreLocalStorage, teardownFixtureRun } from "./scenarios-shared.mjs";
@@ -23,7 +23,8 @@ const SHELL_STOP_TASKS = [
 ];
 const SHELL_TASKS = [
     { id: "bshlines", description: "tail the dev server log", output: ["vite v6 dev server", "ready on :5173", "GET / 200"] },
-    { id: "bshempty", description: "watch the test suite", output: [] },
+    // piped through grep, which holds its output back, and silent for 10 minutes: the peek says both
+    { id: "bshempty", description: "watch the test suite", output: [], pipe: '2>&1 | grep -E "FAIL|passed"', staleMin: 10 },
     { id: "bshgone", description: "poll the build queue", output: null },
     // its command sends stdout to a Git Bash /tmp file, so claude's own output file stays empty
     { id: "bshredir", description: "run the dev app into a log", output: ["dev app booting", "wavesrv ready"], redirect: true },
@@ -90,7 +91,9 @@ function shellRedirectFile(task, outDir) {
 
 function shellTaskStart(task, outDir, timestamp) {
     const toolUseId = `toolu_${task.id}`;
-    const command = task.redirect ? `./${task.id}.sh > ${shellRedirectFile(task, outDir).shellPath} 2>&1` : `./${task.id}.sh`;
+    const command = task.redirect
+        ? `./${task.id}.sh > ${shellRedirectFile(task, outDir).shellPath} 2>&1`
+        : `./${task.id}.sh${task.pipe ? ` ${task.pipe}` : ""}`;
     const use = {
         type: "assistant",
         timestamp,
@@ -150,6 +153,10 @@ function writeShellTranscript(cwd, name, tasks) {
         records.push(...shellTaskStart(t, cwd, started));
         const outFile = t.redirect ? shellRedirectFile(t, cwd).path : join(cwd, `${t.id}.output`);
         if (t.output != null) writeFileSync(outFile, t.output.map((l) => l + "\n").join(""));
+        if (t.staleMin != null) {
+            const at = new Date(Date.now() - t.staleMin * 60_000);
+            utimesSync(outFile, at, at);
+        }
         if (t.redirect) writeFileSync(join(cwd, `${t.id}.output`), "");
         if (t.failed) {
             records.push(shellTaskFinish(t, cwd, "failed", `Background command "${t.description}" failed with exit code 1`));
@@ -382,6 +389,7 @@ export const shellTasksScenario = {
                     text: text(p),
                     state: text(p.querySelector("[data-shell-task-state]")),
                     footer: lines.at(-1) ?? "",
+                    buffered: p.querySelector("[data-output-buffered]")?.getAttribute("data-output-buffered") ?? null,
                     besideTree: p.getBoundingClientRect().left >= (tree()?.getBoundingClientRect().right ?? Infinity),
                     headerShown: header()?.checkVisibility() === true,
                     rowOpen: taskRow(${JSON.stringify(id)})?.classList.contains("bg-accentbg") ?? false,
@@ -477,10 +485,11 @@ export const shellTasksScenario = {
         const empty = await peekState("bshempty", "No output yet.");
         await h.shot("cdp-shots/shell-tasks-peek-empty.png");
         rec(
-            "4d. the empty task's peek reads No output yet. (running, live)",
+            "4d. the empty task's peek reads No output yet. (running), names the grep holding its output back, and its footer says no new output for 10m",
             empty?.text.includes("No output yet.") === true &&
                 empty.state === "running" &&
-                empty.footer.endsWith("last 64 KB · live"),
+                empty.buffered === "grep" &&
+                empty.footer.endsWith("last 64 KB · no new output for 10m"),
             JSON.stringify(empty)
         );
 

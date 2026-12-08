@@ -56,6 +56,7 @@ const sessionContextText = "You are running inside Arc, the user's agent cockpit
 	"- What is waiting on the user: `wsh runs attention`.\n" +
 	"- A Jira key: `wsh jira show <KEY>`.\n" +
 	"- The user asks to put or show something on a board or whiteboard: `wsh board draw` (arc:cockpit), not an arc:design mockup.\n" +
+	"- A background Bash command's output streams live to the user in the Agent tree, read from its output file. A pipe through `grep`, `tail` or `sed` holds it back until its buffer fills or the command ends: run it unfiltered and grep its output file once it ends, or use `grep --line-buffered`.\n" +
 	"- When the user asks: notes (arc:notes), cockpit actions (arc:cockpit). `wsh <cmd> --help` for flags."
 
 // `git [global options] commit`, anywhere in a compound command; `commit-tree` and words ending in git miss

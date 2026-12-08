@@ -1320,6 +1320,7 @@ declare global {
     // wshrpc.CommandGetAgentTranscriptRtnData
     type CommandGetAgentTranscriptRtnData = {
         lines: string[];
+        modts?: number;
     };
 
     // wshrpc.CommandGetAttentionRtnData
