@@ -60,6 +60,9 @@ const LANE_GAP = 40; // above each lane a return arrow runs along under the colu
 // the board pane of a 1440x900 window beside the talk column: groups go side by side only when that fits it at a
 // larger zoom than one layout of the whole graph does, as stacked groups grow too tall to read once fit
 const FIT_PANE = { width: 960, height: 770 };
+// how much larger columns must fit than the whole layout: a flow that bounces between its groups gains little
+// (x1.03-1.11 on real boards) and reads worse across lanes, while stages gain x1.3 or more
+const COLUMNS_MIN_GAIN = 1.2;
 
 // the rectangle a label needs, scaled to the box whose inner area holds that rectangle
 const SHAPE_SCALE: Record<NodeShape, number> = { rectangle: 1, ellipse: Math.SQRT2, diamond: 2 };
@@ -398,8 +401,8 @@ function toSkeletons(laid: Laid): ExcalidrawElementSkeleton[] {
 }
 
 // --- groups as columns: each group laid out alone, left to right in declared order, tops aligned. An arrow between
-// columns runs through the gutters beside them, and between columns that are not neighbours it crosses under them on
-// a lane of its own.
+// columns runs through the gutters beside them, and between columns that are not neighbours, or from a box whose
+// facing side is shut, it crosses under them on a lane of its own.
 
 function layoutWhole(graph: BoardGraph, measure: MeasureLabel): Laid {
     const laid = runDagre(graph, measure);
@@ -449,60 +452,52 @@ interface CrossEdge {
     label: Label | null;
     from: End;
     to: End;
-    // the gutters it runs through, each with its track's x: one between neighbouring columns, two around a lane,
-    // none for a lane entered from below
-    via: number[];
-    xs: number[];
+    // the gutter each end meets beside its box, null for an end whose facing side is shut, which leaves or enters by
+    // the box's bottom; outX and inX are the x of its track in each gutter
+    out: number | null;
+    into: number | null;
+    outX?: number;
+    inX?: number;
 }
 
-// an arrow leaves and enters by the sides facing each other, through the gutter beside each box; with a side shut
-// it drops from the source's bottom onto a lane and rises into the target's
-function route(columns: readonly Laid[], from: End, to: End): number[] {
+// each end takes the side facing the other column, through the gutter beside it, or with that side shut the box's
+// bottom; the arrow stays in one gutter only between neighbours with both sides open, and else crosses on a lane
+function route(columns: readonly Laid[], from: End, to: End): { out: number | null; into: number | null } {
     const rightward = to.col > from.col;
-    const open =
-        sideOpen(columns[from.col], from.at, rightward ? "right" : "left") &&
-        sideOpen(columns[to.col], to.at, rightward ? "left" : "right");
-    if (!open) {
-        return [];
-    }
-    const out = rightward ? from.col : from.col - 1;
-    const into = rightward ? to.col - 1 : to.col;
-    return out === into ? [out] : [out, into];
+    const out = sideOpen(columns[from.col], from.at, rightward ? "right" : "left")
+        ? from.col - (rightward ? 0 : 1)
+        : null;
+    const into = sideOpen(columns[to.col], to.at, rightward ? "left" : "right") ? to.col - (rightward ? 1 : 0) : null;
+    return { out, into };
+}
+
+function inGutter(e: CrossEdge): boolean {
+    return e.out != null && e.out === e.into;
 }
 
 // a label rides in the gutter only between neighbours; a lane carries it otherwise
 function trackWidth(e: CrossEdge): number {
-    return e.label && e.via.length === 1 ? e.label.width + 2 * EDGE_LABEL_MARGIN : EDGE_SEP;
+    return e.label && inGutter(e) ? e.label.width + 2 * EDGE_LABEL_MARGIN : EDGE_SEP;
 }
 
-function crossPoints(e: CrossEdge, lane: number): Pt[] {
+// the arrow's points and the one its label sits on
+function crossPoints(e: CrossEdge, lane: number): { points: Pt[]; mid: Pt } {
     const [a, b] = [e.from.at, e.to.at];
-    if (e.via.length === 0) {
-        const bottom = (p: Placed) => ({ x: p.center.x, y: p.center.y + p.height / 2 });
-        return [
-            bottom(a),
-            { x: a.center.x, y: lane },
-            { x: (a.center.x + b.center.x) / 2, y: lane },
-            { x: b.center.x, y: lane },
-            bottom(b),
-        ];
-    }
     const dir = e.to.col > e.from.col ? 1 : -1;
-    const p = { x: a.center.x + (dir * a.width) / 2, y: a.center.y };
-    const q = { x: b.center.x - (dir * b.width) / 2, y: b.center.y };
-    const [gx, hx] = [e.xs[0], e.xs[e.xs.length - 1]];
-    if (e.via.length === 1) {
-        return [p, { x: gx, y: p.y }, { x: gx, y: (p.y + q.y) / 2 }, { x: gx, y: q.y }, q];
+    const side = (p: Placed, d: number) => ({ x: p.center.x + (d * p.width) / 2, y: p.center.y });
+    const bottom = (p: Placed) => ({ x: p.center.x, y: p.center.y + p.height / 2 });
+    if (inGutter(e)) {
+        const mid = { x: e.outX, y: (a.center.y + b.center.y) / 2 };
+        return {
+            points: [side(a, dir), { x: e.outX, y: a.center.y }, mid, { x: e.outX, y: b.center.y }, side(b, -dir)],
+            mid,
+        };
     }
-    return [
-        p,
-        { x: gx, y: p.y },
-        { x: gx, y: lane },
-        { x: (gx + hx) / 2, y: lane },
-        { x: hx, y: lane },
-        { x: hx, y: q.y },
-        q,
-    ];
+    const start = e.out != null ? [side(a, dir), { x: e.outX, y: a.center.y }] : [bottom(a)];
+    const end = e.into != null ? [{ x: e.inX, y: b.center.y }, side(b, -dir)] : [bottom(b)];
+    const [sx, ex] = [start[start.length - 1].x, end[0].x];
+    const mid = { x: (sx + ex) / 2, y: lane };
+    return { points: [...start, { x: sx, y: lane }, mid, { x: ex, y: lane }, ...end], mid };
 }
 
 // a route crossing a box it does not join, or a label landing on a box or another label, rules the columns out
@@ -540,11 +535,11 @@ function layoutColumns(graph: BoardGraph, measure: MeasureLabel): Laid | null {
             return [];
         }
         const label = edge.label ? breakLabel(edge.label, measure) : null;
-        return [{ edge, label, from, to, via: route(columns, from, to), xs: [] }];
+        return [{ edge, label, from, to, ...route(columns, from, to) }];
     });
 
     // gutter k sits between columns k and k + 1, with a track for each arrow through it
-    const tracks = columns.slice(1).map((_, k) => cross.filter((e) => e.via.includes(k)));
+    const tracks = columns.slice(1).map((_, k) => cross.filter((e) => e.out === k || e.into === k));
     const used = (t: CrossEdge[]) => t.reduce((w, e) => w + trackWidth(e), 0);
     let left = 0;
     columns.forEach((c, i) => {
@@ -555,7 +550,13 @@ function layoutColumns(graph: BoardGraph, measure: MeasureLabel): Laid | null {
             const gutter = Math.max(GUTTER_MIN, used(tracks[i]) + 2 * EDGE_SEP);
             let x = left + (gutter - used(tracks[i])) / 2;
             for (const e of tracks[i]) {
-                e.xs[e.via.indexOf(i)] = x + trackWidth(e) / 2;
+                const track = x + trackWidth(e) / 2;
+                if (e.out === i) {
+                    e.outX = track;
+                }
+                if (e.into === i) {
+                    e.inX = track;
+                }
                 x += trackWidth(e);
             }
             left += gutter;
@@ -565,18 +566,14 @@ function layoutColumns(graph: BoardGraph, measure: MeasureLabel): Laid | null {
     let lane = Math.max(...columns.map((c) => laidBounds(c).maxY));
     const laidCross = cross.map((e): LaidEdge => {
         let y = lane;
-        if (e.via.length !== 1) {
+        if (!inGutter(e)) {
             const slot = e.label ? e.label.height + 2 * EDGE_LABEL_MARGIN : 0;
             y = lane + LANE_GAP + slot / 2;
             lane = y + slot / 2;
         }
-        const points = crossPoints(e, y);
-        // the label on the middle point, where Excalidraw anchors it
-        return {
-            edge: e.edge,
-            points,
-            label: e.label ? { ...e.label, center: points[(points.length - 1) / 2] } : null,
-        };
+        const { points, mid } = crossPoints(e, y);
+        // toSkeletons makes the label's point the middle one, where Excalidraw anchors it
+        return { edge: e.edge, points, label: e.label ? { ...e.label, center: mid } : null };
     });
 
     const laid: Laid = {
@@ -635,7 +632,7 @@ export function layoutAnswer(
     const whole = layoutWhole(graph, measure);
     // columns only for top-down flow: a left-to-right graph already reads across the pane
     const columns = (graph.direction ?? "TB") === "TB" ? layoutColumns(graph, measure) : null;
-    const laid = columns != null && fitZoom(columns) > fitZoom(whole) ? columns : whole;
+    const laid = columns != null && fitZoom(columns) >= COLUMNS_MIN_GAIN * fitZoom(whole) ? columns : whole;
     return [...toSkeletons(laid), ...besideGraph(add, laidBounds(laid))];
 }
 

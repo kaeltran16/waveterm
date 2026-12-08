@@ -144,8 +144,20 @@ describe("layoutAnswer", () => {
         ],
     };
 
+    // stage b's last step flanked by siblings, so its arrow into the top of stage c cannot leave by its side
+    const flank = ["bl", "b4", "br"];
+    const flanked: BoardGraph = {
+        ...staged,
+        nodes: [
+            ...staged.nodes.filter((n) => n.id !== "b4"),
+            ...flank.map((id) => staged.nodes.find((n) => n.id === id) ?? { id, label: `b ${id}`, group: "b" }),
+        ],
+        edges: [...staged.edges.filter((e) => e.to !== "b4"), ...flank.map((to) => ({ from: "b3", to }))],
+    };
+
     it.each([
         ["sets stages too tall for one layout side by side, in declared order", staged, "across"],
+        ["sets stages side by side when an arrow's source has its facing side shut", flanked, "across"],
         ["keeps groups that fit as one layout stacked", tiered, "down"],
     ] as [string, BoardGraph, "across" | "down"][])("%s", (_, graph, way) => {
         const out = layoutAnswer(graph, [], measure) as Sk[];
@@ -162,6 +174,18 @@ describe("layoutAnswer", () => {
         }
         expect(out.filter((s) => s.type === "arrow")).toHaveLength(graph.edges.length);
         expect(textOverlaps(landed(out))).toEqual([]);
+    });
+
+    it("keeps a flow that bounces between its groups as one layout, as columns fit it barely larger", () => {
+        const seq = ["fe1", "srv1", "srv2", "cl1", "cl2", "srv3", "fe2", "fe3", "srv4"];
+        const bounce: BoardGraph = {
+            groups: ["fe", "srv", "cl"].map((id) => ({ id, label: id })),
+            nodes: seq.map((id) => ({ id, label: `${id} handles it`, group: id.replace(/\d/, "") })),
+            edges: seq.slice(1).map((to, i) => ({ from: seq[i], to })),
+        };
+        const out = layoutAnswer(bounce, [], measure) as Sk[];
+        const tops = bounce.groups.map((g) => out.find((s) => s.id === g.id).y);
+        expect(new Set(tops).size).toBeGreaterThan(1);
     });
 
     it("draws each group before its members", () => {
