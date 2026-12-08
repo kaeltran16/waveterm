@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { conductorReport, parseReportRef, type ChangeMapState, type ConductorReport } from "./conductorreportmodel";
+import {
+    conductorReport,
+    hasRange,
+    parseReportRef,
+    type ChangeMapState,
+    type ConductorReport,
+} from "./conductorreportmodel";
 
 const MIN = 60_000;
 const FINISH = new Date(2026, 11, 8, 11, 41, 0).getTime();
@@ -355,6 +361,28 @@ describe("conductorReport", () => {
             expect(r.footer).toEqual(footer);
             expect(r.header.badge).toBe(badge);
         });
+    });
+});
+
+describe("hasRange", () => {
+    const map = (base: string, head: string): EffortChangeMap => ({
+        cwd: "/repo",
+        base,
+        head,
+        form: "merge-base",
+        commits: 0,
+        files: 0,
+        add: 0,
+        del: 0,
+        groups: [],
+    });
+    it.each([
+        ["both refs", "main", "wave/x", true],
+        ["no base", "", "wave/x", false],
+        ["no head", "main", "", false],
+        ["neither", "", "", false],
+    ])("%s", (_, base, head, want) => {
+        expect(hasRange(map(base, head))).toBe(want);
     });
 });
 

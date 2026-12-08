@@ -354,6 +354,8 @@ const READ = `(() => {
         guards: [...r.querySelectorAll("[data-report-guard]")].map((g) => g.dataset.reportGuard),
         map: map == null ? null : {
             kind: map.dataset.reportMap,
+            diff: map.querySelector("[data-report-map-diff]")?.disabled === false,
+            diffTitle: map.querySelector("[data-report-map-diff]")?.title ?? null,
             message: flat(map.querySelector("[data-report-map-message]")) || null,
             groups: [...map.querySelectorAll("[data-report-group]")].map((g) => ({
                 name: g.dataset.reportGroup,
@@ -601,7 +603,9 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     o.guards.join(",") === "ok,ok,ok" &&
                     o.map?.kind === "ok" &&
                     o.map.groups.map((g) => g.name).join(",") === maps.main.groups.map((g) => g.name).join(",") &&
-                    o.map.dim.length === 0;
+                    o.map.dim.length === 0 &&
+                    o.map.diff &&
+                    o.footer?.openDiff;
                 return [ok, o];
             });
 
@@ -723,7 +727,9 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     o.guards.join(",") === "warn,ok,ok" &&
                     scripts?.open &&
                     scripts.diff &&
-                    o.map.dim.length === maps.branch.groups.length - 1;
+                    o.map.dim.length === maps.branch.groups.length - 1 &&
+                    o.map.diff &&
+                    o.footer?.openDiff;
                 return [ok, o];
             });
 
@@ -830,21 +836,27 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                 return [ok, o];
             });
 
-            await step("12. main: a landing whose runs recorded no commits: the footer's Open the diff is disabled and says why", async () => {
+            await step("12. main: a landing whose runs recorded no commits: both Open the diff buttons are disabled and say why", async () => {
                 const empty = { ...maps.main, base: "", head: "", commits: 0, files: 0, add: 0, del: 0, groups: [] };
                 // a remount refetches through the stub, so it answers with the same map
                 await agentPage(h, `window.__crMaps[${JSON.stringify(f.main.id)}] = ${JSON.stringify(empty)}; return true;`);
                 await seedMap(h, mainEffort(f, now), empty);
                 await showMain();
                 const drawn = await waitRead(h, `(o) => o.inConductorTab && o.footer != null && !o.footer.openDiff && o.footer.openDiffTitle === ${JSON.stringify(NO_RANGE_TITLE)}`);
-                await settle(h);
+                await openQuestion(h, "break");
                 const o = await read(h);
                 await h.shot(SHOT(12, "no-range"));
                 await agentPage(h, `window.__crMaps[${JSON.stringify(f.main.id)}] = ${JSON.stringify(maps.main)}; return true;`);
                 await seedMap(h, mainEffort(f, now), maps.main);
                 // the title tells the loaded empty map from a loading or failed one, which disable it too
-                const ok = drawn && !o.footer.openDiff && o.footer.openDiffTitle === NO_RANGE_TITLE;
-                return [ok, o.footer];
+                const ok =
+                    drawn &&
+                    !o.footer.openDiff &&
+                    o.footer.openDiffTitle === NO_RANGE_TITLE &&
+                    o.map?.kind === "ok" &&
+                    !o.map.diff &&
+                    o.map.diffTitle === NO_RANGE_TITLE;
+                return [ok, { footer: o.footer, map: o.map }];
             });
 
             return steps;

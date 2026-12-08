@@ -15,6 +15,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import {
     conductorReport,
+    hasRange,
     type ChangeGroupView,
     type ConductorReport,
     type ReportGuard,
@@ -329,6 +330,7 @@ function Break({
     onDiff: (file?: string) => void;
 }) {
     const changes = report.changes;
+    const noRange = changes.kind === "ok" && !hasRange(changes.map);
     return (
         <div className="flex flex-col gap-[14px] px-[14px] pt-1 pb-4">
             {report.guards.length > 0 ? (
@@ -354,7 +356,8 @@ function Break({
                     <button
                         type="button"
                         data-report-map-diff
-                        disabled={changes.kind !== "ok"}
+                        disabled={changes.kind !== "ok" || noRange}
+                        title={noRange ? NO_RANGE_TITLE : undefined}
                         onClick={() => onDiff()}
                         className={LINK}
                     >
@@ -481,8 +484,7 @@ export function ReportFooter({
     const [failed, setFailed] = useState<string | null>(null);
     const f = report.footer;
     const map = okMap(report);
-    // a main landing whose runs recorded no commits comes back with no range to compare
-    const noRange = map != null && (!map.base || !map.head);
+    const noRange = map != null && !hasRange(map);
     // a held merge stays in review: the landing line names the hold and Merge stays as the retry
     const merge = () => {
         setBusy(true);

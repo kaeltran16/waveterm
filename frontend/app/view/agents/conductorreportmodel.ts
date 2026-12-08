@@ -297,6 +297,11 @@ function footerOf(a: EffortAutonomy, map: ChangeMapState): ConductorReport["foot
     return { landing: `${branch} → main${held}`, canMerge: true, landed: false };
 }
 
+// a main landing whose runs recorded no commits comes back with no range to compare
+export function hasRange(map: EffortChangeMap): boolean {
+    return !!map.base && !!map.head;
+}
+
 export function conductorReport(i: { effort: Effort; map: ChangeMapState; now: number }): ConductorReport | null {
     const e = i.effort;
     const a = e.autonomy;

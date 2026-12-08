@@ -13,7 +13,7 @@ import { useEffect } from "react";
 import { openDiff, projectDiffScope } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
 import { selectCompareFile, setCompareRefs } from "./comparestore";
-import type { ChangeMapState, ReportRef } from "./conductorreportmodel";
+import { hasRange, type ChangeMapState, type ReportRef } from "./conductorreportmodel";
 import type { CompareForm } from "./diffcontent";
 import { projectsAtom } from "./projectsstore";
 import { openWorkRef } from "./workrefnav";
@@ -108,6 +108,7 @@ function openCompare(
 
 // Open the diff, and Diff of these on one of its files: the map's own range as a project compare
 export function openChangeRange(model: AgentsViewModel, effort: Effort, map: EffortChangeMap, file?: string): void {
+    if (!hasRange(map)) return;
     openCompare(
         model,
         effort.project || map.cwd,
