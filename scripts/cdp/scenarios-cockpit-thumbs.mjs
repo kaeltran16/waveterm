@@ -322,7 +322,7 @@ const READ_ZOOM = `(() => {
         shownRun: z.querySelector("[data-workspace-run]")?.dataset.workspaceRun ?? null,
         tabs: [...z.querySelectorAll("[data-workspace-tab]")].map((t) => ({
             key: t.dataset.workspaceTab,
-            active: t.querySelector("[data-workspace-tab-indicator]") != null,
+            active: t.querySelector("[role=tab][aria-selected=true]") != null,
             held: t.querySelector("[data-workspace-tab-held]") != null,
             waiting: t.querySelector("[data-workspace-tab-waiting]") != null,
         })),

@@ -18,6 +18,7 @@ import {
     seedConductor,
     setCollapsed,
     setExpanded,
+    settledTabBoxes,
     tabFixed,
     tabKey,
     tabLabel,
@@ -406,6 +407,60 @@ describe("iconOnlyTabs", () => {
     it("compacts every tab when none is shown", () => {
         expect(iconOnlyTabs(widths, 303, -1)).toEqual([true, true, true]);
         expect(iconOnlyTabs([], 0, -1)).toEqual([]);
+    });
+});
+
+describe("settledTabBoxes", () => {
+    const full = [100, 100, 100];
+    const icon = [40, 40, 40];
+
+    it.each([
+        {
+            name: "full widths that fit sit side by side, 2px apart",
+            iconOnly: [false, false, false],
+            room: 400,
+            shown: 0,
+            boxes: [
+                { x: 0, w: 100 },
+                { x: 102, w: 100 },
+                { x: 204, w: 100 },
+            ],
+        },
+        {
+            name: "the icon-only tabs take their icon width and the shown one keeps its label",
+            iconOnly: [true, false, true],
+            room: 300,
+            shown: 1,
+            boxes: [
+                { x: 0, w: 40 },
+                { x: 42, w: 100 },
+                { x: 144, w: 40 },
+            ],
+        },
+        {
+            name: "still short of room, the shown tab shrinks by the overflow",
+            iconOnly: [true, false, true],
+            room: 160,
+            shown: 1,
+            boxes: [
+                { x: 0, w: 40 },
+                { x: 42, w: 76 },
+                { x: 120, w: 40 },
+            ],
+        },
+        {
+            name: "the shown tab never shrinks below its icon",
+            iconOnly: [true, false, true],
+            room: 50,
+            shown: 1,
+            boxes: [
+                { x: 0, w: 40 },
+                { x: 42, w: 40 },
+                { x: 84, w: 40 },
+            ],
+        },
+    ])("$name", ({ iconOnly, room, shown, boxes }) => {
+        expect(settledTabBoxes(full, icon, iconOnly, room, shown)).toEqual(boxes);
     });
 });
 

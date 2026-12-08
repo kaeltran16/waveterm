@@ -6,12 +6,13 @@
 // collapses to a 44px strip. The surface renders it only while the pane has tabs (workspacestore.ts holds them, by
 // pane key: an agent's id, or HUB_PANE for Hub's pane, which has no agent).
 
+import { useLastShown } from "@/app/element/motionhooks";
 import {
-    cardVariants,
     easeFluidCss,
     indicatorSlide,
     MOTION,
     popoverReveal,
+    roomReveal,
     SHEET_SLIDE_PX,
 } from "@/app/element/motiontokens";
 import { TickNumber } from "@/app/element/ticknumber";
@@ -43,7 +44,7 @@ import {
     X,
     type LucideIcon,
 } from "lucide-react";
-import { AnimatePresence, LayoutGroup, motion, useIsPresent } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import { effortDetailAtom } from "../jarvis/effortstore";
@@ -81,6 +82,7 @@ import {
     iconOnlyTabs,
     paneShape,
     paneWidth,
+    settledTabBoxes,
     STRIP_PX,
     TAB_GAP_PX,
     tabFixed,
@@ -124,13 +126,22 @@ const MIDDLE_BUTTON = 1;
 
 const RESET_TITLE = `Drag to resize · double-click resets to ${DEFAULT_PANE_PX}px`;
 
-// a tab's box, shared by the tab and its hidden full-label copy so the measured width is the one it would draw
-const TAB_FACE = "flex items-center gap-[7px] pl-[10px] pr-[4px] text-[12.5px] font-semibold";
+// a tab's box, shared by the tab and its hidden measure copies so the measured widths are the ones it would draw
+const TAB_FACE = "flex items-center pl-[10px] pr-[4px] text-[12.5px] font-semibold";
 const TAB_LABEL = "min-w-0 max-w-[200px] truncate";
 const TAB_CLOSE_BOX = "mr-[6px] h-[18px] w-[18px] flex-none";
 // a tab with no close box ends on the padding it starts with
 const TAB_FACE_FIXED = "pr-[10px]";
 const DOT_INLINE = "h-[6px] w-[6px] flex-none rounded-full";
+// the space before a tab's label and dot is each one's margin, not a flex gap, so it opens and closes with it
+const TAB_ITEM_GAP_PX = 7;
+const DOT_PX = 6;
+const ITEM_GAP = { marginLeft: TAB_ITEM_GAP_PX };
+const TAB_ROOM = roomReveal("auto");
+const LABEL_ROOM = roomReveal("auto", TAB_ITEM_GAP_PX);
+const DOT_ROOM = roomReveal(DOT_PX, TAB_ITEM_GAP_PX);
+// a tab's text and close fade on hover and selection rather than switching
+const MICRO_FADE = { transitionDuration: `${MOTION.durMicro}s`, transitionTimingFunction: easeFluidCss };
 const DOT_CORNER = "absolute left-[20px] top-[6px] box-content h-[6px] w-[6px] rounded-full border-2 border-surface";
 // amber is something waiting on you; the muted ink a run's wait its conductor has; the accent is a tab that joined
 // behind the shown one and has not been seen
@@ -359,11 +370,11 @@ function ResizeHandle({
     );
 }
 
-type StripFit = { room: number; widths: Record<string, number> };
+type StripFit = { room: number; widths: Record<string, number>; icons: Record<string, number> };
 
-// the strip's room and every tab's full width, read from the hidden measure row the tabs portal into
+// the strip's room and every tab's full and icon-only width, read from the hidden measure row the tabs portal into
 function useStripFit(tablist: HTMLDivElement | null, measureRow: HTMLDivElement | null): StripFit {
-    const [fit, setFit] = useState<StripFit>({ room: Number.POSITIVE_INFINITY, widths: {} });
+    const [fit, setFit] = useState<StripFit>({ room: Number.POSITIVE_INFINITY, widths: {}, icons: {} });
     useLayoutEffect(() => {
         if (tablist == null || measureRow == null) {
             return;
@@ -373,8 +384,16 @@ function useStripFit(tablist: HTMLDivElement | null, measureRow: HTMLDivElement 
             for (const el of measureRow.querySelectorAll<HTMLElement>("[data-workspace-tab-measure]")) {
                 widths[el.dataset.workspaceTabMeasure] = el.getBoundingClientRect().width;
             }
+            const icons: Record<string, number> = {};
+            for (const el of measureRow.querySelectorAll<HTMLElement>("[data-workspace-tab-measure-icon]")) {
+                icons[el.dataset.workspaceTabMeasureIcon] = el.getBoundingClientRect().width;
+            }
             const room = tablist.clientWidth;
-            setFit((prev) => (prev.room === room && shallowEqual(prev.widths, widths) ? prev : { room, widths }));
+            setFit((prev) =>
+                prev.room === room && shallowEqual(prev.widths, widths) && shallowEqual(prev.icons, icons)
+                    ? prev
+                    : { room, widths, icons }
+            );
         };
         read();
         const ro = new ResizeObserver(read);
@@ -408,14 +427,29 @@ function TabStrip({
     const fit = useStripFit(tablist, measureRow);
     const conducted = useAtomValue(conductorsAtom)[paneKey]?.oref;
     const conductorEffortId = conducted != null ? bareEffortId(conducted) : null;
+    const keys = ws.tabs.map(tabKey);
+    const shown = keys.indexOf(ws.active ?? "");
     const iconOnly = iconOnlyTabs(
-        ws.tabs.map((t) => fit.widths[tabKey(t)] ?? 0),
+        keys.map((k) => fit.widths[k] ?? 0),
         fit.room,
-        ws.tabs.findIndex((t) => tabKey(t) === ws.active)
+        shown
     );
+    // a tab not measured yet (the frame it opens) leaves the highlight where it was rather than aiming it at zero
+    const measured = keys.every((k) => fit.widths[k] != null && fit.icons[k] != null);
+    const settled = measured
+        ? settledTabBoxes(
+              keys.map((k) => fit.widths[k]),
+              keys.map((k) => fit.icons[k]),
+              iconOnly,
+              fit.room,
+              shown
+          )
+        : null;
+    const box = useLastShown(settled?.[shown]);
     return (
         <div className="relative flex h-[44px] flex-none items-center gap-[2px] border-b border-border px-2">
-            {/* every tab at its full label, out of sight: the rule reads these widths, never the compacted ones */}
+            {/* every tab at its full label and as its icon, out of sight: the rule reads the full widths, never the
+                compacted ones, and the highlight both, never a tab's mid-tween width */}
             <div aria-hidden className="pointer-events-none invisible absolute left-0 top-0 h-0 w-0 overflow-hidden">
                 <div ref={setMeasureRow} className="flex w-max" />
             </div>
@@ -423,29 +457,35 @@ function TabStrip({
                 ref={setTablist}
                 role="tablist"
                 aria-label="Workspace tabs"
-                className="flex min-w-0 flex-1 items-center"
+                className="relative flex min-w-0 flex-1 items-center"
                 style={{ gap: TAB_GAP_PX }}
             >
-                <LayoutGroup id={`workspace-tabs:${paneKey}`}>
-                    <AnimatePresence initial={false} mode="popLayout">
-                        {ws.tabs.map((t, i) => (
-                            <TabButton
-                                key={tabKey(t)}
-                                paneKey={paneKey}
-                                tab={t}
-                                active={ws.active === tabKey(t)}
-                                dot={runTabDot(
-                                    runWaitOf(runWaits, t),
-                                    tabWaiting(t, waits),
-                                    ws.unseen.includes(tabKey(t))
-                                )}
-                                iconOnly={iconOnly[i]}
-                                fixed={tabFixed(t, conductorEffortId)}
-                                measureRow={measureRow}
-                            />
-                        ))}
-                    </AnimatePresence>
-                </LayoutGroup>
+                {/* one highlight for the strip, sliding to where the shown tab settles (moment 9) */}
+                {shown >= 0 && box != null ? (
+                    <motion.span
+                        data-workspace-tab-indicator
+                        aria-hidden
+                        initial={false}
+                        animate={{ x: box.x, width: box.w }}
+                        transition={indicatorSlide}
+                        className="absolute left-0 top-0 h-full rounded-[7px] bg-surface-selected"
+                    />
+                ) : null}
+                {/* tabs take and give back their room (moment 19), so the neighbours follow without a layout pass */}
+                <AnimatePresence initial={false}>
+                    {ws.tabs.map((t, i) => (
+                        <TabButton
+                            key={tabKey(t)}
+                            paneKey={paneKey}
+                            tab={t}
+                            active={ws.active === tabKey(t)}
+                            dot={runTabDot(runWaitOf(runWaits, t), tabWaiting(t, waits), ws.unseen.includes(tabKey(t)))}
+                            iconOnly={iconOnly[i]}
+                            fixed={tabFixed(t, conductorEffortId)}
+                            measureRow={measureRow}
+                        />
+                    ))}
+                </AnimatePresence>
             </div>
             <button
                 type="button"
@@ -494,14 +534,24 @@ function TabButton({
     const label = tabLabel(tab, useTabName(paneKey, tab));
     const Icon = TAB_ICON[tab.kind];
     const close = () => dismissWorkspaceTab(paneKey, tab);
+    const dotMark = dot
+        ? {
+              role: "img",
+              "aria-label": DOT_LABEL[dot],
+              "data-workspace-tab-waiting": dot === "waiting" ? true : undefined,
+              "data-workspace-tab-held": dot === "held" ? true : undefined,
+              "data-workspace-tab-unseen": dot === "unseen" ? true : undefined,
+              style: DOT_MORPH,
+          }
+        : null;
+    const dotTone = dot ? cn(DOT_TONE[dot], "transition-colors motion-reduce:transition-none") : "";
     return (
         <motion.div
-            layout="position"
             role="presentation"
-            variants={cardVariants}
-            initial="initial"
-            animate="animate"
-            exit="exit"
+            variants={TAB_ROOM}
+            initial="hidden"
+            animate="shown"
+            exit="hidden"
             data-workspace-tab={key}
             // middle-click closes, as a browser tab does; mousedown's default would start autoscroll
             onMouseDown={(e) => e.button === MIDDLE_BUTTON && e.preventDefault()}
@@ -511,33 +561,35 @@ function TabButton({
                 }
             }}
             // an icon-only tab holds its size, so the shown tab is the one that shrinks when room is still short
+            // clips its content while its width tweens, so its buttons draw their focus outline inside
             className={cn(
-                "group relative flex h-[30px] items-center rounded-[7px]",
+                "group relative flex h-[30px] items-center overflow-hidden rounded-[7px]",
                 iconOnly ? "flex-none" : "min-w-0"
             )}
         >
             {measureRow != null
                 ? createPortal(
-                      <div data-workspace-tab-measure={key} className="flex flex-none items-center">
-                          <span className={cn(TAB_FACE, fixed && TAB_FACE_FIXED)}>
-                              <Icon size={13} className="flex-none" />
-                              <span className={TAB_LABEL}>{label}</span>
-                              {dot ? <span className={DOT_INLINE} /> : null}
-                          </span>
-                          {fixed ? null : <span className={TAB_CLOSE_BOX} />}
-                      </div>,
+                      <>
+                          <div data-workspace-tab-measure={key} className="flex flex-none items-center">
+                              <span className={cn(TAB_FACE, fixed && TAB_FACE_FIXED)}>
+                                  <Icon size={13} className="flex-none" />
+                                  <span className={TAB_LABEL} style={ITEM_GAP}>
+                                      {label}
+                                  </span>
+                                  {dot ? <span className={DOT_INLINE} style={ITEM_GAP} /> : null}
+                              </span>
+                              {fixed ? null : <span className={TAB_CLOSE_BOX} />}
+                          </div>
+                          <div data-workspace-tab-measure-icon={key} className="flex flex-none items-center">
+                              <span className={cn(TAB_FACE, fixed && TAB_FACE_FIXED)}>
+                                  <Icon size={13} className="flex-none" />
+                              </span>
+                              {fixed ? null : <span className={TAB_CLOSE_BOX} />}
+                          </div>
+                      </>,
                       measureRow
                   )
                 : null}
-            {active ? (
-                <motion.span
-                    layoutId="workspace-tab-indicator"
-                    data-workspace-tab-indicator
-                    aria-hidden
-                    transition={indicatorSlide}
-                    className="absolute inset-0 rounded-[7px] bg-surface-selected"
-                />
-            ) : null}
             <button
                 type="button"
                 role="tab"
@@ -545,31 +597,45 @@ function TabButton({
                 aria-label={label}
                 title={label}
                 onClick={() => activateWorkspaceTab(paneKey, key)}
+                style={MICRO_FADE}
                 className={cn(
-                    "relative h-full min-w-0 cursor-pointer",
+                    "relative h-full min-w-0 cursor-pointer transition-colors focus-visible:-outline-offset-2 motion-reduce:transition-none",
                     TAB_FACE,
                     fixed && TAB_FACE_FIXED,
                     active ? "text-primary" : "text-muted hover:text-secondary"
                 )}
             >
                 <Icon size={13} className="flex-none" aria-hidden />
-                {iconOnly ? null : <span className={TAB_LABEL}>{label}</span>}
-                {dot ? (
-                    <span
-                        role="img"
-                        aria-label={DOT_LABEL[dot]}
-                        data-workspace-tab-waiting={dot === "waiting" ? true : undefined}
-                        data-workspace-tab-held={dot === "held" ? true : undefined}
-                        data-workspace-tab-unseen={dot === "unseen" ? true : undefined}
-                        style={DOT_MORPH}
-                        // icon-only, the dot sits on the icon's top-right corner, ringed in the strip's background
-                        className={cn(
-                            iconOnly ? DOT_CORNER : DOT_INLINE,
-                            DOT_TONE[dot],
-                            "transition-colors motion-reduce:transition-none"
-                        )}
-                    />
-                ) : null}
+                {/* own presence, so a label or dot that comes back after the tab mounted still opens its room */}
+                <AnimatePresence initial={false}>
+                    {iconOnly ? null : (
+                        <motion.span
+                            key="label"
+                            variants={LABEL_ROOM}
+                            initial="hidden"
+                            animate="shown"
+                            exit="hidden"
+                            className={TAB_LABEL}
+                        >
+                            {label}
+                        </motion.span>
+                    )}
+                </AnimatePresence>
+                <AnimatePresence initial={false}>
+                    {dotMark != null && !iconOnly ? (
+                        <motion.span
+                            key="dot"
+                            {...dotMark}
+                            variants={DOT_ROOM}
+                            initial="hidden"
+                            animate="shown"
+                            exit="hidden"
+                            className={cn(DOT_INLINE, dotTone)}
+                        />
+                    ) : null}
+                </AnimatePresence>
+                {/* icon-only, the dot sits on the icon's top-right corner, ringed in the strip's background */}
+                {dotMark != null && iconOnly ? <span {...dotMark} className={cn(DOT_CORNER, dotTone)} /> : null}
             </button>
             {fixed ? null : (
                 <button
@@ -578,8 +644,9 @@ function TabButton({
                     title="Close tab"
                     onClick={close}
                     data-workspace-tab-close
+                    style={MICRO_FADE}
                     className={cn(
-                        "relative flex cursor-pointer items-center justify-center rounded-[4px] text-muted hover:bg-surface-hover hover:text-secondary",
+                        "relative flex cursor-pointer items-center justify-center rounded-[4px] text-muted transition-[opacity,color,background-color] hover:bg-surface-hover hover:text-secondary focus-visible:-outline-offset-2 motion-reduce:transition-none",
                         TAB_CLOSE_BOX,
                         !active && "opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
                     )}

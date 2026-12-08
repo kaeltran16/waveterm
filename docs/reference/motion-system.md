@@ -29,7 +29,7 @@ work: the north star, the shared primitives, the moments, and the guardrails.
 
 | Artifact | Role |
 |---|---|
-| `frontend/app/element/motiontokens.ts` | Durations (`durMacro`/`durMicro`/`durExit`), `easeFluid`, variant presets (`cardVariants`, `reorderLift`, `composerReveal`, `paneReveal`, `foldLineReveal`, `sheetPanel`, `popoverReveal`, `microFade`, `reflowProps`, `indicatorSlide`), `turnTransition` (chevron turn timing), `settleClass` (moment 4), `computeEntrances` (no-cascade guard) + the `shouldFadeEntry` burst guard, and moments 10-17's `stepSlide`, `barFillClass`, `tickRoll`, `errorNudge`, `changeFlashClass` + `CHANGE_FLASH_MS`, `autoHeightTransition`, `drawCheck`, `morphTransition`, and moment 18's `AMBIENT`, `easeSnapCss`, `ambientTileVariants`, `ambientSlide` (with `tileSettle` on its refit). **Import from here; do not inline motion values.** |
+| `frontend/app/element/motiontokens.ts` | Durations (`durMacro`/`durMicro`/`durExit`), `easeFluid`, variant presets (`cardVariants`, `reorderLift`, `composerReveal`, `paneReveal`, `foldLineReveal`, `sheetPanel`, `popoverReveal`, `microFade`, `reflowProps`, `indicatorSlide`), `turnTransition` (chevron turn timing), `settleClass` (moment 4), `computeEntrances` (no-cascade guard) + the `shouldFadeEntry` burst guard, and moments 10-17's `stepSlide`, `barFillClass`, `tickRoll`, `errorNudge`, `changeFlashClass` + `CHANGE_FLASH_MS`, `autoHeightTransition`, `drawCheck`, `morphTransition`, and moment 18's `AMBIENT`, `easeSnapCss`, `ambientTileVariants`, `ambientSlide` (with `tileSettle` on its refit), and moment 19's `roomReveal`. **Import from here; do not inline motion values.** |
 | `frontend/app/element/crossfade.tsx` | Micro cross-fade for a mark swapping in place (DAG state glyph, copy -> copied); never plays on mount. |
 | `frontend/app/element/copyfeedback.ts` | `useCopyFeedback`: the one copy-to-clipboard outcome (copied / failed) and its hold, for every copy affordance. |
 | `frontend/app/element/popoverreveal.tsx` | Shared dropdown/popover reveal. Wraps the panel only; callers own positioning + backdrop. Adopted across all live cockpit popovers. |
@@ -67,7 +67,7 @@ same vocabulary rather than inventing one.
 | 6b | Disclosure pane reveal | Framer | `paneReveal` (same signature, macro — micro reads as a snap over a few hundred px) |
 | 7 | Status pulse + micro | pulse driver + CSS | `pulse-dot` (unified 1.6s) + kept hover/press |
 | 8 | Drag lift + drop | Framer | `reorderLift` (`whileDrag`) + `dragTransition` drop-settle |
-| 9 | Active-tab indicator slide | Framer | `indicatorSlide` on a `layoutId` bar (command palette scope tabs) |
+| 9 | Active-tab indicator slide | Framer | `indicatorSlide` on a `layoutId` bar (command palette scope tabs); the workspace strip's one bar animates `x`/`width` to where the shown tab settles (`settledTabBoxes`), since a `layoutId` would measure a tab mid-tween |
 | 10 | Step forward/back through a sequence | Framer | `stepSlide` via `StepSwap` (x ±16px with opacity, `dir` sets the side; `mode="wait"`) |
 | 11 | Progress moved by this much | CSS | `barFillClass` (transition on `flex-grow`/`width`/`transform`, macro) |
 | 12 | A count just changed | Framer | `TickNumber` (`tickRoll`: old value leaves, new rises in, micro; width reserved) |
@@ -77,6 +77,7 @@ same vocabulary rather than inventing one.
 | 16 | This just finished | Framer | `DrawCheck` (`drawCheck`: `pathLength` 0 → 1, macro; mounted already-done it is drawn) |
 | 17 | The same thing, now here | Framer | `morphTransition` on a `layout`/`layoutId` element (Fit ↔ Actual, chip selection, a row changing sections) |
 | 18 | Ambient: motion shows ongoing state, not changes (Cockpit) | Framer + CSS + pulse driver | Changes on the snap curve `cubic-bezier(0.2, 0, 0, 1)` (`AMBIENT`, `easeSnapCss`): refit (`tileSettle`) and slide (`ambientSlide`: the selection ring, the Preview footer) 150ms, tile enter 150ms / exit 120ms on opacity (`ambientTileVariants`). Loops: the working scan line `.scan-line` (CSS `scanSweep`, 1.8s ease-in-out sweep, compositor-run) and, on the pulse driver, the asking breath `pulse-breathe` (2.4s ease-in-out amber halo, `--breathe`, opacity only on an overlay layer) |
+| 19 | Took or gave back room in a row | Framer | `roomReveal(width, gap)` (width and the margin before it, 0 ↔ target: macro opening, exit closing; opacity on micro, after the room opens and before it closes), each under its own `AnimatePresence initial={false}`: workspace tabs, their labels and dots |
 
 ## Guardrails
 

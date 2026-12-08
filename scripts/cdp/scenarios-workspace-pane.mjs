@@ -333,19 +333,22 @@ export const workspacePane = {
             return [ok, { shown, ...r, afterWheel: after && { left: after.left, scrollLeft: after.scrollLeft }, unmoved }];
         });
 
-        // 1: a tab added fades and scales in
-        await step("a new tab enters (1)", async () => {
+        // 19: a tab added opens its room, then fades in
+        await step("a new tab opens its room and fades in (19)", async () => {
             const r = await page(
                 h,
                 `const pick = () => document.querySelector('${tabSel(`file:${FILE_PATH}`)}');
-                const s = sampleFrames(() => (pick() ? Number(getComputedStyle(pick()).opacity).toFixed(2) : null));
+                const s = sampleFrames(() => (pick() ? Number(getComputedStyle(pick()).opacity).toFixed(2) + "|" + Math.round(pick().getBoundingClientRect().width) : null));
                 W.openWorkspaceTab(${A}, { kind: "file", path: ${JSON.stringify(FILE_PATH)}, line: 17 });
                 await nap(${SETTLE_MS});
                 s.stop();
-                return { opacities: s.values.map(Number), label: pick()?.textContent ?? null };`
+                return { frames: s.values.filter(Boolean), label: pick()?.textContent ?? null };`
             );
-            const mid = r.opacities.some((o) => o > 0 && o < 1);
-            return [mid && r.opacities.at(-1) === 1 && r.label?.includes("stats.go"), r];
+            const frames = r.frames.map((v) => v.split("|").map(Number));
+            const last = frames.at(-1);
+            const fading = frames.some(([o]) => o > 0 && o < 1);
+            const opening = last != null && frames.some(([, w]) => w > 0 && w < last[1]);
+            return [fading && opening && last[0] === 1 && r.label?.includes("stats.go"), r];
         });
 
         // 9: the active tab's indicator slides from the file tab to the Changes tab
@@ -511,13 +514,35 @@ export const workspacePane = {
                 hidden.some((t) => t.key === `run:${RUN_ID}`) &&
                 r.dotPosition === "absolute" &&
                 r.dotOnIcon;
-            await page(h, `W.closeWorkspaceTab(${A}, "canvas"); W.activateWorkspaceTab(${A}, ${JSON.stringify(before.active)}); return true;`);
+            ctx.squeezedFrom = before.active;
+            return [ok, r];
+        });
+
+        // still squeezed, the label moves to the picked tab, and the highlight heads for its settled box rather than the
+        // icon-wide box it starts from. The Canvas tab it opened is closed again and the earlier tab re-shown
+        await step("squeezed, switching hands the label to the picked tab and the highlight lands on it (19, 9)", async () => {
+            const r = await page(
+                h,
+                `const ind = () => document.querySelector("[data-workspace-tab-indicator]");
+                const face = (key) => document.querySelector('[data-workspace-tab="' + key + '"] [role="tab"]');
+                const s = sampleFrames(() => Math.round(ind().getBoundingClientRect().width));
+                face("changes").click();
+                await nap(${SETTLE_MS});
+                s.stop();
+                const a = ind().getBoundingClientRect();
+                const b = document.querySelector('${tabSel("changes")}').getBoundingClientRect();
+                return { widths: s.values, ind: [Math.round(a.left), Math.round(a.width)], tab: [Math.round(b.left), Math.round(b.width)],
+                    picked: face("changes").textContent, left: face("canvas").textContent };`
+            );
+            await page(h, `W.closeWorkspaceTab(${A}, "canvas"); W.activateWorkspaceTab(${A}, ${JSON.stringify(ctx.squeezedFrom)}); return true;`);
             await polishNap(SETTLE_MS);
+            const lands = Math.abs(r.ind[0] - r.tab[0]) <= 1 && Math.abs(r.ind[1] - r.tab[1]) <= 1;
+            const ok = lands && r.widths.length > 1 && r.picked === "Changes" && r.left === "";
             return [ok, r];
         });
 
         // an inactive tab closes by its hover x and by middle-click; the active tab stays active
-        await step("an inactive tab's x shows on hover and closes it (2), and the active tab stays active", async () => {
+        await step("an inactive tab's x shows on hover and closes it, giving back its room (19), and the active tab stays active", async () => {
             const before = await facts();
             const target = `run:${RUN_ID}`;
             const hidden = await h.ev(`Number(getComputedStyle(document.querySelector('${tabSel(target)} [data-workspace-tab-close]')).opacity)`);
@@ -530,7 +555,7 @@ export const workspacePane = {
             await page(
                 h,
                 `const pick = () => document.querySelector('${tabSel(target)}');
-                window.__workspaceExitSample = sampleFrames(() => (pick() ? Number(getComputedStyle(pick()).opacity).toFixed(2) : "gone"));
+                window.__workspaceExitSample = sampleFrames(() => (pick() ? Number(getComputedStyle(pick()).opacity).toFixed(2) + "|" + Math.round(pick().getBoundingClientRect().width) : "gone"));
                 return true;`
             );
             await mouse(h, "mousePressed", x.x, x.y, { button: "left", buttons: 1, clickCount: 1 });
@@ -538,11 +563,14 @@ export const workspacePane = {
             await polishNap(SETTLE_MS);
             const seen = await h.ev(`(() => { const s = window.__workspaceExitSample; s.stop(); delete window.__workspaceExitSample; return s.values; })()`);
             const after = await facts();
-            const fading = seen.some((v) => v !== "gone" && Number(v) > 0 && Number(v) < 1);
+            const frames = seen.filter((v) => v !== "gone").map((v) => v.split("|").map(Number));
+            const fading = frames.some(([o]) => o > 0 && o < 1);
+            const closing = frames.length > 0 && frames.some(([, w]) => w > 0 && w < frames[0][1]);
             const ok =
                 hidden === 0 &&
                 shown === 1 &&
                 fading &&
+                closing &&
                 seen.at(-1) === "gone" &&
                 !after.tabs.includes(target) &&
                 after.active === before.active;

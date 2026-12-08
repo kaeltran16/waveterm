@@ -613,7 +613,7 @@ export const AUTO_TILE_SCENARIOS = [
                 `const C = await mod("app/view/agents/cockpitsessionstore.ts");
                 const activeTab = () => {
                     const z = document.querySelector("[data-cockpit-zoom]");
-                    return [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[data-workspace-tab-indicator]"))?.dataset.workspaceTab ?? null;
+                    return [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[role=tab][aria-selected=true]"))?.dataset.workspaceTab ?? null;
                 };
                 const ok = await until(() => activeTab() === ${JSON.stringify(initiativeTab)}, ${WAIT_MS});
                 // the zoom's second pass, after the initiatives load, adds no Run tab either
@@ -939,7 +939,7 @@ export const AUTO_TILE_SCENARIOS = [
                     return z?.querySelector('[data-workspace-run="${LEAD.run}"]') != null;
                 }, ${WAIT_MS});
                 const z = document.querySelector("[data-cockpit-zoom]");
-                const active = [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[data-workspace-tab-indicator]"));
+                const active = [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[role=tab][aria-selected=true]"));
                 return { ok, zoom: globalStore.get(C.cockpitZoomAtom), active: active?.dataset.workspaceTab ?? null,
                     cursor: globalStore.get(agentsModel().cursorIdAtom), lifted: document.querySelector("[data-tile-lifted]") != null };`
             );

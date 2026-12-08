@@ -211,6 +211,32 @@ export const drawCheck: Variants = {
 // Actual, a chip's selection, a row changing sections), so it reads as the same thing, now here.
 export const morphTransition: Transition = { duration: MOTION.durMacro, ease: MOTION.easeFluid };
 
+// Room (moment 19): an item that takes up room in a row (a tab, a tab's label or dot) opens its space on the macro
+// curve and its content fades in once there is room for it; leaving, the content goes first and the space closes
+// behind it, on the exit duration. Width, not scale, so the row's neighbours follow it. `gap` is the margin before
+// the item, which opens and closes with it. Use as initial="hidden" animate="shown" exit="hidden"
+export function roomReveal(width: number | "auto", gap = 0): Variants {
+    const fade = { duration: MOTION.durMicro, ease: MOTION.easeFluid };
+    return {
+        hidden: {
+            width: 0,
+            marginLeft: 0,
+            opacity: 0,
+            transition: { duration: MOTION.durExit, ease: MOTION.easeFluid, opacity: fade },
+        },
+        shown: {
+            width,
+            marginLeft: gap,
+            opacity: 1,
+            transition: {
+                duration: MOTION.durMacro,
+                ease: MOTION.easeFluid,
+                opacity: { ...fade, delay: MOTION.durMicro },
+            },
+        },
+    };
+}
+
 // No-cascade entrance guard (shared by Channels, Files, and future list surfaces). Switching the
 // active `key` (channel / files source / …) reseeds silently so a whole-list swap never cascades;
 // only ids that arrive while the key is unchanged animate in. Pure — callers hold the returned

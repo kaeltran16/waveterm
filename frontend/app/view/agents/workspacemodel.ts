@@ -342,6 +342,31 @@ export function iconOnlyTabs(fullWidths: number[], roomPx: number, shown: number
     return fullWidths.map((_, i) => need > roomPx && i !== shown);
 }
 
+export type TabBox = { x: number; w: number };
+
+// where each tab sits once the strip settles, from every tab's full and icon-only width and which draw icon-only
+// (iconOnlyTabs). Still short of room, the shown tab gives up label as the strip's flex shrinks it, never below its
+// icon. The highlight heads here, so a tab still opening or narrowing never drags it along
+export function settledTabBoxes(
+    fullWidths: number[],
+    iconWidths: number[],
+    iconOnly: boolean[],
+    roomPx: number,
+    shown: number
+): TabBox[] {
+    const widths = fullWidths.map((w, i) => (iconOnly[i] ? iconWidths[i] : w));
+    const need = widths.reduce((sum, w) => sum + w, 0) + TAB_GAP_PX * Math.max(0, widths.length - 1);
+    if (need > roomPx && shown >= 0) {
+        widths[shown] = Math.max(iconWidths[shown], widths[shown] - (need - roomPx));
+    }
+    let x = 0;
+    return widths.map((w) => {
+        const box = { x, w };
+        x += w + TAB_GAP_PX;
+        return box;
+    });
+}
+
 export type WaitInput = {
     // each run's dag asks, as childAsksAtom holds them
     runAsks: Record<string, { owner?: string }[]>;

@@ -428,7 +428,7 @@ export const LEAD_TILE_SCENARIOS = [
                     `const C = await mod("app/view/agents/cockpitsessionstore.ts");
                     const ok = await until(() => document.querySelector("[data-cockpit-zoom]")?.querySelector('[data-workspace-run="${LEAD.watch.run}"]') != null, ${WAIT_MS});
                     const z = document.querySelector("[data-cockpit-zoom]");
-                    const active = [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[data-workspace-tab-indicator]"));
+                    const active = [...(z?.querySelectorAll("[data-workspace-tab]") ?? [])].find((t) => t.querySelector("[role=tab][aria-selected=true]"));
                     return { ok, zoom: globalStore.get(C.cockpitZoomAtom), active: active?.dataset.workspaceTab ?? null,
                         cursor: globalStore.get(agentsModel().cursorIdAtom), lifted: document.querySelector("[data-tile-lifted]") != null };`
                 );
