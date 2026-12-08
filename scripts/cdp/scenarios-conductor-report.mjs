@@ -7,7 +7,7 @@
 // stubbed by assignment; teardown puts both back. The maps name this checkout and real commits in it, so the Diff
 // surface the openers land on reads a real range.
 //
-// Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab.
+// Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab, 12 main with no commits recorded.
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -37,6 +37,7 @@ const MAIN_SUMMARY = "Open-issues sections 1 and 2 are clear.";
 const BRANCH_SUMMARY = "Verify and Final wall time dropped, with no production code.";
 const HELD_REASON = "main has uncommitted changes";
 const MAP_FAILURE = "git diff main...wave/init-dc4f8b66: exit status 128";
+const NO_RANGE_TITLE = "No commits recorded for this landing";
 const QUESTIONS = [
     "Did it do what I asked?",
     "What landed?",
@@ -368,6 +369,7 @@ const READ = `(() => {
             merge: footer.querySelector("[data-report-merge]") != null,
             mergeEnabled: footer.querySelector("[data-report-merge]")?.disabled === false,
             openDiff: footer.querySelector("[data-report-open-diff]")?.disabled === false,
+            openDiffTitle: footer.querySelector("[data-report-open-diff]")?.title ?? null,
         },
         merges: [...pane.querySelectorAll("button")].filter((b) => flat(b) === "Merge").length,
         reviewCard: pane.querySelector('[data-overview-card="review"]') != null,
@@ -698,6 +700,7 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     o.footer.mergeEnabled &&
                     !o.footer.landed &&
                     o.footer.landing === `${BRANCH} → main` &&
+                    o.footer.openDiff &&
                     !o.reviewCard &&
                     answers.landed === "8 of 10 chunks" &&
                     answers.took === "$177.47" &&
@@ -825,6 +828,23 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                 await h.shot(SHOT(11, "initiative"));
                 const ok = drawn && !o.reportCard && !o.reviewCard && o.beforeChunks && o.merges === 1 && o.footer?.merge;
                 return [ok, o];
+            });
+
+            await step("12. main: a landing whose runs recorded no commits: the footer's Open the diff is disabled and says why", async () => {
+                const empty = { ...maps.main, base: "", head: "", commits: 0, files: 0, add: 0, del: 0, groups: [] };
+                // a remount refetches through the stub, so it answers with the same map
+                await agentPage(h, `window.__crMaps[${JSON.stringify(f.main.id)}] = ${JSON.stringify(empty)}; return true;`);
+                await seedMap(h, mainEffort(f, now), empty);
+                await showMain();
+                const drawn = await waitRead(h, `(o) => o.inConductorTab && o.footer != null && !o.footer.openDiff && o.footer.openDiffTitle === ${JSON.stringify(NO_RANGE_TITLE)}`);
+                await settle(h);
+                const o = await read(h);
+                await h.shot(SHOT(12, "no-range"));
+                await agentPage(h, `window.__crMaps[${JSON.stringify(f.main.id)}] = ${JSON.stringify(maps.main)}; return true;`);
+                await seedMap(h, mainEffort(f, now), maps.main);
+                // the title tells the loaded empty map from a loading or failed one, which disable it too
+                const ok = drawn && !o.footer.openDiff && o.footer.openDiffTitle === NO_RANGE_TITLE;
+                return [ok, o.footer];
             });
 
             return steps;

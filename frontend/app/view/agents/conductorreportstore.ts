@@ -20,8 +20,9 @@ import { openWorkRef } from "./workrefnav";
 
 const EFFORT_PREFIX = "effort:";
 const RUN_PREFIX = "run:";
-// the backend's git reads run detached from the rpc budget on their own timeout; this waits past it
-const CHANGE_MAP_TIMEOUT_MS = 60_000;
+// the backend's git reads run detached from the rpc budget on its 60 s changeMapTimeout; waiting past it lets the
+// server's own error arrive instead of this side's timeout
+const CHANGE_MAP_TIMEOUT_MS = 75_000;
 // a commit against its first parent, as the Diff surface reads a commit row
 const FIRST_PARENT = "^";
 const LOADING: ChangeMapState = { kind: "loading" };

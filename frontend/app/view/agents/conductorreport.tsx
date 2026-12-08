@@ -57,6 +57,7 @@ const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 // a run's uuid or a full sha would crowd the line out of its column; the title keeps the whole ref
 const RUN_LABEL = 8;
 const SHA_LABEL = 9;
+const NO_RANGE_TITLE = "No commits recorded for this landing";
 const refLabel = (r: ReportRef) =>
     r.kind === "run" ? `run:${r.id.slice(0, RUN_LABEL)}` : r.kind === "commit" ? r.sha.slice(0, SHA_LABEL) : r.text;
 
@@ -480,6 +481,8 @@ export function ReportFooter({
     const [failed, setFailed] = useState<string | null>(null);
     const f = report.footer;
     const map = okMap(report);
+    // a main landing whose runs recorded no commits comes back with no range to compare
+    const noRange = map != null && (!map.base || !map.head);
     // a held merge stays in review: the landing line names the hold and Merge stays as the retry
     const merge = () => {
         setBusy(true);
@@ -527,8 +530,14 @@ export function ReportFooter({
             <button
                 type="button"
                 data-report-open-diff
-                disabled={map == null}
-                title={map == null ? report.questions.find((q) => q.key === "break")?.sub : undefined}
+                disabled={map == null || noRange}
+                title={
+                    map == null
+                        ? report.questions.find((q) => q.key === "break")?.sub
+                        : noRange
+                          ? NO_RANGE_TITLE
+                          : undefined
+                }
                 onClick={() => map && openChangeRange(model, effort, map)}
                 className={cn(SECONDARY_BTN, "flex-none")}
             >
