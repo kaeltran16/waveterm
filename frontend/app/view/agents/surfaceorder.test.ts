@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SURFACE_ORDER } from "./agents";
 import { ITEMS } from "./navrail";
+
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("./cockpitsurface", () => ({ CockpitSurface: () => null }));
 
 describe("SURFACE_ORDER", () => {
     it("has exactly 8 entries so Ctrl+1..8 covers every one — no surface is unreachable by chord", () => {

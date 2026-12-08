@@ -28,15 +28,23 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// an initiative on the branch landing, with its tree, whose conductor (or worker) starts the run
-	arrange := func(t *testing.T, state string, viaWorker bool) (oid, originBlockId, tree string) {
+	newTree := func(t *testing.T, oid string) string {
 		t.Helper()
-		oid = uuid.NewString()
 		_, tree, err := effortauto.CreateBranch(ctx, projectDir, oid)
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { execGit("worktree", "remove", "--force", tree) })
+		return tree
+	}
+	// an initiative on the branch landing, with its tree (a new one when tree is empty), whose conductor (or
+	// worker) starts the run
+	arrange := func(t *testing.T, state string, viaWorker bool, tree string) (oid, originBlockId, _ string) {
+		t.Helper()
+		oid = uuid.NewString()
+		if tree == "" {
+			tree = newTree(t, oid)
+		}
 		e := &waveobj.Effort{OID: oid, Title: "gated", Chunks: []waveobj.EffortChunk{{Label: "c1", Status: "pending"}, {Label: "c2", Status: "pending"}},
 			Autonomy: &waveobj.EffortAutonomy{State: state, Landing: effortauto.Landing_Branch, Worktree: tree}}
 		if err := effortstore.Create(ctx, e); err != nil {
@@ -62,6 +70,8 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	}
 	start := func(originBlockId, mode string) (*waveobj.Run, error) { return startOn(originBlockId, mode, "c1") }
 
+	// the gate refuses on the initiative's state before the tree is used, so the gated starts share one
+	gatedTree := newTree(t, uuid.NewString())
 	for _, state := range []string{waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
 		waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done} {
 		for _, viaWorker := range []bool{false, true} {
@@ -71,7 +81,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				before, _ := wstore.GetChannelRuns(ctx, ch.OID)
-				_, origin, _ := arrange(t, state, viaWorker)
+				_, origin, _ := arrange(t, state, viaWorker, gatedTree)
 				_, err := start(origin, jarvis.RunMode_Orchestrator)
 				if err == nil || !strings.Contains(err.Error(), "EC-AUTO-GATE") || !strings.Contains(err.Error(), state) {
 					t.Fatalf("err = %v, want the gate naming %s", err, state)
@@ -84,7 +94,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	}
 
 	t.Run("auto starts a quick run alone in the tree", func(t *testing.T) {
-		_, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false)
+		_, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false, "")
 		run, err := start(origin, "")
 		if err != nil {
 			t.Fatal(err)
@@ -101,7 +111,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	})
 
 	t.Run("auto shapes the run", func(t *testing.T) {
-		oid, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false)
+		oid, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false, "")
 		run, err := start(origin, jarvis.RunMode_Orchestrator)
 		if err != nil {
 			t.Fatal(err)
@@ -121,7 +131,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	})
 
 	t.Run("a chunk takes one working run", func(t *testing.T) {
-		_, origin, _ := arrange(t, waveobj.EffortAuto_Auto, false)
+		_, origin, _ := arrange(t, waveobj.EffortAuto_Auto, false, "")
 		first, err := start(origin, jarvis.RunMode_Orchestrator)
 		if err != nil {
 			t.Fatal(err)

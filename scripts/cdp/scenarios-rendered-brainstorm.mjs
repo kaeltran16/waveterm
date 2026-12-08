@@ -30,6 +30,7 @@ import question from "./scenarios-rendered-bs-question.mjs";
 import review from "./scenarios-rendered-bs-review.mjs";
 import rows from "./scenarios-rendered-bs-rows.mjs";
 import run from "./scenarios-rendered-bs-run.mjs";
+import { bsFastPoll } from "./scenarios-brainstorm.mjs";
 import {
     BS_HISTORY,
     BS_POLL_WAIT_MS,
@@ -128,7 +129,10 @@ async function arrange(h, name, opts = {}) {
         if (!(await polishWaitFor(h, `!!${HOST}?.hasAttribute("data-rendered-bs-card")`, WAIT_MS))) {
             throw new Error("the brainstorm host never drew under the timeline");
         }
-        // the poller attaches the roster's brainstorm and reads its file on its own tick
+        await bsFastPoll(h, true);
+        // the poller attaches the roster's brainstorm on its own tick and the fast poll reads it: the tick's attach is
+        // brought forward too
+        if (!opts.noBrainstorm) await attachFromRoster(h, ctx);
         if (!opts.noBrainstorm && !(await brainstormRead(h, ctx))) {
             throw new Error("the poller never read the fixture's brainstorm.json");
         }
@@ -156,6 +160,20 @@ const turnDownTab = (h, ctx) =>
             setTimeout(() => A.dismissWorkspaceTab(id, { kind: "brainstorm" }), 0);
         });
         window.__rbsNoTab[id] = off;
+        return true;`
+    );
+
+// what BrainstormPoller's tick does for the roster's brainstorms, now, for the fixture agent; a roster not yet loaded
+// attaches nothing and leaves it to the tick
+const attachFromRoster = (h, ctx) =>
+    agentPage(
+        h,
+        `const P = await mod("app/view/agents/brainstormpoller.ts");
+        const S = await mod("app/view/agents/brainstormstore.ts");
+        const model = agentsModel();
+        const roster = [...globalStore.get(model.agentsAtom), ...globalStore.get(model.terminalsAtom)];
+        const { attach } = P.reconcileBrainstorms(globalStore.get(S.brainstormsAtom), roster);
+        for (const a of attach) if (a.agentId === ${JSON.stringify(ctx.agentId)}) S.attachBrainstorm(a.agentId, a, Date.now());
         return true;`
     );
 
@@ -302,6 +320,7 @@ async function teardown(h, ctx) {
         }
     };
     await step("stop recording sends", () => stopRecording(h));
+    await step("stop the fast poll", () => bsFastPoll(h, false));
     await step("stop watching for the Brainstorm tab", () =>
         h.ev(`(() => {
             const id = ${JSON.stringify(ctx.agentId ?? "")};

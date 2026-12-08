@@ -227,6 +227,8 @@ const TOGGLE_MCP_SILENT = { name: "siem-portal", toggleName: "siem-portal" };
 const TOGGLE_REFUSAL = "/mcp disable claude.ai Claude Docs failed: the server is busy";
 // the step's control stream outlives every check in it, the timeout wait included
 const TOGGLE_STREAM_MS = 120_000;
+// how long the unanswered toggle reads pending before its answer time runs out: past the step's pending check
+const TOGGLE_PENDING_MS = 2_000;
 // the key the project's settings.local.json holds before the write, which the write must keep
 const TOGGLE_KEPT = { permissions: { allow: ["Bash(ls)"] } };
 const toggleSnapshot = (cwd, skillState = "off", extra = {}) => ({
@@ -2757,7 +2759,18 @@ export default function (_kit) {
                         await openSection("mcp");
                         const SILENT = mcpRow(TOGGLE_MCP_SILENT);
                         await wait(`${switchOf(SILENT)}?.disabled === false`);
-                        await h.ev(`${switchOf(SILENT)}?.click()`);
+                        // when the note falls due is sessiontabmodel.test's; the row is what this reads. The click stamps
+                        // its ask with Date.now(), so the clock reads that far back for the click alone: the row is
+                        // pending for TOGGLE_PENDING_MS, then times out
+                        await h.ev(`(() => {
+                            const realNow = Date.now;
+                            Date.now = () => realNow() - ${answerMs - TOGGLE_PENDING_MS};
+                            try {
+                                ${switchOf(SILENT)}?.click();
+                            } finally {
+                                Date.now = realNow;
+                            }
+                        })()`);
                         const silentPending = await wait(`${SILENT}?.dataset.togglePhase === "pending"`);
                         const silentSeen = await rowDiag(SILENT);
                         const timedOut = await wait(

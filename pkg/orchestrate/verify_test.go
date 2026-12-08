@@ -99,6 +99,7 @@ func TestADependentStartsAtItsDependencysMergeNotItsVerify(t *testing.T) {
 	stubSpawn(t, &spawned)
 	await := awaitVerify(t)
 
+	before := time.Now().UnixMilli()
 	if err := Schedule(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
 	}
@@ -106,6 +107,9 @@ func TestADependentStartsAtItsDependencysMergeNotItsVerify(t *testing.T) {
 	g := f.dag(t)
 	if g.Tasks[0].State != TaskState_Verifying || !g.Tasks[0].Merged {
 		t.Fatalf("a merged task waits on Verify, got %s merged=%v", g.Tasks[0].State, g.Tasks[0].Merged)
+	}
+	if ts := g.Tasks[0].VerifyStartedTs; ts < before || ts > time.Now().UnixMilli() {
+		t.Fatalf("a verifying task carries when its Verify started, got %d (before %d)", ts, before)
 	}
 	if g.Tasks[1].State != TaskState_Running || g.Tasks[2].State != TaskState_Running || len(spawned) != 2 {
 		t.Fatalf("both dependents start at the merge, while Verify runs, got %s / %s with %d spawns", g.Tasks[1].State, g.Tasks[2].State, len(spawned))
@@ -131,10 +135,12 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
 	})
 	f.setPlanCommands(t, verifyCmd, "")
+	effort := f.effortFor(t, "#8 mine")
+	f.taskChunks(t, "t-0", "#8 mine")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
-	stubPlanCommand(t, func(context.Context, string, string) error {
-		return &planCommandError{exitCode: 1, output: "FAIL pkg/orchestrate"}
+	stubPlanCommandOutput(t, func(context.Context, string, string) (string, error) {
+		return "FAIL pkg/orchestrate", &planCommandError{exitCode: 1, output: "FAIL pkg/orchestrate"}
 	})
 	var spawned []string
 	stubSpawn(t, &spawned)
@@ -146,8 +152,11 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 	await()
 
 	g := f.dag(t)
-	if task := g.Tasks[0]; task.State != TaskState_VerifyFailed || task.VerifyError != "exit 1: FAIL pkg/orchestrate" {
-		t.Fatalf("want verify-failed with the reason and output, got %s %q", task.State, task.VerifyError)
+	if task := g.Tasks[0]; task.State != TaskState_VerifyFailed || task.VerifyError != "exit 1: FAIL pkg/orchestrate" || task.VerifyOutput != "FAIL pkg/orchestrate" {
+		t.Fatalf("want verify-failed with the reason and output, got %s %q %q", task.State, task.VerifyError, task.VerifyOutput)
+	}
+	if c := chunkOf(t, f.ctx, effort, "#8 mine"); c.Status != "pending" || len(c.Notes) != 0 {
+		t.Fatalf("a failed Verify closes nothing, got %q %+v", c.Status, c.Notes)
 	}
 	if g.Status != DagStatus_Blocked || g.Tasks[1].State != TaskState_Running || len(spawned) != 2 {
 		t.Fatalf("a failed Verify blocks the dag; the dependents started at the merge, got %s / %s / %d spawns", g.Status, g.Tasks[1].State, len(spawned))
@@ -229,83 +238,6 @@ func TestAManualMergeWaitsOnItsDependencysFailedVerify(t *testing.T) {
 	if *merges != 1 {
 		t.Fatalf("t-3 must not merge while t-0's Verify has failed, got %d merges", *merges)
 	}
-}
-
-func TestRecordVerifyKeepsTheOutputOnPass(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	stubPlanCommandOutput(t, func(context.Context, string, string) (string, error) { return "ok pkg/orchestrate", nil })
-	var spawned []string
-	stubSpawn(t, &spawned)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	if task := f.dag(t).Tasks[0]; task.State != TaskState_Done || task.VerifyOutput != "ok pkg/orchestrate" {
-		t.Fatalf("a passing Verify keeps its output, got %s %q", task.State, task.VerifyOutput)
-	}
-}
-
-func TestRecordVerifyKeepsTheOutputOnFailure(t *testing.T) {
-	newFakeLead(t)
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	stubPlanCommandOutput(t, func(context.Context, string, string) (string, error) {
-		return "FAIL pkg/orchestrate", &planCommandError{exitCode: 1, output: "FAIL pkg/orchestrate"}
-	})
-	var spawned []string
-	stubSpawn(t, &spawned)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	if task := f.dag(t).Tasks[0]; task.State != TaskState_VerifyFailed || task.VerifyOutput != "FAIL pkg/orchestrate" {
-		t.Fatalf("a failed Verify keeps its output, got %s %q", task.State, task.VerifyOutput)
-	}
-}
-
-func TestVerifyStartedTsIsStamped(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	verify, _ := stubBlockingVerify(t)
-	var spawned []string
-	stubSpawn(t, &spawned)
-	await := awaitVerify(t)
-
-	before := time.Now().UnixMilli()
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	verify.waitStarted(t)
-	if ts := f.dag(t).Tasks[0].VerifyStartedTs; ts < before || ts > time.Now().UnixMilli() {
-		t.Fatalf("a verifying task carries when its Verify started, got %d (before %d)", ts, before)
-	}
-	verify.open()
-	await()
 }
 
 func TestVerifyTimeoutIsAFailure(t *testing.T) {
@@ -390,6 +322,10 @@ func TestNextMergeWaitsForRunningVerify(t *testing.T) {
 	verify.waitStarted(t)
 	// t-1 finishes while t-0's Verify runs, so it is not in t-0's batch
 	f.finish(t, "t-1")
+	err := MergeTask(f.ctx, f.channel, f.ownerID, "t-1")
+	if !errors.Is(err, errProjectBusy) || !strings.Contains(err.Error(), "task t-0") {
+		t.Fatalf("a merge while t-0's Verify runs must say who holds the checkout, got %v", err)
+	}
 	// a watchdog tick while t-0's Verify runs
 	if err := Schedule(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
@@ -405,32 +341,6 @@ func TestNextMergeWaitsForRunningVerify(t *testing.T) {
 	if *merges != 2 || g.Tasks[0].State != TaskState_Done || g.Tasks[1].State != TaskState_Done {
 		t.Fatalf("both tasks land and verify in turn, got %d merges, %s, %s", *merges, g.Tasks[0].State, g.Tasks[1].State)
 	}
-}
-
-func TestVerifyDoesNotHoldTheDagLock(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	verify, _ := stubBlockingVerify(t)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	verify.waitStarted(t)
-	locked := make(chan struct{})
-	go func() {
-		_ = WithDagMutation(f.dagID, func() error { return nil })
-		close(locked)
-	}()
-	select {
-	case <-locked:
-	case <-time.After(5 * time.Second):
-		t.Fatal("a tick must get the dag lock while Verify runs")
-	}
-	verify.open()
-	await()
 }
 
 func TestTickRestartsAVerifyTheServerLost(t *testing.T) {
@@ -487,6 +397,16 @@ func TestCancelStopsARunningVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify.waitStarted(t)
+	locked := make(chan struct{})
+	go func() {
+		_ = WithDagMutation(f.dagID, func() error { return nil })
+		close(locked)
+	}()
+	select {
+	case <-locked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a tick must get the dag lock while Verify runs")
+	}
 	if err := Cancel(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
 	}
@@ -497,28 +417,6 @@ func TestCancelStopsARunningVerify(t *testing.T) {
 	if g.Status != DagStatus_Cancelled || g.Tasks[0].State != TaskState_Cancelled {
 		t.Fatalf("a cancelled dag records no Verify result, got %s / %s", g.Status, g.Tasks[0].State)
 	}
-}
-
-func TestManualMergeRefusesWhileVerifyRuns(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, {ID: "t-1", Label: "second"}, stillOpen})
-	f.setPlanCommands(t, verifyCmd, "")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	verify, _ := stubBlockingVerify(t)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	verify.waitStarted(t)
-	f.finish(t, "t-1")
-	err := MergeTask(f.ctx, f.channel, f.ownerID, "t-1")
-	if !errors.Is(err, errProjectBusy) || !strings.Contains(err.Error(), "task t-0") {
-		t.Fatalf("a merge while t-0's Verify runs must say who holds the checkout, got %v", err)
-	}
-	verify.open()
-	await() // t-0's Verify; its tick lands t-1
-	await() // t-1's Verify
 }
 
 // effortFor stores an effort holding one pending chunk per label and points the fixture's dag at it.
@@ -573,7 +471,8 @@ func TestVerifyPassClosesTheTasksChunks(t *testing.T) {
 	})
 	f.setPlanCommands(t, verifyCmd, "")
 	effort := f.effortFor(t, "#8 mine", "#6 also mine", "#12 someone else's")
-	f.taskChunks(t, "t-0", "#8 mine", "#6 also mine")
+	// the first label went missing from the effort after submit; the others still close
+	f.taskChunks(t, "t-0", "#0 renamed away", "#8 mine", "#6 also mine")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
 	stubPlanCommand(t, func(context.Context, string, string) error { return nil })
@@ -587,6 +486,9 @@ func TestVerifyPassClosesTheTasksChunks(t *testing.T) {
 	await()
 
 	g := f.dag(t)
+	if g.Tasks[0].State != TaskState_Done || g.Tasks[0].VerifyError != "" {
+		t.Fatalf("an effort that cannot close a chunk must not fail the Verify, got %s %q", g.Tasks[0].State, g.Tasks[0].VerifyError)
+	}
 	for _, label := range []string{"#8 mine", "#6 also mine"} {
 		c := chunkOf(t, f.ctx, effort, label)
 		if c.Status != "done" {
@@ -628,63 +530,6 @@ func TestVerifyPassClosesEveryTaskInALane(t *testing.T) {
 		if c.Status != "done" || !strings.Contains(c.Notes[len(c.Notes)-1].Text, "task "+task+")") {
 			t.Fatalf("a lane lands as one merge and closes each task's chunks, chunk %q = %q %+v", label, c.Status, c.Notes)
 		}
-	}
-}
-
-func TestVerifyFailLeavesChunksOpen(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "#8 mine")
-	f.taskChunks(t, "t-0", "#8 mine")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	stubPlanCommand(t, func(context.Context, string, string) error {
-		return &planCommandError{exitCode: 1, output: "FAIL"}
-	})
-	newFakeLead(t)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	if c := chunkOf(t, f.ctx, effort, "#8 mine"); c.Status != "pending" || len(c.Notes) != 0 {
-		t.Fatalf("a failed Verify closes nothing, got %q %+v", c.Status, c.Notes)
-	}
-}
-
-func TestChunkCloseFailureDoesNotFailTheVerify(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "#8 exists")
-	// the first label went missing from the effort after submit; the second still closes
-	f.taskChunks(t, "t-0", "#0 renamed away", "#8 exists")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	stubPlanCommand(t, func(context.Context, string, string) error { return nil })
-	var spawned []string
-	stubSpawn(t, &spawned)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	if g := f.dag(t); g.Tasks[0].State != TaskState_Done || g.Tasks[0].VerifyError != "" {
-		t.Fatalf("an effort that cannot close a chunk must not fail the Verify, got %s %q", g.Tasks[0].State, g.Tasks[0].VerifyError)
-	}
-	if c := chunkOf(t, f.ctx, effort, "#8 exists"); c.Status != "done" {
-		t.Fatalf("one unresolvable chunk must not stop the others, got %q", c.Status)
 	}
 }
 

@@ -1,9 +1,13 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { pickedRow } from "./jiracheck";
 import { makePrompt, makeTarget } from "./jiramake";
+
+// the tests never launch an agent, and the launch path's imports are most of this file's import time
+vi.mock("@/app/cockpit/cockpit-actions", () => ({ launchAgent: vi.fn() }));
+vi.mock("./initiativeworkaction", () => ({}));
 
 const row = (over: Partial<JiraTicketRow> = {}): JiraTicketRow => ({
     key: "PAY-311",
@@ -25,12 +29,10 @@ describe("makePrompt", () => {
         const p = makePrompt(row());
         expect(p).toContain("project payments-api");
         expect(p).toContain("--project payments-api");
-        expect(p).not.toMatch(/ask me/);
     });
 
-    it("says to ask before creating anything when it is unsure", () => {
+    it("gives the evidence when it is unsure", () => {
         const p = makePrompt(unsure);
-        expect(p).toContain("ask me to confirm it before creating anything");
         expect(p).toContain("No history for GROW");
     });
 
@@ -68,11 +70,10 @@ describe("makeTarget", () => {
 describe("a picked project", () => {
     const registry = { "growth-web": { path: "C:/src/growth-web" } };
 
-    it("starts the agent in the picked project and tells it not to ask", () => {
+    it("starts the agent in the picked project and names it in the prompt", () => {
         const r = pickedRow(unsure, "growth-web");
         expect(makeTarget(r, registry)).toEqual({ projectPath: "C:/src/growth-web", projectName: "growth-web" });
         const p = makePrompt(r);
         expect(p).toContain("--project growth-web");
-        expect(p).not.toMatch(/ask me/);
     });
 });

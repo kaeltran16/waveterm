@@ -9,6 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 import { SESSION_KIND, type SessionThing } from "./session";
 
 // the action's target is what it hands the router
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
+// runSessionPrimary is all session.ts takes from sessionsdetail.tsx; its timeline component pulls in the transcript renderer
+vi.mock("@/app/view/agents/narrationtimeline", () => ({ NarrationTimeline: () => null }));
 vi.mock("@/app/view/jarvis/openref", async (orig) => ({ ...(await orig<object>()), openBoardAsk: vi.fn() }));
 
 const mk = (over: Partial<LiveSession> = {}): LiveSession => ({

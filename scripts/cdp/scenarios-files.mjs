@@ -1,4 +1,5 @@
 // Diff surface scenarios: git history, compare, review marks, comments, renames.
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -30,6 +31,35 @@ const MODEL = `(() => {
     return null;
 })()`;
 
+// Appends commits to dir's checked-out branch in one `git fast-import`: a `git commit` per commit costs a process
+// each, 5-20 s for 60 on a loaded Windows machine. Each commit is { message, files: { path: content } } (files
+// optional: none keeps the parent's tree); the index is reset to the new HEAD, the working tree is left as it was.
+export function appendCommits(dir, commits) {
+    const when = `${Math.floor(Date.now() / 1000)} +0000`;
+    const parent = git(dir, "rev-parse", "HEAD").toString().trim();
+    const branch = git(dir, "symbolic-ref", "HEAD").toString().trim();
+    const data = (s) => `data ${Buffer.byteLength(s)}\n${s}\n`;
+    const stream = commits
+        .map(({ message, files = {} }, i) =>
+            [
+                `commit ${branch}\n`,
+                `committer dana k <dana@example.com> ${when}\n`,
+                data(message),
+                i === 0 ? `from ${parent}\n` : "",
+                ...Object.entries(files).map(([path, content]) => `M 100644 inline ${path}\n${data(content)}`),
+                "\n",
+            ].join("")
+        )
+        .join("");
+    execFileSync("git", ["-C", dir, "fast-import", "--quiet"], { input: stream, stdio: ["pipe", "pipe", "pipe"] });
+    git(dir, "reset", "-q");
+}
+
+// caps on waits for a state the next read checks; a wait ends as soon as the state shows. They replaced fixed sleeps of
+// 0.5-2.5 s, which ran out under load before a cold surface had drawn (git-history failed 5 steps that way)
+const PICK_WAIT_MS = 10_000;
+const STATE_WAIT_MS = 5_000;
+
 // --- git history: filters, paging, the two repository-failure panels, persistence ----------------
 // Every state is arranged for real — globalStore is not on window, so nothing can be injected. The
 // broken repo is a genuine failure: its ref file resolves but the object it names is gone, so
@@ -44,9 +74,10 @@ export const gitHistory = {
         git(good, "add", ".");
         git(good, "commit", "-q", "-m", "split refund path from capture path");
         // 60 empty commits so the second page has something in it (page size is 50)
-        for (let i = 0; i < 60; i++) {
-            git(good, "commit", "-q", "--allow-empty", "-m", `filler commit ${i}`);
-        }
+        appendCommits(
+            good,
+            Array.from({ length: 60 }, (_, i) => ({ message: `filler commit ${i}` }))
+        );
 
         const broken = mkdtempSync(join(tmpdir(), "verify-git-broken-"));
         git(broken, "init", "-q", "--initial-branch=main");
@@ -71,7 +102,10 @@ export const gitHistory = {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail });
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-        const pick = async (name) => {
+        // each fixed sleep below was a cap on the state the next read checks: wait for that state, up to the old sleep
+        const settle = (expr, ms) => polishWaitFor(h, expr, ms);
+        const rowsExpr = `document.querySelectorAll('[data-history-row]').length`;
+        const pick = async (name, ready) => {
             // on a fresh store the projects reach the frontend a moment after createproject, and until
             // then the surface is its no-source empty state, which has no picker
             const option = `[data-files-source-option=${JSON.stringify(name)}]`;
@@ -85,13 +119,13 @@ export const gitHistory = {
                   if (!b) return false; b.click(); return true; })()`
             );
             if (!ok) throw new Error(`source option "${name}" not in the picker`);
-            await sleep(1200); // change list + history page
+            await settle(ready, PICK_WAIT_MS); // change list + history page
         };
         const rowCount = () => h.ev(`document.querySelectorAll('[data-history-row]').length`);
         const text = (sel) => h.ev(`(document.querySelector(${JSON.stringify(sel)})?.textContent || '').trim()`);
         const present = (sel) => h.ev(`!!document.querySelector(${JSON.stringify(sel)})`);
 
-        await pick(ctx.names.good);
+        await pick(ctx.names.good, `${rowsExpr} === 50 && !!document.querySelector('[data-graph-gutter]')`);
         const first = await rowCount();
         const gutter = await present("[data-graph-gutter]");
         rec(
@@ -105,14 +139,17 @@ export const gitHistory = {
         await h.ev(
             `(() => { const el = document.querySelector('[data-history-scroll]'); el.scrollTop = el.scrollHeight; })()`
         );
-        await sleep(1500);
+        await settle(`${rowsExpr} > 50`, STATE_WAIT_MS);
         const paged = await rowCount();
         rec("2. scrolling to the bottom appends a second page", paged > first, `rows=${first} -> ${paged}`);
 
         // filtering: real text into the real field, via a real input event
         await h.ev(`document.querySelector('[data-history-filter]').focus()`);
         await h.cdp("Input.insertText", { text: "refund" });
-        await sleep(1200);
+        await settle(
+            `${rowsExpr} > 0 && ${rowsExpr} < 50 && (document.querySelector('[data-filter-count]')?.textContent ?? '').includes('matching') && !document.querySelector('[data-graph-gutter]')`,
+            STATE_WAIT_MS
+        );
         const filtered = await rowCount();
         const countChip = await text("[data-filter-count]");
         const gutterStillThere = await present("[data-graph-gutter]");
@@ -127,7 +164,7 @@ export const gitHistory = {
         // diff pane step aside rather than each asking for a pick there is nothing to make
         await h.ev(`document.querySelector('[data-history-filter]').focus()`);
         await h.cdp("Input.insertText", { text: "-matches-nothing" });
-        await sleep(1200);
+        await settle(`${rowsExpr} === 0 && document.body.innerText.includes('No commits match')`, STATE_WAIT_MS);
         const noneRows = await rowCount();
         const noneText = await h.ev(`document.body.innerText`);
         const diffPane = await present("[data-diff-pane]");
@@ -156,7 +193,7 @@ export const gitHistory = {
             code: "Escape",
             windowsVirtualKeyCode: 27,
         });
-        await sleep(1200);
+        await settle(`${rowsExpr} === 50`, STATE_WAIT_MS);
         const cleared = await rowCount();
         const stillHere = (await h.activeSurfaceLabel()) === SURFACE_LABEL.files;
         rec(
@@ -171,7 +208,10 @@ export const gitHistory = {
         const before = await text("[data-history-scroll] [data-history-row]:nth-child(1)");
         await h.goto("cockpit");
         await h.goto("files");
-        await sleep(1200);
+        await settle(
+            `document.querySelector('[data-history-scroll]')?.scrollTop > 0 && (document.querySelector('[data-history-scroll] [data-history-row]:nth-child(1)')?.textContent || '').trim() === ${JSON.stringify(before)}`,
+            STATE_WAIT_MS
+        );
         const scrollBack = await h.ev(`document.querySelector('[data-history-scroll]').scrollTop`);
         const after = await text("[data-history-scroll] [data-history-row]:nth-child(1)");
         rec(
@@ -202,11 +242,17 @@ export const gitHistory = {
         const scrollBeforeRange = await h.ev(`document.querySelector('[data-history-scroll]').scrollTop`);
         const summaryWorking = await text("[data-files-range-summary]");
         await h.ev(`document.querySelector('[data-range-chip="compare"]').click()`);
-        await sleep(1800);
+        await settle(
+            `!!document.querySelector('[data-compare-column]') && (document.querySelector('[data-files-range-summary]')?.textContent || '').trim() !== ${JSON.stringify(summaryWorking)}`,
+            STATE_WAIT_MS
+        );
         const summaryCompare = await text("[data-files-range-summary]");
         const comparingNow = await present("[data-compare-column]");
         await h.ev(`document.querySelector('[data-range-chip="working"]').click()`);
-        await sleep(1800);
+        await settle(
+            `(document.querySelector('[data-files-range-summary]')?.textContent || '').trim() === ${JSON.stringify(summaryWorking)} && document.querySelector('[data-history-scroll]')?.scrollTop === ${scrollBeforeRange}`,
+            STATE_WAIT_MS
+        );
         const summaryBack = await text("[data-files-range-summary]");
         const scrollAfterRange = await h.ev(`document.querySelector('[data-history-scroll]').scrollTop`);
         rec(
@@ -273,7 +319,7 @@ export const gitHistory = {
         );
         await h.shot("cdp-shots/git-history-header.png");
 
-        await pick(ctx.names.notRepo);
+        await pick(ctx.names.notRepo, `!!document.querySelector('[data-not-a-repo]')`);
         const calm = await present("[data-not-a-repo]");
         const noFailure = await present("[data-git-failure]");
         rec(
@@ -283,7 +329,7 @@ export const gitHistory = {
         );
         await h.shot("cdp-shots/git-history-notrepo.png");
 
-        await pick(ctx.names.broken);
+        await pick(ctx.names.broken, `(document.querySelector('[data-git-failure]')?.textContent || '').includes('git log')`);
         const failed = await present("[data-git-failure]");
         const evidence = await text("[data-git-failure]");
         rec(
@@ -420,6 +466,18 @@ func Submit(id string) error {
             return false;
         };
 
+        // a fixed sleep's worth at most, until the source's change list and history are both in: a compare entered
+        // before then is dropped by that load
+        const loadedOn = (dir, subject, ms) =>
+            lookEval(h, `
+                const { globalStore } = await mod("app/store/jotaiStore.ts");
+                const { filesStateAtom } = await mod("app/view/agents/filesstore.ts");
+                const { historyCommitsAtom } = await mod("app/view/agents/githistorystore.ts");
+                const norm = (p) => String(p ?? "").replace(/\\\\/g, "/").toLowerCase();
+                return until(() => norm(globalStore.get(filesStateAtom)?.cwd) === norm(${JSON.stringify(dir)}) &&
+                    (globalStore.get(historyCommitsAtom) ?? []).some((c) => c.subject === ${JSON.stringify(subject)}), ${ms});
+            `);
+
         // the shipped window (src-tauri/tauri.conf.json), which is the whole point of this scenario
         await h.cdp("Emulation.setDeviceMetricsOverride", {
             width: 1000,
@@ -432,7 +490,7 @@ func Submit(id string) error {
         await click("[data-files-source-picker]");
         await sleep(200);
         await click(`[data-files-source-option=${JSON.stringify(ctx.name)}]`);
-        await sleep(1600); // change list + history page
+        await loadedOn(ctx.dir, "raise the budget, add submit", PICK_WAIT_MS); // change list + history page
 
         const railWidth = await widthOf("[data-history-rail]");
         const expandedRow = await present("[data-history-row]");
@@ -450,7 +508,8 @@ func Submit(id string) error {
             windowsVirtualKeyCode: 67,
         });
         await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "c", code: "KeyC", windowsVirtualKeyCode: 67 });
-        await sleep(2200); // divergence, then the aggregate's own change list
+        // divergence, then the aggregate's own change list
+        await polishWaitFor(h, `document.querySelector('[data-range-chip="compare"]')?.getAttribute('aria-pressed') === 'true'`, STATE_WAIT_MS);
         const chipOn = await h.ev(
             `document.querySelector('[data-range-chip="compare"]')?.getAttribute('aria-pressed') === 'true'`
         );
@@ -459,10 +518,10 @@ func Submit(id string) error {
         // the rail stands in for the compare column at this width too, so prove the column is what it
         // unfolds into rather than a separate history-only affordance
         await click('[data-history-rail] button[title="Expand history"]');
-        await sleep(500);
+        await polishWaitFor(h, `!!document.querySelector('[data-compare-column]')`, STATE_WAIT_MS);
         const column = await present("[data-compare-column]");
         await click('button[title="Collapse history"]');
-        await sleep(500);
+        await polishWaitFor(h, `!!document.querySelector('[data-history-rail]')`, STATE_WAIT_MS);
         const railBack = await present("[data-history-rail]");
         rec(
             "3. the rail unfolds into the compare column and back",
@@ -486,7 +545,12 @@ func Submit(id string) error {
             `(() => { const el = document.querySelector('[data-changed-file-row="policy.go"]');
               if (!el) return false; el.click(); return true; })()`
         );
-        await sleep(2500); // two FileAtRef reads, then Monaco's first mount
+        // two FileAtRef reads, then Monaco's first mount
+        await polishWaitFor(
+            h,
+            `!!document.querySelector('[data-diff-pane] .monaco-diff-editor') && document.querySelector('[data-diff-pane]').getBoundingClientRect().width >= 400`,
+            STATE_WAIT_MS
+        );
         const editor = await present("[data-diff-pane] .monaco-diff-editor");
         const paneWidth = await widthOf("[data-diff-pane]");
         rec(
@@ -501,12 +565,17 @@ func Submit(id string) error {
         await click("[data-files-source-picker]");
         await sleep(200);
         await click(`[data-files-source-option=${JSON.stringify(ctx.nameB)}]`);
-        await sleep(1600);
+        await loadedOn(ctx.dirB, "seed", PICK_WAIT_MS);
         await click('[data-range-chip="compare"]');
         // the picker opens with the pair once the compare range is on
         await waitFor('[data-range-chip="compare"][aria-pressed="true"]', 8000);
         await waitFor('input[placeholder="base ref"]', 4000);
-        await sleep(1500);
+        // the pair fills in and the first drawn file opens
+        await polishWaitFor(
+            h,
+            `['base ref', 'head ref'].every((p) => document.querySelector('input[placeholder="' + p + '"]')?.value) && document.querySelector('[data-changed-file-row]')?.getAttribute('aria-current') === 'true'`,
+            STATE_WAIT_MS
+        );
 
         // entering compare opens the picker with the pair in its two fields
         const pair = await h.ev(
@@ -532,7 +601,7 @@ func Submit(id string) error {
         await h.ev(`(() => { const i = document.querySelector('input[placeholder="base ref"]'); i?.focus(); i?.select(); })()`);
         await sleep(300);
         await h.cdp("Input.insertText", { text: "ma" });
-        await sleep(500);
+        await polishWaitFor(h, `document.querySelectorAll('[data-ref-suggestion]').length > 0`, STATE_WAIT_MS);
         const open = await h.ev(`document.querySelectorAll('[data-ref-suggestion]').length`);
         const box = await h.ev(
             `(() => { const r = document.querySelector('[data-diff-pane]')?.getBoundingClientRect();
@@ -543,7 +612,7 @@ func Submit(id string) error {
             await h.cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...m });
             await h.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...m });
         }
-        await sleep(600);
+        await polishWaitFor(h, `document.querySelectorAll('[data-ref-suggestion]').length === 0`, STATE_WAIT_MS);
         const closed = await h.ev(`document.querySelectorAll('[data-ref-suggestion]').length`);
         rec(
             "9. suggestions close on blur",

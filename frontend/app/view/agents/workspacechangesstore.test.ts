@@ -1,25 +1,33 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createStore } from "jotai";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ignoreWsAtom } from "./diffoptions";
 import type { GitChange } from "./gitstatus";
-import type { RailGitState } from "./railstore";
+import { railStateAtom, type RailGitState } from "./railstore";
+import * as store from "./workspacechangesstore";
 
-const gitPatch = vi.fn();
-const rpcClient = { id: "tab-rpc-client" };
+const { gitPatch, rpcClient } = vi.hoisted(() => ({ gitPatch: vi.fn(), rpcClient: { id: "tab-rpc-client" } }));
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: { GitPatchCommand: (...a: any[]) => gitPatch(...a) },
 }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: rpcClient }));
 
-// the store keeps its read sequence and per-agent atoms at module scope, so each test gets a fresh copy
+// every value the store keeps lives in globalStore atoms, so a fresh jotai store per test isolates the tests
+// without reloading the module graph per test; its read sequence only has to keep rising
+const jotai = vi.hoisted(() => ({ store: null as ReturnType<typeof createStore> }));
+vi.mock("@/app/store/jotaiStore", () => ({
+    get globalStore() {
+        return jotai.store;
+    },
+}));
+beforeEach(() => {
+    jotai.store = createStore();
+});
+
 async function freshStore() {
-    vi.resetModules();
-    const store = await import("./workspacechangesstore");
-    const { globalStore } = await import("@/app/store/jotaiStore");
-    const { ignoreWsAtom } = await import("./diffoptions");
-    const { railStateAtom } = await import("./railstore");
-    return { ...store, globalStore, ignoreWsAtom, railStateAtom };
+    return { ...store, globalStore: jotai.store, ignoreWsAtom, railStateAtom };
 }
 
 const modified = (path: string, ...hunks: string[]) =>

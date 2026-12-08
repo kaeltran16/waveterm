@@ -39,6 +39,13 @@ func newMergeFixture(t *testing.T, tasks []waveobj.TaskNode) *mergeFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the store outlives the test: a held land or open dag left in it is retried by every later test's land retry
+	// and watchdog tick, at a few git launches each
+	t.Cleanup(func() {
+		if err := wstore.DeleteChannel(ctx, ch.OID); err != nil {
+			t.Errorf("deleting the fixture's channel: %v", err)
+		}
+	})
 	owner := jarvis.NewRun("owner goal", "ws-1", ch.ProjectPath, nil, jarvis.RunMode_Orchestrator, jarvis.DefaultOrchestratorPlaybook(), 1)
 	if err := wstore.AppendRun(ctx, ch.OID, owner); err != nil {
 		t.Fatal(err)

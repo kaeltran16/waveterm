@@ -7,6 +7,8 @@ package orchestrate
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,9 +29,11 @@ func ownerLive(o jobobject.Owner) bool {
 func TestPlanCommandRegistersRunOwner(t *testing.T) {
 	want := jobobject.Owner{Kind: jobobject.OwnerKind_RunCmd, Id: "run-1", Cmd: PlanCmd_Verify, Task: "3"}
 	ctx := withRunCmdOwner(context.Background(), want.Id, want.Cmd, want.Task)
+	dir := t.TempDir()
 	done := make(chan error, 1)
 	go func() {
-		_, err := execPlanCommandEnv(ctx, t.TempDir(), "sleep 2", nil, time.Minute, nil)
+		// runs until the test has seen its owner, rather than for a fixed time a loaded machine may outlast
+		_, err := execPlanCommandEnv(ctx, dir, "until [ -f stop ]; do sleep 0.05; done", nil, time.Minute, nil)
 		done <- err
 	}()
 
@@ -41,6 +45,9 @@ func TestPlanCommandRegistersRunOwner(t *testing.T) {
 		case <-time.After(50 * time.Millisecond):
 			seen = ownerLive(want)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "stop"), nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
 		t.Fatalf("the command failed: %v", err)
@@ -100,7 +107,7 @@ func TestDetachedTreeSetupKeepsOwnerAsSetup(t *testing.T) {
 	t.Cleanup(func() { runPlanCommand = orig })
 
 	dir := newGitRepo(t)
-	base := gitCmd(t, dir, "rev-parse", "HEAD")
+	base := templateBase(t)
 	ctx := withRunCmdOwner(context.Background(), "run-1", PlanCmd_Verify, "3")
 	if err := withDetachedTree(ctx, dir, "bisect", "bisect tree", base, "setup", func(string) error { return nil }); err != nil {
 		t.Fatal(err)

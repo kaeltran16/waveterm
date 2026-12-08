@@ -12,7 +12,7 @@ import { connectFakeJira, startFakeJira } from "./jira-fixtures.mjs";
 import { runWsh, vaultRemote, vaultRoot } from "./notes-wsh.mjs";
 import { APP_MOD, skipStep } from "./scenarios-shared.mjs";
 import { fixtures as notesFixtures } from "./scenarios-transcript-notes.mjs";
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
@@ -211,7 +211,7 @@ async function liveJiraStep(h) {
     const [r] = await runWsh(h, [["jira", "show", key, "--json"]]);
     await showLive(h, [user(`read ${key}`, T0), bash({ description: JSON_ROW, command: `wsh jira show ${key} --json`, output: r.stdout, ts: T0 + S, durationMs: 900 })]);
     await h.ev(openStep(JSON_ROW));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const t = await h.ev(TICKET);
     await h.shot("cdp-shots/transcript-live-real-jira.png");
     await clearTranscript(h);
@@ -251,7 +251,7 @@ async function jiraSteps(h, ctx, steps) {
     try {
         await showLive(h, entries);
         await h.ev(openStep(JSON_ROW));
-        await sleep(MOTION_MS);
+        await settle(h, MOTION_MS);
         const fromOutput = await h.ev(TICKET);
         await h.shot("cdp-shots/transcript-live-jira-json.png");
         steps.push({

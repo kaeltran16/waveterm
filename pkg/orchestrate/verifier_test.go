@@ -106,12 +106,12 @@ func TestTheVerifierJudgesTheMergedResultOnceTheStepsPass(t *testing.T) {
 
 func TestFinalVerdicts(t *testing.T) {
 	defects := "board-layout: the Diff surface lists files before the summary; swap them in files.tsx. " + strings.Repeat("x", 1500)
+	// a plain pass ending the stage is TestTheVerifierStartsWhileCheckAndVerifyRun's
 	cases := []struct {
 		name, verdict, text, unverified string
 		wantState                       string
 		wantUnverified                  []string
 	}{
-		{"pass", ReviewVerdict_Pass, "the change does what the spec asks", "", FinalState_Passed, nil},
 		{"pass unverified", ReviewVerdict_Pass, "the change does what the spec asks", "no screenshot of the empty state", FinalState_Unverified, []string{"verifier: no screenshot of the empty state"}},
 		{"fail", ReviewVerdict_Fail, defects, "", FinalState_Failed, nil},
 	}

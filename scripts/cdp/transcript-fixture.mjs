@@ -12,11 +12,63 @@ const CLEAR_POLLS = 25;
 const CLEAR_POLL_MS = 100;
 const SHOW_POLLS = 50;
 const SHOW_POLL_MS = 100;
-// the modal's open motion and the rows' fade-in settle before a step reads styles
+// the modal's open motion and the rows' fade-in settle before a step reads styles: the cap of settle() below
 const SETTLE_MS = 900;
+// two samples this far apart that match end settle(): every motion here is a 140-360 ms tween (motiontokens.ts) that
+// writes an inline style or runs a Web Animation on each frame until it lands
+const STILL_SAMPLE_MS = 50;
+const FRAME_CAP_MS = 100;
 
 export const ROOT = "[data-narration-fixture]";
 const rootExpr = `document.querySelector(${JSON.stringify(ROOT)})`;
+
+// waits until the fixture modal stops moving: no finite animation running in it, and its inline styles, scroll box
+// and text the same in two samples STILL_SAMPLE_MS apart. capMs is the fixed wait this replaced, so a pane that never
+// reads still costs what it did before. Returns whether it settled.
+export function settle(h, capMs) {
+    return h.ev(`(async () => {
+        const end = performance.now() + ${capMs};
+        // a hidden window runs no frames, so a frame is also over after FRAME_CAP_MS
+        const frame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, ${FRAME_CAP_MS}); });
+        const scope = () => {
+            const root = ${rootExpr};
+            return root?.closest('[role="dialog"]')?.parentElement ?? root;
+        };
+        const sig = () => {
+            const s = scope();
+            const root = ${rootExpr};
+            if (!s || !root) return "none";
+            const styles = [s, ...s.querySelectorAll("[style]")].map((e) => e.style.cssText).join("|");
+            return [root.scrollHeight, root.scrollTop, root.clientHeight, root.textContent.length, styles].join("#");
+        };
+        const busy = () => {
+            const s = scope();
+            return !!s && document.getAnimations().some((a) =>
+                a.playState === "running" && a.effect?.getTiming().iterations !== Infinity && s.contains(a.effect?.target ?? null));
+        };
+        // a click's render commits at once, but motion starts its tween on the next frame
+        await frame();
+        await frame();
+        let prev = sig();
+        while (performance.now() < end) {
+            await new Promise((r) => setTimeout(r, ${STILL_SAMPLE_MS}));
+            const next = sig();
+            // no root yet is a mount still to come, never settled
+            if (next !== "none" && next === prev && !busy()) return true;
+            prev = next;
+        }
+        return false;
+    })()`);
+}
+
+// polls a page expression until it is truthy or capMs runs out; returns whether it came true
+const UNTIL_POLL_MS = 100;
+export async function until(h, expr, capMs) {
+    for (const end = Date.now() + capMs; Date.now() < end; await sleep(UNTIL_POLL_MS)) {
+        if (await h.ev(expr)) return true;
+    }
+    return false;
+}
 
 // whether the seam is up, polling while the app finishes loading
 export async function waitSeam(h) {
@@ -39,7 +91,7 @@ export async function showTranscript(h, { entries, width, ...opts }) {
     await h.ev(`window.__narrationFeedFixture.show(${JSON.stringify(entries)}, ${width}, ${JSON.stringify(opts)})`);
     // a cold first mount can outlast the settle: wait for the root before it
     for (let i = 0; i < SHOW_POLLS && !(await h.ev(`${rootExpr} != null`)); i++) await sleep(SHOW_POLL_MS);
-    await sleep(SETTLE_MS);
+    await settle(h, SETTLE_MS);
 }
 
 // a finished turn's work sits behind its "Worked for" line: open every closed one, and let the reveal settle. Returns
@@ -51,7 +103,7 @@ export async function openFolds(h) {
         folds.forEach((f) => f.click());
         return folds.length;
     })()`);
-    await sleep(FOLD_MOTION_MS);
+    await settle(h, FOLD_MOTION_MS);
     return opened;
 }
 

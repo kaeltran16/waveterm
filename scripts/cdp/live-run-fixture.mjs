@@ -58,9 +58,23 @@ export const LIVE_IDS = {
     plain: "fx-live-plain",
 };
 
-// makes the three runs; ctx.live holds them by key, ctx.held (for teardown) every run made
+// makes the three runs; ctx.live holds them by key, ctx.held (for teardown) every run made. The runs share nothing,
+// so they are made at once; each run's own calls stay in order
 export async function arrangeLiveRuns(h, ctx) {
     const now = Date.now();
+    const [A, B, C] = await settleAll([arrangeRunA(h, ctx, now), arrangeRunB(h, ctx, now), arrangeRunC(h, ctx, now)]);
+    ctx.live = { A, B, C };
+}
+
+// waits for every promise, so no arrange is still writing when a caller's teardown starts, then throws the first failure
+export async function settleAll(promises) {
+    const results = await Promise.allSettled(promises);
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
+    return results.map((r) => r.value);
+}
+
+async function arrangeRunA(h, ctx, now) {
     const A = await arrangeHeldRun(h, ctx, { key: "A", title: "verify live-run A: parser and cache work", tasks: LIVE_TASKS_A, parallelism: 4 });
     const c = {};
     for (const id of ["t-1", "t-2", "t-3", "t-4", "t-5", "t-6", "t-7", "t-8", "t-9", "t-10"]) c[id] = await heldStandIn(h, A, id);
@@ -82,7 +96,10 @@ export async function arrangeLiveRuns(h, ctx) {
     // (never made: the engine cannot tick a held run far enough to use it)
     A.landPath = join(A.cwd, "land");
     await fstWriteRun(h, A.runId, (r) => ({ ...r, landpath: A.landPath }));
+    return A;
+}
 
+async function arrangeRunB(h, ctx, now) {
     const B = await arrangeHeldRun(h, ctx, { key: "B", title: "verify live-run B: leadless lanes", tasks: TASKS_B });
     const b1 = await heldStandIn(h, B, "t-1");
     const b2 = await heldStandIn(h, B, "t-2");
@@ -90,7 +107,10 @@ export async function arrangeLiveRuns(h, ctx) {
         "t-1": { state: "running", runid: b1, firstactivity: now - 3 * M },
         "t-2": { state: "done", runid: b2, merged: true },
     });
+    return B;
+}
 
+async function arrangeRunC(h, ctx, now) {
     const C = await arrangeHeldRun(h, ctx, { key: "C", title: "verify live-run C: final stage", tasks: TASKS_C });
     const cc = {};
     for (const id of ["t-1", "t-2", "t-3"]) cc[id] = await heldStandIn(h, C, id);
@@ -113,7 +133,7 @@ export async function arrangeLiveRuns(h, ctx) {
             },
         }
     );
-    ctx.live = { A, B, C };
+    return C;
 }
 
 // run B had a lead once: a worker oref on its phase is what the cockpit reads that from. teardown takes it off before
@@ -201,5 +221,6 @@ export async function teardownLiveRuns(h, ctx, name) {
     if (ctx.live?.B && ctx.leadClosed) {
         await markLeadClosed(h, ctx.live.B, false).catch((e) => console.error(`${name} teardown: unmark run B: ${e?.message ?? e}`));
     }
-    await teardownHeldRuns(h, ctx, name);
+    // the runs share nothing, so each is torn down at once; teardownHeldRuns tries every step and never throws
+    await Promise.all((ctx.held ?? []).map((run) => teardownHeldRuns(h, { held: [run] }, name)));
 }

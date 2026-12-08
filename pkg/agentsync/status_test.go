@@ -12,6 +12,7 @@ import (
 )
 
 func TestStatusReportsSteeringState(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical rules\n", ".codex")
 	byRuntime := func() map[string]HarnessStatus {
 		st, err := Status(p)
@@ -52,6 +53,7 @@ func TestStatusReportsSteeringState(t *testing.T) {
 }
 
 func TestStatusCountsManagedAndUnmanagedSkills(t *testing.T) {
+	t.Parallel()
 	p := testPaths(t, "canonical\n", ".codex")
 	seedSkill(t, p, "graphify")
 	seedSkill(t, p, "initiatives")
@@ -76,6 +78,7 @@ func TestStatusCountsManagedAndUnmanagedSkills(t *testing.T) {
 }
 
 func TestPiSkillsNote(t *testing.T) {
+	t.Parallel()
 	claudeSkills := filepath.Join("C:", "Users", "k", ".claude", "skills")
 	vaultSkills := filepath.Join("C:", "vault", "skills")
 	if note, _ := piSkillsNote([]string{claudeSkills, "!" + filepath.Join(claudeSkills, "simplify")}, claudeSkills, vaultSkills); !strings.Contains(note, "vault") {
@@ -90,6 +93,7 @@ func TestPiSkillsNote(t *testing.T) {
 }
 
 func TestPiNoteTone(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		skills func(p Paths) []string

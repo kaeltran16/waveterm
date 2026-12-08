@@ -11,6 +11,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarvisdossier"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wavevault"
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 )
 
 const testRunOID = "cccccccc-0000-0000-0000-000000000001"
@@ -18,11 +19,7 @@ const testRunOID = "cccccccc-0000-0000-0000-000000000001"
 // seedDossier builds a fixture vault with a dossier that references testRunOID and one decision.
 func seedDossier(t *testing.T) (*wavevault.Vault, string) {
 	t.Helper()
-	ctx := context.Background()
-	v, err := wavevault.OpenVaultAtForTest(ctx, t.TempDir())
-	if err != nil {
-		t.Fatalf("open vault: %v", err)
-	}
+	v := vaulttest.Open(t)
 	id, hash, err := jarvisdossier.CreateDossier(v, jarvisdossier.DossierFacts{
 		Ticket: "ABC-7", Objective: "ship the widget", Confidence: "med",
 	})
@@ -97,10 +94,7 @@ func TestCaptureDoneFlipsCompleted(t *testing.T) {
 
 func TestCaptureNoDossierIsNoOpNoModel(t *testing.T) {
 	ctx := context.Background()
-	v, err := wavevault.OpenVaultAtForTest(ctx, t.TempDir())
-	if err != nil {
-		t.Fatalf("open vault: %v", err)
-	}
+	v := vaulttest.Open(t)
 	called := false
 	restore := SetSummarizeForTest(func(context.Context, string, string) (string, error) { called = true; return "x", nil })
 	defer SetSummarizeForTest(restore)
@@ -120,10 +114,7 @@ func TestCaptureNoDossierIsNoOpNoModel(t *testing.T) {
 
 func TestCaptureEmptyTaskWritesTerseNoModel(t *testing.T) {
 	ctx := context.Background()
-	v, err := wavevault.OpenVaultAtForTest(ctx, t.TempDir())
-	if err != nil {
-		t.Fatalf("open vault: %v", err)
-	}
+	v := vaulttest.Open(t)
 	id, hash, err := jarvisdossier.CreateDossier(v, jarvisdossier.DossierFacts{Objective: "empty task", Confidence: "med"})
 	if err != nil {
 		t.Fatalf("create dossier: %v", err)

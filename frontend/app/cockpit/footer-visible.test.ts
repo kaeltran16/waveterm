@@ -5,6 +5,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import {
     buildAgentBindings,
     buildCockpitBindings,
+    buildFilesBindings,
     buildGlobalBindings,
     buildListNavBindings,
 } from "@/app/store/keybindings/bindings";
@@ -15,9 +16,12 @@ import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { closeWorkspaceTab, openWorkspaceTab } from "@/app/view/agents/workspacestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
 import { atom, type PrimitiveAtom } from "jotai";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { visibleHints } from "./footer-visible";
 import { GLOBAL_HINTS, SURFACE_HINTS, type FooterHint } from "./footerhints";
+
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
 
 const nav = (c: KeyContext) => !c.editable && !c.modalOpen && c.surface === "agent";
 const bindings: Binding[] = [
@@ -34,6 +38,26 @@ const globalHints: FooterHint[] = [{ ids: ["palette"], glyph: "⌃P", label: "pa
 
 const rest: KeyContext = { surface: "agent", editable: false, modalOpen: false, leader: null };
 const term: KeyContext = { surface: "agent", editable: true, modalOpen: false, leader: null };
+
+// Every binding id a footer hint references must exist in the built registry, or the footer would
+// silently lie about what a key does. Rename/remove a binding id -> this fails the build.
+describe("footer hints reference real bindings", () => {
+    it("has no dangling binding id", () => {
+        const model = {} as any; // build() reads no atoms
+        const ids = new Set(
+            [
+                ...buildGlobalBindings(model),
+                ...buildAgentBindings(model),
+                ...buildFilesBindings(),
+                ...buildListNavBindings(model),
+                ...buildCockpitBindings(),
+            ].map((b) => b.id)
+        );
+        const referenced = [...GLOBAL_HINTS, ...Object.values(SURFACE_HINTS).flat()].flatMap((h) => h.ids);
+        const missing = referenced.filter((id) => !ids.has(id));
+        expect(missing).toEqual([]);
+    });
+});
 
 describe("visibleHints", () => {
     it("at rest shows nav + always-on hints, hides editable-only and dangling ones", () => {

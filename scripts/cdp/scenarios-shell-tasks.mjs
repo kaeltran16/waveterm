@@ -12,6 +12,8 @@ import { closeTabs, makeTab, pinDefaultView, restoreDefaultView } from "./agent-
 // which is not listed: a task that ended is gone however it ended. Finishing the four running tasks ends its standing
 // by. A second agent, idle a minute, holds one failed task and nothing running: its tree row has no chip. A third
 // agent starts working with no tasks: steps 7-9 start a task and turn it idle right behind it, as a Stop does.
+// the fixture agents' project, which the agent details rail draws under Details
+const SHELL_PROJECT = "verify-shell-tasks";
 const SHELL_AGENT = { id: "fx-shell-tasks", name: "shell-tasks agent" };
 const SHELL_FAILED_AGENT = { id: "fx-shell-failed", name: "shell-failed agent" };
 const SHELL_STOP_AGENT = { id: "fx-shell-stop", name: "shell-stop agent" };
@@ -178,7 +180,7 @@ export const shellTasksScenario = {
             const agent = (a, transcriptPath, idleSince, task) => ({
                 id: a.id,
                 name: a.name,
-                project: "verify-shell-tasks",
+                project: SHELL_PROJECT,
                 task,
                 activity: task,
                 state: "idle",
@@ -511,7 +513,8 @@ export const shellTasksScenario = {
         const resume = await h.ev(`(async () => {
             ${SHELL_LIB}
             const rail = () => document.querySelector('aside[aria-label="Agent details"]');
-            await until(() => text(rail()).includes(${mainName}), 20);
+            // the rail names a main agent nowhere, so it is waited on for its Details, which name the project
+            await until(() => text(rail()).includes(${JSON.stringify(SHELL_PROJECT)}), 20);
             return { rail: rail() != null, resume: [...(rail()?.querySelectorAll("button") ?? [])].some((b) => text(b) === "Resume") };
         })()`);
         rec(

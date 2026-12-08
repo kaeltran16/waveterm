@@ -32,13 +32,14 @@ func TestGitTimeoutBoundsCallWhenChildHoldsPipe(t *testing.T) {
 // a local git killed at its timeout skips its own cleanup and leaves index.lock behind; every later
 // add or commit would then fail until someone deleted it by hand
 func TestKilledGitLeavesNoIndexLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	v := newSyncVault(t, "")
 	lock := filepath.Join(v.Root, ".git", "index.lock")
 	// stands in for an add -A that took the index lock and was still running at the deadline
 	short, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 	defer cancel()
-	if _, err := runGitErr(short, v.Root, "-c", "alias.slow=!touch .git/index.lock && sleep 3", "slow"); err == nil {
+	if _, err := runGitErr(short, v.Root, "-c", "alias.slow=!touch .git/index.lock && sleep 1", "slow"); err == nil {
 		t.Fatal("the timed-out command succeeded")
 	}
 	if _, err := os.Stat(lock); !errors.Is(err, os.ErrNotExist) {
@@ -51,6 +52,7 @@ func TestKilledGitLeavesNoIndexLock(t *testing.T) {
 // r4-backend F6: a fetch or push never takes index.lock and runs outside the vault lock, so a lock made while it
 // ran is another git's (a commit beside it) and stays when the fetch is killed
 func TestKilledFetchKeepsALockMadeWhileItRan(t *testing.T) {
+	t.Parallel()
 	v := newSyncVault(t, "")
 	lock := filepath.Join(v.Root, ".git", "index.lock")
 	short, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -59,7 +61,7 @@ func TestKilledFetchKeepsALockMadeWhileItRan(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		os.WriteFile(lock, nil, 0o644)
 	}()
-	if _, err := v.syncGitNet(short, "-c", "alias.slow=!sleep 3", "slow"); err == nil {
+	if _, err := v.syncGitNet(short, "-c", "alias.slow=!sleep 1", "slow"); err == nil {
 		t.Fatal("the timed-out command succeeded")
 	}
 	if _, err := os.Stat(lock); err != nil {
@@ -69,6 +71,7 @@ func TestKilledFetchKeepsALockMadeWhileItRan(t *testing.T) {
 
 // a lock that predates the killed command belongs to someone else (another git in the vault) and stays
 func TestKilledGitKeepsAnOlderIndexLock(t *testing.T) {
+	t.Parallel()
 	v := newSyncVault(t, "")
 	lock := filepath.Join(v.Root, ".git", "index.lock")
 	if err := os.WriteFile(lock, nil, 0o644); err != nil {
@@ -80,7 +83,7 @@ func TestKilledGitKeepsAnOlderIndexLock(t *testing.T) {
 	}
 	short, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	if _, err := runGitErr(short, v.Root, "-c", "alias.slow=!sleep 3", "slow"); err == nil {
+	if _, err := runGitErr(short, v.Root, "-c", "alias.slow=!sleep 1", "slow"); err == nil {
 		t.Fatal("the timed-out command succeeded")
 	}
 	if _, err := os.Stat(lock); err != nil {

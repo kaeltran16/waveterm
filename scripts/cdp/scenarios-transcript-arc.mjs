@@ -4,9 +4,8 @@
 // human's bubble, compact wakes at 380 px, and texts joined mid-turn drawn where the agent read them.
 
 import { APP_MOD } from "./scenarios-shared.mjs";
-import { bash, clearTranscript, prose, ROOT, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, prose, ROOT, settle, showTranscript, user, waitSeam } from "./transcript-fixture.mjs";
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
 const M = 60 * S;
@@ -370,7 +369,7 @@ const OPEN_WAKES = probe(
 async function showOpen(h, name) {
     await show(h, name);
     await h.ev(OPEN_WAKES);
-    await sleep(CLICK_SETTLE_MS);
+    await settle(h, CLICK_SETTLE_MS);
     return (await h.ev(MESSAGES)) ?? [];
 }
 
@@ -391,7 +390,7 @@ export const transcriptArc = {
         const folded = (await show(h, "runBrief"))[0];
         await h.shot("cdp-shots/transcript-arc-run-brief-folded.png");
         const clicked = await h.ev(click(0, "button[aria-expanded]"));
-        await sleep(CLICK_SETTLE_MS);
+        await settle(h, CLICK_SETTLE_MS);
         const opened = ((await h.ev(MESSAGES)) ?? [])[0];
         await h.shot("cdp-shots/transcript-arc-run-brief-opened.png");
         steps.push({
@@ -498,7 +497,7 @@ export const transcriptArc = {
         });
 
         const waitedClicked = await h.ev(click(1, "[data-waited] button"));
-        await sleep(CLICK_SETTLE_MS);
+        await settle(h, CLICK_SETTLE_MS);
         const waited = ((await h.ev(MESSAGES)) ?? [])[1];
         await h.shot("cdp-shots/transcript-arc-waited.png");
         steps.push({
@@ -535,7 +534,7 @@ export const transcriptArc = {
 
         const pane = await show(h, "paneActions");
         await h.shot("cdp-shots/transcript-arc-pane-actions.png");
-        const [confirm, settle, builder] = pane;
+        const [confirm, settleCheck, builder] = pane;
         steps.push({
             step: "pane actions and the builder check: what you did in the pane, and the check's questions split by who answers",
             ok:
@@ -543,8 +542,8 @@ export const transcriptArc = {
                 JSON.stringify(confirm.pane) === JSON.stringify(["confirm-all"]) &&
                 hasAll(confirm.text, ["You confirmed every guess"]) &&
                 !confirm.text.includes("In the brainstorm pane") &&
-                JSON.stringify(settle.pane) === JSON.stringify(["settle", "check"]) &&
-                hasAll(settle.text, ["3 parts", "You asked for the builder check"]) &&
+                JSON.stringify(settleCheck.pane) === JSON.stringify(["settle", "check"]) &&
+                hasAll(settleCheck.text, ["3 parts", "You asked for the builder check"]) &&
                 builder.line === "builder" &&
                 hasAll(builder.text, ["Builder check", "3 questions back", brainstormFile.spec]) &&
                 hasAll(builder.counts ?? "", ["1 answered already", "1 minor, my call", "1 for you"]),
@@ -576,7 +575,7 @@ export const transcriptArc = {
         const quietBefore = (await h.ev(WAKE_ITEMS)) ?? [];
         await h.shot("cdp-shots/transcript-arc-wake-items.png");
         const moreClicked = await h.ev(probe(`const b = root.querySelector('[data-wake-part="quiet"] [data-clamp-more]'); if (!b) return false; b.click(); return true;`));
-        await sleep(CLICK_SETTLE_MS);
+        await settle(h, CLICK_SETTLE_MS);
         const quietAfter = (await h.ev(WAKE_ITEMS)) ?? [];
         await h.shot("cdp-shots/transcript-arc-wake-items-opened.png");
         const [longBefore, shortBefore] = quietBefore;

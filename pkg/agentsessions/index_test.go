@@ -92,6 +92,9 @@ func waitWarmup(t *testing.T) {
 	}
 }
 
+// overCap is one session more than a synchronous call may parse
+const overCap = syncParseMax + 1
+
 func writeSessions(t *testing.T, dir string, n int) {
 	t.Helper()
 	for i := 0; i < n; i++ {
@@ -127,7 +130,7 @@ func TestIndexedNewestFirst(t *testing.T) {
 
 func TestIndexedParsesAtMost100Uncached(t *testing.T) {
 	dir := indexHome(t)
-	writeSessions(t, dir, 150)
+	writeSessions(t, dir, overCap)
 	reads := countReads(t)
 	// a warm-up already running keeps Indexed from starting one, so only its own reads are counted
 	warming.Store(true)
@@ -207,20 +210,20 @@ func TestScanSessionsKeepsStaleEntryPastBudget(t *testing.T) {
 
 func TestIndexedSecondPassReadsNothing(t *testing.T) {
 	dir := indexHome(t)
-	writeSessions(t, dir, 150)
+	writeSessions(t, dir, overCap)
 	reads := countReads(t)
 	if _, complete := Indexed(IndexWindowDays); complete {
-		t.Fatal("the first pass leaves 50 candidates to the warm-up")
+		t.Fatal("the first pass leaves one candidate to the warm-up")
 	}
 	waitWarmup(t)
-	if r := reads(); total(r) != 150 || len(r) != 150 {
-		t.Fatalf("pass and warm-up read %d files (%d distinct), want each of 150 once", total(r), len(r))
+	if r := reads(); total(r) != overCap || len(r) != overCap {
+		t.Fatalf("pass and warm-up read %d files (%d distinct), want each of %d once", total(r), len(r), overCap)
 	}
 	got, complete := Indexed(IndexWindowDays)
 	if n := total(reads()); n != 0 {
 		t.Errorf("a warm second pass read %d files, want 0", n)
 	}
-	if !complete || len(got) != 150 {
+	if !complete || len(got) != overCap {
 		t.Errorf("complete = %v, sessions = %d", complete, len(got))
 	}
 }

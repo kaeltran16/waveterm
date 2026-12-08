@@ -190,8 +190,8 @@ export const workspaceRun = {
         }
         const LEAD = JSON.stringify(ctx.leadId);
 
-        // the peek loads the run from the server, which has no page-only run: it starts, then is refused, and the cache
-        // now reads the run as gone, so the step puts the run back at a newer version
+        // the peek reads the page-only run from the object cache; were it to ask the server, which has no such run, it
+        // would be refused and the cache would read the run as gone, so the step puts the run back at a newer version
         await step("Ctrl+click on the run card's Answer in the run peeks the run and opens no tab", async () => {
             await page(
                 h,
@@ -210,7 +210,8 @@ export const workspaceRun = {
                 `const P = await mod("app/view/jarvis/peekstore.ts");
                 const T = await mod("app/cockpit/notificationstore.ts");
                 const refused = (t) => t.title === ${JSON.stringify(RUN_GONE)};
-                await until(() => globalStore.get(T.toastsAtom).some(refused));
+                // the peek settles either way: ready on the run, or refused with its toast
+                await until(() => globalStore.get(P.peekItemAtom)?.status === "ready" || globalStore.get(T.toastsAtom).some(refused));
                 globalStore.get(T.toastsAtom).filter(refused).forEach((t) => T.dismissToast(t.id));
                 window.__wrPeekOff();
                 const out = { tabs: ws(${LEAD}).tabs.length, peeks: window.__wrPeeks, pane: ${PANE} != null };

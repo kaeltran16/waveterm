@@ -11,6 +11,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wavevault"
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 )
 
 func TestExtractTicket(t *testing.T) {
@@ -31,10 +32,7 @@ func TestExtractTicket(t *testing.T) {
 func dossierTicket(t *testing.T, run *waveobj.Run, want string) {
 	t.Helper()
 	ctx := context.Background()
-	v, err := wavevault.OpenVaultAtForTest(ctx, t.TempDir())
-	if err != nil {
-		t.Fatalf("open vault: %v", err)
-	}
+	v := vaulttest.Open(t)
 	if _, err := captureRunDossier(ctx, v, run); err != nil {
 		t.Fatalf("captureRunDossier: %v", err)
 	}
@@ -83,10 +81,7 @@ func TestCaptureMissingEffortFallsBack(t *testing.T) {
 
 func TestCaptureRunDossierLinksRunAndCommits(t *testing.T) {
 	ctx := context.Background()
-	v, err := wavevault.OpenVaultAtForTest(ctx, t.TempDir())
-	if err != nil {
-		t.Fatalf("open vault: %v", err)
-	}
+	v := vaulttest.Open(t)
 	oid := "aaaaaaaa-0000-0000-0000-000000000001"
 	run := &waveobj.Run{OID: oid, Goal: "ship ABC-7 the widget"}
 

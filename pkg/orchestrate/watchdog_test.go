@@ -285,6 +285,7 @@ func TestScheduleOnceLeavesUntrackedRuntimeFreshnessUnknown(t *testing.T) {
 
 func TestWatchdogTickAdvancesDag(t *testing.T) {
 	allowWorkerHarnessForTest(t)
+	clearWatchdogWork(t)
 	ctx := context.Background()
 	ch, err := wstore.CreateChannel(ctx, "watchdog", t.TempDir())
 	if err != nil {

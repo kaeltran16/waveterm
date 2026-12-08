@@ -7,6 +7,7 @@ package consult
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -62,20 +64,39 @@ func main() {
 }
 `
 
+// reaperHelper is built once per test process: a go build costs seconds and every reaper test runs the same program.
+var reaperHelper struct {
+	once sync.Once
+	dir  string
+	bin  string
+	err  error
+}
+
 func buildReaperHelper(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
-	src := filepath.Join(dir, "main.go")
-	if err := os.WriteFile(src, []byte(reaperHelperSrc), 0o644); err != nil {
-		t.Fatal(err)
+	reaperHelper.once.Do(func() {
+		reaperHelper.dir, reaperHelper.err = os.MkdirTemp("", "consult-reaper-")
+		if reaperHelper.err != nil {
+			return
+		}
+		src := filepath.Join(reaperHelper.dir, "main.go")
+		if reaperHelper.err = os.WriteFile(src, []byte(reaperHelperSrc), 0o644); reaperHelper.err != nil {
+			return
+		}
+		bin := filepath.Join(reaperHelper.dir, "helper.exe")
+		if out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput(); err != nil {
+			reaperHelper.err = fmt.Errorf("build helper: %v\n%s", err, out)
+			return
+		}
+		reaperHelper.bin = bin
+	})
+	if reaperHelper.err != nil {
+		t.Fatal(reaperHelper.err)
 	}
-	bin := filepath.Join(dir, "helper.exe")
-	out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput()
-	if err != nil {
-		t.Fatalf("build helper: %v\n%s", err, out)
-	}
-	return bin
+	return reaperHelper.bin
 }
+
+var grandchildRe = regexp.MustCompile(`GRANDCHILD (\d+)`)
 
 func settledGoroutines(settle time.Duration) int64 {
 	runtime.GC()
@@ -91,15 +112,19 @@ func TestRunPipe_cancelLeaksNoReaper(t *testing.T) {
 	cwd := t.TempDir()
 	baseline := settledGoroutines(600 * time.Millisecond)
 
+	var grandchildren []int
 	for i := 0; i < 2; i++ {
 		ctx, cancel := context.WithCancel(context.Background())
-		ready := make(chan struct{}, 1)
+		ready := make(chan int, 1)
 		done := make(chan error, 1)
 		go func() {
+			var out strings.Builder
 			_, err := Run(ctx, RuntimeSpec{Bin: bin, BaseArgs: []string{"parent", "3500"}}, cwd, "probe", func(chunk string) {
-				if strings.Contains(chunk, "GRANDCHILD") {
+				out.WriteString(chunk)
+				if m := grandchildRe.FindStringSubmatch(out.String()); m != nil {
+					pid, _ := strconv.Atoi(m[1])
 					select {
-					case ready <- struct{}{}:
+					case ready <- pid:
 					default:
 					}
 				}
@@ -107,7 +132,8 @@ func TestRunPipe_cancelLeaksNoReaper(t *testing.T) {
 			done <- err
 		}()
 		select {
-		case <-ready:
+		case pid := <-ready:
+			grandchildren = append(grandchildren, pid)
 		case <-time.After(10 * time.Second):
 			t.Fatalf("run %d: grandchild never spawned", i)
 		}
@@ -125,8 +151,12 @@ func TestRunPipe_cancelLeaksNoReaper(t *testing.T) {
 			t.Fatalf("run %d: %d goroutines retained while descendant holds stderr (reaper leaked)", i, leak)
 		}
 	}
-	// wait out the descendant's hold; nothing should linger either way
-	time.Sleep(5 * time.Second)
+	// wait out the descendants' hold (a job object ends them at once on windows); nothing should linger either way
+	for _, pid := range grandchildren {
+		if alive(t, pid, 10*time.Second) {
+			t.Fatalf("grandchild %d outlived its 3.5s hold", pid)
+		}
+	}
 	if leak := settledGoroutines(400*time.Millisecond) - baseline; leak < 0 || leak > 1 {
 		t.Fatalf("goroutines after descendant exit: %d above baseline, want ~0", leak)
 	}

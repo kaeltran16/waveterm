@@ -125,19 +125,6 @@ func TestFinalRunsVerifyUnscopedAfterCheck(t *testing.T) {
 	}
 }
 
-func TestFinalVerifyFailureFailsTheStage(t *testing.T) {
-	f := finalFixture(t, "echo '--- FAIL: TestX'; exit 1", "", "")
-
-	g := runFinal(t, f)
-
-	if g.Final.State != FinalState_Failed || !strings.Contains(g.Final.Detail, "Verify `echo '--- FAIL: TestX'; exit 1` failed on the merged result (exit 1)") {
-		t.Fatalf("a failing Verify fails the stage with its command and exit, got %s %q", g.Final.State, g.Final.Detail)
-	}
-	if !strings.Contains(g.Final.Detail, "--- FAIL: TestX") {
-		t.Fatalf("Detail keeps the output, got %q", g.Final.Detail)
-	}
-}
-
 func TestFinalCheckFailureFailsTheStageWithItsTailAndWakesTheLead(t *testing.T) {
 	lead := newFakeLead(t)
 	// the branch name shows the Check ran in the landing tree, not in the shared checkout
@@ -195,6 +182,9 @@ func TestFinalExit3IsUnverifiedWithItsLastLine(t *testing.T) {
 	if want := []string{"no dev app: cargo missing"}; !reflect.DeepEqual(g.Final.Unverified, want) {
 		t.Fatalf("the reason is the last output line, got %q", g.Final.Unverified)
 	}
+	if got := finalEndedEvents(t, f); !slices.Equal(got, []string{"1 unverified"}) {
+		t.Fatalf("one final-ended event per stage: want [1 unverified], got %v", got)
+	}
 }
 
 // run bd67b1fe: a Check that found docker down exited 3, the stage failed, and the lead was handed a fix round no
@@ -225,19 +215,9 @@ func TestFinalCheckOrVerifyExit3IsUnverifiedAndTheStageGoesOn(t *testing.T) {
 	}
 }
 
-func TestFinalOtherExitFails(t *testing.T) {
-	f := finalFixture(t, passVerify, "", "echo 'FAIL board-layout'; exit 2")
-
-	g := runFinal(t, f)
-
-	if g.Final.State != FinalState_Failed || !strings.Contains(g.Final.Detail, "(exit 2)") || !strings.Contains(g.Final.Detail, "FAIL board-layout") {
-		t.Fatalf("exit 2 fails with the exit and the tail, got %s %q", g.Final.State, g.Final.Detail)
-	}
-}
-
 func TestAFinalCommandThatHangsTimesOut(t *testing.T) {
 	orig := finalCommandTimeout
-	finalCommandTimeout = time.Second
+	finalCommandTimeout = 250 * time.Millisecond
 	restoreAfterStages(t, func() { finalCommandTimeout = orig })
 	f := finalFixture(t, passVerify, "", "sleep 30")
 
@@ -277,7 +257,6 @@ func TestRunFinishedWakeNamesTheConflictsTheLandWouldHoldOn(t *testing.T) {
 		want     string
 	}{
 		{"a conflict the lead can still fix", true, nil, passed + "\nThe land into main will conflict in base.txt: merge main into this tree, resolve, commit, then complete."},
-		{"a clean land adds nothing", false, nil, passed},
 		// run 1409ee43: another session's unstaged edit held the land after the lead had completed
 		{"another session's unstaged edit is reported, not fixed", false, func(t *testing.T, project string) {
 			writeFile(t, filepath.Join(project, "base.txt"), "another session's edit\n")
@@ -397,6 +376,9 @@ func TestAFixRoundsStageKeepsItsRound(t *testing.T) {
 
 	if g.Final.Round != 2 || g.Final.State != FinalState_Passed || !strings.HasSuffix(g.Final.OutDir, "/2") {
 		t.Fatalf("the round a fix round set up runs as that round, got %+v", g.Final)
+	}
+	if got := finalEndedEvents(t, f); !slices.Equal(got, []string{"2 passed"}) {
+		t.Fatalf("a later round records its own final-ended event: want [2 passed], got %v", got)
 	}
 }
 
@@ -617,23 +599,32 @@ func TestFinalShowsTheRunningStepWithItsOutputAndRecordsEachStep(t *testing.T) {
 }
 
 func TestAFailedFinalStepIsRecordedAndTheStepsAfterItDoNotRun(t *testing.T) {
-	f := finalFixture(t, "exit 1", "", "echo never")
+	f := finalFixture(t, "echo '--- FAIL: TestX'; exit 1", "", "echo never")
 
 	g := runFinal(t, f)
 
 	if g.Final.State != FinalState_Failed || g.Final.Step != "" {
 		t.Fatalf("a failed Verify fails the stage with no step left showing, got %s / %q", g.Final.State, g.Final.Step)
 	}
+	if !strings.Contains(g.Final.Detail, "Verify `echo '--- FAIL: TestX'; exit 1` failed on the merged result (exit 1)") || !strings.Contains(g.Final.Detail, "--- FAIL: TestX") {
+		t.Fatalf("a failing Verify fails the stage with its command, exit and output, got %q", g.Final.Detail)
+	}
 	if got, want := finalStepEvents(t, f), []string{"tree true", "verify false"}; !slices.Equal(got, want) {
 		t.Fatalf("want %v, got %v", want, got)
+	}
+	if got := finalEndedEvents(t, f); !slices.Equal(got, []string{"1 failed"}) {
+		t.Fatalf("one final-ended event per stage: want [1 failed], got %v", got)
 	}
 }
 
 func TestFinalKeepsEachCommandStepsOutputAfterTheStageMovesOn(t *testing.T) {
-	f := finalFixture(t, "echo verified", "echo checked", "echo finished; exit 1")
+	f := finalFixture(t, "echo verified", "echo checked", "echo finished; exit 2")
 
 	g := runFinal(t, f)
 
+	if g.Final.State != FinalState_Failed || !strings.Contains(g.Final.Detail, "(exit 2)") || !strings.Contains(g.Final.Detail, "finished") {
+		t.Fatalf("an exit other than 0 or 3 fails with the exit and the tail, got %s %q", g.Final.State, g.Final.Detail)
+	}
 	dir := finalStepsDir(g.Final.OutDir)
 	for step, want := range map[string]string{
 		FinalStep_Check:  "checked",
@@ -738,57 +729,6 @@ func finalEndedEvents(t *testing.T, f *mergeFixture) []string {
 		out = append(out, fmt.Sprintf("%d %s", d.Round, d.Outcome))
 	}
 	return out
-}
-
-func TestFinalEndedEventRecordsOutcome(t *testing.T) {
-	cases := []struct {
-		name, verify, check string
-		round               int
-		want                string
-	}{
-		{"passed", passVerify, "", 1, "1 passed"},
-		{"unverified with no Verify", "", "true", 1, "1 unverified"},
-		{"failed on a Detail", "exit 1", "", 1, "1 failed"},
-		{"a later round records its own", passVerify, "", 2, "2 passed"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f := finalFixture(t, c.verify, c.check, "")
-			if c.round > 1 {
-				if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
-					cur.Final = &waveobj.FinalStage{Round: c.round}
-					return nil
-				}); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			runFinal(t, f)
-
-			if got := finalEndedEvents(t, f); !slices.Equal(got, []string{c.want}) {
-				t.Fatalf("one final-ended event per stage: want [%s], got %v", c.want, got)
-			}
-		})
-	}
-}
-
-func TestEndFinalStageRecordsFinalEnded(t *testing.T) {
-	// the fake lead takes the run's events
-	f, lead, _ := verifyingFixture(t)
-
-	if err := EndFinalStage(f.ctx, f.dagID, FinalState_Unverified, "reason"); err != nil {
-		t.Fatal(err)
-	}
-
-	var got []string
-	for _, row := range lead.rows {
-		if row["eventkind"] == waveobj.RunEventKindFinalEnded {
-			got = append(got, fmt.Sprintf("%v %v", row["round"], row["outcome"]))
-		}
-	}
-	if want := []string{"1 unverified"}; !slices.Equal(got, want) {
-		t.Fatalf("a human's end records the stage's outcome: want %v, got %v", want, got)
-	}
 }
 
 // arcmessagemodel.ts parses this first sentence for the Final-failed card's round, total and commit

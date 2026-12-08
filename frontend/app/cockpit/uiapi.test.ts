@@ -3,7 +3,7 @@
 
 import type { CommandItem } from "@/app/cockpit/palette-commands";
 import type { WorkspaceTab } from "@/app/view/agents/workspacemodel";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     BUSY_POLL_MS,
     BUSY_WAIT_MS,
@@ -21,6 +21,9 @@ import {
     waitUntilIdle,
     type SelectionSnapshot,
 } from "./uiapi";
+
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
 
 const empty: SelectionSnapshot = {
     focusId: undefined,

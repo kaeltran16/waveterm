@@ -14,6 +14,7 @@ import {
     cycleId,
     deriveTerminalVMs,
     displayAgeMs,
+    filterAgents,
     followGlides,
     formatAge,
     formatAgeShort,
@@ -28,6 +29,7 @@ import {
     isQuiet,
     isRecentlyIdle,
     liveWindowAgents,
+    matchesProjectFilter,
     mergeOrder,
     mergePendingLaunches,
     moveCursor,
@@ -35,6 +37,8 @@ import {
     nextAskId,
     nextUnansweredQuestion,
     pendingToVM,
+    projectOf,
+    projectsFromAgents,
     providerPlanUsage,
     recentActions,
     sortAgents,
@@ -1277,5 +1281,86 @@ describe("withRunDone / agentRunDone", () => {
     it("keeps the roster's sections and order: a done worker still sorts with the idle", () => {
         const worker = withRunDone(mk("w", "idle"), run("quick", "done"));
         expect(groupAgents([worker, mk("x", "working")]).idle).toEqual([worker]);
+    });
+});
+
+const P = "/h/.claude/projects/C--Users-u-IdeaProjects-waveterm/x.jsonl";
+const Q = "/h/.claude/projects/C--Users-u-IdeaProjects-loom/y.jsonl";
+
+describe("projectOf", () => {
+    it("prefers the explicit project field", () => {
+        // a hyphenated name the lossy path-derivation could never produce (it returns only "api")
+        expect(projectOf(mk("a", "working", { project: "payments-api", transcriptPath: P }))).toBe("payments-api");
+    });
+    it("falls back to the transcript-path derivation when project is unset", () => {
+        expect(projectOf(mk("a", "working", { transcriptPath: P }))).toBe("waveterm");
+    });
+    it("is empty when neither is available", () => {
+        expect(projectOf(mk("a", "working"))).toBe("");
+    });
+});
+
+describe("projectsFromAgents", () => {
+    it("groups by the explicit project field, preserving hyphenated names", () => {
+        const out = projectsFromAgents([
+            mk("a", "asking", { project: "payments-api" }),
+            mk("b", "working", { project: "payments-api" }),
+            mk("c", "idle", { project: "web-dashboard" }),
+        ]);
+        expect(out).toEqual([
+            { name: "payments-api", agentCount: 2, askingCount: 1 },
+            { name: "web-dashboard", agentCount: 1, askingCount: 0 },
+        ]);
+    });
+    it("groups distinct projects with agent + asking counts, sorted by name", () => {
+        const out = projectsFromAgents([
+            mk("a", "working", { transcriptPath: P }),
+            mk("b", "asking", { transcriptPath: P }),
+            mk("c", "idle", { transcriptPath: Q }),
+        ]);
+        expect(out).toEqual([
+            { name: "loom", agentCount: 1, askingCount: 0 },
+            { name: "waveterm", agentCount: 2, askingCount: 1 },
+        ]);
+    });
+    it("skips agents whose transcript path yields no project", () => {
+        expect(projectsFromAgents([mk("a", "working"), mk("b", "idle", { transcriptPath: "" })])).toEqual([]);
+    });
+});
+
+describe("matchesProjectFilter", () => {
+    it("matches everything for 'all'", () => {
+        expect(matchesProjectFilter(mk("a", "working"), "all")).toBe(true);
+    });
+    it("matches by derived project name", () => {
+        expect(matchesProjectFilter(mk("a", "working", { transcriptPath: P }), "waveterm")).toBe(true);
+        expect(matchesProjectFilter(mk("a", "working", { transcriptPath: Q }), "waveterm")).toBe(false);
+    });
+    it("matches by the explicit project field", () => {
+        expect(matchesProjectFilter(mk("a", "working", { project: "payments-api" }), "payments-api")).toBe(true);
+        expect(matchesProjectFilter(mk("a", "working", { project: "web-dashboard" }), "payments-api")).toBe(false);
+    });
+});
+
+describe("filterAgents", () => {
+    const agents = [
+        mk("a", "working", { transcriptPath: P }),
+        mk("b", "idle", { transcriptPath: P }),
+        mk("c", "asking", { transcriptPath: Q }),
+    ];
+    it("returns all when filter=all and liveOnly=false", () => {
+        expect(filterAgents(agents, "all", false).map((a) => a.id)).toEqual(["a", "b", "c"]);
+    });
+    it("drops idle when liveOnly", () => {
+        expect(filterAgents(agents, "all", true).map((a) => a.id)).toEqual(["a", "c"]);
+    });
+    it("scopes by project, preserving order", () => {
+        expect(filterAgents(agents, "waveterm", false).map((a) => a.id)).toEqual(["a", "b"]);
+    });
+    it("composes project + liveOnly", () => {
+        expect(filterAgents(agents, "waveterm", true).map((a) => a.id)).toEqual(["a"]);
+    });
+    it("filterAgents keeps standing-by under Live only", () => {
+        expect(filterAgents(agents, "all", true, new Set(["b"])).map((a) => a.id)).toEqual(["a", "b", "c"]);
     });
 });

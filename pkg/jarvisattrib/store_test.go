@@ -8,15 +8,12 @@ import (
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/wavevault"
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 )
 
 func testVault(t *testing.T) *wavevault.Vault {
 	t.Helper()
-	v, err := wavevault.OpenVaultAtForTest(context.Background(), t.TempDir())
-	if err != nil {
-		t.Fatalf("OpenVaultAtForTest: %v", err)
-	}
-	return v
+	return vaulttest.Open(t)
 }
 
 func TestOverrideLogLatestWins(t *testing.T) {

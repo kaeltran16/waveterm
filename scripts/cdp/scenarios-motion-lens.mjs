@@ -7,6 +7,7 @@
 // trip per sample is slower than the motion.
 import { rmSync } from "node:fs";
 import { join } from "node:path";
+import { agentPage } from "./agent-page-fixtures.mjs";
 import { CANVAS_TABS, CANVAS_TABS_TOPIC, CANVAS_TREE_TAG, canvasTabsScenario, dragMarkBox } from "./scenarios-agent.mjs";
 import { DOC_REVIEW_LEAD_ID, DOC_REVIEW_PANEL } from "./scenarios-cockpit.mjs";
 import { docReview } from "./scenarios-doc-review.mjs";
@@ -23,6 +24,12 @@ const REST_FRAME_MS = 100;
 const CANVAS_REMOVED_WAIT_MS = 6000;
 // past two of the canvas poller's 3s ticks
 const CANVAS_POLL_WAIT_MS = 8000;
+// runs the canvas poller's own read for agent id now, rather than waiting up to its 3s tick (CANVAS_POLL_MS); the tick
+// still runs as well
+const pollCanvasNow = (h, id) =>
+    agentPage(h, `await (await mod("app/view/agents/canvaspoller.ts")).pollAndMerge(agentsModel(), ${JSON.stringify(id)}); return true;`).catch(
+        (e) => console.error(`motion-lens: a canvas poll failed: ${e?.message ?? e}`)
+    );
 // a passage of doc-review's fixture plan, quoted in the review dialog
 const DOC_PASSAGE = "small plan";
 
@@ -446,6 +453,7 @@ async function canvasSteps(h, ctx) {
             if (id == null) return null;
             cs.updateCanvas(id, (s) => ({ ...s, base: null }));
             return id;`);
+        if (dropped != null) await pollCanvasNow(h, dropped);
         down = await polishWaitFor(h, `!!document.querySelector('[data-view-swap="server-down"]')`, CANVAS_POLL_WAIT_MS);
         await polishNap(SETTLE_MS);
         downAdded = await h.ev(readAdded);
@@ -454,6 +462,7 @@ async function canvasSteps(h, ctx) {
     } finally {
         await releaseRpc(h, "CanvasServeCommand");
     }
+    if (dropped != null) await pollCanvasNow(h, dropped);
     const back = await polishWaitFor(h, `!!document.querySelector('[data-canvas-scroll]')`, CANVAS_POLL_WAIT_MS);
     rec(
         "7a. with wavesrv refusing to serve the canvas, the server-down state fades in from opacity 0 in place of the board and settles at 1; serving again brings the board back",
@@ -464,6 +473,7 @@ async function canvasSteps(h, ctx) {
     // 8. the canvas folder going away fades the removed state in
     await h.ev(watchAdded(`[data-view-swap="removed"]`));
     rmSync(join(c.cwd, ".superpowers", "design", CANVAS_TABS_TOPIC), { recursive: true, force: true });
+    if (dropped != null) await pollCanvasNow(h, dropped);
     const removed = await polishWaitFor(h, `!!document.querySelector('[data-view-swap="removed"]')`, CANVAS_REMOVED_WAIT_MS);
     await polishNap(SETTLE_MS);
     const removedAdded = await h.ev(readAdded);

@@ -11,9 +11,7 @@ import { fixtures as dag } from "./scenarios-transcript-dag.mjs";
 import { fixtures as initiative } from "./scenarios-transcript-initiative.mjs";
 import { fixtures as notes, showFixture, transcriptNotes } from "./scenarios-transcript-notes.mjs";
 import { fixtures as runs } from "./scenarios-transcript-runs.mjs";
-import { bash, clearTranscript, prose, ROOT, tool, user, waitSeam } from "./transcript-fixture.mjs";
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+import { bash, clearTranscript, prose, ROOT, settle, tool, user, waitSeam } from "./transcript-fixture.mjs";
 
 const T0 = Date.UTC(2026, 10, 16, 9, 0, 0);
 const S = 1000;
@@ -566,7 +564,7 @@ async function readBoard(h, board) {
     for (const [text, want, color] of expect.summaries ?? []) {
         let row = await h.ev(rowSummary(text));
         if (row === "folded") {
-            await sleep(MOTION_MS);
+            await settle(h, MOTION_MS);
             row = await h.ev(rowSummary(text));
         }
         summaries.push({ text, want, color, row });
@@ -575,20 +573,20 @@ async function readBoard(h, board) {
     for (const [text, key] of expect.views ?? []) {
         let r = await h.ev(openView(text, key));
         if (r === "folded") {
-            await sleep(MOTION_MS);
+            await settle(h, MOTION_MS);
             r = await h.ev(openView(text, key));
         }
-        await sleep(MOTION_MS);
+        await settle(h, MOTION_MS);
         opened.push({ text, key, row: r, mounted: await h.ev(viewMounted(key)) });
     }
     let images = null;
     if (expect.images) {
         let group = await h.ev(openImageGroup());
         if (group === "folded") {
-            await sleep(MOTION_MS);
+            await settle(h, MOTION_MS);
             group = await h.ev(openImageGroup());
         }
-        await sleep(MOTION_MS);
+        await settle(h, MOTION_MS);
         images = { group, members: await h.ev(imageGroupMembers()) };
     }
     const snap = await h.ev(SNAPSHOT);

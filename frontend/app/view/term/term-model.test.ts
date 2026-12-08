@@ -30,6 +30,8 @@ vi.mock("@/app/store/wshrpcutil", () => ({
 }));
 vi.mock("@/app/view/term/term", () => ({ TerminalView: vi.fn() }));
 vi.mock("@/app/view/term/term-wsh", () => ({ TermWshClient: vi.fn() }));
+// the tests never build a terminal, and termwrap's xterm and tooltip-card graph is most of this file's import time
+vi.mock("./termwrap", () => ({ TermWrap: vi.fn(), WebGLSupported: true }));
 vi.mock("@/store/services", () => ({}));
 vi.mock("@/util/platformutil", () => ({ isMacOS: () => mocks.isMac, isWindows: () => true }));
 

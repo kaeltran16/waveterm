@@ -27,6 +27,7 @@ func writeTree(t *testing.T, root string, files map[string]string) {
 }
 
 func TestWalkFilesListsNestedFilesSortedWithForwardSlashes(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{
 		"b.txt":       "",
@@ -49,6 +50,7 @@ func TestWalkFilesListsNestedFilesSortedWithForwardSlashes(t *testing.T) {
 }
 
 func TestWalkFilesSkipsBuildAndDotDirectories(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{"keep.txt": ""}
 	for _, d := range []string{".git", "node_modules", "target", "dist", "build", "out", ".venv", "venv",
@@ -66,6 +68,7 @@ func TestWalkFilesSkipsBuildAndDotDirectories(t *testing.T) {
 }
 
 func TestWalkFilesDoesNotFollowSymlinks(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{"sub/f.txt": ""})
 	if err := os.Symlink(dir, filepath.Join(dir, "sub", "loop")); err != nil {
@@ -81,6 +84,7 @@ func TestWalkFilesDoesNotFollowSymlinks(t *testing.T) {
 }
 
 func TestWalkFilesTruncatesAtTheCap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	files := map[string]string{}
 	for i := range 5 {
@@ -97,6 +101,7 @@ func TestWalkFilesTruncatesAtTheCap(t *testing.T) {
 }
 
 func TestWalkFilesMissingRootIsAnError(t *testing.T) {
+	t.Parallel()
 	if _, err := WalkFiles(context.Background(), filepath.Join(t.TempDir(), "gone")); err == nil {
 		t.Error("a missing root must be an error, not an empty tree")
 	}
@@ -115,6 +120,7 @@ func scanFixture(t *testing.T) string {
 }
 
 func TestScanGrepFindsMatchesWithLineNumbers(t *testing.T) {
+	t.Parallel()
 	res, err := ScanGrep(context.Background(), scanFixture(t), "needle", GrepOpts{})
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +136,7 @@ func TestScanGrepFindsMatchesWithLineNumbers(t *testing.T) {
 }
 
 func TestScanGrepHonorsOptions(t *testing.T) {
+	t.Parallel()
 	dir := scanFixture(t)
 	cases := []struct {
 		name  string
@@ -157,6 +164,7 @@ func TestScanGrepHonorsOptions(t *testing.T) {
 }
 
 func TestScanGrepInvalidRegex(t *testing.T) {
+	t.Parallel()
 	res, err := ScanGrep(context.Background(), scanFixture(t), "a(", GrepOpts{Regex: true})
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +175,7 @@ func TestScanGrepInvalidRegex(t *testing.T) {
 }
 
 func TestScanGrepTruncatesAtTheCap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	writeTree(t, dir, map[string]string{"many.txt": strings.Repeat("NEEDLE\n", maxGrepMatches+10)})
 	res, err := ScanGrep(context.Background(), dir, "NEEDLE", GrepOpts{})
@@ -179,6 +188,7 @@ func TestScanGrepTruncatesAtTheCap(t *testing.T) {
 }
 
 func TestIsWorkTree(t *testing.T) {
+	t.Parallel()
 	if IsWorkTree(context.Background(), t.TempDir()) {
 		t.Error("a plain temp directory is not a work tree")
 	}

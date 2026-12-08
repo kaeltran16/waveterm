@@ -112,7 +112,14 @@ func TestSecretsFileIsNotCleartext(t *testing.T) {
 	if err := SetSecret(name, value); err != nil {
 		t.Fatalf("SetSecret: %v", err)
 	}
-	raw := waitForSecretsFile(t, dir)
+	// Flush, not the debounce: the debounced write is TestSecretSurvivesRestart's, and both write the same bytes
+	if err := Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, SecretsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if bytes.Contains(raw, []byte(value)) {
 		t.Fatal("secret value is stored in cleartext on disk")
@@ -130,7 +137,15 @@ func TestDeletedSecretDoesNotSurviveRestart(t *testing.T) {
 	if err := SetSecret(name, "sk-first"); err != nil {
 		t.Fatalf("SetSecret: %v", err)
 	}
-	afterSet := waitForSecretsFile(t, dir)
+	// Flush, not the debounce: the set's debounced write is TestSecretSurvivesRestart's. The delete's
+	// is waited out, since it is what this test checks
+	if err := Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	afterSet, err := os.ReadFile(filepath.Join(dir, SecretsFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if err := DeleteSecret(name); err != nil {
 		t.Fatalf("DeleteSecret: %v", err)

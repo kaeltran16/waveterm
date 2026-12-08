@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,28 +23,63 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// newLandingRepo is a git project with one commit on main.
+var landingRepoTemplate struct {
+	once sync.Once
+	dir  string
+}
+
+// gitIn runs git in dir and returns its trimmed output.
+func gitIn(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// newLandingRepo is a git project with one commit on main, with the test's own engine worktree root.
 func newLandingRepo(t *testing.T) (string, func(args ...string) string) {
 	t.Helper()
-	dir := t.TempDir()
 	useTestWorktreeRoot(t)
-	execGit := func(args ...string) string {
-		t.Helper()
-		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	return copyBaseRepo(t)
+}
+
+// copyBaseRepo is a git project with one commit on main. It copies a repo built once per test process: building
+// each took six git launches, a fifth of the package's. It sets no package global, so a parallel test may call it.
+func copyBaseRepo(t *testing.T) (string, func(args ...string) string) {
+	t.Helper()
+	landingRepoTemplate.once.Do(func() {
+		dir, err := os.MkdirTemp(testTmpDir, "repo-template-*")
 		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
+			t.Fatal(err)
 		}
-		return strings.TrimSpace(string(out))
+		gitIn(t, dir, "init", "-b", "main")
+		gitIn(t, dir, "config", "user.email", "t@test")
+		gitIn(t, dir, "config", "user.name", "t")
+		// each commit would otherwise launch a `git maintenance run --auto`
+		gitIn(t, dir, "config", "maintenance.auto", "false")
+		if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "add", ".")
+		gitIn(t, dir, "commit", "-m", "base")
+		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		landingRepoTemplate.dir = dir
+	})
+	if landingRepoTemplate.dir == "" {
+		t.Fatal("the repo template failed to build in an earlier test")
 	}
-	execGit("init", "-b", "main")
-	execGit("config", "user.email", "t@test")
-	execGit("config", "user.name", "t")
-	if err := os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644); err != nil {
+	dir := t.TempDir()
+	if err := os.CopyFS(dir, os.DirFS(landingRepoTemplate.dir)); err != nil {
 		t.Fatal(err)
 	}
-	execGit("add", ".")
-	execGit("commit", "-m", "base")
-	return dir, execGit
+	return dir, func(args ...string) string {
+		t.Helper()
+		return gitIn(t, dir, args...)
+	}
 }
 
 // a lead's bare `wsh jarvis complete` records the landing branch's tip, not the checkout's head, which is
@@ -156,12 +192,15 @@ func TestDagSubmitRunsSetupInTheLandingTree(t *testing.T) {
 	t.Run("the plan's Setup line wins over the project default", func(t *testing.T) {
 		tree, _ := newLandingRepo(t)
 		writeProjectSetup(t, tree, "echo ok > default.txt")
-		_, do, dag := newRun(t, tree, "echo ok > plan.txt")
+		project, do, dag := newRun(t, tree, "echo ok > plan.txt")
 		if err := do(ctx); err != nil {
 			t.Fatalf("submit: %v", err)
 		}
 		if _, err := os.Stat(filepath.Join(tree, "plan.txt")); err != nil {
-			t.Fatalf("the plan's Setup did not run: %v", err)
+			t.Fatalf("the plan's Setup did not run in the landing tree: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(project, "plan.txt")); err == nil {
+			t.Fatal("setup ran in the project checkout")
 		}
 		if _, err := os.Stat(filepath.Join(tree, "default.txt")); err == nil {
 			t.Fatal("the project default ran although the plan names a Setup")
@@ -232,20 +271,6 @@ func TestDagSubmitRunsSetupInTheLandingTree(t *testing.T) {
 		}
 		if n := strings.Count(string(out), "run"); n != 1 {
 			t.Fatalf("setup ran %d times, want once", n)
-		}
-	})
-
-	t.Run("setup prepares the landing tree, not the checkout", func(t *testing.T) {
-		tree, _ := newLandingRepo(t)
-		project, err := submit(t, tree, "echo ok > prepared.txt")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(filepath.Join(tree, "prepared.txt")); err != nil {
-			t.Fatalf("setup did not run in the landing tree: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(project, "prepared.txt")); err == nil {
-			t.Fatal("setup ran in the project checkout")
 		}
 	})
 
@@ -704,29 +729,6 @@ func TestCreateRunCancelsAFailedSetupWhenNoLeadStarts(t *testing.T) {
 	assertRunTornDown(t, ch, projectDir, execGit)
 }
 
-func TestCreateRunLandsOnItsOwnBranch(t *testing.T) {
-	ctx := context.Background()
-	projectDir, execGit := newLandingRepo(t)
-	base := execGit("rev-parse", "HEAD")
-	_, run, err := createLandingRun(t, ctx, projectDir, jarvis.RunMode_Orchestrator)
-	if err != nil {
-		t.Fatalf("CreateRunCommand: %v", err)
-	}
-	want := orchestrate.WorktreeDir(projectDir, run.ID)
-	if run.LandPath != want {
-		t.Fatalf("landpath = %q, want %q", run.LandPath, want)
-	}
-	if got := execGit("-C", run.LandPath, "rev-parse", "--abbrev-ref", "HEAD"); got != "wave/"+run.ID {
-		t.Fatalf("landing tree is on %q, want wave/%s", got, run.ID)
-	}
-	if got := execGit("rev-parse", "wave/"+run.ID); got != base {
-		t.Fatalf("landing branch starts at %s, want the run's base %s", got, base)
-	}
-	if got := execGit("rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
-		t.Fatalf("the project checkout moved to %q", got)
-	}
-}
-
 // the spec moves into the run's tree at dispatch, so the checkout holds no draft for the land to trip on
 func TestCreateRunMovesItsSpecIntoTheLandingTree(t *testing.T) {
 	ctx := context.Background()
@@ -948,7 +950,8 @@ func TestCreateRunLandingRequest(t *testing.T) {
 	}
 
 	t.Run("an engine run lands on a branch", func(t *testing.T) {
-		projectDir, _ := newLandingRepo(t)
+		projectDir, execGit := newLandingRepo(t)
+		base := execGit("rev-parse", "HEAD")
 		_, run, err := create(t, projectDir)
 		if err != nil {
 			t.Fatal(err)
@@ -958,6 +961,15 @@ func TestCreateRunLandingRequest(t *testing.T) {
 		}
 		if run.BaseBranch != "main" {
 			t.Fatalf("basebranch = %q, want main", run.BaseBranch)
+		}
+		if got := execGit("-C", run.LandPath, "rev-parse", "--abbrev-ref", "HEAD"); got != "wave/"+run.ID {
+			t.Fatalf("landing tree is on %q, want wave/%s", got, run.ID)
+		}
+		if got := execGit("rev-parse", "wave/"+run.ID); got != base {
+			t.Fatalf("landing branch starts at %s, want the run's base %s", got, base)
+		}
+		if got := execGit("rev-parse", "--abbrev-ref", "HEAD"); got != "main" {
+			t.Fatalf("the project checkout moved to %q", got)
 		}
 	})
 

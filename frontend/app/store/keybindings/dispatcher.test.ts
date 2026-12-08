@@ -25,6 +25,9 @@ import { listNavAtom } from "./listnav";
 import { matchBinding } from "./matcher";
 import { bindingsAtom } from "./store";
 
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
+
 // Element stubs rather than jsdom: the suite runs in vitest's node environment, and the three fields
 // this predicate reads are the whole contract.
 function el(tagName: string, opts?: { contentEditable?: boolean; inMonaco?: boolean }): Element {

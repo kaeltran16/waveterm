@@ -195,6 +195,42 @@ const PAGE = `
 `;
 const page = (h, body) => lookEval(h, `${PAGE} ${body}`);
 
+// Waits until the Boards surface stops moving, in place of a fixed nap: two frames for a click's render and the motion
+// it starts, then a sample each SETTLE_SAMPLE_MS until SETTLE_STILL samples in a row match and no finite animation runs
+// in the surface. A sample is the canvas's view (Excalidraw's animated scrollToContent moves it each frame, outside any
+// Web Animation), the sum of its elements' versions, the drawings row, the surface's text and its inline styles. capMs
+// is the nap it replaced, so a surface that never reads still costs what it did before.
+const SETTLE_SAMPLE_MS = 50;
+const SETTLE_STILL = 3;
+const settle = (h, capMs) =>
+    page(
+        h,
+        `const end = performance.now() + ${capMs};
+        // a hidden window runs no frames, so a frame is also over after 100 ms
+        const frame = () => new Promise((r) => { requestAnimationFrame(() => r()); setTimeout(r, 100); });
+        const surface = () => ${SURFACE};
+        const sig = () => {
+            const s = surface();
+            if (!s) return "none";
+            const els = app()?.scene.getNonDeletedElements() ?? [];
+            const styles = [...s.querySelectorAll("[style]")].map((e) => e.style.cssText).join("|");
+            return JSON.stringify([viewport(), els.length, els.reduce((n, e) => n + e.version, 0), row(), s.textContent.length, styles]);
+        };
+        const busy = () => document.getAnimations().some((a) =>
+            a.playState === "running" && a.effect?.getTiming().iterations !== Infinity && !!surface()?.contains(a.effect?.target ?? null));
+        await frame();
+        await frame();
+        let prev = sig(), still = 0;
+        while (performance.now() < end) {
+            await new Promise((r) => setTimeout(r, ${SETTLE_SAMPLE_MS}));
+            const next = sig();
+            still = next !== "none" && next === prev && !busy() ? still + 1 : 0;
+            if (still >= ${SETTLE_STILL}) return true;
+            prev = next;
+        }
+        return false;`
+    );
+
 // the stubs; BoardStartCommand stays real and is only recorded
 const STUBBED = [
     "BoardTalkCommand",
@@ -381,7 +417,7 @@ async function feedAnswer(h, boardId, turnId, answer) {
     if (!(await polishWaitFor(h, `(window.__boardsAskFx?.calls.ack ?? []).some((a) => a.answerid === ${q(answerId)})`, WAIT_MS))) {
         throw new Error(`the answer to ${turnId} never landed`);
     }
-    await polishNap(600);
+    await settle(h, 600);
 }
 
 const readRow = (h) => page(h, `return row();`);
@@ -403,7 +439,7 @@ async function openBoard(h, ctx, boardId, { canvas = true } = {}) {
     if (canvas && !(await polishWaitFor(h, `!!${canvasOf(boardId)}`, 20_000))) {
         throw new Error(`board ${boardId} never opened its canvas`);
     }
-    await polishNap(800);
+    await settle(h, 800);
 }
 
 const calls = (h, name) => page(h, `return fx.calls[${q(name)}] ?? [];`);
@@ -729,7 +765,7 @@ export const boardsAsk = {
             );
             await polishWaitFor(h, `!!window.__boardsAskFx?.calls.ack?.length`, WAIT_MS);
             await polishWaitFor(h, `${itemsOf("reply")}.length === 3`, WAIT_MS);
-            await polishNap(800);
+            await settle(h, 800);
             const ack = (await calls(h, "ack")).at(-1);
             // the bound arrow runs from one box's edge to the other's, just outside each
             const landed = await page(h, `const ids = new Set(shapes().map((e) => e.id));
@@ -757,7 +793,7 @@ export const boardsAsk = {
             // one undo takes the whole answer back; undo is one of the tools Edit brings back
             await pressEdit(h, SURFACE, true);
             await h.ev(`${canvasOf(id)}?.querySelector('[data-testid="button-undo"]')?.click()`);
-            await polishNap(600);
+            await settle(h, 600);
             const undone = await page(h, `const ids = new Set(shapes().map((e) => e.id));
                 return { shapes: ids.size, gone: ${q(ack?.shapeids ?? [])}.every((id) => !ids.has(id)) };`);
             await h.shot(SHOT("B1", "undo"));

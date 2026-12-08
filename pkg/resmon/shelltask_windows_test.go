@@ -144,35 +144,36 @@ func copyFile(from, to string) error {
 	return dst.Close()
 }
 
-func TestKillShellTaskKillsForkedCommand(t *testing.T) {
+// one stand-in claude serves every case: the refusal and the miss come first, since each must leave the
+// tasks running, then the kill reaches task a and spares b
+func TestKillShellTask(t *testing.T) {
 	ct := startClaude(t, "a", "b")
-	resolve := agentResolver(wshrpc.ResMonOwner_AgentTab)
 
-	got := KillShellTask(context.Background(), resolve, wshrpc.CommandResMonKillShellTaskData{
-		OwnerId: ct.owner.Id, TaskId: "ba", Command: fmt.Sprintf(taskCommand, "a"),
+	t.Run("refuses a read-only owner", func(t *testing.T) {
+		got := KillShellTask(context.Background(), agentResolver(wshrpc.ResMonOwner_RunCmd), wshrpc.CommandResMonKillShellTaskData{
+			OwnerId: ct.owner.Id, TaskId: "ba", Command: fmt.Sprintf(taskCommand, "a"),
+		})
+		assertOutcome(t, got, wshrpc.ResMonKill_Refused, 0)
+		assertRunning(t, "the task", ct.bash["a"], ct.sleep["a"])
 	})
-	if got.Outcome != wshrpc.ResMonKill_Killed || got.Killed < 2 {
-		t.Fatalf("result = %+v, want killed with the shell and its sleep", got)
-	}
-	waitForExit(t, ct.bash["a"])
-	waitForExit(t, ct.sleep["a"])
-	assertRunning(t, "the other task", ct.bash["b"], ct.sleep["b"])
-}
 
-func TestKillShellTaskGone(t *testing.T) {
-	ct := startClaude(t, "a")
-	got := KillShellTask(context.Background(), agentResolver(wshrpc.ResMonOwner_AgentTab), wshrpc.CommandResMonKillShellTaskData{
-		OwnerId: ct.owner.Id, TaskId: "bz", Command: "sleep 60",
+	t.Run("gone", func(t *testing.T) {
+		got := KillShellTask(context.Background(), agentResolver(wshrpc.ResMonOwner_AgentTab), wshrpc.CommandResMonKillShellTaskData{
+			OwnerId: ct.owner.Id, TaskId: "bz", Command: "sleep 60",
+		})
+		assertOutcome(t, got, wshrpc.ResMonKill_Gone, 0)
+		assertRunning(t, "the tasks", ct.bash["a"], ct.sleep["a"], ct.bash["b"], ct.sleep["b"])
 	})
-	assertOutcome(t, got, wshrpc.ResMonKill_Gone, 0)
-	assertRunning(t, "the task", ct.bash["a"], ct.sleep["a"])
-}
 
-func TestKillShellTaskRefusesReadOnlyOwner(t *testing.T) {
-	ct := startClaude(t, "a")
-	got := KillShellTask(context.Background(), agentResolver(wshrpc.ResMonOwner_RunCmd), wshrpc.CommandResMonKillShellTaskData{
-		OwnerId: ct.owner.Id, TaskId: "ba", Command: fmt.Sprintf(taskCommand, "a"),
+	t.Run("kills the forked command", func(t *testing.T) {
+		got := KillShellTask(context.Background(), agentResolver(wshrpc.ResMonOwner_AgentTab), wshrpc.CommandResMonKillShellTaskData{
+			OwnerId: ct.owner.Id, TaskId: "ba", Command: fmt.Sprintf(taskCommand, "a"),
+		})
+		if got.Outcome != wshrpc.ResMonKill_Killed || got.Killed < 2 {
+			t.Fatalf("result = %+v, want killed with the shell and its sleep", got)
+		}
+		waitForExit(t, ct.bash["a"])
+		waitForExit(t, ct.sleep["a"])
+		assertRunning(t, "the other task", ct.bash["b"], ct.sleep["b"])
 	})
-	assertOutcome(t, got, wshrpc.ResMonKill_Refused, 0)
-	assertRunning(t, "the task", ct.bash["a"], ct.sleep["a"])
 }

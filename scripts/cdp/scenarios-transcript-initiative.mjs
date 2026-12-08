@@ -3,7 +3,7 @@
 // never inside a step box. The
 // effort data is seeded into the wshdata cache, so no initiative is created or changed in the live app.
 
-import { bash, clearTranscript, openFolds, prose, ROOT, showTranscript, tool, user, waitSeam } from "./transcript-fixture.mjs";
+import { bash, clearTranscript, openFolds, prose, ROOT, settle, showTranscript, tool, user, waitSeam } from "./transcript-fixture.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -268,7 +268,7 @@ const CARD = (key) =>
 
 async function openStep(h) {
     await h.ev(clickFirstStep);
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
 }
 
 // every fixture is a finished turn, so its steps and cards sit behind the turn's fold
@@ -286,7 +286,7 @@ async function steps736(h) {
     await h.shot("cdp-shots/transcript-initiative-show.png");
     const restLabel = `${CHUNK_TOTAL - SHOW_SHOWN} more chunks`;
     await h.ev(probe(`[...root.querySelectorAll('[data-wsh-view="effort-show"] button')].find((b) => /more chunks/.test(b.textContent))?.click()`));
-    await sleep(MOTION_MS);
+    await settle(h, MOTION_MS);
     const expanded = await h.ev(VIEW("effort-show"));
     out.push({
         step: `effort show opened as a chunk list with ${CHUNK_TOTAL - SHOW_SHOWN} more: header, first ${SHOW_SHOWN} chunks, "${restLabel}" expanding the rest`,

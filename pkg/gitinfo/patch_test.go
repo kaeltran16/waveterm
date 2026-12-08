@@ -78,6 +78,7 @@ func repoWithEveryKind(t *testing.T) string {
 }
 
 func TestGetPatchListsEveryKindOnce(t *testing.T) {
+	t.Parallel()
 	dir := repoWithEveryKind(t)
 	cases := []struct {
 		cwd   string
@@ -104,6 +105,7 @@ func TestGetPatchListsEveryKindOnce(t *testing.T) {
 }
 
 func TestGetPatchUntrackedEntryIsGitsNewFileForm(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -121,6 +123,7 @@ func TestGetPatchUntrackedEntryIsGitsNewFileForm(t *testing.T) {
 
 // git status lists an untracked nested repo as one "nested/" entry, even with -uall
 func TestGetPatchSkipsUntrackedNestedRepo(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -138,6 +141,7 @@ func TestGetPatchSkipsUntrackedNestedRepo(t *testing.T) {
 }
 
 func TestGetPatchUntrackedWithoutFinalNewline(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -149,6 +153,7 @@ func TestGetPatchUntrackedWithoutFinalNewline(t *testing.T) {
 }
 
 func TestGetPatchHunkCarriesFunctionContext(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	body := "package x\n\nfunc Alpha() {\n\ta := 1\n\tb := 2\n\tc := 3\n\td := 4\n\te := 5\n\t_ = a + b + c + d + e\n}\n"
 	writeFile(t, dir, "x.go", body)
@@ -161,6 +166,7 @@ func TestGetPatchHunkCarriesFunctionContext(t *testing.T) {
 }
 
 func TestGetPatchPathNarrowsToModifiedFile(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	body := "package x\n\nfunc Alpha() {\n\ta := 1\n\tb := 2\n\tc := 3\n\td := 4\n\te := 5\n\t_ = a + b + c + d + e\n}\n"
 	writeFile(t, dir, "x.go", body)
@@ -182,6 +188,7 @@ func TestGetPatchPathNarrowsToModifiedFile(t *testing.T) {
 }
 
 func TestGetPatchPathNarrowsToUntrackedFile(t *testing.T) {
+	t.Parallel()
 	dir := repoWithEveryKind(t)
 	sub := filepath.Join(dir, "sub")
 	p := getPathPatch(t, sub, "", "new.txt", false)
@@ -192,6 +199,7 @@ func TestGetPatchPathNarrowsToUntrackedFile(t *testing.T) {
 }
 
 func TestGetPatchPathUnchangedFileIsEmpty(t *testing.T) {
+	t.Parallel()
 	dir := repoWithEveryKind(t)
 	writeFile(t, dir, "calm.txt", "c\n")
 	gitRun(t, dir, "add", "calm.txt")
@@ -203,6 +211,7 @@ func TestGetPatchPathUnchangedFileIsEmpty(t *testing.T) {
 }
 
 func TestGetPatchPathIsLiteralNotGlob(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "1\n")
 	writeFile(t, dir, "b.txt", "1\n")
@@ -231,6 +240,7 @@ func fileHeaders(patch string) []string {
 
 // without the literal magic git reads "[ab].txt" as a glob for a.txt and b.txt
 func TestGetPatchPathFindsTrackedFileNamedLikeGlob(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "[ab].txt", "1\n")
 	writeFile(t, dir, "a.txt", "1\n")
@@ -250,6 +260,7 @@ func TestGetPatchPathFindsTrackedFileNamedLikeGlob(t *testing.T) {
 }
 
 func TestGetPatchPathFindsUntrackedFileNamedLikeGlob(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -264,6 +275,7 @@ func TestGetPatchPathFindsUntrackedFileNamedLikeGlob(t *testing.T) {
 
 // main's ref..end range and this run's pathspec meet in one git call
 func TestGetPatchPathNarrowsRange(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "x.go", "package x\n")
 	writeFile(t, dir, "y.go", "package y\n")
@@ -292,6 +304,7 @@ func TestGetPatchPathNarrowsRange(t *testing.T) {
 }
 
 func TestGetPatchRefIncludesCommittedSince(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "1\n")
 	commitAll(t, dir)
@@ -309,6 +322,7 @@ func TestGetPatchRefIncludesCommittedSince(t *testing.T) {
 
 // an agent's edits range: only ref..end, never what else sits in the working tree
 func TestGetPatchEndBoundsToRange(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "other.txt", "1\n")
 	commitAll(t, dir)
@@ -334,6 +348,7 @@ func TestGetPatchEndBoundsToRange(t *testing.T) {
 }
 
 func TestGetPatchIgnoreWs(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "one\ntwo\n")
 	commitAll(t, dir)
@@ -347,6 +362,7 @@ func TestGetPatchIgnoreWs(t *testing.T) {
 }
 
 func TestGetPatchBinary(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "tracked.bin", "a\x00b")
 	commitAll(t, dir)
@@ -378,6 +394,7 @@ func bigText(n int, tag string) string {
 }
 
 func TestGetPatchCapCutsAtFileBoundary(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a_small.txt", "1\n")
 	writeFile(t, dir, "b_big.txt", bigText(maxPatchBytes*2/3, "old"))
@@ -401,6 +418,7 @@ func TestGetPatchCapCutsAtFileBoundary(t *testing.T) {
 }
 
 func TestGetPatchCapCutsBetweenUntrackedFiles(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -417,6 +435,7 @@ func TestGetPatchCapCutsBetweenUntrackedFiles(t *testing.T) {
 }
 
 func TestGetPatchBigUntrackedBinaryIsOneLine(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "base.txt", "b\n")
 	commitAll(t, dir)
@@ -436,6 +455,7 @@ func TestGetPatchBigUntrackedBinaryIsOneLine(t *testing.T) {
 
 // an agent's temp file can vanish between the status read and the file read
 func TestUntrackedEntryVanishedFileIsSkipped(t *testing.T) {
+	t.Parallel()
 	entry, tooBig, err := untrackedEntry(filepath.Join(t.TempDir(), "gone.txt"), "gone.txt", maxPatchBytes)
 	if err != nil || tooBig || entry != "" {
 		t.Fatalf("got entry=%q tooBig=%v err=%v, want a silent skip", entry, tooBig, err)
@@ -443,6 +463,7 @@ func TestUntrackedEntryVanishedFileIsSkipped(t *testing.T) {
 }
 
 func TestGetPatchNotARepo(t *testing.T) {
+	t.Parallel()
 	p, err := GetPatch(context.Background(), t.TempDir(), "", "", "", false)
 	if err != nil {
 		t.Fatal(err)
@@ -453,6 +474,7 @@ func TestGetPatchNotARepo(t *testing.T) {
 }
 
 func TestGetPatchNoCommitsReturnsUntracked(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "a\n")
 	p := getPatch(t, dir, "", false)
@@ -465,6 +487,7 @@ func TestGetPatchNoCommitsReturnsUntracked(t *testing.T) {
 }
 
 func TestGetPatchUnknownRefErrorsWithStderr(t *testing.T) {
+	t.Parallel()
 	dir := initRepo(t)
 	writeFile(t, dir, "a.txt", "a\n")
 	commitAll(t, dir)

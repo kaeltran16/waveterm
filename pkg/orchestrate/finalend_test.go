@@ -6,6 +6,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,6 +48,16 @@ func TestAHumanEndsAVerifyingStage(t *testing.T) {
 			}
 			if g.Final.VerifierRunID != verifierID {
 				t.Fatalf("the verifier stays on the stage for the usage totals, got %q", g.Final.VerifierRunID)
+			}
+			// the fake lead takes the run's events
+			var ended []string
+			for _, row := range lead.rows {
+				if row["eventkind"] == waveobj.RunEventKindFinalEnded {
+					ended = append(ended, fmt.Sprintf("%v %v", row["round"], row["outcome"]))
+				}
+			}
+			if want := []string{"1 " + c.outcome}; !slices.Equal(ended, want) {
+				t.Fatalf("a human's end records the stage's outcome: want %v, got %v", want, ended)
 			}
 			verifier, err := wstore.GetRun(f.ctx, f.channel, verifierID)
 			if err != nil || verifier.Status != jarvis.RunStatus_Cancelled {
@@ -90,7 +101,7 @@ func TestAHumanEndsARunningFinalCommand(t *testing.T) {
 	}
 }
 
-func TestRefusedFinalStageEnds(t *testing.T) {
+func TestRefusedFinalStageEndsAndReruns(t *testing.T) {
 	f := finalFixture(t, passVerify, "", "")
 	cases := []struct{ name, outcome, reason, want string }{
 		{"not started", FinalState_Unverified, "r", "not started"},
@@ -103,12 +114,27 @@ func TestRefusedFinalStageEnds(t *testing.T) {
 			t.Errorf("%s: want an error with %q, got %v", c.name, c.want, err)
 		}
 	}
+	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "has not started") {
+		t.Fatalf("a stage not started cannot be rerun, got %v", err)
+	}
 	g := runFinal(t, f) // TestMain's skipVerifier ends it passed
 	if g.Final.State != FinalState_Passed {
 		t.Fatalf("setup: want a passed stage, got %s", g.Final.State)
 	}
 	if err := EndFinalStage(f.ctx, f.dagID, FinalState_Failed, "r"); err == nil || !strings.Contains(err.Error(), "is passed") {
 		t.Fatalf("a finished stage cannot be ended, got %v", err)
+	}
+	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "is passed; only a failed one") {
+		t.Fatalf("a passed stage cannot be rerun, got %v", err)
+	}
+	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+		cur.Status, cur.Final.State = DagStatus_Cancelled, FinalState_Failed
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "is cancelled") {
+		t.Fatalf("a cancelled run's stage cannot be rerun, got %v", err)
 	}
 }
 
@@ -253,26 +279,6 @@ func TestARerunOfADoneRunWakesNobody(t *testing.T) {
 
 	if len(lead.sends) != sent {
 		t.Fatalf("a done run's lead gets no wake, got %q", lead.sends[sent:])
-	}
-}
-
-func TestRefusedFinalStageReruns(t *testing.T) {
-	f := finalFixture(t, passVerify, "", "")
-	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "has not started") {
-		t.Fatalf("a stage not started cannot be rerun, got %v", err)
-	}
-	runFinal(t, f) // TestMain's skipVerifier ends it passed
-	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "is passed; only a failed one") {
-		t.Fatalf("a passed stage cannot be rerun, got %v", err)
-	}
-	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
-		cur.Status, cur.Final.State = DagStatus_Cancelled, FinalState_Failed
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := RerunFinalStage(f.ctx, f.dagID); err == nil || !strings.Contains(err.Error(), "is cancelled") {
-		t.Fatalf("a cancelled run's stage cannot be rerun, got %v", err)
 	}
 }
 

@@ -6,6 +6,8 @@ package jarvisdossier
 import (
 	"os"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavevault/vaulttest"
 )
 
 // TestMain isolates the git-backed tests from the developer's/CI machine's ambient git config so the
@@ -16,5 +18,7 @@ import (
 func TestMain(m *testing.M) {
 	os.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	os.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
-	os.Exit(m.Run())
+	code := m.Run()
+	vaulttest.Cleanup()
+	os.Exit(code)
 }

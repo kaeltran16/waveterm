@@ -5,7 +5,7 @@
 // headless Edge or Chrome on its own CDP port; its shots join the run's. Restarts reuse the first port, since the
 // page's origin, service worker and last-reached time all hang on it.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -138,6 +138,18 @@ async function phoneLoad(page, url) {
     await polishWaitFor(page, `!window.__phoneReloading && document.querySelector("#app")?.childElementCount > 0`, PHONE_WAIT_MS);
 }
 
+// built once per verify process and shared by both scenarios, removed when the process exits
+let previewBin = null;
+function buildPreview() {
+    if (previewBin != null) return previewBin;
+    const dir = mkdtempSync(join(tmpdir(), "verify-remotepreview-"));
+    process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+    const bin = join(dir, `remotepreview${process.platform === "win32" ? ".exe" : ""}`);
+    // a built binary, not go run: killing go run on Windows leaves its child serving
+    execFileSync("go", ["build", "-o", bin, "./cmd/remotepreview"], { cwd: PHONE_REPO, stdio: "pipe" });
+    return (previewBin = bin);
+}
+
 /**
  * A scenario on the phone page: steps(p) runs with the preview serving fixture and the browser open, p holding the page
  * and what a step needs. records are what the page sent, as the preview printed them.
@@ -148,10 +160,7 @@ export function phoneScenario(name, fixture, steps) {
         surface: "cockpit",
         async arrange() {
             const dir = mkdtempSync(join(tmpdir(), `verify-${name}-`));
-            const bin = join(dir, `remotepreview${process.platform === "win32" ? ".exe" : ""}`);
-            // a built binary, not go run: killing go run on Windows leaves its child serving
-            execFileSync("go", ["build", "-o", bin, "./cmd/remotepreview"], { cwd: PHONE_REPO, stdio: "pipe" });
-            return { dir, bin, records: [], port: 0 };
+            return { dir, bin: buildPreview(), records: [], port: 0 };
         },
         async assert(h, ctx) {
             const out = [];

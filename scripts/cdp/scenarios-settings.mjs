@@ -14,6 +14,7 @@ import {
     writeMemoryBackups,
     writeMemoryStates,
 } from "./memory-fixtures.mjs";
+import { resetSetupStores } from "./setup-fixtures.mjs";
 import {
     MIN_FONT_PX,
     floorStep,
@@ -1134,11 +1135,13 @@ async function setupMemoryAssert(h, ctx) {
         await click("#setup-tab-memory");
         return waitFor(`${has("[data-memory-waiting]")} || ${has("[data-memory-empty]")}`);
     };
-    // a fresh fixture, and a reload, so no row result or opened row from an earlier step carries over
+    // a fresh fixture, and cold Setup stores, so no row result or opened row from an earlier step carries over
     const reset = async (states) => {
         ctx.fx = buildMemoryFixture(ctx.root);
         setupMemoryWrite(ctx, states?.(ctx.fx));
-        await polishReload(h);
+        // off Setup first, so the tab mounts again and makes its first read
+        await h.goto("jarvis");
+        await resetSetupStores(h);
         if (!(await openTab())) throw new Error("the Memory tab did not list after the reset");
     };
     const run = async (step, shot, fn) => {
@@ -1786,8 +1789,8 @@ async function setupMemoryTeardown(h, ctx) {
         });
     }
     await step("remove the temp root", () => rmSync(ctx.root, { recursive: true, force: true, maxRetries: 3 }));
-    await step("reload", () => polishReload(h));
     await step("return to the cockpit", () => h.goto("cockpit"));
+    await step("reset the Setup stores", () => resetSetupStores(h));
     if (failed.length > 0) throw new Error(`setup-memory teardown: ${failed.join("; ")}`);
 }
 

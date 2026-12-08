@@ -261,22 +261,6 @@ func TestKillTreeKillsSubtreeOnly(t *testing.T) {
 	assertRunning(t, "outside the subtree", tr.root, sibling, siblingGrand)
 }
 
-func TestKillCoreIsProtected(t *testing.T) {
-	// pi's shape: a cmd.exe launcher whose one child is the agent
-	tr := startTree(t, blockOwner(t), "1", "cmd.exe", "/c")
-	agent := tr.kidsOf(tr.root)[0]
-	kid := tr.kidsOf(agent)[0]
-	resolve := agentResolver(wshrpc.ResMonOwner_RunWorker)
-
-	for _, pid := range []int{tr.root, agent} {
-		for _, tree := range []bool{false, true} {
-			got := Kill(context.Background(), resolve, wshrpc.CommandResMonKillData{OwnerId: tr.owner.Id, Pid: int32(pid), Tree: tree})
-			assertOutcome(t, got, wshrpc.ResMonKill_Protected, 0)
-		}
-	}
-	assertRunning(t, "core or its child", tr.root, agent, kid)
-}
-
 func TestKillRefusesReadOnlyOwner(t *testing.T) {
 	runOwner := jobobject.Owner{Kind: jobobject.OwnerKind_RunCmd, Id: "test-run-readonly", Cmd: "Verify", Task: "3"}
 	runTree := startTree(t, runOwner, "1")
@@ -361,7 +345,9 @@ func TestKillFailedCarriesOSText(t *testing.T) {
 	assertRunning(t, "locked", locked.Process.Pid)
 }
 
-func TestKillChildrenSparesCore(t *testing.T) {
+// a Kill aimed at core is refused before KillChildren, on the same tree, spares it
+func TestKillCoreIsProtectedAndKillChildrenSparesIt(t *testing.T) {
+	// pi's shape: a cmd.exe launcher whose one child is the agent
 	tr := startTree(t, blockOwner(t), "2,1", "cmd.exe", "/c")
 	agent := tr.kidsOf(tr.root)[0]
 	var others []int
@@ -370,6 +356,15 @@ func TestKillChildrenSparesCore(t *testing.T) {
 			others = append(others, pid)
 		}
 	}
+
+	runWorker := agentResolver(wshrpc.ResMonOwner_RunWorker)
+	for _, pid := range []int{tr.root, agent} {
+		for _, tree := range []bool{false, true} {
+			got := Kill(context.Background(), runWorker, wshrpc.CommandResMonKillData{OwnerId: tr.owner.Id, Pid: int32(pid), Tree: tree})
+			assertOutcome(t, got, wshrpc.ResMonKill_Protected, 0)
+		}
+	}
+	assertRunning(t, "core or its children", append([]int{tr.root, agent}, others...)...)
 
 	got := KillChildren(context.Background(), agentResolver(wshrpc.ResMonOwner_AgentTab),
 		wshrpc.CommandResMonKillChildrenData{OwnerId: tr.owner.Id})

@@ -174,6 +174,14 @@ export default function (_kit) {
                     JSON.stringify({ idleMenu, workingMenu })
                 );
 
+                // the working block has no controller, so nothing stamps its last output and makeQuiet would wait its
+                // whole cap for a stamp to settle; one stamp now settles at once
+                await agentPage(
+                    h,
+                    `const { getLastOutputAtom } = await mod("app/view/agents/agentcontrollerstore.ts");
+                    globalStore.set(getLastOutputAtom(${JSON.stringify(ctx.workingBlock)}), Date.now());
+                    return true;`
+                );
                 const attempts = await quietUntil(h, ctx.workingBlock, QUIET_MIN, () =>
                     polishWaitFor(
                         h,
@@ -215,8 +223,10 @@ export default function (_kit) {
                     return true;`
                 );
                 try {
+                    // each resize is waited on as the header's width changing from the last one
+                    const wideWidth = await h.ev(`${HEADER}?.getBoundingClientRect().width ?? 0`);
                     await h.cdp("Emulation.setDeviceMetricsOverride", NARROW);
-                    await polishWaitFor(h, `${HEADER}?.getBoundingClientRect().width < ${NARROW.width}`, HEADER_WAIT_MS);
+                    await polishWaitFor(h, `${HEADER}?.getBoundingClientRect().width < ${wideWidth}`, HEADER_WAIT_MS);
                     const narrow = await h.ev(headerFit);
                     await h.shot("cdp-shots/agent-header-5-narrow-rail.png");
                     rec(
@@ -231,7 +241,7 @@ export default function (_kit) {
                     );
 
                     await h.cdp("Emulation.setDeviceMetricsOverride", WIDE);
-                    await polishWaitFor(h, `${HEADER}?.getBoundingClientRect().width > ${NARROW.width}`, HEADER_WAIT_MS);
+                    await polishWaitFor(h, `${HEADER}?.getBoundingClientRect().width > ${narrow?.headerWidth ?? NARROW.width}`, HEADER_WAIT_MS);
                     const wide = await h.ev(headerFit);
                     await h.shot("cdp-shots/agent-header-6-wide-rail.png");
                     rec(

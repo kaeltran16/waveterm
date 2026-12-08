@@ -175,7 +175,12 @@ function finalShotsManifest(round, extra = {}) {
     }));
 }
 
+// captured once per verify process: final-shots, final-stage and motion-final each write them, at verify.mjs's one
+// viewport, and read only the files back. A capture walks eight surfaces
+let finalShotsPngs = null;
+
 async function captureFinalShotsFixture(h) {
+    if (finalShotsPngs) return finalShotsPngs;
     const pngs = {};
     for (const [surface, names] of Object.entries(FINAL_SHOTS_CAPTURES)) {
         await h.goto(surface);
@@ -188,6 +193,7 @@ async function captureFinalShotsFixture(h) {
             pngs[name] = Buffer.from(data, "base64");
         }
     }
+    finalShotsPngs = pngs;
     return pngs;
 }
 
@@ -617,7 +623,8 @@ const FST_STEP_TIME = ["22s", "41s", "7m 11s", "3m 08s", "3m 00s"];
 const FST_STEP_TEXT = FST_STEP_TIME.map((t) => `passed ${t}`);
 const FST_TOTAL = "14m 22s";
 const FST_WAIT_MS = 8000;
-// a watchdog tick starts the stage (every 30s), then the Tree step and Verify's second publish
+// a tick starts the stage (fstStartLive schedules one; the watchdog's is every 30s), then the Tree step and Verify's
+// second publish
 const FST_ENGINE_WAIT_MS = 90_000;
 
 // round 1's line under the pane's steps, as pastOf reads it: the round and its outcome
@@ -979,6 +986,15 @@ async function fstStartLive(h, ctx) {
         },
         fstLivePrint
     );
+    // the next tick starts the stage, and the watchdog's can be 30s away. Cancelling a run linked to the dag
+    // schedules it at once (CancelRun), so the channel's other runs, which Part A has no use for and teardown
+    // cancels anyway, go now: t-1's child, unlinked from its task by the seed, and the seeded verifier
+    for (const run of await channelRuns(h, ctx.channelId)) {
+        if (run.id === ctx.runId || run.status === "done" || run.status === "cancelled") continue;
+        await h.rpc("cancelrun", { channelid: ctx.channelId, runid: run.id }).catch((e) => {
+            console.error(`final-stage: cancel run ${run.id} to tick the dag failed (the watchdog ticks it): ${e?.message ?? e}`);
+        });
+    }
     const start = Date.now();
     let group = null;
     while (Date.now() - start < FST_ENGINE_WAIT_MS) {

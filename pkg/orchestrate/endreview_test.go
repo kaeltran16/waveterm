@@ -68,14 +68,13 @@ func endReviewSteps(lead *fakeLead) []string {
 }
 
 func TestTheEndReviewerStartsWithTheTree(t *testing.T) {
+	// the full path starting no end reviewer is TestTheVerifierStartsWhileCheckAndVerifyRun's one-spawn check
 	cases := []struct {
-		name      string
-		fastTrack bool
-		finalCmd  bool
+		name     string
+		finalCmd bool
 	}{
-		{"fast track with the verifier alongside", true, false},
-		{"fast track with a Final command", true, true},
-		{"full path", false, false},
+		{"fast track with the verifier alongside", false},
+		{"fast track with a Final command", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -87,23 +86,10 @@ func TestTheEndReviewerStartsWithTheTree(t *testing.T) {
 			if c.finalCmd {
 				finalCmd = "echo shot"
 			}
-			f := finalFixture(t, passVerify, wait, finalCmd)
-			if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
-				cur.FastTrack = c.fastTrack
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			f := fastTrackFixture(t, passVerify, wait, finalCmd)
 			await := awaitFinal(t)
 			defer func() { open(); await() }()
 
-			if !c.fastTrack {
-				g := awaitVerifierAlongside(t, f)
-				if g.Final.EndReview != nil || len(*calls) != 1 {
-					t.Fatalf("the full path starts no end reviewer, got %+v after %d spawns", g.Final.EndReview, len(*calls))
-				}
-				return
-			}
 			g := awaitEndReviewer(t, f)
 			if g.Final.State != FinalState_Checking {
 				t.Fatalf("the end reviewer starts while Check runs, got %s", g.Final.State)

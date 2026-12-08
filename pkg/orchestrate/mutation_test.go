@@ -655,7 +655,7 @@ func TestCancelPersistsCleanupDebtAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	owner := jarvis.NewRun("owner", "ws-1", projectDir, nil, jarvis.RunMode_Orchestrator, jarvis.DefaultOrchestratorPlaybook(), 1)
-	owner.BaseCommit = gitCmd(t, projectDir, "rev-parse", "HEAD")
+	owner.BaseCommit = templateBase(t)
 	if err := wstore.AppendRun(ctx, ch.OID, owner); err != nil {
 		t.Fatal(err)
 	}
@@ -935,7 +935,7 @@ func TestCancelSweepsTaskWorktrees(t *testing.T) {
 		t.Fatal(err)
 	}
 	newGitRepoAt(t, ch.ProjectPath)
-	base := gitCmd(t, ch.ProjectPath, "rev-parse", "HEAD")
+	base := templateBase(t)
 	if err := wstore.UpdateRun(ctx, ch.OID, dag.RunID, func(r *waveobj.Run) error {
 		r.BaseCommit = base
 		return nil

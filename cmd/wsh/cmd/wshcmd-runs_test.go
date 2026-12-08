@@ -140,6 +140,7 @@ func TestRunsPickWorkspace(t *testing.T) {
 // An agent working in a worktree must land on the project registered at the main checkout, and one in a
 // subfolder of a worktree on the project registered at that subfolder of the main checkout.
 func TestRunsMainCheckoutPathMapsWorktreesOntoTheMainCheckout(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
@@ -197,6 +198,7 @@ func TestRunsMainCheckoutPathMapsWorktreesOntoTheMainCheckout(t *testing.T) {
 // A start from a linked worktree sends that worktree, so the run branches from and lands back into it; a start
 // from the main checkout or outside a repository sends none and the run works in the registered project.
 func TestRunsWorktreeAtNamesOnlyALinkedWorktree(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}

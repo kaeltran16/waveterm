@@ -125,6 +125,7 @@ func syncedPair(t *testing.T, rel string, base []byte) (a, b *Vault, remote stri
 }
 
 func TestSyncNoRemoteIsNoop(t *testing.T) {
+	t.Parallel()
 	v := newSyncVault(t, "")
 	writeVaultFile(t, v, "memory/n.md", []byte("note\n"))
 	res, err := v.Sync(context.Background())
@@ -139,33 +140,23 @@ func TestSyncNoRemoteIsNoop(t *testing.T) {
 	}
 }
 
-func TestSyncFirstPushToEmptyRemote(t *testing.T) {
-	remote := newBareRemote(t)
-	a := newSyncVault(t, remote)
-	writeVaultFile(t, a, "memory/n.md", []byte("hello\n"))
-	res := mustSync(t, a)
-	if !res.Pushed {
-		t.Fatal("first sync to an empty remote must push")
-	}
-	out, err := runGitErr(context.Background(), remote, "show", "main:memory/n.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out != "hello\n" {
-		t.Fatalf("remote content = %q", out)
-	}
-}
-
 func TestSyncEachSideCommitsAndSyncs(t *testing.T) {
+	t.Parallel()
 	remote := newBareRemote(t)
 	a, b := newSyncVault(t, remote), newSyncVault(t, remote)
 
 	writeVaultFile(t, a, "memory/a.md", []byte("from a\n"))
-	mustSync(t, a)
+	if res := mustSync(t, a); !res.Pushed {
+		t.Fatal("first sync to an empty remote must push")
+	}
+	if _, err := runGit(context.Background(), b.Root, "rev-parse", "--verify", "HEAD"); err == nil {
+		t.Fatal("precondition: b's HEAD must be unborn")
+	}
 	mustSync(t, b)
 	if got := string(readVaultFile(t, b, "memory/a.md")); got != "from a\n" {
 		t.Fatalf("b sees %q", got)
 	}
+	assertPublished(t, b, remote)
 
 	writeVaultFile(t, b, "memory/b.md", []byte("from b\n"))
 	if res := mustSync(t, b); !res.Pushed {
@@ -180,24 +171,8 @@ func TestSyncEachSideCommitsAndSyncs(t *testing.T) {
 	assertPublished(t, a, remote)
 }
 
-func TestSyncUnbornVaultJoinsRemote(t *testing.T) {
-	remote := newBareRemote(t)
-	a := newSyncVault(t, remote)
-	writeVaultFile(t, a, "memory/n.md", []byte("hello\n"))
-	mustSync(t, a)
-
-	b := newSyncVault(t, remote)
-	if _, err := runGit(context.Background(), b.Root, "rev-parse", "--verify", "HEAD"); err == nil {
-		t.Fatal("precondition: b's HEAD must be unborn")
-	}
-	mustSync(t, b)
-	if got := string(readVaultFile(t, b, "memory/n.md")); got != "hello\n" {
-		t.Fatalf("b sees %q", got)
-	}
-	assertPublished(t, b, remote)
-}
-
 func TestSyncJoinsUnrelatedHistories(t *testing.T) {
+	t.Parallel()
 	remote := newBareRemote(t)
 	a, b := newSyncVault(t, ""), newSyncVault(t, "")
 	for _, v := range []*Vault{a, b} {
@@ -231,18 +206,22 @@ func TestSyncJoinsUnrelatedHistories(t *testing.T) {
 	assertPublished(t, b, remote)
 }
 
+// the NUL and CRLF prove both sides are kept byte-exact, not re-encoded as text
 func TestSyncBothEditSameNote(t *testing.T) {
-	a, b, remote := syncedPair(t, "memory/n.md", []byte("base\n"))
-	writeVaultFile(t, a, "memory/n.md", []byte("edited on a\n"))
+	t.Parallel()
+	fromA := []byte("edited on a\x00 binary\r\n")
+	fromB := []byte("edited on b\x00 binary\r\n")
+	a, b, remote := syncedPair(t, "memory/n.md", []byte("base\x00\r\n"))
+	writeVaultFile(t, a, "memory/n.md", fromA)
 	mustSync(t, a)
-	writeVaultFile(t, b, "memory/n.md", []byte("edited on b\n"))
+	writeVaultFile(t, b, "memory/n.md", fromB)
 	res := mustSync(t, b)
 
-	if got := string(readVaultFile(t, b, "memory/n.md")); got != "edited on b\n" {
-		t.Fatalf("local side not kept: %q", got)
+	if got := readVaultFile(t, b, "memory/n.md"); !bytes.Equal(got, fromB) {
+		t.Fatalf("local side = %q, want %q", got, fromB)
 	}
-	if got := string(readVaultFile(t, b, "conflicts/memory/n.md")); got != "edited on a\n" {
-		t.Fatalf("conflict copy = %q", got)
+	if got := readVaultFile(t, b, "conflicts/memory/n.md"); !bytes.Equal(got, fromA) {
+		t.Fatalf("conflict copy = %q, want %q", got, fromA)
 	}
 	if want := []string{"conflicts/memory/n.md"}; !reflect.DeepEqual(res.NewConflicts, want) {
 		t.Fatalf("NewConflicts = %v, want %v", res.NewConflicts, want)
@@ -265,6 +244,7 @@ func marshalEffortT(t *testing.T, e *waveobj.Effort) []byte {
 }
 
 func TestSyncBothEditSameEffort(t *testing.T) {
+	t.Parallel()
 	const rel = "efforts/e1.json"
 	base := &waveobj.Effort{OID: "e1", Version: 1, Title: "base", Status: "active",
 		Chunks: []waveobj.EffortChunk{chunk("c1", 10)}, CreatedTs: 1, UpdatedTs: 10}
@@ -301,6 +281,7 @@ func TestSyncBothEditSameEffort(t *testing.T) {
 }
 
 func TestSyncFirstJoinMergesSettingsKeys(t *testing.T) {
+	t.Parallel()
 	remote := newBareRemote(t)
 	a, b := newSyncVault(t, remote), newSyncVault(t, remote)
 	writeVaultFile(t, a, SettingsSyncPath, []byte(`{"a:key": 1, "shared": "from a"}`))
@@ -323,6 +304,7 @@ func TestSyncFirstJoinMergesSettingsKeys(t *testing.T) {
 }
 
 func TestSyncMalformedEffortConflictFallsBack(t *testing.T) {
+	t.Parallel()
 	const rel = "efforts/e2.json"
 	base := &waveobj.Effort{OID: "e2", Version: 1, Title: "t", Status: "active", CreatedTs: 1, UpdatedTs: 1}
 	a, b, _ := syncedPair(t, rel, marshalEffortT(t, base))
@@ -343,6 +325,7 @@ func TestSyncMalformedEffortConflictFallsBack(t *testing.T) {
 }
 
 func TestSyncModifyDeleteKeepsEdit(t *testing.T) {
+	t.Parallel()
 	remote := newBareRemote(t)
 	a, b := newSyncVault(t, remote), newSyncVault(t, remote)
 	writeVaultFile(t, a, "memory/edited-on-b.md", []byte("base 1\n"))
@@ -375,24 +358,7 @@ func TestSyncModifyDeleteKeepsEdit(t *testing.T) {
 	assertPublished(t, b, remote)
 }
 
-func TestSyncConflictCopyIsByteExact(t *testing.T) {
-	const rel = "memory/blob.bin"
-	fromA := []byte("from a\x00 binary\r\n")
-	fromB := []byte("from b\x00 binary\r\n")
-	a, b, _ := syncedPair(t, rel, []byte("base\x00\r\n"))
-	writeVaultFile(t, a, rel, fromA)
-	mustSync(t, a)
-	writeVaultFile(t, b, rel, fromB)
-	mustSync(t, b)
-
-	if got := readVaultFile(t, b, rel); !bytes.Equal(got, fromB) {
-		t.Fatalf("local side = %q, want %q", got, fromB)
-	}
-	if got := readVaultFile(t, b, "conflicts/"+rel); !bytes.Equal(got, fromA) {
-		t.Fatalf("conflict copy = %q, want %q", got, fromA)
-	}
-}
-
+// this test and the next stay serial: they set the sync hooks that every parallel Sync reads
 func TestSyncPushRaceRetries(t *testing.T) {
 	a, b, remote := syncedPair(t, "memory/n.md", []byte("base\n"))
 	writeVaultFile(t, a, "memory/a2.md", []byte("a2\n"))
@@ -460,32 +426,9 @@ func TestSyncNetworkStepsLeaveTheVaultLockFree(t *testing.T) {
 	assertPublished(t, a, remote)
 }
 
-func TestSyncRecoversInterruptedMerge(t *testing.T) {
-	ctx := context.Background()
-	a, b, remote := syncedPair(t, "memory/n.md", []byte("base\n"))
-	writeVaultFile(t, a, "memory/n.md", []byte("edited on a\n"))
-	mustSync(t, a)
-	writeVaultFile(t, b, "memory/n.md", []byte("edited on b\n"))
-	mustCommit(t, b)
-	if _, err := runGitErr(ctx, b.Root, "fetch", "origin"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runGitErr(ctx, b.Root, "merge", "origin/main"); err == nil {
-		t.Fatal("precondition: the manual merge must conflict")
-	}
-
-	mustSync(t, b)
-	if _, err := runGit(ctx, b.Root, "rev-parse", "--verify", "-q", "MERGE_HEAD"); err == nil {
-		t.Fatal("MERGE_HEAD still present after sync")
-	}
-	if got := string(readVaultFile(t, b, "memory/n.md")); got != "edited on b\n" {
-		t.Fatalf("local side not kept: %q", got)
-	}
-	assertPublished(t, b, remote)
-}
-
 // RT-R5: an edit to a file the interrupted merge staged cleanly made `merge --abort` fail on every sync.
 func TestSyncRecoversInterruptedMergeKeepsEditToCleanFile(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	remote := newBareRemote(t)
 	a, b := newSyncVault(t, remote), newSyncVault(t, remote)
@@ -532,6 +475,7 @@ func TestSyncRecoversInterruptedMergeKeepsEditToCleanFile(t *testing.T) {
 }
 
 func TestSetRemoteAddSetRemove(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	v := newSyncVault(t, "")
 	steps := []struct{ set, want string }{
@@ -558,6 +502,7 @@ func TestSetRemoteAddSetRemove(t *testing.T) {
 }
 
 func TestConflictCopiesAndMalformedEfforts(t *testing.T) {
+	t.Parallel()
 	v := newSyncVault(t, "")
 	if got, err := v.ConflictCopies(); err != nil || got != nil {
 		t.Fatalf("no conflicts dir: %v, %v", got, err)

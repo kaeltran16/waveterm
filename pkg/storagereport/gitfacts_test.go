@@ -9,7 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 func gitT(t *testing.T, dir string, args ...string) string {
@@ -23,16 +26,42 @@ func gitT(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// newRepo makes a repo on main with one commit.
+// newRepo makes a repo on main with one commit: a copy of a repo built once per process.
 func newRepo(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "proj")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.CopyFS(dir, os.DirFS(repoTemplate(t))); err != nil {
 		t.Fatal(err)
 	}
-	gitT(t, dir, "init", "-q", "-b", "main")
-	commitFile(t, dir, "README.md", "hello\n", "initial")
 	return dir
+}
+
+var tmpl struct {
+	once sync.Once
+	dir  string
+}
+
+// repoTemplate builds the repo newRepo copies, where each fixture building its own took four git launches.
+func repoTemplate(t *testing.T) string {
+	t.Helper()
+	tmpl.once.Do(func() {
+		dir, err := os.MkdirTemp(wavebase.DataHome_VarCache, "repo-template-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gitT(t, dir, "init", "-q", "-b", "main")
+		// each commit would otherwise launch a background `git maintenance run --auto`
+		gitT(t, dir, "config", "maintenance.auto", "false")
+		if err := os.RemoveAll(filepath.Join(dir, ".git", "hooks")); err != nil {
+			t.Fatal(err)
+		}
+		commitFile(t, dir, "README.md", "hello\n", "initial")
+		tmpl.dir = dir
+	})
+	if tmpl.dir == "" {
+		t.Fatal("the repo template failed to build in an earlier test")
+	}
+	return tmpl.dir
 }
 
 func commitFile(t *testing.T, dir, name, content, subject string) string {
@@ -46,6 +75,7 @@ func commitFile(t *testing.T, dir, name, content, subject string) string {
 }
 
 func TestGitFactsBranchOnAnotherBranch(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	gitT(t, repo, "checkout", "-q", "-b", "wave/x")
 	tip := commitFile(t, repo, "a.txt", "a\n", "add a")
@@ -65,6 +95,7 @@ func TestGitFactsBranchOnAnotherBranch(t *testing.T) {
 }
 
 func TestGitFactsAlsoOnPrefersTheBaseBranch(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	gitT(t, repo, "checkout", "-q", "-b", "wave/x")
 	tip := commitFile(t, repo, "a.txt", "a\n", "add a")
@@ -82,6 +113,7 @@ func TestGitFactsAlsoOnPrefersTheBaseBranch(t *testing.T) {
 }
 
 func TestGitFactsUniqueCommits(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	gitT(t, repo, "checkout", "-q", "-b", "wave/x")
 	commitFile(t, repo, "a.txt", "a\n", "docs: first unique")
@@ -108,6 +140,7 @@ func TestGitFactsUniqueCommits(t *testing.T) {
 
 // a branch whose commit was cherry-picked onto the base: same patch, new sha. It loses nothing.
 func TestGitFactsPatchEqualOnBase(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	gitT(t, repo, "checkout", "-q", "-b", "wave/x")
 	tip := commitFile(t, repo, "a.txt", "a\n", "add a")
@@ -137,6 +170,7 @@ func TestGitFactsPatchEqualOnBase(t *testing.T) {
 }
 
 func TestGitFactsProjectRefs(t *testing.T) {
+	t.Parallel()
 	repo := newRepo(t)
 	gitT(t, repo, "branch", "wave/x")
 	gitT(t, repo, "branch", "other")
