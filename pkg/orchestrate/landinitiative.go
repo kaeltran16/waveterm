@@ -46,7 +46,7 @@ func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand
 	if _, err := WorktreeHeadCommit(ctx, project, key); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", branch, err)
 	}
-	base, err := initiativeBase(ctx, project)
+	base, err := InitiativeBase(ctx, project)
 	if err != nil {
 		return nil, err
 	}
@@ -79,8 +79,8 @@ func newestLandedRun(ctx context.Context, branch string) (*waveobj.Run, error) {
 	return newest, nil
 }
 
-// initiativeBase is the project's default branch, the one its initiative branches fork from and land into.
-func initiativeBase(ctx context.Context, project string) (string, error) {
+// InitiativeBase is the project's default branch, the one its initiative branches fork from and land into.
+func InitiativeBase(ctx context.Context, project string) (string, error) {
 	name, err := gitinfo.DefaultBranch(ctx, project)
 	if err != nil {
 		return "", fmt.Errorf("reading the project's default branch: %w", err)
