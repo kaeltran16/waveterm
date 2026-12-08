@@ -101,6 +101,69 @@ describe("layoutAnswer", () => {
         expect(textOverlaps(landed(out))).toEqual([]);
     });
 
+    it("ranks an edge back to an earlier node as a return, so a long cycle keeps its target above its source", () => {
+        const graph: BoardGraph = {
+            nodes: ["model", "tools", "claims", "hints"].map((id) => ({ id, label: id })),
+            edges: [
+                { from: "model", to: "tools" },
+                { from: "tools", to: "model" },
+                { from: "model", to: "claims" },
+                { from: "claims", to: "hints" },
+                { from: "hints", to: "tools" },
+            ],
+        };
+        const out = layoutAnswer(graph, [], measure) as Sk[];
+        const y = (id: string) => out.find((s) => s.id === id).y;
+        expect(y("tools")).toBeLessThan(y("hints"));
+        const ret = out.find((s) => s.type === "arrow" && s.start.id === "hints");
+        expect(ret.end.id).toBe("tools");
+        const [last] = ret.points.slice(-1);
+        expect(ret.y + last[1]).toBeLessThan(ret.y + ret.points[0][1]);
+    });
+
+    // three stages of four steps each, the last returning into the middle one: a tall stack as one layout
+    const chain = (g: string) => [1, 2, 3, 4].map((i) => ({ id: `${g}${i}`, label: `${g} step ${i}`, group: g }));
+    const staged: BoardGraph = {
+        groups: ["a", "b", "c"].map((id) => ({ id, label: `stage ${id}` })),
+        nodes: ["a", "b", "c"].flatMap(chain),
+        edges: [
+            ...["a", "b", "c"].flatMap((g) => [1, 2, 3].map((i) => ({ from: `${g}${i}`, to: `${g}${i + 1}` }))),
+            { from: "a4", to: "b1", label: "each subject" },
+            { from: "b4", to: "c1", label: "accepted" },
+            { from: "c4", to: "b2", label: "hint before error", dashed: true },
+        ],
+    };
+    // three tiers of three side by side, one call down each: compact as one layout
+    const tier = (g: string) => [1, 2, 3].map((i) => ({ id: `${g}${i}`, label: `${g} ${i}`, group: g }));
+    const tiered: BoardGraph = {
+        groups: ["ui", "api", "db"].map((id) => ({ id, label: id })),
+        nodes: ["ui", "api", "db"].flatMap(tier),
+        edges: [
+            { from: "ui1", to: "api1" },
+            { from: "api1", to: "db1" },
+        ],
+    };
+
+    it.each([
+        ["sets stages too tall for one layout side by side, in declared order", staged, "across"],
+        ["keeps groups that fit as one layout stacked", tiered, "down"],
+    ] as [string, BoardGraph, "across" | "down"][])("%s", (_, graph, way) => {
+        const out = layoutAnswer(graph, [], measure) as Sk[];
+        const outline = (id: string) => out.find((s) => s.id === id);
+        const ids = graph.groups.map((g) => g.id);
+        for (const [i, id] of ids.slice(1).entries()) {
+            const [prev, cur] = [outline(ids[i]), outline(id)];
+            if (way === "across") {
+                expect(prev.x + prev.width).toBeLessThan(cur.x);
+                expect(cur.y).toBe(prev.y);
+            } else {
+                expect(prev.y + prev.height).toBeLessThan(cur.y);
+            }
+        }
+        expect(out.filter((s) => s.type === "arrow")).toHaveLength(graph.edges.length);
+        expect(textOverlaps(landed(out))).toEqual([]);
+    });
+
     it("draws each group before its members", () => {
         const out = layoutAnswer(grouped, [], measure) as Sk[];
         const at = (id: string) => out.findIndex((s) => s.id === id);

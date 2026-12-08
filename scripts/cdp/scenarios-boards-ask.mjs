@@ -122,6 +122,51 @@ const QUEUED_GRAPH = {
     edges: [...WORKER_GRAPH.edges, { from: "queued", to: "idle", label: "enqueue" }],
 };
 
+// a drawer's real answer in three stages, which drew one stack too tall to read once fit: it lands as three columns
+const STAGES_BOARD = "Investigation agent";
+const STAGES_GRAPH = {
+    direction: "TB",
+    groups: [
+        { id: "A", label: "A. Daily pass, per tenant" },
+        { id: "B", label: "B. One investigation loop" },
+        { id: "C", label: "C. After finish" },
+    ],
+    nodes: [
+        { id: "fetch", group: "A", label: "Day's detections" },
+        { id: "dedupe", group: "A", label: "Drop: open hypothesis (append), done today" },
+        { id: "triage", group: "A", label: "Triage, code only: 10 signals\nbelow bar or settled: skip" },
+        { id: "camp", group: "A", label: "Campaigns (flag): shared novel value\nGeneration off: stop here" },
+        { id: "queue", group: "A", label: "Queue: news hosts, campaigns, best detections" },
+        { id: "workers", group: "A", label: "2 workers until USD or time budget\nleftover: skipped_budget" },
+        { id: "setup", group: "B", label: "Setup: context, redactor, goal, tools, schema" },
+        { id: "model", group: "B", label: "Model node: re-redact, leak check\n$0.25 cap, max 30 steps" },
+        { id: "tools", group: "B", label: "Tools node: restore, validate, timeout\nredact, clip, fence, result id" },
+        { id: "claims", group: "B", label: "finish: claim check\nclaims found in cited results?" },
+        { id: "gate", group: "C", label: "Proposal gate (verdict real)\ncode re-checks, re-measures rule" },
+        { id: "hyp", group: "C", label: "Hypothesis row: rule, MITRE, verdict, judge_id" },
+        { id: "inv", group: "C", label: "Investigation row, always: outcome, transcript, cost" },
+        { id: "hints", group: "C", label: "Hint learning: failed calls, drafted hint\ntrial: keep or drop" },
+    ],
+    edges: [
+        { from: "fetch", to: "dedupe" },
+        { from: "dedupe", to: "triage" },
+        { from: "triage", to: "camp" },
+        { from: "camp", to: "queue" },
+        { from: "queue", to: "workers" },
+        { from: "workers", to: "setup", label: "each subject" },
+        { from: "setup", to: "model" },
+        { from: "model", to: "tools", label: "tool call (tokens only)" },
+        { from: "tools", to: "model", label: "fenced result" },
+        { from: "model", to: "claims", label: "report" },
+        { from: "claims", to: "model", label: "refused once", dashed: true },
+        { from: "claims", to: "gate", label: "accepted" },
+        { from: "gate", to: "hyp", label: "passes" },
+        { from: "gate", to: "inv" },
+        { from: "inv", to: "hints", label: "tool errors", dashed: true },
+        { from: "hints", to: "tools", label: "hint before error", dashed: true },
+    ],
+};
+
 const SURFACE = `document.querySelector("[data-boards-surface]")`;
 const HEADER = `${SURFACE}?.querySelector("[data-surface-toolbar]")`;
 const TALK = `${SURFACE}?.querySelector("[data-board-talk]")`;
@@ -1493,6 +1538,40 @@ export const boardsAsk = {
                 redrawn.stale.length === 0 &&
                 redrawn.overlaps.length === 0;
             return { ok, detail: q({ was: was.chip, chips, redrawn }) };
+        });
+
+        await run("23. a staged graph lands as columns: the investigation agent's three groups, fed as a graph, land side by side left to right with their tops aligned, every box and arrow drawn and no text overlapping", async () => {
+            const made = await makeBoard(h, ctx, STAGES_BOARD, { talk: () => ({ turns: [] }) });
+            await openBoard(h, ctx, made.info.id);
+            await feedAnswer(h, made.info.id, "fed-stages", { title: STAGES_BOARD, graph: STAGES_GRAPH });
+            await polishWaitFor(h, `${SURFACE}?.querySelectorAll("[data-board-drawing]").length === 1`, WAIT_MS);
+            const [chip] = await readRow(h);
+            if (chip == null) throw new Error("the staged graph made no drawing");
+            await pickChip(h, chip.id);
+            const landed = await page(
+                h,
+                `const L = await mod("app/view/boards/boardlayout.ts");
+                const els = app().scene.getNonDeletedElements().filter((e) => e.frameId === ${q(chip.id)});
+                const labelled = (type) => els.filter((e) => e.type === type && els.some((t) => t.containerId === e.id)).length;
+                const outlines = els
+                    .filter((e) => e.type === "rectangle" && e.strokeStyle === "dashed")
+                    .map((e) => ({ x: e.x, y: e.y, right: e.x + e.width }))
+                    .sort((a, b) => a.x - b.x);
+                return {
+                    boxes: labelled("rectangle"), arrows: els.filter((e) => e.type === "arrow").length,
+                    overlaps: L.textOverlaps(els), outlines,
+                };`
+            );
+            await h.shot(SHOT("G3", "columns"));
+            const { outlines } = landed;
+            const across = outlines.every((o, i) => i === 0 || (outlines[i - 1].right < o.x && Math.abs(outlines[i - 1].y - o.y) < 1));
+            const ok =
+                outlines.length === STAGES_GRAPH.groups.length &&
+                across &&
+                landed.boxes === STAGES_GRAPH.nodes.length &&
+                landed.arrows === STAGES_GRAPH.edges.length &&
+                landed.overlaps.length === 0;
+            return { ok, detail: q({ chip, landed }) };
         });
 
         return steps;

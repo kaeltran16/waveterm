@@ -54,6 +54,12 @@ const NODE_SEP = 50;
 const RANK_SEP = 60; // dagre halves it when edges carry labels, as a label takes its own rank
 const EDGE_SEP = 20;
 const MIX_GAP = 80; // between the graph and the drawer's own add shapes
+const GUTTER_MIN = 80; // between two columns
+const LANE_GAP = 40; // above each lane a return arrow runs along under the columns
+
+// the board pane of a 1440x900 window beside the talk column: groups go side by side only when that fits it at a
+// larger zoom than one layout of the whole graph does, as stacked groups grow too tall to read once fit
+const FIT_PANE = { width: 960, height: 770 };
 
 // the rectangle a label needs, scaled to the box whose inner area holds that rectangle
 const SHAPE_SCALE: Record<NodeShape, number> = { rectangle: 1, ellipse: Math.SQRT2, diamond: 2 };
@@ -246,6 +252,9 @@ function runDagre(graph: BoardGraph, measure: MeasureLabel): Laid {
         }
         return { node, label };
     });
+    // the drawer declares nodes in reading order, so an edge to an earlier node is a return edge: dagre ranks it
+    // reversed, or a cycle may break on another edge and drag the return edge's target below the whole cycle
+    const order = new Map(graph.nodes.map((n, i) => [n.id, i]));
     const edges = (graph.edges ?? []).map((edge, i) => {
         const label = edge.label ? breakLabel(edge.label, measure) : null;
         const slot = label
@@ -255,8 +264,10 @@ function runDagre(graph: BoardGraph, measure: MeasureLabel): Laid {
                   labelpos: "c",
               }
             : {};
-        g.setEdge(edge.from, edge.to, slot, String(i));
-        return { edge, label, name: String(i) };
+        const back = order.get(edge.to) < order.get(edge.from);
+        const [v, w] = back ? [edge.to, edge.from] : [edge.from, edge.to];
+        g.setEdge(v, w, slot, String(i));
+        return { edge, label, name: String(i), back, v, w };
     });
     layout(g, {});
     return {
@@ -264,9 +275,12 @@ function runDagre(graph: BoardGraph, measure: MeasureLabel): Laid {
             const n = g.node(node.id);
             return { node, label, at: { center: { x: n.x, y: n.y }, width: n.width, height: n.height } };
         }),
-        edges: edges.map(({ edge, label, name }) => {
-            const e = g.edge(edge.from, edge.to, name);
+        edges: edges.map(({ edge, label, name, back, v, w }) => {
+            const e = g.edge(v, w, name);
             const points: Pt[] = e.points.map((p: Pt) => ({ x: p.x, y: p.y }));
+            if (back) {
+                points.reverse();
+            }
             return { edge, points, label: label ? { ...label, center: labelPoint(points, e.x, e.y) } : null };
         }),
         groups: groups.map(({ group, title }) => {
@@ -383,6 +397,201 @@ function toSkeletons(laid: Laid): ExcalidrawElementSkeleton[] {
     return [...groups, ...nodes, ...arrows] as unknown as ExcalidrawElementSkeleton[];
 }
 
+// --- groups as columns: each group laid out alone, left to right in declared order, tops aligned. An arrow between
+// columns runs through the gutters beside them, and between columns that are not neighbours it crosses under them on
+// a lane of its own.
+
+function layoutWhole(graph: BoardGraph, measure: MeasureLabel): Laid {
+    const laid = runDagre(graph, measure);
+    placeTitles(laid, graph);
+    return laid;
+}
+
+// one graph per group with its members and the edges among them, then one for the nodes in no group
+function columnGraphs(graph: BoardGraph): BoardGraph[] {
+    const groups = graph.groups ?? [];
+    const loose = graph.nodes.filter((n) => !n.group);
+    const parts = [
+        ...groups.map((g) => ({ groups: [g], nodes: graph.nodes.filter((n) => n.group === g.id) })),
+        ...(loose.length > 0 ? [{ groups: [], nodes: loose }] : []),
+    ];
+    return parts.map((p): BoardGraph => {
+        const ids = new Set(p.nodes.map((n) => n.id));
+        const edges = (graph.edges ?? []).filter((e) => ids.has(e.from) && ids.has(e.to));
+        return { direction: "TB", ...p, edges };
+    });
+}
+
+function translate(laid: Laid, dx: number, dy: number): void {
+    for (const p of allPoints(laid)) {
+        p.x += dx;
+        p.y += dy;
+    }
+}
+
+// a side is open when no other box of the column sits level with the box on that side
+function sideOpen(column: Laid, at: Placed, side: "left" | "right"): boolean {
+    const b = placedBounds(at);
+    return column.nodes.every(({ at: other }) => {
+        const o = placedBounds(other);
+        const level = o.minY < b.maxY && b.minY < o.maxY;
+        return other === at || !level || (side === "right" ? o.maxX <= b.minX : o.minX >= b.maxX);
+    });
+}
+
+interface End {
+    col: number;
+    at: Placed;
+}
+
+interface CrossEdge {
+    edge: GraphEdge;
+    label: Label | null;
+    from: End;
+    to: End;
+    // the gutters it runs through, each with its track's x: one between neighbouring columns, two around a lane,
+    // none for a lane entered from below
+    via: number[];
+    xs: number[];
+}
+
+// an arrow leaves and enters by the sides facing each other, through the gutter beside each box; with a side shut
+// it drops from the source's bottom onto a lane and rises into the target's
+function route(columns: readonly Laid[], from: End, to: End): number[] {
+    const rightward = to.col > from.col;
+    const open =
+        sideOpen(columns[from.col], from.at, rightward ? "right" : "left") &&
+        sideOpen(columns[to.col], to.at, rightward ? "left" : "right");
+    if (!open) {
+        return [];
+    }
+    const out = rightward ? from.col : from.col - 1;
+    const into = rightward ? to.col - 1 : to.col;
+    return out === into ? [out] : [out, into];
+}
+
+// a label rides in the gutter only between neighbours; a lane carries it otherwise
+function trackWidth(e: CrossEdge): number {
+    return e.label && e.via.length === 1 ? e.label.width + 2 * EDGE_LABEL_MARGIN : EDGE_SEP;
+}
+
+function crossPoints(e: CrossEdge, lane: number): Pt[] {
+    const [a, b] = [e.from.at, e.to.at];
+    if (e.via.length === 0) {
+        const bottom = (p: Placed) => ({ x: p.center.x, y: p.center.y + p.height / 2 });
+        return [
+            bottom(a),
+            { x: a.center.x, y: lane },
+            { x: (a.center.x + b.center.x) / 2, y: lane },
+            { x: b.center.x, y: lane },
+            bottom(b),
+        ];
+    }
+    const dir = e.to.col > e.from.col ? 1 : -1;
+    const p = { x: a.center.x + (dir * a.width) / 2, y: a.center.y };
+    const q = { x: b.center.x - (dir * b.width) / 2, y: b.center.y };
+    const [gx, hx] = [e.xs[0], e.xs[e.xs.length - 1]];
+    if (e.via.length === 1) {
+        return [p, { x: gx, y: p.y }, { x: gx, y: (p.y + q.y) / 2 }, { x: gx, y: q.y }, q];
+    }
+    return [
+        p,
+        { x: gx, y: p.y },
+        { x: gx, y: lane },
+        { x: (gx + hx) / 2, y: lane },
+        { x: hx, y: lane },
+        { x: hx, y: q.y },
+        q,
+    ];
+}
+
+// a route crossing a box it does not join, or a label landing on a box or another label, rules the columns out
+function tangled(laid: Laid, cross: readonly LaidEdge[]): boolean {
+    const boxes = laid.nodes.map((n) => ({ id: n.node.id, b: placedBounds(n.at) }));
+    const slot = (e: LaidEdge) =>
+        placedBounds({
+            center: e.label.center,
+            width: e.label.width + 2 * EDGE_LABEL_MARGIN,
+            height: e.label.height + 2 * EDGE_LABEL_MARGIN,
+        });
+    const slots = laid.edges.filter((e) => e.label != null).map((e) => ({ e, b: slot(e) }));
+    return cross.some((e) => {
+        const crossing = e.points.slice(1).some((p, i) => {
+            const seg = union([pointBounds(e.points[i]), pointBounds(p)]);
+            return boxes.some(({ id, b }) => id !== e.edge.from && id !== e.edge.to && intersects(seg, b));
+        });
+        if (crossing || e.label == null) {
+            return crossing;
+        }
+        const s = slot(e);
+        return boxes.some(({ b }) => intersects(s, b)) || slots.some((o) => o.e !== e && intersects(s, o.b));
+    });
+}
+
+function layoutColumns(graph: BoardGraph, measure: MeasureLabel): Laid | null {
+    const columns = columnGraphs(graph).map((g) => layoutWhole(g, measure));
+    if (columns.length < 2) {
+        return null;
+    }
+    const where = new Map(columns.flatMap((c, col) => c.nodes.map((n) => [n.node.id, { col, at: n.at }] as const)));
+    const cross: CrossEdge[] = (graph.edges ?? []).flatMap((edge) => {
+        const [from, to] = [where.get(edge.from), where.get(edge.to)];
+        if (from.col === to.col) {
+            return [];
+        }
+        const label = edge.label ? breakLabel(edge.label, measure) : null;
+        return [{ edge, label, from, to, via: route(columns, from, to), xs: [] }];
+    });
+
+    // gutter k sits between columns k and k + 1, with a track for each arrow through it
+    const tracks = columns.slice(1).map((_, k) => cross.filter((e) => e.via.includes(k)));
+    const used = (t: CrossEdge[]) => t.reduce((w, e) => w + trackWidth(e), 0);
+    let left = 0;
+    columns.forEach((c, i) => {
+        const b = laidBounds(c);
+        translate(c, left - b.minX, -b.minY);
+        left += b.maxX - b.minX;
+        if (i < tracks.length) {
+            const gutter = Math.max(GUTTER_MIN, used(tracks[i]) + 2 * EDGE_SEP);
+            let x = left + (gutter - used(tracks[i])) / 2;
+            for (const e of tracks[i]) {
+                e.xs[e.via.indexOf(i)] = x + trackWidth(e) / 2;
+                x += trackWidth(e);
+            }
+            left += gutter;
+        }
+    });
+
+    let lane = Math.max(...columns.map((c) => laidBounds(c).maxY));
+    const laidCross = cross.map((e): LaidEdge => {
+        let y = lane;
+        if (e.via.length !== 1) {
+            const slot = e.label ? e.label.height + 2 * EDGE_LABEL_MARGIN : 0;
+            y = lane + LANE_GAP + slot / 2;
+            lane = y + slot / 2;
+        }
+        const points = crossPoints(e, y);
+        // the label on the middle point, where Excalidraw anchors it
+        return {
+            edge: e.edge,
+            points,
+            label: e.label ? { ...e.label, center: points[(points.length - 1) / 2] } : null,
+        };
+    });
+
+    const laid: Laid = {
+        nodes: columns.flatMap((c) => c.nodes),
+        edges: [...columns.flatMap((c) => c.edges), ...laidCross],
+        groups: columns.flatMap((c) => c.groups),
+    };
+    return tangled(laid, laidCross) ? null : laid;
+}
+
+function fitZoom(laid: Laid): number {
+    const b = laidBounds(laid);
+    return Math.min(1, FIT_PANE.width / (b.maxX - b.minX), FIT_PANE.height / (b.maxY - b.minY));
+}
+
 // --- D7: the add block keeps its own layout and sits right of the graph, top-aligned
 
 interface Positioned {
@@ -423,8 +632,10 @@ export function layoutAnswer(
     if (graph == null) {
         return [...add];
     }
-    const laid = runDagre(graph, measure);
-    placeTitles(laid, graph);
+    const whole = layoutWhole(graph, measure);
+    // columns only for top-down flow: a left-to-right graph already reads across the pane
+    const columns = (graph.direction ?? "TB") === "TB" ? layoutColumns(graph, measure) : null;
+    const laid = columns != null && fitZoom(columns) > fitZoom(whole) ? columns : whole;
     return [...toSkeletons(laid), ...besideGraph(add, laidBounds(laid))];
 }
 

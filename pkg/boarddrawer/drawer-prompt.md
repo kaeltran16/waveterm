@@ -90,7 +90,8 @@ no `x`, `y`, `width` or `height`.
   `diamond`), `group` (the id of an entry of `groups`), `strokeColor` and `backgroundColor`.
 - `edges`: each joins two nodes by `from` and `to` (never a node to itself) and may carry a `label`, `dashed`
   (true) and `strokeColor`. Two edges may join the same pair.
-- `groups`: optional boxes drawn around their member nodes, each with a unique `id` and a `label`.
+- `groups`: optional boxes drawn around their member nodes, each with a unique `id` and a `label`. In a `TB` graph
+  Arc may set the groups side by side, in the order you declare them, when that fits the board better.
 - Ids are unique across nodes, groups and `add`. An `add` arrow may bind a node's id, to join a note to the graph.
 
 A graph is an option, not a requirement. Use `add` for whatever a graph does not fit: free sketches, timelines,
