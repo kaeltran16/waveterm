@@ -47,6 +47,29 @@ func TestToolGuardRecordsContextTokens(t *testing.T) {
 	}
 }
 
+// a line said before a tool call is not part of the reply: the result event carries the final message alone
+func TestToolGuardKeepsFinalMessage(t *testing.T) {
+	g := &toolGuard{cancel: func() {}}
+	if g.result != nil {
+		t.Fatal("a fresh guard holds a result")
+	}
+	lines := []string{
+		`{"type":"system","subtype":"init","tools":["Read"]}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"Reading the engine first."}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"}]}}`,
+		`{"type":"assistant","message":{"content":[{"type":"text","text":"{\"title\":\"t\"}"}]}}`,
+		`{"type":"result","subtype":"success","result":"{\"title\":\"t\"}"}`,
+	}
+	for _, l := range lines {
+		if err := g.check([]byte(l)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g.result == nil || *g.result != `{"title":"t"}` {
+		t.Errorf("result %v, want the final message alone", g.result)
+	}
+}
+
 func TestDrawerArgs(t *testing.T) {
 	base, ok := consult.SpecFor("claude")
 	if !ok {

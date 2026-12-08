@@ -72,6 +72,10 @@ var RunModel = func(ctx context.Context, cwd string, c Call) (Reply, error) {
 		// fail closed: with no init event the tool list was never checked
 		return Reply{}, errors.New("the drawer session sent no init event, so its tools could not be checked")
 	}
+	// consult joins every text of the session, so a line the drawer says before a tool call would precede its JSON
+	if guard.result != nil {
+		reply = *guard.result
+	}
 	return Reply{Text: reply, ContextTokens: guard.contextTokens}, nil
 }
 
@@ -114,12 +118,13 @@ func drawerSpec(spec consult.RuntimeSpec, c Call, cancel context.CancelFunc) (co
 }
 
 // toolGuard watches the session's stream for the init event and stops the session when it loaded any tool
-// beyond drawerTools. It also keeps the context size of the last model call.
+// beyond drawerTools. It also keeps the context size of the last model call and the session's final message.
 type toolGuard struct {
 	cancel        context.CancelFunc
 	sawInit       bool
 	failure       error
 	contextTokens int
+	result        *string // the result event's text: the final message alone; nil when the stream had none
 }
 
 func (g *toolGuard) check(line []byte) error {
@@ -127,6 +132,7 @@ func (g *toolGuard) check(line []byte) error {
 		Type    string   `json:"type"`
 		Subtype string   `json:"subtype"`
 		Tools   []string `json:"tools"`
+		Result  string   `json:"result"`
 		Message struct {
 			Usage *struct {
 				Input       int `json:"input_tokens"`
@@ -142,6 +148,9 @@ func (g *toolGuard) check(line []byte) error {
 	// the result event's usage sums every call of the turn; the last assistant call is what the next turn resumes
 	if u := ev.Message.Usage; ev.Type == "assistant" && u != nil {
 		g.contextTokens = u.Input + u.CacheRead + u.CacheCreate + u.Output
+	}
+	if ev.Type == "result" {
+		g.result = &ev.Result
 	}
 	if ev.Type != "system" || ev.Subtype != "init" {
 		return g.failure
