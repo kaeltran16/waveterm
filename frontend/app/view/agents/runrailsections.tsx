@@ -159,7 +159,7 @@ export function openRunBeside(
 export function useRunAsks(run: RunInfo | undefined): DagAskItem[] {
     useEffect(() => {
         if (run) {
-            bindChildAsks(run.channelId, run.runId);
+            return bindChildAsks(run.channelId, run.runId);
         }
     }, [run?.channelId, run?.runId]);
     const all = useAtomValue(childAsksAtom);

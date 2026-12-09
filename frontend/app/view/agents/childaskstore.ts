@@ -27,8 +27,8 @@ export const childAskTextAtom = atom<Record<string, Record<number, string>>>({})
 export const childAskSentAtom = atom<Record<string, number>>({});
 export const childAskErrorAtom = atom<Record<string, string>>({});
 
-// runId -> channelId of every run a surface has shown
-const boundRuns = new Map<string, string>();
+// runId -> channelId and binder count of every run a mounted surface shows
+const boundRuns = new Map<string, { channelId: string; binders: number }>();
 
 let subscribed = false;
 export function setupChildAskSubscription() {
@@ -40,7 +40,7 @@ export function setupChildAskSubscription() {
         eventType: "dag:child-ask",
         // any queue change may concern a shown run, and a card showing nothing must still pick up a
         // question just handed to the human; the refresh is cheap
-        handler: () => boundRuns.forEach((channelId, runId) => refreshChildAsks(channelId, runId)),
+        handler: () => boundRuns.forEach(({ channelId }, runId) => refreshChildAsks(channelId, runId)),
     });
 }
 
@@ -66,16 +66,29 @@ export function refreshChildAsks(channelId: string, runId: string) {
     });
 }
 
-// bindChildAsks remembers a run a surface shows and loads its asks once.
-export function bindChildAsks(channelId: string, runId: string) {
+// bindChildAsks remembers a run a surface shows and loads its asks once. The returned unbind is the
+// binder's useEffect cleanup: the run stops refreshing once its last binder unmounts.
+export function bindChildAsks(channelId: string, runId: string): (() => void) | undefined {
     if (!channelId || !runId) {
         return;
     }
-    const loaded = boundRuns.get(runId) === channelId && globalStore.get(childAsksAtom)[runId] != null;
-    boundRuns.set(runId, channelId);
+    const bound = boundRuns.get(runId);
+    const loaded = bound?.channelId === channelId && globalStore.get(childAsksAtom)[runId] != null;
+    boundRuns.set(runId, { channelId, binders: (bound?.binders ?? 0) + 1 });
     if (!loaded) {
         refreshChildAsks(channelId, runId);
     }
+    return () => {
+        const cur = boundRuns.get(runId);
+        if (cur == null) {
+            return;
+        }
+        if (cur.binders <= 1) {
+            boundRuns.delete(runId);
+        } else {
+            boundRuns.set(runId, { ...cur, binders: cur.binders - 1 });
+        }
+    };
 }
 
 export function toggleChildAnswer(ask: DagAskItem, qi: number, oi: number) {

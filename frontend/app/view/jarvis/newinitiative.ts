@@ -79,6 +79,30 @@ export function planCreate(form: NewInitiativeForm, launch: ConductorLaunch): Cr
     };
 }
 
+export interface CreateCalls {
+    create(data: CommandEffortCreateData): Promise<{ effortoid: string }>;
+    mutate(effortoid: string, ops: EffortOp[]): Promise<unknown>;
+}
+
+// Creates the initiative once: given the oid an earlier submit created (its follow-up then failed), only the
+// follow-up is retried against it, so Create again never makes a second initiative. onCreated hears the new oid
+// before the follow-up runs.
+export async function createInitiative(
+    plan: { data: CommandEffortCreateData; followOps: EffortOp[] },
+    createdOid: string | null,
+    calls: CreateCalls,
+    onCreated: (oid: string) => void
+): Promise<void> {
+    let oid = createdOid;
+    if (oid == null) {
+        oid = (await calls.create(plan.data)).effortoid;
+        onCreated(oid);
+    }
+    if (plan.followOps.length > 0) {
+        await calls.mutate(oid, plan.followOps);
+    }
+}
+
 // The chunk seed carries neither status nor stage, so both land in one atomic follow-up batch. The seed's order
 // is the plan's, so a ref is taken against the lines (an all-digit label sent raw is read as a position).
 function chunkFollowOps(lines: ParsedChunkLine[]): EffortOp[] {

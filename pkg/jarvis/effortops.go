@@ -1,7 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Effort mutation logic, pure and DB-free: one validation pass, then one apply pass. The handler
+// Effort mutation logic, pure and DB-free: each op is validated, then applied, in turn. The handler
 // wraps this in effortstore.Update so a rejected batch never touches the store.
 //
 // It lives here rather than in jarvisstate because both the engine and the wsh CLI reach it; wsh builds
@@ -11,6 +11,7 @@ package jarvis
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -220,17 +221,29 @@ func noteSuffix(cmdNote string) string {
 	return " · " + cmdNote
 }
 
-// ApplyEffortOps validates every op first, then applies them in order. On any validation failure
-// nothing is applied (the caller runs this inside a store transaction for atomicity). cmdNote is
-// appended to the affected trail as the batch's note when an op carries no note of its own.
+// ApplyEffortOps validates and applies the ops in order, each against e as the earlier ops left it, so
+// the batch as a whole keeps every invariant a single op does. On any failure nothing is applied (the
+// caller runs this inside a store transaction for atomicity). cmdNote is appended to the affected trail
+// as the batch's note when an op carries no note of its own.
 func ApplyEffortOps(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, now int64) error {
 	return ApplyEffortOpsAs(e, ops, cmdNote, now, NoteAuthor{})
 }
 
 // ApplyEffortOpsAs is ApplyEffortOps with every chunk note the batch appends attributed to by.
 func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, now int64, by NoteAuthor) error {
-	// ---- validation pass ----
+	// the batch runs on a copy, written back only when every op passed; the ops mutate these slices in place
+	orig := e
+	work := *e
+	e = &work
+	e.Chunks = slices.Clone(e.Chunks)
+	for i := range e.Chunks {
+		e.Chunks[i].Notes = slices.Clone(e.Chunks[i].Notes)
+		e.Chunks[i].WorkRefs = slices.Clone(e.Chunks[i].WorkRefs)
+	}
+	e.Notes = slices.Clone(e.Notes)
+	e.Events = slices.Clone(e.Events)
 	for _, op := range ops {
+		// ---- validate, against e as the earlier ops left it ----
 		switch op.Op {
 		case "rename":
 			if strings.TrimSpace(op.Title) == "" {
@@ -356,10 +369,8 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 		default:
 			return fmt.Errorf("EC-UNKNOWN-OP: %q", op.Op)
 		}
-	}
 
-	// ---- apply pass ----
-	for _, op := range ops {
+		// ---- apply ----
 		note := op.Note
 		if note == "" {
 			note = cmdNote
@@ -530,6 +541,7 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			}
 		}
 	}
+	*orig = *e
 	return nil
 }
 

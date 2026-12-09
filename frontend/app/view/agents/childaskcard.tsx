@@ -66,9 +66,7 @@ export function useChildAskRefresh(channelId: string, runId: string): RunEvent[]
     const events = useRunEvents(runId, channelId);
     const seenEventsRef = useRef(new Set<string>());
 
-    useEffect(() => {
-        bindChildAsks(channelId, runId);
-    }, [channelId, runId]);
+    useEffect(() => bindChildAsks(channelId, runId), [channelId, runId]);
 
     useEffect(() => {
         const fresh = newAskEventIds(events, seenEventsRef.current);
