@@ -567,13 +567,14 @@ func takeFinalTreeLocked(ctx, spawnCtx context.Context, dagID string, owner *wav
 	if g.Status == DagStatus_Cancelled || f == nil || f.Round != res.round || f.State != FinalState_Checking || f.Tree != "" {
 		return false, nil
 	}
+	recorded := sessionRunIDs(g)
 	f.Tree, f.Commit = res.tree, res.commit
 	var afterCommit []func()
 	startEndReview(ctx, spawnCtx, g, owner, time.Now().UnixMilli(), &afterCommit)
 	if verifierAlongside(g) {
 		startVerifier(ctx, spawnCtx, g, owner, &afterCommit)
 	}
-	if err := persistDag(ctx, g); err != nil {
+	if err := persistStartedSessions(ctx, g, recorded); err != nil {
 		return false, err
 	}
 	for _, fn := range afterCommit {
@@ -598,6 +599,7 @@ func recordFinalLocked(ctx, spawnCtx context.Context, dagID string, owner *waveo
 	if res.stopped || f == nil || f.Round != res.round || (f.State != FinalState_Checking && f.State != FinalState_Final) {
 		return nil
 	}
+	recorded := sessionRunIDs(g)
 	f.Tree, f.Commit = res.tree, res.commit
 	f.Shots, f.ShotsManifest = res.shots, res.shotsManifest
 	f.Unverified = append(f.Unverified, res.unverified...)
@@ -624,13 +626,26 @@ func recordFinalLocked(ctx, spawnCtx context.Context, dagID string, owner *waveo
 		f.State = FinalState_Verifying
 	}
 	RecomputeDagStatus(g)
-	if err := persistDag(ctx, g); err != nil {
+	if err := persistStartedSessions(ctx, g, recorded); err != nil {
 		return err
 	}
 	for _, fn := range afterCommit {
 		fn()
 	}
 	return nil
+}
+
+// persistStartedSessions writes g, which may name judging sessions recorded (those of the dag as loaded) does not.
+// When the write fails it stops them, as a tick that cannot commit does: left running they are processes no dag row
+// names, which the stage replaces with others.
+func persistStartedSessions(ctx context.Context, g *waveobj.TaskGroup, recorded []string) error {
+	err := persistDag(ctx, g)
+	if err == nil {
+		return nil
+	}
+	cleanupCtx, cancel := cleanupContext(ctx)
+	defer cancel()
+	return errors.Join(append([]error{err}, stopUnrecordedSessions(cleanupCtx, g, recorded)...)...)
 }
 
 // startVerifier is startVerifierSession, a var so the tests of everything but the final stage can end the stage

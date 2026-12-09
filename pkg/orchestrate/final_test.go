@@ -770,3 +770,67 @@ func TestFinalFailedWakeNamesTotalAndCommit(t *testing.T) {
 		t.Fatalf("the wake names the stage's own commit shortened, want a start of %q, got %q", want, f.sends)
 	}
 }
+
+// a dag write that fails after the final stage started its sessions stops them: no dag row names them, and the
+// stage starts others in their place
+func TestAFailedFinalWriteStopsTheSessionsItStarted(t *testing.T) {
+	cases := []struct {
+		name    string
+		write   func(f *mergeFixture, owner *waveobj.Run, res finalResult) error
+		started int
+	}{
+		{"taking the tree starts the end review and the verifier", func(f *mergeFixture, owner *waveobj.Run, res finalResult) error {
+			_, err := takeFinalTreeLocked(f.ctx, f.ctx, f.dagID, owner, res)
+			return err
+		}, 2},
+		{"recording the commands starts the verifier", func(f *mergeFixture, owner *waveobj.Run, res finalResult) error {
+			return recordFinalLocked(f.ctx, f.ctx, f.dagID, owner, res)
+		}, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			useVerifier(t)
+			calls := captureSpawns(t)
+			var stopped []string
+			oldStop := stopRunWorkers
+			stopRunWorkers = func(_ context.Context, r *waveobj.Run) error {
+				stopped = append(stopped, r.ID)
+				return nil
+			}
+			restoreAfterStages(t, func() { stopRunWorkers = oldStop })
+			f := fastTrackFixture(t, passVerify, "", "")
+			if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+				cur.Final = &waveobj.FinalStage{State: FinalState_Checking}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			writeFailed := errors.New("database is locked")
+			oldPersist := persistDag
+			persistDag = func(context.Context, *waveobj.TaskGroup) error { return writeFailed }
+			restoreAfterStages(t, func() { persistDag = oldPersist })
+
+			owner := f.owner(t)
+			res := finalResult{tree: f.project, commit: gitCmd(t, f.project, "rev-parse", "HEAD")}
+			err := WithDagMutation(f.dagID, func() error { return c.write(f, owner, res) })
+
+			if !errors.Is(err, writeFailed) {
+				t.Fatalf("want the write's error, got %v", err)
+			}
+			var started []string
+			for _, s := range *calls {
+				started = append(started, s.opts.RunId)
+			}
+			slices.Sort(started)
+			slices.Sort(stopped)
+			if len(started) != c.started || !slices.Equal(stopped, started) {
+				t.Fatalf("want the %d sessions started %v stopped, got %v", c.started, started, stopped)
+			}
+			for _, id := range started {
+				if got := runStatus(t, f, id); got != jarvis.RunStatus_Cancelled {
+					t.Fatalf("session run %s is %s, want cancelled", id, got)
+				}
+			}
+		})
+	}
+}

@@ -35,7 +35,8 @@ func refuseNoFailedReview(g *waveobj.TaskGroup, taskID, done string) error {
 	return nil
 }
 
-func persistDag(ctx context.Context, g *waveobj.TaskGroup) error {
+// persistDag is a var so a test can fail a dag write.
+var persistDag = func(ctx context.Context, g *waveobj.TaskGroup) error {
 	g.UpdatedTs = time.Now().UnixMilli()
 	if err := wstore.UpdateDag(ctx, g.OID, func(cur *waveobj.TaskGroup) error {
 		*cur = *g

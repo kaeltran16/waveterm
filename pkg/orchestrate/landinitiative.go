@@ -18,8 +18,8 @@ const initiativeRetry = "Merge on the initiative's card"
 
 // LandInitiative merges an initiative's branch (wave/init-<oid8>) into the project's default branch through the
 // run land: the same holds, re-run of Check and Verify, --no-ff merge and refusal reasons, then the branch's tree
-// and the branch are removed. Check and Verify are those of the newest run that landed on the branch; a branch no
-// run landed on has none to re-run, and is refused. title names the merge commit.
+// and the branch are removed. Check and Verify are those of the newest planned run that landed on the branch, none
+// when only quick runs landed on it; a branch no run landed on is refused. title names the merge commit.
 func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand, error) {
 	key, ok := strings.CutPrefix(branch, "wave/")
 	if !ok || key == "" {
@@ -27,16 +27,20 @@ func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand
 	}
 	landLocks.Lock(key)
 	defer landLocks.Unlock(key)
-	run, err := newestLandedRun(ctx, branch)
+	run, planned, err := newestLandedRuns(ctx, branch)
 	if err != nil {
 		return nil, err
 	}
 	if run == nil {
-		return nil, fmt.Errorf("no run has landed on %s, so it has no Check or Verify to merge it with", branch)
+		return nil, fmt.Errorf("no run has landed on %s, so it has nothing to merge", branch)
 	}
-	g, err := wstore.GetDag(ctx, run.DagORef)
-	if err != nil {
-		return nil, fmt.Errorf("loading the plan of run %s, the newest to land on %s: %w", run.ID, branch, err)
+	var check, verify string
+	if planned != nil {
+		g, err := wstore.GetDag(ctx, planned.DagORef)
+		if err != nil {
+			return nil, fmt.Errorf("loading the plan of run %s, the newest planned run to land on %s: %w", planned.ID, branch, err)
+		}
+		check, verify = g.Check, g.Verify
 	}
 	ch, err := wstore.DBMustGet[*waveobj.Channel](ctx, run.ChannelOID)
 	if err != nil {
@@ -58,25 +62,31 @@ func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand
 		run: &waveobj.Run{ID: key, Goal: title, ProjectPath: project, LandPath: laneTree(ctx, project, key),
 			BaseBranch: base, BaseCommit: fork},
 		// no Final commit: Check and Verify always re-run on the whole initiative
-		g:     &waveobj.TaskGroup{OID: key, Title: title, Check: g.Check, Verify: g.Verify},
+		g:     &waveobj.TaskGroup{OID: key, Title: title, Check: check, Verify: verify},
 		what:  branch,
 		retry: initiativeRetry,
 	}), nil
 }
 
-// newestLandedRun is the last run to land on branch, nil when none has.
-func newestLandedRun(ctx context.Context, branch string) (*waveobj.Run, error) {
+// newestLandedRuns is the last run to land on branch, and the last with a plan (a quick run has none); each is nil
+// when no such run has landed.
+func newestLandedRuns(ctx context.Context, branch string) (newest, planned *waveobj.Run, err error) {
 	runs, err := wstore.GetRunsByLandState(ctx, LandState_Landed)
 	if err != nil {
-		return nil, fmt.Errorf("listing landed runs: %w", err)
+		return nil, nil, fmt.Errorf("listing landed runs: %w", err)
 	}
-	var newest *waveobj.Run
 	for _, r := range runs {
-		if r.BaseBranch == branch && r.DagORef != "" && (newest == nil || r.CompletedTs > newest.CompletedTs) {
+		if r.BaseBranch != branch {
+			continue
+		}
+		if newest == nil || r.CompletedTs > newest.CompletedTs {
 			newest = r
 		}
+		if r.DagORef != "" && (planned == nil || r.CompletedTs > planned.CompletedTs) {
+			planned = r
+		}
 	}
-	return newest, nil
+	return newest, planned, nil
 }
 
 // InitiativeBase is the project's default branch, the one its initiative branches fork from and land into.
