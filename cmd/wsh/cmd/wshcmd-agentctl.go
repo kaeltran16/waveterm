@@ -25,7 +25,7 @@ var agentCtlDropped bool
 
 var agentCtlCmd = &cobra.Command{
 	Use:                   "agentctl",
-	Short:                 "stream the cockpit's prompts for this block's agent session, one JSON line each (the Claude mod)",
+	Short:                 "stream the cockpit's prompts for this block's agent session, one JSON line each (the Claude mod, the pi extension)",
 	Args:                  cobra.NoArgs,
 	RunE:                  agentCtlRun,
 	PreRunE:               preRunSetupRpcClient,

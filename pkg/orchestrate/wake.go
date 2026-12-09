@@ -118,10 +118,12 @@ type runWake struct {
 	// sentAt is the UnixMilli of the unconfirmed wake, 0 when none is outstanding.
 	sentAt int64
 	// sent is the unconfirmed wake's text, kept for its retry.
-	sent    string
-	retried bool
-	dead    bool
-	told    map[string]bool
+	sent string
+	// streamed is whether sent went to the lead's mod rather than into its terminal.
+	streamed bool
+	retried  bool
+	dead     bool
+	told     map[string]bool
 	// handoff is a handoff compaction not yet typed.
 	handoff bool
 	// launching is a first lead still starting; launchLines are the events it was started with.
@@ -312,15 +314,16 @@ func tickWakes(ctx context.Context) {
 			continue
 		}
 		rw.retried, rw.sentAt = true, now
-		typeWakeFn(rw.blockId, retryText(rw.blockId, rw.sent))
+		typeWakeFn(rw.blockId, retryText(rw.sent, rw.streamed))
 	}
 }
 
 // retryText is what an unconfirmed wake's retry types. Typed text is still in the lead's input, so only
 // Enter is repeated. A wake the lead's mod was handed left nothing there and may never have run, so it is
-// typed whole: a wake read twice beats one never read.
-func retryText(blockId, sent string) string {
-	if agentctl.Has(blockId) {
+// typed whole: a wake read twice beats one never read. How it was sent decides, not whether a stream is open
+// now: a session restarted since took the wake down with it, and one whose stream opened since has it typed.
+func retryText(sent string, streamed bool) string {
+	if streamed {
 		return sent
 	}
 	return ""
@@ -383,6 +386,7 @@ func (w *waker) flushLocked(ctx context.Context, runId string, rw *runWake) {
 	if rw.handoff {
 		// alone and first: a wake joined to it would be summarized away before the lead read it, so held
 		// lines wait for the idle report that ends the compaction
+		rw.streamed = agentctl.Has(st.BlockId)
 		sendWakeFn(st.BlockId, HandoffCompact)
 		rw.handoff, rw.sentAt, rw.sent, rw.retried = false, wakeNow(), HandoffCompact, false
 		appendRunEvent(ctx, rw.channelId, runId, waveobj.RunEventKindLeadWoken, nil, map[string]any{"text": HandoffCompact})
@@ -393,6 +397,7 @@ func (w *waker) flushLocked(ctx context.Context, runId string, rw *runWake) {
 		questions = questionsLine(asks)
 	}
 	text := composeWake(rw.lines, questions, rw.caveats, rw.quiet)
+	rw.streamed = agentctl.Has(st.BlockId)
 	sendWakeFn(st.BlockId, text)
 	rw.lines, rw.quiet, rw.caveats, rw.sentAt, rw.sent, rw.retried = nil, nil, nil, wakeNow(), text, false
 	for _, p := range asks {

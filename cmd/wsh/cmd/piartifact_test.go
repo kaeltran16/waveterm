@@ -111,3 +111,14 @@ func TestEmbeddedPiJudgeExtensionMatchesPackage(t *testing.T) {
 		t.Fatalf("piJudgeExtensionTemplate != pi/extensions/waveterm-judge.ts\nrun: task sync:piartifacts")
 	}
 }
+
+func TestEmbeddedPiControlExtensionMatchesPackage(t *testing.T) {
+	for rel, got := range map[string]string{
+		"pi/extensions/waveterm-control.ts":      piControlExtensionTemplate,
+		"pi/extensions/waveterm-control-core.ts": piControlCoreExtensionTemplate,
+	} {
+		if got != readRepoFile(t, rel) {
+			t.Fatalf("the embedded copy of %s is stale\nrun: task sync:piartifacts", rel)
+		}
+	}
+}

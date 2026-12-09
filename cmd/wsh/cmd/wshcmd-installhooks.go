@@ -742,6 +742,12 @@ var piSessionTabCoreExtensionTemplate string
 //go:embed pi-mention-extension.ts
 var piMentionExtensionTemplate string
 
+//go:embed pi-control-extension.ts
+var piControlExtensionTemplate string
+
+//go:embed pi-control-core-extension.ts
+var piControlCoreExtensionTemplate string
+
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
@@ -971,6 +977,26 @@ func installPiJudgeExtension(home, wshExe string) error {
 	return installPiCoreFolder(home, wshExe, "waveterm-judge", piJudgeExtensionTemplate, "judge-core")
 }
 
+// installPiControlExtension writes the cockpit control-stream extension pair into pi's global extension directory,
+// where pi auto-loads every file. Same contract as installPiToolsExtension, whose core module it imports.
+func installPiControlExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating pi extensions dir: %w", err)
+	}
+	control := strings.ReplaceAll(piControlExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))
+	if err := writeFileIfChanged(filepath.Join(dir, "waveterm-control.ts"), control); err != nil {
+		return fmt.Errorf("writing waveterm-control.ts: %w", err)
+	}
+	if err := writeFileIfChanged(filepath.Join(dir, "waveterm-control-core.ts"), piControlCoreExtensionTemplate); err != nil {
+		return fmt.Errorf("writing waveterm-control-core.ts: %w", err)
+	}
+	return nil
+}
+
 // removeStalePiMemoryExtension deletes the waveterm-memory.ts an older Arc installed. pi auto-loads
 // every file in its extensions dir, so leaving it there keeps registering tools that shell out to a
 // `wsh memory` subcommand that no longer exists. Absent file, or pi not installed, is a no-op.
@@ -1159,6 +1185,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiMentionExtension(home, wsh); err != nil {
+		return err
+	}
+	if err := installPiControlExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := removeStalePiMemoryExtension(home); err != nil {

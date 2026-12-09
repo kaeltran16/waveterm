@@ -275,6 +275,8 @@ tasks:
             - cmd: cp pi/extensions/waveterm-sessiontab-core.ts cmd/wsh/cmd/pi-sessiontab-core-extension.ts
             - cmd: cp pi/extensions/waveterm-mention.ts cmd/wsh/cmd/pi-mention-extension.ts
             - cmd: cp pi/extensions/waveterm-judge.ts cmd/wsh/cmd/pi-judge-extension.ts
+            - cmd: cp pi/extensions/waveterm-control.ts cmd/wsh/cmd/pi-control-extension.ts
+            - cmd: cp pi/extensions/waveterm-control-core.ts cmd/wsh/cmd/pi-control-core-extension.ts
         sources:
             - pi/extensions/waveterm-status.ts
             - pi/themes/arc.json
@@ -291,6 +293,8 @@ tasks:
             - pi/extensions/waveterm-sessiontab-core.ts
             - pi/extensions/waveterm-mention.ts
             - pi/extensions/waveterm-judge.ts
+            - pi/extensions/waveterm-control.ts
+            - pi/extensions/waveterm-control-core.ts
         generates:
             - cmd/wsh/cmd/pi-status-extension.ts
             - cmd/wsh/cmd/arc-theme.json
@@ -307,6 +311,8 @@ tasks:
             - cmd/wsh/cmd/pi-sessiontab-core-extension.ts
             - cmd/wsh/cmd/pi-mention-extension.ts
             - cmd/wsh/cmd/pi-judge-extension.ts
+            - cmd/wsh/cmd/pi-control-extension.ts
+            - cmd/wsh/cmd/pi-control-core-extension.ts
 
     sync:remoteweb:
         desc: Write the phone page's generated assets under pkg/remotemode/web/static (tokens.css from the @theme block, the woff2 fonts, the 256 px icon, projectors.js bundled from the cockpit's claude and pi projectors and its transcript layout, markdown.js bundled from the cockpit's markdown parser) from their single sources (generated, never hand-edited).
