@@ -10,7 +10,8 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
 import base64 from "base64-js";
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { atom, useAtomValue, useStore, type createStore, type PrimitiveAtom } from "jotai";
+import { useCallback, useEffect, useMemo, type ClipboardEvent } from "react";
 import { ATTACHMENTS_HEADER, classifyKind, type AttachmentKind } from "./attachmentsblock";
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB; base64 inflates ~33%, bounding the RPC payload
@@ -82,7 +83,45 @@ export interface UseComposerAttachments {
     remove: (id: string) => void;
     retry: (id: string) => void;
     onPaste: (e: ClipboardEvent) => void;
-    clear: () => void;
+    // after a landed send: takes out the chips it carried, so one added while it was in flight stays
+    clear: (ids: readonly string[]) => void;
+}
+
+type Store = ReturnType<typeof createStore>;
+
+// the chips, and the pasted files behind them, kept for retry() and not part of the serializable chip
+export interface Tray {
+    atom: PrimitiveAtom<Attachment[]>;
+    files: Map<string, File>;
+}
+
+const newTray = (): Tray => ({ atom: atom<Attachment[]>([]), files: new Map() });
+
+const blockTrays = new Map<string, Tray>();
+
+// a terminal block's tray, kept beside its draft (agentcomposer.tsx) for the same reason: the Rendered view remounts
+// per agent and would drop a tray held in the component
+export function blockTray(blockId: string): Tray {
+    let t = blockTrays.get(blockId);
+    if (t == null) {
+        t = newTray();
+        blockTrays.set(blockId, t);
+    }
+    return t;
+}
+
+// takes the chips out of the tray and revokes their thumbnails
+export function removeFromTray(store: Store, tray: Tray, ids: readonly string[]): void {
+    const gone = new Set(ids);
+    for (const a of store.get(tray.atom)) {
+        if (gone.has(a.id) && a.previewUrl) {
+            URL.revokeObjectURL(a.previewUrl);
+        }
+    }
+    store.set(tray.atom, (cur) => cur.filter((a) => !gone.has(a.id)));
+    for (const id of ids) {
+        tray.files.delete(id);
+    }
 }
 
 // The native file dialog: the picked paths, [] on cancel; throws when the dialog cannot open. The dynamic import
@@ -96,15 +135,23 @@ export async function pickFilePaths(): Promise<string[]> {
     return Array.isArray(picked) ? picked : [picked];
 }
 
-// Owns attachment state and its two sources: paste (a temp copy) and picked paths (referenced in place).
-export function useComposerAttachments(): UseComposerAttachments {
-    const [attachments, setAttachments] = useState<Attachment[]>([]);
-    const filesRef = useRef<Map<string, File>>(new Map()); // retained for retry(); not part of the serializable chip
-    const previewsRef = useRef<Set<string>>(new Set()); // outstanding object URLs to revoke
+// Owns attachment state and its two sources: paste (a temp copy) and picked paths (referenced in place). With a
+// block the tray is the block's (blockTray) and outlives the mount; without one it is this mount's.
+export function useComposerAttachments(blockId?: string): UseComposerAttachments {
+    const store = useStore();
+    const tray = useMemo(() => (blockId != null ? blockTray(blockId) : newTray()), [blockId]);
+    const attachments = useAtomValue(tray.atom);
+    const setAttachments = useCallback(
+        (fn: (cur: Attachment[]) => Attachment[]) => store.set(tray.atom, fn),
+        [store, tray]
+    );
 
-    const update = useCallback((id: string, patch: Partial<Attachment>) => {
-        setAttachments((cur) => cur.map((a) => (a.id === id ? { ...a, ...patch } : a)));
-    }, []);
+    const update = useCallback(
+        (id: string, patch: Partial<Attachment>) => {
+            setAttachments((cur) => cur.map((a) => (a.id === id ? { ...a, ...patch } : a)));
+        },
+        [setAttachments]
+    );
 
     const persist = useCallback(
         async (id: string, file: File) => {
@@ -134,10 +181,7 @@ export function useComposerAttachments(): UseComposerAttachments {
                     continue; // rejected before any RPC
                 }
                 const previewUrl = kind === "image" ? URL.createObjectURL(file) : undefined;
-                if (previewUrl) {
-                    previewsRef.current.add(previewUrl);
-                }
-                filesRef.current.set(id, file);
+                tray.files.set(id, file);
                 setAttachments((cur) => [
                     ...cur,
                     { id, name: file.name, kind, status: "uploading", size: file.size, previewUrl },
@@ -145,53 +189,44 @@ export function useComposerAttachments(): UseComposerAttachments {
                 fireAndForget(() => persist(id, file));
             }
         },
-        [persist]
+        [persist, setAttachments, tray]
     );
 
-    const addPaths = useCallback((paths: string[]) => {
-        setAttachments((cur) => [...cur, ...attachmentsFromPaths(paths, cur)]);
-    }, []);
+    const addPaths = useCallback(
+        (paths: string[]) => {
+            setAttachments((cur) => [...cur, ...attachmentsFromPaths(paths, cur)]);
+        },
+        [setAttachments]
+    );
 
-    const remove = useCallback((id: string) => {
-        setAttachments((cur) => {
-            const target = cur.find((a) => a.id === id);
-            if (target?.previewUrl) {
-                URL.revokeObjectURL(target.previewUrl);
-                previewsRef.current.delete(target.previewUrl);
-            }
-            return cur.filter((a) => a.id !== id);
-        });
-        filesRef.current.delete(id);
-    }, []);
+    const clear = useCallback((ids: readonly string[]) => removeFromTray(store, tray, ids), [store, tray]);
+    const remove = useCallback((id: string) => clear([id]), [clear]);
 
     const retry = useCallback(
         (id: string) => {
-            const file = filesRef.current.get(id);
+            const file = tray.files.get(id);
             if (!file) {
                 return;
             }
             update(id, { status: "uploading", error: undefined });
             fireAndForget(() => persist(id, file));
         },
-        [persist, update]
+        [persist, update, tray]
     );
 
-    const revokePreviews = useCallback(() => {
-        for (const url of previewsRef.current) {
-            URL.revokeObjectURL(url);
+    // this mount's own tray goes with it, thumbnails and all; a block's stays beside its draft
+    useEffect(() => {
+        if (blockId != null) {
+            return;
         }
-        previewsRef.current.clear();
-    }, []);
-
-    // after a send the attachments went out with the text, so the tray empties
-    const clear = useCallback(() => {
-        revokePreviews();
-        filesRef.current.clear();
-        setAttachments([]);
-    }, [revokePreviews]);
-
-    // revoke any outstanding object URLs on unmount
-    useEffect(() => revokePreviews, [revokePreviews]);
+        return () => {
+            for (const a of store.get(tray.atom)) {
+                if (a.previewUrl) {
+                    URL.revokeObjectURL(a.previewUrl);
+                }
+            }
+        };
+    }, [blockId, store, tray]);
 
     // only intercept when the clipboard carries files; plain text paste is left untouched.
     const onPaste = useCallback(

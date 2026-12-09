@@ -5,7 +5,7 @@
 // Arc keeps (a note, the ticket, the brainstorm file). No React, no Wave runtime.
 
 import type { AgentActionEntry } from "./agentsviewmodel";
-import { judgeWait, type BrainstormFile } from "./brainstormmodel";
+import { judgeWait, shownFile, type BrainstormFile } from "./brainstormmodel";
 import { wshJsonOutput, type WshCall } from "./wshcall";
 
 // a note's body shows this many of its first bullets
@@ -212,8 +212,9 @@ export function jiraTicketOf(data: CommandJiraShowRtnData): JiraTicketCard {
 
 // ---- brainstorm judge ----
 
-// weighing: the agent's question lists approaches and the file says the judge works. done and failed: Arc's record on
-// the question, or on the history entry once the question moved on. unknown: no brainstorm file to read.
+// weighing: the agent's question lists approaches, the file works and Arc's judge record (judging) says it weighs.
+// done and failed: Arc's record on the question, or on the history entry once the question moved on. unknown: no
+// brainstorm file to read.
 export interface JudgeCard {
     state: "weighing" | "done" | "failed" | "unknown";
     n?: number;
@@ -221,12 +222,12 @@ export interface JudgeCard {
     text?: string;
 }
 
-export function judgeCardOf(file: BrainstormFile | null | undefined): JudgeCard {
+export function judgeCardOf(file: BrainstormFile | null | undefined, judging: boolean): JudgeCard {
     if (file == null) {
         return { state: "unknown" };
     }
     const q = file.question;
-    if (q != null && judgeWait(file, false)) {
+    if (q != null && judgeWait(shownFile(file, null, judging), false)) {
         return { state: "weighing", n: q.n, approaches: q.approaches?.length, text: q.text };
     }
     if (q?.judge != null) {

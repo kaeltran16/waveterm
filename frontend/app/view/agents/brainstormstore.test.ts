@@ -353,6 +353,7 @@ describe("openBrainstormAt", () => {
 
         it("are the approaches during the judge's wait", () => {
             arrangeOn(WEIGHING);
+            updateBrainstorm("a1", (s) => ({ ...s, judging: true }));
             openBrainstormAt("a1", { board: RAIL });
             expect(opened().labels).toEqual(["1 · Strip first", "2 · Rail first", "Other mockups · 1"]);
         });

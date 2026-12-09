@@ -108,7 +108,7 @@ export async function sendBrainstorm(
     const answered = answerOf(action, shown, line, origin, now);
     // a judge left running would hold the next approach question's judge, and its result would land for a question
     // already answered
-    if (stopsJudge(action, state?.file ?? null, state?.sent != null)) {
+    if (stopsJudge(action, shown, state?.sent != null)) {
         try {
             await io.stopJudge(agent.blockId);
         } catch (e) {

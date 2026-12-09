@@ -361,7 +361,7 @@ function BrainstormJudgeCard(props: WshRendererProps) {
     const state = useAtomValue(brainstormAtom(agentId ?? ""));
     // another brainstorm than the one this transcript's agent has attached now is no record of this judge
     const file = state != null && (!brainstormFile || samePath(state.path, brainstormFile)) ? state.file : null;
-    return <JudgeCardView card={judgeCardOf(file)} props={props} />;
+    return <JudgeCardView card={judgeCardOf(file, state?.judging === true)} props={props} />;
 }
 
 export const NOTES_RENDERERS: WshRenderers = {

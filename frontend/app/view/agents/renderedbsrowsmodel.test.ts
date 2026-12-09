@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentEntry } from "./agentsviewmodel";
 import type { BrainstormFile, HistoryEntry } from "./brainstormmodel";
 import type { AnswerRecord } from "./brainstormstore";
-import { entryRowView } from "./renderedbsrowsmodel";
+import { entryRowViews } from "./renderedbsrowsmodel";
 
 const T = 1_700_000_000_000;
 
@@ -78,6 +78,10 @@ const FILE: BrainstormFile = {
 };
 
 const user = (text: string, ts?: number): AgentEntry => ({ kind: "user", text, ts });
+
+// one entry read as the only one in its transcript
+const entryRowView = (entry: AgentEntry, records: AnswerRecord[], f: BrainstormFile | null) =>
+    entryRowViews([entry], records, f)(entry);
 
 const rec = (over: Partial<AnswerRecord>): AnswerRecord => ({
     line: "Both",
@@ -172,6 +176,22 @@ describe("entryRowView", () => {
             FILE
         );
         expect(v).toEqual({ kind: "answered", n: 3, answer: "One Final at a time" });
+    });
+
+    it("a later prompt with an answered question's text is the person's own message", () => {
+        const answer = user("One Final at a time", T);
+        const later = user("One Final at a time", T + 3_600_000);
+        const rowOf = entryRowViews([answer, { kind: "message", text: "Anything else?" }, later], [], FILE);
+        expect(rowOf(answer)).toMatchObject({ kind: "answered", n: 3 });
+        expect(rowOf(later)).toBeNull();
+    });
+
+    it("a prompt sent before the question ahead of it was answered is no answer to the later question", () => {
+        const early = user("One Final at a time", T);
+        const q2 = user("The OS low-memory signal", T + 60_000);
+        const rowOf = entryRowViews([early, q2], [], FILE);
+        expect(rowOf(early)).toBeNull();
+        expect(rowOf(q2)).toMatchObject({ kind: "answered", n: 2 });
     });
 
     it("a superseded question is no answer", () => {

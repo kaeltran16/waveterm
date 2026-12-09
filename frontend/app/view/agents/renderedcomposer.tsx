@@ -17,7 +17,7 @@ import { composerReveal, microFade } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { useEscapeClose } from "@/app/hook/useEscapeClose";
 import { cn, fireAndForget } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { atom, useAtom, useAtomValue } from "jotai";
 import { ArrowUp, ChevronRight, FileDiff } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import {
@@ -38,7 +38,7 @@ import type { AgentsViewModel } from "./agents";
 import { sendAgentBash, sendTypedText } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
 import { AttachButton, AttachmentTray } from "./attachmenttray";
-import { bashOffKey, bashOnInput } from "./bashmodemodel";
+import { bashOffKey, bashOnInput, blockBashAtom } from "./bashmodemodel";
 import { boxKey, promptHistory } from "./boxrecallmodel";
 import { builderCheckView } from "./brainstormmodel";
 import { brainstormAtom } from "./brainstormstore";
@@ -54,9 +54,11 @@ import { useCheckoutFacts, useRailGit } from "./railgit";
 import {
     answersLabel,
     boxButton,
+    boxEscape,
     brainstormRoute,
     composerBox,
     contextRing,
+    pickerRefusal,
     sendRoutedLine,
     type BrainstormRoute,
 } from "./renderedmode";
@@ -300,10 +302,10 @@ export const RenderedComposer = forwardRef<
     }
 >(function RenderedComposer({ model, agent, hasTranscript, onInterrupt, onSubmitText }, ref) {
     const blockId = agent.blockId;
-    const [bash, setBash] = useState(false);
+    const [bash, setBash] = useAtom(useMemo(() => (blockId != null ? blockBashAtom(blockId) : atom(false)), [blockId]));
     const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent));
     const route = box.route;
-    const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments();
+    const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments(blockId);
     const staged = useStagedJudge(agent.id);
     // the staged verdict goes after the typed text, as one message; a failure keeps both the text and the stage. A
     // slash command goes alone and leaves the verdict staged
@@ -316,6 +318,10 @@ export const RenderedComposer = forwardRef<
               : sendTypedText;
     // a bare session command opens the Session tab instead of the TUI's dialog; resolving clears the box as a send does
     const sendOrOpen = (b: string, t: string): Promise<void> => {
+        const refusal = pickerRefusal(box, t, agent.agent);
+        if (refusal != null) {
+            return Promise.reject(new Error(refusal));
+        }
         const section = sessionSection(t, agent.agent);
         if (section == null) {
             return deliver(b, t);
@@ -329,15 +335,16 @@ export const RenderedComposer = forwardRef<
         blockId,
         minH: BoxMinH,
         maxH: Math.round(window.innerHeight * BoxMaxShare),
-        onEscape: onInterrupt,
+        onEscape: boxEscape(box, onInterrupt),
         ...(bash
             ? { send: sendAgentBash, onSent: () => setBash(false) }
             : {
                   send: sendOrOpen,
                   onSubmitText,
                   compose: (t: string) => appendAttachments(mention.compose(t), attachments),
+                  // only what this send carried leaves the box: a chip or pick added while it was in flight stays
                   onSent: () => {
-                      clear();
+                      clear(attachments.map((a) => a.id));
                       mention.clear();
                   },
                   attachments,

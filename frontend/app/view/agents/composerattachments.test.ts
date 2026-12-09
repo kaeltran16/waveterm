@@ -1,14 +1,17 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from "vitest";
+import { createStore } from "jotai";
+import { describe, expect, it, vi } from "vitest";
 import { splitAttachments } from "./attachmentsblock";
 import {
     appendAttachments,
     attachmentBlocker,
     attachmentsFromPaths,
+    blockTray,
     isOversize,
     MAX_ATTACHMENT_BYTES,
+    removeFromTray,
     type Attachment,
 } from "./composerattachments";
 
@@ -100,5 +103,32 @@ describe("attachmentBlocker", () => {
         expect(attachmentBlocker([att({ status: "error", path: undefined })])).toBe(
             "Retry or remove the failed attachment"
         );
+    });
+});
+
+describe("blockTray", () => {
+    it("is the block's own tray on every mount, apart from another block's", () => {
+        const store = createStore();
+        store.set(blockTray("block:tray-a").atom, [att({})]);
+        expect(store.get(blockTray("block:tray-a").atom)).toEqual([att({})]);
+        expect(store.get(blockTray("block:tray-b").atom)).toEqual([]);
+    });
+});
+
+describe("removeFromTray", () => {
+    it("takes out only the given chips, revoking their thumbnails, and keeps the rest with their files", () => {
+        const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+        const store = createStore();
+        const tray = blockTray("block:tray-remove");
+        const sent = att({ id: "sent", kind: "image", previewUrl: "blob:sent" });
+        const added = att({ id: "added", kind: "image", previewUrl: "blob:added" });
+        store.set(tray.atom, [sent, added]);
+        tray.files.set("sent", new File(["a"], "a.png"));
+        tray.files.set("added", new File(["b"], "b.png"));
+        removeFromTray(store, tray, ["sent"]);
+        expect(store.get(tray.atom)).toEqual([added]);
+        expect(revoke.mock.calls).toEqual([["blob:sent"]]);
+        expect([...tray.files.keys()]).toEqual(["added"]);
+        revoke.mockRestore();
     });
 });

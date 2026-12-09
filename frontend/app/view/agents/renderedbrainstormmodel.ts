@@ -93,7 +93,7 @@ export function renderedCard(
     if (s.file == null) {
         return s.error != null ? { kind: "gone", why: "unreadable" } : NONE;
     }
-    const f = shownFile(s.file, s.sent);
+    const f = shownFile(s.file, s.sent, s.judging === true);
     const linePending = s.sent != null;
     // a kickoff is one card through every phase, until the hand off moves its initiative on
     if (f.kickoff != null) {

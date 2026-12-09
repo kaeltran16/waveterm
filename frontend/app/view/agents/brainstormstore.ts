@@ -64,6 +64,8 @@ export type BrainstormState = {
     turnStartMs?: number;
     // the answered builder check record's ts once the agent took its questions in (nextCheckTakenTs)
     checkTakenTs?: number | null;
+    // the tab's judge record says the judge is weighing (agent.brainstormJudge), as the poller last read it
+    judging?: boolean;
     // the check review's cursor row and the rows opened to their was/now; here because the keybindings and the
     // asking rail's links act on them from outside the review
     review: { cursor: string | null; open: Record<string, boolean> };
@@ -73,7 +75,7 @@ export type BrainstormState = {
 
 // what every view draws: the file, with a pending sent line read as the agent writing
 export function shownBrainstormFile(s: BrainstormState | null | undefined): BrainstormFile | null {
-    return s?.file != null ? shownFile(s.file, s.sent) : null;
+    return s?.file != null ? shownFile(s.file, s.sent, s.judging === true) : null;
 }
 
 // the picks a row draws as chosen: the ones waiting, and the ones a pending line carried until the agent takes it

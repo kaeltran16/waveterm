@@ -164,7 +164,7 @@ describe("renderedCard", () => {
     });
 
     it("Judging draws the question card, judging", () => {
-        expect(renderedCard(state(JUDGING), NONE)).toEqual({ kind: "question", judging: true });
+        expect(renderedCard(state(JUDGING, { judging: true }), NONE)).toEqual({ kind: "question", judging: true });
     });
 
     it("Working draws no card", () => {

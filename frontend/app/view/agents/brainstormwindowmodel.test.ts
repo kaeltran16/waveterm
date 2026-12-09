@@ -274,8 +274,9 @@ describe("windowScope", () => {
             working: "Weighing.",
             question: { ...run.question!, approaches: [{ name: "Rail", description: "", facts: [], boards: [L] }] },
         };
-        const basis = windowBasis(weighing, "topic", false);
+        const basis = windowBasis({ ...weighing, judging: true }, "topic", false);
         expect(basis.judging).toBe(true);
+        expect(windowBasis(weighing, "topic", false).judging).toBe(false);
         expect(windowScope(basis, BOARDS).source).toMatchObject({ kind: "question", judging: true });
         expect(labels(basis)[0]).toBe("1 · Rail");
     });

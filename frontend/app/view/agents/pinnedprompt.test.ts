@@ -30,7 +30,7 @@ const BUILDER: EntryRowView = {
     options: [],
     ownWords: null,
 };
-// the transcript's rows, as renderedbsrowsmodel's entryRowView gives them for these lines
+// the transcript's rows, as renderedbsrowsmodel's entryRowViews gives them for these lines
 const rowOf = (e: AgentEntry): EntryRowView | null =>
     e.kind !== "user" ? null : e.text === MARK_LINE ? MARK : e.text === BUILDER_LINE ? BUILDER : null;
 
