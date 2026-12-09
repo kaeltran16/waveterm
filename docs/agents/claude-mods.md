@@ -16,6 +16,9 @@ that folder in `env.CLAUDE_CODE_PLUGIN_DIRS` of `~/.claude/settings.json`, so ev
 
 - **arc-view-mod must stay its own plugin:** Claude Code never runs a plugin's `ui.render` hook on a row
   that plugin raised. `claude plugin test` does not apply that rule, so judge a drawn row in a live session.
+- **pi's /judge runs the arc mod's `hooks/judge-core.ts`:** `wsh install-agent-hooks` writes it from the
+  `claude-mod` embed into `~/.pi/agent/extensions/waveterm-judge/`, beside `pi/extensions/waveterm-judge.ts` as
+  `index.ts`. Keep that core free of imports, since pi loads it as it is.
 - **Removing a mod:** add its embed name to `retiredClaudeMods` (`cmd/wsh/cmd/wshcmd-installhooks.go`), or
   its `CLAUDE_CODE_PLUGIN_DIRS` entry reads as the user's own and keeps loading the last installed copy.
 

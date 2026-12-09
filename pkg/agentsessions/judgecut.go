@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -17,7 +18,7 @@ type JudgedMessage struct {
 	Ts                  int64
 }
 
-// JudgeCut is a Claude transcript cut down to what the judge reads first, and the message it judges.
+// JudgeCut is an agent's transcript cut down to what the judge reads first, and the message it judges.
 type JudgeCut struct {
 	Text   string // the cut as the judge reads it
 	Tokens int    // len(Text)/4
@@ -43,11 +44,12 @@ const (
 	compactBoundary       = "compact_boundary"
 )
 
-// the agent's own framing in a call's input: the judge forms its view from what the agent saw, not what it wrote
+// the agent's own framing in a call's input: the judge forms its view from what the agent saw, not what it wrote.
+// claude's tools are capitalized, pi's lowercase (edit, write, subagent)
 var (
-	pathOnlyTools  = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true}
-	pathInputKeys  = []string{"file_path", "notebook_path"}
-	droppedInputBy = map[string]string{"Agent": "prompt", "Task": "prompt", "TodoWrite": "todos"}
+	pathOnlyTools  = map[string]bool{"Write": true, "Edit": true, "MultiEdit": true, "NotebookEdit": true, "write": true, "edit": true}
+	pathInputKeys  = []string{"file_path", "notebook_path", "path"}
+	droppedInputBy = map[string]string{"Agent": "prompt", "Task": "prompt", "TodoWrite": "todos", "subagent": "task"}
 )
 
 var (
@@ -79,9 +81,19 @@ type cutItem struct {
 	turn   int
 }
 
-// CutForJudge reads the transcript at path. working: the agent is mid-turn, so the turn since its latest
-// prompt is left out of the cut and the judged message. The cut is kept within budgetTokens.
-func CutForJudge(path string, working bool, budgetTokens int) (JudgeCut, error) {
+// CutForJudge reads the claude or pi transcript at path. working: the agent is mid-turn, so the turn since its
+// latest prompt is left out of the cut and the judged message. The cut is kept within budgetTokens.
+func CutForJudge(path, runtime string, working bool, budgetTokens int) (JudgeCut, error) {
+	switch runtime {
+	case "claude":
+		return claudeCutForJudge(path, working, budgetTokens)
+	case "pi":
+		return piCutForJudge(path, working, budgetTokens)
+	}
+	return JudgeCut{}, fmt.Errorf("no transcript cut for %q sessions", runtime)
+}
+
+func claudeCutForJudge(path string, working bool, budgetTokens int) (JudgeCut, error) {
 	recs := mainChainLines(readLines(path))
 	if working {
 		recs = recs[:max(latestPromptIndex(recs), 0)]

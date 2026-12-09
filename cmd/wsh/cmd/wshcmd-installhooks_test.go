@@ -455,6 +455,7 @@ func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
 		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
+		"waveterm-judge/index.ts":         piJudgeExtensionTemplate,
 	}
 	for name, src := range templates {
 		if !strings.Contains(src, "export default") {
@@ -1400,5 +1401,30 @@ func TestInstallAgentHooks_unparseableClaudeSettingsStillInstallPi(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".pi", "agent", "settings.json")); err != nil {
 		t.Fatalf("pi settings not installed: %v", err)
+	}
+}
+
+// pi's /judge lands as a folder: index.ts with the wsh path, beside the arc mod's own judge-core.ts it imports
+func TestInstallPiJudgeExtension_writesIndexBesideTheModCore(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	if err := installPiJudgeExtension(home, fakeWshPath(t)); err != nil {
+		t.Fatalf("installPiJudgeExtension error: %v", err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-judge")
+	index, err := os.ReadFile(filepath.Join(dir, "index.ts"))
+	if err != nil {
+		t.Fatalf("reading installed index.ts: %v", err)
+	}
+	if !strings.Contains(string(index), "registerJudge(pi, "+jsonString(fakeWshPath(t))+")") {
+		t.Fatalf("installed index.ts lacks the substituted wsh path:\n%s", index)
+	}
+	core, err := os.ReadFile(filepath.Join(dir, "judge-core.ts"))
+	if err != nil {
+		t.Fatalf("reading installed judge-core.ts: %v", err)
+	}
+	if string(core) != readRepoFile(t, "claude/arc-mod/hooks/judge-core.ts") {
+		t.Fatalf("installed judge-core.ts is not the arc mod's judge-core.ts")
 	}
 }

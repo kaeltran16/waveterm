@@ -730,6 +730,12 @@ var piSimplifyGateCoreExtensionTemplate string
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
+//go:embed pi-judge-extension.ts
+var piJudgeExtensionTemplate string
+
+// piJudgeCore is the arc mod's /judge core in the mod's embed, which the pi /judge imports as it is
+const piJudgeCore = "claude-mod/hooks/judge-core.ts"
+
 // piLookPath is a var so tests can simulate a machine with or without pi installed.
 var piLookPath = exec.LookPath
 
@@ -864,6 +870,27 @@ func installPiSimplifyGateExtension(home string) error {
 		return err
 	}
 	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+}
+
+// installPiJudgeExtension writes pi's /judge into a folder of pi's extension directory: index.ts, which pi
+// loads, and judge-core.ts beside it, the arc mod's own core rather than a copy of it. A folder, because pi loads
+// every top-level file as an extension and that core exports no factory. Same contract as
+// installPiStatusExtension: skips when pi is absent, rewrites only what changed.
+func installPiJudgeExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	core, err := claudeModFS.ReadFile(piJudgeCore)
+	if err != nil {
+		return fmt.Errorf("reading embedded %s: %w", piJudgeCore, err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-judge")
+	// the core first, so pi never loads an index.ts whose import is missing
+	if err := writeFileIfChanged(filepath.Join(dir, "judge-core.ts"), string(core)); err != nil {
+		return err
+	}
+	index := strings.ReplaceAll(piJudgeExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))
+	return writeFileIfChanged(filepath.Join(dir, "index.ts"), index)
 }
 
 // removeStalePiMemoryExtension deletes the waveterm-memory.ts an older Arc installed. pi auto-loads
@@ -1051,6 +1078,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiTheme(home); err != nil {
+		return err
+	}
+	if err := installPiJudgeExtension(home, wsh); err != nil {
 		return err
 	}
 	// settings defaults + keybindings are pi config; skip entirely when pi is absent (the extension

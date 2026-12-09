@@ -5,6 +5,7 @@ package agentsessions
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestCutForJudgeKeepsTurnsCallsAndResultsAndDropsFraming(t *testing.T) {
 		`{"type":"user","uuid":"u2","timestamp":"2026-12-02T10:00:16Z","message":{"role":"user","content":"SECOND PROMPT"}}`,
 		`{"type":"assistant","uuid":"a11","timestamp":"2026-12-02T10:00:17Z","message":{"id":"msg6","content":[{"type":"text","text":"JUDGED PROPOSAL"}]}}`,
 	})
-	cut, err := CutForJudge(path, false, judgeBudget)
+	cut, err := CutForJudge(path, "claude", false, judgeBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +95,7 @@ func TestCutForJudgeStartsAtTheLastCompactionWithItsSummary(t *testing.T) {
 		`{"type":"user","uuid":"u2","timestamp":"2026-12-02T09:40:00Z","message":{"role":"user","content":"AFTER COMPACTION"}}`,
 		`{"type":"assistant","uuid":"a1","timestamp":"2026-12-02T09:41:00Z","message":{"id":"m1","content":[{"type":"text","text":"the answer"}]}}`,
 	})
-	cut, err := CutForJudge(path, false, judgeBudget)
+	cut, err := CutForJudge(path, "claude", false, judgeBudget)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +209,7 @@ func TestCutForJudgeJudgedMessage(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cut, err := CutForJudge(writeTranscript(t, c.lines), c.working, judgeBudget)
+			cut, err := CutForJudge(writeTranscript(t, c.lines), "claude", c.working, judgeBudget)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -244,7 +245,7 @@ func TestCutForJudgeHasNoFinishedTurn(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if _, err := CutForJudge(writeTranscript(t, c.lines), c.working, judgeBudget); !errors.Is(err, ErrNoFinishedTurn) {
+			if _, err := CutForJudge(writeTranscript(t, c.lines), "claude", c.working, judgeBudget); !errors.Is(err, ErrNoFinishedTurn) {
 				t.Fatalf("err = %v, want ErrNoFinishedTurn", err)
 			}
 		})
@@ -283,7 +284,7 @@ func TestCutForJudgeKeepsWithinBudget(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			cut, err := CutForJudge(c.path, false, budget)
+			cut, err := CutForJudge(c.path, "claude", false, budget)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -304,5 +305,100 @@ func TestCutForJudgeKeepsWithinBudget(t *testing.T) {
 				t.Errorf("dropped note present = %v, want %v", got, c.wantNoted)
 			}
 		})
+	}
+}
+
+// piChain links pi entries into one branch, in order, under a session header in cwd C:\repo
+func piChain(t *testing.T, entries ...string) string {
+	t.Helper()
+	lines := []string{`{"type":"session","version":3,"id":"s1","timestamp":"2026-12-02T10:00:00Z","cwd":"C:\\repo"}`}
+	parent := "null"
+	for i, e := range entries {
+		id := fmt.Sprintf("e%d", i)
+		lines = append(lines, fmt.Sprintf(`{"id":"%s","parentId":%s,"timestamp":"2026-12-02T10:00:%02dZ",%s}`, id, parent, i+1, e))
+		parent = `"` + id + `"`
+	}
+	return writeTranscript(t, lines)
+}
+
+func piMsg(role, rest string) string {
+	return `"type":"message","message":{"role":"` + role + `",` + rest + `}`
+}
+
+func TestCutForJudgePi(t *testing.T) {
+	prompt := piMsg("user", `"content":"why does the parser drop rows"`)
+	turn := []string{
+		piMsg("assistant", `"content":[{"type":"thinking","thinking":"AGENT THINKING"},{"type":"text","text":"AGENT PROSE"},{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"grep -c BADROW parser.log"}}]`),
+		piMsg("toolResult", `"toolCallId":"t1","toolName":"bash","isError":false,"content":[{"type":"text","text":"BASH RESULT 42"}]`),
+		piMsg("assistant", `"content":[{"type":"toolCall","id":"t2","name":"write","arguments":{"path":"C:\\repo\\WRITTEN.go","content":"WRITE CONTENT"}},{"type":"toolCall","id":"t3","name":"edit","arguments":{"path":"C:\\repo\\EDITED.go","edits":[{"oldText":"EDIT OLD","newText":"EDIT NEW"}]}},{"type":"toolCall","id":"t4","name":"subagent","arguments":{"agent":"scout","task":"SUBAGENT TASK"}}]`),
+		piMsg("toolResult", `"toolCallId":"t4","toolName":"subagent","isError":true,"content":[{"type":"text","text":"SUBAGENT FAILED"}]`),
+	}
+	proposal := piMsg("assistant", `"content":[{"type":"text","text":"# Fix the row filter\nJUDGED PROPOSAL"}]`)
+	cases := []struct {
+		name       string
+		entries    []string
+		working    bool
+		judged     string
+		kept, gone []string
+	}{
+		{
+			name:    "keeps turns, calls and results; drops the agent's framing",
+			entries: append(append([]string{prompt}, turn...), proposal),
+			judged:  "# Fix the row filter\nJUDGED PROPOSAL",
+			kept:    []string{"why does the parser drop rows", "grep -c BADROW parser.log", "BASH RESULT 42", "WRITTEN.go", "EDITED.go", `"agent":"scout"`, errorResultHeading + "\nSUBAGENT FAILED"},
+			gone:    []string{"AGENT THINKING", "AGENT PROSE", "WRITE CONTENT", "EDIT OLD", "EDIT NEW", "SUBAGENT TASK", "JUDGED PROPOSAL"},
+		},
+		{
+			name: "starts at the last compaction: its summary, then the entries it kept",
+			entries: []string{
+				piMsg("user", `"content":"BEFORE COMPACTION"`),
+				piMsg("user", `"content":[{"type":"text","text":"KEPT PROMPT"}]`),
+				`"type":"compaction","summary":"LATEST SUMMARY","firstKeptEntryId":"e1"`,
+				piMsg("user", `"content":"AFTER COMPACTION"`),
+				proposal,
+			},
+			judged: "# Fix the row filter\nJUDGED PROPOSAL",
+			kept:   []string{compactSummaryHeading + "\nLATEST SUMMARY\n\n" + userHeading + "\nKEPT PROMPT", "AFTER COMPACTION"},
+			gone:   []string{"BEFORE COMPACTION"},
+		},
+		{
+			name:    "working: the turn after the latest prompt is left out",
+			entries: append(append([]string{prompt, proposal, piMsg("user", `"content":"SECOND PROMPT"`)}, turn...), piMsg("assistant", `"content":[{"type":"text","text":"MID TURN"}]`)),
+			working: true,
+			judged:  "# Fix the row filter\nJUDGED PROPOSAL",
+			kept:    []string{"why does the parser drop rows"},
+			gone:    []string{"SECOND PROMPT", "BASH RESULT 42", "MID TURN"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cut, err := CutForJudge(piChain(t, c.entries...), "pi", c.working, judgeBudget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cut.Judged.Text != c.judged || cut.Judged.Subject != "Fix the row filter" || cut.Judged.Uuid == "" || cut.Judged.Ts == 0 {
+				t.Errorf("judged = %+v", cut.Judged)
+			}
+			if cut.Cwd != `C:\repo` {
+				t.Errorf("cwd = %q", cut.Cwd)
+			}
+			for _, s := range c.kept {
+				if !strings.Contains(cut.Text, s) {
+					t.Errorf("cut lacks %q:\n%s", s, cut.Text)
+				}
+			}
+			for _, s := range c.gone {
+				if strings.Contains(cut.Text, s) {
+					t.Errorf("cut holds %q:\n%s", s, cut.Text)
+				}
+			}
+		})
+	}
+}
+
+func TestCutForJudgePiHasNoFinishedTurn(t *testing.T) {
+	path := piChain(t, piMsg("user", `"content":"a prompt"`), piMsg("assistant", `"content":[{"type":"toolCall","id":"t1","name":"bash","arguments":{"command":"ls"}}]`))
+	if _, err := CutForJudge(path, "pi", false, judgeBudget); !errors.Is(err, ErrNoFinishedTurn) {
+		t.Fatalf("err = %v, want ErrNoFinishedTurn", err)
 	}
 }

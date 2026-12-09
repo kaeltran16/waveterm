@@ -103,10 +103,11 @@ export async function loadJudges(model: AgentsViewModel, agentId: string, blockI
     openOn(model, agentId, arrival);
 }
 
-// claude only: the judge reads a Claude transcript
-const judgeable = (a: AgentVM): a is AgentVM & { blockId: string } => a.agent === "claude" && a.blockId != null;
+// the agents whose transcript the server can cut for a judge (judgedHarnesses in wshserver_judge.go)
+const judgeable = (a: AgentVM): a is AgentVM & { blockId: string } =>
+    (a.agent === "claude" || a.agent === "pi") && a.blockId != null;
 
-// lists each claude agent once when it joins the roster, and again on every judge:update for its block. Mounted with
+// lists each claude or pi agent once when it joins the roster, and again on every judge:update for its block. Mounted with
 // the Agent surface, which stays mounted
 export function useJudgeWatcher(model: AgentsViewModel): void {
     useEffect(() => {
