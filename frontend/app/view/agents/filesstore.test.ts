@@ -348,6 +348,28 @@ describe("reloadChanges", () => {
 
         expect(globalStore.get(filesSelectedPathAtom)).toBe("b.ts");
     });
+
+    // a poll tick, an `r` press and Retry can all be in flight for one scope
+    it("lands overlapping refreshes in issue order, never an older read over a newer one", async () => {
+        gitChanges.mockResolvedValueOnce({ isrepo: true, branch: "main", statusz: "", numstat: "", head: "h0" });
+        await loadFilesForScope(projectScopeVal("proj"));
+        const releases: ((v: any) => void)[] = [];
+        gitChanges.mockImplementation(() => new Promise((res) => releases.push(res)));
+        const reads = [reloadChanges("/repo"), reloadChanges("/repo"), reloadChanges("/repo")];
+        await vi.waitFor(() => expect(releases).toHaveLength(3));
+        const at = (head: string, statusz: string) => ({ isrepo: true, branch: "main", statusz, numstat: "", head });
+
+        // the oldest landing first still writes, so a read slower than the poll interval is never starved
+        releases[0](at("h1", " M a.ts\0"));
+        await reads[0];
+        expect(globalStore.get(filesStateAtom)?.head).toBe("h1");
+        releases[2](at("h3", ""));
+        await reads[2];
+        releases[1](at("h2", " M a.ts\0"));
+        await reads[1];
+
+        expect(globalStore.get(filesStateAtom)).toMatchObject({ head: "h3", changes: { files: [] } });
+    });
 });
 
 // a landed run's list stops at the run's own tip, so what landed on main after it is not counted
