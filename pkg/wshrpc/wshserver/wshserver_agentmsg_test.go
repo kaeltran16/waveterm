@@ -783,6 +783,11 @@ func TestPublishEventDropsAToolReportAfterItsTurnEnded(t *testing.T) {
 	if got := publish(baseds.AgentState_Working, baseds.AgentHook_PreToolUse, now+9000); got != baseds.AgentState_Idle {
 		t.Fatalf("a tool report after an unnamed idle: state = %q, want idle", got)
 	}
+	// a queued prompt (or an ask answered in the terminal) opens a turn with no UserPromptSubmit
+	publish(baseds.AgentState_Idle, baseds.AgentHook_Stop, now+10_000)
+	if got := publish(baseds.AgentState_Working, baseds.AgentHook_PostToolUse, now+20_000); got != baseds.AgentState_Working {
+		t.Fatalf("a queued prompt's tool report 10 s after the Stop: state = %q, want working", got)
+	}
 }
 
 // captureBashInput scripts the pty write seam and returns what was typed, in order.

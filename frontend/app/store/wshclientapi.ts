@@ -1410,6 +1410,12 @@ export class RpcApiType {
         return client.wshRpcCall("setsecrets", data, opts);
     }
 
+    // command "setworkstamp" [call]
+    SetWorkStampCommand(client: WshClient, data: CommandSetWorkStampData, opts?: RpcOpts): Promise<void> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "setworkstamp", data, opts);
+        return client.wshRpcCall("setworkstamp", data, opts);
+    }
+
     // command "stoprunworker" [call]
     StopRunWorkerCommand(client: WshClient, data: CommandStopRunWorkerData, opts?: RpcOpts): Promise<void> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "stoprunworker", data, opts);

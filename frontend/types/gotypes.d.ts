@@ -2322,6 +2322,14 @@ declare global {
         autonomous?: boolean;
     };
 
+    // wshrpc.CommandSetWorkStampData
+    type CommandSetWorkStampData = {
+        oref: ORef;
+        editts?: number;
+        committs?: number;
+        commitbranch?: string;
+    };
+
     // wshrpc.CommandStopRunWorkerData
     type CommandStopRunWorkerData = {
         channelid: string;

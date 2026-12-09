@@ -35,6 +35,7 @@ type AgentCommands interface {
 	LaunchAgentTabCommand(ctx context.Context, data CommandLaunchAgentTabData) (*CommandLaunchAgentTabRtnData, error)                     // open an agent tab with the given meta and, when asked, start it
 	AgentPromptCommand(ctx context.Context, data CommandAgentPromptData) error                                                            // the cockpit's own prompt to a block's agent session: its mod runs it, or it is typed
 	AgentBashCommand(ctx context.Context, data CommandAgentBashData) error                                                                // type a `!` shell command into a block's Claude session, as a person would
+	SetWorkStampCommand(ctx context.Context, data CommandSetWorkStampData) error                                                          // stamp a block's last edit or commit, keeping a newer stamp a late hook would overwrite
 	SetClaudeLiveCommandsCommand(ctx context.Context, data CommandSetClaudeLiveCommandsData) error                                        // keep the slash command list a block's Claude session offers (the arc mod publishes it)
 	GetClaudeLiveCommandsCommand(ctx context.Context, data CommandGetClaudeLiveCommandsData) ([]ClaudeCommandInfo, error)                 // a block's newest published list, empty when it has none
 	RequestClaudeSessionCommand(ctx context.Context, data CommandRequestClaudeSessionData) (bool, error)                                  // ask a block's Claude session to publish a snapshot; false when its mod has no open stream
@@ -179,6 +180,15 @@ type CommandAgentPromptData struct {
 type CommandAgentBashData struct {
 	BlockId string `json:"blockid"`
 	Command string `json:"command"`
+}
+
+// CommandSetWorkStampData is one agent hook's work stamp: the start time of its edit or its commit, and the branch a
+// commit was made on ("" outside a linked worktree).
+type CommandSetWorkStampData struct {
+	ORef         waveobj.ORef `json:"oref"`
+	EditTs       int64        `json:"editts,omitempty"`
+	CommitTs     int64        `json:"committs,omitempty"`
+	CommitBranch string       `json:"commitbranch,omitempty"`
 }
 
 // ClaudeCommandInfo is one entry of a session's slash command list. Name has no leading slash. Source is Claude

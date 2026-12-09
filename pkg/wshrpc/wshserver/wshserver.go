@@ -157,9 +157,14 @@ func staleAgentStatus(ev *wps.WaveEvent) bool {
 	return false
 }
 
-// outOfTurnStatus reports a tool hook's working that lands after its session's turn ended with no prompt
-// since: one that started after the Stop, which staleAgentStatus cannot order before it. Only a prompt opens
-// the next turn, and a working nothing will close again would hold every wake to that lead (run dca34385).
+// outOfTurnStatusWindowMs bounds how long after a turn's idle a tool report is still taken for its straggler
+// (run dca34385's started 2 s after the Stop). Past it the report is a turn that opened with no prompt hook: a
+// queued prompt, an ask answered in the terminal.
+const outOfTurnStatusWindowMs = 5_000
+
+// outOfTurnStatus reports a tool hook's working that lands just after its session's turn ended with no prompt
+// since: one that started after the Stop, which staleAgentStatus cannot order before it. A working nothing will
+// close again would hold every wake to that lead (run dca34385).
 // An idle from a mid-turn compaction's SessionStart does not end the turn: its next tool is still in it.
 func outOfTurnStatus(ev *wps.WaveEvent) bool {
 	var data baseds.AgentStatusData
@@ -176,7 +181,8 @@ func outOfTurnStatus(ev *wps.WaveEvent) bool {
 			if utilfn.ReUnmarshal(&last, prev.Data) != nil {
 				continue
 			}
-			if last.State == baseds.AgentState_Idle && last.Hook != baseds.AgentHook_SessionStart {
+			if last.State == baseds.AgentState_Idle && last.Hook != baseds.AgentHook_SessionStart &&
+				data.Ts-last.Ts < outOfTurnStatusWindowMs {
 				log.Printf("agent status: dropped %s's working for %s, reported after its turn ended\n", data.Hook, data.ORef)
 				return true
 			}
