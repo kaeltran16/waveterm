@@ -12,7 +12,7 @@ import { CircleAlert, Shapes, Square } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { AgentChoiceList, RuntimeDot } from "./boardagentpicker";
-import type { AgentChoice, AskState, TalkItem } from "./boardtalkmodel";
+import { askTextAfter, type AgentChoice, type AskState, type TalkItem } from "./boardtalkmodel";
 
 export { RuntimeDot };
 
@@ -39,7 +39,7 @@ export interface BoardTalkProps {
     items: TalkItem[];
     ask: AskState; // the ask box under the turns
     shownTurnId: string | null; // whose Show is on
-    onAsk: (question: string) => void; // Enter asks, Shift Enter new line; empty does nothing
+    onAsk: (question: string) => Promise<boolean>; // Enter asks, Shift Enter new line; empty does nothing
     onShow: (turnId: string, shapeIds: string[]) => void;
     onStop: () => void;
     onRetry: (turnId: string) => void;
@@ -339,7 +339,15 @@ function itemKey(item: TalkItem): string {
     return `${item.kind}:${item.turnId}`;
 }
 
-function AskBox({ ask, onAsk, onStop }: { ask: AskState; onAsk: (question: string) => void; onStop: () => void }) {
+function AskBox({
+    ask,
+    onAsk,
+    onStop,
+}: {
+    ask: AskState;
+    onAsk: (question: string) => Promise<boolean>;
+    onStop: () => void;
+}) {
     const [text, setText] = useState("");
     const id = useId();
     const empty = text.trim() === "";
@@ -347,8 +355,8 @@ function AskBox({ ask, onAsk, onStop }: { ask: AskState; onAsk: (question: strin
         if (ask.disabled || empty) {
             return;
         }
-        onAsk(text.trim());
-        setText("");
+        const asked = text.trim();
+        onAsk(asked).then((ok) => setText((cur) => askTextAfter(cur, asked, ok)));
     };
     const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {

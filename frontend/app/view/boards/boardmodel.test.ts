@@ -4,7 +4,9 @@ import {
     BoardFileError,
     applyAnswer,
     copyElements,
+    mergeBoards,
     parseBoardFile,
+    sceneToSave,
     selectionLabel,
     serializeBoard,
     shapeCount,
@@ -256,6 +258,38 @@ describe("applyAnswer", () => {
         expect(byId(next, "mine")).toBe(byId(scene, "mine"));
         expect(next.elements.map((el) => el.id)).toEqual(["gone", "mine", "added", "d1"]);
         expect(shapeIds).toEqual(["added"]);
+    });
+
+    // a land whose save or ack failed is taken again, its shapes converted under new ids
+    it.each([
+        ["a new drawing", answer({ add: "[]" }), emptyScene(), ["db"]],
+        ["an edit", edit({ add: "[]" }), inDrawing(labelled("wavesrv", 0, 0, "wavesrv")), ["wavesrv", "db"]],
+    ])("applyAnswer lands %s once, then names its drawing's shapes", (_, a, scene, again) => {
+        const first = applyAnswer(scene, a, labelled("db", 0, 200, "SQLite"), NOW);
+        const second = applyAnswer(first.scene, a, labelled("db2", 0, 200, "SQLite"), NOW + 1);
+        expect(second.scene).toBe(first.scene);
+        expect(second.drawingId).toBe(first.drawingId);
+        expect(second.shapeIds).toEqual(again);
+        expect(second.textIds).toEqual([]);
+    });
+
+    it("applyAnswer skips an answer whose drawing was deleted after it landed", () => {
+        const first = applyAnswer(emptyScene(), answer({ add: "[]" }), [rect("db", 0, 0, 100, 40)], NOW);
+        const deleted = {
+            ...first.scene,
+            elements: first.scene.elements.map((el) => ({ ...el, isDeleted: true }) as ExcalidrawElement),
+        };
+        const second = applyAnswer(deleted, answer({ add: "[]" }), [rect("db2", 0, 0, 100, 40)], NOW);
+        expect(second.scene).toBe(deleted);
+        expect(second.shapeIds).toEqual([]);
+    });
+
+    it("applyAnswer still lands another answer on a drawing an earlier one stamped", () => {
+        const first = applyAnswer(inDrawing([rect("a", 0, 0, 100, 40)]), edit(), [rect("b", 0, 100, 100, 40)], NOW);
+        const second = applyAnswer(first.scene, edit({ id: "ans2" }), [rect("c", 0, 200, 100, 40)], NOW);
+        expect(second.shapeIds).toEqual(["c"]);
+        const third = applyAnswer(second.scene, edit(), [rect("b2", 0, 300, 100, 40)], NOW);
+        expect(third.scene).toBe(second.scene);
     });
 });
 
@@ -552,6 +586,56 @@ describe("wrapEarlier", () => {
         ["a frameless board the drawer never drew on", drawnOnce(), 0],
     ])("wrapEarlier leaves %s as it is", (_, scene, drawerDrawings) => {
         expect(wrapEarlier(scene, drawerDrawings, NOW)).toBe(scene);
+    });
+});
+
+describe("mergeBoards", () => {
+    const v = (version: number, extra: object = {}) => rect("r", 0, 0, 10, 10, { version, ...extra });
+
+    it("mergeBoards keeps a drawing saved to the file under the canvas and the canvas's own new shapes", () => {
+        const landed = labelled("answer", 300, 0, "wavesrv");
+        const mine = text("mine", 0, 200, "drawn here");
+        const base = emptyScene([userRect]);
+        const theirs: BoardScene = {
+            arc: { name: "Renamed", createdts: 1 },
+            elements: [userRect, ...landed],
+            appState: { gridSize: 20 },
+            files: { f2: { id: "f2" } },
+        };
+        const merged = mergeBoards(base, theirs, { ...base, elements: [userRect, mine], files: { f1: { id: "f1" } } });
+        expect(merged.elements.map((el) => el.id)).toEqual(["user-rect", "answer", "answer-label", "mine"]);
+        expect(merged.arc.name).toBe("Renamed");
+        expect(merged.appState).toEqual({ gridSize: 20 });
+        expect(Object.keys(merged.files).sort()).toEqual(["f1", "f2"]);
+    });
+
+    it.each([
+        ["edited on both: the canvas's higher version", v(1), v(2), v(3), v(3)],
+        ["edited on both: the file's higher version", v(1), v(4), v(3), v(4)],
+        ["edited only in the file", v(1), v(2), v(1), v(2)],
+        ["unchanged on the canvas, gone from the file", v(1), null, v(1), undefined],
+        ["edited on the canvas, gone from the file", v(1), null, v(2), v(2)],
+        ["deleted on the canvas, still in the file", v(1), v(1), v(2, { isDeleted: true }), v(2, { isDeleted: true })],
+    ])("mergeBoards takes %s", (_, baseEl, theirsEl, mineEl, want) => {
+        const merged = mergeBoards(
+            emptyScene([baseEl]),
+            emptyScene(theirsEl == null ? [] : [theirsEl]),
+            emptyScene([mineEl])
+        );
+        expect(merged.elements.find((el) => el.id === "r")).toEqual(want);
+    });
+});
+
+describe("sceneToSave", () => {
+    it("sceneToSave writes the file's record with the canvas's shapes and images", () => {
+        const file = { ...emptyScene([userNote]), appState: { gridSize: 20 } };
+        const scene = sceneToSave(file, { elements: [userRect], files: { f1: { id: "f1" } } });
+        expect(scene).toEqual({ ...file, elements: [userRect], files: { f1: { id: "f1" } } });
+    });
+
+    // excalidraw empties its scene as it unmounts: reading it then would save an empty board over the file
+    it("sceneToSave refuses a canvas that has closed", () => {
+        expect(() => sceneToSave(emptyScene([userNote]), null)).toThrow(/not open/);
     });
 });
 

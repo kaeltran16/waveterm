@@ -26,10 +26,14 @@ vi.mock("@/app/store/wps", () => ({
 }));
 vi.mock("@/app/cockpit/notificationstore", () => ({ pushToast: (...a: unknown[]) => pushToast(...a) }));
 vi.mock("../jarvis/openref", () => ({ openTarget: (...a: unknown[]) => openTarget(...a) }));
-// the real landAnswer converts through Excalidraw; this one adds one rectangle per answer
+// the real landAnswer converts through Excalidraw; this one adds one rectangle per answer, and as the real one leaves
+// a scene that already holds the answer as it is
 vi.mock("./boardconvert", () => ({
-    landAnswer: (scene: { elements: unknown[] }, answer: BoardAnswer, _now: number, drawerDrawings: number) => {
+    landAnswer: (scene: { elements: { id: string }[] }, answer: BoardAnswer, _now: number, drawerDrawings: number) => {
         landedCounts.push(drawerDrawings);
+        if (scene.elements.some((el) => el.id === `${answer.id}-r`)) {
+            return { scene, shapeIds: [`${answer.id}-r`], textIds: [] };
+        }
         return {
             scene: {
                 ...scene,
@@ -166,6 +170,16 @@ describe("landing answers", () => {
         expect(rpc.BoardReadCommand).toHaveBeenCalledTimes(2);
         expect(rpc.BoardSaveCommand.mock.calls.map((c) => c[1].baserev)).toEqual(["rev-1", "rev-9"]);
         expect(parseBoardFile(rpc.BoardSaveCommand.mock.calls[1][1].data).elements).toHaveLength(1);
+    });
+
+    it("acks an answer already on the file without saving it again", async () => {
+        const landed = { ...JSON.parse(emptyBoard), elements: [{ id: "a-1-r", type: "rectangle" }] };
+        rpc.BoardReadCommand.mockResolvedValue({ ...readRtn("rev-1"), data: JSON.stringify(landed) });
+        rpc.BoardAnswerInboxCommand.mockResolvedValue([answer]);
+        stop = startBoardApplier(model);
+        await vi.waitFor(() => expect(rpc.BoardAnswerAckCommand).toHaveBeenCalledOnce());
+        expect(rpc.BoardSaveCommand).not.toHaveBeenCalled();
+        expect(rpc.BoardAnswerAckCommand.mock.calls[0][1].shapeids).toEqual(["a-1-r"]);
     });
 
     it("hands an open board's answer to its canvas, saves nothing itself, and acks the canvas's shape ids", async () => {

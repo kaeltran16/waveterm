@@ -66,6 +66,39 @@ function live(elements: readonly ExcalidrawElement[]): ExcalidrawElement[] {
     return elements.filter((el) => !el.isDeleted);
 }
 
+export interface CanvasContent {
+    elements: readonly ExcalidrawElement[];
+    files: Record<string, unknown>;
+}
+
+// what a save writes: the file's record with the canvas's shapes and images, read when the save is asked for. A closed
+// canvas (null) is refused: Excalidraw empties its scene as it unmounts, so reading it then saves an empty board
+export function sceneToSave(file: BoardScene | null, canvas: CanvasContent | null): BoardScene {
+    if (file == null || canvas == null) {
+        throw new Error("the board is not open");
+    }
+    return { ...file, elements: canvas.elements, files: canvas.files };
+}
+
+// the canvas's scene laid over a file that changed under it since `base` (as the canvas last read or saved it). As
+// Excalidraw reconciles, an element on both takes the higher version (the file's on a tie); one only in the file is
+// kept; one only on the canvas is kept unless it was in `base` unchanged, which means the file removed it
+export function mergeBoards(base: BoardScene, theirs: BoardScene, mine: BoardScene): BoardScene {
+    const baseVersions = new Map(base.elements.map((el) => [el.id, el.version]));
+    const mineById = new Map(mine.elements.map((el) => [el.id, el]));
+    const theirIds = new Set(theirs.elements.map((el) => el.id));
+    const elements = theirs.elements.map((t) => {
+        const m = mineById.get(t.id);
+        return m != null && m.version > t.version ? m : t;
+    });
+    for (const m of mine.elements) {
+        if (!theirIds.has(m.id) && baseVersions.get(m.id) !== m.version) {
+            elements.push(m);
+        }
+    }
+    return { ...theirs, elements, files: { ...theirs.files, ...mine.files } };
+}
+
 // cyrb53: a fast 53-bit string hash; this only needs to notice change, not resist attack.
 function hash53(str: string): string {
     let h1 = 0xdeadbeef;
@@ -417,8 +450,26 @@ function padded(b: Bounds): Record<string, number> {
     };
 }
 
-function newFrame(n: number, title: string | null, around: Bounds, now: number): ExcalidrawElement {
-    return newElement(randomId(), now, { type: "frame", ...padded(around), name: title, customData: drawingData(n) });
+function newFrame(n: number, title: string | null, around: Bounds, now: number, extra: object = {}): ExcalidrawElement {
+    return newElement(randomId(), now, {
+        type: "frame",
+        ...padded(around),
+        name: title,
+        customData: { ...drawingData(n), ...extra },
+    });
+}
+
+// the answers landed on a drawing, stamped on its frame: landing and acking are two steps, and an answer whose save
+// or ack failed is taken again (after a reload, from the file), so applyAnswer must not land it twice
+const ANSWERS_KEY = "arcAnswers";
+
+function landedAnswers(el: ExcalidrawElement): string[] {
+    const ids = el.customData?.[ANSWERS_KEY];
+    return Array.isArray(ids) ? ids : [];
+}
+
+function stamp(el: ExcalidrawElement | null, answerId: string): Record<string, unknown> {
+    return { [ANSWERS_KEY]: [...(el == null ? [] : landedAnswers(el)), answerId] };
 }
 
 function liveFrameId(elements: readonly ExcalidrawElement[], id: string | undefined): string | null {
@@ -445,6 +496,7 @@ function landNew(
     before: readonly ExcalidrawElement[],
     addedIds: ReadonlySet<string>,
     title: string | undefined,
+    answerId: string,
     now: number
 ): { elements: ExcalidrawElement[]; drawingId: string } {
     const board = unionBounds(live(before));
@@ -460,7 +512,7 @@ function landNew(
     const dy = top + FRAME_PADDING - drawn.minY;
     const n = Math.max(0, ...live(before).map((el) => drawingNumber(el) ?? 0)) + 1;
     const placed = { minX: drawn.minX + dx, minY: drawn.minY + dy, maxX: drawn.maxX + dx, maxY: drawn.maxY + dy };
-    const frame = newFrame(n, title || null, placed, now);
+    const frame = newFrame(n, title || null, placed, now, stamp(null, answerId));
     const moved = els.map((el) =>
         addedIds.has(el.id) ? patch(el, { x: el.x + dx, y: el.y + dy, frameId: frame.id }) : el
     );
@@ -472,6 +524,7 @@ function landEdit(
     els: readonly ExcalidrawElement[],
     frameId: string,
     addedIds: ReadonlySet<string>,
+    answerId: string,
     now: number
 ): { elements: ExcalidrawElement[]; drawingId: string } {
     const joined = els.filter((el) => addedIds.has(el.id)).map((el) => patch(el, { frameId }));
@@ -479,9 +532,12 @@ function landEdit(
     const at = elements.findIndex((el) => el.id === frameId);
     elements.splice(at, 0, ...joined);
     const fit = unionBounds(elements.filter((el) => el.frameId === frameId && !el.isDeleted));
-    if (fit != null) {
-        elements[at + joined.length] = bump(elements[at + joined.length], padded(fit), now);
-    }
+    const frame = elements[at + joined.length];
+    elements[at + joined.length] = bump(
+        frame,
+        { ...(fit == null ? {} : padded(fit)), customData: { ...frame.customData, ...stamp(frame, answerId) } },
+        now
+    );
     return { elements, drawingId: frameId };
 }
 
@@ -512,6 +568,14 @@ export type MeasureText = (elements: readonly ExcalidrawElement[], textIds: read
 
 const unmeasured: MeasureText = (elements) => [...elements];
 
+// an answer already on the board changes nothing; its ack names the shapes its drawing holds now
+function alreadyLanded(scene: BoardScene, frameId: string): AnswerResult {
+    const shapeIds = live(scene.elements)
+        .filter((el) => el.frameId === frameId && !isBoundText(el))
+        .map((el) => el.id);
+    return { scene, shapeIds, textIds: [], drawingId: frameId };
+}
+
 // added (already converted) goes on top; update and remove skip ids the board no longer has, since you may have
 // deleted them while the drawer answered. An answer edits the drawing it names while that frame is still on the
 // board, and otherwise lands as a new drawing; an edit with a graph redraws it. Text is measured before the
@@ -525,6 +589,10 @@ export function applyAnswer(
     drawerDrawings = 0,
     measureText: MeasureText = unmeasured
 ): AnswerResult {
+    const landedOn = scene.elements.find((el) => isFrame(el) && landedAnswers(el).includes(answer.id));
+    if (landedOn != null) {
+        return alreadyLanded(scene, landedOn.id);
+    }
     const board = wrapEarlier(scene, drawerDrawings, now);
     const editing = liveFrameId(board.elements, answer.drawingid);
     const addedIds = new Set(added.map((el) => el.id));
@@ -560,8 +628,8 @@ export function applyAnswer(
     const measured = measureText(els, changedText);
     const landed =
         editing != null
-            ? landEdit(redrawAt ? moveAdded(measured, addedIds, redrawAt) : measured, editing, addedIds, now)
-            : landNew(measured, board.elements, addedIds, answer.title, now);
+            ? landEdit(redrawAt ? moveAdded(measured, addedIds, redrawAt) : measured, editing, addedIds, answer.id, now)
+            : landNew(measured, board.elements, addedIds, answer.title, answer.id, now);
     return {
         scene: { ...board, elements: landed.elements },
         shapeIds: [...new Set(shapeIds)].filter((id) => liveAt(id) >= 0),

@@ -7,6 +7,7 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { liveAgentsForProject } from "@/app/view/code/codehandoff";
+import type { BoardFormRequest } from "./boardformrequest";
 
 export const SLOW_AFTER_MS = 90_000; // the 11-11 live check drew 16 shapes in ~16 s; a code-reading follow-up takes longer
 
@@ -362,6 +363,21 @@ export function askBox(
     const selected = selection || null;
     const hint = selected != null ? `Selected ${selected}` : "Select shapes to ask about them";
     return { disabled: false, hint, placeholder, stoppable, selected };
+}
+
+// an ask in flight locks only its own board's box, not one switched to meanwhile
+export function askingHere(askingBoardId: string | null, boardId: string | null): boolean {
+    return askingBoardId != null && askingBoardId === boardId;
+}
+
+// the box's text once an ask settles: a failed ask keeps the question, and so does anything typed since
+export function askTextAfter(current: string, asked: string, ok: boolean): string {
+    return ok && current.trim() === asked ? "" : current;
+}
+
+// a form acts on the project it was opened in, so it closes when Boards shows another
+export function formBelongs(req: BoardFormRequest, channelId: string | null): boolean {
+    return req.channelId === channelId;
 }
 
 // the ask bar's one-line input (decision 5): the hint is the placeholder unless a selection chip says it
