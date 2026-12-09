@@ -58,10 +58,10 @@ const TEST_POLL_MS = 50;
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
-function run(env, args = [], cwd) {
+function run(env, args = [], cwd, timeout = 30_000) {
     const scratch = cwd ? undefined : mkdtempSync(join(tmpdir(), "final-verify-cwd-"));
     return new Promise((resolve) => {
-        const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS) }, cwd: cwd ?? scratch, timeout: 30_000 };
+        const opts = { env: { ...env, ARC_FINAL_POLL_MS: String(TEST_POLL_MS) }, cwd: cwd ?? scratch, timeout };
         execFile(process.execPath, [SCRIPT, ...args], opts, (err, stdout) => {
             if (scratch) rmSync(scratch, CHILD_DIR_RM);
             const lines = stdout.trim().split(/\r?\n/);
@@ -122,13 +122,18 @@ describe("final-verify.mjs", () => {
         dir = undefined;
     }, CHILD_DIR_RM_TIMEOUT_MS);
 
+    // the CLI exits at its first check, yet under a loaded verify the child once took over 30 s just to start (the
+    // child, not the CLI: ~0.4 s at most beside a full local run). the kill comes well before the test's own timeout,
+    // so a stall fails as one and not as a bare vitest timeout
+    const NO_OUT_CHILD_MS = 60_000;
     it("is unverified when ARC_FINAL_OUT is not set", async () => {
         const env = { ...process.env };
         delete env.ARC_FINAL_OUT;
-        const r = await run(env);
+        const r = await run(env, [], undefined, NO_OUT_CHILD_MS);
+        expect(r.killed, `the CLI was still running after ${NO_OUT_CHILD_MS / 1000} s`).toBe(false);
         expect(r.code).toBe(EXIT_UNVERIFIED);
         expect(r.last).toBe("ARC_FINAL_OUT is not set");
-    }, 30_000);
+    }, NO_OUT_CHILD_MS + 30_000);
 
     // the tree it runs in has a dist/bin junction: the CLI unlinks it there, and never touches the repo's own
     it("is unverified when the dev app never answers CDP, and stops the process it started", async () => {
