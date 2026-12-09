@@ -507,17 +507,43 @@ func TestKickHeldRunsTicksDag(t *testing.T) {
 }
 
 func TestRecordMemoryEventDetail(t *testing.T) {
-	_, _, channelID, runID := seedDispatchDag(t, "memgate-event")
 	const free, need = uint64(1) << 30, uint64(3) << 30
-	RecordMemoryEvent(memgate.Event{Kind: memgate.EventHeld, Tag: memgate.Tag{RunId: runID, TaskId: "t-1", Role: memgate.RoleWorker}, Free: free, Need: need})
-	detail := eventDetail(t, lifecycleEvents(t, channelID, runID), waveobj.RunEventKindMemoryHeld)
-	if detail == nil {
-		t.Fatal("no memory-held event on the run")
+	cases := []struct {
+		name string
+		ev   memgate.Event
+		want map[string]any
+		not  []string
+	}{
+		{"memory hold", memgate.Event{Free: free, Need: need},
+			map[string]any{"taskid": "t-1", "role": memgate.RoleWorker, "free": float64(free), "need": float64(need)},
+			[]string{"resource", "freemillicores", "needmillicores"}},
+		{"memory hold naming its resource", memgate.Event{Resource: memgate.ResourceMemory, Free: free, Need: need},
+			map[string]any{"taskid": "t-1", "free": float64(free), "need": float64(need)},
+			[]string{"resource", "freemillicores", "needmillicores"}},
+		{"cpu hold", memgate.Event{Resource: memgate.ResourceCPU, FreeMillicores: 400, NeedMillicores: 1000},
+			map[string]any{"taskid": "t-1", "role": memgate.RoleWorker, "resource": memgate.ResourceCPU, "freemillicores": float64(400), "needmillicores": float64(1000)},
+			nil},
 	}
-	want := map[string]any{"taskid": "t-1", "role": memgate.RoleWorker, "free": float64(free), "need": float64(need)}
-	for k, v := range want {
-		if detail[k] != v {
-			t.Fatalf("detail[%s] = %v, want %v (detail %v)", k, detail[k], v, detail)
-		}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			_, _, channelID, runID := seedDispatchDag(t, "memgate-event")
+			c.ev.Kind = memgate.EventHeld
+			c.ev.Tag = memgate.Tag{RunId: runID, TaskId: "t-1", Role: memgate.RoleWorker}
+			RecordMemoryEvent(c.ev)
+			detail := eventDetail(t, lifecycleEvents(t, channelID, runID), waveobj.RunEventKindMemoryHeld)
+			if detail == nil {
+				t.Fatal("no memory-held event on the run")
+			}
+			for k, v := range c.want {
+				if detail[k] != v {
+					t.Fatalf("detail[%s] = %v, want %v (detail %v)", k, detail[k], v, detail)
+				}
+			}
+			for _, k := range c.not {
+				if _, ok := detail[k]; ok {
+					t.Fatalf("detail has %s, want none (detail %v)", k, detail)
+				}
+			}
+		})
 	}
 }

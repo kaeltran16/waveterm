@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -55,20 +56,24 @@ func KillTree(job uintptr) {
 }
 
 // Close unregisters the job, then closes its handle; with KILL_ON_JOB_CLOSE set this also reaps any
-// processes still in the job. For a registered job it reads the peak before closing, releases the handles
-// Suspend kept, then calls the close hook outside the registry lock (with peak 0 when the read failed, since
-// the hook also marks the tree's end).
+// processes still in the job. For a registered job it reads the peak and CPU time before closing, releases the
+// handles Suspend kept, then calls the close hook outside the registry lock (with a 0 for each stat whose read
+// failed, since the hook also marks the tree's end).
 func Close(job uintptr) {
 	if job == 0 {
 		return
 	}
 	e, hook := unregister(job)
-	var peak uint64
+	var stats JobStats
 	if e != nil && hook != nil {
 		var err error
-		if peak, err = jobPeak(windows.Handle(job)); err != nil {
+		if stats.Peak, err = jobPeak(windows.Handle(job)); err != nil {
 			log.Printf("jobobject: peak of job (root pid %d, owner %s %s): %v", e.rootPid, e.owner.Kind, e.owner.Id, err)
 		}
+		if stats.CPU, err = jobCPU(windows.Handle(job)); err != nil {
+			log.Printf("jobobject: cpu time of job (root pid %d, owner %s %s): %v", e.rootPid, e.owner.Kind, e.owner.Id, err)
+		}
+		stats.Wall = time.Since(e.since)
 	}
 	_ = windows.CloseHandle(windows.Handle(job))
 	if e == nil {
@@ -79,7 +84,7 @@ func Close(job uintptr) {
 		releaseSuspended(pid, windows.Handle(h))
 	}
 	if hook != nil {
-		hook(e.owner, e.rootPid, peak)
+		hook(e.owner, e.rootPid, stats)
 	}
 }
 
@@ -100,6 +105,25 @@ func jobPeak(job windows.Handle) (uint64, error) {
 	return uint64(info.PeakJobMemoryUsed), nil
 }
 
+// mirrors JOBOBJECT_BASIC_ACCOUNTING_INFORMATION; the times are in 100 ns units and include exited processes.
+type basicAccountingInformation struct {
+	totalUserTime, totalKernelTime                     int64
+	thisPeriodTotalUserTime, thisPeriodTotalKernelTime int64
+	totalPageFaultCount                                uint32
+	totalProcesses, activeProcesses                    uint32
+	totalTerminatedProcesses                           uint32
+}
+
+const filetimeUnit = 100 * time.Nanosecond
+
+func jobCPU(job windows.Handle) (time.Duration, error) {
+	var info basicAccountingInformation
+	if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
+		return 0, fmt.Errorf("QueryInformationJobObject(basic accounting): %w", err)
+	}
+	return time.Duration(info.totalUserTime+info.totalKernelTime) * filetimeUnit, nil
+}
+
 func jobCurrent(job windows.Handle) (uint64, error) {
 	var info memoryUsageInformation
 	if err := windows.QueryInformationJobObject(job, jobObjectMemoryUsageInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), nil); err != nil {
@@ -108,8 +132,8 @@ func jobCurrent(job windows.Handle) (uint64, error) {
 	return info.jobMemory, nil
 }
 
-// LiveUsage reads every registered job's current memory under the registry lock. A job whose query
-// fails is logged and skipped.
+// LiveUsage reads every registered job's current memory and CPU time under the registry lock. A job whose
+// memory query fails is logged and skipped; one whose CPU query fails reports 0 CPU.
 func LiveUsage() []JobUsage {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -120,7 +144,11 @@ func LiveUsage() []JobUsage {
 			log.Printf("jobobject: memory of job (root pid %d, owner %s %s): %v", e.rootPid, e.owner.Kind, e.owner.Id, err)
 			continue
 		}
-		rtn = append(rtn, JobUsage{Owner: e.owner, RootPid: e.rootPid, Current: cur})
+		cpu, err := jobCPU(windows.Handle(job))
+		if err != nil {
+			log.Printf("jobobject: cpu time of job (root pid %d, owner %s %s): %v", e.rootPid, e.owner.Kind, e.owner.Id, err)
+		}
+		rtn = append(rtn, JobUsage{Owner: e.owner, RootPid: e.rootPid, Current: cur, CPU: cpu})
 	}
 	return rtn
 }

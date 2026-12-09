@@ -6,6 +6,7 @@
 // summary + per-session lifecycle events), a pure live-roster overlay, and pure grouping/filter/feed
 // helpers. Replaces the retired Activity FE extraction stack (activitystore/activityevents/discovery).
 
+import { pushToast } from "@/app/cockpit/notificationstore";
 import { ClientModel } from "@/app/store/client-model";
 import { globalStore } from "@/app/store/jotaiStore";
 import * as WOS from "@/app/store/wos";
@@ -53,24 +54,33 @@ function sessionOfTranscript(path: string): SessionActivity | undefined {
     return globalStore.get(sessionsArchiveAtom)?.find((s) => !!s.transcriptpath && norm(s.transcriptpath) === want);
 }
 
-export function isTranscriptPinned(path: string): boolean {
+// null = unknown: no archive has loaded yet, so a pinned session cannot be told from an unpinned one
+export function isTranscriptPinned(path: string): boolean | null {
+    if (globalStore.get(sessionsArchiveAtom) == null) {
+        return null;
+    }
     const s = sessionOfTranscript(path);
     return s != null && isSessionPinned(s, globalStore.get(sessionsPinnedAtom));
 }
 
-// the archive loads with the Sessions surface and may predate a new session, so a miss reloads it once
-export async function setTranscriptPinned(path: string, pin: boolean): Promise<void> {
+// pin null toggles whatever the loaded archive says. The archive loads with the Sessions surface and may predate a
+// new session, so a miss reloads it once
+export async function setTranscriptPinned(path: string, pin: boolean | null): Promise<void> {
     let s = sessionOfTranscript(path);
     if (s == null) {
         await loadSessionsArchive();
         s = sessionOfTranscript(path);
     }
     if (s == null) {
-        console.log("setTranscriptPinned: no Sessions entry for", path);
+        pushToast({
+            title: "Not pinned in Sessions",
+            message: "Sessions has no entry for this agent's transcript yet.",
+            level: "error",
+        });
         return;
     }
     const pins = globalStore.get(sessionsPinnedAtom);
-    const next = withSessionPin(pins, s, pin);
+    const next = withSessionPin(pins, s, pin ?? !isSessionPinned(s, pins));
     if (next !== pins) {
         setSessionsPinned(next);
     }
@@ -81,25 +91,27 @@ export function shouldPrunePins(loadOk: boolean, incomplete: boolean): boolean {
     return loadOk && !incomplete;
 }
 
-let loading = false;
-// a call skipped by an in-flight load; that load runs once more when it ends, so what changed meanwhile is shown
+let loading: Promise<void> | null = null;
+// a call during an in-flight load; that load runs once more when it ends, so what changed meanwhile is shown
 let reloadPending = false;
 
-export async function loadSessionsArchive(): Promise<void> {
-    if (loading) {
+// settles once the archive holds data as fresh as the call: a call during a load waits for the load and its re-run
+export function loadSessionsArchive(): Promise<void> {
+    if (loading != null) {
         reloadPending = true;
-        return;
+        return loading;
     }
-    loading = true;
-    try {
-        await loadArchiveOnce();
-    } finally {
-        loading = false;
-    }
-    if (reloadPending) {
-        reloadPending = false;
-        await loadSessionsArchive();
-    }
+    loading = (async () => {
+        try {
+            do {
+                reloadPending = false;
+                await loadArchiveOnce();
+            } while (reloadPending);
+        } finally {
+            loading = null;
+        }
+    })();
+    return loading;
 }
 
 async function loadArchiveOnce(): Promise<void> {

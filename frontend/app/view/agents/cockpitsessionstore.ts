@@ -343,11 +343,15 @@ async function fetchChanges(channelId: string): Promise<ChannelFetch | null> {
     }
 }
 
-// a channel whose runs did not move keeps its list, and byChannel keeps its identity while none moved
+// a channel whose runs did not move keeps its list, and byChannel keeps its identity while none moved. A read started
+// before the one the channel holds is skipped: a poll waiting on a slow channel would otherwise roll it back.
 function applyFetches(prev: CockpitRuns, fetches: ChannelFetch[]): CockpitRuns {
     let byChannel = prev.byChannel;
     const fetchedAt = { ...prev.fetchedAt };
     for (const f of fetches) {
+        if (f.startedAt < (fetchedAt[f.channelId] ?? -Infinity)) {
+            continue;
+        }
         const held = byChannel[f.channelId] ?? [];
         const merged = mergeRunChanges(held, f.runIds, f.changed);
         if (merged !== held) {

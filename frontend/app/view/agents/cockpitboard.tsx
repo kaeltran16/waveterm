@@ -14,7 +14,7 @@ import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion, useAnimationControls } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
+import { fitsGrid, gridOf, TILE_GAP_PX, type Box, type Cell, type Grid } from "./cockpitlayoutmodel";
 import { cockpitLayoutsAtom, currentLayout } from "./cockpitlayoutstore";
 import type { CockpitSession } from "./cockpitsessionmodel";
 import { CockpitThumbnail, type TileActs } from "./cockpitthumbnail";
@@ -81,7 +81,9 @@ export function CockpitBoard({
     const grid = gridOf(sessions.length, narrow);
     const layout = currentLayout(sessions.length, narrow, layouts);
     const boardRef = useRef<HTMLDivElement>(null);
-    const { drag, raised, grab, clickGuarded } = useTileDrag({ boardRef, n: sessions.length, narrow, layout });
+    const { drag: held, raised, grab, clickGuarded } = useTileDrag({ boardRef, n: sessions.length, narrow, layout });
+    // a session joining or leaving mid-drag redraws before the drag is dropped: its stale layout is never drawn
+    const drag = held != null && fitsGrid(held.layout, sessions.length, grid) ? held : null;
     const shown = drag?.layout ?? layout;
     const draggable = sessions.length > 1 && zoomedId == null;
     const morphId = useSettledZoom(zoomedId);

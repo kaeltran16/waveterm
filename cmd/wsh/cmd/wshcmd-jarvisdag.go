@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +24,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -490,13 +492,27 @@ func taskBaseSignal(state string, td wshrpc.DagTaskDigest, holderState string, n
 // role is named only when it is not the task's worker, so a Verify hold does not read as the worker's.
 func memorySignal(m *wshrpc.DagMemoryState) string {
 	text := "waiting for memory"
-	if m.State == "paused" {
+	figures := fmt.Sprintf("%s free, %s needed", fmtGB(m.Free), fmtGB(m.Need))
+	switch {
+	case m.State == "paused":
 		text = "paused: memory"
+	case m.Resource == memgate.ResourceCPU:
+		text = "waiting for CPU"
+		figures = fmt.Sprintf("%s free, %s needed", fmtCores(m.FreeMillicores), fmtCores(m.NeedMillicores))
 	}
 	if m.Role != "" && m.Role != "worker" {
 		text = m.Role + " " + text
 	}
-	return fmt.Sprintf("%s (%s free, %s needed)", text, fmtGB(m.Free), fmtGB(m.Need))
+	return fmt.Sprintf("%s (%s)", text, figures)
+}
+
+// fmtCores is millicores as cores to one decimal, a whole number without its ".0", and "core" at exactly 1.
+func fmtCores(millicores int64) string {
+	n := strconv.FormatFloat(math.Round(float64(millicores)/100)/10, 'f', -1, 64)
+	if n == "1" {
+		return n + " core"
+	}
+	return n + " cores"
 }
 
 const bytesPerGB = 1 << 30

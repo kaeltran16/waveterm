@@ -3,7 +3,6 @@
 
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
-import { leadlessCardId } from "./cardgridlayout";
 import {
     HISTORY_WINDOW_MS,
     historyEntries,
@@ -259,19 +258,18 @@ describe("runCardId", () => {
     const info = (runId: string): RunInfo => ({ runId, channelId: "c", title: runId, project: PATH });
     const lead = { id: "lead1", name: "lead", task: "", state: "working" } as AgentVM;
 
-    it("a run in the lineage with its lead in the roster opens the lead's card", () => {
-        const lineage: Lineage = { roles: { lead1: { kind: "lead", runId: "r1" } }, runs: { r1: info("r1") } };
-        expect(runCardId(lineage, [lead], "r1")).toBe("lead1");
-    });
+    const led: Lineage = { roles: { lead1: { kind: "lead", runId: "r1" } }, runs: { r1: info("r1") } };
+    const tile = { agent: lead };
+    const none = { sessions: [], idle: [] };
 
-    it("a run in the lineage with no lead in the roster opens its leadless card", () => {
-        const lineage: Lineage = { roles: {}, runs: { r1: info("r1") } };
-        expect(runCardId(lineage, [lead], "r1")).toBe(leadlessCardId("r1"));
-    });
-
-    it("a run not in the lineage has no card", () => {
-        const lineage: Lineage = { roles: { lead1: { kind: "lead", runId: "r1" } }, runs: {} };
-        expect(runCardId(lineage, [lead], "r1")).toBeUndefined();
+    it.each([
+        ["its lead's tile on the board", led, { sessions: [tile], idle: [] }, { id: "lead1", idle: false }],
+        ["its lead's tile, back from the Idle line", led, { sessions: [], idle: [tile] }, { id: "lead1", idle: true }],
+        // an autonomous run's lead, or one whose dag has not loaded
+        ["no tile while its lead is not a Cockpit session", led, none, undefined],
+        ["no tile with no lead in the roster", { roles: {}, runs: { r1: info("r1") } }, none, undefined],
+    ])("a run opens %s", (_, lineage, view, want) => {
+        expect(runCardId(view, lineage, [lead], "r1")).toEqual(want);
     });
 });
 

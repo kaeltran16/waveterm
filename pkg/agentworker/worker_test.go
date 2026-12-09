@@ -55,7 +55,7 @@ func TestAdmitRefusalNamesFreeNeedAndEachHolder(t *testing.T) {
 		t.Fatal("an empty book must admit")
 	}
 	t.Cleanup(runWorker.Release)
-	agentWorker, err := Admit(t.TempDir(), "tab-held")
+	agentWorker, err := Admit(t.TempDir(), "tab-held", memgate.RoleWorker)
 	if err != nil {
 		t.Fatalf("Admit with room: %v", err)
 	}
@@ -64,7 +64,7 @@ func TestAdmitRefusalNamesFreeNeedAndEachHolder(t *testing.T) {
 	setFree(6 << 30)
 	before := memgate.LiveClaimsForTest()
 
-	claim, err := Admit(t.TempDir(), "tab-new")
+	claim, err := Admit(t.TempDir(), "tab-new", memgate.RoleWorker)
 	if err == nil {
 		claim.Release()
 		t.Fatal("want a refusal: a worker needs 3.5 GB and 1.5 GB is free")
@@ -79,6 +79,59 @@ func TestAdmitRefusalNamesFreeNeedAndEachHolder(t *testing.T) {
 	}
 	if after := memgate.LiveClaimsForTest(); after != before {
 		t.Errorf("the refusal left a claim: book went from %d to %d", before, after)
+	}
+}
+
+func TestAdmitSizesAndTagsByRole(t *testing.T) {
+	setFree := isolateGate(t)
+	cwd := t.TempDir()
+	for _, role := range []string{memgate.RoleWorker, memgate.RoleLead} {
+		holder, err := Admit(cwd, "tab-"+role, role)
+		if err != nil {
+			t.Fatalf("Admit %s with room: %v", role, err)
+		}
+		t.Cleanup(holder.Release)
+	}
+	// both are still starting and owe their estimates: 3.5 GB (worker) + 1 GB (lead)
+	setFree(5 << 30)
+
+	_, err := Admit(cwd, "tab-new", memgate.RoleWorker)
+	if err == nil {
+		t.Fatal("want a worker refusal: it needs 3.5 GB and 0.5 GB is free")
+	}
+	for _, want := range []string{"0.5 GB free", "3.5 GB", "worker tab-worker", "lead tab-lead", "(1.0 GB)"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("worker refusal %q does not name %q", err, want)
+		}
+	}
+	_, err = Admit(cwd, "tab-new", memgate.RoleLead)
+	if err == nil {
+		t.Fatal("want a lead refusal: it needs 1 GB and 0.5 GB is free")
+	}
+	if !strings.Contains(err.Error(), "1.0 GB") || strings.Contains(err.Error(), "3.5 GB free") {
+		t.Errorf("lead refusal %q should be sized on the lead's 1 GB", err)
+	}
+}
+
+func TestAdmitCPURefusalNamesCPUAndRole(t *testing.T) {
+	isolateGate(t)
+	t.Cleanup(memgate.SetCoresForTest(1))
+	cwd := t.TempDir()
+	holder, err := Admit(cwd, "tab-held", memgate.RoleWorker)
+	if err != nil {
+		t.Fatalf("an empty book must admit: %v", err)
+	}
+	t.Cleanup(holder.Release)
+	for _, role := range []string{memgate.RoleWorker, memgate.RoleLead} {
+		_, err := Admit(cwd, "tab-new", role)
+		if err == nil {
+			t.Fatalf("want a %s refusal: the one core is reserved by a worker", role)
+		}
+		for _, want := range []string{"cpu is busy: 0.0 cores free, the " + role + " needs 1;", "worker tab-held"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s refusal %q does not name %q", role, err, want)
+			}
+		}
 	}
 }
 
@@ -109,7 +162,7 @@ func TestBoundClaimCacheExpiryIsTranscriptWriteTimePlusFiveMinutes(t *testing.T)
 
 func TestBindGivesTheClaimACacheExpiry(t *testing.T) {
 	isolateGate(t)
-	claim, err := Admit(t.TempDir(), "tab-1")
+	claim, err := Admit(t.TempDir(), "tab-1", memgate.RoleWorker)
 	if err != nil {
 		t.Fatal(err)
 	}

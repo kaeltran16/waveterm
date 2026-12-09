@@ -90,8 +90,9 @@ it, so nothing drifts.
 
 Pick the chunks whose gates have passed. A gate is what a chunk waits on: another chunk's run landing, a date,
 or a result from outside (a deploy, a measurement, data that has to accrue). Chunks that do not depend on each
-other run side by side (Arc's memory admission decides how many agents fit; a start it holds waits its turn). A
-chunk that needs another's result waits for that run to land, and is designed from what landed.
+other run side by side (Arc's admission gate weighs CPU as well as memory to decide how many agents fit; a start
+it holds waits its turn). A chunk that needs another's result waits for that run to land, and is designed from
+what landed.
 
 **Split a gated chunk when part of it does not need the gate.** Most gated work has a now-part: build the
 check or the tooling the gated part will run, dry-run it on the partial data there is to forecast when the

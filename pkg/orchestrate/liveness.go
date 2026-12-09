@@ -159,11 +159,16 @@ func sessionFailure(run *waveobj.Run) agentsessions.Failure {
 // instead of waiting out its timeout and respawning. The transcript is read only once it has gone quiet.
 func routeRefused(run *waveobj.Run, now int64) (agentsessions.Failure, bool) {
 	last, _ := lastActivityForRun(run)
-	if last == 0 || now-last < RefusedQuiet.Milliseconds() {
+	if !refusalSettled(last, now) {
 		return agentsessions.Failure{}, false
 	}
 	failure := sessionFailure(run)
 	return failure, failure.Refused()
+}
+
+// refusalSettled reports a transcript last written at last that has sat still for RefusedQuiet.
+func refusalSettled(last, now int64) bool {
+	return last != 0 && now-last >= RefusedQuiet.Milliseconds()
 }
 
 // recordRefusedRoute marks refused the route the child was launched on, and the model that refused it when the
@@ -313,35 +318,123 @@ const (
 	cpuIdle
 )
 
-// sampleWorkerCPU reads the worker's process-tree CPU at most once per cpuSampleEvery and says what it showed.
-// cpuSkipped means too soon since the last reading; cpuBaseline, a first reading with nothing to compare; cpuNone,
-// no worker or no reading. A worker sitting in a foreground test run writes no transcript for as long as the run
-// lasts, so the mtime cannot see it; this can. A first reading defers the stall verdict a tick rather than
-// guessing it: a wrong stall costs a retry that kills live work, a late one costs a tick. A total that fell counts
-// as busy, because a child that finished and exited lowers the tree's sum; a rise counts only above IdleCPUShare,
-// because an idle harness at its prompt still ticks.
-func sampleWorkerCPU(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, now int64) cpuVerdict {
-	if t.CPUSampleTs > 0 && now-t.CPUSampleTs < cpuSampleEvery.Milliseconds() {
+// cpuDue reports whether a worker's CPU may be read at ts: at most once per cpuSampleEvery, because a delta over a few
+// seconds says little. A reading older than the task's last one is never due.
+func cpuDue(t *waveobj.TaskNode, ts int64) bool {
+	return t.CPUSampleTs == 0 || ts-t.CPUSampleTs >= cpuSampleEvery.Milliseconds()
+}
+
+// sampleWorkerCPU applies the worker's process-tree CPU reading and says what it showed. cpuSkipped means too soon
+// since the last reading (the probe read none, or another tick applied a newer one); cpuBaseline, a first reading with
+// nothing to compare; cpuNone, no worker or no reading. A worker sitting in a foreground test run writes no transcript
+// for as long as the run lasts, so the mtime cannot see it; this can. A first reading defers the stall verdict a tick
+// rather than guessing it: a wrong stall costs a retry that kills live work, a late one costs a tick. A total that fell
+// counts as busy, because a child that finished and exited lowers the tree's sum; a rise counts only above
+// IdleCPUShare, because an idle harness at its prompt still ticks. The rate runs over the readings' own times, not the
+// tick's, which can wait long on the lock after the probe.
+func sampleWorkerCPU(t *waveobj.TaskNode, r workerReading) cpuVerdict {
+	if r.cpuTs == 0 || !cpuDue(t, r.cpuTs) {
 		return cpuSkipped
 	}
-	blockId, alive := workerBlockFn(ctx, run)
-	if !alive {
-		return cpuNone
-	}
-	cpu, ok := childCPUTime(blockId)
-	if !ok {
+	if !r.cpuOK {
 		return cpuNone
 	}
 	prev, prevTs := t.CPUSample, t.CPUSampleTs
-	t.CPUSample, t.CPUSampleTs = cpu, now
+	t.CPUSample, t.CPUSampleTs = r.cpu, r.cpuTs
 	if prevTs == 0 {
 		return cpuBaseline
 	}
-	if delta := cpu - prev; delta < 0 || (delta > 0 && float64(delta) >= IdleCPUShare*float64(now-prevTs)) {
-		t.BusyTs = now
+	if delta := r.cpu - prev; delta < 0 || (delta > 0 && float64(delta) >= IdleCPUShare*float64(r.cpuTs-prevTs)) {
+		t.BusyTs = r.cpuTs
 		return cpuBusy
 	}
 	return cpuIdle
+}
+
+// workerReading is one task's worker as read before the tick takes the dag lock: every process, block, transcript and
+// file read observeWorkers judges by, so the lock holds none of them. runID is the attempt it was read for; live says
+// the task was running or stalled then, the only states whose worker is read beyond its transcript's mtime.
+type workerReading struct {
+	runID          string
+	live           bool
+	activity       int64
+	tracked        bool
+	controllerGone bool
+	stillOpen      bool
+	cpuTs          int64 // when the CPU was read, 0 when it was not due
+	cpu            int64
+	cpuOK          bool
+	latestTool     string
+	turnEndedAt    int64
+	stuckStarting  bool
+	asking         bool
+	failure        agentsessions.Failure
+	told           []agentsessions.HumanPrompt
+	progress       *progressProbe
+}
+
+// probeWorkers reads the worker of every task with a run, before the tick takes the dag lock: a process tree, a
+// transcript or the store can take seconds each under load, and the lock holds the dag's exits and rpcs meanwhile. It
+// reads the dag unlocked, so a reading may be stale when it applies; observeWorkers drops one whose task moved on.
+func probeWorkers(ctx context.Context, dagID string) map[string]workerReading {
+	g, err := wstore.GetDag(ctx, dagID)
+	if err != nil || g.Status == DagStatus_Cancelled {
+		return nil
+	}
+	readings := map[string]workerReading{}
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		if t.RunID == "" {
+			continue
+		}
+		// a run that cannot be loaded reads as untracked, as the tick's own nil run does
+		run, err := wstore.GetRun(ctx, g.ChannelId, t.RunID)
+		if err != nil {
+			run = nil
+		}
+		readings[t.ID] = readWorker(ctx, g.ChannelId, t, run)
+	}
+	return readings
+}
+
+func readWorker(ctx context.Context, channelId string, t *waveobj.TaskNode, run *waveobj.Run) workerReading {
+	r := workerReading{runID: t.RunID}
+	r.activity, r.tracked = lastActivityForRun(run)
+	if t.State != TaskState_Running && t.State != TaskState_Stalled {
+		return r
+	}
+	r.live = true
+	// the run is re-read because a worker that just completed is gone too
+	r.controllerGone = workerControllerGone(ctx, run)
+	r.stillOpen = r.controllerGone && childStillOpen(ctx, channelId, t.RunID)
+	now := time.Now().UnixMilli()
+	if cpuDue(t, now) {
+		r.cpuTs = now
+		if blockId, alive := workerBlockFn(ctx, run); alive {
+			r.cpu, r.cpuOK = childCPUTime(blockId)
+		}
+	}
+	r.latestTool = workerLatestTool(ctx, run)
+	r.turnEndedAt = workerTurnEndedAt(ctx, run)
+	r.stuckStarting = workerStuckStarting(ctx, run)
+	r.asking = workerAsking(ctx, run)
+	// a stalled worker's refusal keeps it from reviving; a running one's is read only once it has stopped retrying
+	if t.State == TaskState_Stalled || refusalSettled(r.activity, now) {
+		r.failure = sessionFailure(run)
+	}
+	if r.tracked {
+		r.told = toldSince(run, t.ToldTs)
+	}
+	if t.State == TaskState_Running {
+		r.progress = probeTreeProgress(ctx, t, run, r.asking, now)
+	}
+	return r
+}
+
+// refused reports a reading whose route refused the worker's last turn once the worker stopped retrying, as
+// routeRefused does.
+func (r workerReading) refused(now int64) bool {
+	return refusalSettled(r.activity, now) && r.failure.Refused()
 }
 
 // workerLatestTool is the tool call a worker has in progress, from its latest status: the PreToolUse hook (claude)
@@ -419,19 +512,22 @@ var workerTurnEndedAt = func(ctx context.Context, run *waveobj.Run) int64 {
 	return st.Ts
 }
 
-// turnEndedPast reports a worker idle at its prompt for longer than TurnEndedGrace, and as long since it last waited
-// on an ask.
-func turnEndedPast(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, now int64) bool {
+// turnEndedPast reports a worker whose turn ended at endedAt (workerTurnEndedAt) idle at its prompt for longer than
+// TurnEndedGrace, and as long since it last waited on an ask.
+func turnEndedPast(t *waveobj.TaskNode, endedAt, now int64) bool {
 	if now-t.AskTs <= TurnEndedGrace.Milliseconds() {
 		return false
 	}
-	return idlePastGrace(ctx, run, now)
+	return endedPastGrace(endedAt, now)
 }
 
 // idlePastGrace reports a session idle at its prompt for longer than TurnEndedGrace.
 func idlePastGrace(ctx context.Context, run *waveobj.Run, now int64) bool {
-	ended := workerTurnEndedAt(ctx, run)
-	return ended > 0 && now-ended > TurnEndedGrace.Milliseconds()
+	return endedPastGrace(workerTurnEndedAt(ctx, run), now)
+}
+
+func endedPastGrace(endedAt, now int64) bool {
+	return endedAt > 0 && now-endedAt > TurnEndedGrace.Milliseconds()
 }
 
 // revived reports a stalled task whose worker is working again: its transcript moved since the last tick (a lead's
@@ -439,14 +535,14 @@ func idlePastGrace(ctx context.Context, run *waveobj.Run, now int64) bool {
 // stall clock already runs from the newest activity, so a revived worker that goes quiet stalls and wakes the lead
 // again. A worker that cannot be running, one whose route still refuses it, and one still idle at its prompt stay
 // stalled; the last also keeps the turn-ended check from stalling a revived task again in the same tick.
-func revived(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, wrote bool, verdict cpuVerdict, now int64) bool {
+func revived(t *waveobj.TaskNode, r workerReading, wrote bool, verdict cpuVerdict, now int64) bool {
 	if t.State != TaskState_Stalled || (!wrote && verdict != cpuBusy) {
 		return false
 	}
-	if workerControllerGone(ctx, run) || workerStuckStarting(ctx, run) || sessionFailure(run).Refused() {
+	if r.controllerGone || r.stuckStarting || r.failure.Refused() {
 		return false
 	}
-	return !turnEndedPast(ctx, t, run, now)
+	return !turnEndedPast(t, r.turnEndedAt, now)
 }
 
 // workerStuckStarting reports whether a child's worker block has a controller whose shell never came up.

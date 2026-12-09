@@ -2529,6 +2529,9 @@ declare global {
         free: number;
         need: number;
         ts: number;
+        resource?: string;
+        freemillicores?: number;
+        needmillicores?: number;
     };
 
     // wshrpc.DagModelPick

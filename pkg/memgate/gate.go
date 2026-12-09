@@ -1,19 +1,22 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package memgate holds new workers at the door until available memory covers the median of their learned peaks,
-// counts work that must progress without ever holding it, and (in the reconciliation loop) pauses a spiking worker
-// when available memory still runs low.
+// Package memgate holds new workers at the door until available memory covers the median of their learned peaks and
+// free cores cover their learned average cores, counts work that must progress without ever holding it, and (in the
+// reconciliation loop) pauses a spiking worker when available memory still runs low.
 package memgate
 
 import (
 	"cmp"
+	"errors"
 	"log"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/mem"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 )
@@ -21,6 +24,15 @@ import (
 const (
 	RoleWorker   = "worker"
 	RoleReviewer = "reviewer"
+	// RoleLead is a session that lives as long as its run and mostly waits: a goal run's lead, a design-first run's
+	// design session. Its claim reserves cores only while it starts, and its close records under its own key.
+	RoleLead = "lead"
+)
+
+// the resources the gate admits on; a Shortfall and a held Event name the one that was short
+const (
+	ResourceMemory = "memory"
+	ResourceCPU    = "cpu"
 )
 
 const (
@@ -43,10 +55,13 @@ type Holder struct {
 }
 
 // Shortfall is what a refusal reports: the free memory the gate saw, the request's estimate, and the claims that
-// hold memory, largest first.
+// hold memory, largest first. Resource is the one that was short (ResourceMemory or ResourceCPU); the millicore
+// fields are the free and needed cores when it was ResourceCPU.
 type Shortfall struct {
-	Free, Need uint64
-	Holders    []Holder
+	Free, Need                     uint64
+	Resource                       string
+	FreeMillicores, NeedMillicores uint64
+	Holders                        []Holder
 }
 
 type Request struct {
@@ -65,18 +80,23 @@ const (
 )
 
 type Event struct {
-	Kind   EventKind
-	Tag    Tag
-	Free   uint64 // bytes the gate saw free: available less what starting claims owe
-	Need   uint64 // bytes: held, the request's estimate; paused, the high watermark
-	Reason string // resumed: memory | limit | exited
-	Ms     int64  // admitted: time held; resumed: time paused
+	Kind EventKind
+	Tag  Tag
+	Free uint64 // bytes the gate saw free: available less what starting claims owe
+	Need uint64 // bytes: held, the request's estimate; paused, the high watermark
+	// held: the resource that was short, and for ResourceCPU the cores free and needed, in millicores
+	Resource                       string
+	FreeMillicores, NeedMillicores uint64
+	Reason                         string // resumed: memory | limit | exited
+	Ms                             int64  // admitted: time held; resumed: time paused
 }
 
-// Claim is an admitted tree's place in the book. It counts its need against available memory only while it starts.
+// Claim is an admitted tree's place in the book. It counts its need against available memory only while it starts,
+// and its needMc against free cores for its whole life (a lead only while it starts) or its measured rate if higher.
 type Claim struct {
 	key      Key
 	need     uint64 // Estimate(key) at admission
+	needMc   uint64 // EstimateMillicores(key) at admission
 	tag      Tag
 	owner    jobobject.Owner
 	bound    bool
@@ -88,6 +108,7 @@ type Claim struct {
 	seen          bool   // its job has appeared in a live usage read
 	settled       bool   // its startup allowance has ended and the loop has announced the room
 	use, prevUse  uint64 // its job's memory at this tick and the last
+	rate          uint64 // its job's CPU over the last tick, in millicores
 	floor         uint64 // the lowest it has read since the loop first saw it
 	paused        bool
 	pausedAt      time.Time
@@ -101,6 +122,17 @@ type Claim struct {
 // may not be in the reading yet, and without the allowance one tick could admit a burst onto the same free memory.
 func (c *Claim) startingLocked(t time.Time) bool {
 	return !c.seen && t.Sub(c.admitted) < startupGrace
+}
+
+// countedMillicoresLocked is what c holds of the machine's cores: the higher of its reservation and its measured
+// rate. A lead mostly waits for as long as its run lives, so it reserves only while it starts: reserving for its
+// life would let a burst of goal runs hold every core for leads that wait on workers the gate then refuses.
+func (c *Claim) countedMillicoresLocked(t time.Time) uint64 {
+	reserve := c.needMc
+	if c.tag.Role == RoleLead && !c.startingLocked(t) {
+		reserve = 0
+	}
+	return max(reserve, c.rate)
 }
 
 // ownerKey is the key a bound owner's peak is recorded under at its job's close, and how many binds still await a
@@ -120,6 +152,28 @@ var freeMem = func() (uint64, error) {
 		return 0, err
 	}
 	return vm.Available, nil
+}
+
+// logicalCores is the machine's logical core count, and busyCPU its cumulative busy CPU time over every core; vars so
+// tests can stand in for the machine.
+var (
+	logicalCores = runtime.NumCPU
+	busyCPU      = readBusyCPU
+	// cpuUnlimited makes free cores read as unlimited: SetFreeForTest's callers predate the CPU gate
+	cpuUnlimited bool
+)
+
+func readBusyCPU() (time.Duration, error) {
+	ts, err := cpu.Times(false)
+	if err != nil {
+		return 0, err
+	}
+	if len(ts) == 0 {
+		return 0, errors.New("no cpu times")
+	}
+	s := ts[0]
+	secs := s.User + s.System + s.Nice + s.Irq + s.Softirq + s.Steal
+	return time.Duration(secs * float64(time.Second)), nil
 }
 
 var book = struct {
@@ -171,19 +225,44 @@ func freeLocked() uint64 {
 	return avail - owed
 }
 
-// fitsLocked is the admission rule: free covers need. With the book empty one tree always starts, so memory used
-// outside Arc slows runs instead of stalling them.
-func fitsLocked(need uint64) (bool, uint64) {
-	free := freeLocked()
-	if len(book.claims) == 0 {
-		return true, free
+// freeCoresLocked is the machine's cores, in millicores, less the load outside Arc's jobs and what each claim holds.
+// Not ok when CPU is unreadable: like an unreadable memory reading, it must not stop work.
+func freeCoresLocked(t time.Time) (uint64, bool) {
+	if cpuUnlimited || loop.busyFailing {
+		return 0, false
 	}
-	return free >= need, free
+	total := uint64(logicalCores()) * 1000
+	used := outsideLocked(t)
+	for c := range book.claims {
+		used += c.countedMillicoresLocked(t)
+	}
+	if used >= total {
+		return 0, true
+	}
+	return total - used, true
 }
 
-func admitLocked(r Request, need uint64) *Claim {
+// fitsLocked is the admission rule: free memory covers need and free cores cover needMc. With the book empty one tree
+// always starts, so load outside Arc slows runs instead of stalling them. The Shortfall (no holders) names the short
+// resource, memory when both are; it names memory when the request fits.
+func fitsLocked(need, needMc uint64) (Shortfall, bool) {
+	s := Shortfall{Free: freeLocked(), Need: need, Resource: ResourceMemory}
+	if len(book.claims) == 0 {
+		return s, true
+	}
+	if s.Free < need {
+		return s, false
+	}
+	if freeMc, ok := freeCoresLocked(now()); ok && freeMc < needMc {
+		s.Resource, s.FreeMillicores, s.NeedMillicores = ResourceCPU, freeMc, needMc
+		return s, false
+	}
+	return s, true
+}
+
+func admitLocked(r Request, need, needMc uint64) *Claim {
 	ts := now()
-	c := &Claim{key: r.Key, need: need, tag: r.Tag, admitted: ts}
+	c := &Claim{key: r.Key, need: need, needMc: needMc, tag: r.Tag, admitted: ts}
 	if r.Owner != (jobobject.Owner{}) {
 		bindLocked(c, r.Owner, ts)
 	}
@@ -196,7 +275,7 @@ func admitLocked(r Request, need uint64) *Claim {
 }
 
 // holdLocked marks tag held, emitting held only on the transition.
-func holdLocked(tag Tag, free, need uint64) {
+func holdLocked(tag Tag, s Shortfall) {
 	if tag.RunId == "" {
 		return
 	}
@@ -204,10 +283,14 @@ func holdLocked(tag Tag, free, need uint64) {
 		return
 	}
 	book.held[tag] = now()
-	emitLocked(Event{Kind: EventHeld, Tag: tag, Free: free, Need: need})
+	emitLocked(Event{
+		Kind: EventHeld, Tag: tag, Free: s.Free, Need: s.Need,
+		Resource: s.Resource, FreeMillicores: s.FreeMillicores, NeedMillicores: s.NeedMillicores,
+	})
 }
 
-// TryAdmit admits r if free memory covers its estimate now, and never blocks. A refusal marks r's Tag held.
+// TryAdmit admits r if free memory and free cores cover its estimates now, and never blocks. A refusal marks r's Tag
+// held.
 func TryAdmit(r Request) (*Claim, bool) {
 	c, _ := TryAdmitOrWhy(r)
 	return c, c != nil
@@ -216,15 +299,16 @@ func TryAdmit(r Request) (*Claim, bool) {
 // TryAdmitOrWhy is TryAdmit that says why it refused: exactly one result is non-nil.
 func TryAdmitOrWhy(r Request) (*Claim, *Shortfall) {
 	// outside book.mu: the store has its own lock and may read the file
-	need := Estimate(r.Key)
+	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	ok, free := fitsLocked(need)
+	s, ok := fitsLocked(need, needMc)
 	if !ok {
-		holdLocked(r.Tag, free, need)
-		return nil, &Shortfall{Free: free, Need: need, Holders: holdersLocked(now())}
+		holdLocked(r.Tag, s)
+		s.Holders = holdersLocked(now())
+		return nil, &s
 	}
-	return admitLocked(r, need), nil
+	return admitLocked(r, need, needMc), nil
 }
 
 // holdersLocked lists the claims in the book by what each holds now, largest first.
@@ -241,25 +325,27 @@ func holdersLocked(t time.Time) []Holder {
 	return hs
 }
 
-// Admit always admits r and never blocks, for work that must progress: its claim counts its estimate while it
-// starts, like any claim, so a worker is not admitted onto memory it is about to use.
+// Admit always admits r and never blocks, for work that must progress: its claim counts its estimates like any
+// claim, so a worker is not admitted onto memory or cores it is about to use.
 func Admit(r Request) *Claim {
-	need := Estimate(r.Key)
+	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	return admitLocked(r, need)
+	return admitLocked(r, need, needMc)
 }
 
 // Hold marks r's Tag held without trying it: plan order means a task behind a refused one must not jump ahead.
 func Hold(r Request) {
-	need := Estimate(r.Key)
+	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	holdLocked(r.Tag, freeLocked(), need)
+	s, _ := fitsLocked(need, needMc)
+	holdLocked(r.Tag, s)
 }
 
-// roomFreedLocked calls the room hook with the runs that have a held Tag.
+// roomFreedLocked calls the room hook with the runs that have a held Tag. A free-cores rise counts from here.
 func roomFreedLocked() {
+	loop.haveCPUBase = false
 	var runIds []string
 	for tag := range book.held {
 		if !slices.Contains(runIds, tag.RunId) {
@@ -450,20 +536,48 @@ func deliverLoop() {
 	}
 }
 
-// UncapForTest makes free memory read as unlimited.
+// UncapForTest makes free memory and free cores read as unlimited.
 func UncapForTest() (restore func()) {
 	return SetFreeForTest(func() (uint64, error) { return ^uint64(0), nil })
 }
 
+// SetFreeForTest makes free memory read through fn, and free cores as unlimited until SetCoresForTest or
+// SetBusyCPUForTest.
 func SetFreeForTest(fn func() (uint64, error)) (restore func()) {
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	old := freeMem
-	freeMem = fn
+	old, oldUnlimited := freeMem, cpuUnlimited
+	freeMem, cpuUnlimited = fn, true
 	return func() {
 		book.mu.Lock()
 		defer book.mu.Unlock()
-		freeMem = old
+		freeMem, cpuUnlimited = old, oldUnlimited
+	}
+}
+
+// SetCoresForTest makes the machine read n logical cores, and free cores read through it.
+func SetCoresForTest(n int) (restore func()) {
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	old, oldUnlimited := logicalCores, cpuUnlimited
+	logicalCores, cpuUnlimited = func() int { return n }, false
+	return func() {
+		book.mu.Lock()
+		defer book.mu.Unlock()
+		logicalCores, cpuUnlimited = old, oldUnlimited
+	}
+}
+
+// SetBusyCPUForTest makes the loop read the machine's cumulative busy CPU time through fn, and free cores through it.
+func SetBusyCPUForTest(fn func() (time.Duration, error)) (restore func()) {
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	old, oldUnlimited := busyCPU, cpuUnlimited
+	busyCPU, cpuUnlimited = fn, false
+	return func() {
+		book.mu.Lock()
+		defer book.mu.Unlock()
+		busyCPU, cpuUnlimited = old, oldUnlimited
 	}
 }
 

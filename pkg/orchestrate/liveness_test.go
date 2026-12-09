@@ -346,6 +346,87 @@ func TestLatestToolComesFromTheWorkersStatus(t *testing.T) {
 	}
 }
 
+// the 2026-12-09 burst held the dag lock 10-73 s reading workers, and `runs cancel` waited behind it
+func TestSlowWorkerReadHoldsNoDagLock(t *testing.T) {
+	ctx, g, _ := seedChildWrittenAt(t, "slow-reader", time.Now().Add(-2*time.Minute))
+	dagID := g.OID
+	entered := make(chan struct{}, 1)
+	prev := workerLatestTool
+	workerLatestTool = func(context.Context, *waveobj.Run) string {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		time.Sleep(2 * time.Second)
+		return ""
+	}
+	t.Cleanup(func() { workerLatestTool = prev })
+	done := make(chan error, 1)
+	go func() { done <- Schedule(ctx, dagID) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("setup: the tick never read the worker")
+	}
+	start := time.Now()
+	if err := withDagMutation(dagID, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if waited := time.Since(start); waited > time.Second {
+		t.Fatalf("a mutation during the worker read waited %v for the lock", waited)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A retry that lands while the worker is read makes the reading the old attempt's, which must not judge the new one;
+// the next tick reads the new attempt.
+func TestWorkerReadingOfAnEarlierAttemptIsDropped(t *testing.T) {
+	ctx, g, _ := seedChildWrittenAt(t, "stale-reading", time.Now().Add(-StallThreshold-time.Minute))
+	noCPUThrottle(t)
+	stubChildCPU(t, func(int) (int64, bool) { return 0, false })
+	oldRunID := mustLoadDag(t, ctx, g.OID).Tasks[0].RunID
+	swapped, unlocked := false, false
+	var swapErr error
+	prev := workerLatestTool
+	workerLatestTool = func(context.Context, *waveobj.Run) string {
+		if !swapped {
+			swapped = true
+			unlocked, swapErr = TryWithDagMutation(g.OID, func() error {
+				run, err := wstore.GetRun(ctx, g.ChannelId, oldRunID)
+				if err != nil {
+					return err
+				}
+				next := *run
+				next.ID = uuid.NewString()
+				if err := wstore.AppendRun(ctx, g.ChannelId, next); err != nil {
+					return err
+				}
+				return wstore.UpdateDag(ctx, g.OID, func(cur *waveobj.TaskGroup) error {
+					return MarkRunning(cur, "t-0", next.ID)
+				})
+			})
+		}
+		return "running go test ./pkg/x"
+	}
+	t.Cleanup(func() { workerLatestTool = prev })
+
+	task := tick(t, ctx, g)
+	if !unlocked {
+		t.Fatal("the worker was read under the dag lock")
+	}
+	if swapErr != nil || task.RunID == oldRunID {
+		t.Fatalf("setup: the retry did not land: %v", swapErr)
+	}
+	if task.State != TaskState_Running || task.LatestTool != "" {
+		t.Fatalf("a reading of the earlier attempt judged the new one, got state %s tool %q", task.State, task.LatestTool)
+	}
+	if task := tick(t, ctx, g); task.State != TaskState_Stalled || task.LatestTool == "" {
+		t.Fatalf("the next tick reads the new attempt, got state %s tool %q", task.State, task.LatestTool)
+	}
+}
+
 func TestRetryClearsTheCPUReadings(t *testing.T) {
 	g := &waveobj.TaskGroup{Tasks: []waveobj.TaskNode{{ID: "t-0", CPUSample: 9, CPUSampleTs: 9, BusyTs: 9, LatestTool: "x"}}}
 	if err := MarkRunning(g, "t-0", "run-2"); err != nil {
@@ -392,9 +473,6 @@ func TestNoCPUReadingLeavesTheMtimeRule(t *testing.T) {
 // An idle harness at its prompt still ticks: about 110ms in 20s on an idle claude (measured 2026-09-24). Only
 // CPU above IdleCPUShare of a core is work; a lower total means a child in the tree exited, which is activity.
 func TestIdleHarnessCPUTrickleIsNotWork(t *testing.T) {
-	prev := workerBlockFn
-	workerBlockFn = func(context.Context, *waveobj.Run) (string, bool) { return "worker-block", true }
-	t.Cleanup(func() { workerBlockFn = prev })
 	now := time.Now().UnixMilli()
 	cases := []struct {
 		name    string
@@ -410,9 +488,8 @@ func TestIdleHarnessCPUTrickleIsNotWork(t *testing.T) {
 	noCPUThrottle(t)
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			stubChildCPU(t, func(int) (int64, bool) { return tc.next, true })
 			task := waveobj.TaskNode{CPUSample: 5_000, CPUSampleTs: now - tc.elapsed}
-			if got := sampleWorkerCPU(context.Background(), &task, &waveobj.Run{}, now); got != tc.want {
+			if got := sampleWorkerCPU(&task, workerReading{cpuTs: now, cpu: tc.next, cpuOK: true}); got != tc.want {
 				t.Fatalf("sampleWorkerCPU = %v, want %v", got, tc.want)
 			}
 		})

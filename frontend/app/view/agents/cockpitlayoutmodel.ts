@@ -354,6 +354,15 @@ export function neighborTile(layout: Layout, slot: number, dir: Direction): numb
     return best;
 }
 
+// whether a layout has a tile for each of n slots inside g: a held drag's layout stops fitting when a session joins
+// or leaves or the window turns, a render before the drag is dropped
+export function fitsGrid(layout: Layout, n: number, g: Grid): boolean {
+    return (
+        Object.keys(layout).length === n &&
+        Array.from({ length: n }, (_, s) => layout[s]).every((t) => t != null && t.x + t.w <= g.c && t.y + t.h <= g.r)
+    );
+}
+
 export function sameLayout(a: Layout, b: Layout): boolean {
     const slots = Object.keys(a).map(Number);
     return (

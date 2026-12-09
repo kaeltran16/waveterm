@@ -5,12 +5,12 @@
 // first, each with the runs it started nested under it. A run with no listed origin session stands on its own.
 
 import { formatAgeShort, formatTokens, type AgentVM } from "./agentsviewmodel";
-import { leadlessCardId } from "./cardgridlayout";
 import { samePath } from "./projectoverviewmodel";
 import { leadAgentOf, runProgress, runTitle, type Lineage } from "./runlineage";
 import { runtimeMeta } from "./runtimemeta";
 import type { LiveSession } from "./sessionsarchivestore";
 import { sessionKey } from "./sessionsruns";
+import { cockpitTileOf } from "./workrefnavmodel";
 
 export const HISTORY_WINDOW_DAYS = 30;
 export const HISTORY_WINDOW_MS = HISTORY_WINDOW_DAYS * 86_400_000;
@@ -80,13 +80,18 @@ export function runItem(run: Run, dag?: TaskGroup): HistoryRunItem {
     };
 }
 
-// the run's Cockpit card, as the Now region opens it: its lead's, or the run's own with no lead in the roster.
-// a run out of the lineage (no member in the roster) has no card.
-export function runCardId(lineage: Lineage, roster: AgentVM[], runId: string): string | undefined {
-    if (lineage.runs[runId] == null) {
-        return undefined;
-    }
-    return leadAgentOf(lineage, roster, runId)?.id ?? leadlessCardId(runId);
+// the run's Cockpit tile, as History and the Now region open it: its lead's while the lead is a Cockpit session (idle:
+// on the Idle line, to return to the board first). None for a lead with no tile (an autonomous run's, one whose dag
+// has not loaded) or no lead at all: the Cockpit would show some other session, so the run opens on its sheet.
+export function runCardId(
+    view: Parameters<typeof cockpitTileOf>[0],
+    lineage: Lineage,
+    roster: AgentVM[],
+    runId: string
+): { id: string; idle: boolean } | undefined {
+    const lead = leadAgentOf(lineage, roster, runId);
+    const tile = lead != null ? cockpitTileOf(view, lead.id) : null;
+    return tile != null ? { id: lead.id, idle: tile === "idle" } : undefined;
 }
 
 export function sessionLine(s: LiveSession): string {

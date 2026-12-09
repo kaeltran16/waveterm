@@ -95,7 +95,7 @@ func TestStageSessionUsesReviewerRoute(t *testing.T) {
 			owner := dagOwner(t, ctx, dag)
 			owner.Runtime, owner.Model = "claude", "opus"
 			dag.ReviewerRoute = c.route
-			runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: "verifier", Label: "final check", Tree: t.TempDir(), Prompt: "judge it"})
+			runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: "verifier", Label: "final check", Tree: t.TempDir(), Prompt: "judge it"}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -499,24 +499,24 @@ func closeLeadAfterSettle(ctx context.Context, g *waveobj.TaskGroup) {
 // The prepares run in order, so one tick's checkouts do not multiply its memory and disk load. The loop ends because
 // a task whose dispatch failed in this call is not claimed again by it (retried), a task whose prepared tree vanished
 // is prepared again at most once by it, and each stalled task is retried at most MaxAutoStallRetries times. The
-// progress probe's git runs before the first pass, also outside the lock; the later passes follow within seconds and
-// check nobody's progress.
+// worker readings (process trees, transcripts, block status, the progress probe's git) are taken before the first pass,
+// also outside the lock; the later passes follow within seconds and observe no worker.
 func runTick(ctx context.Context, dagID string) error {
 	retried := map[string]bool{}
-	probes := probeProgress(ctx, dagID)
+	readings := probeWorkers(ctx, dagID)
 	for {
 		var stalled []stalledTask
 		var jobs []treePrepJob
 		if err := withDagMutation(dagID, func() error {
 			phases := newTickPhases()
 			var err error
-			stalled, jobs, err = scheduleLocked(ctx, dagID, retried, probes, phases)
+			stalled, jobs, err = scheduleLocked(ctx, dagID, retried, readings, phases)
 			phases.logIfSlow(dagID)
 			return err
 		}); err != nil {
 			return err
 		}
-		probes = nil
+		readings = nil
 		for _, job := range jobs {
 			prepareTaskTree(ctx, job)
 		}
@@ -534,8 +534,8 @@ func runTick(ctx context.Context, dagID string) error {
 // retries itself, left stalled: stopping a worker is not done under the lock. It also returns the tree prepares of
 // the tasks it claimed, for the caller to run once the lock is released. retried holds the tasks whose dispatch
 // failed in an earlier pass of the same Schedule, which this pass does not claim: their retry waits for the next call.
-// probes are the progress fingerprints taken before the lock, and phases times the pass for a slow hold's log line.
-func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool, probes map[string]progressProbe, phases *tickPhases) ([]stalledTask, []treePrepJob, error) {
+// readings are the worker readings taken before the lock, and phases times the pass for a slow hold's log line.
+func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool, readings map[string]workerReading, phases *tickPhases) ([]stalledTask, []treePrepJob, error) {
 	// an action is working on a task outside the dag lock (taskActions), and ticks when it is done
 	if !taskActions.TryLock(dagID) {
 		return nil, nil, nil
@@ -576,7 +576,7 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool, 
 	// notices a headless child that stopped progressing). A stalled task whose worker works again goes back to
 	// running (revived); one whose child later completes still derives done (DeriveTaskStates).
 	now := time.Now().UnixMilli()
-	observeWorkers(ctx, g, runs, probes, now, phases, &afterCommit)
+	observeWorkers(ctx, g, runs, readings, now, &afterCommit)
 	phases.mark("observe")
 	// review: apply verdicts, replace a reviewer that ended without one, spawn the missing ones. Before the
 	// task-done accounting below, so a pass is counted done in the tick that applied it.
@@ -786,33 +786,37 @@ func loadTaskRuns(ctx context.Context, g *waveobj.TaskGroup) (map[string]*waveob
 	return runs, prevStates
 }
 
-// observeWorkers reads each running task's worker: its activity, CPU, told lines and progress, and stalls it when
-// it has gone quiet. The events it finds wait in afterCommit for the dag's commit.
-func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, probes map[string]progressProbe, now int64, phases *tickPhases, afterCommit *[]func()) {
+// observeWorkers applies each task's worker reading (probeWorkers): its activity, CPU, told lines and progress, and
+// stalls it when it has gone quiet. It reads nothing itself, so the dag lock waits on no process, block or transcript.
+// A task with no reading, or one read for an earlier attempt, is left for the next tick. The events it finds wait in
+// afterCommit for the dag's commit.
+func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, readings map[string]workerReading, now int64, afterCommit *[]func()) {
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
 		if t.RunID == "" {
 			continue
 		}
+		observed := t.State == TaskState_Running || t.State == TaskState_Stalled
+		r, ok := readings[t.ID]
+		if !ok || r.runID != t.RunID || (observed && !r.live) {
+			continue
+		}
 		// a reboot leaves the child run running and its transcript frozen, with nothing to relaunch the worker,
-		// and so does an exit the hook lost: waiting out StallThreshold only delays the retry. The run is
-		// re-read because a worker that just completed is gone too
-		if t.State == TaskState_Running && workerControllerGone(ctx, runs[t.RunID]) && childStillOpen(ctx, g.ChannelId, t.RunID) {
+		// and so does an exit the hook lost: waiting out StallThreshold only delays the retry
+		if t.State == TaskState_Running && r.controllerGone && r.stillOpen {
 			t.State = TaskState_Stalled
 		}
 		verdict := cpuNone
-		if t.State == TaskState_Running || t.State == TaskState_Stalled {
-			cpuStart := time.Now()
-			verdict = sampleWorkerCPU(ctx, t, runs[t.RunID], now)
-			phases.add("cpu", time.Since(cpuStart))
-			t.LatestTool = workerLatestTool(ctx, runs[t.RunID])
+		if observed {
+			verdict = sampleWorkerCPU(t, r)
+			t.LatestTool = r.latestTool
 		}
-		activity, tracked := lastActivityForRun(runs[t.RunID])
+		activity, tracked := r.activity, r.tracked
 		wrote := activity > t.LastActivity
 		if wrote {
 			t.LastActivity = activity
 		}
-		if revived(ctx, t, runs[t.RunID], wrote, verdict, now) {
+		if revived(t, r, wrote, verdict, now) {
 			t.State = TaskState_Running
 		}
 		// first-activity boundary: stamped once, from the first tick that can read the child's
@@ -834,7 +838,11 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// what the human typed into the worker's own terminal goes on the lead's record once, and wakes nobody: the
 		// lead reads it in the status it checks when something else wakes it
 		if tracked && (t.State == TaskState_Running || t.State == TaskState_Stalled) {
-			for _, p := range toldSince(runs[t.RunID], t.ToldTs) {
+			for _, p := range r.told {
+				// read against the unlocked dag: a tick in between may have recorded it
+				if p.Ts <= t.ToldTs {
+					continue
+				}
 				t.ToldTs = p.Ts
 				// the lead's own `dag tell`, which the transcript shows as typed input
 				if takeLeadTold(t, p.Text) {
@@ -853,7 +861,7 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// active but not progressing: liveness calls a worker that loops for an hour healthy. Every runtime; the lead
 		// judges, the engine does not act.
 		if t.State == TaskState_Running {
-			if reason, detail, flagged := checkProgress(ctx, t, runs[t.RunID], probes, now); flagged {
+			if reason, detail, flagged := checkProgress(t, runs[t.RunID], r, now); flagged {
 				taskID := t.ID
 				*afterCommit = append(*afterCommit, func() {
 					appendRunEvent(ctx, g.ChannelId, g.RunID, waveobj.RunEventKindTaskSuspect, nil, detail)
@@ -863,7 +871,7 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		}
 		// a worker waiting on an ask is quiet by design and is the question queue's: the wait counts toward no
 		// stall clock below, or a run with no lead retries a worker that was only waiting for its answer
-		if t.State == TaskState_Running && workerAsking(ctx, runs[t.RunID]) {
+		if t.State == TaskState_Running && r.asking {
 			t.AskTs = now
 		}
 		// no readable activity source: the spawn-time seed would age into a stall on its own and hand
@@ -886,17 +894,15 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// silence is the transcript's and the CPU's together: a busy sample restarts it as a write would. Only a
 		// fresh idle sample, or none at all, lets a quiet task stall; a skipped or first reading defers a tick
 		quiet := t.LastActivity > 0 && now-max(t.LastActivity, t.BusyTs, t.AskTs) > StallThreshold.Milliseconds()
-		turnEnded := turnEndedPast(ctx, t, runs[t.RunID], now)
+		turnEnded := turnEndedPast(t, r.turnEndedAt, now)
 		if t.State == TaskState_Running && (quiet || turnEnded) &&
 			(verdict == cpuIdle || verdict == cpuNone) {
 			t.State = TaskState_Stalled
 		}
 		// a refused turn ends the worker's work as surely as an exit, so it skips the wait. Only an idle worker is
-		// read for one: a refused worker sits idle, and a busy one would pay a transcript read every tick
-		if t.State == TaskState_Running && (verdict == cpuIdle || verdict == cpuNone) {
-			if _, refused := routeRefused(runs[t.RunID], now); refused {
-				t.State = TaskState_Stalled
-			}
+		// judged by one: a refused worker sits idle, and a busy one is working whatever its last message says
+		if t.State == TaskState_Running && (verdict == cpuIdle || verdict == cpuNone) && r.refused(now) {
+			t.State = TaskState_Stalled
 		}
 		// first-token deadline: a child that has written nothing has no mtime to age, so without this
 		// it can never stall. The exit hook catches a child that DIED before its first token; this
@@ -904,7 +910,7 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		// stalls when its worker's process never started.
 		if spawned := spawnTs(runs[t.RunID]); t.State == TaskState_Running && t.LastActivity == 0 && spawned > 0 &&
 			now-max(spawned, t.AskTs) > FirstTokenDeadline.Milliseconds() &&
-			(firstTokenArmed(runs[t.RunID]) || workerStuckStarting(ctx, runs[t.RunID])) {
+			(firstTokenArmed(runs[t.RunID]) || r.stuckStarting) {
 			t.State = TaskState_Stalled
 		}
 	}

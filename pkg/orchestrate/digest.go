@@ -104,9 +104,12 @@ func taskMemoryState(t *waveobj.TaskNode, retained []waveobj.RunEvent) *wshrpc.D
 		return nil
 	}
 	var detail struct {
-		Role string `json:"role"`
-		Free int64  `json:"free"`
-		Need int64  `json:"need"`
+		Role           string `json:"role"`
+		Free           int64  `json:"free"`
+		Need           int64  `json:"need"`
+		Resource       string `json:"resource"`
+		FreeMillicores int64  `json:"freemillicores"`
+		NeedMillicores int64  `json:"needmillicores"`
 	}
 	if json.Unmarshal(latest.Detail, &detail) != nil {
 		return nil
@@ -129,7 +132,10 @@ func taskMemoryState(t *waveobj.TaskNode, retained []waveobj.RunEvent) *wshrpc.D
 	if !fits {
 		return nil
 	}
-	return &wshrpc.DagMemoryState{State: state, Role: detail.Role, Free: detail.Free, Need: detail.Need, Ts: latest.Ts}
+	return &wshrpc.DagMemoryState{
+		State: state, Role: detail.Role, Free: detail.Free, Need: detail.Need, Ts: latest.Ts,
+		Resource: detail.Resource, FreeMillicores: detail.FreeMillicores, NeedMillicores: detail.NeedMillicores,
+	}
 }
 
 func isMemoryKind(kind string) bool {
