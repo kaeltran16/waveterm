@@ -61,6 +61,7 @@ export const liveAgentBaseAtom: Atom<AgentVM[]> = atom((get) => {
                 status: row.status,
                 detail: row.detail,
                 agent: status.agent,
+                provider: status.provider,
                 model: row.model,
                 ts: status.ts,
                 transcriptPath: status.transcriptpath,

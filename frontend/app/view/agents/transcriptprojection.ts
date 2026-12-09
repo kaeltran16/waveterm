@@ -135,6 +135,9 @@ function globSummary(body: string): string {
     return plural(body.split("\n").filter((l) => l !== "" && !l.startsWith("(Results are truncated")).length, "file");
 }
 
+// claude code's own count line around a Grep's hits: files_with_matches' header, count mode's footer
+const GREP_STATUS_LINE = /^Found \d+ (?:files?|total occurrences? across \d+ files?\.?)$/;
+
 // Claude Code's words when the user rejects a call at its permission prompt. Each refusal opens the result, so a
 // command that ran and printed one is no refusal
 const USER_REJECTED_RE = /^(?:The user doesn't want to proceed with this tool use|The tool use was rejected)\b/;
@@ -657,7 +660,11 @@ export function projectTranscriptRecords(records: readonly TranscriptRecord[]): 
                     delete action.detail;
                 }
                 if (tool === "Grep" && body && !failed) {
-                    const matches = parseGrep(body).map((m) => (m.loc ? { ...m, loc: relativePath(m.loc, cwd) } : m));
+                    const hits = body
+                        .split("\n")
+                        .filter((l) => !GREP_STATUS_LINE.test(l))
+                        .join("\n");
+                    const matches = parseGrep(hits).map((m) => (m.loc ? { ...m, loc: relativePath(m.loc, cwd) } : m));
                     action.detail = {
                         kind: "grep",
                         matches,
@@ -858,6 +865,16 @@ export function extractSubagentSpawns(lines: string[]): SubagentSpawn[] {
         try {
             rec = JSON.parse(line);
         } catch {
+            continue;
+        }
+        // a notification delivered mid-turn has no user record: its queued attachment is its only trace
+        const att = rec?.type === "attachment" ? rec.attachment : undefined;
+        if (
+            att?.type === "queued_command" &&
+            att.commandMode === "task-notification" &&
+            typeof att.prompt === "string"
+        ) {
+            applyTaskNotification(spawns, att.prompt);
             continue;
         }
         // an api-request-blob replays the request's messages: its copied launch ack has no toolUseResult, so it read as

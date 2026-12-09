@@ -8,6 +8,7 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { fireAndForget } from "@/util/util";
 import { atom, type PrimitiveAtom } from "jotai";
 import { atomWithStorage } from "jotai/utils";
+import { rateLimitKey } from "../agentsviewmodel";
 import { AUTO_PERMISSION_MODE, type OptimisticMode } from "../headercontrolsmodel";
 import { recordRateLimit } from "../ratelimitstore";
 import { persistResume } from "./agentresumestore";
@@ -254,11 +255,13 @@ export function setupAgentStatusSubscription() {
                 return;
             }
             if (data.usage != null) {
-                const provider = data.agent ?? globalStore.get(getAgentStatusAtom(data.oref))?.agent ?? "claude";
-                const usage = normalizeAgentUsage(provider, data.usage);
+                // a usage-only event names neither harness nor provider: the session's last status does
+                const status = globalStore.get(getAgentStatusAtom(data.oref));
+                const harness = data.agent ?? status?.agent ?? "claude";
+                const usage = normalizeAgentUsage(harness, data.usage);
                 globalStore.set(getAgentUsageAtom(data.oref), usage);
                 // persist account-level windows so the Usage donuts survive idle (no-op if none present)
-                recordRateLimit(provider, usage);
+                recordRateLimit(rateLimitKey(harness, data.provider || status?.provider), usage);
             }
             // usage-only events carry no hook, so they never move it
             if (data.hook) {

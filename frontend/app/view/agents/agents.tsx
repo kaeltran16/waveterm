@@ -14,6 +14,7 @@ import {
     mergePendingLaunches,
     nextAskAfterAnswer,
     providerPlanUsage,
+    rateLimitHarness,
     toggleSelection,
     withRunDone,
     withStartError,
@@ -139,7 +140,9 @@ export class AgentsViewModel implements ViewModel {
     usageStatsAtom = atom((get) => {
         const now = Date.now();
         const fromDay = windowStartDay(get(usageHeldWindowAtom), now);
-        return aggregateBuckets(get(usageBucketsAtom), now, get(this.usageHarnessFilterAtom), fromDay);
+        // a pi provider's quota row selects pi's history: buckets are per harness
+        const harness = rateLimitHarness(get(this.usageHarnessFilterAtom));
+        return aggregateBuckets(get(usageBucketsAtom), now, harness, fromDay);
     });
     // App bar plan-usage meters: one 5-hour/weekly reading per provider, on the coarse clock so a window
     // still rolls over in a quiescent fleet. Idle agents' frozen readings fall through to the saved one.

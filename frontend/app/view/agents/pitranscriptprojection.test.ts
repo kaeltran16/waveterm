@@ -113,11 +113,12 @@ describe("projectPiTranscript", () => {
         ];
         expect(projectPiTranscript(lines)).toEqual([
             { kind: "user", text: "implement it" },
-            { kind: "message", text: "Inspecting." },
+            { kind: "message", text: "Inspecting.", ts: Date.parse("2026-08-11T03:01:00Z") },
             {
                 kind: "action",
                 verb: "ran",
                 target: "go test ./pkg/...",
+                ts: Date.parse("2026-08-11T03:01:00Z"),
                 outcome: "ok",
                 durationMs: 5000,
                 detail: { kind: "bash", command: "go test ./pkg/...", output: "ok", exit: 0 },
@@ -141,6 +142,7 @@ describe("projectPiTranscript", () => {
                 kind: "action",
                 verb: "ran",
                 target: "make build",
+                ts: Date.parse("2026-08-11T03:00:00.000Z"),
                 outcome: "fail",
                 durationMs: 1000,
                 detail: { kind: "bash", command: "make build", output: "build failed", exit: 1 },
@@ -260,9 +262,11 @@ describe("projectPiTranscript", () => {
         expect(bash.outcome).toBe("ok");
         expect(bash.durationMs).toBe(6500);
         expect(bash.startedTs).toBeUndefined();
+        expect(bash.pending).toBeUndefined();
+        expect(bash.ts).toBe(Date.parse("2026-08-11T03:00:10.000Z"));
     });
 
-    it("keeps a still-running call's start time", () => {
+    it("keeps a still-running call's start time and marks it pending", () => {
         const lines = [
             session,
             user("u", "run tests"),
@@ -271,6 +275,19 @@ describe("projectPiTranscript", () => {
         const bash = projectPiTranscript(lines).find((e) => e.kind === "action") as any;
         expect(bash.outcome).toBeUndefined();
         expect(bash.startedTs).toBe(Date.parse("2026-08-11T03:00:10.000Z"));
+        expect(bash.pending).toBe(true);
+    });
+
+    it("settles a non-bash call that succeeded without an outcome as no longer pending", () => {
+        const lines = [
+            session,
+            user("u", "look"),
+            toolCall("l1", "ls", { path: "src" }),
+            toolResult("l1", "ls", "a.ts"),
+        ];
+        const ls = projectPiTranscript(lines).find((e) => e.kind === "action") as any;
+        expect(ls.outcome).toBeUndefined();
+        expect(ls.pending).toBeUndefined();
     });
 
     it("maps the task/subagent tool family to descriptive verbs and targets", () => {
@@ -461,9 +478,9 @@ describe("projectPiTranscript malformed and mistyped records", () => {
         ];
         expect(projectPiTranscript(lines)).toStrictEqual([
             { kind: "user", text: "go" },
-            { kind: "action", verb: "listed tasks", target: "TaskList" },
-            { kind: "action", verb: "read", target: "read" },
-            { kind: "action", verb: "ran", target: "bash" },
+            { kind: "action", verb: "listed tasks", target: "TaskList", pending: true },
+            { kind: "action", verb: "read", target: "read", pending: true },
+            { kind: "action", verb: "ran", target: "bash", pending: true },
         ]);
     });
 
@@ -573,6 +590,7 @@ describe("projectPiTranscript edit details", () => {
             kind: "action",
             verb: "wrote",
             target: "write",
+            pending: true,
         });
     });
 
@@ -614,13 +632,17 @@ describe("projectPiTranscript edit details", () => {
             kind: "action",
             verb: "edited",
             target: "a.ts",
+            ts: Date.parse("2026-08-11T03:00:00.000Z"),
             startedTs: Date.parse("2026-08-11T03:00:00.000Z"),
+            pending: true,
         });
         expect(detailOf("edit", { path: "a.ts", edits: [{ oldText: "a" }] })).toStrictEqual({
             kind: "action",
             verb: "edited",
             target: "a.ts",
+            ts: Date.parse("2026-08-11T03:00:00.000Z"),
             startedTs: Date.parse("2026-08-11T03:00:00.000Z"),
+            pending: true,
         });
     });
 });
@@ -711,12 +733,12 @@ describe("projectPiTranscript tool results", () => {
             callAt("c1", "read", { path: "a.ts" }),
             resultMsg("c1", { role: "toolResult", content: [{ type: "text", toolCallId: "c1", text: "body" }] }),
         ]);
-        expect(action).toStrictEqual({ kind: "action", verb: "read", target: "a.ts" });
+        expect(action).toStrictEqual({ kind: "action", verb: "read", target: "a.ts", pending: true });
     });
 
     it("ignores a result that has no call id and no content", () => {
         const action = actionOf([callAt("c1", "bash", { command: "ls" }), resultMsg("c1", { role: "toolResult" })]);
-        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls" });
+        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls", pending: true });
     });
 
     it("ignores a result whose call id matches no call", () => {
@@ -724,7 +746,7 @@ describe("projectPiTranscript tool results", () => {
             callAt("c1", "bash", { command: "ls" }),
             resultMsg("c1", { role: "toolResult", toolCallId: "ghost", content: "out", isError: true }),
         ]);
-        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls" });
+        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls", pending: true });
     });
 
     it("only settles an action from a toolResult role message", () => {
@@ -732,7 +754,7 @@ describe("projectPiTranscript tool results", () => {
             callAt("c1", "bash", { command: "ls" }),
             resultMsg("c1", { role: "custom", toolCallId: "c1", content: "out", isError: true }),
         ]);
-        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls" });
+        expect(action).toStrictEqual({ kind: "action", verb: "ran", target: "ls", pending: true });
     });
 
     it("says '1 match' for a single grep match", () => {
@@ -962,6 +984,77 @@ describe("projectPiTranscript census fixes", () => {
             { kind: "user", text: "hi", ts: Date.parse("2026-08-11T03:00:05.000Z") },
         ]);
     });
+
+    it("carries a reply's record time", () => {
+        const lines = [
+            session,
+            user("u", "hi"),
+            L({
+                type: "message",
+                id: "a",
+                parentId: "u",
+                timestamp: "2026-08-11T03:05:00.000Z",
+                message: { role: "assistant", content: [{ type: "text", text: "All green." }] },
+            }),
+        ];
+        expect(projectPiTranscript(lines)[1]).toEqual({
+            kind: "message",
+            text: "All green.",
+            ts: Date.parse("2026-08-11T03:05:00.000Z"),
+        });
+    });
+});
+
+describe("projectPiTranscript turns that stopped", () => {
+    const TS = "2026-08-11T03:00:05.000Z";
+    const stopped = (message: Record<string, unknown>) =>
+        projectPiTranscript([
+            session,
+            user("u", "go"),
+            L({ type: "message", id: "a", parentId: "u", timestamp: TS, message: { role: "assistant", ...message } }),
+        ]).slice(1);
+
+    it.each([
+        [
+            "an error with no content",
+            { content: [], stopReason: "error", errorMessage: "Connection error.: read ECONNRESET" },
+            [{ kind: "message", text: "Error: Connection error.: read ECONNRESET", ts: Date.parse(TS) }],
+        ],
+        [
+            "an error after partial text",
+            {
+                content: [{ type: "text", text: "Looking" }],
+                stopReason: "error",
+                errorMessage: "[500] Internal server error",
+            },
+            [
+                { kind: "message", text: "Looking", ts: Date.parse(TS) },
+                { kind: "message", text: "Error: [500] Internal server error", ts: Date.parse(TS) },
+            ],
+        ],
+        [
+            "an error with no message",
+            { content: [], stopReason: "error" },
+            [{ kind: "message", text: "Error: unknown error", ts: Date.parse(TS) }],
+        ],
+        [
+            "an abort with no content",
+            { content: [], stopReason: "aborted", errorMessage: "Request was aborted" },
+            [{ kind: "interrupted" }],
+        ],
+        [
+            "an abort after partial text",
+            { content: [{ type: "text", text: "Half" }], stopReason: "aborted" },
+            [{ kind: "message", text: "Half", ts: Date.parse(TS) }, { kind: "interrupted" }],
+        ],
+        [
+            "a normal stop",
+            { content: [{ type: "text", text: "Done" }], stopReason: "stop" },
+            [{ kind: "message", text: "Done", ts: Date.parse(TS) }],
+        ],
+    ])("projects %s", (_name, message, want) => {
+        expect(stopped(message)).toEqual(want);
+    });
 });
 
 describe("projectPiTranscript thinking", () => {
@@ -993,14 +1086,14 @@ describe("projectPiTranscript thinking", () => {
         ]);
         expect(entries).toEqual([
             { kind: "thought", text: "why", ts: Date.parse(TS) },
-            { kind: "message", text: "done" },
+            { kind: "message", text: "done", ts: Date.parse(TS) },
             expect.objectContaining({ kind: "action", verb: "listed" }),
         ]);
     });
 
     it("projects no thought for whitespace-only thinking beside a reply", () => {
         expect(project([thinking("  \n "), { type: "text", text: "done" }])).toEqual([
-            { kind: "message", text: "done" },
+            { kind: "message", text: "done", ts: Date.parse(TS) },
         ]);
     });
 });

@@ -19,8 +19,12 @@ export function classifyKind(file: { name: string; type: string }): AttachmentKi
     return IMAGE_EXTS.has(ext) ? "image" : "file";
 }
 
-// The block must end the text: a header followed by prose is the user's own words, not an attachment list.
-const ATTACHMENTS_BLOCK = new RegExp(`(?:^|\\n\\n)${escapeRegExp(ATTACHMENTS_HEADER)}\\n((?:- [^\\n]+\\n?)+)\\s*$`);
+// The block must end the text: a header followed by prose is the user's own words, not an attachment list. Each item
+// ends at a newline or the text's end, so an item's own " - " is never a place to split it (backtracking on those was
+// exponential).
+const ATTACHMENTS_BLOCK = new RegExp(
+    `(?:^|\\n\\n)${escapeRegExp(ATTACHMENTS_HEADER)}\\n((?:- [^\\n]+(?:\\n|$))+)\\s*$`
+);
 
 function escapeRegExp(s: string): string {
     return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

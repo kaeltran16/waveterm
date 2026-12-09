@@ -32,15 +32,56 @@ function drawable(content: unknown): content is string {
     return typeof content === "string" && content.trim() !== "" && !content.trimStart().startsWith(NOTIFICATION_PREFIX);
 }
 
-// Claude Code's queue as its records leave it: enqueue adds, remove takes the message it names, dequeue takes the
-// oldest (it names none), popAll takes all. An enqueue with no content waits with no text; a task notification or a
-// blank one holds a place but draws nothing.
+// a user record's text: what a queued prompt's content equals once claude takes it; empty for a tool result
+function promptText(content: unknown): string {
+    if (typeof content === "string") {
+        return content;
+    }
+    if (!Array.isArray(content)) {
+        return "";
+    }
+    return content
+        .filter((b) => b?.type === "text" && typeof b.text === "string")
+        .map((b) => b.text)
+        .join("\n");
+}
+
+// Claude Code's queue as its records leave it: enqueue adds, remove takes the message it names, popAll takes all. A
+// dequeue names none, so it takes the prompt claude writes next: the queued message with that text, else one with no
+// recorded text, else nothing (its enqueue came before the records). Until that prompt lands it takes the oldest. A
+// prompt whose text is still queued takes it even with no dequeue left to answer. An enqueue with no content waits
+// with no text; a task notification or a blank one holds a place but draws nothing.
 export function waitingPrompts(records: readonly TranscriptRecord[]): WaitingPrompt[] {
     let queue: Queued[] = [];
+    // dequeues whose prompt has not landed yet
+    let taking = 0;
     // a key that survives the retained window sliding: the enqueue's time, and how many came at that time before it
     const atTime = new Map<string, number>();
     for (const r of records) {
-        const rec = r as { type?: unknown; operation?: unknown; content?: unknown; timestamp?: unknown } | null;
+        const rec = r as {
+            type?: unknown;
+            operation?: unknown;
+            content?: unknown;
+            timestamp?: unknown;
+            message?: { content?: unknown };
+        } | null;
+        if (rec?.type === "user") {
+            const text = promptText(rec.message?.content);
+            if (text === "") {
+                continue;
+            }
+            let at = queue.findIndex((q) => q.content === text);
+            if (taking > 0) {
+                taking--;
+                if (at < 0) {
+                    at = queue.findIndex((q) => q.content === undefined);
+                }
+            }
+            if (at >= 0) {
+                queue.splice(at, 1);
+            }
+            continue;
+        }
         if (rec?.type !== "queue-operation") {
             continue;
         }
@@ -62,13 +103,15 @@ export function waitingPrompts(records: readonly TranscriptRecord[]): WaitingPro
                 continue;
             }
             case "dequeue":
-                queue.shift();
+                taking++;
                 continue;
             case "popAll":
                 queue = [];
+                taking = 0;
                 continue;
         }
     }
+    queue.splice(0, taking);
     return queue
         .filter((q) => q.content === undefined || drawable(q.content))
         .map((q) => ({

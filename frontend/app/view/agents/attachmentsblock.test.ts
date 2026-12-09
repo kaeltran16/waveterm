@@ -13,6 +13,18 @@ describe("splitAttachments", () => {
         const text = "Attachments (read these files):\n- /tmp/a.png\n\nthen do the thing";
         expect(splitAttachments(text)).toEqual({ text, paths: [] });
     });
+    it("splits a trailing block whose names contain dashes", () => {
+        const text = "look\n\nAttachments (read these files):\n- /tmp/Shot - board - dark.png\n- /tmp/b.log\n";
+        expect(splitAttachments(text)).toEqual({ text: "look", paths: ["/tmp/Shot - board - dark.png", "/tmp/b.log"] });
+    });
+    // seen in audit: each " - " in a name doubled the time to reject a quoted block followed by prose
+    it("rejects a quoted block with many dashed names at once", () => {
+        const name = Array.from({ length: 26 }, (_, i) => `p${i}`).join(" - ");
+        const text = `hi\n\nAttachments (read these files):\n- ${name}\nthen prose`;
+        const start = performance.now();
+        expect(splitAttachments(text)).toEqual({ text, paths: [] });
+        expect(performance.now() - start).toBeLessThan(100);
+    });
 });
 
 describe("classifyKind", () => {

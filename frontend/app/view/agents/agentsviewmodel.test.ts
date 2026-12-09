@@ -272,6 +272,11 @@ describe("agentVMFromInput", () => {
         expect(vm).toMatchObject({ parentTabId: "tab-p", stopped: true });
     });
 
+    it("carries the reported model provider", () => {
+        const vm = agentVMFromInput({ id: "t", name: "x", status: "idle", agent: "pi", provider: "anthropic" }, NOW);
+        expect(vm.provider).toBe("anthropic");
+    });
+
     it("reads the linked initiative's id off its oref", () => {
         const vm = agentVMFromInput({ id: "tab-9", name: "x", status: "idle", effortORef: "effort:e1" }, NOW);
         expect(vm.effortId).toBe("e1");
@@ -777,6 +782,24 @@ describe("providerPlanUsage", () => {
     it("defaults a missing provider label to claude", () => {
         const rows = providerPlanUsage([mk("u", "working", { usage: { weekpct: 30 } })]);
         expect(rows[0].provider).toBe("claude");
+    });
+
+    // pi reports the windows of whichever upstream account served it, so two pi sessions on two plans
+    // must not share one "pi" window
+    it("keys a pi row by its reported provider, and only pi's", () => {
+        const usage = { fivehourpct: 10 };
+        const rows = providerPlanUsage([
+            mk("p1", "working", { agent: "pi", provider: "anthropic", usage }),
+            mk("p2", "working", { agent: "pi", provider: "openai-codex", usage }),
+            mk("p3", "working", { agent: "pi", usage }),
+            mk("c", "working", { agent: "claude", provider: "anthropic", usage }),
+        ]);
+        expect(rows.map((r) => [r.agentId, r.provider])).toEqual([
+            ["c", "claude"],
+            ["p1", "pi:anthropic"],
+            ["p2", "pi:openai-codex"],
+            ["p3", "pi"],
+        ]);
     });
 
     it("sorts other providers after codex", () => {
