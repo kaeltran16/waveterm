@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -45,18 +46,24 @@ func lightReviewerRoute(g *waveobj.TaskGroup) waveobj.RoutePin {
 
 // spawnStageSession starts s on its route, by default the reviewer route, as a task reviewer is: the model picked
 // for judgment. Its child run carries the dag, the session id and StageRole, and no task, so usage counts it under
-// its role and a bare complete is not taken for a worker's.
-func spawnStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, s StageSession) (string, error) {
+// its role and a bare complete is not taken for a worker's. A started session's gate claim is bound to its block's
+// job, as a task reviewer's is.
+func spawnStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, s StageSession, claim *memgate.Claim) (string, error) {
 	pin := s.Route
 	if pin.Runtime == "" && pin.Model == "" {
 		pin = reviewerRoute(owner, g)
 	}
-	runID, err := LaunchJudgingSession(spawnCtx, JudgingSession{
+	runID, oref, err := launchJudgingSession(spawnCtx, JudgingSession{
 		ChannelId: g.ChannelId, WorkspaceId: owner.WorkspaceId, DagORef: g.OID,
 		Role: s.Role, Label: s.Label, Tree: s.Tree, Prompt: s.Prompt, Route: pin,
 	})
 	if err != nil {
 		return "", err
+	}
+	if blockId, berr := workerBlockId(spawnCtx, oref); berr == nil {
+		bindToBlock(claim, blockId, nil)
+	} else {
+		log.Printf("dag %s: binding %s %s's gate claim: %v", g.OID, s.Role, oref, berr)
 	}
 	detail := map[string]any{"role": s.Role, "runid": runID}
 	if s.Lens != "" {
@@ -93,23 +100,30 @@ type JudgingSession struct {
 // LaunchJudgingSession starts s on its route and records its child run, which carries the session id and Role and
 // no task, so usage counts it under its role and a bare complete is not taken for a worker's. It returns the run id.
 func LaunchJudgingSession(ctx context.Context, s JudgingSession) (string, error) {
+	runID, _, err := launchJudgingSession(ctx, s)
+	return runID, err
+}
+
+// launchJudgingSession is LaunchJudgingSession that also returns the session's worker oref.
+func launchJudgingSession(ctx context.Context, s JudgingSession) (runID, oref string, err error) {
 	pin := s.Route
 	if pin.Runtime == "" && pin.Model == "" {
-		return "", fmt.Errorf("judging session %s: no route", s.Role)
+		return "", "", fmt.Errorf("judging session %s: no route", s.Role)
 	}
 	capability, err := runroute.Resolve(pin)
 	if err == nil {
 		err = validateWorkerHarness(pin.Runtime)
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	runID, sessionId := uuid.NewString(), uuid.NewString()
+	runID = uuid.NewString()
+	sessionId := uuid.NewString()
 	// a judge reads and gives its verdict: its prompt invokes no skill and no MCP tool, so both listings go
-	oref, err := spawnWorker(ctx, capability, s.WorkspaceId, channelProjectName(ctx, s.ChannelId), s.Tree, s.Prompt,
+	oref, err = spawnWorker(ctx, capability, s.WorkspaceId, channelProjectName(ctx, s.ChannelId), s.Tree, s.Prompt,
 		jarvis.RunWorkerOptions{SessionId: sessionId, RunId: runID, Label: s.Label, ShortCache: true, StrictMCP: true, NoSlashCommands: true, Tools: judgeTools})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	child := jarvis.NewRun(s.Prompt, s.WorkspaceId, s.Tree, nil, jarvis.RunMode_Quick, jarvis.QuickPlaybook(), time.Now().UnixMilli())
 	child.ID = runID
@@ -128,7 +142,7 @@ func LaunchJudgingSession(ctx context.Context, s JudgingSession) (string, error)
 		if serr := stopUnrecordedWorker(ctx, oref); serr != nil {
 			log.Printf("channel %s: stopping unrecorded %s %s: %v", s.ChannelId, s.Role, oref, serr)
 		}
-		return "", fmt.Errorf("recording the session: %w", err)
+		return "", "", fmt.Errorf("recording the session: %w", err)
 	}
 	runORef := waveobj.MakeORef(waveobj.OType_Run, runID).String()
 	channelORef := waveobj.MakeORef(waveobj.OType_Channel, s.ChannelId).String()
@@ -137,11 +151,11 @@ func LaunchJudgingSession(ctx context.Context, s JudgingSession) (string, error)
 	}
 	if err := startWorker(ctx, oref); err != nil {
 		abandonUnstartedWorker(ctx, s.ChannelId, runID, oref)
-		return "", err
+		return "", "", err
 	}
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, runID))
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Channel, s.ChannelId))
-	return runID, nil
+	return runID, oref, nil
 }
 
 // JudgingSessionLost says why a judging session with no verdict is done for, or "" while it is still working. It
@@ -177,8 +191,9 @@ func JudgingSessionLost(ctx context.Context, channelId, runID string, startedTs,
 
 // tendStageSession keeps a stage's one session going for a tick: it replaces a lost session, and starts the
 // missing one, within MaxReviewRespawns. runID, startedTs and respawns are the stage's own bookkeeping. It
-// returns why the stage gives up on its session, or "" while one is working or the next tick retries. The
-// session is built only when one is spawned; a builder error counts as a spawn failure.
+// returns why the stage gives up on its session, or "" while one is working or the next tick retries. A session
+// starts only once the gate admits it: a refusal spends no respawn, and the gate's room hook ticks the run when room
+// frees. The session is built only when one is spawned; a builder error counts as a spawn failure.
 func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, session func() (StageSession, error), runID *string, startedTs *int64, respawns *int, now int64, afterCommit *[]func()) string {
 	if *runID != "" {
 		reason, final := stageSessionLost(ctx, g, *runID, *startedTs, now)
@@ -192,10 +207,19 @@ func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner
 		}
 		*respawns++
 	}
+	claim, ok := memgate.TryAdmit(memgate.Request{
+		Key: memgate.Key{Project: MemProjectKey(owner.ProjectPath), Role: memgate.RoleReviewer},
+		Tag: memgate.Tag{RunId: g.RunID, Role: memgate.RoleReviewer},
+	})
+	if !ok {
+		return ""
+	}
+	// every failure below leaves it unbound; a started session's belongs to its job
+	defer claim.ReleaseIfUnbound()
 	s, err := session()
 	id := ""
 	if err == nil {
-		id, err = spawnStageSession(ctx, spawnCtx, g, owner, s)
+		id, err = spawnStageSession(ctx, spawnCtx, g, owner, s, claim)
 	}
 	if err != nil {
 		if *respawns >= MaxReviewRespawns {

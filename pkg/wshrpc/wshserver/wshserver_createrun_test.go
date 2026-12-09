@@ -10,7 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
+	"github.com/wavetermdev/waveterm/pkg/runroute"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -175,5 +180,123 @@ func TestCreateRunRefusesDesignFirstOnAutonomous(t *testing.T) {
 	}
 	if runs, _ := wstore.GetChannelRuns(ctx, ch.OID); len(runs) != 0 || len(*spawns) != 0 {
 		t.Fatalf("a refused design first left %d runs and %d spawns", len(runs), len(*spawns))
+	}
+}
+
+// refuseAtTheGate makes the gate refuse every session: nothing free, and a claim in the book so the
+// one-tree-always-starts rule does not apply.
+func refuseAtTheGate(t *testing.T) {
+	t.Helper()
+	blocker, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{Role: "test"}})
+	if !ok {
+		t.Fatal("the gate must admit the blocker")
+	}
+	restoreFree := memgate.SetFreeForTest(func() (uint64, error) { return 0, nil })
+	t.Cleanup(func() {
+		restoreFree()
+		blocker.Release()
+	})
+}
+
+// 2026-12-09: a conductor's burst of 17 runs started every first session with no gate claim at all
+func TestCreateRunAsksTheGateForItsFirstSession(t *testing.T) {
+	asking := false
+	for _, tc := range []struct {
+		name string
+		data wshrpc.CommandCreateRunData
+		want string // the refusal's role; "" = created without asking
+	}{
+		{"quick", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, "the worker needs"},
+		{"goal", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking}, "the lead needs"},
+		{"design first", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking, DesignFirst: waveobj.RunDesignKind_Brainstorm}, "the lead needs"},
+		{"deferred", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking, DeferStart: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			stubRunServer(t, "pi", nil)
+			ch := designChannel(t, "createrun-gate")
+			refuseAtTheGate(t)
+			data := tc.data
+			data.ChannelId, data.WorkspaceId, data.Goal, data.Runtime = ch.OID, "ws", "g", "pi"
+			_, err := (&WshServer{}).CreateRunCommand(ctx, data)
+			runs, _ := wstore.GetChannelRuns(ctx, ch.OID)
+			if tc.want == "" {
+				if err != nil || len(runs) != 1 {
+					t.Fatalf("a deferred start takes no claim: err %v, %d runs", err, len(runs))
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "memory is short") || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error %v, want the gate's refusal naming %q", err, tc.want)
+			}
+			if len(runs) != 0 {
+				t.Fatalf("a refused start left %d runs behind", len(runs))
+			}
+		})
+	}
+}
+
+// a started first session's claim stays, bound to its block, holding as its role; one that could not spawn gives
+// its claim back
+func TestCreateRunBindsOrReleasesItsFirstSessionsClaim(t *testing.T) {
+	asking := false
+	goal := wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking}
+	design := wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking, DesignFirst: waveobj.RunDesignKind_Brainstorm}
+	for _, tc := range []struct {
+		name     string
+		data     wshrpc.CommandCreateRunData
+		spawnErr error
+		holder   string // how the kept claim reads in a refusal; "" = released
+	}{
+		{"quick", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, nil, "held by worker (3.5 GB)"},
+		{"goal", goal, nil, "held by lead (1.0 GB)"},
+		{"design first", design, nil, "held by lead (1.0 GB)"},
+		{"quick spawn fails", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, errors.New("no terminal"), ""},
+		{"design spawn fails", design, errors.New("no terminal"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			stubRunServer(t, "pi", nil)
+			ch := designChannel(t, "createrun-gate-bind")
+			before := memgate.LiveClaimsForTest()
+			claimsAtSpawn := -1
+			old := jarvis.SpawnRunWorker
+			jarvis.SpawnRunWorker = func(ctx context.Context, _ runroute.Capability, _, _, _, _ string, _ jarvis.RunWorkerOptions) (string, error) {
+				claimsAtSpawn = memgate.LiveClaimsForTest()
+				if tc.spawnErr != nil {
+					return "", tc.spawnErr
+				}
+				tab := &waveobj.Tab{OID: uuid.NewString(), BlockIds: []string{uuid.NewString()}}
+				if err := wstore.DBInsert(ctx, tab); err != nil {
+					return "", err
+				}
+				t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: tab.BlockIds[0]}) })
+				return waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String(), nil
+			}
+			t.Cleanup(func() { jarvis.SpawnRunWorker = old })
+			data := tc.data
+			data.ChannelId, data.WorkspaceId, data.Goal, data.Runtime = ch.OID, "ws", "g", "pi"
+			_, err := (&WshServer{}).CreateRunCommand(ctx, data)
+			if (err != nil) != (tc.spawnErr != nil) {
+				t.Fatalf("create: %v", err)
+			}
+			if claimsAtSpawn != before+1 {
+				t.Fatalf("the first session must spawn holding a gate claim: the book went from %d to %d", before, claimsAtSpawn)
+			}
+			if tc.holder == "" {
+				if n := memgate.LiveClaimsForTest(); n != before {
+					t.Fatalf("a failed spawn kept its claim: the book went from %d to %d", before, n)
+				}
+				return
+			}
+			if n := memgate.LiveClaimsForTest(); n != before+1 {
+				t.Fatalf("a started session's claim must stay bound: the book went from %d to %d", before, n)
+			}
+			refuseAtTheGate(t)
+			_, err = agentworker.Admit(t.TempDir(), "", memgate.RoleWorker)
+			if err == nil || !strings.Contains(err.Error(), tc.holder) {
+				t.Fatalf("refusal %v, want the kept claim %q", err, tc.holder)
+			}
+		})
 	}
 }
