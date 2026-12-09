@@ -22,6 +22,7 @@ import { ArcMessageRow } from "./arcmessagerow";
 import { brainstormAnswersAtom, brainstormAtom, getBrainstorm, openBrainstormAt } from "./brainstormstore";
 import { boardLabel, canvasDir, canvasFeedbackFile } from "./canvasmodel";
 import { attachCanvas, canvasStateAtom } from "./canvasstore";
+import { earlierAtomFor } from "./livetranscriptatoms";
 import { COMPACT_CARD_PX } from "./renderedbrainstormmodel";
 import { entryRowViews, type EntryRowView } from "./renderedbsrowsmodel";
 import { useTranscriptContext } from "./transcriptcontext";
@@ -332,9 +333,13 @@ export function PinnedRow({ view, agent }: { view: EntryRowView; agent: AgentVM 
 export function useEntryRowView(agent: AgentVM, entries: AgentEntry[]): (entry: AgentEntry) => EntryRowView | null {
     const s = useAtomValue(brainstormAtom(agent.id));
     const all = useAtomValue(brainstormAnswersAtom);
+    // absent: a pi stream, or a tail that came back short, either of which is the whole file
+    const earlier = useAtomValue(earlierAtomFor(agent.id));
+    const whole = earlier == null || earlier === "shown";
     const records = s != null ? (all[s.path] ?? NO_RECORDS) : NO_RECORDS;
     const file = s?.file ?? null;
-    return useMemo(() => entryRowViews(entries, records, file), [entries, records, file]);
+    const path = s?.path ?? null;
+    return useMemo(() => entryRowViews(entries, records, file, { whole, path }), [entries, records, file, whole, path]);
 }
 
 export function useRenderedEntryRow(

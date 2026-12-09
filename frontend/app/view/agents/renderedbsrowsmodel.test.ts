@@ -8,6 +8,8 @@ import type { AnswerRecord } from "./brainstormstore";
 import { entryRowViews } from "./renderedbsrowsmodel";
 
 const T = 1_700_000_000_000;
+// entries that hold the whole transcript file, with no write of the brainstorm file among them
+const WHOLE = { whole: true, path: null };
 
 const Q4 = {
     n: 4,
@@ -81,7 +83,7 @@ const user = (text: string, ts?: number): AgentEntry => ({ kind: "user", text, t
 
 // one entry read as the only one in its transcript
 const entryRowView = (entry: AgentEntry, records: AnswerRecord[], f: BrainstormFile | null) =>
-    entryRowViews([entry], records, f)(entry);
+    entryRowViews([entry], records, f, WHOLE)(entry);
 
 const rec = (over: Partial<AnswerRecord>): AnswerRecord => ({
     line: "Both",
@@ -181,7 +183,7 @@ describe("entryRowView", () => {
     it("a later prompt with an answered question's text is the person's own message", () => {
         const answer = user("One Final at a time", T);
         const later = user("One Final at a time", T + 3_600_000);
-        const rowOf = entryRowViews([answer, { kind: "message", text: "Anything else?" }, later], [], FILE);
+        const rowOf = entryRowViews([answer, { kind: "message", text: "Anything else?" }, later], [], FILE, WHOLE);
         expect(rowOf(answer)).toMatchObject({ kind: "answered", n: 3 });
         expect(rowOf(later)).toBeNull();
     });
@@ -189,9 +191,37 @@ describe("entryRowView", () => {
     it("a prompt sent before the question ahead of it was answered is no answer to the later question", () => {
         const early = user("One Final at a time", T);
         const q2 = user("The OS low-memory signal", T + 60_000);
-        const rowOf = entryRowViews([early, q2], [], FILE);
+        const rowOf = entryRowViews([early, q2], [], FILE, WHOLE);
         expect(rowOf(early)).toBeNull();
         expect(rowOf(q2)).toMatchObject({ kind: "answered", n: 2 });
+    });
+
+    it("a tail before Show earlier claims nothing from the history, but an answer Arc sent still folds", () => {
+        const answer = user("One Final at a time", T);
+        const sent = user("Both", T + 500);
+        const entries = [answer, sent];
+        const partial = entryRowViews(entries, [rec({})], FILE, { whole: false, path: null });
+        expect(partial(answer)).toBeNull();
+        expect(partial(sent)).toMatchObject({ kind: "answer", n: 4 });
+        const whole = entryRowViews(entries, [rec({})], FILE, WHOLE);
+        expect(whole(answer)).toEqual({ kind: "answered", n: 3, answer: "One Final at a time" });
+    });
+
+    it("a prompt typed before the brainstorm file was first written is the person's own", () => {
+        const path = "C:\\work\\arc\\.superpowers\\brainstorm\\final-queue\\brainstorm.json";
+        const write = (file: string): AgentEntry => ({
+            kind: "action",
+            verb: "wrote",
+            target: "brainstorm.json",
+            detail: { kind: "edit", files: [{ path: file, badge: "A", adds: 1, dels: 0, lines: [] }] },
+        });
+        const before = user("One Final at a time", T);
+        const answer = user("One Final at a time", T + 60_000);
+        const other = write(".superpowers/brainstorm/other-topic/brainstorm.json");
+        const entries = [other, before, write(".superpowers/brainstorm/final-queue/brainstorm.json"), answer];
+        const rowOf = entryRowViews(entries, [], FILE, { whole: true, path });
+        expect(rowOf(before)).toBeNull();
+        expect(rowOf(answer)).toEqual({ kind: "answered", n: 3, answer: "One Final at a time" });
     });
 
     it("a superseded question is no answer", () => {
