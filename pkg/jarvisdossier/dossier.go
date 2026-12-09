@@ -68,11 +68,16 @@ func DecisionSlug(summary string) string {
 // blocks + a human ## Notes placeholder) and returns the node id (the filename stem) and content
 // hash. The file is machine-authored (via A's Create) so it commits as Jarvis.
 func CreateDossier(v *wavevault.Vault, f DossierFacts) (string, string, error) {
+	return CreateDossierAs(v, DossierID(f), f)
+}
+
+// CreateDossierAs is CreateDossier under a caller-chosen id, for a caller that found DossierID taken
+// by different work.
+func CreateDossierAs(v *wavevault.Vault, id string, f DossierFacts) (string, string, error) {
 	conf := f.Confidence
 	if conf == "" {
 		conf = "med"
 	}
-	id := boundedSlug(f.Ticket+" "+f.Objective, "task")
 	res, err := v.Create("tasks/active", id+".md", renderDossier(f, conf))
 	if err != nil {
 		return "", "", err

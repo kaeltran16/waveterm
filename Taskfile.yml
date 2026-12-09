@@ -267,6 +267,13 @@ tasks:
             - cmd: cp pi/extensions/waveterm-prose-core.ts cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate.ts cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate-core.ts cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            # the installed extensions dir is flat, so the guard imports its core from beside it
+            - cmd: sed 's#[.][.]/[.][.]/claude/arc-mod/hooks/guard-core#./waveterm-guard-core#' pi/extensions/waveterm-guard.ts > cmd/wsh/cmd/pi-guard-extension.ts
+            # pi loads every file in that dir as an extension, so the arc mod's guard core gains a no-op factory
+            - cmd: "{ cat claude/arc-mod/hooks/guard-core.ts; printf '\\nexport default function wavetermGuardCore(): void {\\n    // no-op dependency module\\n}\\n'; } > cmd/wsh/cmd/pi-guard-core-extension.ts"
+            - cmd: cp pi/extensions/waveterm-sessiontab.ts cmd/wsh/cmd/pi-sessiontab-extension.ts
+            - cmd: cp pi/extensions/waveterm-sessiontab-core.ts cmd/wsh/cmd/pi-sessiontab-core-extension.ts
+            - cmd: cp pi/extensions/waveterm-mention.ts cmd/wsh/cmd/pi-mention-extension.ts
             - cmd: cp pi/extensions/waveterm-judge.ts cmd/wsh/cmd/pi-judge-extension.ts
         sources:
             - pi/extensions/waveterm-status.ts
@@ -278,6 +285,11 @@ tasks:
             - pi/extensions/waveterm-prose-core.ts
             - pi/extensions/waveterm-simplify-gate.ts
             - pi/extensions/waveterm-simplify-gate-core.ts
+            - pi/extensions/waveterm-guard.ts
+            - claude/arc-mod/hooks/guard-core.ts
+            - pi/extensions/waveterm-sessiontab.ts
+            - pi/extensions/waveterm-sessiontab-core.ts
+            - pi/extensions/waveterm-mention.ts
             - pi/extensions/waveterm-judge.ts
         generates:
             - cmd/wsh/cmd/pi-status-extension.ts
@@ -289,6 +301,11 @@ tasks:
             - cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd/wsh/cmd/pi-guard-extension.ts
+            - cmd/wsh/cmd/pi-guard-core-extension.ts
+            - cmd/wsh/cmd/pi-sessiontab-extension.ts
+            - cmd/wsh/cmd/pi-sessiontab-core-extension.ts
+            - cmd/wsh/cmd/pi-mention-extension.ts
             - cmd/wsh/cmd/pi-judge-extension.ts
 
     sync:remoteweb:

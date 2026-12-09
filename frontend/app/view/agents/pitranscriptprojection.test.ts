@@ -985,8 +985,23 @@ describe("projectPiTranscript thinking", () => {
         ]);
     });
 
-    it("hides the thinking of a message that replies", () => {
-        expect(project([thinking("why"), { type: "text", text: "done" }])).toEqual([{ kind: "message", text: "done" }]);
+    it("shows the thinking of a message that replies and calls, before its reply and calls", () => {
+        const entries = project([
+            thinking("why"),
+            { type: "text", text: "done" },
+            { type: "toolCall", id: "c1", name: "ls", arguments: { path: "src" } },
+        ]);
+        expect(entries).toEqual([
+            { kind: "thought", text: "why", ts: Date.parse(TS) },
+            { kind: "message", text: "done" },
+            expect.objectContaining({ kind: "action", verb: "listed" }),
+        ]);
+    });
+
+    it("projects no thought for whitespace-only thinking beside a reply", () => {
+        expect(project([thinking("  \n "), { type: "text", text: "done" }])).toEqual([
+            { kind: "message", text: "done" },
+        ]);
     });
 });
 

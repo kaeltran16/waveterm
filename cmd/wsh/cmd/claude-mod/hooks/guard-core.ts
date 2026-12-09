@@ -128,12 +128,18 @@ function maskMessages(command: string): string {
     return text;
 }
 
-// why the session may not run this command from this directory; null when it may
-export function denial(command: string, cwd: string, background = false): string | null {
+// the one rule every session holds, wherever it runs: pi's guard extension shares it
+export function killDenial(command: string): string | null {
     // a commit or tag message may name a refused command without running it
     const text = maskMessages(command);
-    if (ARC_IMAGE.test(text) && KILL_BY_NAME.test(text)) {
-        return KILL_REASON;
+    return ARC_IMAGE.test(text) && KILL_BY_NAME.test(text) ? KILL_REASON : null;
+}
+
+// why the session may not run this command from this directory; null when it may
+export function denial(command: string, cwd: string, background = false): string | null {
+    const killed = killDenial(command);
+    if (killed) {
+        return killed;
     }
     // quoted text is masked so a `>` inside a quoted script is not a redirect
     if (background && STDOUT_REDIRECT.test(command.replace(QUOTED, (q) => q[0] + "_".repeat(q.length - 2) + q[0]))) {
@@ -142,6 +148,7 @@ export function denial(command: string, cwd: string, background = false): string
     if (!ENGINE_TREE.test(cwd)) {
         return null;
     }
+    const text = maskMessages(command);
     const broken = LANE_RULES.find(([pattern]) => pattern.test(text));
     return broken ? `Refused by Arc: ${broken[1]}. If your task cannot finish without it, ask.` : null;
 }

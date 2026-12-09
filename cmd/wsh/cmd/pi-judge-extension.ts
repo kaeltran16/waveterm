@@ -1,10 +1,10 @@
 // pi extension: Arc's /judge, as the arc mod gives a Claude session. A fresh session checks this agent's last
 // proposal and the verdict lands in Arc's Judge tab.
 // Installed by `wsh install-agent-hooks` as ~/.pi/agent/extensions/waveterm-judge/index.ts with __WSH_PATH__
-// substituted for the absolute wsh path. judge-core.ts beside it is the arc mod's own
-// claude/arc-mod/hooks/judge-core.ts, written from the same embed: a folder, because pi loads every top-level
-// file as an extension and that core has no factory.
-import { judgeArgs, judgeText } from "./judge-core";
+// substituted for the absolute wsh path and the core import below pointed at judge-core.ts beside it: the arc mod's
+// own core, written from its embed. A folder, because pi loads every top-level file as an extension and that core
+// has no factory.
+import { judgeArgs, judgeText } from "../../claude/arc-mod/hooks/judge-core";
 
 const JUDGE_COMMAND = "judge";
 const JUDGE_TIMEOUT_MS = 30_000;

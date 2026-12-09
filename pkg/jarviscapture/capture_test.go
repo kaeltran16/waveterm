@@ -79,6 +79,42 @@ func TestCaptureMissingEffortFallsBack(t *testing.T) {
 	dossierTicket(t, run, "OPS-77")
 }
 
+func TestCaptureSecondRunOnACollidingID(t *testing.T) {
+	long := "execute this plan docs/superpowers/plans/2026-08-03-"
+	cases := []struct {
+		name, goal2  string
+		wantDossiers int
+	}{
+		{"same goal links the existing dossier", long + "alpha.md", 1},
+		{"different goal on the bounded prefix gets its own", long + "beta.md", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
+			ctx := context.Background()
+			v := vaulttest.Open(t)
+			runs := []*waveobj.Run{
+				{OID: "aaaaaaaa-0000-0000-0000-000000000010", Goal: long + "alpha.md"},
+				{OID: "bbbbbbbb-0000-0000-0000-000000000011", Goal: tc.goal2},
+			}
+			ids := map[string]bool{}
+			for _, run := range runs {
+				if _, err := captureRunDossier(ctx, v, run); err != nil {
+					t.Fatalf("captureRunDossier(%s): %v", run.OID, err)
+				}
+				hits, err := v.Retriever(wavevault.AllScope()).Query(wavevault.Filter{HasLink: "run-" + run.OID})
+				if err != nil || len(hits) != 1 {
+					t.Fatalf("dossier linking %s: err=%v hits=%d (want 1)", run.OID, err, len(hits))
+				}
+				ids[hits[0].ID] = true
+			}
+			if len(ids) != tc.wantDossiers {
+				t.Fatalf("dossiers=%d want %d (%v)", len(ids), tc.wantDossiers, ids)
+			}
+		})
+	}
+}
+
 func TestCaptureRunDossierLinksRunAndCommits(t *testing.T) {
 	ctx := context.Background()
 	v := vaulttest.Open(t)

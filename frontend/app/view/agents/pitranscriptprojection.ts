@@ -169,12 +169,9 @@ function editDetailFor(name: string, args: unknown): ActionEntry["detail"] {
     return undefined;
 }
 
-// the reasoning of a message with no reply text, its thinking blocks joined; a message that replies keeps it hidden,
-// as the Claude projector does
+// a message's reasoning, its thinking blocks joined. Unlike Claude, which writes each block as its own line, pi keeps
+// thinking, reply and calls in one message, so hiding the thinking of a message that replies would hide most of it
 function thoughtOf(content: unknown[]): string {
-    if (textBlocks(content).length > 0) {
-        return "";
-    }
     return (content as PiBlock[])
         .filter((b) => b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim() !== "")
         .map((b) => b.thinking.trim())
@@ -183,15 +180,18 @@ function thoughtOf(content: unknown[]): string {
 
 function mapAssistantContent(rec: PiRecord, entries: AgentEntry[], actionById: Map<string, ActionEntry>): void {
     const content = rec.message?.content;
+    // pi's TUI draws a message's thinking before its reply and calls
+    if (Array.isArray(content)) {
+        const thought = thoughtOf(content);
+        if (thought !== "") {
+            entries.push({ kind: "thought", text: thought, ...recTs(rec) });
+        }
+    }
     for (const text of textBlocks(content)) {
         entries.push({ kind: "message", text });
     }
     if (!Array.isArray(content)) {
         return;
-    }
-    const thought = thoughtOf(content);
-    if (thought !== "") {
-        entries.push({ kind: "thought", text: thought, ...recTs(rec) });
     }
     for (const b of content as PiBlock[]) {
         // Pi records tool calls as {type:"toolCall", id, name, arguments}; tolerate the older
@@ -451,7 +451,7 @@ function activeBranch(records: PiRecord[]): number[] {
 
 /** Pure: project Pi v3 JSONL lines into ordered entries, following only the active parent branch.
  *  user -> asked (skill blocks become a skill chip + the trailing text), assistant text -> message,
- *  thinking of a message with no text -> thought,
+ *  a message's thinking -> thought (before its text and calls),
  *  toolCall -> action (joined to its toolResult by toolCallId; read/grep/bash enrich with detail,
  *  edit/write carry inline diffs), bashExecution (a `!`/`!!` command) -> shell, compaction -> compaction.
  *  branch_summary / model_change /

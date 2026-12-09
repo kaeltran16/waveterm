@@ -727,14 +727,26 @@ var piSimplifyGateExtensionTemplate string
 //go:embed pi-simplify-gate-core-extension.ts
 var piSimplifyGateCoreExtensionTemplate string
 
+//go:embed pi-guard-extension.ts
+var piGuardExtensionTemplate string
+
+//go:embed pi-guard-core-extension.ts
+var piGuardCoreExtensionTemplate string
+
+//go:embed pi-sessiontab-extension.ts
+var piSessionTabExtensionTemplate string
+
+//go:embed pi-sessiontab-core-extension.ts
+var piSessionTabCoreExtensionTemplate string
+
+//go:embed pi-mention-extension.ts
+var piMentionExtensionTemplate string
+
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
 //go:embed pi-judge-extension.ts
 var piJudgeExtensionTemplate string
-
-// piJudgeCore is the arc mod's /judge core in the mod's embed, which the pi /judge imports as it is
-const piJudgeCore = "claude-mod/hooks/judge-core.ts"
 
 // piLookPath is a var so tests can simulate a machine with or without pi installed.
 var piLookPath = exec.LookPath
@@ -845,6 +857,24 @@ func installPiAskExtension(home, wshExe string) error {
 // verbatim. Same contract as installPiStatusExtension: skips when pi is absent, rewrites only the
 // files that changed so a no-op reinstall preserves mtime.
 func installPiSimplifyGateExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate},
+		[2]string{"waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate},
+	)
+}
+
+// installPiGuardExtension writes the guard that refuses stopping Arc by image name, and its core (the
+// arc mod's guard-core.ts), under the same contract as installPiSimplifyGateExtension.
+func installPiGuardExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-guard.ts", piGuardExtensionTemplate},
+		[2]string{"waveterm-guard-core.ts", piGuardCoreExtensionTemplate},
+	)
+}
+
+// installPiVerbatimExtension writes each {name, content} file into pi's global extension directory.
+// No-op when pi is absent; a file already holding its content is left alone, so its mtime survives.
+func installPiVerbatimExtension(home string, files ...[2]string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
 	}
@@ -852,45 +882,93 @@ func installPiSimplifyGateExtension(home string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating pi extensions dir: %w", err)
 	}
-	write := func(name, want string) error {
-		path := filepath.Join(dir, name)
-		if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-			return nil
+	for _, file := range files {
+		path := filepath.Join(dir, file[0])
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == file[1] {
+			continue
 		}
 		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(want), 0o644); err != nil {
+		if err := os.WriteFile(tmp, []byte(file[1]), 0o644); err != nil {
 			return fmt.Errorf("writing %s: %w", tmp, err)
 		}
 		if err := os.Rename(tmp, path); err != nil {
 			return fmt.Errorf("replacing %s: %w", path, err)
 		}
-		return nil
 	}
-	if err := write("waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate); err != nil {
-		return err
-	}
-	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+	return nil
 }
 
-// installPiJudgeExtension writes pi's /judge into a folder of pi's extension directory: index.ts, which pi
-// loads, and judge-core.ts beside it, the arc mod's own core rather than a copy of it. A folder, because pi loads
-// every top-level file as an extension and that core exports no factory. Same contract as
-// installPiStatusExtension: skips when pi is absent, rewrites only what changed.
-func installPiJudgeExtension(home, wshExe string) error {
+// installPiSessionTabExtension writes the Session tab snapshot pair into pi's global extension
+// directory, where pi auto-loads every file. __WSH_PATH__ is replaced with the absolute wsh exe path
+// on the extension file; the core module has no placeholder. Skips when pi is absent and rewrites
+// only a file that changed, so a no-op reinstall preserves mtime.
+func installPiSessionTabExtension(home, wshExe string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
 	}
-	core, err := claudeModFS.ReadFile(piJudgeCore)
-	if err != nil {
-		return fmt.Errorf("reading embedded %s: %w", piJudgeCore, err)
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating pi extensions dir: %w", err)
 	}
-	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-judge")
+	files := []struct{ name, want string }{
+		{"waveterm-sessiontab.ts", strings.ReplaceAll(piSessionTabExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))},
+		{"waveterm-sessiontab-core.ts", piSessionTabCoreExtensionTemplate},
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == f.want {
+			continue
+		}
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(f.want), 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", tmp, err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return fmt.Errorf("replacing %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// a pi extension's import of an arc mod core, as written in the repo, and as installed beside it
+func piCoreRepoImport(core string) string      { return `"../../claude/arc-mod/hooks/` + core + `"` }
+func piCoreInstalledImport(core string) string { return `"./` + core + `"` }
+
+// installPiCoreFolder writes a pi extension that imports an arc mod core into its own folder under pi's extensions
+// directory: index.ts, with that import pointed beside it and the wsh path substituted, and the arc mod's embedded
+// <core>.ts, so both harnesses run one core. A folder because pi loads only a folder's index.ts, while a loose file
+// without a default export (the cores have none) is a load error. Same contract as installPiStatusExtension
+// otherwise.
+func installPiCoreFolder(home, wshExe, folder, template, core string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	body, err := claudeModFS.ReadFile("claude-mod/hooks/" + core + ".ts")
+	if err != nil {
+		return fmt.Errorf("reading the embedded %s: %w", core, err)
+	}
+	repoImport := piCoreRepoImport(core)
+	if !strings.Contains(template, repoImport) {
+		return fmt.Errorf("pi extension %s no longer imports %s; update its install", folder, repoImport)
+	}
+	index := strings.ReplaceAll(template, repoImport, piCoreInstalledImport(core))
+	index = strings.ReplaceAll(index, `"__WSH_PATH__"`, jsonString(wshExe))
+	dir := filepath.Join(home, ".pi", "agent", "extensions", folder)
 	// the core first, so pi never loads an index.ts whose import is missing
-	if err := writeFileIfChanged(filepath.Join(dir, "judge-core.ts"), string(core)); err != nil {
+	if err := writeFileIfChanged(filepath.Join(dir, core+".ts"), string(body)); err != nil {
 		return err
 	}
-	index := strings.ReplaceAll(piJudgeExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))
 	return writeFileIfChanged(filepath.Join(dir, "index.ts"), index)
+}
+
+// installPiMentionExtension writes the @@ agent tag extension beside the arc mod's mention core.
+func installPiMentionExtension(home, wshExe string) error {
+	return installPiCoreFolder(home, wshExe, "waveterm-mention", piMentionExtensionTemplate, "mention-core")
+}
+
+// installPiJudgeExtension writes pi's /judge beside the arc mod's judge core.
+func installPiJudgeExtension(home, wshExe string) error {
+	return installPiCoreFolder(home, wshExe, "waveterm-judge", piJudgeExtensionTemplate, "judge-core")
 }
 
 // removeStalePiMemoryExtension deletes the waveterm-memory.ts an older Arc installed. pi auto-loads
@@ -1072,6 +1150,15 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiSimplifyGateExtension(home); err != nil {
+		return err
+	}
+	if err := installPiGuardExtension(home); err != nil {
+		return err
+	}
+	if err := installPiSessionTabExtension(home, wsh); err != nil {
+		return err
+	}
+	if err := installPiMentionExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := removeStalePiMemoryExtension(home); err != nil {
