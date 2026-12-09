@@ -63,6 +63,11 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	if quickOnly(data.Event.Kind) && run.Mode != jarvis.RunMode_Quick {
 		return
 	}
+	// arc lands a run held only by a busy or dirty checkout by itself, so the conductor's retry would run the chunk
+	// twice; its landed line comes when the checkout frees
+	if data.Event.Kind == waveobj.RunEventKindLandHeld && run.Land != nil && (run.Land.Busy || run.Land.Dirty) {
+		return
+	}
 	// a quick run on its own branch lands as any run does, and its land is its outcome
 	if data.Event.Kind == waveobj.RunEventKindPhaseComplete && run.LandPath != "" {
 		return

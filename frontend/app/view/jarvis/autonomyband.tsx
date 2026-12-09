@@ -27,7 +27,7 @@ import {
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 import { mergeEffort, mergeNotice } from "./effortmerge";
-import { openOrPeek, openTarget } from "./openref";
+import { openAfter, openOrPeek } from "./openref";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 // how long a reopened conductor gets to reach the roster before its open is tried anyway
@@ -75,21 +75,27 @@ function useSpent(oid: string, createdts: number): number | null {
 
 const listed = (model: AgentsViewModel, tabId: string) => globalStore.get(model.agentsAtom).some((a) => a.id === tabId);
 
-// resolves once the agent in tabId is in the roster, or after the timeout: a tab the server just opened is listed
-// only once its first status arrives
+// resolves once the agent in tabId is in the roster: a tab the server just opened is listed only once its first
+// status arrives. it rejects on timeout, since opening an unlisted tab would call the reopened session ended
 function whenListed(model: AgentsViewModel, tabId: string): Promise<void> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         if (listed(model, tabId)) {
             resolve();
             return;
         }
-        const done = () => {
+        const settle = (finish: () => void) => {
             clearTimeout(timer);
             unsub();
-            resolve();
+            finish();
         };
-        const timer = setTimeout(done, REOPEN_LISTED_TIMEOUT_MS);
-        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && done());
+        const timer = setTimeout(
+            () =>
+                settle(() =>
+                    reject(new Error("the reopened conductor has not reported yet; try Go to it again shortly"))
+                ),
+            REOPEN_LISTED_TIMEOUT_MS
+        );
+        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && settle(resolve));
     });
 }
 
@@ -158,23 +164,26 @@ export function AutonomyBandView({
             fireAndForget(() => openOrPeek(model, { kind: "agent", tabId }, e));
             return;
         }
-        send("Reopen the conductor", async () => {
-            const rtn = await RpcApi.EffortAutoCommand(TabRpcClient, {
-                effortoid: effort.oid,
-                action: "reopen",
-                workspaceid: globalStore.get(atoms.workspaceId),
-            });
-            const conductor = rtn?.effort?.autonomy?.conductor ?? "";
-            if (!conductor.startsWith(TAB_PREFIX)) {
-                throw new Error("the initiative has no conductor to reopen");
-            }
-            const reopened = conductor.slice(TAB_PREFIX.length);
-            // the same tab is one the server still has open: nothing new to wait for
-            if (reopened !== tabId) {
-                await whenListed(model, reopened);
-            }
-            await openTarget(model, { kind: "agent", tabId: reopened });
-        });
+        // the open is taken at the click, so whatever the user opens while the conductor reopens wins over it
+        send("Reopen the conductor", () =>
+            openAfter(model, async () => {
+                const rtn = await RpcApi.EffortAutoCommand(TabRpcClient, {
+                    effortoid: effort.oid,
+                    action: "reopen",
+                    workspaceid: globalStore.get(atoms.workspaceId),
+                });
+                const conductor = rtn?.effort?.autonomy?.conductor ?? "";
+                if (!conductor.startsWith(TAB_PREFIX)) {
+                    throw new Error("the initiative has no conductor to reopen");
+                }
+                const reopened = conductor.slice(TAB_PREFIX.length);
+                // the same tab is one the server still has open: nothing new to wait for
+                if (reopened !== tabId) {
+                    await whenListed(model, reopened);
+                }
+                return { kind: "agent", tabId: reopened };
+            })
+        );
     };
     // it closes the conductor's tab, so it waits out the undo window first
     const leave = () =>

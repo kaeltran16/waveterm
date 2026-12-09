@@ -364,6 +364,10 @@ func ParsePlan(src string) (Plan, error) {
 		if planDependsRe.MatchString(line) {
 			return Plan{}, dependsPlacementError(len(p.Tasks))
 		}
+		// past the first task a plan-level line would ride in the task text while the engine never runs it
+		if planCommandRe.MatchString(line) || planEffortRe.MatchString(line) || planPrototypeRe.MatchString(line) {
+			return Plan{}, fmt.Errorf("task %d: %q is a plan-level line: it goes before the first task heading", len(p.Tasks), strings.TrimSpace(line))
+		}
 		body = append(body, line)
 	}
 	flush()

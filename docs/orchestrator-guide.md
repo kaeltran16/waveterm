@@ -457,6 +457,9 @@ that every task must edit is what sets a plan's width, so keep that edit out of 
   every **A plan file** start and `wsh runs start --plan`, takes it from here: the engine commits it with the
   plan and points the plan reviewer, task reviewers and final verifier at it. A Spec line naming no file is
   left as prose and the plan runs without a spec. The line also reaches every worker as header text.
+- The header lines (Setup, Verify, Check, Final, Prototype, Spec, Effort) go before the first task heading. Submit
+  refuses a Setup, Verify, Check, Final, Effort or Prototype line written after it, naming the task, since the
+  engine would never run it; a plan that quotes one inside a task puts it in a code fence.
 - Headings are `### Task N` or `## Task N`, numbered 1, 2, 3… in order.
 - `**Depends on:**` must be the first line after the heading. Left out, the task depends on the task before it,
   so a plan with no Depends lines is **serial**. `none` means independent. References must point backwards.

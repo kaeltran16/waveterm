@@ -73,6 +73,13 @@ func TestParsePlanRejects(t *testing.T) {
 		{"a second Verify line", "**Verify:** `a`\n**Verify:** `b`\n\n### Task 1: a\n", "Verify"},
 		{"Check without backticks", "**Check:** task check:ts\n\n### Task 1: a\n", "Check"},
 		{"a second Check line", "**Check:** `a`\n**Check:** `b`\n\n### Task 1: a\n", "Check"},
+		// audit c2-R1: a plan-level line after a task rode in its text and the engine never ran it
+		{"Verify in a closing section", "### Task 1: a\ndo a\n### Task 2: b\ndo b\n\n## Verification\n**Verify:** `go test ./...`\n", "before the first task"},
+		{"Setup under a task heading", "### Task 1: a\n**Setup:** `task worktree:prepare`\n", "before the first task"},
+		{"Check after a task", "### Task 1: a\ndo a\n**Check:** `task check:ts`\n", "before the first task"},
+		{"Final after a task", "### Task 1: a\ndo a\n**Final:** `node x.mjs`\n", "before the first task"},
+		{"Effort after a chunked task", "### Task 1: a\n**Chunk:** c\ndo a\n**Effort:** e1\n", "before the first task"},
+		{"Prototype after a task", "### Task 1: a\ndo a\n**Prototype:** x.html\n", "before the first task"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -92,17 +99,6 @@ func TestParsePlanCheck(t *testing.T) {
 	p := mustParsePlan(t, src)
 	if p.Verify != "task test" || p.Check != "task check:ts" {
 		t.Fatalf("got verify %q, check %q", p.Verify, p.Check)
-	}
-}
-
-func TestParsePlanPlanLevelLinesOnlyBeforeTheFirstTask(t *testing.T) {
-	src := "# Coupon codes\n\n**Verify:** `task test`\n**Setup:** `task worktree:prepare`\n\n### Task 1: a\n**Verify:** `not plan level`\ndo a\n"
-	p := mustParsePlan(t, src)
-	if p.Title != "Coupon codes" || p.Verify != "task test" || p.Setup != "task worktree:prepare" {
-		t.Fatalf("got title %q, verify %q, setup %q", p.Title, p.Verify, p.Setup)
-	}
-	if !strings.Contains(p.Tasks[0].Description, "**Verify:** `not plan level`") {
-		t.Fatalf("a Verify line inside a task is task text, got %q", p.Tasks[0].Description)
 	}
 }
 
@@ -170,7 +166,7 @@ func TestParsePlanTaskText(t *testing.T) {
 }
 
 func TestParsePlanIgnoresFencedLines(t *testing.T) {
-	src := "### Task 1: write the parser test\n\n```markdown\n### Task 2: sample\n**Depends on:** none\n```\n\n### Task 2: real\n"
+	src := "### Task 1: write the parser test\n\n```markdown\n### Task 2: sample\n**Depends on:** none\n**Verify:** `go test ./...`\n```\n\n### Task 2: real\n"
 	p := mustParsePlan(t, src)
 	if len(p.Tasks) != 2 || p.Tasks[1].Label != "real" {
 		t.Fatalf("a fenced heading is not a task, got %v", depLists(p.Tasks))
@@ -458,16 +454,6 @@ func TestParsePlanFinalRejects(t *testing.T) {
 		if _, err := ParsePlan(src); err == nil {
 			t.Fatalf("%s: want an error", name)
 		}
-	}
-}
-
-func TestParsePlanFinalAfterTheFirstTaskIsTaskText(t *testing.T) {
-	p := mustParsePlan(t, "### Task 1: a\n**Final:** `not plan level`\n**Prototype:** x.html\ndo a\n")
-	if p.Final != "" || p.Prototype != "" {
-		t.Fatalf("Final and Prototype after the first task are task text, got %q / %q", p.Final, p.Prototype)
-	}
-	if !strings.Contains(p.Tasks[0].Description, "**Final:** `not plan level`") {
-		t.Fatalf("task text lost the line, got %q", p.Tasks[0].Description)
 	}
 }
 

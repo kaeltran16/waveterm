@@ -186,12 +186,12 @@ const HANDOFF_TIMEOUT_MS = 180_000;
 
 const tauriHandoff: Handoff = (data) => RpcApi.EffortAutoCommand(TabRpcClient, data, { timeout: HANDOFF_TIMEOUT_MS });
 
-// Hand off on a kickoff: the initiative takes the record first, so a refused hand off leaves the conductor still in its
-// kickoff with nothing to read; only once Arc holds it does the conductor hear it is approved and start working
+// Hand off on a kickoff: the initiative takes the record, and the server owes the conductor its approved line with
+// it, so a refused hand off leaves the conductor still in its kickoff, and one that lands is heard once even when
+// this call fails after it
 export async function handOffKickoff(
-    agent: AgentVM,
+    _agent: AgentVM,
     s: BrainstormState,
-    io: PromptIO = tauriPromptIO,
     handoff: Handoff = tauriHandoff
 ): Promise<void> {
     const f = s.file;
@@ -203,7 +203,6 @@ export async function handOffKickoff(
         throw new Error(blocked);
     }
     await handoff(handoffData(f.kickoff));
-    await sendBrainstorm(agent, { kind: "approved" }, io);
 }
 
 // the agent hears it is approved first, so a line that cannot be sent leaves the launcher closed. A run waiting

@@ -185,7 +185,8 @@ Everything you dispatch closes once it is finished, so attach every worker to it
 ## When things go wrong
 
 - **A held run, a failed quick run or a failed worker gets one retry**, except a land held by a merge conflict,
-  which you resolve yourself (the `held` line, below). Read its report (`wsh runs show <id>`), change the plan or
+  which you resolve yourself (the `held` line, below). A land held only because the checkout is busy or dirty is
+  not told to you: Arc lands it by itself once the checkout frees. Read its report (`wsh runs show <id>`), change the plan or
   the design where the report shows the cause, and start the chunk once more.
 - **A second failure parks the chunk** with both reports:
   `wsh effort chunk status <effort> "<label>" blocked --note "Parked: <why>. Runs <id8>, <id8>."`

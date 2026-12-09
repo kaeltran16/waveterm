@@ -67,9 +67,25 @@ func seedConductorTab(t *testing.T, oid string, meta waveobj.MetaMapType) (tabId
 	return tabId, "block:" + blockId
 }
 
+// seedWorkspace is a workspace in this Arc's store, holding tabIds.
+func seedWorkspace(t *testing.T, tabIds ...string) string {
+	t.Helper()
+	ctx := context.Background()
+	ws := &waveobj.Workspace{OID: uuid.NewString(), TabIds: tabIds}
+	if err := wstore.DBInsert(ctx, ws); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wstore.DBDelete(ctx, waveobj.OType_Workspace, ws.OID) })
+	return ws.OID
+}
+
 // autoEffort is an initiative in the mode, in state, with n chunks.
 func autoEffort(t *testing.T, a waveobj.EffortAutonomy, n int) *waveobj.Effort {
 	t.Helper()
+	if a.Conductor != "" && a.Workspace == "" {
+		// closed here: the close recorded the workspace its tab was in
+		a.Workspace = seedWorkspace(t)
+	}
 	e := &waveobj.Effort{Title: "Autonomous " + a.State, Autonomy: &a}
 	for i := range n {
 		e.Chunks = append(e.Chunks, waveobj.EffortChunk{Label: fmt.Sprintf("c%d", i+1), Status: "pending"})
@@ -184,7 +200,7 @@ func TestStartSwitchesAnExistingInitiativeIntoTheMode(t *testing.T) {
 }
 
 func TestHandoffOnTheBranchLanding(t *testing.T) {
-	stubConductor(t, nil)
+	_, posted := stubConductor(t, nil)
 	projectDir, execGit := newLandingRepo(t)
 	old := initiativeProjectPath
 	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
@@ -203,6 +219,10 @@ func TestHandoffOnTheBranchLanding(t *testing.T) {
 	if a.Done != "the done line" || a.NotDoing != "no rewrite" || a.FailedIf != "it is slow" {
 		t.Fatalf("held-to lines: done %q, notdoing %q, failedif %q", a.Done, a.NotDoing, a.FailedIf)
 	}
+	// the line the conductor's kickoff waits on, owed by the server so a client that fails after the hand off loses none
+	if !slices.Equal(*posted, []string{"brainstorm: approved"}) {
+		t.Fatalf("posted %q", *posted)
+	}
 	if a.Branch != "wave/"+key || a.Worktree != filepath.Join(orchestrate.WorktreeRoot(), key) {
 		t.Fatalf("branch %s tree %s", a.Branch, a.Worktree)
 	}
@@ -217,7 +237,7 @@ func TestHandoffOnTheBranchLanding(t *testing.T) {
 }
 
 func TestHandoffRefusalsMakeNoBranch(t *testing.T) {
-	stubConductor(t, nil)
+	_, posted := stubConductor(t, nil)
 	projectDir, execGit := newLandingRepo(t)
 	old := initiativeProjectPath
 	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
@@ -233,8 +253,8 @@ func TestHandoffRefusalsMakeNoBranch(t *testing.T) {
 			if err == nil {
 				t.Fatal("the hand off was accepted")
 			}
-			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Kickoff != "" || a.Done != "" {
-				t.Fatalf("a refused hand off left %+v", a)
+			if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff || a.Kickoff != "" || a.Done != "" || len(*posted) != 0 {
+				t.Fatalf("a refused hand off left %+v and posted %q", a, *posted)
 			}
 			if out := execGit("branch", "--list", "wave/init-*"); out != "" {
 				t.Fatalf("a refused hand off made %s", out)
@@ -338,16 +358,22 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 		workspace string
 		wantLine  string // "" when no new conductor starts
 		wantErr   string
+		elsewhere bool // the conductor runs on another machine: the line is owed to it there
 	}{
-		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", ""},
-		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", ""},
-		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", ""},
-		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE"},
+		{"resume", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "ws-1", "initiative: resumed", "", false},
+		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", false},
+		{"an action owing no line", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, effortauto.Action_Pause, "", "", "", false},
+		{"resume without a workspace", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto}, effortauto.Action_Resume, "", "", "EC-AUTO-WORKSPACE", false},
+		{"keep going, the conductor on another machine", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn}, effortauto.Action_KeepGoing, "ws-1", "initiative: check-in: keep going", "", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			starts, posted := stubConductor(t, nil)
 			c.a.Conductor, c.a.Harness = closed, "pi"
+			if c.elsewhere {
+				// a workspace this store does not have
+				c.a.Workspace = uuid.NewString()
+			}
 			e := autoEffort(t, c.a, 1)
 			err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: c.action, WorkspaceId: c.workspace})
 			if c.wantErr != "" {
@@ -363,9 +389,12 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := mustEffort(t, e.OID).Autonomy
-			if c.wantLine == "" {
+			if c.wantLine == "" || c.elsewhere {
 				if len(*starts) != 0 || a.Conductor != closed {
 					t.Fatalf("started %d conductors, conductor %q", len(*starts), a.Conductor)
+				}
+				if c.elsewhere && !slices.Equal(*posted, []string{c.wantLine}) {
+					t.Fatalf("posted %q", *posted)
 				}
 				return
 			}
@@ -379,6 +408,42 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 				t.Fatalf("posted %q", *posted)
 			}
 		})
+	}
+}
+
+// a line owed meanwhile opened a replacement (replaceLocked) while the press started a new conductor for its own line
+func TestAnAnswerLeavesAReplacementStartedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	_, posted := stubConductor(t, nil)
+	closed, replacement := "tab:"+uuid.NewString(), "tab:"+uuid.NewString()
+	paused := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, Conductor: closed, Harness: "pi"}
+	e := autoEffort(t, paused, 1)
+	var startedTab string
+	startConductor = func(ctx context.Context, oid, _, _, _ string) (string, error) {
+		startedTab, _ = seedConductorTab(t, oid, nil)
+		seedWorkspace(t, startedTab)
+		if err := effortstore.Update(ctx, oid, func(s *waveobj.Effort) error {
+			s.Autonomy.Conductor = replacement
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return startedTab, nil
+	}
+
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Resume, WorkspaceId: "ws-1"})
+	if !errors.Is(err, effortauto.ErrState) {
+		t.Fatalf("err = %v, want ErrState", err)
+	}
+	a := mustEffort(t, e.OID).Autonomy
+	if a.Conductor != replacement || a.State != waveobj.EffortAuto_Paused {
+		t.Fatalf("conductor %q in state %s, want the replacement %q kept and the resume not applied", a.Conductor, a.State, replacement)
+	}
+	if len(*posted) != 0 {
+		t.Fatalf("posted %q", *posted)
+	}
+	if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, startedTab); tab != nil {
+		t.Fatalf("the unrecorded new conductor %s stayed open", startedTab)
 	}
 }
 
@@ -774,6 +839,8 @@ func TestReopenGivesAClosedConductorBack(t *testing.T) {
 		{"its tab still open", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Session: "sess-1"}, "ws-1", false, ""},
 		{"closed before its session was recorded", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed}, "ws-1", false, "EC-AUTO-REOPEN"},
 		{"no workspace to open it in", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed, Session: "sess-1"}, "", false, "EC-AUTO-WORKSPACE"},
+		// its tab and the workspace it closed in are not in this store
+		{"another machine's", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Conductor: closed, Session: "sess-1", Workspace: uuid.NewString()}, "ws-1", false, "another machine"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -809,5 +876,114 @@ func TestReopenGivesAClosedConductorBack(t *testing.T) {
 				t.Fatalf("conductor %q in state %s, want the reopened tab and the state kept", a.Conductor, a.State)
 			}
 		})
+	}
+}
+
+// a line owed meanwhile opened a replacement (replaceLocked) while the press reopened the conductor closed at rest
+func TestReopenLeavesAReplacementStartedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, nil)
+	e := &waveobj.Effort{Title: "Replaced meanwhile", Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Session: "sess-1", Workspace: seedWorkspace(t)}}
+	if err := effortstore.Create(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	cleanupEffort(t, e.OID)
+	replacement := "tab:" + uuid.NewString()
+	var reopenedTab string
+	prev := reopenConductor
+	reopenConductor = func(ctx context.Context, oid, workspaceId string) (string, error) {
+		reopenedTab, _ = seedConductorTab(t, oid, nil)
+		seedWorkspace(t, reopenedTab)
+		if err := effortstore.Update(ctx, oid, func(s *waveobj.Effort) error {
+			s.Autonomy.Conductor = replacement
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return reopenedTab, nil
+	}
+	t.Cleanup(func() { reopenConductor = prev })
+
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Reopen, WorkspaceId: "ws-1"})
+	if !errors.Is(err, effortauto.ErrState) {
+		t.Fatalf("err = %v, want ErrState", err)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.Conductor != replacement {
+		t.Fatalf("conductor = %q, want the replacement %q kept", a.Conductor, replacement)
+	}
+	if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, reopenedTab); tab != nil {
+		t.Fatalf("the unrecorded reopened conductor %s stayed open", reopenedTab)
+	}
+}
+
+// the request's budget (5 s by default) runs out while the conductor's tab opens: the open runs on under its own bound
+// and is recorded, rather than failing with its record dropped
+func TestAConductorOpenOutlivesTheRequestBudget(t *testing.T) {
+	closed := "tab:" + uuid.NewString()
+	cases := []struct {
+		name   string
+		a      *waveobj.EffortAutonomy // nil: an ordinary initiative entering the mode
+		action string
+	}{
+		{"start", nil, effortauto.Action_Start},
+		{"resume, its tab closed", &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, Conductor: closed}, effortauto.Action_Resume},
+		{"reopen", &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Conductor: closed, Session: "sess-1"}, effortauto.Action_Reopen},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			stubConductor(t, nil)
+			ctx, spend := context.WithCancel(context.Background())
+			defer spend()
+			// the budget runs out mid-launch; a launch whose store writes then fail removes its tab, as launchTab does
+			launch := func(lctx context.Context) (string, error) {
+				spend()
+				if _, bounded := lctx.Deadline(); !bounded {
+					t.Error("the launch runs with no bound")
+				}
+				if err := lctx.Err(); err != nil {
+					return "", err
+				}
+				return uuid.NewString(), nil
+			}
+			prevStart, prevReopen := startConductor, reopenConductor
+			startConductor = func(lctx context.Context, _, _, _, _ string) (string, error) { return launch(lctx) }
+			reopenConductor = func(lctx context.Context, _, _ string) (string, error) { return launch(lctx) }
+			t.Cleanup(func() { startConductor, reopenConductor = prevStart, prevReopen })
+			var oid string
+			if c.a == nil {
+				e := &waveobj.Effort{Title: "Ordinary"}
+				if err := effortstore.Create(context.Background(), e); err != nil {
+					t.Fatal(err)
+				}
+				cleanupEffort(t, e.OID)
+				oid = e.OID
+			} else {
+				oid = autoEffort(t, *c.a, 1).OID
+			}
+
+			if _, err := (&WshServer{}).EffortAutoCommand(ctx, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: c.action, WorkspaceId: "ws-1"}); err != nil {
+				t.Fatal(err)
+			}
+			if a := mustEffort(t, oid).Autonomy; a == nil || a.Conductor == closed || !strings.HasPrefix(a.Conductor, "tab:") {
+				t.Fatalf("autonomy %+v, want the opened conductor recorded", a)
+			}
+		})
+	}
+}
+
+// Manual drops the record first, so a tab close the spent budget cut would leave a conductor nothing records
+func TestLeaveClosesTheConductorAfterTheRequestBudget(t *testing.T) {
+	stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 1)
+	tabId := strings.TrimPrefix(e.Autonomy.Conductor, "tab:")
+	seedWorkspace(t, tabId)
+	spent, spend := context.WithCancel(context.Background())
+	spend()
+
+	if _, err := (&WshServer{}).EffortAutoCommand(spent, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Leave}); err != nil {
+		t.Fatal(err)
+	}
+	if tab, _ := wstore.DBGet[*waveobj.Tab](context.Background(), tabId); tab != nil {
+		t.Fatalf("the conductor's tab %s stayed open", tabId)
 	}
 }
