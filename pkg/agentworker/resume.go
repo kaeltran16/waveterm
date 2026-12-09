@@ -15,6 +15,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -149,7 +150,7 @@ func loadAgent(ctx context.Context, tabId string) (*waveobj.Tab, *waveobj.Block,
 // admitAndStart asks the memory gate for the block and starts it with args and the extra meta, releasing the claim
 // when the start fails.
 func admitAndStart(ctx context.Context, tabId string, block *waveobj.Block, args []string, extra waveobj.MetaMapType) error {
-	claim, err := Admit(block.Meta.GetString(waveobj.MetaKey_CmdCwd, ""), tabId)
+	claim, err := Admit(block.Meta.GetString(waveobj.MetaKey_CmdCwd, ""), tabId, memgate.RoleWorker)
 	if err != nil {
 		return err
 	}

@@ -407,10 +407,13 @@ func TestPeakRecordedOnClose(t *testing.T) {
 	k := Key{"c:\\proj", RoleWorker}
 	o := block("a")
 	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "a", RoleWorker, ""}, Owner: o})
-	onJobClosed(o, 5*gib)
+	onJobClosed(o, jobobject.JobStats{Peak: 5 * gib, CPU: 5 * time.Second, Wall: 10 * time.Second})
 	flush()
 	if got := Estimate(k); got != 5*gib {
 		t.Fatalf("estimate after close = %d, want the 5 GiB peak", got)
+	}
+	if got := EstimateMillicores(k); got != 500 {
+		t.Fatalf("cores after a close at 5 s CPU over 10 s wall = %d, want 500 millicores", got)
 	}
 	if !c.released {
 		t.Fatal("a block claim stayed in the book after its job closed")
@@ -422,9 +425,9 @@ func TestPeakRecordedOnClose(t *testing.T) {
 	for range 2 {
 		mustAdmit(t, Request{Key: k2, Tag: Tag{"r1", "b", RoleReviewer, ""}, Owner: o2})
 	}
-	onJobClosed(o2, 2*gib)
-	onJobClosed(o2, 4*gib)
-	onJobClosed(o2, 9*gib) // no bind left for it
+	onJobClosed(o2, jobobject.JobStats{Peak: 2 * gib})
+	onJobClosed(o2, jobobject.JobStats{Peak: 4 * gib})
+	onJobClosed(o2, jobobject.JobStats{Peak: 9 * gib}) // no bind left for it
 	flush()
 	if got := Estimate(k2); got != 3*gib {
 		t.Fatalf("estimate after two closes = %d, want the median of 2 and 4 GiB", got)
@@ -433,13 +436,16 @@ func TestPeakRecordedOnClose(t *testing.T) {
 	var buf bytes.Buffer
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-	onJobClosed(block("never-bound"), 7*gib)
+	onJobClosed(block("never-bound"), jobobject.JobStats{Peak: 7 * gib, CPU: time.Second, Wall: time.Second})
 	flush()
 	if buf.Len() != 0 {
 		t.Fatalf("a close for an owner no claim bound logged: %s", buf.String())
 	}
 	if got := Estimate(k); got != 5*gib {
 		t.Fatalf("a close for an unbound owner changed the estimate to %d", got)
+	}
+	if got := EstimateMillicores(k); got != 500 {
+		t.Fatalf("a close for an unbound owner changed the cores to %d", got)
 	}
 }
 
@@ -453,7 +459,7 @@ func TestPeakRecordedAfterEarlyRelease(t *testing.T) {
 	if n := LiveClaimsForTest(); n != 0 {
 		t.Fatalf("book holds %d claims after ReleaseOwner", n)
 	}
-	onJobClosed(o, 6*gib)
+	onJobClosed(o, jobobject.JobStats{Peak: 6 * gib})
 	flush()
 	if got := Estimate(k); got != 6*gib {
 		t.Fatalf("estimate after a close past the release = %d, want the 6 GiB peak", got)

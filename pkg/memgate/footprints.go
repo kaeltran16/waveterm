@@ -18,7 +18,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
-// Key is what a learned peak is kept under: the project's main checkout and a role or plan command.
+// Key is what a learned peak and average cores are kept under: the project's main checkout and a role or plan command.
 type Key struct{ Project, Role string }
 
 const (
@@ -26,6 +26,18 @@ const (
 	// a spike ages out after this many later trees; the estimate is the median of what is kept
 	keepPeaks = 8
 )
+
+// defaultMillicores is the estimate of a role's average cores with no history. A Verify, Check or Final runs the
+// test suites and the typecheck, which use several cores for their whole life.
+var defaultMillicores = map[string]uint64{
+	RoleWorker:   1000,
+	RoleReviewer: 500,
+	"Verify":     4000,
+	"Check":      4000,
+	"Final":      4000,
+}
+
+const defaultMillicoresOther = 1000
 
 // defaultPeaks is the estimate of a role with no history. A worker's is its claude (~0.7 GB) plus the largest test
 // peak measured in this repo (the typecheck, 2.8 GB).
@@ -43,6 +55,8 @@ type footprintEntry struct {
 	Project string   `json:"project"`
 	Role    string   `json:"role"`
 	Peaks   []uint64 `json:"peaks"`
+	// a file written before the cores were learned has none
+	Cores []uint64 `json:"cores,omitempty"`
 }
 
 var store = struct {
@@ -50,6 +64,7 @@ var store = struct {
 	dir    string // "" = the wave data dir
 	loaded bool
 	peaks  map[Key][]uint64
+	cores  map[Key][]uint64 // average cores of a closed tree, in millicores
 }{}
 
 // Estimate is the memory a tree of k is expected to peak at: the median of its last recorded peaks, so one outlier
@@ -63,6 +78,26 @@ func Estimate(k Key) uint64 {
 		return defaultPeak(k.Role)
 	}
 	return median(peaks)
+}
+
+// EstimateMillicores is the cores a tree of k is expected to use over its life, in millicores: the median of its last
+// recorded averages, or the role's default with no history.
+func EstimateMillicores(k Key) uint64 {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	loadLocked()
+	cores := store.cores[k]
+	if len(cores) == 0 {
+		return defaultMillicoresFor(k.Role)
+	}
+	return median(cores)
+}
+
+func defaultMillicoresFor(role string) uint64 {
+	if m, ok := defaultMillicores[role]; ok {
+		return m
+	}
+	return defaultMillicoresOther
 }
 
 // median of an even count is the mean of the two middle values.
@@ -84,20 +119,39 @@ func defaultPeak(role string) uint64 {
 
 // Record keeps peak as k's latest and writes the store. A 0 peak (no job support, or a failed read) is ignored.
 func Record(k Key, peak uint64) {
-	if peak == 0 {
+	record(k, peak, 0)
+}
+
+// RecordMillicores keeps millicores as k's latest average and writes the store. 0 is ignored, like Record's.
+func RecordMillicores(k Key, millicores uint64) {
+	record(k, 0, millicores)
+}
+
+// record keeps each non-zero value and writes the store once.
+func record(k Key, peak, millicores uint64) {
+	if peak == 0 && millicores == 0 {
 		return
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	loadLocked()
-	peaks := append(store.peaks[k], peak)
-	if len(peaks) > keepPeaks {
-		peaks = slices.Clone(peaks[len(peaks)-keepPeaks:])
-	}
-	store.peaks[k] = peaks
+	keepLatest(store.peaks, k, peak)
+	keepLatest(store.cores, k, millicores)
 	if err := saveLocked(); err != nil {
 		log.Printf("memgate: writing %s: %v", footprintsPathLocked(), err)
 	}
+}
+
+// keepLatest appends v to k's history, keeping the last keepPeaks. 0 is skipped.
+func keepLatest(history map[Key][]uint64, k Key, v uint64) {
+	if v == 0 {
+		return
+	}
+	vs := append(history[k], v)
+	if len(vs) > keepPeaks {
+		vs = slices.Clone(vs[len(vs)-keepPeaks:])
+	}
+	history[k] = vs
 }
 
 func footprintsPathLocked() string {
@@ -116,6 +170,7 @@ func loadLocked() {
 	}
 	store.loaded = true
 	store.peaks = make(map[Key][]uint64)
+	store.cores = make(map[Key][]uint64)
 	path := footprintsPathLocked()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -131,14 +186,23 @@ func loadLocked() {
 		return
 	}
 	for _, e := range entries {
-		store.peaks[Key{e.Project, e.Role}] = e.Peaks
+		k := Key{e.Project, e.Role}
+		store.peaks[k] = e.Peaks
+		store.cores[k] = e.Cores
 	}
 }
 
 func saveLocked() error {
-	entries := make([]footprintEntry, 0, len(store.peaks))
-	for k, peaks := range store.peaks {
-		entries = append(entries, footprintEntry{Project: k.Project, Role: k.Role, Peaks: peaks})
+	keys := make(map[Key]struct{}, len(store.peaks))
+	for k := range store.peaks {
+		keys[k] = struct{}{}
+	}
+	for k := range store.cores {
+		keys[k] = struct{}{}
+	}
+	entries := make([]footprintEntry, 0, len(keys))
+	for k := range keys {
+		entries = append(entries, footprintEntry{Project: k.Project, Role: k.Role, Peaks: store.peaks[k], Cores: store.cores[k]})
 	}
 	slices.SortFunc(entries, func(a, b footprintEntry) int {
 		return cmp.Or(cmp.Compare(a.Project, b.Project), cmp.Compare(a.Role, b.Role))
@@ -159,10 +223,10 @@ func SetStoreDirForTest(dir string) (restore func()) {
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	old := store.dir
-	store.dir, store.loaded, store.peaks = dir, false, nil
+	store.dir, store.loaded, store.peaks, store.cores = dir, false, nil, nil
 	return func() {
 		store.mu.Lock()
 		defer store.mu.Unlock()
-		store.dir, store.loaded, store.peaks = old, false, nil
+		store.dir, store.loaded, store.peaks, store.cores = old, false, nil, nil
 	}
 }

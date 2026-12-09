@@ -433,11 +433,11 @@ func TestCloseHookGetsPeak(t *testing.T) {
 	type call struct {
 		owner   Owner
 		rootPid int
-		peak    uint64
+		stats   JobStats
 	}
 	var calls []call
-	SetCloseHook(func(o Owner, rootPid int, peak uint64) {
-		calls = append(calls, call{o, rootPid, peak})
+	SetCloseHook(func(o Owner, rootPid int, stats JobStats) {
+		calls = append(calls, call{o, rootPid, stats})
 	})
 	defer SetCloseHook(nil)
 
@@ -455,8 +455,48 @@ func TestCloseHookGetsPeak(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("hook fired %d times, want 1: %+v", len(calls), calls)
 	}
-	if c := calls[0]; c.owner != o || c.rootPid != cmd.Process.Pid || c.peak < allocBytes {
+	if c := calls[0]; c.owner != o || c.rootPid != cmd.Process.Pid || c.stats.Peak < allocBytes {
 		t.Fatalf("hook got %+v, want owner %+v, root %d, peak >= %d", c, o, cmd.Process.Pid, allocBytes)
+	}
+	if c := calls[0]; c.stats.CPU <= 0 {
+		t.Fatalf("hook stats %+v: want cpu > 0 for a child that allocated 256 MiB", c.stats)
+	}
+}
+
+// a child busy on one core for the job's whole registered life: its CPU time is on the order of its wall time (a
+// loaded machine gives it less than all of it)
+func TestCloseHookGetsCPUAndWallOfASpinningTree(t *testing.T) {
+	var got JobStats
+	SetCloseHook(func(_ Owner, _ int, s JobStats) { got = s })
+	defer SetCloseHook(nil)
+
+	cmd, err := helperCmd("spin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting spinner: %v", err)
+	}
+	t.Cleanup(func() {
+		cmd.Process.Kill()
+		cmd.Wait()
+	})
+	job, err := Attach(cmd.Process)
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	Register(job, cmd.Process.Pid, Owner{Kind: OwnerKind_Block, Id: "test-cpu-stats"})
+	time.Sleep(2 * cpuSampleWindow)
+	u, ok := findUsage(Owner{Kind: OwnerKind_Block, Id: "test-cpu-stats"})
+	if !ok || u.CPU < cpuSampleWindow/2 {
+		t.Fatalf("live usage CPU = %v (found %v), want at least half the %v the spinner has run", u.CPU, ok, 2*cpuSampleWindow)
+	}
+	Close(job)
+	if got.Wall < 2*cpuSampleWindow {
+		t.Fatalf("wall = %v, want at least the %v the job was registered", got.Wall, 2*cpuSampleWindow)
+	}
+	if got.CPU < cpuSampleWindow/2 || got.CPU > got.Wall*2 {
+		t.Fatalf("cpu = %v for wall %v: a spinning single-thread child should use on the order of its wall time", got.CPU, got.Wall)
 	}
 }
 

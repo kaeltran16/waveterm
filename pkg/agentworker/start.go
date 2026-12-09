@@ -184,7 +184,7 @@ func launchTab(ctx context.Context, l tabLaunch) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	claim, err := Admit(l.cwd, tabId)
+	claim, err := Admit(l.cwd, tabId, memgate.RoleWorker)
 	if err != nil {
 		removeTab(ctx, workspaceId, tabId)
 		return "", err

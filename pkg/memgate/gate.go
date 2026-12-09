@@ -21,6 +21,15 @@ import (
 const (
 	RoleWorker   = "worker"
 	RoleReviewer = "reviewer"
+	// RoleLead is a session that lives as long as its run and mostly waits: a goal run's lead, a design-first run's
+	// design session. Its claim reserves cores only while it starts, and its close records under its own key.
+	RoleLead = "lead"
+)
+
+// the resources the gate admits on; a Shortfall and a held Event name the one that was short
+const (
+	ResourceMemory = "memory"
+	ResourceCPU    = "cpu"
 )
 
 const (
@@ -43,10 +52,13 @@ type Holder struct {
 }
 
 // Shortfall is what a refusal reports: the free memory the gate saw, the request's estimate, and the claims that
-// hold memory, largest first.
+// hold memory, largest first. Resource is the one that was short (ResourceMemory or ResourceCPU); the millicore
+// fields are the free and needed cores when it was ResourceCPU.
 type Shortfall struct {
-	Free, Need uint64
-	Holders    []Holder
+	Free, Need                     uint64
+	Resource                       string
+	FreeMillicores, NeedMillicores uint64
+	Holders                        []Holder
 }
 
 type Request struct {
@@ -65,12 +77,15 @@ const (
 )
 
 type Event struct {
-	Kind   EventKind
-	Tag    Tag
-	Free   uint64 // bytes the gate saw free: available less what starting claims owe
-	Need   uint64 // bytes: held, the request's estimate; paused, the high watermark
-	Reason string // resumed: memory | limit | exited
-	Ms     int64  // admitted: time held; resumed: time paused
+	Kind EventKind
+	Tag  Tag
+	Free uint64 // bytes the gate saw free: available less what starting claims owe
+	Need uint64 // bytes: held, the request's estimate; paused, the high watermark
+	// held: the resource that was short, and for ResourceCPU the cores free and needed, in millicores
+	Resource                       string
+	FreeMillicores, NeedMillicores uint64
+	Reason                         string // resumed: memory | limit | exited
+	Ms                             int64  // admitted: time held; resumed: time paused
 }
 
 // Claim is an admitted tree's place in the book. It counts its need against available memory only while it starts.

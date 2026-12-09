@@ -6,6 +6,7 @@ package memgate
 import (
 	"context"
 	"log"
+	"math"
 	"slices"
 	"time"
 
@@ -56,7 +57,7 @@ var loop struct {
 
 // StartLoop installs the jobobject close hook and reconciles the book every 2 s until ctx ends.
 func StartLoop(ctx context.Context) {
-	setCloseHook(func(o jobobject.Owner, _ int, peak uint64) { onJobClosed(o, peak) })
+	setCloseHook(func(o jobobject.Owner, _ int, s jobobject.JobStats) { onJobClosed(o, s) })
 	go func() {
 		ticker := time.NewTicker(loopTick)
 		defer ticker.Stop()
@@ -278,6 +279,14 @@ func resumeOldestLocked(avail uint64, t time.Time) {
 	}
 }
 
+// millicores is the average cores the closed job used, 0 when either time is unknown.
+func millicores(s jobobject.JobStats) uint64 {
+	if s.CPU <= 0 || s.Wall <= 0 {
+		return 0
+	}
+	return uint64(math.Round(float64(s.CPU) / float64(s.Wall) * 1000))
+}
+
 func resumeLocked(c *Claim, reason string, avail uint64, t time.Time) {
 	if err := resumeJob(c.owner); err != nil {
 		// Resume closes every kept handle whatever fails, so the tree is no longer held paused by us
@@ -291,14 +300,14 @@ func endPauseLocked(c *Claim, reason string, avail uint64, t time.Time) {
 	emitLocked(Event{Kind: EventResumed, Tag: c.tag, Free: avail, Reason: reason, Ms: t.Sub(c.pausedAt).Milliseconds()})
 }
 
-// onJobClosed records the closed job's peak under its owner's key, releases a block-owned claim and ends its pause.
+// onJobClosed records the closed job's peak and average cores under its owner's key, releases a block-owned claim and ends its pause.
 // Close has already released the suspended handles; a plan command's claim is its caller's to release.
-func onJobClosed(o jobobject.Owner, peak uint64) {
+func onJobClosed(o jobobject.Owner, s jobobject.JobStats) {
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	if k, ok := takeKeyLocked(o); ok && peak > 0 {
+	if k, ok := takeKeyLocked(o); ok {
 		// Close runs on a block's exit path or plancmd's cleanup: never hold it on the file write
-		enqueue(func() { Record(k, peak) })
+		enqueue(func() { record(k, s.Peak, millicores(s)) })
 	}
 	for c := range book.claims {
 		if !c.bound || c.owner != o {

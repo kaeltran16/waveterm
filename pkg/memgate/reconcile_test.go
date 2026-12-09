@@ -525,13 +525,13 @@ func TestCloseReleasesBlockClaims(t *testing.T) {
 	tickN(m, 1)
 
 	m.gone(w)
-	onJobClosed(w, 0)
+	onJobClosed(w, jobobject.JobStats{})
 	if got := LiveClaimsForTest(); got != 1 {
 		t.Fatalf("%d live claims after the block closed, want only the plan command's", got)
 	}
 
 	// a plan command's claim is its caller's to release
-	onJobClosed(verify, 0)
+	onJobClosed(verify, jobobject.JobStats{})
 	if got := LiveClaimsForTest(); got != 1 {
 		t.Fatalf("%d live claims after the plan command's job closed, want 1", got)
 	}
@@ -648,7 +648,7 @@ func TestPausedTreeExit(t *testing.T) {
 	tickN(m, 2) // pauses c, then b
 
 	m.gone(c)
-	onJobClosed(c, 0)
+	onJobClosed(c, jobobject.JobStats{})
 	resumed := rec.ofKind(EventResumed)
 	if len(resumed) != 1 || resumed[0].Reason != ReasonExited || resumed[0].Tag.TaskId != "c" {
 		t.Fatalf("resumed events after a paused tree closed: %+v", resumed)
@@ -774,7 +774,7 @@ func TestNeverSeenClaimForgetsItsKey(t *testing.T) {
 	if LiveClaimsForTest() != 0 || !kept {
 		t.Fatalf("after a seen job left live usage: %d claims, key kept %v; want 0 and true", LiveClaimsForTest(), kept)
 	}
-	onJobClosed(o, 5*gib)
+	onJobClosed(o, jobobject.JobStats{Peak: 5 * gib})
 	flush()
 	book.mu.Lock()
 	n = len(book.ownerKeys)
