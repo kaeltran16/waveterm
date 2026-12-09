@@ -408,17 +408,31 @@ const uuidLine = (i: number) => JSON.stringify({ uuid: `u${i}` });
 const uuidLines = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => uuidLine(from + k));
 const uuidsOf = (records: unknown[]) => records.map((r: any) => r?.uuid);
 
-describe("mergeFullRead", () => {
-    it("keeps the full read in file order and adds only the streamed records it does not hold", async () => {
-        const { mergeFullRead } = await import("./livetranscript");
-        const full = [{ uuid: "a" }, { uuid: "b" }, { uuid: "c" }];
-        const during = [{ uuid: "c" }, { uuid: "d" }, { uuid: "e" }];
-        expect(uuidsOf(mergeFullRead(full, during))).toEqual(["a", "b", "c", "d", "e"]);
-    });
+// a queue-operation record carries no uuid
+const queueLine = JSON.stringify({
+    type: "queue-operation",
+    operation: "enqueue",
+    timestamp: "2026-12-09T09:00:00.000Z",
+});
 
-    it("returns the full read alone when nothing streamed during it", async () => {
+describe("mergeFullRead", () => {
+    it.each([
+        {
+            name: "adds only the streamed lines it does not hold",
+            full: ["a", "b", "c"],
+            during: ["c", "d", "e"],
+            want: ["a", "b", "c", "d", "e"],
+        },
+        { name: "returns the full read alone when nothing streamed during it", full: ["a"], during: [], want: ["a"] },
+        {
+            name: "drops a uuid-less line the read holds",
+            full: ["a", queueLine],
+            during: [queueLine, "b"],
+            want: ["a", queueLine, "b"],
+        },
+    ])("keeps the full read in file order and $name", async ({ full, during, want }) => {
         const { mergeFullRead } = await import("./livetranscript");
-        expect(uuidsOf(mergeFullRead([{ uuid: "a" }], []))).toEqual(["a"]);
+        expect(mergeFullRead(full, during)).toEqual(want);
     });
 });
 
@@ -533,13 +547,14 @@ describe("showEarlierTranscript", () => {
     it("drops a record the read already holds from a chunk that lands after the read", async () => {
         const t = await setup("earlier-late");
         void t.live.showEarlierTranscript("earlier-late");
-        // u400 was written before the read's snapshot, but its chunk lost the race to the read's response
-        fullReads[0].resolve(uuidLines(0, 401));
+        // u400 and the queue line were written before the read's snapshot, but their chunk lost the race to the read's
+        // response
+        fullReads[0].resolve([...uuidLines(0, 401), queueLine]);
         await settle();
-        t.feed.push([uuidLine(400), uuidLine(401)]);
+        t.feed.push([uuidLine(400), queueLine, uuidLine(401)]);
         await settle();
-        expect(uuidsOf(t.projected()).slice(-3)).toEqual(["u399", "u400", "u401"]);
-        expect(t.projected()).toHaveLength(402);
+        expect(uuidsOf(t.projected()).slice(-4)).toEqual(["u399", "u400", undefined, "u401"]);
+        expect(t.projected()).toHaveLength(403);
         t.live.stopTranscriptStream("earlier-late");
     });
 

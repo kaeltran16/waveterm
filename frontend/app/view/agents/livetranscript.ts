@@ -56,24 +56,23 @@ interface StreamHandle {
     records: TranscriptRecord[];
     // the records hold the file from its first line, so retention is not capped
     whole: boolean;
-    // records streamed while a whole-file read is in flight; null when none is
-    during: TranscriptRecord[] | null;
+    // raw lines streamed while a whole-file read is in flight; null when none is
+    during: string[] | null;
     // the entries head trims dropped since the stream opened (entryBase)
     base: number;
-    // the uuids at the end of a whole-file read: a chunk the server sent after the read's response can repeat its lines
-    readTail: Set<unknown> | null;
+    // the raw lines at the end of a whole-file read: a chunk the server sent after the read's response can repeat them
+    readTail: Set<string> | null;
     // untrimmed: the entry count before this chunk's trim, which the trimmed projection's count is short of
     publish: (untrimmed?: number) => void;
 }
 const streams = new Map<string, StreamHandle>();
 
-const uuidOf = (r: TranscriptRecord): unknown => (r as { uuid?: unknown } | null)?.uuid;
-
-// A whole-file read followed by the records streamed while it ran: those the read already holds (by uuid) are not
-// added twice. A record with no uuid cannot be matched, so it is kept.
-export function mergeFullRead(full: TranscriptRecord[], during: TranscriptRecord[]): TranscriptRecord[] {
-    const seen = new Set(full.map(uuidOf).filter((u) => u != null));
-    return [...full, ...during.filter((r) => uuidOf(r) == null || !seen.has(uuidOf(r)))];
+// A whole-file read followed by the lines streamed while it ran: those the read already holds are not added twice.
+// Lines match by text, since every record carries its own timestamp; a uuid would miss the records that have none
+// (queue-operation), whose repeats corrupt the waiting queue.
+export function mergeFullRead(full: string[], during: string[]): string[] {
+    const seen = new Set(full);
+    return [...full, ...during.filter((l) => !seen.has(l))];
 }
 
 function setEarlier(id: string, value: EarlierTurns | null): void {
@@ -162,12 +161,12 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
                 if (lines.length === 0) {
                     continue;
                 }
-                let added = parseTranscriptLines(lines);
                 if (handle.readTail != null) {
-                    added = added.filter((r) => !handle.readTail!.has(uuidOf(r)));
+                    const readTail = handle.readTail;
+                    lines = lines.filter((l) => !readTail.has(l));
                 }
-                handle.records.push(...added);
-                handle.during?.push(...added);
+                handle.records.push(...parseTranscriptLines(lines));
+                handle.during?.push(...lines);
                 let untrimmed: number | undefined;
                 if (!handle.whole && handle.records.length > MAX_RETAINED_LINES) {
                     untrimmed = projector.projectRecords(handle.records).length;
@@ -223,18 +222,13 @@ export async function showEarlierTranscript(id: string): Promise<void> {
         if (streams.get(id) !== handle) {
             return;
         }
-        const full = parseTranscriptLines(rtn?.lines ?? []);
-        handle.records = mergeFullRead(full, handle.during);
+        const full = rtn?.lines ?? [];
+        handle.records = parseTranscriptLines(mergeFullRead(full, handle.during));
         handle.whole = true;
         handle.base = 0;
         // a line written just before the read's snapshot can still arrive in a chunk after its response; only the
         // read's last lines can be such a line, so the set stays small
-        handle.readTail = new Set(
-            full
-                .slice(-STREAM_TAIL_LINES)
-                .map(uuidOf)
-                .filter((u) => u != null)
-        );
+        handle.readTail = new Set(full.slice(-STREAM_TAIL_LINES));
         // one batch with the entries, so the view remounts its feed on the render that brings the earlier rows
         handle.publish();
         setEarlier(id, "shown");
