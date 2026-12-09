@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -134,6 +135,8 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 			return "", err
 		}
 		a.State, a.Landing, a.Baseline, a.HandoffTs = waveobj.EffortAuto_Auto, f.Landing, f.Chunks, f.Now
+		// the line the conductor's kickoff waits on; owed here so a client that fails after the hand off loses none
+		return brainstormcheck.LineApproved, nil
 	case Action_Pause:
 		a.State, a.PausedFrom, a.PausedTs = waveobj.EffortAuto_Paused, a.State, f.Now
 	case Action_Resume:

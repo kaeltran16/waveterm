@@ -69,6 +69,7 @@ import {
     isPeekable,
     landOnBoardsFrom,
     openAddress,
+    openAfter,
     openBoardAsk,
     openOrPeek,
     openOrPeekAddress,
@@ -665,6 +666,51 @@ describe("a newer open", () => {
         expect(hubTabs()).toEqual({
             tabs: [HISTORY, { kind: "initiative", effortId: "e-1" }],
             active: "initiative:e-1",
+        });
+    });
+
+    // Go to it on a closed conductor waits for the reopened tab to reach the roster
+    describe("an open waiting for its target", () => {
+        const agentListed = (model: AgentsViewModel, id: string) =>
+            globalStore.set(model.agentsAtom as PrimitiveAtom<AgentVM[]>, [
+                { id, name: id, task: "", state: "working", blockId: `block-${id}` } as AgentVM,
+            ]);
+
+        it("lands once the wait ends with nothing done meanwhile", async () => {
+            const model = makeModel();
+            const wait = deferred<OpenTarget & { kind: "agent" }>();
+            const opening = openAfter(model, () => wait.promise);
+            agentListed(model, "t1");
+            wait.resolve({ kind: "agent", tabId: "t1" });
+            expect(await opening).toEqual({ ok: true });
+            expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+            expect(globalStore.get(model.focusIdAtom)).toBe("t1");
+        });
+
+        it.each([
+            {
+                name: "an open made during the wait",
+                meanwhile: async (model: AgentsViewModel) => {
+                    rpc.EffortGetCommand.mockResolvedValue({ effort: { oid: "e-1" } });
+                    expect(await openAddress(model, "effort:e-1")).toEqual({ ok: true });
+                },
+            },
+            {
+                name: "a surface switched to during the wait",
+                meanwhile: async (model: AgentsViewModel) => globalStore.set(model.surfaceAtom, "files"),
+            },
+        ])("is superseded by $name, and jumps nowhere", async ({ meanwhile }) => {
+            const model = makeModel();
+            const wait = deferred<OpenTarget & { kind: "agent" }>();
+            const opening = openAfter(model, () => wait.promise);
+            await meanwhile(model);
+            const surface = globalStore.get(model.surfaceAtom);
+            agentListed(model, "t1");
+            wait.resolve({ kind: "agent", tabId: "t1" });
+            expect(await opening).toEqual({ ok: false, reason: "superseded", message: "" });
+            expect(globalStore.get(model.surfaceAtom)).toBe(surface);
+            expect(globalStore.get(model.focusIdAtom)).toBeUndefined();
+            expect(pushToast).not.toHaveBeenCalled();
         });
     });
 

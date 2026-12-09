@@ -33,7 +33,7 @@ func TestApplyAllowedTransitions(t *testing.T) {
 		owe    string
 	}{
 		{"hand off", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, Action_Handoff, handoff,
-			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch, Baseline: 6, HandoffTs: now}, ""},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch, Baseline: 6, HandoffTs: now}, "brainstorm: approved"},
 		{"pause the kickoff", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, Action_Pause, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Kickoff, PausedTs: now}, ""},
 		{"pause auto", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, Action_Pause, Facts{Now: now},

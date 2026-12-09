@@ -144,6 +144,34 @@ export async function openTarget(
     const current = nextOpen();
     // the peek still loading is superseded, so its spinner goes back to whatever it replaced
     clearLoadingPeek();
+    return landAndReport(model, target, current, report, caller);
+}
+
+// An open whose target is there only after a wait (a conductor tab the server is reopening, listed once its first
+// status arrives) takes its number before the wait, so an open the user makes meanwhile supersedes it, as does a
+// surface they switch to. A wait that throws opens nothing and throws on.
+export async function openAfter(
+    model: AgentsViewModel,
+    ready: () => Promise<Exclude<OpenTarget, NoteTarget>>,
+    report: ReportOpen = toast
+): Promise<OpenResult> {
+    const current = nextOpen();
+    clearLoadingPeek();
+    const surface = globalStore.get(model.surfaceAtom);
+    const target = await ready();
+    if (!current() || globalStore.get(model.surfaceAtom) !== surface) {
+        return SUPERSEDED;
+    }
+    return landAndReport(model, target, current, report);
+}
+
+async function landAndReport(
+    model: AgentsViewModel,
+    target: Exclude<OpenTarget, NoteTarget>,
+    current: () => boolean,
+    report: ReportOpen,
+    caller?: Caller
+): Promise<OpenResult> {
     let result: OpenResult;
     try {
         result = await land(model, target, current, caller);

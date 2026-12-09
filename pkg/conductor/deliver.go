@@ -325,6 +325,21 @@ func hostedHere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
 	return err == nil && ws != nil
 }
 
+// Elsewhere reports a conductor another machine runs: neither its tab nor the workspace its tab last closed in (every
+// close records it, tabClosed) is in this Arc's store. Reopening or replacing it here would resume a session this
+// machine lacks and take the record from the live one.
+func Elsewhere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
+	if hostedHere(ctx, a) {
+		return false
+	}
+	if a.Workspace == "" {
+		// a record whose first conductor has not started yet is no machine's
+		return a.Conductor != ""
+	}
+	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, a.Workspace)
+	return err != nil || ws == nil
+}
+
 // replaceLocked opens a new conductor carrying the lines owed, which then leave Pending. On a refusal they stay owed
 // and the next tick tries again.
 func replaceLocked(ctx context.Context, e *waveobj.Effort) {

@@ -469,37 +469,29 @@ describe("handOffKickoff", () => {
         return { ...STATE, file };
     };
 
-    it("hands the record to the initiative, then tells the agent it is approved, with no launcher", async () => {
+    // the server owes the conductor its approved line with the hand off, so it hears it once even when the client fails
+    it("hands the record to the initiative and types nothing to the agent, with no launcher", async () => {
         const model = fakeModel();
-        const io = fakeIO();
         const asked: CommandEffortAutoData[] = [];
-        await handOffKickoff(AGENT, kickoffState(), io, async (d) => {
-            asked.push(d);
-            expect(io.sent).toEqual([]);
-        });
+        await handOffKickoff(AGENT, kickoffState(), async (d) => void asked.push(d));
         expect(asked).toEqual([
             { effortoid: "e-1", action: "handoff", landing: "main", done: "D", notdoing: "N", failedif: "F" },
         ]);
-        expect(io.sent).toEqual([["blk-1", "brainstorm: approved"]]);
         expect(globalStore.get(newRunPrefillAtom)).toBeNull();
         expect(globalStore.get(model.newRunOpenAtom)).toBe(false);
     });
 
-    it("a refused hand off throws its reason and tells the agent nothing", async () => {
-        const io = fakeIO();
+    it("a refused hand off throws its reason", async () => {
         const refuse = async () => {
             throw new Error("initiative has no chunks");
         };
-        await expect(handOffKickoff(AGENT, kickoffState(), io, refuse)).rejects.toThrow("no chunks");
-        expect(io.sent).toEqual([]);
+        await expect(handOffKickoff(AGENT, kickoffState(), refuse)).rejects.toThrow("no chunks");
     });
 
     it("refuses before asking while the landing is unanswered", async () => {
-        const io = fakeIO();
         const asked: unknown[] = [];
-        await expect(handOffKickoff(AGENT, kickoffState(null), io, async (d) => void asked.push(d))).rejects.toThrow();
+        await expect(handOffKickoff(AGENT, kickoffState(null), async (d) => void asked.push(d))).rejects.toThrow();
         expect(asked).toEqual([]);
-        expect(io.sent).toEqual([]);
     });
 });
 

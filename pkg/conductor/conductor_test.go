@@ -284,6 +284,10 @@ func TestClosingTheConductorsTab(t *testing.T) {
 			if open := e.Autonomy.Conductor == "" && e.Autonomy.Workspace == ws.OID; open != c.wantOpen {
 				t.Fatalf("conductor %q, workspace %q: open to a new conductor = %v, want %v", e.Autonomy.Conductor, e.Autonomy.Workspace, open, c.wantOpen)
 			}
+			// every close records it, telling a conductor closed here from another machine's; a stale tab's is not the initiative's
+			if want := map[bool]string{false: ws.OID, true: ""}[c.replaced]; e.Autonomy.Workspace != want {
+				t.Fatalf("workspace = %q, want %q", e.Autonomy.Workspace, want)
+			}
 			// kept so the closed conductor can be reopened; a stale tab's session is not the initiative's
 			if want := map[bool]string{false: "sess-" + s.oid[:8], true: ""}[c.replaced]; e.Autonomy.Session != want {
 				t.Fatalf("session = %q, want %q", e.Autonomy.Session, want)

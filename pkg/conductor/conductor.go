@@ -168,29 +168,33 @@ func tabClosed(ctx context.Context, tabId string) {
 		return
 	}
 	ref := waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
-	workspaceId, sessionId := "", ""
+	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
+	if err != nil {
+		log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
+	}
+	sessionId, rest := "", false
 	// mu is not held: a delivery that starts a conductor and is refused closes its tab, which comes here
 	if s := sessionOf(ctx, ref); s != nil {
 		if block, err := wstore.DBGet[*waveobj.Block](ctx, s.blockId); err == nil && block != nil {
 			sessionId = block.Meta.GetString(agentworker.MetaSessionId, "")
 		}
-		if atRest(ctx, s) {
-			if workspaceId, err = wstore.DBFindWorkspaceForTabId(ctx, tabId); err != nil {
-				log.Printf("conductor: finding the workspace of initiative %s's closing conductor: %v", oid, err)
-			}
-		}
+		rest = atRest(ctx, s)
 	}
 	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
 		// a stale tab of a conductor already replaced is not the initiative's
 		if e.Autonomy == nil || e.Autonomy.Conductor != ref {
 			return errNotPausable
 		}
-		recorded := sessionId != "" && e.Autonomy.Session != sessionId
-		if recorded {
-			e.Autonomy.Session = sessionId
+		recorded := false
+		if sessionId != "" && e.Autonomy.Session != sessionId {
+			e.Autonomy.Session, recorded = sessionId, true
 		}
-		if workspaceId != "" && (e.Autonomy.State == waveobj.EffortAuto_Auto || e.Autonomy.State == waveobj.EffortAuto_Usage) {
-			e.Autonomy.Conductor, e.Autonomy.Workspace = "", workspaceId
+		// on every close: it tells a conductor closed here from another machine's, whose tab this store never had (Elsewhere)
+		if workspaceId != "" && e.Autonomy.Workspace != workspaceId {
+			e.Autonomy.Workspace, recorded = workspaceId, true
+		}
+		if rest && workspaceId != "" && (e.Autonomy.State == waveobj.EffortAuto_Auto || e.Autonomy.State == waveobj.EffortAuto_Usage) {
+			e.Autonomy.Conductor = ""
 			return nil
 		}
 		// a state the close cannot pause (one waiting on the user, or done) keeps its state
