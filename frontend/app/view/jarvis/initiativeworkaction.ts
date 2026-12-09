@@ -41,13 +41,24 @@ export function briefLaunchCommand(): { runtime: Runtime; startupCommand: string
     };
 }
 
+// An initiative's own launch, until the roster lists its agent: null while launching, then the launched tab. Its
+// booting row carries no initiative, so without this a second Work on in that gap would start a second session.
+const launches = new Map<string, string | null>();
+
 export async function workOnInitiative(model: AgentsViewModel, e: WorkOnTarget): Promise<void> {
     const oid = e.oref.replace(/^effort:/, "");
-    const open = openAgentFor(oid, globalStore.get(model.agentsAtom));
+    const agents = globalStore.get(model.agentsAtom);
+    const launched = launches.get(oid);
+    const open = openAgentFor(oid, agents)?.id ?? (agents.some((a) => a.id === launched) ? launched : undefined);
     if (open != null) {
-        await openTarget(model, { kind: "agent", tabId: open.id });
+        await openTarget(model, { kind: "agent", tabId: open });
         return;
     }
+    if (launched === null) {
+        return;
+    }
+    // a launched tab the roster no longer lists has closed
+    launches.delete(oid);
     const projectPath = projectPathFor(e.project, globalStore.get(projectsAtom));
     if (projectPath === "") {
         pushToast({
@@ -59,8 +70,9 @@ export async function workOnInitiative(model: AgentsViewModel, e: WorkOnTarget):
         });
         return;
     }
+    launches.set(oid, null);
     try {
-        await launchAgent(model, {
+        const tabId = await launchAgent(model, {
             ...briefLaunchCommand(),
             task: workOnPrompt(e.title, oid, e.lastnote),
             projectPath,
@@ -68,7 +80,9 @@ export async function workOnInitiative(model: AgentsViewModel, e: WorkOnTarget):
             label: e.title,
             effortORef: e.oref,
         });
+        launches.set(oid, tabId);
     } catch (err) {
+        launches.delete(oid);
         pushToast({
             title: `Couldn't start an agent on “${e.title}”`,
             message: err instanceof Error ? err.message : String(err),

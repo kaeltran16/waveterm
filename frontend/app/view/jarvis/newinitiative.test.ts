@@ -3,7 +3,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 import { parseChunkLines } from "./effortcreateform";
-import { planCreate, type NewInitiativeForm } from "./newinitiative";
+import { createInitiative, planCreate, type NewInitiativeForm } from "./newinitiative";
 
 // the tests never launch an agent, and the launch path's imports are most of this file's import time
 vi.mock("./initiativeworkaction", () => ({}));
@@ -123,5 +123,37 @@ describe("parseChunkLines stages", () => {
             { label: "Note:", stage: "", checked: false },
             { label: "http://x", stage: "", checked: false },
         ]);
+    });
+});
+
+describe("createInitiative", () => {
+    const DATA = { title: "Conductor mode", chunks: [{ label: "Kickoff" }] };
+    const OPS = [{ op: "setChunkStatus", chunk: "Kickoff", status: "done" }];
+
+    it("retries only the follow-up against the created initiative after the follow-up fails", async () => {
+        const calls = {
+            create: vi.fn().mockResolvedValue({ effortoid: "e-1" }),
+            mutate: vi.fn().mockRejectedValueOnce(new Error("vault locked")).mockResolvedValueOnce(undefined),
+        };
+        let created: string | null = null;
+        const remember = (oid: string) => (created = oid);
+
+        await expect(createInitiative({ data: DATA, followOps: OPS }, created, calls, remember)).rejects.toThrow(
+            "vault locked"
+        );
+        await createInitiative({ data: DATA, followOps: OPS }, created, calls, remember);
+
+        expect(calls.create).toHaveBeenCalledTimes(1);
+        expect(calls.mutate.mock.calls).toEqual([
+            ["e-1", OPS],
+            ["e-1", OPS],
+        ]);
+    });
+
+    it("sends only the create when there are no follow-up ops", async () => {
+        const calls = { create: vi.fn().mockResolvedValue({ effortoid: "e-2" }), mutate: vi.fn() };
+        await createInitiative({ data: DATA, followOps: [] }, null, calls, () => {});
+        expect(calls.create).toHaveBeenCalledWith(DATA);
+        expect(calls.mutate).not.toHaveBeenCalled();
     });
 });

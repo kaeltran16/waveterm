@@ -42,7 +42,7 @@ import { briefLaunchCommand } from "./initiativeworkaction";
 import { openJiraSettings } from "./jiraactions";
 import { fromLookupError, lookupLine, shouldLookUp, type LookupState } from "./jiralookup";
 import { normalizeKey } from "./jiraticket";
-import { APPROVAL_NOTE, bareOid, planCreate, type Approval, type FormField } from "./newinitiative";
+import { APPROVAL_NOTE, bareOid, createInitiative, planCreate, type Approval, type FormField } from "./newinitiative";
 import { ProjectChips } from "./projectchips";
 import { TicketChip } from "./recordpicker";
 
@@ -121,6 +121,8 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
     // the key last looked up (the saved one, in details mode) and a counter so only the newest lookup lands
     const lookedUp = useRef(normalizeKey(edit?.details.ticket ?? ""));
     const lookupSeq = useRef(0);
+    // the initiative this window already created, whose chunk follow-up failed
+    const createdOid = useRef<string | null>(null);
 
     // re-parse on text change, keeping ticks by label so a tick survives edits elsewhere in the list
     useEffect(() => {
@@ -211,14 +213,20 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
         setError(null);
         setSubmitting(true);
         try {
-            const rtn = await RpcApi.EffortCreateCommand(TabRpcClient, plan.data, { timeout: stateRpcTimeoutMs });
-            if (plan.followOps.length > 0) {
-                await RpcApi.EffortMutateCommand(
-                    TabRpcClient,
-                    { effortoid: rtn.effortoid, ops: plan.followOps, author: "you" },
-                    { timeout: stateRpcTimeoutMs }
-                );
-            }
+            await createInitiative(
+                plan,
+                createdOid.current,
+                {
+                    create: (data) => RpcApi.EffortCreateCommand(TabRpcClient, data, { timeout: stateRpcTimeoutMs }),
+                    mutate: (effortoid, ops) =>
+                        RpcApi.EffortMutateCommand(
+                            TabRpcClient,
+                            { effortoid, ops, author: "you" },
+                            { timeout: stateRpcTimeoutMs }
+                        ),
+                },
+                (oid) => (createdOid.current = oid)
+            );
             briefUndo.notify(
                 autonomous
                     ? `Started the kickoff for “${title.trim()}”`
@@ -226,9 +234,14 @@ function EffortCreateDialog({ model, onClose, edit, open }: EffortCreateFormProp
             );
             onClose();
         } catch (e) {
-            // the effort may exist with all-pending chunks if the mutate failed — the documented fallback. A
-            // conductor that could not start leaves an ordinary initiative behind (the server removes the autonomy).
-            setError(e instanceof Error ? e.message : String(e));
+            // a conductor that could not start leaves an ordinary initiative behind (the server removes the
+            // autonomy)
+            const msg = e instanceof Error ? e.message : String(e);
+            setError(
+                createdOid.current == null
+                    ? msg
+                    : `Created the initiative, but its chunks’ stages and done marks did not apply: ${msg}. Create again retries them.`
+            );
             setFailures((n) => n + 1);
             setSubmitting(false);
         }
