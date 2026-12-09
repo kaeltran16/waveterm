@@ -7,6 +7,7 @@ import { cardVariants, CHANGE_FLASH_MS, changeFlashClass, composerReveal } from 
 import { PaneReveal } from "@/app/element/panereveal";
 import type { ChunkTone } from "@/app/view/jarvis/effortmodel";
 import { effortDetailAtom, loadEffortDetail } from "@/app/view/jarvis/effortstore";
+import { useFollowOpen } from "@/app/view/jarvis/hubplanview";
 import { SEGMENT_FILL } from "@/app/view/jarvis/peek/chunksegments";
 import { ALWAYS_REFETCH } from "@/app/view/jarvis/peek/peekeffort";
 import { cn } from "@/util/util";
@@ -76,6 +77,9 @@ export function InitiativeTab({
 
     const rows = useMemo(() => (effort != null ? initiativeChunkRows(effort) : []), [effort]);
     const key = tabKey(tab);
+    // the tab keeps the open chunk by place, so it follows the chunk's label when the plan adds, moves or removes one
+    // above it; the first active chunk, opened while the tab has made no choice, needs no following
+    useFollowOpen(rows, tab.open ?? null, (n) => updateWorkspaceTab(agent.id, key, { open: n }));
     if (initiativeGone(effort, failed, shown.current)) {
         return (
             <div data-workspace-initiative={tab.effortId} className="flex min-h-0 flex-1 flex-col">

@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AgentEntry } from "./agentsviewmodel";
-import type { RunInfo } from "./runlineage";
+import type { RunInfo, RunRole } from "./runlineage";
 import { STRIP_MAX } from "./runstrip";
 import {
     answeredAsks,
@@ -11,6 +11,7 @@ import {
     headStrip,
     latestSteps,
     leadAskView,
+    openChangesTarget,
     planReviewRow,
     runHead,
     runTabCounts,
@@ -18,6 +19,7 @@ import {
     taskBody,
     taskDots,
     taskRows,
+    type OpenChangesTarget,
 } from "./workspaceruntabmodel";
 
 const NOW = Date.UTC(2026, 10, 17, 14, 31, 0);
@@ -632,5 +634,27 @@ describe("taskBody", () => {
             depends: "waits for a free worker",
         });
         expect(taskBody(lone, ctx()).depends).toBe("");
+    });
+});
+
+describe("openChangesTarget", () => {
+    const LEAD: RunRole = { kind: "lead", runId: RUN_ID };
+    it.each<[string, RunRole | undefined, string, boolean, OpenChangesTarget]>([
+        ["the run's lead, a task's file: the pane's Changes tab", LEAD, "a.go", false, "tab"],
+        ["the run's lead, a live worker with no file: its own diff", LEAD, "", true, "worker"],
+        ["the run's lead, no file and no live worker: the pane's Changes tab", LEAD, "", false, "tab"],
+        ["a conductor (no role), a task's file: the run's range", undefined, "a.go", true, "run"],
+        ["another run's lead, a task's file: the run's range", { kind: "lead", runId: "other" }, "a.go", false, "run"],
+        [
+            "a worker of the run, a task's file: the run's range",
+            { kind: "worker", leadRunId: RUN_ID, taskId: "t-1" },
+            "a.go",
+            false,
+            "run",
+        ],
+        ["a conductor, a live worker with no file: its own diff", undefined, "", true, "worker"],
+        ["a conductor, no file and no live worker: the run's range", undefined, "", false, "run"],
+    ])("%s", (_, role, selected, liveWorker, want) => {
+        expect(openChangesTarget(role, RUN_ID, selected, liveWorker)).toBe(want);
     });
 });

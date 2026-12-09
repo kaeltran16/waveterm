@@ -86,8 +86,6 @@ export interface UsageStats {
     models: ModelSeries[]; // window-scoped; tokens desc then key asc; zero-token models excluded
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 export const CLASS_ORDER: TokenClass[] = ["cacheRead", "reasoning", "output", "cacheWrite", "input"];
 export const CLASS_LABEL: Record<TokenClass, string> = {
     cacheRead: "Cache read",
@@ -196,7 +194,7 @@ export function aggregateBuckets(
     fromDay?: string
 ): UsageStats {
     const today = localDayKey(now);
-    const weekStart = localDayKey(now - 6 * DAY_MS);
+    const weekStart = windowStartDay(7, now);
     const availableHarnesses = harnessesOf(buckets);
     const scope = harnessFilter === "all" ? buckets : buckets.filter((b) => b.harness === harnessFilter);
 

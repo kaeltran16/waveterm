@@ -77,11 +77,30 @@ export function agentCwdOf(id: string): string | undefined {
 // guards against a stale load overwriting a newer one; the token is scopeKey(scope), so switching
 // either the repository or the range cancels the in-flight load. range and agent are the last load's,
 // kept so a poll tick can still resolve a session start that was unknown when the scope loaded.
-const current: { token: string; range: DiffRange | null; agent: ScopeAgent | undefined } = {
+// issued/landed order reads within one token: a poll tick, `r` and Retry share it, and a read settles only
+// if no later-issued one has. Not "latest issued wins": a read slower than the poll would then never land.
+const current: {
+    token: string;
+    range: DiffRange | null;
+    agent: ScopeAgent | undefined;
+    issued: number;
+    landed: number;
+} = {
     token: "",
     range: null,
     agent: undefined,
+    issued: 0,
+    landed: 0,
 };
+
+// whether read seq of token may write, recording it as the latest to land when it may
+function settles(token: string, seq: number): boolean {
+    if (current.token !== token || seq < current.landed) {
+        return false;
+    }
+    current.landed = seq;
+    return true;
+}
 
 const EMPTY: FilesState = { cwd: null, branch: "", isRepo: false, changes: null, ref: "", head: "", end: "" };
 
@@ -134,6 +153,7 @@ async function loadChangesForCwd(token: string, cwd: string | null, opts: LoadOp
         }
         return;
     }
+    const seq = ++current.issued;
     try {
         let edits: EditsFacts | undefined;
         if (opts.editsOf != null) {
@@ -153,7 +173,7 @@ async function loadChangesForCwd(token: string, cwd: string | null, opts: LoadOp
             // only this surface asks: the cards, rail and peek poll the same read and have no Push
             remote: true,
         });
-        if (current.token !== token) {
+        if (!settles(token, seq)) {
             return;
         }
         // sessionStartTs mode: the backend resolved + echoed the concrete base — thread it into per-file
@@ -191,7 +211,7 @@ async function loadChangesForCwd(token: string, cwd: string | null, opts: LoadOp
         // A refresh deliberately does nothing to the selection: never move it out from under the user.
         // The open file's content is re-read by the surface, which keys off this state's identity.
     } catch (e) {
-        if (current.token !== token) {
+        if (!settles(token, seq)) {
             return;
         }
         // a refresh of a good read keeps it on screen; with no good read yet there is nothing to keep

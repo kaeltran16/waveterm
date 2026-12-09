@@ -39,6 +39,9 @@ const effort = (chunks: EffortChunk[], extra: Partial<Effort> = {}): Effort =>
     }) as Effort;
 
 const THREE = effort([chunk("Fix the wait", "done"), chunk("Add jitter", "active", 2), chunk("Ship it")]);
+const CALL_TS = 100_000;
+// THREE with the one event the call at CALL_TS logged
+const threeLogged = (kind: string, label: string): Effort => ({ ...THREE, events: [{ ts: CALL_TS, kind, label }] });
 
 describe("bareEffortId", () => {
     it("strips the effort: prefix and leaves a bare id alone", () => {
@@ -60,7 +63,8 @@ describe("chunk-status cards", () => {
 
     it("done, with the record: the label, the progress and the title", () => {
         const m = buildInitiativeCard("chunk-status", callOf("wsh effort chunk status effort:e1 1 done"), {
-            effort: THREE,
+            effort: threeLogged("chunk-done", "Fix the wait"),
+            ts: CALL_TS,
         });
         expect(m).toMatchObject({
             kind: "chunk-done",
@@ -82,9 +86,7 @@ describe("chunk-status cards", () => {
         const m = buildInitiativeCard(
             "chunk-status",
             callOf('wsh effort chunk status e1 3 blocked --note "an example"'),
-            {
-                effort: THREE,
-            }
+            { effort: threeLogged("chunk-status", "Ship it"), ts: CALL_TS }
         );
         expect(m).toMatchObject({ kind: "chunk-blocked", chunk: { number: 3, label: "Ship it" }, needs: "an example" });
     });
@@ -92,6 +94,20 @@ describe("chunk-status cards", () => {
     it.each(["active", "deferred", "skipped", "pending"])("%s is a one-line status row", (status) => {
         const m = buildInitiativeCard("chunk-status", callOf(`wsh effort chunk status e1 2 ${status}`), {});
         expect(m).toMatchObject({ kind: "chunk-status", chunk: { number: 2 }, status });
+    });
+
+    // c5-R1: chunks A, C, B after "C" moved to 2; the call marked chunk 2 while it was "B"
+    const MOVED = effort([chunk("A"), chunk("C"), chunk("B")]);
+    it.each([
+        ["the label its event logged, not the chunk now there", CALL_TS + 500, { number: 2, label: "B" }],
+        ["the bare number when no event is near the call", CALL_TS + 3_600_000, { number: 2 }],
+    ])("a numbered chunk is named by %s", (_, eventTs, want) => {
+        const m = buildInitiativeCard("chunk-status", callOf("wsh effort chunk status e1 2 active"), {
+            effort: { ...MOVED, events: [{ ts: eventTs, kind: "chunk-status", label: "B" }] },
+            ts: CALL_TS,
+        });
+        expect(m).toMatchObject({ kind: "chunk-status" });
+        expect((m as ChunkRowCard).chunk).toEqual(want);
     });
 
     it("a note flag without a value is no note", () => {
@@ -154,7 +170,8 @@ describe("chunk-add and chunk-note cards", () => {
 
     it("noted: the chunk and the note text", () => {
         const m = buildInitiativeCard("chunk-note", callOf('wsh effort chunk note e1 2 --note "see the fork commit"'), {
-            effort: THREE,
+            effort: threeLogged("effort-note", "Add jitter"),
+            ts: CALL_TS,
         });
         expect(m).toMatchObject({
             kind: "chunk-noted",
@@ -166,10 +183,14 @@ describe("chunk-add and chunk-note cards", () => {
 
 describe("chunkRowText", () => {
     const row = (command: string, key: string, effortRecord?: Effort, error?: string) =>
-        chunkRowText(buildInitiativeCard(key, callOf(command), { effort: effortRecord, error }) as ChunkRowCard);
+        chunkRowText(
+            buildInitiativeCard(key, callOf(command), { effort: effortRecord, error, ts: CALL_TS }) as ChunkRowCard
+        );
 
     it("a numbered chunk reads Chunk N, its label the subject", () => {
-        expect(row("wsh effort chunk status e1 2 active", "chunk-status", THREE)).toEqual({
+        expect(
+            row("wsh effort chunk status e1 2 active", "chunk-status", threeLogged("chunk-status", "Add jitter"))
+        ).toEqual({
             label: "Chunk 2 active",
             subject: "Add jitter",
         });

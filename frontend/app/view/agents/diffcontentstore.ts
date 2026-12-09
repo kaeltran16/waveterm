@@ -83,7 +83,17 @@ export interface DiffPairSource {
 export function makeDiffPairSource(): DiffPairSource {
     const pairAtom = atom<DiffPair | null>(null) as PrimitiveAtom<DiffPair | null>;
     const failureAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
-    const current: { token: string; args: Parameters<DiffPairSource["load"]> | null } = { token: "", args: null };
+    // issued/landed order the re-reads of one token, which the poll can overlap: a read settles only if no
+    // later-issued one has, so a slow read still lands but never over a newer one
+    const current: { token: string; args: Parameters<DiffPairSource["load"]> | null; issued: number; landed: number } =
+        { token: "", args: null, issued: 0, landed: 0 };
+    const settles = (token: string, seq: number): boolean => {
+        if (current.token !== token || seq < current.landed) {
+            return false;
+        }
+        current.landed = seq;
+        return true;
+    };
 
     const clear = () => {
         current.token = "";
@@ -100,6 +110,7 @@ export function makeDiffPairSource(): DiffPairSource {
         // would flash the skeleton on every tick. A different file or range still blanks — showing the
         // previous file's text under the new one's header is worse than showing nothing.
         const refresh = current.token === token;
+        const seq = ++current.issued;
         current.token = token;
         current.args = [cwd, path, sel, from];
         if (!refresh) {
@@ -111,8 +122,8 @@ export function makeDiffPairSource(): DiffPairSource {
                 readSide(cwd, path, refs.original),
                 readSide(cwd, path, refs.modified),
             ]);
-            if (current.token !== token) {
-                return; // selection moved on
+            if (!settles(token, seq)) {
+                return; // selection moved on, or a newer re-read already landed
             }
             globalStore.set(pairAtom, {
                 path,
@@ -127,10 +138,16 @@ export function makeDiffPairSource(): DiffPairSource {
             });
             globalStore.set(failureAtom, null);
         } catch (e) {
-            if (current.token === token) {
-                globalStore.set(pairAtom, null);
-                globalStore.set(failureAtom, failureMessage(e));
+            if (!settles(token, seq)) {
+                return;
             }
+            // a failed re-read keeps the good pair on screen, as the change list keeps its last good read
+            if (refresh && globalStore.get(pairAtom) != null) {
+                console.warn("re-reading the diff of", path, e);
+                return;
+            }
+            globalStore.set(pairAtom, null);
+            globalStore.set(failureAtom, failureMessage(e));
         }
     };
 

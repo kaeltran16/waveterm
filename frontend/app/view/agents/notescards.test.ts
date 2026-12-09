@@ -98,7 +98,8 @@ describe("note card", () => {
         expect(card.bullets[0][0].text).toBe("line 0");
     });
 
-    it("finds a note by id, else the newest with the title", () => {
+    // c5-R4: a call whose own note is gone must not adopt a later note that took its title
+    it("finds a note by id, by title only when the call has no id", () => {
         const notes: UserNote[] = [
             { id: "a", title: "Same", day: "1" },
             { id: "b", title: "Same", day: "2" },
@@ -106,7 +107,7 @@ describe("note card", () => {
         ];
         expect(findNote(notes, "a", "Same")?.id).toBe("a");
         expect(findNote(notes, undefined, "Same")?.id).toBe("b");
-        expect(findNote(notes, "gone", "Same")?.id).toBe("b");
+        expect(findNote(notes, "gone", "Same")).toBeUndefined();
         expect(findNote(notes, undefined, "None")).toBeUndefined();
         expect(findNote(undefined, "a", "Same")).toBeUndefined();
     });
