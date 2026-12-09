@@ -151,8 +151,8 @@ export function subscribeBoardUpdates(): () => void {
 // drawerDrawings: the answers that drew before this one (applyAnswer)
 export type LiveBoardApply = (answer: BoardAnswer, drawerDrawings: number) => Promise<string[]>;
 
-// a stack per board: one board can be mounted twice (its tab in the agent's workspace, which stays mounted, and the
-// Boards surface), the newest applies answers, and when it goes the one before takes them again
+// a stack per board: the only canvas mount is the Boards surface (a workspace's Board tab shows rows, never the board),
+// so it is one deep in practice; the newest applies answers, and when it goes the one before takes them again
 const liveBoards = new Map<string, LiveBoardApply[]>();
 const registeredListeners = new Set<(channelId: string, boardId: string) => void>();
 

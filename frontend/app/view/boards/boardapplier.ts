@@ -104,7 +104,12 @@ async function saveToFile(answer: BoardAnswer, drawerDrawings: number): Promise<
         if (read?.info?.loaderror) {
             throw new BoardFileError(read.info.loaderror);
         }
-        const { scene, shapeIds } = landAnswer(parseBoardFile(read.data), answer, Date.now(), drawerDrawings);
+        const file = parseBoardFile(read.data);
+        const { scene, shapeIds } = landAnswer(file, answer, Date.now(), drawerDrawings);
+        // already on the file (its ack failed, or the canvas saved it): ack it again without a save
+        if (scene === file) {
+            return shapeIds;
+        }
         const saved = await RpcApi.BoardSaveCommand(TabRpcClient, {
             ...ref,
             data: serializeBoard(scene),

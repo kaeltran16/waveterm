@@ -13,14 +13,14 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { CaptureUpdateAction, Excalidraw } from "@excalidraw/excalidraw";
 import type { ExcalidrawElement } from "@excalidraw/excalidraw/element/types";
 import "@excalidraw/excalidraw/index.css";
-import type { AppState, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
+import type { AppState, BinaryFileData, BinaryFiles, ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useAtomValue } from "jotai";
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from "react";
 import { landedDrawings } from "./boardapplier";
 import "./boardcanvas.css";
 import { landAnswer } from "./boardconvert";
 import { drawingInView, drawingsOf, isFrame } from "./boarddrawings";
-import { parseBoardFile, serializeBoard, wrapEarlier, type BoardScene } from "./boardmodel";
+import { mergeBoards, parseBoardFile, sceneToSave, serializeBoard, wrapEarlier, type BoardScene } from "./boardmodel";
 import {
     boardDrawingsAtom,
     boardEditingAtom,
@@ -160,38 +160,53 @@ export default function BoardCanvas({
     const followingRef = useRef(true);
     // the first frame has placed the view where the board opens; until then a change shows no drawing in view
     const openedRef = useRef(false);
+    // the canvas is leaving: Excalidraw has emptied (or is about to empty) its scene, so nothing may read it now
+    const closedRef = useRef(false);
 
     const ref = { channelid: channelId, boardid: boardId };
 
     function current(): BoardScene {
-        const api = apiRef.current;
-        const scene = sceneRef.current;
-        if (api == null || scene == null) {
-            throw new Error("the board is not open");
-        }
-        return { ...scene, elements: api.getSceneElementsIncludingDeleted(), files: api.getFiles() as BinaryFiles };
+        const api = closedRef.current ? null : apiRef.current;
+        return sceneToSave(
+            sceneRef.current,
+            api && { elements: api.getSceneElementsIncludingDeleted(), files: api.getFiles() }
+        );
     }
 
-    // one save at a time, in order; the canvas holds your edits, so a conflict takes the file's new rev and
-    // writes again rather than dropping them (every answer reaches an open board through this canvas)
-    function save(): Promise<void> {
+    // one save at a time, in order, of the scene as it was when asked. A conflict means the file changed under the
+    // canvas (an answer saved straight to it): the canvas's scene is merged onto the file, shown, and saved again
+    async function save(): Promise<void> {
+        const scene = current();
+        sigRef.current = elementsSig(scene.elements);
         const run = savingRef.current.then(async () => {
-            const scene = current();
-            sigRef.current = elementsSig(scene.elements);
-            const data = serializeBoard(scene);
+            let next = scene;
             for (let i = 0; i < SAVE_TRIES; i++) {
+                const data = serializeBoard(next);
                 const saved = await RpcApi.BoardSaveCommand(TabRpcClient, { ...ref, data, baserev: revRef.current });
                 if (!saved?.conflict) {
                     revRef.current = saved?.rev ?? revRef.current;
-                    cbRef.current.onScene(scene);
+                    sceneRef.current = next;
+                    cbRef.current.onScene(next);
                     return;
                 }
                 console.warn(
-                    "boards: the board file changed under the open canvas; saving the canvas over it",
+                    "boards: the board file changed under the open canvas; merging the canvas onto it",
                     boardId
                 );
                 const read = await RpcApi.BoardReadCommand(TabRpcClient, ref);
+                const theirs = parseBoardFile(read.data);
+                const open = !closedRef.current;
+                next = mergeBoards(sceneRef.current, theirs, open ? current() : next);
+                sceneRef.current = theirs;
                 revRef.current = read.rev;
+                if (open) {
+                    sigRef.current = elementsSig(next.elements);
+                    apiRef.current.addFiles(Object.values(next.files) as BinaryFileData[]);
+                    apiRef.current.updateScene({
+                        elements: next.elements as ExcalidrawElement[],
+                        captureUpdate: CaptureUpdateAction.NEVER,
+                    });
+                }
             }
             throw new Error(`the board changed under ${SAVE_TRIES} saves in a row`);
         });
@@ -334,8 +349,8 @@ export default function BoardCanvas({
         let cancelled = false;
         const ready = deferred();
         readyRef.current = ready;
-        // registered before the read, so no answer can reach the file between this read and the first save.
-        // the whole answer is one updateScene, so one undo takes it back (decision 6)
+        // registered before the read, so later answers land here; one already being saved to the file is merged in
+        // by the first save's conflict. The whole answer is one updateScene, so one undo takes it back (decision 6)
         const unregister = registerLiveBoard(channelId, boardId, async (answer, drawerDrawings) => {
             await ready.promise;
             const api = apiRef.current;
@@ -348,6 +363,11 @@ export default function BoardCanvas({
             const following = followingRef.current;
             const inView = inViewRef.current;
             const { scene, shapeIds, drawingId } = landAnswer(before, answer, Date.now(), drawerDrawings);
+            // an answer already on the canvas is only saved, so it is on the file before its ack
+            if (scene === before) {
+                await save();
+                return shapeIds;
+            }
             api.updateScene({ elements: scene.elements, captureUpdate: CaptureUpdateAction.IMMEDIATELY });
             if (!had.has(drawingId)) {
                 if (following) {
@@ -395,16 +415,25 @@ export default function BoardCanvas({
         })();
         return () => {
             cancelled = true;
-            if (timerRef.current != null) {
-                clearTimeout(timerRef.current);
-                timerRef.current = null;
-                save().catch((e) => console.warn("boards: autosave failed", boardId, e));
-            }
             unregister();
             controlRef.current = null;
             escape.unregister();
             escapeRef.current = null;
             ready.reject(new Error("the board closed"));
+        };
+    }, [channelId, boardId]);
+
+    // a layout cleanup runs before Excalidraw's own unmount empties its scene, so a pending autosave still reads what
+    // is on screen; a passive cleanup runs after it and would save an empty board
+    useLayoutEffect(() => {
+        closedRef.current = false;
+        return () => {
+            if (timerRef.current != null) {
+                clearTimeout(timerRef.current);
+                timerRef.current = null;
+                save().catch((e) => console.warn("boards: autosave failed", boardId, e));
+            }
+            closedRef.current = true;
         };
     }, [channelId, boardId]);
 
@@ -415,6 +444,9 @@ export default function BoardCanvas({
         }
         // Excalidraw hands the api over before it has restored the initial scene
         requestAnimationFrame(() => {
+            if (closedRef.current) {
+                return;
+            }
             if (openingRef.current.fit != null) {
                 fitDrawing(openingRef.current.fit);
             }
