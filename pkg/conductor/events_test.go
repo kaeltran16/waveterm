@@ -64,10 +64,10 @@ func seedEffort(t *testing.T, autonomy *waveobj.EffortAutonomy) string {
 	return e.OID
 }
 
-func seedRun(t *testing.T, channelId, mode string, ref *waveobj.RunEffortRef) string {
+func seedRun(t *testing.T, channelId, mode string, ref *waveobj.RunEffortRef, land *waveobj.RunLand) string {
 	t.Helper()
 	runId := uuid.NewString()
-	if err := wstore.AppendRun(context.Background(), channelId, waveobj.Run{ID: runId, Mode: mode, EffortRef: ref}); err != nil {
+	if err := wstore.AppendRun(context.Background(), channelId, waveobj.Run{ID: runId, Mode: mode, EffortRef: ref, Land: land}); err != nil {
 		t.Fatal(err)
 	}
 	return runId
@@ -107,30 +107,34 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		effort string
 		mode   string
 		chunk  string
+		land   *waveobj.RunLand
 		events []ev
 		want   string // after "initiative: run <id8> "; "" posts nothing
 	}{
-		{"landed", auto, orch, "Parser", []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
-		{"held", auto, orch, "Parser", []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, `held: checkout is dirty (chunk "Parser")`},
-		{"run without a chunk", auto, orch, "", []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
-		{"cancelled dag run says it once", auto, orch, "Lexer", []ev{
+		{"landed", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
+		{"held", auto, orch, "Parser", &waveobj.RunLand{State: "held", Reason: "final stage failed"}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "final stage failed"}}}, `held: final stage failed (chunk "Parser")`},
+		// arc lands these by itself once the checkout frees, so a retry from the conductor would run the chunk twice
+		{"held on a busy checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Busy: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "project checkout is busy"}}}, ""},
+		{"held on a dirty checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Dirty: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, ""},
+		{"run without a chunk", auto, orch, "", nil, []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
+		{"cancelled dag run says it once", auto, orch, "Lexer", nil, []ev{
 			{waveobj.RunEventKindDagCancelled, map[string]any{"source": "cancel"}},
 			{waveobj.RunEventKindRunCancelled, nil},
 		}, `cancelled (chunk "Lexer")`},
-		{"quick run completed", auto, quick, "Docs", []ev{{waveobj.RunEventKindPhaseComplete, map[string]any{"commit": "abc"}}}, `done (chunk "Docs")`},
-		{"quick worker exited", auto, quick, "Docs", []ev{{waveobj.RunEventKindWorkerExited, map[string]any{"reason": "worker exited before completing its phase"}}}, `failed: worker exited before completing its phase (chunk "Docs")`},
-		{"orchestrator phase completes", auto, orch, "Parser", []ev{{waveobj.RunEventKindPhaseComplete, nil}}, ""},
-		{"orchestrator worker exit", auto, orch, "Parser", []ev{{waveobj.RunEventKindWorkerExited, nil}}, ""},
-		{"an event the conductor is not woken for", auto, orch, "Parser", []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
-		{"ordinary initiative", ordinary, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
-		{"finished initiative", done, orch, "Parser", []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+		{"quick run completed", auto, quick, "Docs", nil, []ev{{waveobj.RunEventKindPhaseComplete, map[string]any{"commit": "abc"}}}, `done (chunk "Docs")`},
+		{"quick worker exited", auto, quick, "Docs", nil, []ev{{waveobj.RunEventKindWorkerExited, map[string]any{"reason": "worker exited before completing its phase"}}}, `failed: worker exited before completing its phase (chunk "Docs")`},
+		{"orchestrator phase completes", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindPhaseComplete, nil}}, ""},
+		{"orchestrator worker exit", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindWorkerExited, nil}}, ""},
+		{"an event the conductor is not woken for", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
+		{"ordinary initiative", ordinary, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, nil}}, ""},
+		{"finished initiative", done, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, nil}}, ""},
 	}
 	// every case runs on its own run, and a post names its run, so one quiet window at the end catches a
 	// stray or doubled post from any case
 	posted := capturePosts(t)
 	var want []postedLine
 	for _, c := range cases {
-		runId := seedRun(t, ch.OID, c.mode, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk})
+		runId := seedRun(t, ch.OID, c.mode, &waveobj.RunEffortRef{EffortOID: c.effort, ChunkLabel: c.chunk}, c.land)
 		for _, e := range c.events {
 			publishRunEvent(t, ch.OID, runId, e.kind, e.detail)
 		}
@@ -139,7 +143,7 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		}
 	}
 	// a run with no initiative posts nothing
-	noInitiative := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil)
+	noInitiative := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil, nil)
 	publishRunEvent(t, ch.OID, noInitiative, waveobj.RunEventKindLanded, nil)
 	// a quick run on its own branch is told by its land, not by its worker's complete as well
 	onBranch := uuid.NewString()
