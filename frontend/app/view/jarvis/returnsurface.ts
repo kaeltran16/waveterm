@@ -17,11 +17,14 @@ type SurfaceAtom = PrimitiveAtom<SurfaceKey>;
 type Visit = { from: SurfaceKey; closer?: ReturnCloser; onReturn?: () => void };
 
 let trail: Visit[] = [];
+// the visit the latest landOn pushed; null when it added none, so a closer never marks an earlier jump's visit
+let landed: Visit | null = null;
 let watched: { surfaceAtom: SurfaceAtom; unsub: () => void } | null = null;
 let moving = false;
 
 export function forgetOrigin(): void {
     trail = [];
+    landed = null;
     watched?.unsub();
     watched = null;
 }
@@ -54,20 +57,21 @@ function watch(surfaceAtom: SurfaceAtom): void {
 export function landOn(surfaceAtom: SurfaceAtom, to: SurfaceKey, closer?: ReturnCloser): void {
     const from = globalStore.get(surfaceAtom);
     if (from === to) {
+        landed = null;
         return;
     }
     watch(surfaceAtom);
-    trail.push({ from, closer });
+    landed = { from, closer };
+    trail.push(landed);
     move(surfaceAtom, to);
 }
 
 // A jump that opens something over its destination (the DAG over Hub) hands the return to that. onReturn
 // puts away what the jump left open underneath, which going back would otherwise leave for the next visit.
 export function returnWhenClosed(closer: ReturnCloser, onReturn?: () => void): void {
-    const visit = trail[trail.length - 1];
-    if (visit != null) {
-        visit.closer = closer;
-        visit.onReturn = onReturn;
+    if (landed != null) {
+        landed.closer = closer;
+        landed.onReturn = onReturn;
     }
 }
 

@@ -57,6 +57,20 @@ describe("flushEffortSync", () => {
         expect(calls.dropped).toEqual(["effort:gone"]);
     });
 
+    it("keeps a detail cached while the list read was out, which that list could not hold", async () => {
+        const cache = ["effort:a"];
+        const { deps, calls } = fakeDeps({
+            cachedORefs: () => [...cache],
+            listEfforts: async () => {
+                cache.push("effort:new");
+                return [summary("effort:a", 10)];
+            },
+        });
+        await flushEffortSync(deps);
+        expect(calls.dropped).toEqual([]);
+        expect(calls.refreshed).toEqual([["effort:a", 10]]);
+    });
+
     it("keeps the cache when the list fails rather than reading every entry as deleted", async () => {
         const err = vi.spyOn(console, "error").mockImplementation(() => {});
         const { deps, calls } = fakeDeps({

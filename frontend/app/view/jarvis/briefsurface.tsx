@@ -145,9 +145,9 @@ import {
     closeGraphPeek,
     graphPeekOpenAtom,
     hubInitiativeEditAtom,
-    hubNarrowAtom,
     openHubTab,
     seedHubHistory,
+    setHubNarrow,
     showHubHistory,
     type InitiativeEdit,
 } from "./jarvisstore";
@@ -296,9 +296,11 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const [rowRef, , rowRect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const rowPx = rowRect?.width ?? null;
     const narrow = rowPx != null && rowPx - paneWidth(hubPanePx, Number.POSITIVE_INFINITY) < MIN_TRANSCRIPT_PX;
+    const measuredNarrow = rowPx == null ? null : narrow;
     useEffect(() => {
-        globalStore.set(hubNarrowAtom, narrow);
-    }, [narrow]);
+        setHubNarrow(measuredNarrow);
+        return () => setHubNarrow(null);
+    }, [measuredNarrow]);
     const hubShape = narrow && !hubWs.expanded ? "strip" : paneShape(hubWs);
     // narrow, closing a tab returns the pane to its strip
     const hubTabCount = hubWs.tabs.length;
@@ -629,10 +631,14 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     // Opening an initiative's tab, from its row or from anywhere the router lands one, selects its row: whatever hides
     // it (a picked project, a fold, Show archived off, the filter, another region's only) changes at once, and the
-    // cursor lands on it. Once per opened initiative, so a filter typed afterwards is the user's own.
+    // cursor lands on it. Once per opened initiative, so a filter typed afterwards is the user's own; false, and
+    // nothing changed, while its card has not loaded, so the reveal waits for the briefing or archived list.
     const revealInitiative = useCallback(
-        (oref: string) => {
+        (oref: string): boolean => {
             const change = revealChanges({ ...initiatives, oref, showArchived, query, only });
+            if (!change.found) {
+                return false;
+            }
             if (change.clearProject) {
                 setPickedProject(null);
             }
@@ -654,6 +660,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             }
             setStoredCursor(initiativeLineId(oref));
             setTimeout(scrollToCursor, REVEAL_SETTLED_MS);
+            return true;
         },
         [initiatives, showArchived, query, only, setPickedProject, setOpenGroups, setFoldedOpen, setStoredCursor]
     );
@@ -662,9 +669,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         if (openEffortId === revealedEffort.current) {
             return;
         }
-        revealedEffort.current = openEffortId;
-        if (openEffortId != null) {
-            revealInitiative("effort:" + openEffortId);
+        if (openEffortId == null || revealInitiative("effort:" + openEffortId)) {
+            revealedEffort.current = openEffortId;
         }
     }, [openEffortId, revealInitiative]);
     // an act that opens something closes the tray over it; one done in place leaves it open

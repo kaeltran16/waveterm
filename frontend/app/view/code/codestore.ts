@@ -318,7 +318,7 @@ export function draftKey(project: CodeProject, rel: string): string {
 const indexCache = new Map<string, CodeIndex>();
 
 // guards a slow load against a newer one, same pattern as filesstore.ts
-// navSeq: bumped by every file open and definition lookup, so a slow lookup can tell the user moved on
+// navSeq: bumped by every file open, jump and definition lookup, so a slow one can tell the user moved on
 const current = { indexToken: "", fileToken: "", statusToken: "", headToken: "", worktreesToken: "", navSeq: 0 };
 
 export async function selectProject(p: CodeProject | null): Promise<void> {
@@ -1371,7 +1371,12 @@ export async function openInCode(
     // after a git ls-files, and Code mounts on the new project instead of restoring the last one
     const selecting = cur == null || !sameRepoPath(cur.path, project.path) ? selectProject(project) : null;
     landOn(model.surfaceAtom, "code");
+    const nav = ++current.navSeq;
     await selecting;
+    // a newer open or jump started while the index loaded; landing now would overwrite it
+    if (current.navSeq !== nav) {
+        return;
+    }
     revealPath(target.rel);
     globalStore.set(codeCursorAtom, target.rel);
     // set before the read: the viewer honors this once this path's text is the file showing

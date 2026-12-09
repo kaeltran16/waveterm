@@ -29,6 +29,8 @@ export async function flushEffortSync(deps: EffortSyncDeps): Promise<void> {
     if (deps.surface() === BRIEF_SURFACE) {
         void deps.reloadBriefing();
     }
+    // an effort cached while the list read is out can be missing from it without being deleted
+    const cachedBefore = new Set(deps.cachedORefs());
     let listed: EffortSummary[];
     try {
         listed = await deps.listEfforts();
@@ -38,7 +40,7 @@ export async function flushEffortSync(deps: EffortSyncDeps): Promise<void> {
     }
     const freshTs = new Map(listed.map((s) => [s.oref, s.updatedts]));
     const cached = deps.cachedORefs();
-    const gone = cached.filter((oref) => !freshTs.has(oref));
+    const gone = cached.filter((oref) => cachedBefore.has(oref) && !freshTs.has(oref));
     if (gone.length > 0) {
         deps.dropDetails(gone);
     }

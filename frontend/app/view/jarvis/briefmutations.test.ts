@@ -389,6 +389,7 @@ describe("revealChanges", () => {
     };
     type Input = Parameters<typeof revealChanges>[0];
     const NOTHING = {
+        found: true,
         clearProject: false,
         openGroup: null,
         unfoldProjects: false,
@@ -430,6 +431,8 @@ describe("revealChanges", () => {
         ],
         ["clears another region's only", { only: "sessions" }, { clearOnly: true }],
         ["keeps its own region's only", { only: "initiatives" }, {}],
+        // the briefing and archived list not loaded yet: the reveal waits for them rather than being spent
+        ["reports an initiative in neither list as not found", { live: [], archived: [] }, { found: false }],
     ])("%s", (_name, over, changes) => {
         expect(revealChanges({ ...input, ...over })).toEqual({ ...NOTHING, ...changes });
     });

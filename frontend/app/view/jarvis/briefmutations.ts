@@ -205,6 +205,8 @@ export function trackerEdits(
 }
 
 export type RevealChanges = {
+    // false while neither list holds it (the briefing or archived list not loaded yet): the reveal is not spent
+    found: boolean;
     clearProject: boolean;
     // the project group whose control hides it
     openGroup: string | null;
@@ -247,6 +249,7 @@ export function revealChanges(input: {
     const project = card?.project ?? "";
     const folded = after.folded.some((f) => f.project === project);
     return {
+        found: card != null,
         clearProject,
         openGroup: hidden && !folded ? project : null,
         unfoldProjects: hidden && folded,

@@ -89,8 +89,8 @@ import {
     briefGraphRecordAtom,
     chunkMoveAtom,
     graphPeekOpenAtom,
-    hubNarrowAtom,
     openHubTab,
+    setHubNarrow,
     trackerMenuAtom,
 } from "@/app/view/jarvis/jarvisstore";
 import { peekTarget } from "@/app/view/jarvis/openref";
@@ -2222,7 +2222,7 @@ describe("Jarvis keys, the surface's own controls", () => {
         globalStore.set(graphPeekOpenAtom, false);
         globalStore.set(trackerMenuAtom, null);
         globalStore.set(chunkMoveAtom, null);
-        globalStore.set(hubNarrowAtom, false);
+        setHubNarrow(false);
         stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
     });
 
@@ -2273,7 +2273,7 @@ describe("Jarvis keys, the surface's own controls", () => {
         // narrow, the pane is its strip unless expanded over the index
         it("narrow, d and a step expand the pane over the index, and d returns it to the strip", () => {
             aRun();
-            globalStore.set(hubNarrowAtom, true);
+            setHubNarrow(true);
             find("jarvis:pane-toggle").run(jarvis);
             expect(hub().expanded).toBe(true);
             find("jarvis:pane-toggle").run(jarvis);
