@@ -14,7 +14,7 @@ Read the kickoff file first and weigh every call against it: `C:\Users\kael02\Id
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `pi/`, never the copy: run `task sync:piartifacts` (not `sync:claudemod`, which copies only `claude/`) and commit the regenerated copies under `cmd/wsh/cmd/` with it; Verify's `piartifact_test.go` fails on any stale copy.
 
 #### Finding a5-R1
 
@@ -22,7 +22,7 @@ medium a5-R1: pi's simplify gate blocks every commit over 50 lines and its only 
 
 pi/extensions/waveterm-simplify-gate-core.ts:105 (`decideGate`, reason text at :117; installed unconditionally by cmd/wsh/cmd/wshcmd-installhooks.go:865). the gate refuses a `git commit` whose `git diff --numstat HEAD` exceeds 50 lines or 4 files unless a `/simplify` stamp matches, but nothing Arc installs provides `/simplify` (pi-simplify is not provisioned; this machine's pi has no such command in its bundle or its three packages), so the only exit the refusal offers is `--no-verify`, which also skips the repo's real git hooks.
 Trigger: any pi session in a git repo, including an Arc run's pi task worker (workers commit their task: `workerContract`, pkg/orchestrate/engine.go:1277), commits a change of 60 lines in 2 files. The bash call is blocked with "Run /simplify first ... To skip the review explicitly, commit with --no-verify"; the model cannot run /simplify, so it commits with `--no-verify`, bypassing any pre-commit/commit-msg hooks the repo has. A Claude worker doing the same is flagged by the arc mod's goalpost `bypass` rule (goalpost-core.ts:947) for the task reviewer; pi is steered into it.
-Fix direction: install the gate only when pi-simplify (or whatever provides `/simplify`) is present, or have it fail open when `/simplify` is not among `pi.getCommands()`; and skip it for run agents (`ARC_RUN_AGENT`), whose commits the task reviewer already judges.
+Fix direction: keep the fix inside the extension (the installer `cmd/wsh/cmd/wshcmd-installhooks.go` and its test are not this task's files and stay unchanged): the gate fails open when `/simplify` is not among `pi.getCommands()`, and skips run agents (env `ARC_RUN_AGENT`, `jarvis.RunAgentEnv` in pkg/jarvis/runexec.go:219), whose commits the task reviewer already judges. Put the decision in the core model so its unit test proves it.
 Audit confidence: traced (gate path read end to end; `/simplify` absent from `@earendil-works/pi-coding-agent` dist and from `~/.pi/agent` packages here; not run live). Since 11-12: no. Known: none. Report: credit-runs/audit/a5-report.md (main 45c383af6).
 Re-check (holds, at main 509e73aba): pi/extensions/waveterm-simplify-gate.ts:53-72 blocks any `git commit` past 50 lines/4 files with no ARC_RUN_AGENT or command-availability check, and the only alternative to a stamp is `--no-verify` (core:112, :117-120); nothing in pi/, skills/ or ~/.pi/agent (extensions, git packages, npm) registers `/simplify` or emits the SIMPLIFY_PROMPT_MARKER prompt, and installPiSimplifyGateExtension (wshcmd-installhooks.go:865, called at :1191) installs it unconditionally. Pi run workers are told to commit their task (engine.go:1300), so they hit it.
 
@@ -45,7 +45,7 @@ Read the kickoff file first and weigh every call against it: `C:\Users\kael02\Id
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `claude/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
 
 #### Finding b5-R7
 
@@ -67,7 +67,7 @@ Read the kickoff file first and weigh every call against it: `C:\Users\kael02\Id
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `claude/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
 
 #### Finding b5-R4
 
@@ -94,13 +94,13 @@ Re-check (holds, at main 509e73aba): `code()` at claude/arc-mod/hooks/goalpost-c
 **Chunk:** low a5-R2: pi control's "type a refused prompt into the terminal" fallback can never run
 **Chunk:** low b5-R3 (holds-weaker): pi's prose bridge turns any bullet list in the turn into the answer chips of its closing question
 **Chunk:** low b5-R6 (holds-weaker): pi's Session-tab publisher can leave an older snapshot in wavesrv when two checks overlap
-**Files:** `pi/extensions/waveterm-control.ts`, `pi/extensions/waveterm-control.test.ts`, `pi/extensions/waveterm-prose-core.ts`, `pi/extensions/waveterm-prose-core.test.ts`, `pi/extensions/waveterm-sessiontab.ts`, `cmd/wsh/cmd/pi-prose-core-extension.ts`, `cmd/wsh/cmd/pi-sessiontab-extension.ts`
+**Files:** `pi/extensions/waveterm-control.ts`, `pi/extensions/waveterm-control.test.ts`, `pi/extensions/waveterm-control-core.ts`, `pi/extensions/waveterm-control-core.test.ts`, `cmd/wsh/cmd/pi-control-extension.ts`, `cmd/wsh/cmd/pi-control-core-extension.ts`, `pi/extensions/waveterm-prose-core.ts`, `pi/extensions/waveterm-prose-core.test.ts`, `pi/extensions/waveterm-sessiontab.ts`, `cmd/wsh/cmd/pi-prose-core-extension.ts`, `cmd/wsh/cmd/pi-sessiontab-extension.ts`
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `pi/`, never the copy: run `task sync:piartifacts` (not `sync:claudemod`, which copies only `claude/`) and commit the regenerated copies under `cmd/wsh/cmd/` with it; Verify's `piartifact_test.go` fails on any stale copy.
 
 #### Finding a5-R2
 
@@ -108,7 +108,7 @@ low a5-R2: pi control's "type a refused prompt into the terminal" fallback can n
 
 pi/extensions/waveterm-control.ts:106 (`run`: `try { pi.sendUserMessage(...) } catch { typeDropped(...) }`). pi's `sendUserMessage` (pi 1.5.2, `agent-session.js:2870`) calls the async `AgentSession.sendUserMessage` and swallows its rejection into `runner.emitError`, so every refusal `prompt()` raises ("Cannot submit a prompt while compaction is in progress", no model selected, authentication failed, no API key) never reaches the extension's `catch`; only a stale-ctx `assertActive` throw does.
 Trigger: the cockpit sends a prompt to an Arc pi session whose provider login has expired (or that has no model, or that pi's own auto-compaction claimed between `nextStep` reading `isIdle()` and `prompt()` running). pi refuses it and shows an extension error; the extension never calls `typeDropped`, so the text is not typed into the terminal, no `wsh notify` warns, and the cockpit already counts it as delivered: the prompt is gone. After 30 s `START_WAIT_MS` frees the queue as if it had started. The Claude counterpart (`register.ts:372-384`, `typeDropped`) does type a dropped prompt, which is the parity the comment at :55 claims.
-Fix direction: detect the refusal another way: e.g. treat a `startWait` that expires without `agent_start` (and without an extension command having run) as a refusal and type the prompt then, or listen for pi's `send_user_message` extension error if the API exposes it.
+Fix direction (put the refusal decision in `waveterm-control-core.ts` so its unit test proves it): detect the refusal another way: e.g. treat a `startWait` that expires without `agent_start` (and without an extension command having run) as a refusal and type the prompt then, or listen for pi's `send_user_message` extension error if the API exposes it.
 Audit confidence: traced (pi's wrapper and `prompt()` refusal paths read in `@earendil-works/pi-coding-agent/dist/core/agent-session.js`; not run live). Since 11-12: yes. Known: none. Report: credit-runs/audit/a5-report.md (main 45c383af6).
 Re-check (holds, at main 509e73aba): pi 1.5.2's extension `sendUserMessage` (loader.js:315 -> agent-session.js:2870-2877) calls the async session method and routes its rejection to `runner.emitError`, and `prompt()` (agent-session.js:1695) is async, so its refusals (compaction at :1713, no model :1764, auth/API key :1771-1775) are rejections the `catch` at pi/extensions/waveterm-control.ts:108 never sees; `typeDropped` runs only on a synchronous throw. The text shows only as a pi extension error in the TUI.
 
