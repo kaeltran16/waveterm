@@ -32,7 +32,7 @@ export function answerAgentAsk(
     globalStore.set(model.sentIdsAtom, new Set(sent).add(askKey));
     // the lock is released only by the ask clearing or re-raising, which a lost answer never causes: without
     // this the card would read "Answered" with the agent still blocked and no way to send again
-    RpcApi.AnswerAgentCommand(TabRpcClient, { oref, answers }).catch((err) => {
+    RpcApi.AnswerAgentCommand(TabRpcClient, { oref, askid: askKey, answers }).catch((err) => {
         const now = new Set(globalStore.get(model.sentIdsAtom));
         now.delete(askKey);
         globalStore.set(model.sentIdsAtom, now);

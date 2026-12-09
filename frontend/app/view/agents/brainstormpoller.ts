@@ -246,18 +246,23 @@ function turnStartOf(agent: AgentVM | undefined): number | undefined {
     ];
 }
 
-// the sent line after a poll, and the check send it leaves behind once the agent has taken it
+// the sent line after a poll, the check send it leaves behind once the agent has taken it, and whether Arc's judge
+// record says the judge weighs
 export function settleBrainstorm(
     cur: Pick<BrainstormState, "sent" | "sentCheckAt" | "file" | "modifiedMs">,
     patch: Partial<BrainstormState>,
     agent: AgentVM | undefined,
     turnStartMs: number | undefined
-): Pick<BrainstormState, "sent" | "sentCheckAt"> {
+): Pick<BrainstormState, "sent" | "sentCheckAt" | "judging"> {
     const modifiedMs = patch.modifiedMs !== undefined ? patch.modifiedMs : cur.modifiedMs;
     const file = patch.file ?? cur.file;
     const settled = settleSent(cur.sent, modifiedMs, agent);
     const sent = settled ?? (file != null ? terminalAnswer(file, modifiedMs, agent, turnStartMs) : null);
-    return { sent, sentCheckAt: nextSentCheckAt(cur.sentCheckAt, cur.sent, settled, agent?.builderCheck) };
+    return {
+        sent,
+        sentCheckAt: nextSentCheckAt(cur.sentCheckAt, cur.sent, settled, agent?.builderCheck),
+        judging: agent?.brainstormJudge?.state === "reading",
+    };
 }
 
 // an answer typed in the terminal ends the judge's wait as one sent from the pane does (sendBrainstorm): a judge left
@@ -302,6 +307,7 @@ async function pollAndMerge(agentId: string, agent: AgentVM | undefined, io: Bra
     const moved =
         settled.sent !== cur.sent ||
         settled.sentCheckAt !== cur.sentCheckAt ||
+        settled.judging !== (cur.judging === true) ||
         turnStartMs !== cur.turnStartMs ||
         checkTakenTs !== (cur.checkTakenTs ?? null);
     if (Object.keys(patch).length > 0 || moved) {

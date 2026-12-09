@@ -96,7 +96,7 @@ export function brainstormRoute(
     if (s.file.kickoff != null && autonomy != null && autonomy !== AUTONOMY_KICKOFF) {
         return null;
     }
-    const f = shownFile(s.file, s.sent);
+    const f = shownFile(s.file, s.sent, s.judging === true);
     if (f.run != null) {
         return null;
     }
@@ -217,6 +217,25 @@ export function sendRoutedLine(
 // the box's button: Stop while a turn is live and the box is empty, else Send (a steer while working)
 export function boxButton(box: ComposerBox, filled: boolean): "send" | "stop" {
     return box.live && !filled ? "stop" : "send";
+}
+
+// the box's Esc interrupts only a live turn: at an idle prompt it would type Esc into the TUI, where two open Claude's
+// rewind picker and the next send lands in it. The header's Stop still interrupts unconditionally
+export function boxEscape(box: ComposerBox, interrupt: () => void): () => void {
+    return () => {
+        if (box.live) {
+            interrupt();
+        }
+    };
+}
+
+// a picker command sent mid-turn waits in the agent's queue and opens only after the turn's own boundary, which
+// would already have unflipped the view, so the picker would open in the hidden terminal. It waits for the prompt
+export function pickerRefusal(box: ComposerBox, text: string, harness: string | undefined): string | null {
+    if (!box.live || !isPickerCommand(text, harness)) {
+        return null;
+    }
+    return `${text.trim()} opens a picker in the terminal: send it once the turn ends`;
 }
 
 const RING_FULL = 1;

@@ -252,7 +252,7 @@ describe("sendBrainstorm", () => {
     });
 
     describe("during the judge's wait", () => {
-        beforeEach(() => updateBrainstorm(AGENT.id, (s) => ({ ...s, file: WAIT })));
+        beforeEach(() => updateBrainstorm(AGENT.id, (s) => ({ ...s, file: WAIT, judging: true })));
 
         it.each([{ kind: "answer", text: "Page directly" }, { kind: "skip" }] as BrainstormAction[])(
             "a $kind stops the judge before it sends",

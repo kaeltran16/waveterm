@@ -44,23 +44,26 @@ describe("submitComposer", () => {
         await p;
         expect(clear).toHaveBeenCalledWith("hello");
     });
-    it("hands the text to onSubmitText when the send starts, before it lands", async () => {
-        const calls: string[] = [];
-        const send = vi.fn(async () => {
-            calls.push("send");
-        });
-        const onSubmitText = vi.fn((t: string) => calls.push(`start:${t}`));
-        await submitComposer("/config", "block:1", () => {}, send, onSubmitText);
-        expect(onSubmitText).toHaveBeenCalledWith("/config");
-        expect(calls).toEqual(["start:/config", "send"]);
+    it("hands the text to onLanded only once the send lands", async () => {
+        let resolve: () => void;
+        const send = vi.fn(() => new Promise<void>((r) => (resolve = r)));
+        const onLanded = vi.fn();
+        const p = submitComposer("/config", "block:1", () => {}, send, onLanded);
+        await Promise.resolve();
+        expect(onLanded).not.toHaveBeenCalled();
+        resolve!();
+        await p;
+        expect(onLanded).toHaveBeenCalledWith("/config");
     });
     it("keeps the text and shows the refusal in an error toast when the send fails", async () => {
         const err = vi.spyOn(console, "error").mockImplementation(() => {});
         globalStore.set(toastsAtom, []);
         const clear = vi.fn();
+        const onLanded = vi.fn();
         const refusal = "send to block block:1: block block:1 has no live terminal: nothing was sent";
-        await submitComposer("hello", "block:1", clear, () => Promise.reject(new Error(refusal)));
+        await submitComposer("hello", "block:1", clear, () => Promise.reject(new Error(refusal)), onLanded);
         expect(clear).not.toHaveBeenCalled();
+        expect(onLanded).not.toHaveBeenCalled();
         expect(globalStore.get(toastsAtom)).toMatchObject([{ level: "error", message: refusal }]);
         err.mockRestore();
     });

@@ -164,8 +164,9 @@ const waitQuestion = (n = 7): BrainstormQuestion => ({
     part: "a",
     approaches: approachList(n),
 });
+// the judge's wait as Arc shows it: its record of the judge says the judge is weighing
 const waitFile = (over: Partial<BrainstormFile> = {}): BrainstormFile =>
-    file({ question: waitQuestion(), working: "Weighing the approaches.", ...over });
+    file({ question: waitQuestion(), working: "Weighing the approaches.", judging: true, ...over });
 
 describe("parseBrainstorm", () => {
     it("rejects invalid json", () => {
@@ -502,7 +503,7 @@ describe("a sent check", () => {
     });
 
     it("shows the builder reading, with no review head and no second check to press", () => {
-        const s = shownFile(ready, check);
+        const s = shownFile(ready, check, false);
         expect(s.working).toBe("A builder is reading the design.");
         expect(mainView(s, false)).toBe("working");
         expect(leftPanel(s)).toBe("none");
@@ -527,7 +528,7 @@ describe("terminalAnswer", () => {
     it("reads a turn started after the file asked as an answer typed in the terminal", () => {
         const sent = terminalAnswer(asking, 500, working, 1000);
         expect(sent).toEqual({ at: 1000, modifiedMs: 500, kind: "answer" });
-        expect(shownFile(asking, sent).question).toBeNull();
+        expect(shownFile(asking, sent, false).question).toBeNull();
     });
 
     it("settles like a sent answer once that turn ends", () => {
@@ -544,7 +545,7 @@ describe("terminalAnswer", () => {
             const agent = { ...working, brainstormJudge: { state, ts: 800 } };
             const sent = terminalAnswer(asking, 500, agent, 1000);
             expect(sent).toEqual({ at: 1000, modifiedMs: 500, kind: "judged" });
-            const shown = shownFile(asking, sent);
+            const shown = shownFile(asking, sent, false);
             expect(shown.working).toBe("Taking in the judge’s result.");
             expect(treeLine(shown, null).text).toBe("taking in the judge’s result");
         }
@@ -668,11 +669,11 @@ describe("shownFile", () => {
     const f = file({ question: q, parts: [part("a", "asked")] });
 
     it("is the file itself with nothing pending", () => {
-        expect(shownFile(f, null)).toBe(f);
+        expect(shownFile(f, null, false)).toBe(f);
     });
 
     it("reads a pending answer as the agent writing it up, the question closed", () => {
-        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "answer" });
+        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "answer" }, false);
         expect(s.working).toBe("Writing up your answer.");
         expect(s.question).toBeNull();
         expect(isAsking(s)).toBe(false);
@@ -681,7 +682,7 @@ describe("shownFile", () => {
     });
 
     it("reads another pending line as working, the question kept", () => {
-        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "line" });
+        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "line" }, false);
         expect(s.working).toBe("Taking in your change.");
         expect(s.question).toBe(q);
         expect(isAsking(s)).toBe(false);
@@ -690,7 +691,7 @@ describe("shownFile", () => {
 
     it("leaves a working line the file sets itself alone", () => {
         const w = file({ working: "Writing it" });
-        expect(shownFile(w, { at: 1, modifiedMs: 1, kind: "answer" })).toBe(w);
+        expect(shownFile(w, { at: 1, modifiedMs: 1, kind: "answer" }, false)).toBe(w);
     });
 });
 
@@ -706,19 +707,26 @@ describe("judgeWait", () => {
         expect(judgeWait(waitFile({ question: null }), false)).toBe(false);
         expect(judgeWait(waitFile({ working: null }), false)).toBe(false);
     });
+
+    it("is not background work on a judged question that keeps its approaches, with no judge weighing", () => {
+        const rerunnable = waitFile({ judging: undefined, working: "Measuring option 2's cost." });
+        expect(judgeWait(rerunnable, false)).toBe(false);
+        expect(mainView(rerunnable, false)).toBe("working");
+        expect(stopsJudge({ kind: "answer", text: "x" }, rerunnable, false)).toBe(false);
+    });
 });
 
 describe("shownFile during the judge's wait", () => {
     it("reads an answer sent in the wait as the agent writing it up, the question closed", () => {
         const f = waitFile();
-        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "answer" });
+        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "answer" }, true);
         expect(s.working).toBe("Writing up your answer.");
         expect(s.question).toBeNull();
     });
 
     it("reads Skip sent in the wait as a change taken in, the question kept, so the wait is over", () => {
         const f = waitFile();
-        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "line" });
+        const s = shownFile(f, { at: 1, modifiedMs: 1, kind: "line" }, true);
         expect(s.working).toBe("Taking in your change.");
         expect(s.question).toBe(f.question);
         expect(mainView(s, false, true)).toBe("working");
@@ -727,14 +735,19 @@ describe("shownFile during the judge's wait", () => {
 
     it("is the file itself with nothing sent", () => {
         const f = waitFile();
-        expect(shownFile(f, null)).toBe(f);
+        expect(shownFile(f, null, true)).toBe(f);
+    });
+
+    it("is the judge's wait only while Arc's record says the judge is weighing", () => {
+        expect(mainView(shownFile(waitFile({ judging: undefined }), null, true), false)).toBe("judging");
+        expect(mainView(shownFile(waitFile(), null, false), false)).toBe("working");
     });
 
     it("leaves any other working file alone, a line sent or not", () => {
         const noApproaches = waitFile({ question: { ...waitQuestion(), approaches: [] } });
         const talkAnswer = file({ working: "Writing it", question: null });
-        expect(shownFile(noApproaches, { at: 1, modifiedMs: 1, kind: "line" })).toBe(noApproaches);
-        expect(shownFile(talkAnswer, { at: 1, modifiedMs: 1, kind: "answer" })).toBe(talkAnswer);
+        expect(shownFile(noApproaches, { at: 1, modifiedMs: 1, kind: "line" }, true)).toBe(noApproaches);
+        expect(shownFile(talkAnswer, { at: 1, modifiedMs: 1, kind: "answer" }, false)).toBe(talkAnswer);
     });
 });
 
@@ -792,7 +805,11 @@ describe("treeLine", () => {
     });
 
     it("reads a kept question with work underway as working, nothing answered", () => {
-        const s = shownFile(file({ question: { n: 3, text: "?", part: "a" } }), { at: 1, modifiedMs: 1, kind: "line" });
+        const s = shownFile(
+            file({ question: { n: 3, text: "?", part: "a" } }),
+            { at: 1, modifiedMs: 1, kind: "line" },
+            false
+        );
         expect(treeLine(s, null).text).toBe("working");
     });
 });
@@ -1154,6 +1171,20 @@ describe("question options", () => {
         expect(r.ok && r.file.history[0].options).toEqual(opts);
     });
 
+    it("read a history entry's picked index against the options as the agent wrote them, label-less ones included", () => {
+        const written = [{ label: "", detail: "half-written" }, { label: "Keep" }, { label: "Rewrite" }];
+        const entry = (picked: number) =>
+            parseBrainstorm(
+                raw({ history: [{ kind: "question", n: 1, q: "q", a: "", into: [], options: written, picked }] })
+            );
+        const pick = (r: ParseResult) => (r.ok ? r.file.history[0] : null);
+        const keep = pick(entry(1));
+        expect(keep?.options?.[keep.picked!]?.label).toBe("Keep");
+        const rewrite = pick(entry(2));
+        expect(rewrite?.options?.[rewrite.picked!]?.label).toBe("Rewrite");
+        expect(pick(entry(0))?.picked).toBeUndefined();
+    });
+
     it("drop from the parts the mockups only a passed-over option showed, once an answer picks", () => {
         const directions = [
             { label: "Cards", detail: "", boards: ["Cards.dc.html", "Shared.dc.html"], spikes: ["spike/cards.html"] },
@@ -1354,7 +1385,7 @@ describe("lineBox", () => {
     it("is locked while the agent writes, a sent line pending included, or a builder check is pending", () => {
         expect(lineBox(file({ working: "Writing" }))).toBe("locked");
         const sent: SentLine = { at: 1, modifiedMs: 0, kind: "answer" };
-        expect(lineBox(shownFile(file({ done: true }), sent))).toBe("locked");
+        expect(lineBox(shownFile(file({ done: true }), sent, false))).toBe("locked");
         expect(lineBox(file({ done: true }), true)).toBe("locked");
     });
 });
@@ -2383,9 +2414,8 @@ describe("paneBack", () => {
     it("the history opened over the question or the judge's wait steps back to it", () => {
         const approaches = [{ name: "N", description: "d", facts: [] }];
         expect(back({ historyOpen: true })).toBe("history");
-        expect(back({ historyOpen: true, file: file({ working: "w", question: { ...q, approaches } }) })).toBe(
-            "history"
-        );
+        const wait = file({ working: "w", question: { ...q, approaches }, judging: true });
+        expect(back({ historyOpen: true, file: wait })).toBe("history");
     });
 
     it("the history open over the working note, the design or the check has no history step", () => {

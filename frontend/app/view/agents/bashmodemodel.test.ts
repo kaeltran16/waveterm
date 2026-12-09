@@ -1,8 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { createStore } from "jotai";
 import { describe, expect, it } from "vitest";
-import { bashOffKey, bashOnInput } from "./bashmodemodel";
+import { bashOffKey, bashOnInput, blockBashAtom } from "./bashmodemodel";
 
 describe("bashOnInput", () => {
     it("turns on with an empty box for a ! typed into an empty box", () => {
@@ -36,5 +37,14 @@ describe("bashOffKey", () => {
     it("stays on for other keys", () => {
         expect(bashOffKey("Enter", "", false)).toBe(false);
         expect(bashOffKey("a", "", false)).toBe(false);
+    });
+});
+
+describe("blockBashAtom", () => {
+    it("keeps the mode per block, so a box remounted for the block comes back in it", () => {
+        const store = createStore();
+        store.set(blockBashAtom("block:bash-a"), true);
+        expect(store.get(blockBashAtom("block:bash-a"))).toBe(true);
+        expect(store.get(blockBashAtom("block:bash-b"))).toBe(false);
     });
 });

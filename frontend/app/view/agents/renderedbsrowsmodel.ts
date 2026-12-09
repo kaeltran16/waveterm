@@ -6,7 +6,7 @@
 // history knows but no record does reads as answered, claiming no place; a canvas mark line is the mark bubble.
 
 import type { AgentEntry } from "./agentsviewmodel";
-import { answeredQuestions, type AnswerOption, type BrainstormFile } from "./brainstormmodel";
+import { answeredQuestions, type AnswerOption, type BrainstormFile, type HistoryEntry } from "./brainstormmodel";
 import type { AnswerOrigin, AnswerRecord } from "./brainstormstore";
 
 // a record is written as the line is sent and the transcript stamps the prompt as it lands, so the prompt is never
@@ -90,25 +90,74 @@ function answerView(r: AnswerRecord, f: BrainstormFile): EntryRowView {
     };
 }
 
-// the latest answered question this text answers: the agent's record of the answer, or the option it picked
-function historyAnswer(text: string, f: BrainstormFile): EntryRowView | null {
+// the prompt's text as an answer: the line after any picks it carried; null for one of the brainstorm's own lines
+function answerText(text: string): string | null {
     const answer = text.replace(CARRIED, "");
-    if (answer.startsWith(BRAINSTORM_HEAD)) return null;
-    const h = [...answeredQuestions(f)]
-        .reverse()
-        .find(
-            (e) =>
-                e.n != null &&
-                (oneLine(e.a) === answer ||
-                    (e.picked != null && oneLine(e.options?.[e.picked]?.label ?? "") === answer))
-        );
-    return h ? { kind: "answered", n: h.n, answer } : null;
+    return answer.startsWith(BRAINSTORM_HEAD) ? null : answer;
 }
 
-export function entryRowView(
+// the agent's record of the answer, or the option it picked
+function answers(h: HistoryEntry, answer: string): boolean {
+    return oneLine(h.a) === answer || (h.picked != null && oneLine(h.options?.[h.picked]?.label ?? "") === answer);
+}
+
+// an action's target names only the file's base name, so the write is matched by its diff's path: project-relative
+// from Claude, as given from pi
+function writesFile(e: AgentEntry, path: string): boolean {
+    if (e.kind !== "action" || e.detail?.kind !== "edit") return false;
+    const key = (p: string) =>
+        p
+            .replace(/[\\/]+/g, "/")
+            .replace(/^\.\//, "")
+            .toLowerCase();
+    const whole = key(path);
+    return e.detail.files.some((f) => {
+        const p = key(f.path);
+        return p !== "" && (whole === p || whole.endsWith("/" + p));
+    });
+}
+
+// the history has no times, so each answered question claims one prompt by place: the first with its answer after the
+// prompt the question before it claimed, and the first after the brainstorm file's first write when the transcript
+// holds it. A prompt with that text sent before, or again after, is the person's own
+function historyClaims(entries: AgentEntry[], f: BrainstormFile, path: string | null): Map<AgentEntry, EntryRowView> {
+    const start = path != null ? entries.findIndex((e) => writesFile(e, path)) : -1;
+    const prompts = entries
+        .slice(start + 1)
+        .filter((e) => e.kind === "user")
+        .map((e) => ({ entry: e, answer: answerText(oneLine(e.text)) }));
+    const claims = new Map<AgentEntry, EntryRowView>();
+    let from = 0;
+    for (const h of answeredQuestions(f)) {
+        const at = prompts.findIndex((p, i) => i >= from && p.answer != null && answers(h, p.answer));
+        if (h.n == null || at < 0) continue;
+        claims.set(prompts[at].entry, { kind: "answered", n: h.n, answer: prompts[at].answer! });
+        from = at + 1;
+    }
+    return claims;
+}
+
+// which of a transcript's prompts draw as a brainstorm row, looked up by entry. The history claims prompts only from
+// entries that hold the whole transcript: a tail's first same-text prompt is rarely the real answer, which sits before
+// it. path: the brainstorm file's, whose first write bounds the claims
+export function entryRowViews(
+    entries: AgentEntry[],
+    records: AnswerRecord[],
+    f: BrainstormFile | null,
+    transcript: { whole: boolean; path: string | null }
+): (entry: AgentEntry) => EntryRowView | null {
+    const claims =
+        f != null && transcript.whole
+            ? historyClaims(entries, f, transcript.path)
+            : new Map<AgentEntry, EntryRowView>();
+    return (entry) => entryRowView(entry, records, f, claims);
+}
+
+function entryRowView(
     entry: AgentEntry,
     records: AnswerRecord[],
-    f: BrainstormFile | null
+    f: BrainstormFile | null,
+    claims: Map<AgentEntry, EntryRowView>
 ): EntryRowView | null {
     if (entry.kind !== "user") return null;
     const text = oneLine(entry.text);
@@ -126,5 +175,5 @@ export function entryRowView(
     }
     if (f == null) return null;
     const r = recordFor(text, entry.ts, records);
-    return r != null ? answerView(r, f) : historyAnswer(text, f);
+    return r != null ? answerView(r, f) : (claims.get(entry) ?? null);
 }

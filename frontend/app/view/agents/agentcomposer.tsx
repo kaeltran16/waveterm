@@ -34,15 +34,14 @@ export function canSendComposer(text: string, blockId?: string, attachments: Att
 
 /** Sends the composer's text and clears it only once the send lands, and only if the user hasn't typed
  *  since (clear gets the sent text to compare). A failed send keeps the text and raises an error toast.
- *  onStart sees the text before the send goes out. */
+ *  onLanded sees the sent text once the send lands; a failed send never reaches it. */
 export async function submitComposer(
     text: string,
     blockId: string,
     clear: (sent: string) => void,
     send: (blockId: string, text: string) => Promise<void> = sendTypedText,
-    onStart?: (text: string) => void
+    onLanded?: (text: string) => void
 ): Promise<void> {
-    onStart?.(text);
     try {
         await send(blockId, text);
     } catch (e) {
@@ -50,6 +49,7 @@ export async function submitComposer(
         return;
     }
     clear(text);
+    onLanded?.(text);
 }
 
 // the typed draft per terminal block, outside the component: the Rendered view remounts per agent and the cockpit
@@ -75,6 +75,7 @@ export interface UseAgentComposerOpts {
     minH: number;
     maxH: number;
     onEscape?: () => void;
+    // sees the sent text once the send lands
     onSubmitText?: (text: string) => void;
     // what actually goes out, built from the typed text (the card appends its attachments' paths)
     compose?: (text: string) => string;

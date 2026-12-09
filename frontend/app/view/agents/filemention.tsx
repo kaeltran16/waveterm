@@ -10,10 +10,12 @@
 import { rankPaths } from "@/app/view/code/codefinder";
 import { loadFileIndex } from "@/app/view/code/codestore";
 import { cn } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { atom, useAtom, useAtomValue } from "jotai";
+import { atomFamily } from "jotai/utils";
 import {
     useEffect,
     useLayoutEffect,
+    useMemo,
     useRef,
     useState,
     type KeyboardEvent,
@@ -70,10 +72,15 @@ export interface FileMention {
     onCaret: () => void;
     // the pill mirror, for a `relative` wrapper that holds it and then the textarea; null while the text has no mention
     backdrop: ReactNode;
-    // the prompt with the block naming the agents picked whose tags are still in it; clear forgets the picks
+    // the prompt with the block naming the agents picked whose tags are still in it; clear forgets the picks this
+    // render composed with, so one made while that send was in flight stays
     compose: (text: string) => string;
     clear: () => void;
 }
+
+// per terminal block, beside its draft (agentcomposer.tsx): a remount that kept the text but not its picks would send
+// the tags naming no one
+const blockPicksAtom = atomFamily((_blockId: string) => atom<MentionRow[]>([]));
 
 // the mirror wraps where the textarea does only with the same padding and the textarea's scrollbar taken off its width
 function syncMirror(ta: HTMLTextAreaElement, mirror: HTMLDivElement) {
@@ -137,7 +144,11 @@ export function useFileMention({
     const [dismissedAt, setDismissedAt] = useState<number | null>(null);
     const [listing, setListing] = useState<Listing | null>(null);
     // the agents picked from the panel; the send names those whose tag is still in the text
-    const [picks, setPicks] = useState<MentionRow[]>([]);
+    const picksAtom = useMemo(
+        () => (agent.blockId != null ? blockPicksAtom(agent.blockId) : atom<MentionRow[]>([])),
+        [agent.blockId]
+    );
+    const [picks, setPicks] = useAtom(picksAtom);
     // where a programmatic edit (a pick, a pill's Backspace) puts the caret once the new text is in the textarea
     const pendingCaret = useRef<number | null>(null);
     const mirrorRef = useRef<HTMLDivElement>(null);
@@ -355,7 +366,7 @@ export function useFileMention({
         onCaret,
         backdrop,
         compose: (t) => appendMentions(t, picks),
-        clear: () => setPicks([]),
+        clear: () => setPicks((cur) => cur.filter((p) => !picks.includes(p))),
     };
 }
 

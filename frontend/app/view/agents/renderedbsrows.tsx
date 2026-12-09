@@ -13,7 +13,7 @@ import { useLocalImage } from "@/app/view/jarvis/localimage";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, ChevronDown, Lightbulb } from "lucide-react";
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { openPaneTab } from "./agentpanes";
 import type { AgentsViewModel } from "./agents";
 import type { AgentEntry, AgentVM } from "./agentsviewmodel";
@@ -22,8 +22,9 @@ import { ArcMessageRow } from "./arcmessagerow";
 import { brainstormAnswersAtom, brainstormAtom, getBrainstorm, openBrainstormAt } from "./brainstormstore";
 import { boardLabel, canvasDir, canvasFeedbackFile } from "./canvasmodel";
 import { attachCanvas, canvasStateAtom } from "./canvasstore";
+import { earlierAtomFor } from "./livetranscriptatoms";
 import { COMPACT_CARD_PX } from "./renderedbrainstormmodel";
-import { entryRowView, type EntryRowView } from "./renderedbsrowsmodel";
+import { entryRowViews, type EntryRowView } from "./renderedbsrowsmodel";
 import { useTranscriptContext } from "./transcriptcontext";
 
 const ORIGIN_WORDS = { transcript: "picked here", pane: "picked in the brainstorm pane" } as const;
@@ -329,12 +330,16 @@ export function PinnedRow({ view, agent }: { view: EntryRowView; agent: AgentVM 
 }
 
 // which row the transcript draws for an entry, from the agent's brainstorm and its answer records
-export function useEntryRowView(agent: AgentVM): (entry: AgentEntry) => EntryRowView | null {
+export function useEntryRowView(agent: AgentVM, entries: AgentEntry[]): (entry: AgentEntry) => EntryRowView | null {
     const s = useAtomValue(brainstormAtom(agent.id));
     const all = useAtomValue(brainstormAnswersAtom);
+    // absent: a pi stream, or a tail that came back short, either of which is the whole file
+    const earlier = useAtomValue(earlierAtomFor(agent.id));
+    const whole = earlier == null || earlier === "shown";
     const records = s != null ? (all[s.path] ?? NO_RECORDS) : NO_RECORDS;
     const file = s?.file ?? null;
-    return useCallback((entry: AgentEntry) => entryRowView(entry, records, file), [records, file]);
+    const path = s?.path ?? null;
+    return useMemo(() => entryRowViews(entries, records, file, { whole, path }), [entries, records, file, whole, path]);
 }
 
 export function useRenderedEntryRow(

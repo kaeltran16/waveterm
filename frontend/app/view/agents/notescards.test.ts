@@ -277,7 +277,7 @@ describe("judge card", () => {
     });
 
     it("is weighing while the file works over a question that lists approaches", () => {
-        expect(judgeCardOf(file({ question: question(), working: "Weighing the approaches." }))).toEqual({
+        expect(judgeCardOf(file({ question: question(), working: "Weighing the approaches." }), true)).toEqual({
             state: "weighing",
             n: 3,
             approaches: 5,
@@ -285,14 +285,22 @@ describe("judge card", () => {
         });
     });
 
+    it("is done, not weighing, while the agent works on a judged question with no judge weighing", () => {
+        const q = question({ judge: { kind: "weighed", added: [], dropped: [] } });
+        expect(judgeCardOf(file({ question: q, working: "Measuring option 2's cost." }), false)).toMatchObject({
+            state: "done",
+            n: 3,
+        });
+    });
+
     it("is done once the question carries Arc's weighed record", () => {
         const q = question({ judge: { kind: "weighed", added: [], dropped: [] } });
-        expect(judgeCardOf(file({ question: q }))).toMatchObject({ state: "done", n: 3, approaches: 5 });
+        expect(judgeCardOf(file({ question: q }), false)).toMatchObject({ state: "done", n: 3, approaches: 5 });
     });
 
     it("is failed when the record says the judge failed", () => {
         const q = question({ judge: { kind: "failed", reason: "no reply" } });
-        expect(judgeCardOf(file({ question: q }))).toMatchObject({ state: "failed", n: 3 });
+        expect(judgeCardOf(file({ question: q }), false)).toMatchObject({ state: "failed", n: 3 });
     });
 
     it("reads a finished judge from the history once the question moved on", () => {
@@ -307,7 +315,7 @@ describe("judge card", () => {
                 judge: { kind: "weighed" as const, added: [], dropped: [] },
             },
         ];
-        expect(judgeCardOf(file({ question: question({ n: 4, approaches: undefined }), history }))).toEqual({
+        expect(judgeCardOf(file({ question: question({ n: 4, approaches: undefined }), history }), false)).toEqual({
             state: "done",
             n: 3,
             text: "Judged",
@@ -315,7 +323,9 @@ describe("judge card", () => {
     });
 
     it("is unknown with no file, or no judge record anywhere in it", () => {
-        expect(judgeCardOf(null)).toEqual({ state: "unknown" });
-        expect(judgeCardOf(file({ question: question({ approaches: undefined }) }))).toEqual({ state: "unknown" });
+        expect(judgeCardOf(null, false)).toEqual({ state: "unknown" });
+        expect(judgeCardOf(file({ question: question({ approaches: undefined }) }), false)).toEqual({
+            state: "unknown",
+        });
     });
 });

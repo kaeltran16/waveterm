@@ -279,7 +279,7 @@ describe("settleBrainstorm", () => {
 
     it("keeps a check's send time once the agent's turn settles it", () => {
         const r = settleBrainstorm(state({ sent: check, modifiedMs: 500 }), {}, agent(), undefined);
-        expect(r).toEqual({ sent: null, sentCheckAt: 1000 });
+        expect(r).toEqual({ sent: null, sentCheckAt: 1000, judging: false });
     });
 
     it("keeps nothing while the check line is still pending, nor for a line that was not a check", () => {
@@ -287,6 +287,7 @@ describe("settleBrainstorm", () => {
         expect(settleBrainstorm(state({ sent: check, modifiedMs: 500 }), {}, working, undefined)).toEqual({
             sent: check,
             sentCheckAt: null,
+            judging: false,
         });
         const line = { ...check, kind: "line" as const };
         expect(settleBrainstorm(state({ sent: line, modifiedMs: 500 }), {}, agent(), undefined).sentCheckAt).toBeNull();
@@ -297,6 +298,13 @@ describe("settleBrainstorm", () => {
         expect(settleBrainstorm(state({ sentCheckAt: 1000 }), {}, newer, undefined).sentCheckAt).toBeNull();
         const older = agent({ builderCheck: { state: "failed", ts: 800, reason: "x" } });
         expect(settleBrainstorm(state({ sentCheckAt: 1000 }), {}, older, undefined).sentCheckAt).toBe(1000);
+    });
+
+    it("reads the judge as weighing only while Arc's judge record says it reads", () => {
+        const judge = (s: "reading" | "answered") => agent({ brainstormJudge: { state: s, ts: 400 } });
+        expect(settleBrainstorm(state(), {}, judge("reading"), undefined).judging).toBe(true);
+        expect(settleBrainstorm(state(), {}, judge("answered"), undefined).judging).toBe(false);
+        expect(settleBrainstorm(state(), {}, agent(), undefined).judging).toBe(false);
     });
 });
 

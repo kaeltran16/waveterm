@@ -353,14 +353,14 @@ export function RenderedView({
         );
     }, [foot, working]);
     const subagents = useStableSubagents(agent.id);
-    const rowOf = useEntryRowView(agent);
+    const rowOf = useEntryRowView(agent, entries);
     const pin = usePinnedPrompt(scrollRef, entries, ctx, rowOf);
     const composerRef = useRef<AgentComposerHandle>(null);
     const askShown = askDocked(agent);
     const openFileLink = useReplyFileLink(model, agent);
     const entryRow = useRenderedEntryRow(model, agent, rowOf);
-    // the picker only exists in the TUI, so the flip lands before the command is typed; a send re-sticks a feed
-    // scrolled up into its history, so the message and its answer come into view
+    // the picker only exists in the TUI, so a landed picker command flips to it (the box refuses one mid-turn); a send
+    // re-sticks a feed scrolled up into its history, so the message and its answer come into view
     const onSubmitText = (text: string) => {
         jumpToBottom();
         if (isPickerCommand(text, agent.agent)) {

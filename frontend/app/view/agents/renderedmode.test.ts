@@ -8,6 +8,7 @@ import {
     answersLabel,
     BASH_PLACEHOLDER,
     boxButton,
+    boxEscape,
     brainstormRoute,
     canRender,
     composerBox,
@@ -17,6 +18,7 @@ import {
     effectiveViewMode,
     isPickerCommand,
     pickerFlipAtom,
+    pickerRefusal,
     sendRoutedLine,
     shouldUnflip,
     shouldUnflipAtBoundary,
@@ -264,6 +266,32 @@ describe("composerBox", () => {
     });
 });
 
+describe("boxEscape", () => {
+    it.each<[string, Partial<AgentVM>, boolean, boolean]>([
+        ["idle", {}, true, false],
+        ["new", {}, false, false],
+        ["working", { state: "working" }, true, true],
+        ["held on a question", { state: "asking", ask: ASK }, true, true],
+    ])("for an agent %s, interrupts: %s", (_, over, hasTranscript, interrupts) => {
+        const interrupt = vi.fn();
+        boxEscape(composerBox(agent(over), hasTranscript), interrupt)();
+        expect(interrupt).toHaveBeenCalledTimes(interrupts ? 1 : 0);
+    });
+});
+
+describe("pickerRefusal", () => {
+    it.each<[string, Partial<AgentVM>, string, boolean]>([
+        ["a claude picker mid-turn", { state: "working" }, "/model", true],
+        ["a pi picker mid-turn", { state: "working", agent: "pi" }, "/resume", true],
+        ["a claude picker at the prompt", {}, "/model", false],
+        ["a steer mid-turn", { state: "working" }, "keep going", false],
+        ["a non-picker command mid-turn", { state: "working" }, "/compact", false],
+    ])("%s is refused: %s", (_, over, text, refused) => {
+        const a = agent(over);
+        expect(pickerRefusal(composerBox(a, true), text, a.agent) != null).toBe(refused);
+    });
+});
+
 const BS_FILE: BrainstormFile = {
     v: 1,
     title: "Consumer lag alerts",
@@ -312,7 +340,16 @@ describe("brainstormRoute and the box's words", () => {
             working: "The judge is weighing 2 approaches.",
             question: { ...Q5, approaches: [{ name: "A", description: "", facts: [] }] },
         };
-        expect(routed(judging)).toEqual({ kind: "talk", n: 5 });
+        expect(routed(judging, { judging: true })).toEqual({ kind: "talk", n: 5 });
+    });
+    it("background work on a judged question, with no judge weighing, routes the box nowhere", () => {
+        const working: BrainstormFile = {
+            ...BS_FILE,
+            done: false,
+            working: "Measuring option 2's cost.",
+            question: { ...Q5, approaches: [{ name: "A", description: "", facts: [] }] },
+        };
+        expect(routed(working)).toBeNull();
     });
     it("a builder question open: the box answers the builder's question", () => {
         const f = { ...BS_FILE, check: { ...CHECKED, yours: [{ q: BUILDER_Q }] } };

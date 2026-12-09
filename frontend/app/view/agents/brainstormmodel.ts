@@ -113,6 +113,8 @@ export type BrainstormFile = {
     run: string | null;
     compacted?: number;
     kickoff?: Kickoff;
+    // Arc's, never the agent's: the tab's judge record says the judge is weighing, set only by shownFile
+    judging?: true;
 };
 export type ParseResult = { ok: true; file: BrainstormFile } | { ok: false; error: string };
 
@@ -181,25 +183,37 @@ function parsePart(raw: unknown, i: number): BrainstormPart {
     };
 }
 
+function hasLabel(o: unknown): o is Rec {
+    return isRecord(o) && typeof o.label === "string" && o.label.trim() !== "";
+}
+
+// the agent's picked index counts its options as written, so it moves down by each label-less one parseOptions drops
+// before it; one naming a dropped or missing option reads as an answer in the user's own words
+function parsePicked(rawOptions: unknown, picked: unknown): number | null {
+    if (!Array.isArray(rawOptions) || !Number.isInteger(picked)) {
+        return null;
+    }
+    const i = picked as number;
+    return i >= 0 && hasLabel(rawOptions[i]) ? rawOptions.slice(0, i).filter(hasLabel).length : null;
+}
+
 // an option with no label is dropped, not an error: the question still reads with the rest and the answer box
 function parseOptions(raw: unknown): AnswerOption[] {
-    return (Array.isArray(raw) ? raw : [])
-        .filter((o): o is Rec => isRecord(o) && typeof o.label === "string" && o.label.trim() !== "")
-        .map((o) => {
-            const pros = lines(o.pros);
-            const cons = lines(o.cons);
-            const boards = [...new Set(lines(o.boards))];
-            const spikes = [...new Set(spikePaths(o.spikes))];
-            return {
-                label: o.label as string,
-                detail: str(o.detail) ?? "",
-                ...(o.pick === true ? { pick: true } : {}),
-                ...(pros.length > 0 ? { pros } : {}),
-                ...(cons.length > 0 ? { cons } : {}),
-                ...(boards.length > 0 ? { boards } : {}),
-                ...(spikes.length > 0 ? { spikes } : {}),
-            };
-        });
+    return (Array.isArray(raw) ? raw : []).filter(hasLabel).map((o) => {
+        const pros = lines(o.pros);
+        const cons = lines(o.cons);
+        const boards = [...new Set(lines(o.boards))];
+        const spikes = [...new Set(spikePaths(o.spikes))];
+        return {
+            label: o.label as string,
+            detail: str(o.detail) ?? "",
+            ...(o.pick === true ? { pick: true } : {}),
+            ...(pros.length > 0 ? { pros } : {}),
+            ...(cons.length > 0 ? { cons } : {}),
+            ...(boards.length > 0 ? { boards } : {}),
+            ...(spikes.length > 0 ? { spikes } : {}),
+        };
+    });
 }
 
 // an approach with no name is dropped, as the server leaves it out of the five it counts
@@ -265,8 +279,7 @@ function parseHistory(raw: unknown): HistoryEntry[] {
     }
     return raw.filter(isRecord).map((h) => {
         const options = parseOptions(h.options);
-        // an index past the options it names reads as an answer in the user's own words
-        const picked = Number.isInteger(h.picked) && (h.picked as number) >= 0 && (h.picked as number) < options.length;
+        const picked = parsePicked(h.options, h.picked);
         const recon = h.kind === "recon";
         const judge = parseJudge(h.judge);
         return {
@@ -277,7 +290,7 @@ function parseHistory(raw: unknown): HistoryEntry[] {
             a: str(h.a) ?? "",
             into: strings(h.into),
             ...(options.length > 0 ? { options } : {}),
-            ...(picked ? { picked: h.picked as number } : {}),
+            ...(picked != null ? { picked } : {}),
             ...(str(h.part) ? { part: str(h.part) } : {}),
             ...(!recon && h.superseded === true ? { superseded: true as const } : {}),
             ...(judge != null ? { judge } : {}),
@@ -665,20 +678,27 @@ export function terminalAnswer(
 }
 
 // the file as Arc shows it: the agent writes once per turn, so while a sent line is pending Arc says the agent is
-// writing, as a `working` the file sets itself would
+// writing, as a `working` the file sets itself would. judging is the tab's judge record reading (agent.brainstormJudge)
 // A line sent during the judge's wait reads as it does with no `working` at all: the judge's own `working` would
-// otherwise hide that Arc sent it.
-export function shownFile(f: BrainstormFile, sent: SentLine | null): BrainstormFile {
-    if (sent == null || (f.working != null && !judgeWait(f, false))) {
-        return f;
+// otherwise hide that Arc sent it. That `working` is read from the file's shape, as the line may have stopped the judge
+export function shownFile(f: BrainstormFile, sent: SentLine | null, judging: boolean): BrainstormFile {
+    const marked = (f.judging === true) === judging ? f : withJudging(f, judging);
+    const judgeShaped = f.working != null && (f.question?.approaches?.length ?? 0) > 0;
+    if (sent == null || (f.working != null && !judgeShaped)) {
+        return marked;
     }
     if (sent.kind === "answer") {
-        return { ...f, working: PENDING_ANSWER, question: null };
+        return { ...marked, working: PENDING_ANSWER, question: null };
     }
     if (sent.kind === "judged") {
-        return { ...f, working: PENDING_JUDGED, question: null };
+        return { ...marked, working: PENDING_JUDGED, question: null };
     }
-    return { ...f, working: sent.kind === "check" ? PENDING_CHECK : PENDING_LINE };
+    return { ...marked, working: sent.kind === "check" ? PENDING_CHECK : PENDING_LINE };
+}
+
+function withJudging(f: BrainstormFile, judging: boolean): BrainstormFile {
+    const { judging: _, ...rest } = f;
+    return judging ? { ...rest, judging: true } : rest;
 }
 
 // why a line is not sent, for the file as Arc shows it: a check while the agent is at work, one already underway
@@ -1173,11 +1193,12 @@ export function judgeWork(q: BrainstormQuestion): JudgeWork | null {
     };
 }
 
-// the judge weighing an approach question: the file says it works while the question already lists the approaches.
-// The agent writing up an answer has `working` but no question, and a `working` over no approaches is any other wait.
-// A line Arc sent (linePending) ends the wait: the agent has taken the question over
+// the judge weighing an approach question: Arc's judge record says it weighs (judging, from shownFile) while the file
+// works over a question that lists the approaches. A judged question keeps its approaches for a rerun, so the file's
+// shape alone is also background work on it. A line Arc sent (linePending) ends the wait: the agent has taken the
+// question over
 export function judgeWait(f: BrainstormFile, linePending: boolean): boolean {
-    return !linePending && f.working != null && (f.question?.approaches?.length ?? 0) > 0;
+    return !linePending && f.judging === true && f.working != null && (f.question?.approaches?.length ?? 0) > 0;
 }
 
 // a line sent during the wait stops the judge: an answer or Skip, which the agent takes before the judge's options

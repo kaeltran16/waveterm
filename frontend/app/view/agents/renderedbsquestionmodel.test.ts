@@ -199,7 +199,7 @@ describe("picking a row from the card", () => {
 
     it("an approach picked while the judge weighs stops the judge and sends the approach's name", async () => {
         const judging = { ...FILE, question: Q3, working: "The judge is weighing 5 approaches." };
-        updateBrainstorm(AGENT.id, (s) => ({ ...s, file: judging }));
+        updateBrainstorm(AGENT.id, (s) => ({ ...s, file: judging, judging: true }));
         const io = fakeIO();
         const row = questionRows(Q3, true).options[1];
         await sendBrainstorm(AGENT, { kind: "answer", text: row.label }, io, 1000, "transcript");
