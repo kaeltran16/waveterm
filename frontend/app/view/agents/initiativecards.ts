@@ -10,8 +10,8 @@ import type { WshCall } from "./wshcall";
 // the effort show view lists this many chunks before "N more chunks"; the list view this many rows
 export const SHOW_CHUNKS_SHOWN = 5;
 export const LIST_ROWS_SHOWN = 7;
-// an advance names the chunk of the record's chunk-done event nearest the call, within this much
-const ADVANCE_MATCH_MS = 60_000;
+// a call's chunk event is the record's event of its kind nearest the call, within this much
+const CHUNK_EVENT_MATCH_MS = 60_000;
 const EFFORT_PREFIX = "effort:";
 
 export const bareEffortId = (ref: string): string =>
@@ -67,34 +67,41 @@ function progressOf(effort: Effort): Progress {
     return { done: effort.chunks.filter((c) => c.status === "done").length, total: effort.chunks.length };
 }
 
-// a chunk ref is a 1-based number or an exact label (wsh's chunkRef); the record fills in whichever argv lacks
-function resolveChunk(ref: string | undefined, effort?: Effort): ChunkFacts {
+// a chunk ref is a 1-based number or an exact label (wsh's chunkRef); the record fills in whichever argv lacks. A number
+// was the position when the call ran and moves shift it since, so its label is the one the call's event logged.
+function resolveChunk(ref: string | undefined, effort?: Effort, logged?: string): ChunkFacts {
     if (ref == null) {
         return {};
     }
-    const n = /^\d+$/.test(ref) ? Number(ref) : undefined;
-    const chunks = effort?.chunks ?? [];
-    if (n != null) {
-        const c = chunks[n - 1];
-        return c ? { number: n, label: c.label } : { number: n };
+    if (/^\d+$/.test(ref)) {
+        const number = Number(ref);
+        return logged ? { number, label: logged } : { number };
     }
-    const at = chunks.findIndex((c) => c.label === ref);
+    const at = (effort?.chunks ?? []).findIndex((c) => c.label === ref);
     return at >= 0 ? { number: at + 1, label: ref } : { label: ref };
+}
+
+// the record's chunk-labelled events of this kind
+function chunkEvents(effort: Effort | undefined, kind: string): EffortEvent[] {
+    return (effort?.events ?? []).filter((e) => e.kind === kind && e.label);
+}
+
+// the event nearest the call's time, if within the match window
+function eventAt(events: EffortEvent[], ts: number | undefined): EffortEvent | undefined {
+    if (ts == null || events.length === 0) {
+        return undefined;
+    }
+    const nearest = events.reduce((a, b) => (Math.abs(b.ts - ts) < Math.abs(a.ts - ts) ? b : a));
+    return Math.abs(nearest.ts - ts) <= CHUNK_EVENT_MATCH_MS ? nearest : undefined;
 }
 
 // the chunk an advance marked done, from the record's chunk-done events: the one nearest the call's time, else the latest
 function advancedChunk(effort: Effort | undefined, ts: number | undefined): { chunk: ChunkFacts; text?: string } {
-    const done = (effort?.events ?? []).filter((e) => e.kind === "chunk-done" && e.label);
+    const done = chunkEvents(effort, "chunk-done");
     if (done.length === 0) {
         return { chunk: {} };
     }
-    let pick = done[done.length - 1];
-    if (ts != null) {
-        const nearest = done.reduce((a, b) => (Math.abs(b.ts - ts) < Math.abs(a.ts - ts) ? b : a));
-        if (Math.abs(nearest.ts - ts) <= ADVANCE_MATCH_MS) {
-            pick = nearest;
-        }
-    }
+    const pick = eventAt(done, ts) ?? done[done.length - 1];
     return { chunk: resolveChunk(pick.label, effort), text: pick.text };
 }
 
@@ -150,12 +157,13 @@ export function buildInitiativeCard(key: string, call: WshCall, src: CardSource)
             return {
                 ...base,
                 kind: "chunk-noted",
-                chunk: resolveChunk(call.args[1], effort),
+                chunk: resolveChunk(call.args[1], effort, eventAt(chunkEvents(effort, "effort-note"), src.ts)?.label),
                 ...(note ? { note } : {}),
             };
     }
-    const chunk = resolveChunk(call.args[1], effort);
     const status = call.args[2] ?? "";
+    const logged = eventAt(chunkEvents(effort, status === "done" ? "chunk-done" : "chunk-status"), src.ts);
+    const chunk = resolveChunk(call.args[1], effort, logged?.label);
     if (status === "done") {
         return doneCard(base, chunk, note, effort);
     }

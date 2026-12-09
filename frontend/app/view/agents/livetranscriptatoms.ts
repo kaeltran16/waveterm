@@ -25,6 +25,15 @@ export const earlierByIdAtom = atom<Record<string, EarlierTurns>>({}) as Primiti
 // the prompts waiting in Claude Code's own queue per agent, from the same stream's queue-operation records
 export const waitingByIdAtom = atom<Record<string, WaitingPrompt[]>>({}) as PrimitiveAtom<Record<string, WaitingPrompt[]>>;
 
+// how many entries a stream's head trims dropped before an entries array's first, keyed by the array so it travels with
+// it (a host holding an older array keeps that array's offset); base + index is an entry's position since the stream
+// opened, which a trim does not shift
+const entryBases = new WeakMap<AgentEntry[], number>();
+export const entryBase = (entries: AgentEntry[]): number => entryBases.get(entries) ?? 0;
+export function setEntryBase(entries: AgentEntry[], base: number): void {
+    entryBases.set(entries, base);
+}
+
 const EMPTY_ENTRIES: AgentEntry[] = [];
 const EMPTY_WAITING: WaitingPrompt[] = [];
 

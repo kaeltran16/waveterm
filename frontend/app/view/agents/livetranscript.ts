@@ -16,6 +16,7 @@ import {
     earlierByIdAtom,
     lastActivityByIdAtom,
     liveEntriesByIdAtom,
+    setEntryBase,
     waitingByIdAtom,
     type EarlierTurns,
 } from "./livetranscriptatoms";
@@ -28,6 +29,9 @@ const STREAM_TAIL_LINES = 300;
 // cost is O(window) not O(total lines). Full history stays on disk (focus/interior view). Must
 // comfortably exceed what the timeline can render (TIMELINE_RENDER_CAP) so the view is always backed.
 const MAX_RETAINED_LINES = 4000;
+// a trim cuts this far below the cap, so its extra projection (counting the entries it drops) comes once per batch of
+// records, not on every chunk
+const TRIM_BATCH = 500;
 
 export function capLines<T>(lines: T[], max: number): T[] {
     return lines.length > max ? lines.slice(lines.length - max) : lines;
@@ -52,19 +56,23 @@ interface StreamHandle {
     records: TranscriptRecord[];
     // the records hold the file from its first line, so retention is not capped
     whole: boolean;
-    // records streamed while a whole-file read is in flight; null when none is
-    during: TranscriptRecord[] | null;
-    publish: () => void;
+    // raw lines streamed while a whole-file read is in flight; null when none is
+    during: string[] | null;
+    // the entries head trims dropped since the stream opened (entryBase)
+    base: number;
+    // the raw lines at the end of a whole-file read: a chunk the server sent after the read's response can repeat them
+    readTail: Set<string> | null;
+    // untrimmed: the entry count before this chunk's trim, which the trimmed projection's count is short of
+    publish: (untrimmed?: number) => void;
 }
 const streams = new Map<string, StreamHandle>();
 
-const uuidOf = (r: TranscriptRecord): unknown => (r as { uuid?: unknown } | null)?.uuid;
-
-// A whole-file read followed by the records streamed while it ran: those the read already holds (by uuid) are not
-// added twice. A record with no uuid cannot be matched, so it is kept.
-export function mergeFullRead(full: TranscriptRecord[], during: TranscriptRecord[]): TranscriptRecord[] {
-    const seen = new Set(full.map(uuidOf).filter((u) => u != null));
-    return [...full, ...during.filter((r) => uuidOf(r) == null || !seen.has(uuidOf(r)))];
+// A whole-file read followed by the lines streamed while it ran: those the read already holds are not added twice.
+// Lines match by text, since every record carries its own timestamp; a uuid would miss the records that have none
+// (queue-operation), whose repeats corrupt the waiting queue.
+export function mergeFullRead(full: string[], during: string[]): string[] {
+    const seen = new Set(full);
+    return [...full, ...during.filter((l) => !seen.has(l))];
 }
 
 function setEarlier(id: string, value: EarlierTurns | null): void {
@@ -92,7 +100,8 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
     // while the session is open. Every other runtime tails STREAM_TAIL_LINES and caps retention.
     const isPi = agent?.toLowerCase() === "pi" || path.replace(/\\/g, "/").includes("/.pi/agent/sessions/");
     const whole = isPi || readWhole;
-    const tailLines = whole ? -1 : STREAM_TAIL_LINES;
+    // one line past the tail: a file holding more than the tail sends it, so a cut tail is told from a whole one
+    const tailLines = whole ? -1 : STREAM_TAIL_LINES + 1;
     const gen = RpcApi.StreamAgentTranscriptCommand(
         TabRpcClient,
         { path, taillines: tailLines },
@@ -109,9 +118,16 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
         records: [],
         whole,
         during: null,
-        publish: () => {
+        base: 0,
+        readTail: null,
+        publish: (untrimmed) => {
             const records = handle.records;
             const entries = projector.projectRecords(records);
+            // a trim keeps the window's tail, so the entries it dropped are the difference in count
+            if (untrimmed != null) {
+                handle.base += untrimmed - entries.length;
+            }
+            setEntryBase(entries, handle.base);
             globalStore.set(liveEntriesByIdAtom, { ...globalStore.get(liveEntriesByIdAtom), [id]: entries });
             globalStore.set(lastActivityByIdAtom, { ...globalStore.get(lastActivityByIdAtom), [id]: Date.now() });
             // an unchanged empty queue keeps its slot, so a chunk does not wake the foot's readers
@@ -130,27 +146,37 @@ export function startTranscriptStream(id: string, path: string, agent?: string, 
                 if (cancelled) {
                     break;
                 }
+                let lines = chunk?.lines ?? [];
                 if (first) {
-                    // a tail that came back full may have cut the file's start off
                     first = false;
-                    const full = (chunk?.lines?.length ?? 0) >= STREAM_TAIL_LINES;
+                    // the line past the tail only proves the file holds more, so it is not drawn and Show earlier
+                    // always adds something
+                    const cut = !whole && lines.length > STREAM_TAIL_LINES;
+                    if (cut) {
+                        lines = lines.slice(-STREAM_TAIL_LINES);
+                    }
                     // a non-pi stream is only whole once Show earlier read the file
-                    setEarlier(id, whole ? (isPi ? null : "shown") : full ? "hidden" : null);
+                    setEarlier(id, whole ? (isPi ? null : "shown") : cut ? "hidden" : null);
                 }
-                if (!chunk?.lines?.length) {
+                if (lines.length === 0) {
                     continue;
                 }
-                const added = parseTranscriptLines(chunk.lines);
-                handle.records.push(...added);
-                handle.during?.push(...added);
+                if (handle.readTail != null) {
+                    const readTail = handle.readTail;
+                    lines = lines.filter((l) => !readTail.has(l));
+                }
+                handle.records.push(...parseTranscriptLines(lines));
+                handle.during?.push(...lines);
+                let untrimmed: number | undefined;
                 if (!handle.whole && handle.records.length > MAX_RETAINED_LINES) {
-                    handle.records = capLines(handle.records, MAX_RETAINED_LINES);
+                    untrimmed = projector.projectRecords(handle.records).length;
+                    handle.records = capLines(handle.records, MAX_RETAINED_LINES - TRIM_BATCH);
                     // a read in flight keeps its "loading"
                     if (handle.during == null) {
                         setEarlier(id, "hidden");
                     }
                 }
-                handle.publish();
+                handle.publish(untrimmed);
             }
         } catch (err) {
             // keep the last entries and do not restart: the errors left (permissions, a path with no existing
@@ -196,8 +222,13 @@ export async function showEarlierTranscript(id: string): Promise<void> {
         if (streams.get(id) !== handle) {
             return;
         }
-        handle.records = mergeFullRead(parseTranscriptLines(rtn?.lines ?? []), handle.during);
+        const full = rtn?.lines ?? [];
+        handle.records = parseTranscriptLines(mergeFullRead(full, handle.during));
         handle.whole = true;
+        handle.base = 0;
+        // a line written just before the read's snapshot can still arrive in a chunk after its response; only the
+        // read's last lines can be such a line, so the set stays small
+        handle.readTail = new Set(full.slice(-STREAM_TAIL_LINES));
         // one batch with the entries, so the view remounts its feed on the render that brings the earlier rows
         handle.publish();
         setEarlier(id, "shown");

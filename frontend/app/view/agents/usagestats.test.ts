@@ -116,6 +116,28 @@ describe("aggregateBuckets", () => {
         expect(stats.totals.tokensWeek).toBe(150);
     });
 
+    // TZ takes effect only in a forked process (vitest.config.ts poolMatchGlobs)
+    it("keeps the week to seven local days in the week after a DST change", () => {
+        const priorTz = process.env.TZ;
+        process.env.TZ = "America/New_York";
+        try {
+            // DST began 2026-03-08, so a fixed 144 h step back from 03-14 00:30 lands on 03-07
+            const dstNow = new Date(2026, 2, 14, 0, 30).getTime();
+            const stats = aggregateBuckets(
+                [
+                    bkt({ day: "2026-03-07", input: 1000 }),
+                    bkt({ day: "2026-03-08", input: 1000 }),
+                    bkt({ day: "2026-03-14", input: 1000 }),
+                ],
+                dstNow
+            );
+            expect(stats.totals.tokensWeek).toBe(2000);
+        } finally {
+            if (priorTz === undefined) delete process.env.TZ;
+            else process.env.TZ = priorTz;
+        }
+    });
+
     it("computes whole-window totals and active days across all loaded buckets", () => {
         const stats = aggregateBuckets(
             [

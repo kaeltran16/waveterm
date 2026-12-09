@@ -181,16 +181,16 @@ describe("restartActiveStreams", () => {
 });
 
 describe("pi full-history streaming", () => {
-    it("requests taillines -1 for a pi agent and 300 for claude", async () => {
+    it("requests taillines -1 for a pi agent and one past the 300-line tail for claude", async () => {
         const { startTranscriptStream } = await import("./livetranscript");
         startTranscriptStream("p", "/home/u/.pi/agent/sessions/s.jsonl", "pi");
         startTranscriptStream("c", "/home/u/.claude/projects/x/y.jsonl", "claude");
         const byPath = new Map(streamCalls.map((c) => [c.path, c]));
         expect(byPath.get("/home/u/.pi/agent/sessions/s.jsonl")?.taillines).toBe(-1);
-        expect(byPath.get("/home/u/.claude/projects/x/y.jsonl")?.taillines).toBe(300);
+        expect(byPath.get("/home/u/.claude/projects/x/y.jsonl")?.taillines).toBe(301);
     });
 
-    it("retains every streamed line for pi but caps claude at 4000", async () => {
+    it("retains every streamed line for pi but caps claude at 4000, trimming to 3500", async () => {
         genFactory = () => makeChunkGen(Array.from({ length: 4500 }, (_, i) => [`line-${i}`]));
         const { startTranscriptStream } = await import("./livetranscript");
         const store = (await import("@/app/store/jotaiStore")) as unknown as { __store: Map<any, any> };
@@ -199,9 +199,49 @@ describe("pi full-history streaming", () => {
         startTranscriptStream("c1", "/home/u/.claude/projects/x/y2.jsonl", "claude");
         await new Promise((r) => setTimeout(r, 20));
         const live = store.__store.get(liveEntriesByIdAtom) ?? {};
-        // pi retains all 4500 streamed lines; claude keeps only the last 4000
+        // pi retains all 4500 streamed lines; claude drops to 3500 at line 4001, then holds the 499 after it
         expect(live["pi1"]?.[0]?.text).toBe("4500");
-        expect(live["c1"]?.[0]?.text).toBe("4000");
+        expect(live["c1"]?.[0]?.text).toBe("3999");
+    });
+
+    it("gives each entry the same position across head trims, so a feed's keys survive them", async () => {
+        const feed = makeFeedGen();
+        genFactory = () => feed.gen;
+        // a record past u5 projects two entries, so the trimmed records' entries are not their count
+        projectorOverride = {
+            projectRecords: (r: any[]) =>
+                r.flatMap((rec) => {
+                    const n = Number(rec.uuid.slice(1));
+                    return n > 5 ? [{ text: `${rec.uuid}a` }, { text: `${rec.uuid}b` }] : [{ text: `${rec.uuid}a` }];
+                }),
+        };
+        const { startTranscriptStream, stopTranscriptStream } = await import("./livetranscript");
+        const { entryBase, liveEntriesByIdAtom } = await import("./livetranscriptatoms");
+        const store = (await import("@/app/store/jotaiStore")) as unknown as { __store: Map<any, any> };
+        startTranscriptStream("base-trim", "/p/base-trim.jsonl", "claude");
+        // u0..u5 one entry each (positions 0-5), then u6 at 6/7, so uK (K > 5) has its "a" entry at 2K - 6
+        const positionOf = (text: string) => {
+            const n = Number(text.slice(1, -1));
+            return n > 5 ? 2 * n - 6 + (text.endsWith("b") ? 1 : 0) : n;
+        };
+        const check = () => {
+            const entries = store.__store.get(liveEntriesByIdAtom)["base-trim"];
+            const base = entryBase(entries);
+            expect(entries.map((_: any, i: number) => base + i)).toEqual(entries.map((e: any) => positionOf(e.text)));
+            return entries;
+        };
+        // a short first chunk, so the stream does not read it as a cut tail
+        feed.push(uuidLines(0, 10));
+        feed.push(uuidLines(10, 4000));
+        await settle();
+        expect(check()[0].text).toBe("u0a");
+        feed.push([uuidLine(4000)]);
+        await settle();
+        expect(check()[0].text).toBe("u501a");
+        feed.push(uuidLines(4001, 4600));
+        await settle();
+        expect(check()[0].text).toBe("u1100a");
+        stopTranscriptStream("base-trim");
     });
 });
 
@@ -227,7 +267,7 @@ describe("stream setup", () => {
             ["/p/a.jsonl", -1],
             ["/p/b.jsonl", -1],
             [winPi, -1],
-            ["/p/d.jsonl", 300],
+            ["/p/d.jsonl", 301],
         ]);
         for (const id of ["setup-pi-a", "setup-pi-b", "setup-pi-c", "setup-other"]) {
             stopTranscriptStream(id);
@@ -368,17 +408,31 @@ const uuidLine = (i: number) => JSON.stringify({ uuid: `u${i}` });
 const uuidLines = (from: number, to: number) => Array.from({ length: to - from }, (_, k) => uuidLine(from + k));
 const uuidsOf = (records: unknown[]) => records.map((r: any) => r?.uuid);
 
-describe("mergeFullRead", () => {
-    it("keeps the full read in file order and adds only the streamed records it does not hold", async () => {
-        const { mergeFullRead } = await import("./livetranscript");
-        const full = [{ uuid: "a" }, { uuid: "b" }, { uuid: "c" }];
-        const during = [{ uuid: "c" }, { uuid: "d" }, { uuid: "e" }];
-        expect(uuidsOf(mergeFullRead(full, during))).toEqual(["a", "b", "c", "d", "e"]);
-    });
+// a queue-operation record carries no uuid
+const queueLine = JSON.stringify({
+    type: "queue-operation",
+    operation: "enqueue",
+    timestamp: "2026-12-09T09:00:00.000Z",
+});
 
-    it("returns the full read alone when nothing streamed during it", async () => {
+describe("mergeFullRead", () => {
+    it.each([
+        {
+            name: "adds only the streamed lines it does not hold",
+            full: ["a", "b", "c"],
+            during: ["c", "d", "e"],
+            want: ["a", "b", "c", "d", "e"],
+        },
+        { name: "returns the full read alone when nothing streamed during it", full: ["a"], during: [], want: ["a"] },
+        {
+            name: "drops a uuid-less line the read holds",
+            full: ["a", queueLine],
+            during: [queueLine, "b"],
+            want: ["a", queueLine, "b"],
+        },
+    ])("keeps the full read in file order and $name", async ({ full, during, want }) => {
         const { mergeFullRead } = await import("./livetranscript");
-        expect(uuidsOf(mergeFullRead([{ uuid: "a" }], []))).toEqual(["a"]);
+        expect(mergeFullRead(full, during)).toEqual(want);
     });
 });
 
@@ -389,15 +443,24 @@ describe("earlier turns", () => {
         return store.__store.get(atoms.earlierByIdAtom) ?? {};
     };
 
-    it("marks a non-pi agent whose first chunk is a full tail", async () => {
+    // the stream asks for one line past the 300-line tail, so a first chunk of 301 proves the file holds more
+    it.each([
+        { lines: 300, mark: undefined, kept: 300 },
+        { lines: 301, mark: "hidden", kept: 300 },
+    ])("marks a first chunk of $lines lines $mark, keeping $kept", async ({ lines, mark, kept }) => {
         const feed = makeFeedGen();
         genFactory = () => feed.gen;
+        let projected: any[] = [];
+        projectorOverride = { projectRecords: (r: unknown[]) => ((projected = [...r]), []) };
         const { startTranscriptStream, stopTranscriptStream } = await import("./livetranscript");
-        startTranscriptStream("early-full", "/p/early-full.jsonl", "claude");
-        feed.push(uuidLines(0, 300));
+        const id = `early-full-${lines}`;
+        startTranscriptStream(id, `/p/${id}.jsonl`, "claude");
+        feed.push(uuidLines(0, lines));
         await settle();
-        expect((await earlier())["early-full"]).toBe("hidden");
-        stopTranscriptStream("early-full");
+        expect((await earlier())[id]).toBe(mark);
+        expect(projected).toHaveLength(kept);
+        expect(projected[kept - 1].uuid).toBe(`u${lines - 1}`);
+        stopTranscriptStream(id);
     });
 
     it("does not mark a short first chunk, even when a later chunk is long", async () => {
@@ -452,7 +515,7 @@ describe("showEarlierTranscript", () => {
         const store = (await import("@/app/store/jotaiStore")) as unknown as { __store: Map<any, any> };
         const atoms = await import("./livetranscriptatoms");
         live.startTranscriptStream(id, `/p/${id}.jsonl`, "claude");
-        feed.push(uuidLines(100, 400));
+        feed.push(uuidLines(99, 400));
         await settle();
         return {
             feed,
@@ -479,6 +542,20 @@ describe("showEarlierTranscript", () => {
         await settle();
         expect(uuidsOf(t.projected()).slice(-3)).toEqual(["u400", "u401", "u402"]);
         t.live.stopTranscriptStream("earlier-merge");
+    });
+
+    it("drops a record the read already holds from a chunk that lands after the read", async () => {
+        const t = await setup("earlier-late");
+        void t.live.showEarlierTranscript("earlier-late");
+        // u400 and the queue line were written before the read's snapshot, but their chunk lost the race to the read's
+        // response
+        fullReads[0].resolve([...uuidLines(0, 401), queueLine]);
+        await settle();
+        t.feed.push([uuidLine(400), queueLine, uuidLine(401)]);
+        await settle();
+        expect(uuidsOf(t.projected()).slice(-4)).toEqual(["u399", "u400", undefined, "u401"]);
+        expect(t.projected()).toHaveLength(403);
+        t.live.stopTranscriptStream("earlier-late");
     });
 
     it("stops capping retention once the whole file is read", async () => {
@@ -540,7 +617,7 @@ describe("restartActiveStreams and earlier turns", () => {
         const path = `/p/${id}.jsonl`;
         const opens = () => streamCalls.map((c, i) => ({ ...c, feed: feeds[i] })).filter((c) => c.path === path);
         live.startTranscriptStream(id, path, "claude");
-        opens()[0].feed.push(uuidLines(100, 400));
+        opens()[0].feed.push(uuidLines(99, 400));
         await settle();
         return {
             live,
@@ -574,13 +651,13 @@ describe("restartActiveStreams and earlier turns", () => {
         const t = await setup("restart-tail");
         expect(t.earlier()).toBe("hidden");
         t.live.restartActiveStreams();
-        expect(t.latest().taillines).toBe(300);
-        t.latest().feed.push(uuidLines(100, 400));
+        expect(t.latest().taillines).toBe(301);
+        t.latest().feed.push(uuidLines(99, 400));
         await settle();
         expect(t.earlier()).toBe("hidden");
         t.latest().feed.push(uuidLines(400, 4500));
         await settle();
-        expect(t.projected()).toHaveLength(4000);
+        expect(t.projected()).toHaveLength(3500);
         t.live.stopTranscriptStream("restart-tail");
     });
 
@@ -589,11 +666,11 @@ describe("restartActiveStreams and earlier turns", () => {
         void t.live.showEarlierTranscript("restart-inflight");
         expect(t.earlier()).toBe("loading");
         t.live.restartActiveStreams();
-        expect(t.latest().taillines).toBe(300);
+        expect(t.latest().taillines).toBe(301);
         // the read lands after its stream was replaced and is dropped
         fullReads[0].resolve(uuidLines(0, 400));
         await settle();
-        t.latest().feed.push(uuidLines(100, 400));
+        t.latest().feed.push(uuidLines(99, 400));
         await settle();
         expect(t.earlier()).toBe("hidden");
         expect(t.projected()).toHaveLength(300);

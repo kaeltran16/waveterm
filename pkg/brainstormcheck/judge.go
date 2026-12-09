@@ -102,6 +102,8 @@ type JudgeInput struct {
 	// KickoffFile is the autonomous initiative's kickoff record, when the brainstorm names one: an absolute path the
 	// judge reads (it sits outside .superpowers/).
 	KickoffFile string
+	// N is the open question's number, which names the result's file (JudgeResultPath); the prompt does not show it.
+	N int
 }
 
 type judgeDrop struct {
@@ -134,6 +136,7 @@ type judgeWork struct {
 type brainstormSource struct {
 	KickoffFile string `json:"kickofffile"`
 	Question    *struct {
+		N          int             `json:"n"`
 		Text       string          `json:"text"`
 		Approaches []Approach      `json:"approaches"`
 		Options    []JudgeOption   `json:"options"`
@@ -170,7 +173,7 @@ func ReadJudgeInput(raw []byte) (JudgeInput, error) {
 	if q == nil {
 		return JudgeInput{}, errors.New("the brainstorm has no open question")
 	}
-	in := JudgeInput{Question: q.Text, KickoffFile: strings.TrimSpace(src.KickoffFile)}
+	in := JudgeInput{Question: q.Text, KickoffFile: strings.TrimSpace(src.KickoffFile), N: q.N}
 	for _, a := range q.Approaches {
 		if strings.TrimSpace(a.Name) != "" {
 			in.Approaches = append(in.Approaches, a)
@@ -406,12 +409,19 @@ func orEmpty[T any](s []T) []T {
 	return s
 }
 
-// JudgeResultPath is where the judge's result is delivered: judge.json beside the brainstorm's file.
-func JudgeResultPath(brainstormFile string) string {
-	return filepath.Join(filepath.Dir(brainstormFile), judgeFileName)
+// JudgeResultPath is where the judge's result on question n is delivered, beside the brainstorm's file:
+// judge-q<n>.json, so each judged line in the transcript names its own question (the cockpit's row reads n from the
+// name), while the line stays a bare path the agent's copy script takes as is. A question with no number (n 0) gets
+// judge.json.
+func JudgeResultPath(brainstormFile string, n int) string {
+	name := judgeFileName
+	if n > 0 {
+		name = fmt.Sprintf("judge-q%d.json", n)
+	}
+	return filepath.Join(filepath.Dir(brainstormFile), name)
 }
 
-// JudgedLine is the one line that hands judge.json at path to the brainstorming agent.
+// JudgedLine is the one line that hands the judge's result at path to the brainstorming agent.
 func JudgedLine(path string) string {
 	return judgedLineHead + path
 }

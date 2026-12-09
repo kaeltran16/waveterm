@@ -207,7 +207,7 @@ export function HubPlanView({ model, effort, tab }: HubPlanViewProps) {
 }
 
 // the open chunk follows its label when a move reorders the plan under it
-function useFollowOpen(chunks: { label: string }[], open: number | null, setOpen: (n: number | null) => void) {
+export function useFollowOpen(chunks: { label: string }[], open: number | null, setOpen: (n: number | null) => void) {
     const last = useRef<{ n: number; label: string } | null>(null);
     const labels = chunks.map((c) => c.label);
     const next = followOpen(labels, open, last.current);

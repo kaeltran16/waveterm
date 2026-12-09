@@ -144,7 +144,7 @@ var judgeKind = &sessionKind{
 		}
 		return brainstormcheck.DecideJudge(run, lostReason, judgeApproaches(s.File))
 	},
-	resultPath:  brainstormcheck.JudgeResultPath,
+	resultPath:  judgeResultPath,
 	line:        brainstormcheck.JudgedLine,
 	failLine:    brainstormcheck.JudgeFailedLine,
 	failReason:  asSentence,
@@ -367,6 +367,19 @@ func judgeApproaches(file string) []brainstormcheck.Approach {
 	}
 	log.Printf("judge: reading approaches from %s: %v", file, err)
 	return nil
+}
+
+// judgeResultPath names the result's file for the open question the judge weighed, read from the brainstorm file as
+// it stands at delivery, as judgeApproaches reads it (which logs an unreadable file). Without a number it is
+// judge.json, and the transcript row shows the latest weighed result.
+func judgeResultPath(file string) string {
+	n := 0
+	if raw, err := os.ReadFile(file); err == nil {
+		if in, err := brainstormcheck.ReadJudgeInput(raw); err == nil {
+			n = in.N
+		}
+	}
+	return brainstormcheck.JudgeResultPath(file, n)
 }
 
 // setBrainstormRecord writes k's record on the agent's tab, all five keys at once, clearing the empty ones, and

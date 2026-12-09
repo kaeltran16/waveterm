@@ -111,6 +111,9 @@ func TestReadJudgeInputKeepsOnlyWhatTheJudgeMaySee(t *testing.T) {
 	if in.Question != "How should the pane learn that the file changed?" {
 		t.Errorf("Question = %q", in.Question)
 	}
+	if in.N != 4 {
+		t.Errorf("N = %d, want the open question's 4", in.N)
+	}
 	wantAnswers := []QA{
 		{Q: "What should this make possible?", A: "See the design as it forms."},
 		{Q: "Does a closed pane keep polling?", A: "No, it stops."},
@@ -603,8 +606,17 @@ func sortedKeys(m map[string]json.RawMessage) []string {
 
 func TestJudgePathsAndLines(t *testing.T) {
 	file := filepath.Join("proj", ".superpowers", "brainstorm", "topic", "brainstorm.json")
-	if got, want := JudgeResultPath(file), filepath.Join("proj", ".superpowers", "brainstorm", "topic", "judge.json"); got != want {
-		t.Errorf("JudgeResultPath = %q, want %q", got, want)
+	for _, tt := range []struct {
+		n    int
+		want string
+	}{
+		{3, "judge-q3.json"},
+		// a question with no number
+		{0, "judge.json"},
+	} {
+		if got, want := JudgeResultPath(file, tt.n), filepath.Join("proj", ".superpowers", "brainstorm", "topic", tt.want); got != want {
+			t.Errorf("JudgeResultPath(n=%d) = %q, want %q", tt.n, got, want)
+		}
 	}
 	if got, want := JudgedLine("/p/topic/judge.json"), "brainstorm: judged /p/topic/judge.json"; got != want {
 		t.Errorf("JudgedLine = %q, want %q", got, want)

@@ -6,7 +6,7 @@
 // pkg/jarvis/leadprompt.go), a brainstorm line by its head (brainstormLine and settleLine in brainstormmodel.ts, and
 // pkg/brainstormcheck), and the gap before a wake by the run's events in it. The row (arcmessagerow.tsx) words them.
 
-import type { BrainstormFile } from "./brainstormmodel";
+import type { BrainstormFile, JudgeRecord } from "./brainstormmodel";
 import type { RunRole } from "./runlineage";
 import { detailOf } from "./runtimeline";
 
@@ -29,8 +29,14 @@ const CUT_TAIL = /\s*… \d+ more characters?\b[^\n]*$/;
 export type WakeKind =
     | "plan-review-failed"
     | "plan-reviewer-lost"
+    | "light-review-failed"
+    | "light-reviewer-lost"
     | "never-started"
     | "merge-conflict"
+    | "merge-refused"
+    | "land-failed"
+    | "final-rerun"
+    | "base-check-failed"
     | "may-be-stuck"
     | "task-failed"
     | "task-hung"
@@ -71,6 +77,8 @@ export interface WakePart {
     failKind?: string;
     retrySpent?: boolean;
     reason?: string;
+    // the command the wake names: the lead's land call, the plan's Check
+    command?: string;
     files?: string[];
     items?: string[];
     findings?: Finding[];
@@ -82,17 +90,37 @@ const num = (s: string | undefined) => (s == null ? undefined : Number(s));
 const nonEmpty = (s: string | undefined) => (s != null && s.trim() !== "" ? s.trim() : undefined);
 const trimEnd = (s: string) => s.replace(/[.\s]+$/, "");
 
+// the reviewers' block titles, mirrored from planReviewLensTitles (pkg/orchestrate/planreview.go): a block opens only
+// on one of them, so a reviewer's own "[i] " or "[WIP] " stays in its text
+const LENS_TITLES = [
+    "Full review",
+    "Second pass",
+    "Spec coverage",
+    "Task order and files",
+    "Tests and commands",
+    "Final coverage",
+    "Round-2 follow-up",
+    "Light review",
+].join("|");
+const LENS_BLOCK = new RegExp(`(?=\\[(?:${LENS_TITLES})\\]\\s)`);
+const LENS_HEAD = new RegExp(`^\\[(${LENS_TITLES})\\]\\s*`);
+// the tail after the failing blocks: a lost picks reviewer's "[<title>] did not finish: …", the passed reviewers, the
+// other lost ones (mergedPlanReviewFindings). A lost reviewer has no findings.
+const FINDINGS_TAIL = new RegExp(`\\s*(?:\\[(?:${LENS_TITLES})\\] did not finish:|Passed:|Did not finish:)[\\s\\S]*$`);
+
 // the plan review's findings, flattened by the engine: "[Lens] 1) a. 2) b. Passed: Other." becomes one finding per
-// numbered item (a block without numbers is one finding), its lens kept, the passed and lost tail dropped
+// numbered item (a block without numbers is one finding), its lens kept, the passed and lost tail dropped. Text
+// before a block's first number leads its first finding.
 export function splitFindings(flat: string): Finding[] {
-    const body = flat.replace(/\s*(?:Passed:|Did not finish:)[\s\S]*$/, "");
+    const body = flat.replace(FINDINGS_TAIL, "");
     const out: Finding[] = [];
-    for (const block of body.split(/(?=\[[^\]]+\]\s)/)) {
-        const lensMatch = /^\[([^\]]+)\]\s*/.exec(block);
+    for (const block of body.split(LENS_BLOCK)) {
+        const lensMatch = LENS_HEAD.exec(block);
         const lens = lensMatch?.[1];
         const rest = lensMatch ? block.slice(lensMatch[0].length) : block;
-        const numbered = rest.split(/(?:^|\s)\d+\)\s+/).map((s) => s.trim());
-        const items = numbered.length > 1 ? numbered.slice(1) : numbered;
+        const [lead, ...numbered] = rest.split(/(?:^|\s)\d+\)\s+/).map((s) => s.trim());
+        const items = numbered.length > 0 ? numbered : [lead];
+        if (numbered.length > 0 && lead !== "") items[0] = `${lead} ${items[0]}`.trim();
         for (const text of items) {
             if (text !== "") out.push(lens ? { lens, text } : { text });
         }
@@ -100,7 +128,8 @@ export function splitFindings(flat: string): Finding[] {
     return out;
 }
 
-// the plan review's instruction tails (queue.go planReviewFailedWake), after the findings
+// the plan review's instruction tails (queue.go planReviewFailedWake, and lightReviewFailedWake's "Revise the plan
+// file"), after the findings
 const PLAN_REVIEW_TAIL = /\.\s+(?:Revise the plan|Put it to the human;|The run is autonomous)[\s\S]*$/;
 
 const MATCHERS: Matcher[] = [
@@ -117,6 +146,36 @@ const MATCHERS: Matcher[] = [
         kind: "plan-reviewer-lost",
         re: /^the plan reviewer did not finish in round (\d+)(, the last)? \(([^)]*)\)/,
         read: (m) => ({ round: num(m[1]), last: m[2] != null, reason: m[3] }),
+    },
+    {
+        kind: "light-review-failed",
+        re: /^the light plan review failed: ([\s\S]*)$/,
+        read: (m) => ({ findings: splitFindings(m[1].replace(PLAN_REVIEW_TAIL, "")) }),
+    },
+    {
+        kind: "light-reviewer-lost",
+        re: /^the light plan reviewer did not finish, (\d+) times \(([^)]*)\)/,
+        read: (m) => ({ count: num(m[1]), reason: m[2] }),
+    },
+    {
+        kind: "merge-refused",
+        re: /^git refused the merge landing lane ending at task (\S+) \(([\s\S]*)\)\.\s*wsh jarvis dag status/,
+        read: (m) => ({ taskId: m[1], items: nonEmpty(m[2]) ? [m[2].trim()] : [] }),
+    },
+    {
+        kind: "land-failed",
+        re: /^your `wsh jarvis ([^`]+) (\S+)` failed after the call timed out(?:: ([\s\S]*?))?\.\s*wsh jarvis dag status/,
+        read: (m) => ({ command: m[1], taskId: m[2], items: nonEmpty(m[3]) ? [m[3].trim()] : [] }),
+    },
+    {
+        kind: "final-rerun",
+        re: /^the human reran the final stage of round (\d+)/,
+        read: (m) => ({ round: num(m[1]) }),
+    },
+    {
+        kind: "base-check-failed",
+        re: /^the plan's Check `([^`]*)` already fails on the base, before any task \(([\s\S]*?)\)\. Workers are told/,
+        read: (m) => ({ command: m[1], items: nonEmpty(m[2]) ? [m[2].trim()] : [] }),
     },
     {
         kind: "never-started",
@@ -447,7 +506,7 @@ export interface PaneAction {
 }
 
 export type BrainstormLineView =
-    | { kind: "judged"; path: string }
+    | { kind: "judged"; path: string; n?: number }
     | { kind: "judge-failed"; reason: string }
     | { kind: "builder"; path: string }
     | { kind: "pane"; actions: PaneAction[] }
@@ -455,6 +514,8 @@ export type BrainstormLineView =
 
 // pkg/brainstormcheck's line heads, after "brainstorm: "
 const JUDGED = "judged ";
+// the judged file names the question it weighed (pkg/brainstormcheck JudgeResultPath); an older line's judge.json none
+const JUDGED_QUESTION = /[\\/]judge-q(\d+)\.json$/;
 const JUDGE_FAILED = "judge failed: ";
 const BUILDER_QUESTIONS = "builder questions ";
 // sendLine joins the picks' settle line to the line sent with it
@@ -496,7 +557,11 @@ const bodyOf = (line: string) => line.slice(BRAINSTORM_HEAD.length).trim();
 
 export function brainstormLineView(text: string): BrainstormLineView {
     const body = bodyOf(text);
-    if (body.startsWith(JUDGED)) return { kind: "judged", path: body.slice(JUDGED.length).trim() };
+    if (body.startsWith(JUDGED)) {
+        const path = body.slice(JUDGED.length).trim();
+        const n = JUDGED_QUESTION.exec(path)?.[1];
+        return n != null ? { kind: "judged", path, n: Number(n) } : { kind: "judged", path };
+    }
     if (body.startsWith(JUDGE_FAILED)) return { kind: "judge-failed", reason: body.slice(JUDGE_FAILED.length).trim() };
     if (body.startsWith(BUILDER_QUESTIONS))
         return { kind: "builder", path: body.slice(BUILDER_QUESTIONS.length).trim() };
@@ -509,8 +574,8 @@ export function brainstormLineView(text: string): BrainstormLineView {
     return { kind: "pane", actions };
 }
 
-// the judge's result on the question it weighed, as the brainstorm file records it: the open question when it carries
-// the record, else the latest answered one that does
+// the judge's result on the question it weighed, as the brainstorm file records it: question n's record when the
+// judged line names n, else the open question's, else the latest answered one that carries one
 export interface JudgeResult {
     n?: number;
     pick?: string;
@@ -518,9 +583,10 @@ export interface JudgeResult {
     dropped: { name: string; reason: string }[];
 }
 
-export function judgeResultOf(f: BrainstormFile): JudgeResult | null {
-    const q = f.question?.judge?.kind === "weighed" ? f.question : null;
-    const h = q ? null : [...f.history].reverse().find((e) => e.judge?.kind === "weighed");
+export function judgeResultOf(f: BrainstormFile, n?: number): JudgeResult | null {
+    const weighed = (e: { n?: number; judge?: JudgeRecord }) => e.judge?.kind === "weighed" && (n == null || e.n === n);
+    const q = f.question && weighed(f.question) ? f.question : null;
+    const h = q ? null : [...f.history].reverse().find(weighed);
     const judge = q?.judge ?? h?.judge;
     if (judge?.kind !== "weighed") return null;
     const options = q?.options ?? h?.options ?? [];
@@ -557,9 +623,16 @@ export interface InitiativeLineView {
 }
 
 const INITIATIVE_HEAD = "initiative:";
-// pkg/conductor/events.go: "run <id8> <outcome>[ (chunk "<label>")]", the outcome landed, held[: reason] or cancelled
-const RUN_LINE = /^run (\S+) (landed|held|cancelled)(?:: (.*?))?(?: \(chunk "(.*)"\))?$/;
-const RUN_TONE: Record<string, InitiativeLineView["tone"]> = { landed: "pass", held: "warn", cancelled: "plain" };
+// pkg/conductor/events.go: "run <id8> <outcome>[ (chunk "<label>")]", the outcome landed, held[: reason], cancelled,
+// or a quick run's done or failed[: reason]
+const RUN_LINE = /^run (\S+) (landed|held|cancelled|done|failed)(?:: (.*?))?(?: \(chunk "(.*)"\))?$/;
+const RUN_TONE: Record<string, InitiativeLineView["tone"]> = {
+    landed: "pass",
+    held: "warn",
+    cancelled: "plain",
+    done: "pass",
+    failed: "warn",
+};
 // pkg/effortauto: "chunk due: <label>", "chunk unblocked: <label>"
 const CHUNK_EVENT = "chunk ";
 

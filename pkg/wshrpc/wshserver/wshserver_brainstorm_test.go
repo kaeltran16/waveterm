@@ -690,7 +690,7 @@ func TestJudgeWatcherExitsAfterStop(t *testing.T) {
 			if !tickBrainstormSession(ctx, c, time.Now().UnixMilli()) {
 				t.Fatal("a stopped judge's watcher did not settle")
 			}
-			if _, err := os.Stat(brainstormcheck.JudgeResultPath(file)); err == nil {
+			if _, err := os.Stat(brainstormcheck.JudgeResultPath(file, 0)); err == nil {
 				t.Fatal("a stopped judge's watcher wrote judge.json")
 			}
 			if len(*delivered) != 0 {
@@ -763,7 +763,7 @@ func TestStaleJudgeWatcherLeavesNewJudge(t *testing.T) {
 	if !tickBrainstormSession(ctx, old, time.Now().UnixMilli()) {
 		t.Fatal("the stale watcher did not settle")
 	}
-	if _, err := os.Stat(brainstormcheck.JudgeResultPath(file)); err == nil {
+	if _, err := os.Stat(brainstormcheck.JudgeResultPath(file, 0)); err == nil {
 		t.Fatal("the stale watcher wrote judge.json")
 	}
 	if len(*delivered) != 0 {
@@ -785,7 +785,7 @@ func TestBrainstormJudgeDelivers(t *testing.T) {
 	for _, n := range []string{"B", "C", "D", "E"} {
 		approaches = append(approaches, `{"name":"Approach `+n+`","description":"one way","facts":["a fact"]}`)
 	}
-	body := `{"title":"Lag alerts","question":{"text":"How should a lagging consumer alert?","approaches":[` + strings.Join(approaches, ",") + `]}}`
+	body := `{"title":"Lag alerts","question":{"n":3,"text":"How should a lagging consumer alert?","approaches":[` + strings.Join(approaches, ",") + `]}}`
 	if err := os.WriteFile(file, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -800,7 +800,7 @@ func TestBrainstormJudgeDelivers(t *testing.T) {
 		t.Fatal("a done run with a good result did not settle the judge")
 	}
 	_, want := brainstormcheck.DecideJudge(run, "", judgeApproaches(file))
-	path := brainstormcheck.JudgeResultPath(file)
+	path := brainstormcheck.JudgeResultPath(file, 3)
 	got, err := os.ReadFile(path)
 	if err != nil || len(want) == 0 || string(got) != string(want) {
 		t.Fatalf("judge.json = %q, %v, want %q", got, err, want)
@@ -833,7 +833,7 @@ func assertJudgeFailed(t *testing.T, ctx context.Context, tabId, blockId, file s
 	if len(delivered) != 1 || delivered[0] != (sentLine{blockId, "brainstorm: judge failed: " + reason}) {
 		t.Fatalf("delivered %+v, want exactly the failed line for %q to block %s", delivered, reason, blockId)
 	}
-	if _, err := os.Stat(brainstormcheck.JudgeResultPath(file)); err == nil {
+	if _, err := os.Stat(brainstormcheck.JudgeResultPath(file, 0)); err == nil {
 		t.Fatal("a failed judge wrote judge.json")
 	}
 }

@@ -11,11 +11,14 @@ import { changeFlashClass, easeFluidCss, MOTION } from "@/app/element/motiontoke
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
-import { openTaskWorker, resolveTaskWorker } from "@/app/view/orchestrate/taskcorrelate";
-import { cn } from "@/util/util";
+import * as WOS from "@/app/store/wos";
+import { openTaskWorker, resolveTaskWorker, type TaskWorkerView } from "@/app/view/orchestrate/taskcorrelate";
+import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, LoaderCircle } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { openAgentDiff, openRunDiff } from "./agentdiffnav";
+import type { AgentsViewModel } from "./agents";
 import { formatAgo } from "./agentsviewmodel";
 import { attentionAtom } from "./attentionstore";
 import { runAtom } from "./channelsstore";
@@ -37,6 +40,7 @@ import {
     finalRow,
     latestSteps,
     leadAskView,
+    openChangesTarget,
     planReviewRow,
     ROW_DOT,
     taskBody,
@@ -73,6 +77,36 @@ export function useChildRuns(dag: TaskGroup | undefined): Record<string, Run | u
         return atom((get) => Object.fromEntries(pairs.map(([id, runId]) => [id, get(runAtom(runId))])));
     }, [key]);
     return useAtomValue(runsAtom);
+}
+
+// a task's Open changes, from the Tasks view or the Graph's Focus card: openChangesTarget picks the read. The Diff
+// surface follows focus, so a worker takes it first, as the cockpit's Review changes does
+export function openTaskChanges(
+    model: AgentsViewModel,
+    holderId: string,
+    runId: string,
+    worker: TaskWorkerView,
+    selected: string
+): void {
+    const holder = globalStore.get(model.lineageAtom).roles[holderId];
+    const target = openChangesTarget(holder, runId, selected, worker.agent != null);
+    if (target === "tab") {
+        openBeside(model, holderId, { kind: "changes", selected });
+    } else if (target === "worker") {
+        globalStore.set(model.focusIdAtom, worker.agent.id);
+        openAgentDiff(model, worker.agent);
+    } else {
+        fireAndForget(() => openRunRange(model, runId, selected));
+    }
+}
+
+async function openRunRange(model: AgentsViewModel, runId: string, file: string): Promise<void> {
+    const run = await WOS.loadAndPinWaveObject<Run>(WOS.makeORef("run", runId));
+    if (run == null) {
+        console.warn("opening the changes of run", runId, ": the run is not found");
+        return;
+    }
+    await openRunDiff(model, run, file || undefined);
 }
 
 // the tasks whose open question has not opened its row yet, marked as opened. A taken-over question keeps its key, so
@@ -172,7 +206,18 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
                                     }
                                     onOpenChanges={
                                         agent
-                                            ? (selected) => openBeside(model, agent.id, { kind: "changes", selected })
+                                            ? (selected) =>
+                                                  openTaskChanges(
+                                                      model,
+                                                      agent.id,
+                                                      run.runId,
+                                                      resolveTaskWorker(
+                                                          task,
+                                                          children[r.id],
+                                                          globalStore.get(model.agentsAtom)
+                                                      ),
+                                                      selected
+                                                  )
                                             : undefined
                                     }
                                 />

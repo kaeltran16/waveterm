@@ -49,7 +49,7 @@ and the skill tells them not to use it: a lead routes every question through Ask
 | Type a line with no question open, Enter | the line, joined onto one line | reads it as pushback or a question back, replies under a new question, sets `done` false |
 | Guess for me | `brainstorm: guess` | writes its own guess for the asked part, asks the next question |
 | Skip the questions | `brainstorm: skip questions` | writes every open part as a guess, sets `done` |
-| (the judge is done) | `brainstorm: judged <path>`, sent by the server | copies `judge.json` onto its question with one script, clears `working`, ends its turn on the question |
+| (the judge is done) | `brainstorm: judged <path>`, sent by the server | copies the result file (`judge-q<n>.json`) onto its question with one script, clears `working`, ends its turn on the question |
 | (the judge failed or was lost) | `brainstorm: judge failed: <reason>`, sent by the server | writes its own options and pick, sets `question.judge` to `{ "failed": <reason> }`, clears `working` |
 | An answer or Skip during the judge's wait | the line, as typed, or `brainstorm: skip questions` (Arc has stopped the judge first) | an answer is recorded as any answer, with `working` back to `null`; Skip works as above |
 | Push back on a judged question, or type "double check" | the line, as typed | adds any alternative it names to `approaches`, runs `wsh brainstorm judge <brainstorm.json> --line <the line>`, ends its turn |
@@ -283,7 +283,7 @@ to the judge**). The judge rides the builder check's machinery.
   code fence around it), not 2-4 options each with a label and a detail, not exactly one pick, an empty
   `read`, or a dropped entry with no name or reason. `JudgingSessionLost` fails a lost session with its
   reason, as for the builder check. Arc does not respawn a lost judge.
-- **Delivery and the two lines.** A usable result is written to `<topic dir>/judge.json` as
+- **Delivery and the two lines.** A usable result is written to `<topic dir>/judge-q<n>.json` (`<n>` the question's number; `judge.json` for a question with none) as
   `{ "options", "read", "judge": { "added", "dropped" } }`, each option's `boards` and `spikes` set by
   Arc from the approaches its `from` names (the judge's own are discarded), the agent gets `brainstorm: judged <abs
   path>` through the same delivery `AgentPromptCommand` uses, and the record becomes `answered`. The

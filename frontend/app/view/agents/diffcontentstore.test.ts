@@ -200,6 +200,37 @@ describe("refreshing the pair already on screen", () => {
         await pending;
         expect(globalStore.get(diffPairAtom)?.modified).toBe("v2 edited\n");
     });
+
+    // one failed poll tick must not swap the diff the user is reading for the failure panel
+    it("keeps the pair on screen when a re-read of it fails", async () => {
+        fileAtRef.mockImplementation(byMode({ content: "v1\n" }, { content: "v1 edited\n" }));
+        await loadDiffPair("/repo", "a.ts", { kind: "worktree", anchorRef: "HEAD" });
+
+        fileAtRef.mockRejectedValue(new Error("socket closed"));
+        await loadDiffPair("/repo", "a.ts", { kind: "worktree", anchorRef: "HEAD" });
+
+        expect(globalStore.get(diffPairAtom)?.modified).toBe("v1 edited\n");
+        expect(globalStore.get(diffPairFailureAtom)).toBeNull();
+    });
+
+    // an older read landing last would show stale text and stale-flag a reviewed mark by its hash
+    it("never lets an older re-read land over a newer one", async () => {
+        const releases: ((v: any) => void)[] = [];
+        fileAtRef.mockImplementation(() => new Promise((res) => releases.push(res)));
+        const sel = { kind: "worktree", anchorRef: "HEAD" } as const;
+        const older = loadDiffPair("/repo", "a.ts", sel);
+        const newer = loadDiffPair("/repo", "a.ts", sel);
+        expect(releases).toHaveLength(4);
+
+        releases[2]({ content: "new\n" });
+        releases[3]({ content: "new\n" });
+        await newer;
+        releases[0]({ content: "old\n" });
+        releases[1]({ content: "old\n" });
+        await older;
+
+        expect(globalStore.get(diffPairAtom)?.modified).toBe("new\n");
+    });
 });
 
 describe("a read that fails", () => {

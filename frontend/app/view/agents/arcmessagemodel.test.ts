@@ -49,6 +49,16 @@ describe("wakeParts: each wake phrase", () => {
         expect(last.findings).toHaveLength(1);
     });
 
+    it("plan review failed: lenses split only on the engine's titles, a block's preamble kept, a lost picks reviewer no finding", () => {
+        const p = one(
+            "wake: plan review failed in round 1: [Second pass] Two defects. 1) Task t2 reads values[i] before it is set. 2) The plan omits the [WIP] migration. [Full review] did not finish: timed out Passed: Spec coverage. Revise the plan (put spec changes to the human) and run `wsh jarvis dag submit` again."
+        );
+        expect(p.findings).toEqual([
+            { lens: "Second pass", text: "Two defects. Task t2 reads values[i] before it is set." },
+            { lens: "Second pass", text: "The plan omits the [WIP] migration." },
+        ]);
+    });
+
     it("the plan reviewer did not finish: round and reason", () => {
         expect(
             one(
@@ -211,6 +221,46 @@ describe("wakeParts: each wake phrase", () => {
         expect(one("wake: approvals for this run are back to Ask me: from your next decision").kind).toBe(
             "autonomous-off"
         );
+    });
+
+    // one example of each format the engine added after the first matchers (queue.go, basecheck.go format strings)
+    it.each([
+        [
+            'wake: the light plan review failed: [Light review] 1) Task t2 has no test. 2) The plan omits the migration.. Revise the plan file to answer each finding (put spec changes to the human) and run `wsh jarvis dag submit` again: with 3 tasks or fewer it dispatches with no second review, and with more it gets the full review. To run the plan unchanged instead, because no finding holds, run `wsh jarvis dag planreview accept "<why>"`.',
+            {
+                kind: "light-review-failed",
+                findings: [
+                    { lens: "Light review", text: "Task t2 has no test." },
+                    { lens: "Light review", text: "The plan omits the migration." },
+                ],
+            },
+        ],
+        [
+            "wake: the light plan reviewer did not finish, 2 times (it exited). Run `wsh jarvis dag submit` again with the same plan: it opens a fresh light review, since the plan never dispatches without a verdict.",
+            { kind: "light-reviewer-lost", count: 2, reason: "it exited" },
+        ],
+        [
+            `wake: git refused the merge landing lane ending at task t-4 (error: untracked working tree files would be overwritten by merge). ${status("t-4")}`,
+            {
+                kind: "merge-refused",
+                taskId: "t-4",
+                items: ["error: untracked working tree files would be overwritten by merge"],
+            },
+        ],
+        [
+            `wake: your \`wsh jarvis dag merge --continue t-5\` failed after the call timed out: merge conflict in a.go. ${status("t-5")}`,
+            { kind: "land-failed", command: "dag merge --continue", taskId: "t-5", items: ["merge conflict in a.go"] },
+        ],
+        [
+            "wake: the human reran the final stage of round 2; its failure was outside the code. Drop any fix plan for it; the stage's outcome wakes you.",
+            { kind: "final-rerun", round: 2 },
+        ],
+        [
+            "wake: the plan's Check `go build ./...` already fails on the base, before any task (exit 1: undefined: Foo). Workers are told those failures are not theirs, and the final stage reports a Check failure as unverified, not failed. Fix the base if it is yours to fix.",
+            { kind: "base-check-failed", command: "go build ./...", items: ["exit 1: undefined: Foo"] },
+        ],
+    ])("classifies %s", (text, want) => {
+        expect(one(text)).toMatchObject(want);
     });
 
     it("an unknown wake falls back with its whole text", () => {
@@ -513,6 +563,12 @@ describe("brainstorm lines", () => {
             kind: "judged",
             path: "C:/p/.superpowers/brainstorm/mem/judge.json",
         });
+        // a judged file names its question
+        expect(brainstormLineView("brainstorm: judged C:\\p\\.superpowers\\brainstorm\\mem\\judge-q3.json")).toEqual({
+            kind: "judged",
+            path: "C:\\p\\.superpowers\\brainstorm\\mem\\judge-q3.json",
+            n: 3,
+        });
         expect(brainstormLineView("brainstorm: judge failed: the judge ended without its result.")).toEqual({
             kind: "judge-failed",
             reason: "the judge ended without its result.",
@@ -568,6 +624,38 @@ describe("brainstorm lines", () => {
         expect(judgeResultOf(brainstormFile())).toBeNull();
     });
 
+    it("a judged line naming its question reads that question's record, not the latest", () => {
+        const weighedEntry = (n: number, picked: number, dropped: string) => ({
+            kind: "question" as const,
+            n,
+            q: `Q${n}?`,
+            a: "x",
+            into: [],
+            options: [
+                { label: `A${n}`, detail: "" },
+                { label: `B${n}`, detail: "" },
+            ],
+            picked,
+            judge: { kind: "weighed" as const, added: [], dropped: [{ name: dropped, reason: "r" }] },
+        });
+        const f = brainstormFile({
+            history: [weighedEntry(1, 0, "D1"), weighedEntry(3, 1, "D3")],
+            question: {
+                n: 4,
+                text: "Open?",
+                part: "scope",
+                options: [{ label: "C4", detail: "", pick: true }],
+                judge: { kind: "weighed", added: [], dropped: [] },
+            },
+        });
+        expect(judgeResultOf(f, 1)).toMatchObject({ n: 1, pick: "A1", dropped: [{ name: "D1", reason: "r" }] });
+        expect(judgeResultOf(f, 3)).toMatchObject({ n: 3, pick: "B3" });
+        expect(judgeResultOf(f, 4)).toMatchObject({ n: 4, pick: "C4" });
+        expect(judgeResultOf(f, 2)).toBeNull();
+        // an older line names no question: the latest result, as before
+        expect(judgeResultOf(f)).toMatchObject({ n: 4 });
+    });
+
     it("the builder check's counts", () => {
         const f = brainstormFile({
             check: { yours: [{ q: "banner?" }], calls: [{ text: "minor" }], answered: ["a", "b"] },
@@ -589,6 +677,11 @@ describe("initiativeLines", () => {
             { headline: "Run 3a3a193b held", meta: "tests failed (2)", chunk: "Range day", tone: "warn" },
         ],
         ["run 93b3b5f1 cancelled", { headline: "Run 93b3b5f1 cancelled", tone: "plain" }],
+        ['run ab12cd34 done (chunk "Fix it")', { headline: "Run ab12cd34 done", chunk: "Fix it", tone: "pass" }],
+        [
+            'run ab12cd34 failed: worker exited 1 (chunk "Fix the parser")',
+            { headline: "Run ab12cd34 failed", meta: "worker exited 1", chunk: "Fix the parser", tone: "warn" },
+        ],
         ["chunk due: Warm-up gate", { headline: "Chunk due", chunk: "Warm-up gate", tone: "plain" }],
         ["idle: nothing of yours is live", { headline: "Idle", meta: "nothing of yours is live", tone: "plain" }],
         ["usage limit reset", { headline: "Usage limit reset", tone: "plain" }],

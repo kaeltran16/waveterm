@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -421,17 +422,24 @@ func TestStreamSaysWhenItsBacklogIsCut(t *testing.T) {
 	prev := TranscriptHook
 	t.Cleanup(func() { TranscriptHook = prev })
 	for _, tc := range []struct {
-		name  string
-		short int
-		want  bool
-	}{{"as long as the tail", 0, true}, {"shorter", 1, false}} {
+		name string
+		file int
+		want bool
+	}{
+		{"one line past the tail", transcriptTailLines + 1, true},
+		{"far past the tail", 10 * transcriptTailLines, true},
+		{"exactly the tail", transcriptTailLines, false},
+		{"shorter", transcriptTailLines - 1, false},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// like the server, the hook sends at most the tail asked for, ending on the file's last line
 			TranscriptHook = func(ctx context.Context, _ string, tail int, send func([]string) error) error {
-				if tail < 2 {
-					t.Errorf("tailed %d lines, want a bounded tail", tail)
-					return nil
+				n := min(tc.file, tail)
+				backlog := make([]string, n)
+				for i := range backlog {
+					backlog[i] = strconv.Itoa(tc.file - n + i)
 				}
-				send(make([]string, tail-tc.short))
+				send(backlog)
 				send(make([]string, tail))
 				<-ctx.Done()
 				return nil
@@ -440,10 +448,16 @@ func TestStreamSaysWhenItsBacklogIsCut(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			done := make(chan error, 1)
 			go func() { done <- remoteStream(ctx, "tab-a", sink) }()
-			if got := agentsTestRecv(t, sink.cuts, "backlog"); got != tc.want {
+			lines := agentsTestRecv(t, sink.lines, "backlog")
+			if got := agentsTestRecv(t, sink.cuts, "backlog cut"); got != tc.want {
 				t.Errorf("the backlog's cut = %v, want %v", got, tc.want)
 			}
-			if agentsTestRecv(t, sink.cuts, "appended lines") {
+			wantLen := min(tc.file, transcriptTailLines)
+			if len(lines) != wantLen || lines[wantLen-1] != strconv.Itoa(tc.file-1) {
+				t.Errorf("backlog = %d lines ending %q, want the file's last %d", len(lines), lines[max(len(lines)-1, 0):], wantLen)
+			}
+			agentsTestRecv(t, sink.lines, "appended lines")
+			if agentsTestRecv(t, sink.cuts, "appended cut") {
 				t.Error("appended lines were called cut")
 			}
 			cancel()

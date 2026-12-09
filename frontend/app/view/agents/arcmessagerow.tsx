@@ -279,6 +279,37 @@ function partWords(p: WakePart, ev: WakeEvents, run: BriefRun | undefined): Part
             };
         case "plan-reviewer-lost":
             return { tone: "warn", headline: "Plan reviewer did not finish", meta: join(roundMeta, p.reason) };
+        case "light-review-failed":
+            return {
+                tone: "fail",
+                headline: "Light plan review failed",
+                meta: plural(p.findings?.length ?? 0, "finding"),
+                body: "findings",
+            };
+        case "light-reviewer-lost":
+            return {
+                tone: "warn",
+                headline: "Light plan reviewer did not finish",
+                meta: join(p.count != null && plural(p.count, "time"), p.reason),
+            };
+        case "merge-refused":
+            return {
+                tone: "fail",
+                headline: "Git refused the merge",
+                meta: `landing the lane ending at ${t}`,
+                body: "mono",
+            };
+        case "land-failed":
+            return {
+                tone: "fail",
+                headline: `Landing ${t} failed`,
+                meta: `\`${p.command}\` failed after the call timed out`,
+                body: "mono",
+            };
+        case "final-rerun":
+            return { tone: "plain", headline: "The human reran the Final", meta: join(roundMeta, "outside the code") };
+        case "base-check-failed":
+            return { tone: "warn", headline: "Check already fails on the base", meta: p.command, body: "mono" };
         case "never-started":
             return {
                 tone: "warn",
@@ -524,7 +555,7 @@ function WakePartRow({
 }
 
 function hasPartBody(part: WakePart, ev: WakeEvents): boolean {
-    if (part.kind === "plan-review-failed") return (part.findings?.length ?? 0) > 0;
+    if (part.findings != null) return part.findings.length > 0;
     if (part.kind === "merge-conflict") return (part.files?.length ?? 0) > 0;
     if (part.kind === "questions") return ev.ask?.question != null;
     return (part.items?.length ?? 0) > 0;
@@ -858,12 +889,13 @@ const JUDGE_ROW = "flex flex-col gap-0.5";
 const JUDGE_ROW_RULE = "mt-2 border-t border-edge-faint pt-2";
 
 // the judge's result on a question, from the brainstorm file's record of it
-function JudgedRow({ path, ctx, compact }: { path: string; ctx: TranscriptContext; compact: boolean }) {
+function JudgedRow({ path, n, ctx, compact }: { path: string; n?: number; ctx: TranscriptContext; compact: boolean }) {
     const [open, setOpen] = useState(true);
     const state = useBrainstormFile(brainstormFileFor(path, ctx.brainstormFile));
-    const result = state.data ? judgeResultOf(state.data) : null;
+    const result = state.data ? judgeResultOf(state.data, n) : null;
     const scale = <Scale size={14} strokeWidth={2} className="shrink-0 text-ink-mid" aria-hidden />;
-    const label = result?.n != null ? `The judge weighed question ${result.n}` : "The judge weighed the question";
+    const weighedN = result?.n ?? n;
+    const label = weighedN != null ? `The judge weighed question ${weighedN}` : "The judge weighed the question";
     const rows = result ? result.kept.length + result.dropped.length : 0;
     return (
         <div>
@@ -967,7 +999,7 @@ function BrainstormRow({ message, ctx, compact }: ArcMessageRowProps) {
     let inner: ReactNode;
     switch (view.kind) {
         case "judged":
-            inner = <JudgedRow path={view.path} ctx={ctx} compact={compact} />;
+            inner = <JudgedRow path={view.path} n={view.n} ctx={ctx} compact={compact} />;
             break;
         case "judge-failed":
             inner = (

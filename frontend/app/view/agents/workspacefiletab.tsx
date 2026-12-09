@@ -3,7 +3,7 @@
 
 import { fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CodePeekCard } from "../code/codepeekcard";
 import { closePeekAt, codePeekAtom, openPeek } from "../code/codepeekstore";
 import { resolveCwd } from "./agentcwdresolve";
@@ -31,6 +31,8 @@ export function FileTab({
     const blockId = replyPeekKey(agent);
     const peek = useAtomValue(codePeekAtom);
     const mine = peek != null && peek.blockId === blockId && peek.raw === tab.path ? peek : null;
+    // bumped to reopen this tab's peek once another peek that displaced it (a terminal path peek) closes
+    const [reload, setReload] = useState(0);
 
     useEffect(() => {
         // a tab that left while its cwd resolved opens nothing, or a peek no tab shows would hold the store
@@ -44,17 +46,23 @@ export function FileTab({
         return () => {
             live = false;
         };
-    }, [blockId, tab.path, tab.line, agent.transcriptPath, agent.blockId]);
+    }, [blockId, tab.path, tab.line, agent.transcriptPath, agent.blockId, reload]);
 
     useEffect(() => () => closePeekAt({ blockId, raw: tab.path }), [blockId, tab.path]);
 
     // only a peek this tab has shown going away closes it: before its first load lands the atom is still empty
     const shownRef = useRef(false);
+    const displacedRef = useRef(false);
     useEffect(() => {
         if (mine != null) {
             shownRef.current = true;
+            displacedRef.current = false;
         } else if (peek != null) {
+            displacedRef.current ||= shownRef.current;
             shownRef.current = false;
+        } else if (displacedRef.current) {
+            displacedRef.current = false;
+            setReload((n) => n + 1);
         } else if (shownRef.current) {
             shownRef.current = false;
             closeWorkspaceTab(agent.id, tabKey(tab));
