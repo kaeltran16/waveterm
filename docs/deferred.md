@@ -85,6 +85,14 @@ debug precondition check, so the packaged app can hit it too.
 
 ## `@@` agent tags in pi's prompt (deferred 2026-11-13)
 
+**RESOLVED 2026-12-09, commit `dbca98b10`:** `pi/extensions/waveterm-mention.ts` runs the arc mod's own
+`mention-core.ts`, which `wsh install-agent-hooks` writes beside it in `~/.pi/agent/extensions/waveterm-mention/`.
+A live pi 1.5.2 session listed the project's agents on `@@`, filtered them by title, wrote the tag on Tab, and its
+model answered with the tagged tab's id and `wsh agents send` command from the hidden context. One residual: pi
+cannot tell the cockpit's input from the person typing in the terminal (both arrive as `interactive`), so unlike
+Claude Code a tag sent from the cockpit's input is resolved too; enveloped agent messages and rpc or extension input
+are not. A pi control stream that delivers the cockpit's input as extension input closes this gap by itself.
+
 pi agents are listed by `wsh agents list` and can be messaged with `wsh agents send/read/wait`, so a Claude
 Code session can tag one with `@@`. pi's own prompt has no `@@`: a pi session cannot tag another agent.
 
