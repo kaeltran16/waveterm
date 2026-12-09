@@ -211,7 +211,7 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
             const drawingId = askedDrawing(controlRef.current?.elements() ?? [], asked.ids, row?.inView ?? null);
             setAskingBoardId(ref.boardid);
             try {
-                return await tryAct("ask the board", async () => {
+                const landed = await tryAct("ask the board", async () => {
                     await controlRef.current?.flush();
                     await RpcApi.BoardAskCommand(TabRpcClient, {
                         ...ref,
@@ -220,8 +220,12 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
                         selectedids: asked.ids.length > 0 ? asked.ids : undefined,
                         drawingid: drawingId ?? undefined,
                     });
-                    await loadBoardTalk(ref.channelid, ref.boardid);
                 });
+                // a failed reload is its own toast: the ask landed, and talk events reload the talk anyway
+                if (landed) {
+                    await tryAct("reload the board's talk", () => loadBoardTalk(ref.channelid, ref.boardid));
+                }
+                return landed;
             } finally {
                 // a later ask on another board owns the flag now
                 setAskingBoardId((cur) => (cur === ref.boardid ? null : cur));
