@@ -8,6 +8,20 @@ const ARC_IMAGE = /wave-tauri|wavesrv/i;
 const KILL_BY_NAME =
     /\btaskkill\b[^|;&]*[/-]im\b|\bstop-process\b(?![^|;&]*-id\b)|\bkill\b[^|;&]*-name\b|\bpkill\b|\bkillall\b/i;
 
+// a pid looked up by Arc's image name is a kill by name in pid form, so beside such a lookup only a kill
+// whose whole segment is literal pids and flags passes
+const ARC_LOOKUP =
+    /\b(?:get-process|gps|pgrep|pidof|tasklist|get-ciminstance|get-wmiobject|gwmi|wmic)\b[^|;&\n]*(?:wave-tauri|wavesrv)/i;
+const ANY_KILL = /\bstop-process\b|\bkill\b|\btaskkill\b|\bterminate\b/i;
+const LITERAL_PID_KILL = /^\s*(?:stop-process|kill|taskkill)(?:\s+(?:[/-]+\w+|\d+(?:,\d+)*))+\s*$/i;
+
+function killsLookedUpArc(text: string): boolean {
+    return (
+        ARC_LOOKUP.test(text) &&
+        text.split(/[|;&\n]/).some((segment) => ANY_KILL.test(segment) && !LITERAL_PID_KILL.test(segment))
+    );
+}
+
 const KILL_REASON =
     "Refused by Arc: this stops Arc by image name, which also kills the running Arc and every agent in it. " +
     "List the processes with their paths and stop only the pid you mean.";
@@ -132,7 +146,7 @@ function maskMessages(command: string): string {
 export function killDenial(command: string): string | null {
     // a commit or tag message may name a refused command without running it
     const text = maskMessages(command);
-    return ARC_IMAGE.test(text) && KILL_BY_NAME.test(text) ? KILL_REASON : null;
+    return (ARC_IMAGE.test(text) && KILL_BY_NAME.test(text)) || killsLookedUpArc(text) ? KILL_REASON : null;
 }
 
 // why the session may not run this command from this directory; null when it may

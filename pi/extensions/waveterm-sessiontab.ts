@@ -70,6 +70,9 @@ export function registerWavetermSessionTab(pi: any, wshPath: string): void {
     let last = "";
     let timer: ReturnType<typeof setInterval> | undefined;
     let warned = false;
+    // checks run one at a time: two overlapping publishes could land oldest last, and nothing republishes a snapshot
+    // equal to `last`
+    let checking: Promise<void> = Promise.resolve();
 
     const gather = (ctx: any) => {
         const errors: Record<string, string> = {};
@@ -96,7 +99,7 @@ export function registerWavetermSessionTab(pi: any, wshPath: string): void {
 
     // publishes only a changed snapshot; a failed publish is retried on the next check and reported once, in pi's
     // own notice, since its TUI owns the terminal
-    const check = async (ctx: any) => {
+    const checkNow = async (ctx: any) => {
         let text: string;
         try {
             text = JSON.stringify(gather(ctx));
@@ -116,6 +119,13 @@ export function registerWavetermSessionTab(pi: any, wshPath: string): void {
         }
     };
 
+    const check = (ctx: any) => {
+        checking = checking.then(
+            () => checkNow(ctx),
+            () => checkNow(ctx)
+        );
+    };
+
     const stop = () => {
         clearInterval(timer);
         timer = undefined;
@@ -126,8 +136,8 @@ export function registerWavetermSessionTab(pi: any, wshPath: string): void {
         stop();
         promptSkills = null;
         last = "";
-        void check(ctx);
-        timer = setInterval(() => void check(ctx), CHECK_MS);
+        check(ctx);
+        timer = setInterval(() => check(ctx), CHECK_MS);
         timer.unref?.();
     });
     pi.on("before_agent_start", (event: any, ctx: any) => {
@@ -139,7 +149,7 @@ export function registerWavetermSessionTab(pi: any, wshPath: string): void {
                 sourceInfo: s.sourceInfo,
                 disableModelInvocation: s.disableModelInvocation,
             }));
-            void check(ctx);
+            check(ctx);
         }
     });
     pi.on("session_shutdown", stop);
