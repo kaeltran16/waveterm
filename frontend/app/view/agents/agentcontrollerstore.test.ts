@@ -20,6 +20,7 @@ vi.mock("@/app/store/services", () => ({ BlockService: { GetControllerStatus: (.
 
 import {
     getControllerStatusAtom,
+    getLastOutputAtom,
     getProcExitAtom,
     getStartErrorAtom,
     restartController,
@@ -104,6 +105,28 @@ describe("controller status", () => {
         answer(status(8, "running"));
         await seeding;
         expect(globalStore.get(getControllerStatusAtom("blk-1"))?.shellprocstatus).toBe("done");
+    });
+});
+
+describe("last output", () => {
+    it("seeds from GetControllerStatus when first read, so a silent agent can still read as hung after a reload", async () => {
+        getStatus.mockResolvedValue(status(5, "running", { blockid: "blk-silent", lastoutputts: 1234 }));
+        const unsub = globalStore.sub(getLastOutputAtom("blk-silent"), () => {});
+        await vi.waitFor(() => expect(globalStore.get(getLastOutputAtom("blk-silent"))).toBe(1234));
+        expect(getStatus).toHaveBeenCalledWith("blk-silent");
+        unsub();
+    });
+
+    it("a seed answered after a live output event does not replace it", async () => {
+        let answer: (s: BlockControllerRuntimeStatus) => void;
+        getStatus.mockReturnValue(new Promise((r) => (answer = r)));
+        const unsub = globalStore.sub(getLastOutputAtom("blk-live"), () => {});
+        publish(status(9, "running", { blockid: "blk-live", lastoutputts: 2000 }));
+        answer(status(8, "running", { blockid: "blk-live", lastoutputts: 1000 }));
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(globalStore.get(getLastOutputAtom("blk-live"))).toBe(2000);
+        unsub();
     });
 });
 

@@ -12,10 +12,30 @@ import { atom, type PrimitiveAtom } from "jotai";
 // keyed by bare block id (BlockControllerRuntimeStatus.blockid, not an oref); undefined = no output seen yet
 const lastOutputAtoms = new Map<string, PrimitiveAtom<number | undefined>>();
 
+// output events stop when the terminal goes silent, so after a reload a silent block would never get a value: the
+// first reader seeds it from the backend. A live event that lands first is newer, so the seed never replaces it.
+function seedLastOutput(blockId: string, setAtom: (update: (cur: number | undefined) => number | undefined) => void) {
+    BlockService.GetControllerStatus(blockId).then(
+        (status) => {
+            if (status?.lastoutputts) {
+                setAtom((cur) => cur ?? status.lastoutputts);
+            }
+        },
+        (e) => console.warn(`seeding last output of block ${blockId}:`, e)
+    );
+}
+
 export function getLastOutputAtom(blockId: string): PrimitiveAtom<number | undefined> {
     let outputAtom = lastOutputAtoms.get(blockId);
     if (!outputAtom) {
-        outputAtom = atom(undefined) as PrimitiveAtom<number | undefined>;
+        const created = atom(undefined) as PrimitiveAtom<number | undefined>;
+        created.onMount = (setAtom) => {
+            // readers without a block pass ""
+            if (blockId !== "" && globalStore.get(created) == null) {
+                seedLastOutput(blockId, setAtom);
+            }
+        };
+        outputAtom = created;
         lastOutputAtoms.set(blockId, outputAtom);
     }
     return outputAtom;

@@ -39,7 +39,7 @@ import { ambientEnterExit, RuntimeGlyph, SelectionRing } from "./cockpitthumbnai
 import { ambientSlideOf } from "./cockpittilefooter";
 import { CockpitZoom } from "./cockpitzoom";
 import { zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
-import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
+import { ensurePreviousInfo, prunePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
 import { useCockpitKeyboard } from "./usecockpitkeyboard";
@@ -105,6 +105,7 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
         .map((s) => s.agent.id)
         .join(",");
     useEffect(() => {
+        prunePreviousInfo(askingKey === "" ? [] : askingKey.split(","));
         for (const s of sessions) {
             if (s.agent.state === "asking" && s.agent.transcriptPath) {
                 void ensurePreviousInfo(s.agent.id, s.agent.transcriptPath, s.agent.agent);

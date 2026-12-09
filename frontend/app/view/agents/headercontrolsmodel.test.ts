@@ -20,6 +20,21 @@ describe("permissionCycle", () => {
     it("walks auto in a session that has not reported it once another session has", () => {
         expect(permissionCycle(new Set(["default"]), true)).toEqual(["default", "acceptEdits", "plan", "auto"]);
     });
+    it("walks bypassPermissions after plan and before auto once the session has reported it", () => {
+        expect(permissionCycle(new Set(["bypassPermissions"]), false)).toEqual([
+            "default",
+            "acceptEdits",
+            "plan",
+            "bypassPermissions",
+        ]);
+        expect(permissionCycle(new Set(["bypassPermissions"]), true)).toEqual([
+            "default",
+            "acceptEdits",
+            "plan",
+            "bypassPermissions",
+            "auto",
+        ]);
+    });
 });
 
 describe("permissionModeKeys", () => {
@@ -36,6 +51,18 @@ describe("permissionModeKeys", () => {
         expect(permissionModeKeys(four, "plan", "default")).toEqual([SHIFT_TAB, SHIFT_TAB]);
         expect(permissionModeKeys(four, "auto", "default")).toEqual([SHIFT_TAB]);
         expect(permissionModeKeys(four, "default", "auto")).toEqual([SHIFT_TAB, SHIFT_TAB, SHIFT_TAB]);
+    });
+    it("steps through bypassPermissions in a session that reported it", () => {
+        const bypass = permissionCycle(new Set(["bypassPermissions", "default"]), false);
+        const both = permissionCycle(new Set(["bypassPermissions", "default"]), true);
+        expect(permissionModeKeys(bypass, "plan", "default")).toEqual([SHIFT_TAB, SHIFT_TAB]);
+        expect(permissionModeKeys(both, "plan", "default")).toEqual([SHIFT_TAB, SHIFT_TAB, SHIFT_TAB]);
+        expect(permissionModeKeys(both, "acceptEdits", "default")).toEqual([
+            SHIFT_TAB,
+            SHIFT_TAB,
+            SHIFT_TAB,
+            SHIFT_TAB,
+        ]);
     });
     it("types nothing when already there", () => {
         expect(permissionModeKeys(three, "plan", "plan")).toEqual([]);

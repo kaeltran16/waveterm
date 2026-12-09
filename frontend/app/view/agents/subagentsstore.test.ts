@@ -16,6 +16,7 @@ import {
     focusSubagentAtom,
     openSubagent,
     refreshSubagents,
+    scheduleSubagents,
     SUBAGENT_POLL_MS,
     subagentsByIdAtom,
 } from "./subagentsstore";
@@ -127,6 +128,21 @@ describe("refreshSubagents", () => {
 
         await refreshSubagents("a1", "/t.jsonl");
 
+        expect(globalStore.get(subagentsByIdAtom).a1).toBeUndefined();
+    });
+
+    it("cancels a debounced read armed before it, so the old transcript's list never lands after the switch", async () => {
+        vi.useFakeTimers();
+        rpc.GetSubagentsCommand.mockImplementation((_c, { path }) =>
+            Promise.resolve({ subagents: path === "/old.jsonl" ? [file({})] : [] })
+        );
+        rpc.GetAgentTranscriptCommand.mockResolvedValue({ lines: [] });
+        scheduleSubagents("a1", "/old.jsonl");
+
+        await refreshSubagents("a1", "/new.jsonl");
+        await vi.advanceTimersByTimeAsync(4000);
+
+        expect(rpc.GetSubagentsCommand.mock.calls.map((c) => c[1].path)).toEqual(["/new.jsonl"]);
         expect(globalStore.get(subagentsByIdAtom).a1).toBeUndefined();
     });
 });

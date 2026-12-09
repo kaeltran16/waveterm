@@ -23,6 +23,8 @@ export const ambientProviderAtom = atom((get) => makeAmbientProvider(get(ambient
 
 let inflight: Promise<void> | null = null;
 let loaded = false;
+// a reload asked for while a read is in flight: that read may predate the write, so one more read follows it
+let reloadPending = false;
 
 // ensureAmbient loads the attribution map once per session; every ambient component calls it on mount and
 // all but the first call is a no-op. A failure leaves the empty map in place and only warns: ambient data
@@ -40,6 +42,10 @@ export function ensureAmbient(): void {
             console.warn("ambient attribution unavailable", e);
         } finally {
             inflight = null;
+            if (reloadPending) {
+                reloadPending = false;
+                reloadAmbient();
+            }
         }
     })();
 }
@@ -49,5 +55,9 @@ export function ensureAmbient(): void {
 // mechanism; there is no per-object invalidation because the read is whole-vault.
 export function reloadAmbient(): void {
     loaded = false;
+    if (inflight != null) {
+        reloadPending = true;
+        return;
+    }
     ensureAmbient();
 }

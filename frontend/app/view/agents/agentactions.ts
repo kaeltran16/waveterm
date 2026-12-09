@@ -20,10 +20,15 @@ import { leadRunTabIds, runFinished, type RunInfo } from "./runlineage";
 // rewrites the workspace's tab list
 const WORKER_CLOSE_TIMEOUT_MS = 30_000;
 
+// the ids are captured when the confirm opens, so one may be gone by now: it must not keep the rest open
 function closeTabs(workspaceId: string, tabIds: string[]): void {
     fireAndForget(async () => {
         for (const id of tabIds) {
-            await WorkspaceService.CloseTab(workspaceId, id);
+            try {
+                await WorkspaceService.CloseTab(workspaceId, id);
+            } catch (e) {
+                console.warn(`closing tab ${id}:`, e);
+            }
         }
     });
 }

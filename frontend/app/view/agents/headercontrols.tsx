@@ -16,6 +16,7 @@ import { useRef } from "react";
 import { sendAgentText, toastSendFailure } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
 import {
+    BYPASS_PERMISSION_MODE,
     MODEL_ALIASES,
     modelCommand,
     permissionCycle,
@@ -61,6 +62,8 @@ function useAgentControls(agent: AgentVM) {
     const optimisticAtom = getOptimisticPermissionModeAtom(oref);
     const optimistic = useAtomValue(optimisticAtom);
     const cycle = permissionCycle(useAtomValue(getSeenPermissionModesAtom(oref)), useAtomValue(autoPermissionSeenAtom));
+    // bypass counts for the key math only: it is never offered as a pick
+    const picks = cycle.filter((m) => m !== BYPASS_PERMISSION_MODE);
     const busy = useRef(false);
     const mode = shownPermissionMode(optimistic, lastHook?.ts, reportedMode);
     const model = status?.model ? prettyModel(status.model) : (agent.model ?? "");
@@ -93,7 +96,7 @@ function useAgentControls(agent: AgentVM) {
     };
 
     const openModeMenu = (e: React.MouseEvent) => {
-        const items: ContextMenuItem[] = cycle.map((m) => ({
+        const items: ContextMenuItem[] = picks.map((m) => ({
             label: permissionModeLabel(m),
             type: "radio",
             checked: m === mode,
@@ -102,8 +105,9 @@ function useAgentControls(agent: AgentVM) {
         ContextMenuModel.getInstance().showContextMenu(items, e);
     };
 
-    // bypassPermissions or an unknown mode has no way to step around the cycle, so a chip would only be noise
-    const changeable = mode != null && cycle.includes(mode);
+    // bypassPermissions is never a pick and an unknown mode has no way to step around the cycle, so a chip would only
+    // be noise
+    const changeable = mode != null && picks.includes(mode);
     const modeLabel = changeable ? permissionModeLabel(mode) : "";
     return { model, modeLabel, openModelMenu, openModeMenu };
 }

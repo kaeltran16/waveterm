@@ -78,6 +78,14 @@ function clearPoll(id: string): void {
     }
 }
 
+function clearDebounce(id: string): void {
+    const existing = timers.get(id);
+    if (existing) {
+        clearTimeout(existing);
+        timers.delete(id);
+    }
+}
+
 // a new read supersedes any in flight and any pending poll
 function nextSeq(id: string): number {
     const seq = (loadSeq.get(id) ?? 0) + 1;
@@ -146,6 +154,8 @@ async function pollSubagents(id: string, src: ParentSource): Promise<void> {
  *  Guarded so a superseding load (or a drop) discards a slower older result. blockId is the parent's terminal
  *  block, whose process exit stops its unfinished children. */
 export async function refreshSubagents(id: string, transcriptPath: string | undefined, blockId?: string): Promise<void> {
+    // a pending debounce captured the path it was armed with, which may be a transcript the session has left
+    clearDebounce(id);
     const seq = nextSeq(id);
     if (!transcriptPath) {
         spawnsById.delete(id);
@@ -190,11 +200,7 @@ export function scheduleSubagents(id: string, transcriptPath: string | undefined
 /** Stop tracking a parent that left the rendered set: cancel pending work and polls, invalidate in-flight loads,
  *  drop its list, and close the interior if it belonged to this parent. */
 export function dropSubagents(id: string): void {
-    const existing = timers.get(id);
-    if (existing) {
-        clearTimeout(existing);
-        timers.delete(id);
-    }
+    clearDebounce(id);
     nextSeq(id);
     spawnsById.delete(id);
     setList(id, null);

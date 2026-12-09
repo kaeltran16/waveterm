@@ -19,6 +19,7 @@ import {
     dropShellTasks,
     readShellTaskOutput,
     refreshShellTasks,
+    scheduleShellTasks,
     shellReadAtByIdAtom,
     shellReadPending,
     shellTaskPeekAtom,
@@ -157,6 +158,20 @@ describe("refreshShellTasks", () => {
         older.reject(new Error("timeout"));
         await first;
         expect(globalStore.get(shellReadAtByIdAtom).race3).toBe(2000);
+    });
+
+    it("cancels a debounced read armed before it, so the old transcript's tasks never land after the switch", async () => {
+        vi.useFakeTimers();
+        transcript.mockImplementation((_c, { path }) =>
+            Promise.resolve({ lines: path === "C:/tmp/old.jsonl" ? startWait : [] })
+        );
+        scheduleShellTasks("switch1", "C:/tmp/old.jsonl");
+
+        await refreshShellTasks("switch1", "C:/tmp/new.jsonl");
+        await vi.advanceTimersByTimeAsync(4000);
+
+        expect(transcript.mock.calls.map((c) => c[1].path)).toEqual(["C:/tmp/new.jsonl"]);
+        expect("switch1" in globalStore.get(shellTasksByIdAtom)).toBe(false);
     });
 });
 

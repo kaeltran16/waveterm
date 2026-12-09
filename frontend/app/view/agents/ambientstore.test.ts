@@ -79,4 +79,20 @@ describe("reloadAmbient", () => {
         await settle();
         expect(resolveAmbient).toHaveBeenCalledTimes(2);
     });
+
+    it("reads again once a read in flight when it was asked settles, so the later write is not lost", async () => {
+        let resolveFirst: (v: CommandResolveAmbientRtnData) => void = () => {};
+        resolveAmbient.mockReturnValueOnce(new Promise((r) => (resolveFirst = r))).mockResolvedValueOnce(DATA);
+        const { ensureAmbient, reloadAmbient, tags } = await freshStore();
+        ensureAmbient();
+        reloadAmbient();
+        expect(resolveAmbient).toHaveBeenCalledTimes(1);
+
+        resolveFirst({ tasks: [], edges: [], decisions: [] });
+        await settle();
+        await settle();
+
+        expect(resolveAmbient).toHaveBeenCalledTimes(2);
+        expect(tags()).toEqual(TAGS);
+    });
 });
