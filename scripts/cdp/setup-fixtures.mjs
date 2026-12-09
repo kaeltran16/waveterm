@@ -536,7 +536,6 @@ function buildFixture(name, ownedDir) {
     const columns = [
         { runtime: "claude", label: "Claude Code", present: true },
         { runtime: "codex", label: "Codex", present: true },
-        { runtime: "opencode", label: "OpenCode", present: false },
     ];
     // every link in a harness skills folder, a vault skill's name included: neither adopted nor written through
     const link = (runtime, n) => ({ runtime, name: n, path: join(roots[runtime], n), target: join(ownedDir, "elsewhere", n) });
@@ -577,7 +576,6 @@ function buildFixture(name, ownedDir) {
                 note: "pi settings do not point at the synced skills",
                 notetone: "warn",
             }),
-            harness("opencode", "OpenCode", [".config", "opencode", "AGENTS.md"], false, "absent"),
         ],
         steeringdoc: steering.path,
         skillsroot: vaultRoot,

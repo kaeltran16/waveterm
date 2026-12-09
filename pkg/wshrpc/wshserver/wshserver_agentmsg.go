@@ -32,7 +32,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-// the harnesses whose sessions are agents here; a codex or opencode session cannot be messaged.
+// the harnesses whose sessions are agents here; a codex session cannot be messaged.
 var agentHarnesses = map[string]bool{"claude": true, "pi": true}
 
 // agentTabFacts is what the roster reads about one tab before deciding whether it is a live agent.

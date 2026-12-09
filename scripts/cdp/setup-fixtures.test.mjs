@@ -401,7 +401,7 @@ describe("setup fixture steering", () => {
         const { rt } = runtimeFor("setup-instructions");
         rt.control("fail", { command: "agentsyncstatus", message: "status unreadable", times: 1 });
         await expect(rt.call("agentsyncstatus")).rejects.toThrow(/status unreadable/);
-        expect((await rt.call("agentsyncstatus")).harnesses).toHaveLength(4);
+        expect((await rt.call("agentsyncstatus")).harnesses).toHaveLength(3);
     });
 
     it("surfaces independent read failures per command and clears them", async () => {
@@ -479,7 +479,7 @@ describe("setup fixture adopt", () => {
         expect(plan.moves.some((m) => skip.includes(m.name))).toBe(false);
         expect(plan.unresolved).toEqual([]);
         // a keep naming a copy that does not exist is not checked for a skipped name either
-        await expect(adoptPlan(rt, { keep: { "identical-copy": "opencode" }, skip: ["identical-copy"] })).resolves.toBeDefined();
+        await expect(adoptPlan(rt, { keep: { "identical-copy": "pi" }, skip: ["identical-copy"] })).resolves.toBeDefined();
 
         await rt.call("agentsyncadopt", { apply: true, keep, skip });
         const left = unmanagedNames(rt);
@@ -496,7 +496,7 @@ describe("setup fixture adopt", () => {
         const { rt, summary } = runtimeFor();
         await expect(adoptPlan(rt, { keep: { "commit-helper": "codex" } })).rejects.toThrow(/already managed by Arc/);
         await expect(adoptPlan(rt, { keep: { "identical-copy": "vault" } })).rejects.toThrow(/holds no unmanaged copy/);
-        await expect(adoptPlan(rt, { keep: { "identical-copy": "opencode" } })).rejects.toThrow(/holds no unmanaged copy/);
+        await expect(adoptPlan(rt, { keep: { "identical-copy": "pi" } })).rejects.toThrow(/holds no unmanaged copy/);
         await expect(rt.call("agentsyncadopt", { apply: true, keep: { "commit-helper": "codex" } })).rejects.toThrow(
             /already managed/
         );

@@ -18,7 +18,7 @@ const run = (over: Partial<Run>): Run =>
 
 const harnesses: HarnessInfo[] = [
     { runtime: "claude", label: "Claude Code", installed: true, consultcapable: true, runworkercapable: true },
-    { runtime: "opencode", label: "OpenCode", installed: true, consultcapable: true, runworkercapable: true },
+    { runtime: "pi", label: "Pi", installed: true, consultcapable: true, runworkercapable: true },
 ];
 
 const evidence = (over: Partial<RunEvidence>): RunEvidence =>
@@ -119,8 +119,8 @@ describe("runRow", () => {
     });
 
     it("labels an explicit runtime and an unknown runtime from the catalog", () => {
-        const explicit = run({ runtime: "opencode" });
-        expect(runRow(explicit, "o", NOW, harnesses).meta[0]).toBe("OpenCode");
+        const explicit = run({ runtime: "pi" });
+        expect(runRow(explicit, "o", NOW, harnesses).meta[0]).toBe("Pi");
         const unknown = run({ runtime: "mystery" });
         expect(runRow(unknown, "o", NOW, harnesses).meta[0]).toBe("Unknown: mystery");
     });

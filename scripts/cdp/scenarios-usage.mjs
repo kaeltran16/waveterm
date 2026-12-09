@@ -105,7 +105,8 @@ const buildUsageFixture = () => {
         cachecreate1h: 0,
         msgs: 3,
     });
-    // OpenCode/OpenAI with reasoning and a REPORTED ZERO cost (present zero, not absent).
+    // opencode is a retired harness: Usage keeps its stored buckets and shows them under the raw id, with no
+    // brand label or color. OpenCode/OpenAI with reasoning and a REPORTED ZERO cost (present zero, not absent).
     buckets.push({
         harness: "opencode",
         provider: "openai",
@@ -378,7 +379,7 @@ export const usageCharts = {
         // these are the pre-existing design-system tokens, so a rename would break the fills silently)
         const palette = await h.ev(`(() => {
             const cs = getComputedStyle(document.documentElement);
-            const names = ["--color-cacheread","--color-provider-claude","--color-provider-codex","--color-provider-opencode","--color-provider-pi","--color-graphlane-1","--color-graphlane-2","--color-graphlane-4","--color-graphlane-6","--color-graphlane-fold"];
+            const names = ["--color-cacheread","--color-provider-claude","--color-provider-codex","--color-provider-pi","--color-graphlane-1","--color-graphlane-2","--color-graphlane-4","--color-graphlane-6","--color-graphlane-fold"];
             return Object.fromEntries(names.map((n) => [n, cs.getPropertyValue(n).trim()]));
         })()`);
         rec(
@@ -787,8 +788,8 @@ export const usageCharts = {
             };`
         );
         rec(
-            "15. the legend has OpenCode and Pi groups, and gpt-5.5 once per harness that ran it",
-            (legend.opencode ?? "").startsWith("OpenCode") &&
+            "15. the legend has opencode (raw id: retired) and Pi groups, and gpt-5.5 once per harness that ran it",
+            (legend.opencode ?? "").startsWith("opencode") &&
                 (legend.pi ?? "").startsWith("Pi") &&
                 legend.gpt.length === 3 &&
                 new Set(legend.gpt).size === 3,

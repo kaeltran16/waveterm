@@ -25,20 +25,13 @@ function opacity(fill: string): number {
 
 describe("harness chart metadata", () => {
     it("maps known harnesses to their provider tokens and labels, others to muted and the raw id", () => {
-        expect(["claude", "codex", "opencode", "pi", "jarvis"].map(harnessChartColor)).toEqual([
+        expect(["claude", "codex", "pi", "jarvis"].map(harnessChartColor)).toEqual([
             "var(--color-provider-claude)",
             "var(--color-provider-codex)",
-            "var(--color-provider-opencode)",
             "var(--color-provider-pi)",
             "var(--color-muted)",
         ]);
-        expect(["claude", "codex", "opencode", "pi", "jarvis"].map(harnessChartLabel)).toEqual([
-            "Claude",
-            "Codex",
-            "OpenCode",
-            "Pi",
-            "jarvis",
-        ]);
+        expect(["claude", "codex", "pi", "jarvis"].map(harnessChartLabel)).toEqual(["Claude", "Codex", "Pi", "jarvis"]);
     });
 });
 

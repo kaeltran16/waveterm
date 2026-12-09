@@ -51,11 +51,10 @@ describe("enterAction", () => {
 describe("canDismissAsk", () => {
     const agent = (runtime?: string): AgentVM => ({ id: "t", name: "n", task: "", state: "asking", agent: runtime });
 
-    it("canDismissAsk is true for pi and false for claude, codex and opencode", () => {
+    it("canDismissAsk is true for pi and false for claude and codex", () => {
         expect(canDismissAsk(agent("pi"))).toBe(true);
         expect(canDismissAsk(agent("claude"))).toBe(false);
         expect(canDismissAsk(agent("codex"))).toBe(false);
-        expect(canDismissAsk(agent("opencode"))).toBe(false);
         expect(canDismissAsk(agent(undefined))).toBe(false);
     });
 });

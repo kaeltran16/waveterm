@@ -455,7 +455,7 @@ describe("orchestrator derivations", () => {
 const runtimeHarnesses: HarnessInfo[] = [
     { runtime: "claude", label: "Claude Code", installed: true, consultcapable: true, runworkercapable: true },
     { runtime: "codex", label: "Codex", installed: true, consultcapable: true, runworkercapable: true },
-    { runtime: "opencode", label: "OpenCode", installed: true, consultcapable: true, runworkercapable: true },
+    { runtime: "pi", label: "Pi", installed: true, consultcapable: true, runworkercapable: true },
 ];
 
 describe("runRuntimeView", () => {
@@ -468,8 +468,8 @@ describe("runRuntimeView", () => {
         });
     });
     it("labels an explicit runtime from the catalog", () => {
-        expect(runRuntimeView({ runtime: "opencode" } as Run, runtimeHarnesses)).toMatchObject({
-            label: "OpenCode",
+        expect(runRuntimeView({ runtime: "pi" } as Run, runtimeHarnesses)).toMatchObject({
+            label: "Pi",
             legacy: false,
             valid: true,
         });

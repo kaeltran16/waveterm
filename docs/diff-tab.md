@@ -83,7 +83,7 @@ A range is *which slice of history* the surface is showing. Which chips appear d
 |---|---|---|
 | **Working tree** | Always | Uncommitted work against `HEAD` |
 | **Agent's edits** | Source is a Claude agent (no recorded runtime counts as Claude); its default range | Only the files this agent changed with Edit/Write/MultiEdit, rebuilt from its transcript and file-history backups into two synthetic commits (pre-images … post-images). A file with no backup is marked approximate; a file something else changed between its edits is marked changed outside this agent; the caption counts Bash calls that may have changed files not shown. The history shows only the scope's own row |
-| **Since session start** | Source is an agent (the default for pi, codex and opencode) | The worktree against the commit that was `HEAD` when the agent's session began |
+| **Since session start** | Source is an agent (the default for pi and codex) | The worktree against the commit that was `HEAD` when the agent's session began |
 | **This run** | Source is a run | The run's base commit … `HEAD` |
 | **Compare** | Always | Two refs against each other — see [section 6](#6-compare-two-refs) |
 

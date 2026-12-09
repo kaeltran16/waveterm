@@ -24,7 +24,7 @@ import {
 const COLUMNS: AgentSyncSkillColumn[] = [
     { runtime: "claude", label: "Claude Code", present: true },
     { runtime: "codex", label: "Codex", present: true },
-    { runtime: "opencode", label: "OpenCode", present: true },
+    { runtime: "gemini", label: "Gemini", present: true },
     { runtime: "pi", label: "Pi", present: false },
 ];
 
@@ -52,7 +52,7 @@ function sample(): CommandAgentSyncSkillsRtnData {
             {
                 name: "vaulted",
                 description: "A canonical skill.",
-                states: { claude: "synced", codex: "differs", opencode: "unmanaged", pi: "absent" },
+                states: { claude: "synced", codex: "differs", gemini: "unmanaged", pi: "absent" },
             },
         ],
         unmanaged: [
@@ -89,8 +89,8 @@ describe("skillGroups", () => {
     });
 
     it("sends a skill found in one harness to Only in <label>", () => {
-        const groups = groupsOf(data({ unmanaged: [move("opencode", "solo", { seed: true })] }));
-        expect(groups).toEqual([{ title: "Only in OpenCode", names: ["solo"] }]);
+        const groups = groupsOf(data({ unmanaged: [move("gemini", "solo", { seed: true })] }));
+        expect(groups).toEqual([{ title: "Only in Gemini", names: ["solo"] }]);
     });
 
     it("keeps an unresolved skill in Needs a decision until it has a keep", () => {
@@ -101,7 +101,7 @@ describe("skillGroups", () => {
     });
 
     it("ignores a keep that names a runtime holding no copy", () => {
-        expect(groupsOf(sample(), { translate: "opencode" })[0]).toEqual({
+        expect(groupsOf(sample(), { translate: "gemini" })[0]).toEqual({
             title: "Needs a decision",
             names: ["translate"],
         });
@@ -115,7 +115,7 @@ describe("skillGroups", () => {
                     move("claude", "b", { seed: true }),
                     move("codex", "a"),
                     move("codex", "b"),
-                    move("opencode", "b"),
+                    move("gemini", "b"),
                 ],
             })
         );
@@ -134,7 +134,7 @@ describe("skillGroups", () => {
         const groups = groupsOf(
             data({
                 unmanaged: [
-                    move("opencode", "o", { seed: true }),
+                    move("gemini", "o", { seed: true }),
                     move("codex", "x", { seed: true }),
                     move("claude", "c", { seed: true }),
                 ],
@@ -143,7 +143,7 @@ describe("skillGroups", () => {
         expect(groups).toEqual([
             { title: "Only in Claude Code", names: ["c"] },
             { title: "Only in Codex", names: ["x"] },
-            { title: "Only in OpenCode", names: ["o"] },
+            { title: "Only in Gemini", names: ["o"] },
         ]);
     });
 
@@ -155,7 +155,7 @@ describe("skillGroups", () => {
                     move("codex", "narrow"),
                     move("claude", "wide", { seed: true }),
                     move("codex", "wide"),
-                    move("opencode", "wide"),
+                    move("gemini", "wide"),
                 ],
             })
         );
@@ -207,20 +207,20 @@ describe("skillRows cells", () => {
     it("lists a skill's copies in column order, whatever order they were found in", () => {
         const d = data({
             unmanaged: [
-                move("opencode", "scrambled"),
+                move("gemini", "scrambled"),
                 move("claude", "scrambled", { seed: true }),
                 move("codex", "scrambled"),
                 move("claude", "ordered", { seed: true }),
                 move("codex", "ordered"),
-                move("opencode", "ordered"),
+                move("gemini", "ordered"),
             ],
         });
         const copies = (name: string) =>
             skillRows(d, {})
                 .find((r) => r.name === name)!
                 .copies.map((c) => c.runtime);
-        expect(copies("scrambled")).toEqual(["claude", "codex", "opencode"]);
-        expect(copies("ordered")).toEqual(["claude", "codex", "opencode"]);
+        expect(copies("scrambled")).toEqual(["claude", "codex", "gemini"]);
+        expect(copies("ordered")).toEqual(["claude", "codex", "gemini"]);
     });
 
     it("titles a managed cell with the harness's overrides, and leaves the title off when it has none", () => {
@@ -228,7 +228,7 @@ describe("skillRows cells", () => {
             skills: [
                 {
                     name: "tuned",
-                    states: { claude: "synced", codex: "differs", opencode: "synced" },
+                    states: { claude: "synced", codex: "differs", gemini: "synced" },
                     deltas: { claude: ["description", "model"], codex: ["tools"] },
                 },
             ],
@@ -246,7 +246,7 @@ describe("skillRows cells", () => {
             tone: "warn",
             title: "Overrides tools",
         });
-        expect(cells[2]).toStrictEqual({ runtime: "opencode", label: "Synced", tone: "ok", title: undefined });
+        expect(cells[2]).toStrictEqual({ runtime: "gemini", label: "Synced", tone: "ok", title: undefined });
     });
 });
 

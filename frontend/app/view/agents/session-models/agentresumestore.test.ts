@@ -25,14 +25,13 @@ vi.mock("@/app/store/wos", () => ({
 }));
 
 describe("shouldPersistResume", () => {
-    it("resumes a claude, opencode, or pi agent when Remember flags is on", () => {
+    it("resumes a claude or pi agent when Remember flags is on", () => {
         expect(shouldPersistResume("claude", true)).toBe(true);
-        expect(shouldPersistResume("opencode", true)).toBe(true);
         expect(shouldPersistResume("pi", true)).toBe(true);
     });
 
     it("does not resume when Remember flags is off (user wants a clean slate)", () => {
-        expect(shouldPersistResume("opencode", false)).toBe(false);
+        expect(shouldPersistResume("claude", false)).toBe(false);
         expect(shouldPersistResume("pi", false)).toBe(false);
     });
 
@@ -42,7 +41,7 @@ describe("shouldPersistResume", () => {
     });
 
     it("matches the provider case-insensitively", () => {
-        expect(shouldPersistResume("OpEnCoDe", true)).toBe(true);
+        expect(shouldPersistResume("ClAuDe", true)).toBe(true);
         expect(shouldPersistResume("PI", true)).toBe(true);
     });
 });
@@ -108,7 +107,7 @@ describe("persistResume (gates)", () => {
         expect(setMeta).not.toHaveBeenCalled();
     });
 
-    it("writes nothing for a cmd that is not claude, opencode or pi", async () => {
+    it("writes nothing for a cmd that is not claude or pi", async () => {
         block = piBlock({ cmd: "codex" });
         await persistResume("block:gate-4", "claude", "/s/abc.jsonl");
         expect(setMeta).not.toHaveBeenCalled();
@@ -124,7 +123,7 @@ describe("persistResume (gates)", () => {
     });
 });
 
-describe("persistResume (claude and opencode)", () => {
+describe("persistResume (claude)", () => {
     beforeEach(() => {
         setMeta.mockClear();
         reloadWaveObject.mockClear();
@@ -138,15 +137,6 @@ describe("persistResume (claude and opencode)", () => {
         expect(setMeta.mock.calls[0][1]).toEqual({
             oref: "block:c-1",
             meta: { "cmd:args": ["--resume", "abc-123", "--model", "x"] },
-        });
-    });
-
-    it("bakes opencode's session id the same way", async () => {
-        block = piBlock({ cmd: "opencode", "agent:baseargs": ["--model", "x"], "cmd:args": ["--model", "x"] });
-        await persistResume("block:o-1", "opencode", "/s/ses_1.jsonl");
-        expect(setMeta.mock.calls[0][1]).toEqual({
-            oref: "block:o-1",
-            meta: { "cmd:args": ["-s", "ses_1", "--model", "x"] },
         });
     });
 

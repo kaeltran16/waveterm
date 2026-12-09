@@ -537,7 +537,7 @@ function WorkListCard({
     );
 }
 
-// "Claude 1.2K · OpenCode 300" for the token summary-card secondary line.
+// "Claude 1.2K · Pi 300" for the token summary-card secondary line.
 function harnessSub(byHarness: Record<string, number>): string {
     const parts = Object.entries(byHarness)
         .filter(([, n]) => n > 0)

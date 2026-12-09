@@ -240,9 +240,8 @@ still assumes pi on the other side.
   **Shipped `3ca9cd6d`**, taking the trade as written: `lastActivityForRun` returns a `tracked` flag,
   and an untracked runtime reports freshness unknown (`LastActivity = 0`) rather than aging into a
   stall from its spawn-time seed. Activity sources now read pi, claude and codex transcript roots
-  through `agentsessions.SessionRoot`. **`opencode` stays untracked on purpose** — its cwd lives only
-  in a sidecar info file whose rewrite behaviour was not verified, and a wrong activity read is worse
-  than none. The later non-pi source this note contemplates (the child block's `agent:status` event)
+  through `agentsessions.SessionRoot`. (`opencode` stayed untracked until its runtime support was
+  removed on 2026-12-09.) The later non-pi source this note contemplates (the child block's `agent:status` event)
   was not built and is still the open follow-up.
 - **R15 (F19):** `buildNext` must be total over a running DAG: no bare `terminal`. Give the
   merged-cleanup-pending case its own kind (`cleanup-wait`, no actions) so `wait` keeps blocking.

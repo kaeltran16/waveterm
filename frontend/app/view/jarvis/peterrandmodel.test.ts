@@ -4,7 +4,7 @@ import { petErrandState, resolveDestination } from "./peterrandmodel";
 const harnesses: HarnessInfo[] = [
     { runtime: "claude", label: "Claude Code", installed: true, consultcapable: true, runworkercapable: true },
     { runtime: "codex", label: "Codex", installed: true, consultcapable: true, runworkercapable: true },
-    { runtime: "opencode", label: "OpenCode", installed: true, consultcapable: true, runworkercapable: true },
+    { runtime: "pi", label: "Pi", installed: true, consultcapable: true, runworkercapable: true },
 ];
 
 describe("petErrandState", () => {
@@ -14,7 +14,7 @@ describe("petErrandState", () => {
                 channel: false,
                 draft: "ask",
                 busy: false,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: false,
                 harnesses,
             })
@@ -22,7 +22,7 @@ describe("petErrandState", () => {
             inputDisabled: true,
             submitDisabled: true,
             reason: "no channel active",
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 
@@ -32,7 +32,7 @@ describe("petErrandState", () => {
                 channel: true,
                 draft: "ask",
                 busy: true,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: false,
                 harnesses,
             })
@@ -40,7 +40,7 @@ describe("petErrandState", () => {
             inputDisabled: true,
             submitDisabled: true,
             reason: "busy",
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 
@@ -50,7 +50,7 @@ describe("petErrandState", () => {
                 channel: true,
                 draft: "  ",
                 busy: false,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: false,
                 harnesses,
             })
@@ -58,7 +58,7 @@ describe("petErrandState", () => {
             inputDisabled: false,
             submitDisabled: true,
             reason: "empty draft",
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 
@@ -79,13 +79,13 @@ describe("petErrandState", () => {
             runtime: "",
         });
 
-        const notInstalled = harnesses.map((h) => (h.runtime === "opencode" ? { ...h, installed: false } : h));
+        const notInstalled = harnesses.map((h) => (h.runtime === "pi" ? { ...h, installed: false } : h));
         expect(
             petErrandState({
                 channel: true,
                 draft: "ask",
                 busy: false,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: false,
                 harnesses: notInstalled,
             })
@@ -93,7 +93,7 @@ describe("petErrandState", () => {
             inputDisabled: false,
             submitDisabled: true,
             reason: "Choose a harness",
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 
@@ -103,7 +103,7 @@ describe("petErrandState", () => {
                 channel: true,
                 draft: "ask",
                 busy: false,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: true,
                 harnesses,
             })
@@ -111,7 +111,7 @@ describe("petErrandState", () => {
             inputDisabled: false,
             submitDisabled: true,
             reason: "saving harness preference…",
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 
@@ -121,7 +121,7 @@ describe("petErrandState", () => {
                 channel: true,
                 draft: "ask",
                 busy: false,
-                runtime: "opencode",
+                runtime: "pi",
                 saving: false,
                 harnesses,
             })
@@ -129,7 +129,7 @@ describe("petErrandState", () => {
             inputDisabled: false,
             submitDisabled: false,
             reason: null,
-            runtime: "opencode",
+            runtime: "pi",
         });
     });
 });

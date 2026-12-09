@@ -218,7 +218,7 @@ func TestAdoptRefusesAKeepWithNoCopy(t *testing.T) {
 	t.Parallel()
 	p := bodyConflict(t)
 
-	for _, keep := range []map[string]string{{"review": "opencode"}, {"missing": "claude"}} {
+	for _, keep := range []map[string]string{{"review": "pi"}, {"missing": "claude"}} {
 		if _, err := Adopt(p, true, keep, nil); err == nil {
 			t.Fatalf("keep %v: want an error", keep)
 		}

@@ -178,9 +178,7 @@ describe("settingsSections", () => {
         expect(section.rows.map((r) => r.id)).toEqual([
             "newagent.remember",
             "newagent.runtime",
-            ...(["claude", "codex", "opencode", "pi"] as const).flatMap((rt) =>
-                RUNTIME_FLAGS[rt].map((f) => flagRowId(rt, f.id))
-            ),
+            ...(["claude", "codex", "pi"] as const).flatMap((rt) => RUNTIME_FLAGS[rt].map((f) => flagRowId(rt, f.id))),
         ]);
         const verbose = flagRowId("claude", "verbose");
         expect(section.rows.find((r) => r.id === verbose)?.runtime).toBe("claude");

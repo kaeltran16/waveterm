@@ -283,7 +283,7 @@ func TestTranscriptUsagePiPartialFinalRecord(t *testing.T) {
 }
 
 // A pi-shaped file outside /.pi/agent/sessions/ must not route to the Pi parser — it falls to the
-// Claude/Codex heuristics and yields nothing, mirroring the opencode-shadow negative test.
+// Claude/Codex heuristics and yields nothing.
 func TestTranscriptUsageIgnoresPiRecordsOutsidePiRoot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "misc", "s.jsonl")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -317,7 +317,7 @@ func TestScanRootsIncludesPi(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(piRoot, "s.jsonl"), []byte(piFixture+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), filepath.Join(dir, "opencode-missing"), piRoot, 0)
+	got, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), piRoot, 0)
 	if len(got) != 2 {
 		t.Fatalf("want 2 buckets (claude + pi), got %d: %+v", len(got), got)
 	}
@@ -460,7 +460,7 @@ func TestScanRootsBillsForkedPiEntriesOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, _ := scanRoots(filepath.Join(piRoot, "claude-missing"), filepath.Join(piRoot, "codex-missing"), filepath.Join(piRoot, "opencode-missing"), piRoot, 0)
+	got, _ := scanRoots(filepath.Join(piRoot, "claude-missing"), filepath.Join(piRoot, "codex-missing"), piRoot, 0)
 	input, msgs := 0, 0
 	for _, b := range got {
 		input += b.Input

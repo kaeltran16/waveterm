@@ -37,7 +37,7 @@ describe("aggregateSessionUsage", () => {
         expect(s.totalSpendUsd).toBeCloseTo(5 + 25 + 0.5 + 6.25, 5);
     });
 
-    it("sums reported cost across buckets (pi/opencode records) and keeps the estimate separate", () => {
+    it("sums reported cost across buckets (pi records) and keeps the estimate separate", () => {
         const s = aggregateSessionUsage([
             bkt({
                 harness: "pi",

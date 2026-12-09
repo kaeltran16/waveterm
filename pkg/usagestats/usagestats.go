@@ -30,7 +30,7 @@ import (
 // Record is one parsed usage event. Token fields mirror the four Claude classes; Codex maps
 // its cumulative totals onto the same shape (CacheCreate stays 0).
 type Record struct {
-	ID              string // dedup key (claude "message.id:requestId", opencode message id, pi "pi:id:timestamp"); empty when absent
+	ID              string // dedup key (claude "message.id:requestId", pi "pi:id:timestamp"); empty when absent
 	TS              time.Time
 	Harness         string
 	Session         string // the harness's own session id, from the file's path; empty outside a scan
@@ -185,74 +185,6 @@ func extractCodex(lines []string) []Record {
 	return []Record{*best}
 }
 
-// extractOpencode parses a current-format OpenCode assistant-message file. A record is accepted
-// only when the message is an assistant turn with a valid creation epoch, non-empty provider and
-// model IDs, and a token object. Reported cost uses a *float64 so an absent report differs from a
-// reported zero. Assistant messages are final records rather than cumulative streaming snapshots,
-// so no dedup key is needed here.
-func extractOpencode(data []byte) (Record, bool) {
-	var msg struct {
-		Role       string   `json:"role"`
-		ProviderID string   `json:"providerID"`
-		ModelID    string   `json:"modelID"`
-		Cost       *float64 `json:"cost"`
-		Time       struct {
-			Created int64 `json:"created"`
-		} `json:"time"`
-		Tokens *struct {
-			Input     int `json:"input"`
-			Output    int `json:"output"`
-			Reasoning int `json:"reasoning"`
-			Cache     struct {
-				Read  int `json:"read"`
-				Write int `json:"write"`
-			} `json:"cache"`
-		} `json:"tokens"`
-	}
-	if json.Unmarshal(data, &msg) != nil || msg.Role != "assistant" || msg.Time.Created <= 0 ||
-		msg.ProviderID == "" || msg.ModelID == "" || msg.Tokens == nil {
-		return Record{}, false
-	}
-	return Record{
-		TS: time.UnixMilli(msg.Time.Created), Harness: "opencode", Provider: msg.ProviderID, Model: msg.ModelID,
-		Input: msg.Tokens.Input, Output: msg.Tokens.Output, Reasoning: msg.Tokens.Reasoning,
-		CacheRead: msg.Tokens.Cache.Read, CacheCreate: msg.Tokens.Cache.Write, ReportedCostUsd: msg.Cost,
-	}, true
-}
-
-// extractOpencodeShadow parses the usage records the opencode status plugin appends to its shadow
-// transcript. Each record is an assistant-message object (the plugin echoes the message.updated info,
-// so extractOpencode's validation applies) plus a messageID. The plugin re-emits a message's
-// accumulated usage on every step-finish, so the ID is the dedup key — dedupe keeps the largest
-// output, i.e. the final snapshot. Records without a messageID are not dedupable and are skipped.
-func extractOpencodeShadow(lines []string) []Record {
-	var out []Record
-	for _, line := range lines {
-		var rec struct {
-			MessageID string `json:"messageID"`
-		}
-		if json.Unmarshal([]byte(line), &rec) != nil || rec.MessageID == "" {
-			continue
-		}
-		r, ok := extractOpencode([]byte(line))
-		if !ok {
-			continue
-		}
-		r.ID = rec.MessageID
-		out = append(out, r)
-	}
-	return out
-}
-
-// isOpencodeShadowPath reports whether path is an opencode shadow transcript (the plugin's JSONL
-// under <opencode root>/waveterm). The parent-dir name plus an opencode segment keeps the check
-// specific without coupling to the machine's data-home layout.
-func isOpencodeShadowPath(path string) bool {
-	return strings.HasSuffix(path, ".jsonl") &&
-		strings.EqualFold(filepath.Base(filepath.Dir(path)), "waveterm") &&
-		strings.Contains(strings.ToLower(path), "opencode")
-}
-
 // dedupe collapses records sharing an ID to the one with the largest Output (the final
 // streaming snapshot; input/cache are constant across snapshots). Keyless records pass through.
 // Mirrors dedupeUsage in usagestats.ts.
@@ -344,11 +276,6 @@ func scanLines(path string, keep func(line []byte) bool) ([]string, error) {
 	return lines, nil
 }
 
-func readLines(path string) []string {
-	lines, _ := scanLines(path, nil)
-	return lines
-}
-
 // inWindow reports whether the file at path was modified at/after cutoff. A zero cutoff
 // (windowDays <= 0) means all-time — always true. Unstatable files are excluded.
 func inWindow(path string, cutoff time.Time) bool {
@@ -368,18 +295,13 @@ type scanKind uint8
 const (
 	scanClaude scanKind = iota
 	scanCodex
-	scanOpencode
 	scanPi
-	// an opencode storage/session info file: no usage, only the session's directory and title
-	scanOpencodeInfo
 )
 
 func (k scanKind) harness() string {
 	switch k {
 	case scanCodex:
 		return "codex"
-	case scanOpencode, scanOpencodeInfo:
-		return "opencode"
 	case scanPi:
 		return "pi"
 	default:
@@ -388,7 +310,7 @@ func (k scanKind) harness() string {
 }
 
 // scanFile is one transcript to parse, tagged with the parser it needs. cutoff is the authoritative
-// timestamp window for the file (used by the OpenCode walker, which cannot prune by modtime).
+// timestamp window for the file (used by the Pi walker, whose files hold entries older than their modtime).
 // session is the harness's session id, read off the path. metaPath is the file that holds that
 // session's cwd and title: the session's own transcript, so a subagent file never names its parent.
 type scanFile struct {
@@ -402,11 +324,7 @@ type scanFile struct {
 // metaFile is the scanFile to parse for f's session cwd and title; its path is empty when the
 // session has no such file.
 func (f scanFile) metaFile() scanFile {
-	kind := f.kind
-	if kind == scanOpencode {
-		kind = scanOpencodeInfo
-	}
-	return scanFile{path: f.metaPath, kind: kind, session: f.session, metaPath: f.metaPath}
+	return scanFile{path: f.metaPath, kind: f.kind, session: f.session, metaPath: f.metaPath}
 }
 
 // sessionTranscript returns the session transcript that the second path segment of path under root
@@ -486,40 +404,14 @@ func walkCodexFiles(root string, cutoff time.Time) []scanFile {
 	return files
 }
 
-// walkOpencodeFiles collects OpenCode assistant-message JSON files under the message root. Message
-// timestamps are the authoritative window (a file may be written long after the message it holds),
-// so every file is walked without inWindow pruning and the exact timestamp cutoff is stored on each
-// scanFile for the parser to apply. A message sits at <root>/<sessionID>/<messageID>.json; its
-// session's directory and title are in the sibling storage/session/<projectID>/<sessionID>.json.
-func walkOpencodeFiles(root string, cutoff time.Time) []scanFile {
-	infoBySession := map[string]string{}
-	_ = filepath.WalkDir(filepath.Join(filepath.Dir(root), "session"), func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && strings.HasSuffix(path, ".json") {
-			infoBySession[strings.TrimSuffix(d.Name(), ".json")] = path
-		}
-		return nil
-	})
-	var files []scanFile
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".json") {
-			return nil
-		}
-		session := filepath.Base(filepath.Dir(path))
-		files = append(files, scanFile{path: path, kind: scanOpencode, cutoff: cutoff, session: session, metaPath: infoBySession[session]})
-		return nil
-	})
-	return files
-}
-
 // parseFiles reads + parses each transcript concurrently (through parseCache, so an unchanged file
 // is not read again), bounded to NumCPU workers, and returns the concatenated records, each file's
 // cut to its scanFile cutoff and not deduped across files. The all-time corpus is GBs across thousands of files, and
 // a single-threaded json.Unmarshal per line dominated load time; fanning the per-file parse across
 // cores is the bulk of the speedup. Result order is unspecified — callers dedupe + bucket, both
 // order-independent. Codex files are read whole (the model lives on a turn_context line, so they
-// can't be pre-filtered); Claude files skip lines that can't carry usage (readClaudeLines). OpenCode
-// files are whole-file JSON with the message timestamp as the window, and Pi files are whole
-// v3 sessions read via pisession with the entry timestamp as the window.
+// can't be pre-filtered); Claude files skip lines that can't carry usage (readClaudeLines), and Pi
+// files are whole v3 sessions read via pisession with the entry timestamp as the window.
 func parseFiles(files []scanFile) []Record {
 	workers := runtime.NumCPU()
 	if workers < 1 {
@@ -566,24 +458,6 @@ func parseFile(f scanFile) fileParse {
 		p.unread = err != nil
 		p.records = extractCodex(lines)
 		p.cwd = codexCwd(lines)
-	case scanOpencode:
-		data, err := os.ReadFile(f.path)
-		p.unread = err != nil
-		if err == nil {
-			if rec, ok := extractOpencode(data); ok {
-				p.records = []Record{rec}
-			}
-		}
-	case scanOpencodeInfo:
-		var info struct {
-			Directory string `json:"directory"`
-			Title     string `json:"title"`
-		}
-		data, err := os.ReadFile(f.path)
-		p.unread = err != nil
-		if err == nil && json.Unmarshal(data, &info) == nil {
-			p.cwd, p.title = info.Directory, info.Title
-		}
 	case scanPi:
 		file, err := pisession.Read(f.path)
 		if err != nil {
@@ -765,17 +639,16 @@ func sessionMetas(buckets []Bucket, files []scanFile) []SessionMeta {
 	return metas
 }
 
-// scanRoots walks the Claude, Codex, OpenCode, and Pi transcript roots, prunes Claude/Codex files by
+// scanRoots walks the Claude, Codex, and Pi transcript roots, prunes Claude/Codex files by
 // modtime to the window (with a 1-day margin), parses + dedups the records, keeps those inside the
 // window, and returns buckets and the directory of the sessions they name. Missing roots yield nothing.
-func scanRoots(claudeRoot, codexRoot, opencodeRoot, piRoot string, windowDays int) ([]Bucket, []SessionMeta) {
+func scanRoots(claudeRoot, codexRoot, piRoot string, windowDays int) ([]Bucket, []SessionMeta) {
 	var cutoff, since time.Time
 	if windowDays > 0 {
 		cutoff = time.Now().AddDate(0, 0, -windowDays-1)
 		since = windowStart(time.Now(), windowDays)
 	}
 	files := append(walkClaudeFiles(claudeRoot, cutoff), walkCodexFiles(codexRoot, cutoff)...)
-	files = append(files, walkOpencodeFiles(opencodeRoot, since)...)
 	files = append(files, walkPiFiles(piRoot, since)...)
 	// a transcript modified inside the window still holds every earlier turn of its session, so the
 	// modtime prune alone let a long-running session pull days from before the window into it
@@ -805,14 +678,13 @@ func WindowStartDay(windowDays int) string {
 	return windowStart(time.Now(), windowDays).Format("2006-01-02")
 }
 
-// ScanUsage aggregates usage from the user's Claude, Codex, OpenCode, and Pi transcripts within
+// ScanUsage aggregates usage from the user's Claude, Codex, and Pi transcripts within
 // the last windowDays (0 = all-time), with one SessionMeta per (harness, session) that has a bucket.
 func ScanUsage(windowDays int) ([]Bucket, []SessionMeta, error) {
 	home := wavebase.GetHomeDir()
 	buckets, sessions := scanRoots(
 		filepath.Join(home, ".claude", "projects"),
 		filepath.Join(home, ".codex", "sessions"),
-		filepath.Join(home, ".local", "share", "opencode", "storage", "message"),
 		filepath.Join(home, ".pi", "agent", "sessions"),
 		windowDays,
 	)
@@ -878,11 +750,6 @@ func subagentRecords(parentPath string) []Record {
 // that fanned out to subagents. Every file goes through parseCache, as the Usage scan's do: the rail
 // asks every 15 s, and only the focused transcript changes between asks.
 func transcriptRecords(path string) []Record {
-	// opencode shadows are the plugin's usage records, which the scan never reads (it reads opencode's
-	// own storage); they stay an uncached read
-	if isOpencodeShadowPath(path) {
-		return extractOpencodeShadow(readLines(path))
-	}
 	// a fresh slice: appending to the cached one could write into the cache's backing array
 	own := slices.Clone(cachedRecords(path))
 	switch pathKind(path) {
@@ -925,7 +792,7 @@ type CacheWrite struct {
 // concept (extractClaude yields nothing for a Codex-shaped file, so this returns nil for those).
 // Returns nil (no error) when the transcript has no cache-write activity, is empty, or is missing.
 func LastCacheWrite(path string) (*CacheWrite, error) {
-	if pathKind(path) != scanClaude || isOpencodeShadowPath(path) {
+	if pathKind(path) != scanClaude {
 		return nil, nil
 	}
 	var last *Record

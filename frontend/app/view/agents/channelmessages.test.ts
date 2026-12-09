@@ -76,20 +76,6 @@ describe("planMessage", () => {
             text: "build it",
         });
     });
-    it("dispatches to opencode by leading mention", () => {
-        expect(planMessage("@opencode fix the flaky test", [])).toEqual({
-            kind: "dispatch",
-            runtime: "opencode",
-            text: "fix the flaky test",
-        });
-    });
-    it("consults opencode after ask", () => {
-        expect(planMessage("ask @opencode does this race?", [])).toEqual({
-            kind: "consult",
-            runtimes: ["opencode"],
-            text: "does this race?",
-        });
-    });
     it("dispatches to pi by leading mention", () => {
         expect(planMessage("@pi investigate", [])).toEqual({ kind: "dispatch", runtime: "pi", text: "investigate" });
     });

@@ -57,7 +57,7 @@ describe("canRender", () => {
         expect(canRender(agent({ booting: true, state: "working" }), LIVE)).toBe(true);
     });
     it("is false for the runtimes the rendered view does not drive", () => {
-        for (const rt of ["codex", "opencode"]) {
+        for (const rt of ["codex"]) {
             expect(canRender(agent({ agent: rt }), LIVE)).toBe(false);
         }
     });

@@ -74,7 +74,6 @@ colors:
   graphlane-fold: "#6b7178"
   rt-claude: "#d97757"
   rt-codex: "#ececec"
-  rt-opencode: "#a78bfa"
   rt-pi: "#ececec"
   rt-terminal: "#9aa3ad"
   # neutral overlays (kept raw across themes)
@@ -250,8 +249,7 @@ Don'ts): `ink-faint 3.54:1 < muted 5.18:1 < ink-mid 7.56:1 < secondary
 These stay at `@theme` defaults across all runtime themes so identity stays
 recognizable: **commit graph lanes** `graphlane-1..6` + `graphlane-fold` (positional, never
 identity), **runtime accents** `rt-claude` `#d97757` / `rt-codex` `#ececec` /
-`rt-opencode` `#a78bfa` / `rt-pi` `#ececec` / `rt-terminal` (with `-soft` and
-`-line` variants), **memory note types** (`mem-project` blue, `mem-reference`
+`rt-pi` `#ececec` / `rt-terminal` (with `-soft` and `-line` variants), **memory note types** (`mem-project` blue, `mem-reference`
 green, `mem-feedback` amber, `mem-user` purple), **jarvis graph node kinds**
 (`graph-task/decision/memory/run/semantic`), **connection status icons**
 (`conn-1..8`), and **provider brand dots**

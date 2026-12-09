@@ -5,7 +5,7 @@ import type { SurfaceKey } from "./agents";
 
 export { numberedName } from "./session-models/sessionviewmodel";
 
-export type Runtime = "claude" | "codex" | "opencode" | "pi" | "terminal";
+export type Runtime = "claude" | "codex" | "pi" | "terminal";
 
 // a launch made on the Cockpit stays there (its card shows the booting agent); from anywhere else it
 // lands on the Agent surface, where its terminal shows
@@ -33,7 +33,6 @@ export function defaultLaunchProject(chosen: string, candidates: { name: string 
 const RUNTIME_CMD: Record<Runtime, string> = {
     claude: "claude",
     codex: "codex",
-    opencode: "opencode",
     pi: "pi",
     terminal: "",
 };
@@ -67,11 +66,6 @@ export const RUNTIME_FLAGS: Record<Runtime, FlagDef[]> = {
         { id: "quiet", flag: "--quiet", desc: "Hide reasoning logs" },
         { id: "search", flag: "--search", desc: "Enable web search" },
         { id: "json", flag: "--json", desc: "Machine-readable output" },
-    ],
-    opencode: [
-        { id: "auto", flag: "--auto", desc: "Auto-approve non-denied permissions (dangerous)" },
-        { id: "pure", flag: "--pure", desc: "Run without external plugins" },
-        { id: "continue", flag: "-c", desc: "Resume the last session" },
     ],
     pi: [],
     terminal: [],
@@ -271,25 +265,6 @@ export function resumeArgsForClaude(sessionId: string, baseArgs: string[]): stri
         kept.push(a);
     }
     return ["--resume", sessionId, ...kept];
-}
-
-// Recompose an opencode launch as a resume: `opencode -s <id> <baseArgs>`. -s/--session resume a
-// named session (a cockpit worker's session id is its shadow filename stem); -c resumes only the
-// last session and is stripped like claude's --continue so a repeated resume cannot stack directives.
-export function resumeArgsForOpencode(sessionId: string, baseArgs: string[]): string[] {
-    const kept: string[] = [];
-    for (let i = 0; i < baseArgs.length; i++) {
-        const a = baseArgs[i];
-        if (a === "-s" || a === "--session") {
-            i++; // also skip its id value
-            continue;
-        }
-        if (a === "-c" || a === "--continue") {
-            continue;
-        }
-        kept.push(a);
-    }
-    return ["-s", sessionId, ...kept];
 }
 
 // Recompose a pi launch as a resume: `pi --session <full transcript path> <baseArgs>`. Pi's resume

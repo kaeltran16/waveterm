@@ -3,15 +3,10 @@
 
 // Transcript projection registry: maps a coding agent to the pure projector for its transcript
 // format. AgentEntry[] is the shared, format-neutral contract every consumer renders, so adding a
-// new agent (e.g. opencode) is a new projector file + one entry here + its tests — nothing else.
+// new agent is a new projector file + one entry here + its tests — nothing else.
 
 import type { AgentEntry } from "./agentsviewmodel";
 import { projectCodexTranscript, projectCodexTranscriptRecords } from "./codextranscriptprojection";
-import {
-    extractOpencodeTitle,
-    projectOpencodeTranscript,
-    projectOpencodeTranscriptRecords,
-} from "./opencodetranscriptprojection";
 import { extractPiTitle, projectPiTranscript, projectPiTranscriptRecords } from "./pitranscriptprojection";
 import { extractAiTitle, projectTranscript, projectTranscriptRecords } from "./transcriptprojection";
 import type { TranscriptRecord } from "./transcriptrecords";
@@ -33,11 +28,6 @@ const PROJECTORS: Record<string, TranscriptProjector> = {
     codex: {
         project: projectCodexTranscript,
         projectRecords: projectCodexTranscriptRecords,
-    },
-    opencode: {
-        project: projectOpencodeTranscript,
-        projectRecords: projectOpencodeTranscriptRecords,
-        extractTitle: extractOpencodeTitle,
     },
     pi: {
         project: projectPiTranscript,
@@ -66,9 +56,6 @@ function agentFromPath(path?: string): string | undefined {
     }
     if (norm.includes("/.pi/agent/sessions/")) {
         return "pi";
-    }
-    if (norm.includes("opencode")) {
-        return "opencode";
     }
     return undefined;
 }

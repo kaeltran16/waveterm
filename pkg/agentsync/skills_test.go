@@ -72,8 +72,8 @@ func TestParseFrontmatterEntriesIndentedColonsAndLeadingLines(t *testing.T) {
 func TestMergeFrontmatterReplacesInPlaceAndAppends(t *testing.T) {
 	t.Parallel()
 	block := "name: x\ndescription: |\n  keep me\ntool: codex\n"
-	got := mergeFrontmatter(block, parseFrontmatterEntries("tool: opencode\ncategory: orchestration\n"))
-	want := "name: x\ndescription: |\n  keep me\ntool: opencode\ncategory: orchestration\n"
+	got := mergeFrontmatter(block, parseFrontmatterEntries("tool: pi\ncategory: orchestration\n"))
+	want := "name: x\ndescription: |\n  keep me\ntool: pi\ncategory: orchestration\n"
 	if got != want {
 		t.Fatalf("merge =\n%q\nwant\n%q", got, want)
 	}
@@ -92,7 +92,7 @@ func TestRenderSkillAppliesDeltaAndNeverCopiesIt(t *testing.T) {
 	p := testPaths(t, "canonical\n", ".codex")
 	dir := filepath.Join(p.SkillsRoot, "orchestrator")
 	writeFile(t, filepath.Join(dir, skillFile), "---\nname: orchestrator\ntool: codex\n---\nshared body\n")
-	writeFile(t, filepath.Join(dir, deltaDirName, "opencode.yaml"), "tool: opencode\n")
+	writeFile(t, filepath.Join(dir, deltaDirName, "pi.yaml"), "tool: pi\n")
 	writeFile(t, filepath.Join(dir, deltaDirName, "codex", "agents", "openai.yaml"), "display_name: Orchestrator\n")
 
 	codex, err := renderSkill(p.SkillsRoot, "orchestrator", "codex")
@@ -106,17 +106,17 @@ func TestRenderSkillAppliesDeltaAndNeverCopiesIt(t *testing.T) {
 		t.Fatalf("codex sidecar missing: %#v", keysOf(codex))
 	}
 
-	opencode, err := renderSkill(p.SkillsRoot, "orchestrator", "opencode")
+	pi, err := renderSkill(p.SkillsRoot, "orchestrator", "pi")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(opencode[skillFile]) != "---\nname: orchestrator\ntool: opencode\n---\nshared body\n" {
-		t.Fatalf("opencode SKILL.md = %q, want the overridden tool key", opencode[skillFile])
+	if string(pi[skillFile]) != "---\nname: orchestrator\ntool: pi\n---\nshared body\n" {
+		t.Fatalf("pi SKILL.md = %q, want the overridden tool key", pi[skillFile])
 	}
-	if _, ok := opencode[filepath.Join("agents", "openai.yaml")]; ok {
-		t.Error("codex's sidecar must not reach opencode")
+	if _, ok := pi[filepath.Join("agents", "openai.yaml")]; ok {
+		t.Error("codex's sidecar must not reach pi")
 	}
-	for _, files := range []map[string][]byte{codex, opencode} {
+	for _, files := range []map[string][]byte{codex, pi} {
 		for rel := range files {
 			if rel == deltaDirName || filepath.HasPrefix(rel, deltaDirName+string(filepath.Separator)) {
 				t.Errorf("the delta directory was copied to a harness: %q", rel)
@@ -304,7 +304,7 @@ func TestSkillRowsReportsDeltas(t *testing.T) {
 	p := testPaths(t, "canonical\n", ".claude")
 	dir := filepath.Join(p.SkillsRoot, "orchestrator")
 	writeFile(t, filepath.Join(dir, skillFile), "---\nname: orchestrator\n---\nbody\n")
-	writeFile(t, filepath.Join(dir, deltaDirName, "opencode.yaml"), "tool: opencode\n")
+	writeFile(t, filepath.Join(dir, deltaDirName, "pi.yaml"), "tool: pi\n")
 	writeFile(t, filepath.Join(dir, deltaDirName, "codex", "agents", "openai.yaml"), "display_name: x\n")
 	rows, err := SkillRows(p)
 	if err != nil {
@@ -313,8 +313,8 @@ func TestSkillRowsReportsDeltas(t *testing.T) {
 	if len(rows) != 1 {
 		t.Fatalf("rows = %+v", rows)
 	}
-	if got := rows[0].Deltas["opencode"]; !reflect.DeepEqual(got, []string{"tool"}) {
-		t.Errorf("opencode delta = %#v, want the overridden key", got)
+	if got := rows[0].Deltas["pi"]; !reflect.DeepEqual(got, []string{"tool"}) {
+		t.Errorf("pi delta = %#v, want the overridden key", got)
 	}
 	if got := rows[0].Deltas["codex"]; !reflect.DeepEqual(got, []string{"agents/openai.yaml"}) {
 		t.Errorf("codex delta = %#v, want the sidecar path", got)
