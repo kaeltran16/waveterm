@@ -54,4 +54,10 @@ describe("confirmCloseRun", () => {
         await vi.waitFor(() => expect(closeTab).toHaveBeenCalledTimes(2));
         expect(cancelRunCommand).not.toHaveBeenCalled();
     });
+
+    it("keeps closing the rest when one tab is already gone", async () => {
+        closeTab.mockRejectedValueOnce(new Error("tab lead not found in workspace"));
+        confirm("done");
+        await vi.waitFor(() => expect(closeTab).toHaveBeenCalledWith("ws-1", "worker"));
+    });
 });
