@@ -373,7 +373,7 @@ OpenCode leaves the harness catalog: no Setup row, no instruction or skill sync 
 and no consults. It had 0 sessions in the 7 days measured; Codex had 9 and stays. Launching an OpenCode
 agent tab, its status plugin and its transcripts were left in place.
 
-**Runtime support removed too, 2026-12-09:** launching an OpenCode agent tab, the status plugin
+**Runtime support removed too, 2026-12-09, commit `3fced5387`:** launching an OpenCode agent tab, the status plugin
 (`cmd/wsh/cmd/opencode-plugin.js`, now deleted from `~/.config/opencode/plugins` on each launch), the
 `agent-hook --agent/--shadow/--state` flags, the transcript projector, session and usage scanning, and the
 OpenCode branches of the runtime maps, launch flags, resume and brand chrome (label, color, logo). Stored
@@ -382,7 +382,7 @@ runtime does. Pricing for pi's `opencode-go` models stays: that is a pi provider
 
 - **Recovery:** `git show 51b0213a:<path>` for `pkg/harness/catalog.go`, `pkg/consult/consult.go`,
   `pkg/consult/consult_test.go`, `pkg/runroute/catalog.go`, `pkg/runroute/catalog_test.go`. The runtime
-  support: `git show c499298c0:<path>` (the tree before its removal), e.g. `cmd/wsh/cmd/opencode-plugin.js`,
+  support: `git show 3fced5387^:<path>`, e.g. `cmd/wsh/cmd/opencode-plugin.js`,
   `frontend/app/view/agents/opencodetranscriptprojection.ts`, `pkg/agentsessions/agentsessions.go`,
   `pkg/usagestats/usagestats.go`.
 
