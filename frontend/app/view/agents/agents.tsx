@@ -131,7 +131,7 @@ export class AgentsViewModel implements ViewModel {
     sessionsFindAtom = atom<SessionsFind | null>(null) as PrimitiveAtom<SessionsFind | null>;
     // Sessions surface: the session a hit opened in a run member, kept after its find bar closes; null = none
     sessionsFoundAtom = atom<SessionsFound | null>(null) as PrimitiveAtom<SessionsFound | null>;
-    // Usage surface: harness filter chip (All / Claude Code / Codex / OpenCode). Lives here rather
+    // Usage surface: harness filter chip (All / Claude Code / Codex / Pi). Lives here rather
     // than surface-local state so it survives the surface unmounting on nav-rail switch.
     usageHarnessFilterAtom = atom<HarnessFilter>("all");
     // Usage surface: the harness-filtered derivation over the store's raw buckets. Reads

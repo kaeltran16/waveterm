@@ -63,7 +63,6 @@ const LAUNCH_FLAGS_KEY = "agent.launch.flags";
 export const FLAG_RUNTIMES: { id: Runtime; name: string }[] = [
     { id: "claude", name: "Claude" },
     { id: "codex", name: "Codex" },
-    { id: "opencode", name: "OpenCode" },
     { id: "pi", name: "Pi" },
 ];
 

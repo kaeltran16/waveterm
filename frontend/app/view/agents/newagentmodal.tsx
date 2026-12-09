@@ -37,7 +37,6 @@ import { RuntimeMark } from "./runtimemark";
 const RUNTIMES: { id: Runtime; name: string }[] = [
     { id: "claude", name: "Claude Code" },
     { id: "codex", name: "Codex" },
-    { id: "opencode", name: "OpenCode" },
     { id: "pi", name: "Pi" },
     { id: "terminal", name: "Terminal" },
 ];

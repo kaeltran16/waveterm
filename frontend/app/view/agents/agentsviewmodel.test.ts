@@ -779,12 +779,12 @@ describe("providerPlanUsage", () => {
         expect(rows[0].provider).toBe("claude");
     });
 
-    it("sorts opencode after codex", () => {
+    it("sorts other providers after codex", () => {
         const claude = mk("c", "working", { agent: "claude", usage: { fivehourpct: 10, weekpct: 10 } });
         const codex = mk("x", "working", { agent: "codex", usage: { fivehourpct: 10, weekpct: 10 } });
-        const opencode = mk("o", "working", { agent: "opencode", usage: { fivehourpct: 10, weekpct: 10 } });
-        const rows = providerPlanUsage([opencode, claude, codex]);
-        expect(rows.map((r) => r.provider)).toEqual(["claude", "codex", "opencode"]);
+        const pi = mk("p", "working", { agent: "pi", usage: { fivehourpct: 10, weekpct: 10 } });
+        const rows = providerPlanUsage([pi, claude, codex]);
+        expect(rows.map((r) => r.provider)).toEqual(["claude", "codex", "pi"]);
     });
 });
 

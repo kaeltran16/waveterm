@@ -703,12 +703,6 @@ func configIsHealthy(existing map[string]any, wantExe string, modDirs []string, 
 	return exe == wantExe
 }
 
-//go:embed opencode-plugin.js
-var opencodePluginTemplate string
-
-// opencodeLookPath is a var so tests can simulate a machine with or without opencode installed.
-var opencodeLookPath = exec.LookPath
-
 //go:embed pi-status-extension.ts
 var piStatusExtensionTemplate string
 
@@ -749,40 +743,26 @@ func jsonString(s string) string {
 	return string(b)
 }
 
-// installOpencodePlugin writes the Wave status plugin into opencode's global plugin directory
-// (~/.config/opencode/plugins/), where opencode auto-loads every file. No-op when opencode is not
-// installed. Idempotent: rewrites only when the installed copy differs (the wsh path changes when
-// the app install moves), so re-running on every launch self-heals without churn.
-func installOpencodePlugin(home, wshExe string) error {
-	if _, err := opencodeLookPath("opencode"); err != nil {
-		return nil // opencode not installed; nothing to hook
+// removeStaleOpencodePlugin deletes the opencode status plugin an older Arc installed. opencode
+// auto-loads every file in its plugin dir, and that plugin shells out to agent-hook flags that no
+// longer exist. An absent file is a no-op.
+func removeStaleOpencodePlugin(home string) error {
+	path := filepath.Join(home, ".config", "opencode", "plugins", "waveterm-status.js")
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("removing stale %s: %w", path, err)
 	}
-	want := strings.ReplaceAll(opencodePluginTemplate, "__WSH_PATH__", jsonString(wshExe))
-	dir := filepath.Join(home, ".config", "opencode", "plugins")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("creating %s: %w", dir, err)
-	}
-	path := filepath.Join(dir, "waveterm-status.js")
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-		return nil
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(want), 0o644); err != nil {
-		return fmt.Errorf("writing %s: %w", tmp, err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("replacing %s: %w", path, err)
-	}
-	fmt.Printf("installed opencode status plugin into %s\n", path)
+	fmt.Printf("removed stale opencode status plugin %s\n", path)
 	return nil
 }
 
 // installPiStatusExtension writes the Wave status extension into pi's global extension directory
 // (~/.pi/agent/extensions/), where pi auto-loads every file. No-op when pi is not installed.
 // Idempotent: rewrites only when the installed copy differs (the wsh path changes when the app
-// install moves), so re-running on every launch self-heals without churn. Mirrors the OpenCode
-// installer: the complete quoted "__WSH_PATH__" placeholder is replaced with a JSON string literal
-// of the current wsh executable path.
+// install moves), so re-running on every launch self-heals without churn. The complete quoted
+// "__WSH_PATH__" placeholder is replaced with a JSON string literal of the current wsh executable path.
 func installPiStatusExtension(home, wshExe string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
@@ -1055,9 +1035,6 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 	} else {
 		removeRetiredClaudeMods(home)
 	}
-	if err := installOpencodePlugin(home, wsh); err != nil {
-		return err
-	}
 	if err := installPiStatusExtension(home, wsh); err != nil {
 		return err
 	}
@@ -1093,6 +1070,10 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		} else {
 			fmt.Println("pi keybindings: skipped (user file present)")
 		}
+	}
+	// a leftover that could not be deleted must not cost the integrations above
+	if err := removeStaleOpencodePlugin(home); err != nil {
+		fmt.Fprintf(os.Stderr, "skipping opencode plugin cleanup: %v\n", err)
 	}
 	return claudeErr
 }

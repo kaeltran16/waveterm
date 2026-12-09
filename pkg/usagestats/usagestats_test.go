@@ -63,9 +63,6 @@ func TestScanLinesKeepsOnlyUsageLines(t *testing.T) {
 	if got, _ := scanLines(path, func(line []byte) bool { return bytes.Contains(line, usageMarker) }); !slices.Equal(got, []string{usage, long}) {
 		t.Fatalf("want the two usage lines, got %d lines", len(got))
 	}
-	if got := readLines(path); len(got) != 4 {
-		t.Fatalf("readLines: want the 4 non-blank lines, got %d", len(got))
-	}
 }
 
 func TestExtractClaudeNoDedupKeyWhenMissing(t *testing.T) {
@@ -95,48 +92,12 @@ func TestBucketSeparatesHarnessProviderModelAndDay(t *testing.T) {
 	ts := time.Date(2026, 8, 10, 12, 0, 0, 0, time.Local)
 	records := []Record{
 		{TS: ts, Harness: "claude", Provider: "anthropic", Model: "opus", Input: 1},
-		{TS: ts, Harness: "opencode", Provider: "anthropic", Model: "opus", Input: 2},
-		{TS: ts, Harness: "opencode", Provider: "openai", Model: "gpt-5.6-sol", Input: 3},
+		{TS: ts, Harness: "pi", Provider: "anthropic", Model: "opus", Input: 2},
+		{TS: ts, Harness: "pi", Provider: "openai", Model: "gpt-5.6-sol", Input: 3},
 	}
 	got := bucket(records)
 	if len(got) != 3 {
 		t.Fatalf("got %d buckets: %#v", len(got), got)
-	}
-}
-
-func TestExtractOpencodeCurrentAssistantMessage(t *testing.T) {
-	data := []byte(`{
-		"id":"msg_1","role":"assistant",
-		"time":{"created":1786356000000},
-		"providerID":"openai","modelID":"gpt-5.6-sol","cost":0,
-		"tokens":{"input":11,"output":12,"reasoning":13,"cache":{"read":14,"write":15}}
-	}`)
-	r, ok := extractOpencode(data)
-	if !ok {
-		t.Fatal("record was not extracted")
-	}
-	if r.Harness != "opencode" || r.Provider != "openai" || r.Model != "gpt-5.6-sol" {
-		t.Fatalf("identity = %#v", r)
-	}
-	if r.Input != 11 || r.Output != 12 || r.Reasoning != 13 || r.CacheRead != 14 || r.CacheCreate != 15 {
-		t.Fatalf("tokens = %#v", r)
-	}
-	if r.ReportedCostUsd == nil || *r.ReportedCostUsd != 0 {
-		t.Fatalf("reported cost = %#v", r.ReportedCostUsd)
-	}
-}
-
-func TestExtractOpencodeRejectsIncompleteMessages(t *testing.T) {
-	cases := [][]byte{
-		[]byte(`not json`),
-		[]byte(`{"role":"user","time":{"created":1786356000000},"providerID":"openai","modelID":"gpt"}`),
-		[]byte(`{"role":"assistant","time":{"created":1786356000000},"modelID":"gpt","tokens":{}}`),
-		[]byte(`{"role":"assistant","time":{"created":1786356000000},"providerID":"openai","modelID":"gpt"}`),
-	}
-	for _, data := range cases {
-		if _, ok := extractOpencode(data); ok {
-			t.Fatalf("accepted %s", data)
-		}
 	}
 }
 
@@ -274,12 +235,12 @@ func TestScanRootsPrunesByModtime(t *testing.T) {
 		t.Fatal(err)
 	}
 	// window 7d (+1d margin) => stale (30d old) pruned, fresh kept
-	got, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), filepath.Join(dir, "opencode-missing"), filepath.Join(dir, "pi-missing"), 7)
+	got, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), filepath.Join(dir, "pi-missing"), 7)
 	if len(got) != 1 || got[0].Model != "claude-haiku-4-5" {
 		t.Fatalf("want 1 haiku bucket from fresh file only, got %+v", got)
 	}
 	// windowDays 0 => no prune => both files counted (same model/day, one bucket per session)
-	all, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), filepath.Join(dir, "opencode-missing"), filepath.Join(dir, "pi-missing"), 0)
+	all, _ := scanRoots(claude, filepath.Join(dir, "codex-missing"), filepath.Join(dir, "pi-missing"), 0)
 	if len(all) != 2 || all[0].Msgs+all[1].Msgs != 2 {
 		t.Fatalf("want 2 buckets of 1 msg each with no prune, got %+v", all)
 	}
@@ -304,7 +265,7 @@ func TestScanRootsDropsTurnsBeforeWindowFromFreshTranscript(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(proj, "s.jsonl"), []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := scanRoots(filepath.Join(dir, "claude"), filepath.Join(dir, "codex-missing"), filepath.Join(dir, "opencode-missing"), filepath.Join(dir, "pi-missing"), 7)
+	got, _ := scanRoots(filepath.Join(dir, "claude"), filepath.Join(dir, "codex-missing"), filepath.Join(dir, "pi-missing"), 7)
 	total := 0
 	for _, b := range got {
 		total += b.Input
@@ -536,53 +497,14 @@ func TestWindowTokens(t *testing.T) {
 	}
 }
 
-func TestScanRootsWindowsOpencodeByMessageTimestamp(t *testing.T) {
-	dir := t.TempDir()
-	msgRoot := filepath.Join(dir, "opencode-message")
-	if err := os.MkdirAll(msgRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	msg := func(created int64, cost float64, input int) []byte {
-		return []byte(`{"id":"m","role":"assistant","time":{"created":` +
-			fmt.Sprintf("%d", created) +
-			`},"providerID":"openai","modelID":"gpt-5.6-sol","cost":` +
-			fmt.Sprintf("%g", cost) +
-			`,"tokens":{"input":` +
-			fmt.Sprintf("%d", input) +
-			`,"output":0,"reasoning":0,"cache":{"read":0,"write":0}}}`)
-	}
-	// old message (30 days ago), file freshly written
-	oldMsg := filepath.Join(msgRoot, "old.json")
-	oldTS := time.Now().AddDate(0, 0, -30)
-	if err := os.WriteFile(oldMsg, msg(oldTS.UnixMilli(), 1.0, 100), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// recent message (today), file freshly written
-	newMsg := filepath.Join(msgRoot, "new.json")
-	if err := os.WriteFile(newMsg, msg(time.Now().UnixMilli(), 0.5, 200), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := scanRoots(filepath.Join(dir, "claude-missing"), filepath.Join(dir, "codex-missing"), msgRoot, filepath.Join(dir, "pi-missing"), 7)
-	if len(got) != 1 {
-		t.Fatalf("want 1 bucket (old excluded by timestamp despite fresh modtime), got %+v", got)
-	}
-	b := got[0]
-	if b.Harness != "opencode" || b.Provider != "openai" || b.Model != "gpt-5.6-sol" || b.Input != 200 {
-		t.Fatalf("bucket = %+v", b)
-	}
-	if b.ReportedCostUsd == nil || *b.ReportedCostUsd != 0.5 {
-		t.Fatalf("reported cost = %#v, want present 0.5", b.ReportedCostUsd)
-	}
-}
-
 func TestBucketSumsReportedCostPreservingPresence(t *testing.T) {
 	ts := time.Date(2026, 8, 10, 12, 0, 0, 0, time.Local)
 	zero := 0.0
 	half := 0.5
 	records := []Record{
-		{TS: ts, Harness: "opencode", Provider: "openai", Model: "gpt-5.6-sol", Input: 1, ReportedCostUsd: &zero},
-		{TS: ts, Harness: "opencode", Provider: "openai", Model: "gpt-5.6-sol", Input: 1, ReportedCostUsd: &half},
-		{TS: ts, Harness: "opencode", Provider: "openai", Model: "gpt-5.6-sol", Input: 1},
+		{TS: ts, Harness: "pi", Provider: "openai", Model: "gpt-5.6-sol", Input: 1, ReportedCostUsd: &zero},
+		{TS: ts, Harness: "pi", Provider: "openai", Model: "gpt-5.6-sol", Input: 1, ReportedCostUsd: &half},
+		{TS: ts, Harness: "pi", Provider: "openai", Model: "gpt-5.6-sol", Input: 1},
 	}
 	got := bucket(records)
 	if len(got) != 1 {
@@ -593,136 +515,6 @@ func TestBucketSumsReportedCostPreservingPresence(t *testing.T) {
 	}
 	if got[0].Input != 3 {
 		t.Fatalf("input = %d, want 3", got[0].Input)
-	}
-}
-
-// extractOpencodeShadow parses the usage records the opencode status plugin appends to the shadow
-// transcript. Each record is an assistant-message object (reusing extractOpencode's validation) plus
-// a messageID used as the dedup key: the plugin re-emits a message's accumulated usage on every
-// step-finish, so snapshots for one message must collapse to the final one.
-func TestExtractOpencodeShadow(t *testing.T) {
-	lines := []string{
-		`{"type":"usage","messageID":"msg_1","role":"assistant","providerID":"openai","modelID":"gpt-5.2-codex","cost":0.5,"time":{"created":1786334672800},"tokens":{"input":1000,"output":50,"reasoning":30,"cache":{"read":200,"write":10}}}`,
-		// a later step-finish snapshot of the same message accumulates tokens
-		`{"type":"usage","messageID":"msg_1","role":"assistant","providerID":"openai","modelID":"gpt-5.2-codex","cost":0.6,"time":{"created":1786334673000},"tokens":{"input":1200,"output":80,"reasoning":40,"cache":{"read":300,"write":10}}}`,
-		`{"type":"usage","messageID":"msg_2","role":"assistant","providerID":"anthropic","modelID":"claude-sonnet-4-6","time":{"created":1786334674000},"tokens":{"input":10,"output":5,"reasoning":0,"cache":{"read":0,"write":0}}}`,
-		// non-assistant, malformed, and usage-less shadow lines must be skipped
-		`{"type":"usage","messageID":"msg_3","role":"user","providerID":"openai","modelID":"gpt","time":{"created":1},"tokens":{"input":1}}`,
-		`not json`,
-		`{"type":"session","id":"ses_x","title":"t"}`,
-		`{"type":"assistant","text":"no tokens on this one","ts":1}`,
-	}
-	got := extractOpencodeShadow(lines)
-	if len(got) != 3 {
-		t.Fatalf("want 3 records, got %d: %#v", len(got), got)
-	}
-	// dedupe collapses msg_1's snapshots to the largest-output (final) copy
-	ded := dedupe(got)
-	if len(ded) != 2 {
-		t.Fatalf("dedupe want 2, got %d: %#v", len(ded), ded)
-	}
-	byID := map[string]Record{}
-	for _, r := range ded {
-		byID[r.ID] = r
-	}
-	m1 := byID["msg_1"]
-	if m1.Harness != "opencode" || m1.Provider != "openai" || m1.Model != "gpt-5.2-codex" {
-		t.Errorf("msg_1 identity = %#v", m1)
-	}
-	if m1.Input != 1200 || m1.Output != 80 || m1.Reasoning != 40 || m1.CacheRead != 300 || m1.CacheCreate != 10 {
-		t.Errorf("msg_1 tokens = %#v", m1)
-	}
-	if m1.ReportedCostUsd == nil || *m1.ReportedCostUsd != 0.6 {
-		t.Errorf("msg_1 reported cost = %#v, want 0.6", m1.ReportedCostUsd)
-	}
-	if !m1.TS.Equal(time.UnixMilli(1786334673000)) {
-		t.Errorf("msg_1 ts = %v", m1.TS)
-	}
-	m2 := byID["msg_2"]
-	if m2.Harness != "opencode" || m2.Provider != "anthropic" || m2.Model != "claude-sonnet-4-6" {
-		t.Errorf("msg_2 identity = %#v", m2)
-	}
-	if m2.ReportedCostUsd != nil {
-		t.Errorf("msg_2 reported cost = %#v, want absent", m2.ReportedCostUsd)
-	}
-}
-
-// A shadow transcript is a JSONL mix of session/user/assistant/tool/state lines plus the plugin's
-// usage records. TranscriptUsage must route it to the opencode parser and ignore everything that is
-// not a usage record, producing one bucket per (provider, model, day).
-func TestTranscriptUsageOpencodeShadow(t *testing.T) {
-	dir := t.TempDir()
-	shadow := filepath.Join(dir, "opencode", "waveterm", "ses_x.jsonl")
-	if err := os.MkdirAll(filepath.Dir(shadow), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	content := "" +
-		`{"type":"session","id":"ses_x","title":"new session","ts":1}` + "\n" +
-		`{"type":"state","state":"working","ts":2}` + "\n" +
-		`{"type":"user","text":"fix the flaky test","ts":3}` + "\n" +
-		`{"type":"tool","name":"bash","state":"running","input":"go test ./...","ts":4}` + "\n" +
-		`{"type":"assistant","text":"on it","ts":5}` + "\n" +
-		`{"type":"usage","messageID":"msg_1","role":"assistant","providerID":"openai","modelID":"gpt-5.2-codex","cost":0.4,"time":{"created":1786334673000},"tokens":{"input":1000,"output":50,"reasoning":30,"cache":{"read":200,"write":10}}}` + "\n" +
-		`{"type":"usage","messageID":"msg_1","role":"assistant","providerID":"openai","modelID":"gpt-5.2-codex","cost":0.4,"time":{"created":1786334673000},"tokens":{"input":1200,"output":80,"reasoning":40,"cache":{"read":300,"write":10}}}` + "\n"
-	if err := os.WriteFile(shadow, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := TranscriptUsage(shadow)
-	if err != nil {
-		t.Fatalf("err = %v", err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("want 1 bucket, got %d: %#v", len(got), got)
-	}
-	b := got[0]
-	if b.Harness != "opencode" || b.Provider != "openai" || b.Model != "gpt-5.2-codex" {
-		t.Errorf("bucket identity = %#v", b)
-	}
-	// deduped msg_1 final snapshot: input 1200, output 80, reasoning 40, cacheRead 300, cacheWrite 10
-	if b.Input != 1200 || b.Output != 80 || b.Reasoning != 40 || b.CacheRead != 300 || b.CacheCreate != 10 || b.Msgs != 1 {
-		t.Errorf("bucket = %#v", b)
-	}
-	if b.ReportedCostUsd == nil || *b.ReportedCostUsd != 0.4 {
-		t.Errorf("reported cost = %#v, want 0.4", b.ReportedCostUsd)
-	}
-
-	// SumTranscript totals all five classes on the deduped final snapshot.
-	sum, err := SumTranscript(shadow)
-	if err != nil || sum != 1200+80+40+300+10 {
-		t.Fatalf("sum = %d, err = %v; want %d", sum, err, 1200+80+40+300+10)
-	}
-}
-
-// A claude transcript path never routes to the opencode parser (unchanged behavior); a path that is
-// NOT under opencode/waveterm is not treated as a shadow even when it carries usage records.
-func TestTranscriptUsageIgnoresNonShadowOpencodeRecords(t *testing.T) {
-	dir := t.TempDir()
-	claude := filepath.Join(dir, "proj", "sess.jsonl")
-	if err := os.MkdirAll(filepath.Dir(claude), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	claudeLine := `{"type":"assistant","timestamp":"2026-06-26T10:00:00.000Z","requestId":"r1","message":{"id":"m1","model":"claude-opus-4-8","usage":{"input_tokens":100,"output_tokens":50}}}` + "\n"
-	if err := os.WriteFile(claude, []byte(claudeLine), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err := TranscriptUsage(claude)
-	if err != nil || len(got) != 1 || got[0].Harness != "claude" {
-		t.Fatalf("claude bucket = %#v, err = %v; want one claude bucket", got, err)
-	}
-
-	// A plain .jsonl outside opencode/waveterm carrying usage-shaped lines stays on the claude/codex
-	// path and yields nothing (the lines are neither claude nor codex shape).
-	other := filepath.Join(dir, "misc", "x.jsonl")
-	if err := os.MkdirAll(filepath.Dir(other), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	usageLine := `{"type":"usage","messageID":"m1","role":"assistant","providerID":"openai","modelID":"gpt-5.2-codex","time":{"created":1786334673000},"tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}}}`
-	if err := os.WriteFile(other, []byte(usageLine+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if got2, err := TranscriptUsage(other); err != nil || got2 != nil {
-		t.Fatalf("non-shadow usage-only file = %#v, err = %v; want nil/nil", got2, err)
 	}
 }
 
@@ -904,7 +696,6 @@ func TestSessionKeyPerHarness(t *testing.T) {
 	claude := filepath.Join(dir, "claude")
 	pi := filepath.Join(dir, "pi")
 	codex := filepath.Join(dir, "codex")
-	opencode := filepath.Join(dir, "opencode", "storage", "message")
 	want := map[string]string{
 		writeScanFile(t, "", claude, "C--repo", "c1.jsonl"):                                                      "c1",
 		writeScanFile(t, "", claude, "C--repo", "c1", "subagents", "agent-a.jsonl"):                              "c1",
@@ -913,12 +704,9 @@ func TestSessionKeyPerHarness(t *testing.T) {
 		writeScanFile(t, "", pi, "--C--repo--", "2026-10-01T02-31-47-396Z_p1", "run9", "run-0", "session.jsonl"): "p1",
 		writeScanFile(t, "", pi, "--C--repo--", "2026-10-02T02-31-47-396Z_p2.jsonl"):                             "p2",
 		writeScanFile(t, "", codex, "2026", "10", "01", "rollout-2026-10-01T02-31-47-x1.jsonl"):                  "rollout-2026-10-01T02-31-47-x1",
-		writeScanFile(t, "", opencode, "ses_o1", "msg_1.json"):                                                   "ses_o1",
-		writeScanFile(t, "", opencode, "ses_o1", "msg_2.json"):                                                   "ses_o1",
-		writeScanFile(t, "", opencode, "ses_o2", "msg_3.json"):                                                   "ses_o2",
 	}
 	files := slices.Concat(walkClaudeFiles(claude, time.Time{}), walkPiFiles(pi, time.Time{}),
-		walkCodexFiles(codex, time.Time{}), walkOpencodeFiles(opencode, time.Time{}))
+		walkCodexFiles(codex, time.Time{}))
 	if len(files) != len(want) {
 		t.Fatalf("walked %d files, want %d: %+v", len(files), len(want), files)
 	}
@@ -936,7 +724,7 @@ func TestMessageInTwoFilesCountedOnce(t *testing.T) {
 	now := time.Now()
 	writeScanFile(t, claudeTurnLine("shared", now, 5, "/repo"), claude, "slug", "c1.jsonl")
 	writeScanFile(t, claudeTurnLine("shared", now, 9, "/repo")+claudeTurnLine("own", now, 1, "/repo"), claude, "slug", "c2.jsonl")
-	got, metas := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-opencode"), filepath.Join(claude, "no-pi"), 0)
+	got, metas := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-pi"), 0)
 	msgs, output := 0, 0
 	for _, b := range got {
 		msgs += b.Msgs
@@ -991,20 +779,13 @@ func TestScanSessionMeta(t *testing.T) {
 		`{"type":"event_msg","timestamp":"`+nowStr+`","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":5,"output_tokens":1,"total_tokens":6}}}}`+"\n",
 		codex, "2026", "10", "08", "rollout-x1.jsonl")
 
-	storage := filepath.Join(dir, "opencode", "storage")
-	writeScanFile(t, fmt.Sprintf(`{"id":"m","role":"assistant","time":{"created":%d},"providerID":"openai","modelID":"gpt-5.6","tokens":{"input":3}}`, now.UnixMilli()),
-		storage, "message", "ses_o1", "msg_1.json")
-	writeScanFile(t, `{"id":"ses_o1","directory":"/repo/opencode","title":"Review the plan"}`, storage, "session", "proj1", "ses_o1.json")
-	writeScanFile(t, `{"id":"ses_o2","directory":"/repo/unused","title":"No usage"}`, storage, "session", "proj1", "ses_o2.json")
-
-	buckets, metas := scanRoots(claude, codex, filepath.Join(storage, "message"), pi, 7)
+	buckets, metas := scanRoots(claude, codex, pi, 7)
 	want := map[SessionMeta]bool{
-		{Harness: "claude", Session: "c1", Cwd: "/repo/app", Title: "Fix the scan"}:               true,
-		{Harness: "claude", Session: "c3", Cwd: "/repo/untitled"}:                                 true,
-		{Harness: "pi", Session: "p1", Cwd: "/repo/pi", Title: "Named session"}:                   true,
-		{Harness: "pi", Session: "p2", Cwd: "/repo/pi2", Title: "first line of the prompt"}:       true,
-		{Harness: "codex", Session: "rollout-x1", Cwd: "/repo/codex"}:                             true,
-		{Harness: "opencode", Session: "ses_o1", Cwd: "/repo/opencode", Title: "Review the plan"}: true,
+		{Harness: "claude", Session: "c1", Cwd: "/repo/app", Title: "Fix the scan"}:         true,
+		{Harness: "claude", Session: "c3", Cwd: "/repo/untitled"}:                           true,
+		{Harness: "pi", Session: "p1", Cwd: "/repo/pi", Title: "Named session"}:             true,
+		{Harness: "pi", Session: "p2", Cwd: "/repo/pi2", Title: "first line of the prompt"}: true,
+		{Harness: "codex", Session: "rollout-x1", Cwd: "/repo/codex"}:                       true,
 	}
 	if len(metas) != len(want) {
 		t.Fatalf("directory has %d sessions, want %d: %+v", len(metas), len(want), metas)
@@ -1039,7 +820,7 @@ func TestParseCacheKeepsMeta(t *testing.T) {
 		t.Fatal(err)
 	}
 	scan := func() SessionMeta {
-		_, metas := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-opencode"), filepath.Join(claude, "no-pi"), 0)
+		_, metas := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-pi"), 0)
 		if len(metas) != 1 {
 			t.Fatalf("want 1 session, got %+v", metas)
 		}
@@ -1169,7 +950,7 @@ func TestTranscriptReadsKeepTheScanCacheIntact(t *testing.T) {
 	if cw, _ := LastCacheWrite(rollout); cw != nil {
 		t.Fatalf("a codex rollout has no cache writes, got %+v", cw)
 	}
-	got, _ := scanRoots(filepath.Join(dir, "claude"), codexRoot, filepath.Join(dir, "opencode-missing"), filepath.Join(dir, "pi-missing"), 0)
+	got, _ := scanRoots(filepath.Join(dir, "claude"), codexRoot, filepath.Join(dir, "pi-missing"), 0)
 	byHarness := map[string]Bucket{}
 	for _, b := range got {
 		byHarness[b.Harness] = b

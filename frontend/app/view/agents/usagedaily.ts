@@ -13,7 +13,6 @@ export type UsageMetric = "tokens" | "spend";
 const HARNESS_META: Record<string, { label: string; color: string }> = {
     claude: { label: "Claude", color: "var(--color-provider-claude)" },
     codex: { label: "Codex", color: "var(--color-provider-codex)" },
-    opencode: { label: "OpenCode", color: "var(--color-provider-opencode)" },
     pi: { label: "Pi", color: "var(--color-provider-pi)" },
 };
 const OTHER_COLOR = "var(--color-muted)";

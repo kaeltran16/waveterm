@@ -30,7 +30,7 @@ the agent exiting.
    (`brainstormRevealFor` in `cmd/wsh/cmd/wshcmd-agenthook.go`) sees the path and sends
    `wsh ui reveal brainstorm:<topic>` for it: the switch appears, the tree line reads
    "Brainstorm · asking question 1", and the tab meta `session:brainstorm` records the file's path.
-   Pi and opencode have no such hook; the skill has them run the reveal themselves.
+   Pi has no such hook; the skill has it run the reveal itself.
 3. `BrainstormPoller` (mounted in the cockpit root) reads every attached brainstorm's file every
    3 s (`BRAINSTORM_POLL_MS`). After a restart it re-attaches every agent whose tab carries
    `session:brainstorm`. One unreadable read is taken for an agent mid-write; the second in a row

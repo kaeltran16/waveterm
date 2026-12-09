@@ -24,7 +24,7 @@ export interface SessionInsight {
 export interface SessionUsage {
     totalTokens: number;
     totalSpendUsd: number; // client-side estimate (usagepricing table); bars/insight use this
-    reportedTotalUsd?: number; // summed reported cost from transcripts that carry one (pi/opencode); undefined when none
+    reportedTotalUsd?: number; // summed reported cost from transcripts that carry one (pi); undefined when none
     classes: ClassUsage[]; // fixed CLASS_ORDER
     models: SessionModelUsage[]; // desc by tokens
     insight: SessionInsight | null; // null when the session has no tokens

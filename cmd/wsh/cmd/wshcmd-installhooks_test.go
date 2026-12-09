@@ -261,43 +261,20 @@ func TestJsonStringEscapesBackslashes(t *testing.T) {
 	}
 }
 
-func TestInstallOpencodePlugin_writesSubstitutedPlugin(t *testing.T) {
-	origLookPath := opencodeLookPath
-	opencodeLookPath = func(string) (string, error) { return "opencode", nil }
-	defer func() { opencodeLookPath = origLookPath }()
-
+func TestRemoveStaleOpencodePlugin_deletesIt(t *testing.T) {
 	home := t.TempDir()
-	if err := installOpencodePlugin(home, testWsh); err != nil {
-		t.Fatalf("installOpencodePlugin error: %v", err)
-	}
 	path := filepath.Join(home, ".config", "opencode", "plugins", "waveterm-status.js")
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("reading installed plugin: %v", err)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(string(b), "__WSH_PATH__") {
-		t.Fatalf("placeholder not substituted:\n%s", string(b))
+	if err := os.WriteFile(path, []byte("stale"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), `"agent-hook"`) {
-		t.Fatalf("installed plugin missing the agent-hook invocation:\n%s", string(b))
+	if err := removeStaleOpencodePlugin(home); err != nil {
+		t.Fatalf("removeStaleOpencodePlugin error: %v", err)
 	}
-	wantDeclaration := "const WSH = " + jsonString(testWsh) + ";"
-	if !strings.Contains(string(b), wantDeclaration) {
-		t.Fatalf("installed plugin has invalid WSH declaration, want %q:\n%s", wantDeclaration, string(b))
-	}
-}
-
-func TestInstallOpencodePlugin_skipsWhenOpencodeMissing(t *testing.T) {
-	origLookPath := opencodeLookPath
-	opencodeLookPath = func(string) (string, error) { return "", os.ErrNotExist }
-	defer func() { opencodeLookPath = origLookPath }()
-
-	home := t.TempDir()
-	if err := installOpencodePlugin(home, testWsh); err != nil {
-		t.Fatalf("missing opencode must not error, got %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(home, ".config", "opencode", "plugins", "waveterm-status.js")); !os.IsNotExist(err) {
-		t.Fatalf("plugin should not be written when opencode is absent")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("stale plugin still present: %v", err)
 	}
 }
 
@@ -1281,17 +1258,16 @@ func TestSubagentStopIsNotManagedAndAnOldEntryIsPruned(t *testing.T) {
 	}
 }
 
-// stubInstallHome points the install at a throwaway home with no claude, opencode or pi on PATH.
+// stubInstallHome points the install at a throwaway home with no claude or pi on PATH.
 func stubInstallHome(t *testing.T) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("HOME", home)
 	stubClaudeVersion(t, "", os.ErrNotExist)
-	origOpencode, origPi := opencodeLookPath, piLookPath
-	opencodeLookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	origPi := piLookPath
 	piLookPath = func(string) (string, error) { return "", os.ErrNotExist }
-	t.Cleanup(func() { opencodeLookPath, piLookPath = origOpencode, origPi })
+	t.Cleanup(func() { piLookPath = origPi })
 	return home
 }
 
@@ -1404,8 +1380,8 @@ func TestInstallAgentHooks_keepsAWriteMadeDuringTheVersionProbe(t *testing.T) {
 	}
 }
 
-// a Claude settings.json the install cannot parse fails the install, but the pi and opencode integrations
-// beside it still land
+// a Claude settings.json the install cannot parse fails the install, but the pi integrations beside it
+// still land
 func TestInstallAgentHooks_unparseableClaudeSettingsStillInstallPi(t *testing.T) {
 	home := stubInstallHome(t)
 	piLookPath = func(string) (string, error) { return "pi", nil }

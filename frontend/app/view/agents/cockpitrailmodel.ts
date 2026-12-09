@@ -11,13 +11,11 @@ import type { WindowTokens } from "./windowtokenstore";
 const PROVIDER_DOT: Record<string, string> = {
     claude: "bg-provider-claude",
     codex: "bg-provider-codex",
-    opencode: "bg-provider-opencode",
     pi: "bg-provider-pi",
 };
 const PROVIDER_LABEL: Record<string, string> = {
     claude: "Claude",
     codex: "Codex",
-    opencode: "OpenCode",
     pi: "Pi",
 };
 

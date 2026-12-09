@@ -9,9 +9,6 @@ describe("runtimeMeta", () => {
         expect(runtimeMeta("codex").id).toBe("codex");
         expect(runtimeMeta("Codex").id).toBe("codex");
         expect(runtimeMeta("claude").glyph).toBe("✳");
-        expect(runtimeMeta("opencode").id).toBe("opencode");
-        expect(runtimeMeta("opencode").label).toBe("OpenCode");
-        expect(runtimeMeta("Opencode").id).toBe("opencode");
         expect(runtimeMeta("pi").id).toBe("pi");
         expect(runtimeMeta("PI").label).toBe("Pi");
     });
@@ -19,6 +16,8 @@ describe("runtimeMeta", () => {
     it("returns an unknown record for unknown/empty providers instead of claude", () => {
         expect(runtimeMeta(undefined).id).toBe("unknown");
         expect(runtimeMeta("mystery").id).toBe("unknown");
+        // an agent tab from before opencode support was removed
+        expect(runtimeMeta("opencode").id).toBe("unknown");
         expect(runtimeMeta("").id).toBe("unknown");
     });
 });

@@ -4,7 +4,7 @@
 // Entry of the phone page's transcript bundle (pkg/remotemode/web/static/projectors.js, built by
 // scripts/sync-remote-web.mjs): the claude and pi projectors, the desk's transcript layout, and the small formatters its
 // rows use, so the phone names and groups steps as Rendered does. Import only pure modules: no React, store or RPC code,
-// and not codex or opencode. Each file this reaches is in the sources list of sync:remoteweb in Taskfile.yml.
+// and not codex. Each file this reaches is in the sources list of sync:remoteweb in Taskfile.yml.
 
 import type { AgentEntry } from "./agentsviewmodel";
 import { projectPiTranscript } from "./pitranscriptprojection";

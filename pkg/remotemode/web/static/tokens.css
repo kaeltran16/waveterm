@@ -47,7 +47,6 @@
     --color-askingbg: rgba(230, 180, 80, 0.12);
     --color-provider-claude: #d97757;
     --color-provider-codex: #96aacd;
-    --color-provider-opencode: #a78bfa;
     --color-provider-pi: #ececec;
     --color-success-soft: #bfe6d6;
     --color-error-soft: #f0a9a4;
@@ -78,9 +77,6 @@
     --color-rt-codex: #ececec;
     --color-rt-codex-soft: rgba(236, 236, 236, 0.13);
     --color-rt-codex-line: rgba(236, 236, 236, 0.32);
-    --color-rt-opencode: #a78bfa;
-    --color-rt-opencode-soft: rgba(167, 139, 250, 0.13);
-    --color-rt-opencode-line: rgba(167, 139, 250, 0.34);
     --color-rt-pi: #ececec;
     --color-rt-pi-soft: rgba(236, 236, 236, 0.13);
     --color-rt-pi-line: rgba(236, 236, 236, 0.32);

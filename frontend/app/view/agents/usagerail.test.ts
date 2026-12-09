@@ -39,7 +39,7 @@ describe("buildUsageRail", () => {
     const daily = [
         day("2026-09-01", { claude: { tokens: 1000, spendUsd: 12 }, opencode: { tokens: 30, spendUsd: 0.2 } }),
     ];
-    const catalog = ["claude", "codex", "opencode", "pi"];
+    const catalog = ["claude", "codex", "pi"];
 
     it("splits harnesses with a quota reading from those without", () => {
         const donuts = mergeRateLimitWindows(

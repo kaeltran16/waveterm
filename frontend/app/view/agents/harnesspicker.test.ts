@@ -4,14 +4,13 @@ import { harnessPickerFace, harnessPickerItems } from "./harnesspicker";
 const harnesses: HarnessInfo[] = [
     { runtime: "claude", label: "Claude Code", installed: true, consultcapable: true, runworkercapable: true },
     { runtime: "codex", label: "Codex", installed: false, consultcapable: true, runworkercapable: true },
-    { runtime: "opencode", label: "OpenCode", installed: true, consultcapable: true, runworkercapable: true },
     { runtime: "pi", label: "Pi", installed: true, consultcapable: true, runworkercapable: true },
 ];
 
 describe("harnessPickerItems", () => {
     it("marks unavailable and unsupported rows without selecting Claude", () => {
-        const items = harnessPickerItems(harnesses, "opencode", "run-worker");
-        expect(items.find((x) => x.runtime === "opencode")).toMatchObject({ selected: true, selectable: true });
+        const items = harnessPickerItems(harnesses, "pi", "run-worker");
+        expect(items.find((x) => x.runtime === "pi")).toMatchObject({ selected: true, selectable: true });
         expect(items.find((x) => x.runtime === "codex")).toMatchObject({
             selectable: false,
             unavailableReason: "not-installed",
@@ -21,7 +20,7 @@ describe("harnessPickerItems", () => {
 
     it("gives every row a stable order and a label", () => {
         const items = harnessPickerItems(harnesses, "", "consult");
-        expect(items.map((x) => x.runtime)).toEqual(["claude", "codex", "opencode", "pi"]);
+        expect(items.map((x) => x.runtime)).toEqual(["claude", "codex", "pi"]);
         for (const item of items) {
             expect(item.label.length).toBeGreaterThan(0);
         }
@@ -37,7 +36,7 @@ describe("harnessPickerItems", () => {
 
 describe("harnessPickerFace", () => {
     it("names the saved runtime and stays valid for an installed, capable harness", () => {
-        expect(harnessPickerFace("opencode", harnesses, "run-worker")).toEqual({ label: "OpenCode", valid: true });
+        expect(harnessPickerFace("pi", harnesses, "run-worker")).toEqual({ label: "Pi", valid: true });
     });
 
     it("stays invalid for a saved-but-uninstalled harness", () => {

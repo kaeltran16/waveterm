@@ -62,10 +62,9 @@ describe("saveTargetCount", () => {
         const rows = [
             h("claude", { steering: "current" }),
             h("codex", { steering: "stale" }),
-            h("opencode", { present: false }),
-            h("pi"),
+            h("pi", { present: false }),
         ];
-        expect(saveTargetCount(rows)).toBe(3);
+        expect(saveTargetCount(rows)).toBe(2);
     });
 });
 
@@ -90,7 +89,7 @@ describe("headerStatus", () => {
     });
 
     it("does not warn when the harnesses are only not written yet", () => {
-        const rows = [h("claude"), h("pi"), h("opencode", { present: false, steering: "stale" })];
+        const rows = [h("claude"), h("pi"), h("codex", { present: false, steering: "stale" })];
         expect(headerStatus(rows)).toEqual({ text: "2 not written yet", tone: "none" });
     });
 

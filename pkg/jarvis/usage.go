@@ -176,7 +176,7 @@ func sessionUsage(role, taskId, path string) []waveobj.UsageRow {
 			models = append(models, b.Model)
 		}
 		row.Input += b.Input
-		// reasoning is billed as output; pi and opencode report it apart
+		// reasoning is billed as output; pi reports it apart
 		row.Output += b.Output + b.Reasoning
 		row.CacheRead += b.CacheRead
 		// CacheCreate counts every cache write, the 1h ones included

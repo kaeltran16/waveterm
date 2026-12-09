@@ -463,52 +463,6 @@ func readFirstUserPrompt(path string) string {
 	}
 }
 
-// shadowSessionRecord is the `session` line of an opencode shadow transcript.
-type shadowSessionRecord struct {
-	Type  string `json:"type"`
-	Model string `json:"model"`
-	Title string `json:"title"`
-}
-
-// readShadowSessionInfo returns the model + title from the last `session` record in an opencode
-// shadow transcript (the plugin refreshes it as the session gains a model/title).
-func readShadowSessionInfo(path string) (model, title string) {
-	for _, ln := range tailLines(path) {
-		ln = strings.TrimSpace(ln)
-		if ln == "" {
-			continue
-		}
-		var rec shadowSessionRecord
-		if json.Unmarshal([]byte(ln), &rec) == nil && rec.Type == "session" {
-			if rec.Model != "" {
-				model = rec.Model
-			}
-			if rec.Title != "" {
-				title = rec.Title
-			}
-		}
-	}
-	return model, title
-}
-
-// readShadowFirstUser returns the first `user` record's text in an opencode shadow transcript.
-func readShadowFirstUser(path string) string {
-	for _, ln := range tailLines(path) {
-		ln = strings.TrimSpace(ln)
-		if ln == "" {
-			continue
-		}
-		var rec struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if json.Unmarshal([]byte(ln), &rec) == nil && rec.Type == "user" && strings.TrimSpace(rec.Text) != "" {
-			return rec.Text
-		}
-	}
-	return ""
-}
-
 func truncateRunes(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
@@ -577,19 +531,10 @@ var agentHookCmd = &cobra.Command{
 	SilenceUsage:          true,
 }
 
-var (
-	agentHookAgent  string
-	agentHookShadow string
-	agentHookState  string
-
-	agentHookSkillContext bool
-)
+var agentHookSkillContext bool
 
 func init() {
 	rootCmd.AddCommand(agentHookCmd)
-	agentHookCmd.Flags().StringVar(&agentHookAgent, "agent", "claude", "agent identity to stamp (claude | opencode)")
-	agentHookCmd.Flags().StringVar(&agentHookShadow, "shadow", "", "opencode shadow transcript path to report as the transcript")
-	agentHookCmd.Flags().StringVar(&agentHookState, "state", "", "explicit agent state (opencode path; claude derives it from the hook payload)")
 	agentHookCmd.Flags().BoolVar(&agentHookSkillContext, "skill-context", false, "print the context a session start adds to the turn, and report nothing")
 }
 
@@ -633,19 +578,16 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 	// stamped before any rpc: the per-tool hooks run in the background, and wavesrv orders their reports
 	// by when the hook started, not by when a slow one got through
 	startedTs := time.Now().UnixMilli()
-	// The opencode path (--shadow) supplies its state explicitly — the plugin derives it from
-	// opencode events. The claude path derives state from the lifecycle-hook payload on stdin.
-	ev := ccHookEvent{}
-	if agentHookShadow == "" {
-		raw, err := io.ReadAll(os.Stdin)
-		if err != nil {
-			hookDebugLine("skip: read stdin failed")
-			return nil
-		}
-		if json.Unmarshal(raw, &ev) != nil {
-			hookDebugLine("skip: unmarshal hook event failed")
-			return nil
-		}
+	// state derives from the lifecycle-hook payload on stdin
+	raw, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		hookDebugLine("skip: read stdin failed")
+		return nil
+	}
+	var ev ccHookEvent
+	if json.Unmarshal(raw, &ev) != nil {
+		hookDebugLine("skip: unmarshal hook event failed")
+		return nil
 	}
 	if agentHookSkillContext {
 		if out := contextOutput(ev, os.Getenv(jarvis.RunAgentEnv) != "" || nestedClaudeSession()); out != "" {
@@ -654,14 +596,11 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 	em := planEmission(ev)
-	if agentHookShadow != "" {
-		em = agentEmission{State: agentHookState, AttachModelTitle: true}
-	}
 	if em.State == "" {
 		hookDebugLine("skip: no emission for event=" + ev.HookEventName)
 		return nil
 	}
-	if agentHookShadow == "" && nestedClaudeSession() {
+	if nestedClaudeSession() {
 		hookDebugLine("skip: nested claude session event=" + ev.HookEventName)
 		return nil
 	}
@@ -682,9 +621,6 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 	// stamp the transcript path so a gone-worker exit can derive its outcome from the transcript.
 	// best-effort: a hook must never fail the turn.
 	transcriptPath := ev.TranscriptPath
-	if agentHookShadow != "" {
-		transcriptPath = agentHookShadow
-	}
 	meta := waveobj.MetaMapType{}
 	if transcriptPath != "" {
 		meta[waveobj.MetaKey_AgentTranscriptPath] = transcriptPath
@@ -699,7 +635,7 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 		ORef:             oref.String(),
 		State:            em.State,
 		Detail:           em.Detail,
-		Agent:            agentHookAgent,
+		Agent:            "claude",
 		Cwd:              ev.Cwd,
 		TranscriptPath:   transcriptPath,
 		Ts:               startedTs,
@@ -710,19 +646,12 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 		ToolKey:          key,
 	}
 	if em.AttachModelTitle && transcriptPath != "" {
-		if agentHookShadow != "" {
-			data.Model, data.Title = readShadowSessionInfo(transcriptPath)
-			if data.Title == "" {
-				data.Title = titleFromPrompt(readShadowFirstUser(transcriptPath))
-			}
-		} else {
-			data.Model = readLastModel(transcriptPath)
-			data.Title = readLastTitle(transcriptPath)
-			// no ai-title (a session opened with a slash command) -> the session's first prompt, so the
-			// row still gets a head-text summary instead of the bare agent name
-			if data.Title == "" {
-				data.Title = titleFromPrompt(readFirstUserPrompt(transcriptPath))
-			}
+		data.Model = readLastModel(transcriptPath)
+		data.Title = readLastTitle(transcriptPath)
+		// no ai-title (a session opened with a slash command) -> the session's first prompt, so the
+		// row still gets a head-text summary instead of the bare agent name
+		if data.Title == "" {
+			data.Title = titleFromPrompt(readFirstUserPrompt(transcriptPath))
 		}
 	}
 	_ = publishAgentStatusData(oref, data, 1)

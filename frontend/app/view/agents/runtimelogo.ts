@@ -7,13 +7,11 @@
 
 import ClaudeLogo from "@/app/asset/claude-color.svg";
 import CodexLogo from "@/app/asset/codex.svg";
-import OpenCodeLogo from "@/app/asset/opencode.png";
 import PiLogo from "@/app/asset/pi.svg";
 
 const RUNTIME_LOGO: Record<string, string> = {
     claude: ClaudeLogo,
     codex: CodexLogo,
-    opencode: OpenCodeLogo,
     pi: PiLogo,
 };
 

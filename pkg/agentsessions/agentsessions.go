@@ -211,7 +211,7 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 // SessionInfo is one resumable past agent session.
 type SessionInfo struct {
 	ID            string // runtime resume key
-	Runtime       string // "claude" | "codex" | "opencode" | "pi"
+	Runtime       string // "claude" | "codex" | "pi"
 	ProjectPath   string // cwd
 	ProjectName   string // last path segment of cwd
 	Branch        string
@@ -878,300 +878,6 @@ func codexProvider(root string) provider {
 	}
 }
 
-// opencodeProvider scans opencode's native storage. root is the storage root (…/opencode/storage);
-// walkCandidates walks its session subdir. fused resolves the sibling message/part dirs by
-// session id, which is the info-file filename stem.
-func opencodeProvider(storageRoot string) provider {
-	return provider{
-		runtime: "opencode",
-		root:    filepath.Join(storageRoot, "session"),
-		matches: func(name string) bool {
-			return strings.HasPrefix(name, "ses_") && strings.HasSuffix(name, ".json")
-		},
-		fused: func(path, stem string, lines []string) (*SessionInfo, sessionEvents, []Turn, error) {
-			data := loadOpencodeSession(path)
-			s := extractOpencodeSession(stem, lines, data)
-			if data.err != nil {
-				return nil, sessionEvents{}, nil, data.err
-			}
-			if s == nil {
-				return nil, sessionEvents{}, nil, nil
-			}
-			ev := extractOpencodeEvents(data)
-			if data.err != nil {
-				return nil, sessionEvents{}, nil, data.err
-			}
-			return s, ev, nil, nil
-		},
-		resumeCmd: func(s *SessionInfo) string { return "opencode -s " + s.ID },
-	}
-}
-
-// storageRootOf derives the storage root from an opencode session-info path
-// (<root>/session/<projectID>/<sessionID>.json).
-func storageRootOf(path string) string {
-	return filepath.Dir(filepath.Dir(filepath.Dir(path)))
-}
-
-// opencodeSessionData bundles a session's message + part files, loaded once so the session and
-// event derivations share one walk of the message dir and cache part loads by message — they
-// previously re-read both dirs per candidate.
-type opencodeSessionData struct {
-	root      string
-	sessionID string
-	messages  []opencodeMsg
-	parts     map[string][]opencodePart
-	// err is the first message or part read that failed: the session is partial and must not be cached
-	err error
-}
-
-// loadOpencodeSession resolves a session-info path's message files; parts load lazily via partsFor
-// so subagent-only sessions (the dominant file class) never pay the part walk.
-func loadOpencodeSession(path string) *opencodeSessionData {
-	root := storageRootOf(path)
-	sessionID := strings.TrimSuffix(filepath.Base(path), ".json")
-	messages, err := opencodeMessages(filepath.Join(root, "message", sessionID))
-	return &opencodeSessionData{
-		root:      root,
-		sessionID: sessionID,
-		messages:  messages,
-		parts:     map[string][]opencodePart{},
-		err:       err,
-	}
-}
-
-// partsFor returns a message's parts, loaded on first use and cached for the shared derivation.
-func (d *opencodeSessionData) partsFor(id string) []opencodePart {
-	if ps, ok := d.parts[id]; ok {
-		return ps
-	}
-	ps, err := opencodeParts(d.root, id)
-	if err != nil && d.err == nil {
-		d.err = err
-	}
-	d.parts[id] = ps
-	return ps
-}
-
-type opencodeMsg struct {
-	ID         string  `json:"id"`
-	Role       string  `json:"role"`
-	ProviderID string  `json:"providerID"`
-	ModelID    string  `json:"modelID"`
-	Cost       float64 `json:"cost"`
-	Tokens     struct {
-		Input     int `json:"input"`
-		Output    int `json:"output"`
-		Reasoning int `json:"reasoning"`
-		Cache     struct {
-			Read  int `json:"read"`
-			Write int `json:"write"`
-		} `json:"cache"`
-	} `json:"tokens"`
-	Time struct {
-		Created int64 `json:"created"`
-	} `json:"time"`
-}
-
-// readOpencodeDir and readOpencodeFile read opencode's message and part storage; vars so a test can fail them.
-var (
-	readOpencodeDir  = os.ReadDir
-	readOpencodeFile = os.ReadFile
-)
-
-// opencodeMessages returns a session's message files, oldest-first by creation time. A missing dir is no
-// messages; any other read failure is returned with what was read.
-func opencodeMessages(dir string) ([]opencodeMsg, error) {
-	entries, err := readOpencodeDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []opencodeMsg
-	var readErr error
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		b, err := readOpencodeFile(filepath.Join(dir, e.Name()))
-		// a file removed since the listing is just gone; any other failure leaves the session partial
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) && readErr == nil {
-				readErr = err
-			}
-			continue
-		}
-		var m opencodeMsg
-		if json.Unmarshal(b, &m) != nil || m.ID == "" {
-			continue
-		}
-		out = append(out, m)
-	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Created < out[j].Time.Created })
-	return out, readErr
-}
-
-type opencodePart struct {
-	Type      string `json:"type"`
-	Text      string `json:"text"`
-	Tool      string `json:"tool"`
-	Synthetic bool   `json:"synthetic"`
-	State     struct {
-		Status string `json:"status"`
-		Input  struct {
-			Command string `json:"command"`
-		} `json:"input"`
-		Metadata struct {
-			Exit *int `json:"exit"`
-		} `json:"metadata"`
-	} `json:"state"`
-	Cost   float64 `json:"cost"`
-	Tokens struct {
-		Input     int `json:"input"`
-		Output    int `json:"output"`
-		Reasoning int `json:"reasoning"`
-		Cache     struct {
-			Read  int `json:"read"`
-			Write int `json:"write"`
-		} `json:"cache"`
-	} `json:"tokens"`
-}
-
-// opencodeParts returns a message's part files, in filename order. A missing dir is no parts; any other read
-// failure is returned with what was read.
-func opencodeParts(root, messageID string) ([]opencodePart, error) {
-	dir := filepath.Join(root, "part", messageID)
-	entries, err := readOpencodeDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var out []opencodePart
-	var readErr error
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
-			continue
-		}
-		b, err := readOpencodeFile(filepath.Join(dir, e.Name()))
-		// a file removed since the listing is just gone; any other failure leaves the session partial
-		if err != nil {
-			if !errors.Is(err, fs.ErrNotExist) && readErr == nil {
-				readErr = err
-			}
-			continue
-		}
-		var p opencodePart
-		if json.Unmarshal(b, &p) != nil || p.Type == "" {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out, readErr
-}
-
-// extractOpencodeSession folds one session info file + its message/part siblings into a
-// SessionInfo. The resume key is the info-file stem. The task is the first user text part. Assistant
-// messages carry their own top-level provider/model id, cost, and token classes (current OpenCode
-// storage shape), so the model and usage sums come from assistant message metadata while parts remain
-// the source for user text and lifecycle events. Returns nil when the session has no human task (a
-// subagent-only session isn't resumable).
-func extractOpencodeSession(sessionID string, lines []string, data *opencodeSessionData) *SessionInfo {
-	s := &SessionInfo{ID: sessionID}
-	for _, line := range lines {
-		var info struct {
-			Directory string `json:"directory"`
-		}
-		if json.Unmarshal([]byte(line), &info) != nil {
-			continue
-		}
-		if info.Directory != "" {
-			s.ProjectPath = info.Directory
-			s.ProjectName = filepath.Base(info.Directory)
-		}
-	}
-	hasTask := false
-	for _, m := range data.messages {
-		if m.Role == "assistant" && m.ProviderID != "" {
-			s.Model = m.ProviderID + "/" + m.ModelID // last assistant model wins
-		}
-		if m.Role == "assistant" {
-			t := m.Tokens
-			s.TokensTotal += t.Input + t.Output + t.Reasoning + t.Cache.Read + t.Cache.Write
-			s.CostUsd += m.Cost
-		}
-		if !hasTask && m.Role == "user" {
-			if task := firstUserText(data.partsFor(m.ID)); task != "" {
-				s.Task = trimTo(task, maxTaskLen)
-				hasTask = true
-			}
-		}
-	}
-	if !hasTask {
-		return nil
-	}
-	return s
-}
-
-// firstUserText returns the first non-empty, non-environment text part of a user message.
-func firstUserText(parts []opencodePart) string {
-	for _, p := range parts {
-		if p.Type != "text" || strings.TrimSpace(p.Text) == "" || p.Synthetic {
-			continue
-		}
-		if strings.HasPrefix(p.Text, "<environment_context") {
-			continue
-		}
-		return p.Text
-	}
-	return ""
-}
-
-// extractOpencodeEvents derives lifecycle events from a session's stored parts: first user text ->
-// started, last assistant text -> finished, a failed bash tool -> errored, a git commit -> committed.
-func extractOpencodeEvents(data *opencodeSessionData) sessionEvents {
-	var raw []SessionEvent
-	var firstTs, lastTs int64
-	var firstUser, lastAssistant string
-	for _, m := range data.messages {
-		if ts := m.Time.Created; ts > 0 {
-			if firstTs == 0 {
-				firstTs = ts
-			}
-			lastTs = ts
-		}
-		for _, p := range data.partsFor(m.ID) {
-			switch {
-			case m.Role == "user" && p.Type == "text" && firstUser == "" && !p.Synthetic &&
-				!strings.HasPrefix(p.Text, "<environment_context") && strings.TrimSpace(p.Text) != "":
-				firstUser = clipText(p.Text)
-			case m.Role == "assistant" && p.Type == "text" && strings.TrimSpace(p.Text) != "":
-				lastAssistant = clipText(p.Text)
-			case p.Type == "tool" && p.Tool == "bash" && commitRe.MatchString(p.State.Input.Command):
-				raw = append(raw, SessionEvent{Type: "committed", Ts: m.Time.Created, Text: commitSubject(p.State.Input.Command)})
-			case p.Type == "tool" && p.State.Metadata.Exit != nil && *p.State.Metadata.Exit != 0:
-				cmd := p.State.Input.Command
-				if cmd == "" {
-					cmd = "a command"
-				}
-				raw = append(raw, SessionEvent{Type: "errored", Ts: m.Time.Created, Text: "failed: " + clipText(cmd)})
-			}
-		}
-	}
-	startedText := "started session"
-	if firstUser != "" {
-		startedText = firstUser
-	}
-	finishedText := "finished"
-	if lastAssistant != "" {
-		finishedText = lastAssistant
-	}
-	return assembleEvents(raw, firstTs, lastTs, false, startedText, finishedText)
-}
-
 var readPiSession = pisession.Read
 
 // piProvider scans Pi's native session storage. root is …/pi/agent/sessions; walkCandidates walks its
@@ -1435,17 +1141,13 @@ func ExtractSession(path, runtime string) (*SessionInfo, error) {
 		p = claudeProvider("")
 	case "codex":
 		p = codexProvider("")
-	case "opencode":
-		p = opencodeProvider("")
 	case "pi":
 		p = piProvider("")
 	default:
 		return nil, fmt.Errorf("agentsessions: unknown runtime %q", runtime)
 	}
 	lines := readLines(path)
-	// strip .jsonl then .json so a claude/codex path (foo.jsonl) keeps its stem and an opencode
-	// session-info path (ses_x.json) is trimmed too.
-	stem := strings.TrimSuffix(strings.TrimSuffix(filepath.Base(path), ".jsonl"), ".json")
+	stem := strings.TrimSuffix(filepath.Base(path), ".jsonl")
 	s, se, _, err := p.fused(path, stem, lines)
 	if err != nil {
 		return nil, fmt.Errorf("agentsessions: reading %s: %w", path, err)
@@ -1479,14 +1181,12 @@ func ScanSessions(windowDays, limit int) (sessions []SessionInfo, complete bool)
 	return sessions, complete
 }
 
-// allProviders lists the four runtime transcript roots under the home dir.
+// allProviders lists the three runtime transcript roots under the home dir.
 func allProviders() []provider {
 	home := wavebase.GetHomeDir()
-	opencodeRoot := filepath.Join(home, ".local", "share", "opencode", "storage")
 	return []provider{
 		claudeProvider(filepath.Join(home, ".claude", "projects")),
 		codexProvider(filepath.Join(home, ".codex", "sessions")),
-		opencodeProvider(opencodeRoot),
 		piProvider(filepath.Join(home, ".pi", "agent", "sessions")),
 	}
 }

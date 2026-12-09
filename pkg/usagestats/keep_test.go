@@ -126,7 +126,7 @@ func TestKeepTranscriptDirsKeepsWhatTheScanGives(t *testing.T) {
 	if want := []SessionMeta{{Harness: "claude", Session: session, Cwd: "/repo/tree"}}; !reflect.DeepEqual(metas, want) {
 		t.Fatalf("kept session %+v, want %+v", metas, want)
 	}
-	scanned, _ := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-opencode"), filepath.Join(claude, "no-pi"), 0)
+	scanned, _ := scanRoots(claude, filepath.Join(claude, "no-codex"), filepath.Join(claude, "no-pi"), 0)
 	var scannedSession []Bucket
 	for _, b := range scanned {
 		if b.Session == session {

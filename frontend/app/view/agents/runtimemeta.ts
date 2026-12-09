@@ -8,7 +8,7 @@
 // literals so Tailwind's source scanner emits the utilities.
 
 export interface RuntimeMeta {
-    id: "claude" | "codex" | "opencode" | "pi" | "terminal" | "unknown";
+    id: "claude" | "codex" | "pi" | "terminal" | "unknown";
     label: string;
     glyph: string;
     text: string; // text-color utility (glyph/label tint)
@@ -32,14 +32,6 @@ const RUNTIMES: Record<string, RuntimeMeta> = {
         text: "text-rt-codex",
         softBg: "bg-rt-codex-soft",
         line: "border-rt-codex-line",
-    },
-    opencode: {
-        id: "opencode",
-        label: "OpenCode",
-        glyph: "◇",
-        text: "text-rt-opencode",
-        softBg: "bg-rt-opencode-soft",
-        line: "border-rt-opencode-line",
     },
     pi: {
         id: "pi",

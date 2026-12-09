@@ -117,7 +117,7 @@ task dev    # build the dev backend and launch Tauri + Vite
 
 Vite serves the frontend on `localhost:5174` with hot reload. The native app starts its own Go backend; you do not need to launch it separately. Dev and packaged builds use separate app stores.
 
-**Before launching:** Arc installs or refreshes agent integrations on startup. These include Claude Code hooks and, when installed, pi extensions and an OpenCode status plugin. They write to global harness configuration under your home directory. For a dev session that must leave those integrations untouched, set `ARC_DEV_NO_GLOBAL_INSTALL=1` before `task dev`.
+**Before launching:** Arc installs or refreshes agent integrations on startup. These include Claude Code hooks and, when installed, pi extensions. They write to global harness configuration under your home directory. For a dev session that must leave those integrations untouched, set `ARC_DEV_NO_GLOBAL_INSTALL=1` before `task dev`.
 
 Once open, register your repository and use **+ New agent** for an interactive session or **+ Run** in Jarvis for tracked work.
 

@@ -422,8 +422,8 @@ describe("the Agent's edits range", () => {
         expect(defaultRangeFor({ kind: "agent", id: "a1" })).toEqual(edits);
     });
 
-    it("leaves pi, codex and opencode agents on their session range", () => {
-        for (const runtime of ["pi", "codex", "opencode"]) {
+    it("leaves pi and codex agents on their session range", () => {
+        for (const runtime of ["pi", "codex"]) {
             expect(defaultRangeFor({ kind: "agent", id: "a1", runtime })).toEqual({ kind: "session", agentId: "a1" });
         }
     });
@@ -439,7 +439,7 @@ describe("the Agent's edits range", () => {
     });
 
     it("lists no edits chip for an agent the range can never apply to", () => {
-        for (const runtime of ["pi", "codex", "opencode"]) {
+        for (const runtime of ["pi", "codex"]) {
             expect(kinds(agentOf(runtime))).toEqual(["working", "session", "compare"]);
         }
         expect(kinds(projectScope)).not.toContain("edits");
