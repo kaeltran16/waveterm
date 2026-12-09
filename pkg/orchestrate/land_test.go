@@ -217,6 +217,28 @@ func TestLandTitleNamesTheChangeOnOneLine(t *testing.T) {
 	}
 }
 
+// a planless run's brief made merges like "docs: Edit only README.md" (quick run 5b34f662)
+func TestLandTitleOfAPlanlessRun(t *testing.T) {
+	const goal = "Edit only README.md. Its last line reads 'Teh greeting'"
+	cases := []struct {
+		name     string
+		subjects []string
+		want     string
+	}{
+		{"its one commit", []string{"docs: fix and reword README greeting line"}, "docs: fix and reword README greeting line"},
+		{"its one commit, typed", []string{"fix README typo"}, "chore: fix README typo"},
+		{"several commits fall back to the goal", []string{"docs: a", "fix: b"}, "fix: Edit only README.md"},
+		{"no commits fall back to the goal", []string{""}, "chore: Edit only README.md"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := landTitle(&waveobj.Run{ID: "r-1", Goal: goal}, nil, c.subjects); got != c.want {
+				t.Fatalf("landTitle = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
 // a land is typed by the most telling change on its branch: run 1062afff's feat(agents) lanes, with a
 // fix(jarvis) and the docs snapshot beside them, landed as a bare "Shell Task Standing-By"
 func TestConventionalPrefixTypesTheBranch(t *testing.T) {

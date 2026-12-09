@@ -729,13 +729,17 @@ func changeTitle(title string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(title), planTitleSuffix))
 }
 
-// landTitle is the merge commit's subject: the plan's title, else the goal's first line, as a conventional
-// subject typed from the branch's own commit subjects.
+// landTitle is the merge commit's subject: the plan's title, else a planless run's one commit subject, else the
+// goal's first line, as a conventional subject typed from the branch's own commit subjects.
 func landTitle(run *waveobj.Run, g *waveobj.TaskGroup, subjects []string) string {
 	if g != nil {
 		if title := changeTitle(g.Title); title != "" {
 			return conventionalTitle(title, subjects)
 		}
+	}
+	// a quick run's goal is its brief ("Edit only README.md. ..."), while its one commit names the change
+	if g == nil && len(subjects) == 1 && strings.TrimSpace(subjects[0]) != "" {
+		return conventionalTitle(strings.TrimSpace(subjects[0]), subjects)
 	}
 	if goal, _, _ := strings.Cut(strings.TrimSpace(run.Goal), "\n"); strings.TrimSpace(goal) != "" {
 		return conventionalTitle(strings.TrimSpace(goal), subjects)
