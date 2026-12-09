@@ -51,6 +51,14 @@ function setList(id: string, list: ShellTask[] | null): void {
     globalStore.set(shellTasksByIdAtom, { ...cur, [id]: list });
 }
 
+function clearDebounce(id: string): void {
+    const existing = timers.get(id);
+    if (existing) {
+        clearTimeout(existing);
+        timers.delete(id);
+    }
+}
+
 type ReadGateAgent = Partial<Pick<AgentVM, "state" | "idleSince">>;
 /** The agent as it is now, so a completed read records its start only when that can release a held finish. */
 export type CurrentAgent = (id: string) => ReadGateAgent | undefined;
@@ -63,6 +71,8 @@ export async function refreshShellTasks(
     transcriptPath: string | undefined,
     currentAgent?: CurrentAgent
 ): Promise<void> {
+    // a pending debounce captured the path it was armed with, which may be a transcript the session has left
+    clearDebounce(id);
     const seq = (loadSeq.get(id) ?? 0) + 1;
     loadSeq.set(id, seq);
     const startedAt = Date.now();
@@ -137,11 +147,7 @@ export function scheduleShellTasks(id: string, transcriptPath: string | undefine
 /** Stop tracking an agent that left the rendered set: cancel pending work, invalidate in-flight
  *  loads, and drop its list. */
 export function dropShellTasks(id: string): void {
-    const existing = timers.get(id);
-    if (existing) {
-        clearTimeout(existing);
-        timers.delete(id);
-    }
+    clearDebounce(id);
     loadSeq.set(id, (loadSeq.get(id) ?? 0) + 1);
     setList(id, null);
     setReadAt(id, null);
