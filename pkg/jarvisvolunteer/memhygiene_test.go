@@ -26,7 +26,8 @@ func TestMemoryHygieneWaitingAndProducerAgree(t *testing.T) {
 		p       wshrpc.MemHygieneProject
 		waiting int
 	}{
-		{"split", wshrpc.MemHygieneProject{Changes: []wshrpc.MemChange{change("move-here", "open"), change("copy-here", "kept"), change("settings", "open")}}, 1},
+		{"split", wshrpc.MemHygieneProject{SharedWith: []string{"det"}, Changes: []wshrpc.MemChange{change("move-here", "open"), change("copy-here", "kept"), change("settings", "open")}}, 1},
+		{"split reopened after nobody shares", wshrpc.MemHygieneProject{Changes: []wshrpc.MemChange{change("settings", "open")}}, 0},
 		{"kept sharing", wshrpc.MemHygieneProject{Changes: []wshrpc.MemChange{change("move-here", "open"), change("settings", "kept")}}, 0},
 		{"cleanup", wshrpc.MemHygieneProject{Changes: []wshrpc.MemChange{change("remove-shared", "open"), change("remove-shared", "open"), change("remove-shared", "conflict")}}, 1},
 		{"cleanup changed on disk", wshrpc.MemHygieneProject{Changes: []wshrpc.MemChange{change("remove-shared", "conflict"), change("remove-shared", "kept")}}, 0},
@@ -58,11 +59,12 @@ func TestMemoryHygieneWaitingAndProducerAgree(t *testing.T) {
 
 func TestMemoryHygieneCandidate(t *testing.T) {
 	ps := []wshrpc.MemHygieneProject{{
-		Project:   "waveterm",
-		CheckedAt: 1000,
-		LastError: "Check interrupted by a restart",
-		Index:     wshrpc.MemIndexStats{Exists: true, Lines: 6},
-		Changes:   []wshrpc.MemChange{change("move-to-doc", "open"), change("settings", "open"), change("move-to-doc", "open")},
+		Project:    "waveterm",
+		CheckedAt:  1000,
+		LastError:  "Check interrupted by a restart",
+		SharedWith: []string{"det"},
+		Index:      wshrpc.MemIndexStats{Exists: true, Lines: 6},
+		Changes:    []wshrpc.MemChange{change("move-to-doc", "open"), change("settings", "open"), change("move-to-doc", "open")},
 	}}
 	got, err := hygieneProducer(ps).Candidates(context.Background(), &Trigger{Kind: TriggerSweep})
 	if err != nil {

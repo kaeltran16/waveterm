@@ -391,15 +391,15 @@ func rowsUndoRefusal(project string, blk *wshrpc.MemUndoBlock) error {
 // RowFailed is the waiting row of a project whose last check failed.
 const RowFailed = "failed"
 
-// WaitingRows is what waits for the user in a project, one entry per row: a pending split not kept
-// sharing, open removals from a shared memory, each open move into a repo doc, a failed check.
+// WaitingRows is what waits for the user in a project, one entry per row: a pending split of a folder
+// still shared, open removals from a shared memory, each open move into a repo doc, a failed check.
 // memorymodel.ts builds its waiting rows by the same rule.
 func WaitingRows(p wshrpc.MemHygieneProject) []string {
 	var split, cleanup bool
 	var docs int
 	for _, c := range p.Changes {
 		switch {
-		case c.Kind == splitKindSettings && Pending(c):
+		case c.Kind == splitKindSettings && Pending(c) && len(p.SharedWith) > 0:
 			split = true
 		case c.Kind == splitKindRemove && rowsOpen(c):
 			cleanup = true

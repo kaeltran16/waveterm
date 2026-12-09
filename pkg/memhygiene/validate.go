@@ -119,24 +119,17 @@ func validateSection(op *wshrpc.MemOp, docs map[string]string) string {
 	if strings.TrimSpace(op.DocPassage) == "" {
 		return "its passage is empty"
 	}
-	want := validateHeadingText(op.DocSection)
-	var found []string
-	for _, line := range strings.Split(docs[op.DocPath], "\n") {
-		line = strings.TrimRight(line, "\r")
-		if strings.HasPrefix(line, "#") && want != "" && validateHeadingText(line) == want {
-			found = append(found, line)
-		}
+	if applyHeadingText(op.DocSection) == "" {
+		return "its section is empty"
 	}
-	if len(found) != 1 {
-		return fmt.Sprintf("the section %q appears %d times in %s, not once", op.DocSection, len(found), op.DocPath)
+	// apply's own heading rule, so the gate keeps exactly the moves apply can place
+	lines := strings.Split(strings.ReplaceAll(docs[op.DocPath], "\r\n", "\n"), "\n")
+	start, _, err := applyFindSection(lines, op.DocSection)
+	if err != nil {
+		return fmt.Sprintf("in %s, the %v", op.DocPath, err)
 	}
-	op.DocSection = found[0]
+	op.DocSection = lines[start]
 	return ""
-}
-
-// validateHeadingText is a heading without its leading #s, so "## Design docs" and "Design docs" match.
-func validateHeadingText(s string) string {
-	return strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(s), "#"))
 }
 
 // validateNotLinked refuses an index line that links a file another index line already links.

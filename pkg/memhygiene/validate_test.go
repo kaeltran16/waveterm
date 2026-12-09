@@ -78,6 +78,13 @@ func TestValidateDropsSectionNotExactlyOnce(t *testing.T) {
 	if len(dropped) != 2 || !strings.Contains(dropped[0], "appears 2 times") || !strings.Contains(dropped[1], "appears 0 times") {
 		t.Fatalf("dropped %v, want Notes twice and Nowhere never", dropped)
 	}
+
+	// a fenced heading or one without a space after its #s isn't one, as apply reads it
+	docs[doc] = "# Repo\n\n## Gotchas\n\n```md\n## Gotchas\n## Testing\n```\n\n##Testing\n"
+	validateTestRun(t, inv, docs, doc, `{"changes": [
+		{"kind": "move-to-doc", "title": "ok", "files": ["alpha.md"], "section": "Gotchas", "passage": "- alpha"},
+		{"kind": "move-to-doc", "title": "bad", "files": ["beta.md"], "section": "Testing", "passage": "- beta"}
+	]}`, "appears 0 times")
 }
 
 func TestValidateDropsMergeUnderTwo(t *testing.T) {
