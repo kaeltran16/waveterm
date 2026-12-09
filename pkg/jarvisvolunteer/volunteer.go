@@ -75,6 +75,7 @@ func Evaluate(ctx context.Context, t *Trigger) (*baseds.VolunteerData, string) {
 	}
 	reply, err := judge(ctx, "", buildJudgePrompt(short))
 	if err != nil {
+		log.Printf("jarvisvolunteer: judge failed (%s, non-fatal): %v", ReasonJudgeError, err)
 		return nil, ReasonJudgeError
 	}
 	pick := parseJudgeReply(reply, len(short))

@@ -12,7 +12,7 @@ import type { DonutWindow, ProviderDonuts } from "./ratelimitstore";
 import type { DailyHarnessUsage, DailyUsage } from "./usagestats";
 
 // "live" = a running agent is reporting now; "saved" = last snapshot from ratelimitstore; "none" =
-// this harness has never reported a quota window (pi doesn't publish one at all); "apikey" =
+// this harness has never reported a quota window (pi on a pay-per-token provider has none); "apikey" =
 // claude is on the saved API key, so it pays per token and has no window to show.
 export type RailState = "live" | "saved" | "none" | "apikey";
 

@@ -26,6 +26,16 @@ usage numbers. Usage reaches Arc one of two ways, chosen by `wsh install-agent-h
   `wsh statusline --inner=<base64 of your original command>`, which publishes the usage and then runs
   your original command with the same stdin.
 
+**pi** reports from its status extension (`pi/extensions/waveterm-status.ts`) on every
+`message_end`: context from `ctx.getContextUsage()`, and cost summed over the session's billed
+entries (the same five kinds pi's own `/session` sums; the message just ended is added from the
+event, since pi appends it only after the handlers run). Plan windows come only from the latest
+provider response's headers (`after_provider_response`): Anthropic's
+`anthropic-ratelimit-unified-{5h,7d}-{utilization,reset}` (Claude Pro/Max over OAuth) and Codex's
+`x-codex-{primary,secondary}-{used-percent,window-minutes,reset-at}` (ChatGPT plans, by window
+length: 300 min is the 5-hour window, 10080 the week). A provider that sends neither, such as
+opencode-go or any API key, reports no windows, so pi shows none.
+
 ## Data flow
 
 ```

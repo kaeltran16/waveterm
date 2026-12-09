@@ -419,17 +419,22 @@ func TestRemoveStalePiMemoryExtension_absentIsNotAnError(t *testing.T) {
 	}
 }
 
-func TestInstallPiSimplifyGateExtension_writesBothFiles(t *testing.T) {
+func TestInstallPiVerbatimExtensions_writeEveryFile(t *testing.T) {
 	stubPiLookPath(t)
 
 	home := t.TempDir()
 	if err := installPiSimplifyGateExtension(home); err != nil {
 		t.Fatalf("installPiSimplifyGateExtension error: %v", err)
 	}
+	if err := installPiGuardExtension(home); err != nil {
+		t.Fatalf("installPiGuardExtension error: %v", err)
+	}
 	dir := filepath.Join(home, ".pi", "agent", "extensions")
 	for name, want := range map[string]string{
 		"waveterm-simplify-gate.ts":      piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts": piSimplifyGateCoreExtensionTemplate,
+		"waveterm-guard.ts":              piGuardExtensionTemplate,
+		"waveterm-guard-core.ts":         piGuardCoreExtensionTemplate,
 	} {
 		path := filepath.Join(dir, name)
 		body, err := os.ReadFile(path)
@@ -455,6 +460,11 @@ func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
 		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
+		"waveterm-guard.ts":               piGuardExtensionTemplate,
+		"waveterm-guard-core.ts":          piGuardCoreExtensionTemplate,
+		"waveterm-sessiontab.ts":          piSessionTabExtensionTemplate,
+		"waveterm-sessiontab-core.ts":     piSessionTabCoreExtensionTemplate,
+		"waveterm-mention/index.ts":       piMentionExtensionTemplate,
 		"waveterm-control.ts":             piControlExtensionTemplate,
 		"waveterm-control-core.ts":        piControlCoreExtensionTemplate,
 	}
@@ -1402,6 +1412,60 @@ func TestInstallAgentHooks_unparseableClaudeSettingsStillInstallPi(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".pi", "agent", "settings.json")); err != nil {
 		t.Fatalf("pi settings not installed: %v", err)
+	}
+}
+
+func TestInstallPiSessionTabExtension_writesSubstitutedPair(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	if err := installPiSessionTabExtension(home, fakeWshPath(t)); err != nil {
+		t.Fatalf("installPiSessionTabExtension error: %v", err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	ext, err := os.ReadFile(filepath.Join(dir, "waveterm-sessiontab.ts"))
+	if err != nil {
+		t.Fatalf("reading installed extension: %v", err)
+	}
+	if !strings.Contains(string(ext), "registerWavetermSessionTab(pi, "+jsonString(fakeWshPath(t))+")") {
+		t.Fatalf("installed extension does not call registerWavetermSessionTab with the wsh path:\n%s", string(ext))
+	}
+	core, err := os.ReadFile(filepath.Join(dir, "waveterm-sessiontab-core.ts"))
+	if err != nil {
+		t.Fatalf("reading installed core: %v", err)
+	}
+	if string(core) != piSessionTabCoreExtensionTemplate {
+		t.Fatalf("waveterm-sessiontab-core.ts content differs from the authored template")
+	}
+}
+
+// the installed index must import the core installed beside it, which must be the arc mod's own
+func TestInstallPiMentionExtension_writesIndexBesideTheArcModCore(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	if err := installPiMentionExtension(home, fakeWshPath(t)); err != nil {
+		t.Fatalf("installPiMentionExtension error: %v", err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-mention")
+	index, err := os.ReadFile(filepath.Join(dir, "index.ts"))
+	if err != nil {
+		t.Fatalf("reading installed index.ts: %v", err)
+	}
+	for _, want := range []string{piMentionCoreInstalledImport, "registerMentions(pi, " + jsonString(fakeWshPath(t)) + ")"} {
+		if !strings.Contains(string(index), want) {
+			t.Fatalf("installed index.ts lacks %s:\n%s", want, index)
+		}
+	}
+	if strings.Contains(string(index), piMentionCoreRepoImport) {
+		t.Fatalf("installed index.ts still imports the repo path %s", piMentionCoreRepoImport)
+	}
+	core, err := os.ReadFile(filepath.Join(dir, "mention-core.ts"))
+	if err != nil {
+		t.Fatalf("reading installed mention-core.ts: %v", err)
+	}
+	if string(core) != readRepoFile(t, "claude/arc-mod/hooks/mention-core.ts") {
+		t.Fatalf("installed mention-core.ts differs from claude/arc-mod/hooks/mention-core.ts\nrun: task sync:claudemod")
 	}
 }
 

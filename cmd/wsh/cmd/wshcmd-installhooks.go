@@ -727,6 +727,21 @@ var piSimplifyGateExtensionTemplate string
 //go:embed pi-simplify-gate-core-extension.ts
 var piSimplifyGateCoreExtensionTemplate string
 
+//go:embed pi-guard-extension.ts
+var piGuardExtensionTemplate string
+
+//go:embed pi-guard-core-extension.ts
+var piGuardCoreExtensionTemplate string
+
+//go:embed pi-sessiontab-extension.ts
+var piSessionTabExtensionTemplate string
+
+//go:embed pi-sessiontab-core-extension.ts
+var piSessionTabCoreExtensionTemplate string
+
+//go:embed pi-mention-extension.ts
+var piMentionExtensionTemplate string
+
 //go:embed pi-control-extension.ts
 var piControlExtensionTemplate string
 
@@ -845,6 +860,24 @@ func installPiAskExtension(home, wshExe string) error {
 // verbatim. Same contract as installPiStatusExtension: skips when pi is absent, rewrites only the
 // files that changed so a no-op reinstall preserves mtime.
 func installPiSimplifyGateExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate},
+		[2]string{"waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate},
+	)
+}
+
+// installPiGuardExtension writes the guard that refuses stopping Arc by image name, and its core (the
+// arc mod's guard-core.ts), under the same contract as installPiSimplifyGateExtension.
+func installPiGuardExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-guard.ts", piGuardExtensionTemplate},
+		[2]string{"waveterm-guard-core.ts", piGuardCoreExtensionTemplate},
+	)
+}
+
+// installPiVerbatimExtension writes each {name, content} file into pi's global extension directory.
+// No-op when pi is absent; a file already holding its content is left alone, so its mtime survives.
+func installPiVerbatimExtension(home string, files ...[2]string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
 	}
@@ -852,24 +885,82 @@ func installPiSimplifyGateExtension(home string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating pi extensions dir: %w", err)
 	}
-	write := func(name, want string) error {
-		path := filepath.Join(dir, name)
-		if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-			return nil
+	for _, file := range files {
+		path := filepath.Join(dir, file[0])
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == file[1] {
+			continue
 		}
 		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(want), 0o644); err != nil {
+		if err := os.WriteFile(tmp, []byte(file[1]), 0o644); err != nil {
 			return fmt.Errorf("writing %s: %w", tmp, err)
 		}
 		if err := os.Rename(tmp, path); err != nil {
 			return fmt.Errorf("replacing %s: %w", path, err)
 		}
-		return nil
 	}
-	if err := write("waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate); err != nil {
+	return nil
+}
+
+// installPiSessionTabExtension writes the Session tab snapshot pair into pi's global extension
+// directory, where pi auto-loads every file. __WSH_PATH__ is replaced with the absolute wsh exe path
+// on the extension file; the core module has no placeholder. Skips when pi is absent and rewrites
+// only a file that changed, so a no-op reinstall preserves mtime.
+func installPiSessionTabExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating pi extensions dir: %w", err)
+	}
+	files := []struct{ name, want string }{
+		{"waveterm-sessiontab.ts", strings.ReplaceAll(piSessionTabExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))},
+		{"waveterm-sessiontab-core.ts", piSessionTabCoreExtensionTemplate},
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == f.want {
+			continue
+		}
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(f.want), 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", tmp, err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return fmt.Errorf("replacing %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
+// the mention extension's import of the arc mod's core, as written in the repo, and as installed beside it
+const (
+	piMentionCoreRepoImport      = `"../../claude/arc-mod/hooks/mention-core"`
+	piMentionCoreInstalledImport = `"./mention-core"`
+)
+
+// installPiMentionExtension writes the @@ agent tag extension into its own folder under pi's extensions
+// directory: index.ts, and the arc mod's embedded mention-core.ts beside it, so both harnesses tag through one
+// core. A folder because pi loads only a folder's index.ts, while a loose file without a default export (the
+// core has none) is a load error. Same contract as installPiStatusExtension otherwise.
+func installPiMentionExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	core, err := claudeModFS.ReadFile("claude-mod/hooks/mention-core.ts")
+	if err != nil {
+		return fmt.Errorf("reading the embedded mention core: %w", err)
+	}
+	if !strings.Contains(piMentionExtensionTemplate, piMentionCoreRepoImport) {
+		return fmt.Errorf("pi mention extension no longer imports %s; update installPiMentionExtension", piMentionCoreRepoImport)
+	}
+	index := strings.ReplaceAll(piMentionExtensionTemplate, piMentionCoreRepoImport, piMentionCoreInstalledImport)
+	index = strings.ReplaceAll(index, `"__WSH_PATH__"`, jsonString(wshExe))
+	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-mention")
+	if err := writeFileIfChanged(filepath.Join(dir, "mention-core.ts"), string(core)); err != nil {
 		return err
 	}
-	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+	return writeFileIfChanged(filepath.Join(dir, "index.ts"), index)
 }
 
 // installPiControlExtension writes the cockpit control-stream extension pair into pi's global extension directory,
@@ -883,10 +974,10 @@ func installPiControlExtension(home, wshExe string) error {
 		return fmt.Errorf("creating pi extensions dir: %w", err)
 	}
 	control := strings.ReplaceAll(piControlExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))
-	if err := os.WriteFile(filepath.Join(dir, "waveterm-control.ts"), []byte(control), 0o644); err != nil {
+	if err := writeFileIfChanged(filepath.Join(dir, "waveterm-control.ts"), control); err != nil {
 		return fmt.Errorf("writing waveterm-control.ts: %w", err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "waveterm-control-core.ts"), []byte(piControlCoreExtensionTemplate), 0o644); err != nil {
+	if err := writeFileIfChanged(filepath.Join(dir, "waveterm-control-core.ts"), piControlCoreExtensionTemplate); err != nil {
 		return fmt.Errorf("writing waveterm-control-core.ts: %w", err)
 	}
 	return nil
@@ -1071,6 +1162,15 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiSimplifyGateExtension(home); err != nil {
+		return err
+	}
+	if err := installPiGuardExtension(home); err != nil {
+		return err
+	}
+	if err := installPiSessionTabExtension(home, wsh); err != nil {
+		return err
+	}
+	if err := installPiMentionExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := installPiControlExtension(home, wsh); err != nil {
