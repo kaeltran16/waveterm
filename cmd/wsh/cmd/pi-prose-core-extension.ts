@@ -24,13 +24,23 @@ function paragraphs(text: string): string[] {
         .filter((p) => p.length > 0);
 }
 
+// a question that asks to choose: only then are plain bullets its choices, not a summary of the turn
+const CHOICE_RE = /\b(which|pick|choose|prefer|select|one of)\b/i;
+
 // optionScan collects 2-4 chip candidates, one per line: "Approach A:"-style headers
-// (label "Approach A", description = the rest of the line), "A)" / "B." / "C:" lines, and
-// "- " bullets. Agents write option lists with single newlines, not blank-line
-// paragraphs, so the scan is line-based (a paragraph-level regex would swallow the whole
-// list into one description). De-duplicated by label, capped at 4.
-function optionScan(text: string): ProseOption[] {
+// (label "Approach A", description = the rest of the line) and "A)" / "B." / "C:" lines
+// from the whole text, and "- " bullets from bulletText alone. Agents write option lists
+// with single newlines, not blank-line paragraphs, so the scan is line-based (a
+// paragraph-level regex would swallow the whole list into one description). De-duplicated
+// by label, capped at 4.
+function optionScan(text: string, bulletText: string): ProseOption[] {
     const cleaned = text.replace(FENCE_RE, "");
+    const bullets = new Set(
+        bulletText
+            .replace(FENCE_RE, "")
+            .split("\n")
+            .map((l) => l.trim())
+    );
     const options: ProseOption[] = [];
     const seen = new Set<string>();
     const push = (o: ProseOption) => {
@@ -50,7 +60,7 @@ function optionScan(text: string): ProseOption[] {
         const m = /^([A-Z])[).:]\s*(.+)$/.exec(t);
         if (m) {
             push({ label: m[1], description: m[2] });
-        } else if (t.startsWith("- ")) {
+        } else if (t.startsWith("- ") && bullets.has(t)) {
             push({ label: t.slice(2) });
         }
     }
@@ -59,7 +69,9 @@ function optionScan(text: string): ProseOption[] {
 
 // detectProseQuestion classifies the final assistant text of a settled turn. v1 rule: the
 // LAST paragraph of the RAW text must end with "?" (a trailing code fence therefore misses
-// — pinned limitation). Options ride along when 2-4 are found anywhere in the message.
+// — pinned limitation). Options ride along when 2-4 are found: lettered and "Approach X:"
+// lines anywhere in the message, bullets only from the question's paragraph and the one
+// before it, and only when the question asks to choose.
 export function detectProseQuestion(lastAssistantText: string): ProseQuestion | null {
     const ps = paragraphs(lastAssistantText);
     if (ps.length === 0) {
@@ -69,7 +81,7 @@ export function detectProseQuestion(lastAssistantText: string): ProseQuestion | 
     if (!question.endsWith("?")) {
         return null;
     }
-    const options = optionScan(lastAssistantText);
+    const options = optionScan(lastAssistantText, CHOICE_RE.test(question) ? ps.slice(-2).join("\n") : "");
     return { question, options: options.length >= 2 ? options : undefined };
 }
 

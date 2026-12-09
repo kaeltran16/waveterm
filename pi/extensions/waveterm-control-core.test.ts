@@ -7,6 +7,7 @@ import {
     newControl,
     nextStep,
     runStarted,
+    startExpired,
     takeLines,
 } from "./waveterm-control-core";
 
@@ -111,6 +112,26 @@ it("hands every item over once, in arrival order, across busy, compacting and id
     take(IDLE);
     expect(handed).toEqual(["a", "compact:c", "b", "d"]);
     expect(c.held).toEqual([]);
+});
+
+describe("startExpired", () => {
+    const commands = [
+        { name: "judge", source: "extension" },
+        { name: "skill:review", source: "skill" },
+        { name: "tpl", source: "prompt" },
+    ];
+    it.each([
+        ["a plain prompt", "wake up", true],
+        ["an extension command", "/judge", false],
+        ["an extension command with arguments", "/judge the last plan", false],
+        ["a skill command", "/skill:review now", true],
+        ["a prompt template", "/tpl", true],
+        ["an unknown slash word", "/nope", true],
+    ])("reads %s whose run never started as refused: %s", (_name, prompt, want) => {
+        const c = { ...newControl(), starting: true };
+        expect(startExpired(c, prompt, commands)).toBe(want);
+        expect(c.starting).toBe(false);
+    });
 });
 
 describe("holdAutoCompact", () => {

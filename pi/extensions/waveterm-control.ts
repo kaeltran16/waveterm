@@ -12,6 +12,7 @@ import {
     newControl,
     nextStep,
     runStarted,
+    startExpired,
     takeLines,
 } from "./waveterm-control-core";
 import { notifyArgs, shouldAutoCompact } from "./waveterm-tools-core";
@@ -21,7 +22,7 @@ import { notifyArgs, shouldAutoCompact } from "./waveterm-tools-core";
 const RETRY_MS = 200;
 
 // how long a prompt handed to an idle pi may go without its run starting before the next one goes: past it pi
-// refused it (no model, no auth) or ran it without a run (an extension command)
+// refused it (no model, no auth), and it is typed, or ran it without a run (an extension command)
 const START_WAIT_MS = 30_000;
 
 // what a session replacement (/new, /resume, /fork, /reload) leaves held, for the instance pi loads for the next
@@ -98,7 +99,9 @@ export function registerWavetermControl(pi: any, wshPath: string): void {
         if (step.starts) {
             startWait = setTimeout(() => {
                 startWait = null;
-                runStarted(control);
+                if (startExpired(control, step.prompt, pi.getCommands?.() ?? [])) {
+                    typeDropped(step.prompt, `pi started no run for it in ${START_WAIT_MS / 1000} s`);
+                }
                 pump();
             }, START_WAIT_MS);
         }

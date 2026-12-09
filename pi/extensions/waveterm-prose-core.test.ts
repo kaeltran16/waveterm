@@ -50,6 +50,13 @@ describe("detectProseQuestion", () => {
         expect(r?.options).toEqual([{ label: "red" }, { label: "green" }]);
     });
 
+    it.each([
+        ["a summary before a yes/no question", "Done:\n- fixed the parser\n- added a test\n\nShall I commit this?"],
+        ["a list in an earlier paragraph", "- red\n- green\n\nI looked at both.\n\nWhich one?"],
+    ])("offers no chips for bullets that are not the choices: %s", (_name, text) => {
+        expect(detectProseQuestion(text)?.options).toBeUndefined();
+    });
+
     it("returns no chips for a single option", () => {
         const r = detectProseQuestion("A) only one\n\nQuestion?");
         expect(r?.question).toBe("Question?");

@@ -86,6 +86,22 @@ export function runStarted(c: Control): void {
     c.starting = false;
 }
 
+// a prompt handed to an idle pi started no run in time, so the next may go. true when pi refused it: its
+// sendUserMessage swallows prompt()'s rejection (no model, no auth, a compaction running), so no run is all there is
+// to see. an extension command is the one prompt pi takes without a run
+export function startExpired(
+    c: Control,
+    prompt: string,
+    commands: readonly { name: string; source: string }[]
+): boolean {
+    runStarted(c);
+    if (!prompt.startsWith("/")) {
+        return true;
+    }
+    const name = prompt.slice(1).split(" ", 1)[0];
+    return !commands.some((cmd) => cmd.source === "extension" && cmd.name === name);
+}
+
 // the compaction asked for ended, done or failed
 export function compactionEnded(c: Control): void {
     c.compacting = false;
