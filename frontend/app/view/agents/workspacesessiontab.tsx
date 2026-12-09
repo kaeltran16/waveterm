@@ -91,6 +91,13 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean, pushe
     const [held, setHeld] = useState<Held>({ ts: 0, snapshot: null });
     const [now, setNow] = useState(() => Date.now());
     const [asks, setAsks] = useState(0);
+    // the tab is reused across an agent switch: the last agent's snapshot must not draw as this one's
+    const [heldFor, setHeldFor] = useState(blockId);
+    if (heldFor !== blockId) {
+        setHeldFor(blockId);
+        setReq(null);
+        setHeld({ ts: 0, snapshot: null });
+    }
     useEffect(() => {
         if (!blockId) {
             return;
@@ -203,6 +210,11 @@ const changeKey = (section: ToggleAsk["section"], name: string) => `${section}:$
 
 export function SessionTab({ model, agent, tab }: SessionTabProps) {
     const [changes, setChanges] = useState<Record<string, RowChange>>({});
+    const [changesFor, setChangesFor] = useState(agent.blockId);
+    if (changesFor !== agent.blockId) {
+        setChangesFor(agent.blockId);
+        setChanges({});
+    }
     const polling = Object.values(changes).some((c) => c.phase === "pending");
     const pushed = pushesSnapshot(agent.agent);
     const { view, held, taken, now, refresh } = useSessionSnapshot(agent.blockId, polling, pushed);

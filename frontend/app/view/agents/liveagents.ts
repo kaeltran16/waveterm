@@ -26,6 +26,8 @@ import { projectsAtom } from "./projectsstore";
 import { isLayoutLoaded, isRosterSeeded, latchWhenTrue } from "./rosterseed";
 
 interface PreviousInfoEntry {
+    // the transcript the entry was read from: a /clear or /resume moves the tab to another one
+    path: string;
     entries: AgentEntry[];
     title?: string;
 }
@@ -131,41 +133,57 @@ export function setupRosterSeededLatch(): () => void {
     return latchWhenTrue(globalStore, rosterSeedCheckAtom, rosterSeededAtom);
 }
 
-// The rendered roster: base agents with fetched previous-info + task merged onto asking agents.
-export const liveAgentsAtom: Atom<AgentVM[]> = atom((get) => {
-    const base = get(liveAgentBaseAtom);
-    const info = get(previousInfoByIdAtom);
+// Pure: fetched previous-info + task merged onto asking agents whose transcript it was read from.
+export function overlayPreviousInfo(base: AgentVM[], info: Record<string, PreviousInfoEntry>): AgentVM[] {
     return base.map((a) => {
-        if (a.state !== "asking") {
-            return a;
-        }
         const pi = info[a.id];
-        if (!pi) {
+        if (a.state !== "asking" || pi == null || pi.path !== a.transcriptPath) {
             return a;
         }
         return { ...a, previousInfo: pi.entries, task: pi.title ?? a.task };
     });
-});
+}
+
+// The rendered roster: base agents with fetched previous-info + task merged onto asking agents.
+export const liveAgentsAtom: Atom<AgentVM[]> = atom((get) =>
+    overlayPreviousInfo(get(liveAgentBaseAtom), get(previousInfoByIdAtom))
+);
 
 // The sidebar badge count — derived from the base roster (no need to wait on previous-info).
 export const liveAskingCountAtom: Atom<number> = atom((get) => askingCount(get(liveAgentBaseAtom)));
 
 /** Fetch + cache previous-info (and the ai-title task) for one asking agent. Idempotent: skips if
- *  already loaded or in flight. Fetched once when the agent enters asking — the question moment;
- *  it is not refreshed while the agent stays asking (a noted 3a limitation). */
+ *  already loaded from this transcript or in flight. Fetched once when the agent enters asking — the
+ *  question moment; it is not refreshed while the agent stays asking (a noted 3a limitation). A failed
+ *  read is not cached, so the next ask retries it. */
 export async function ensurePreviousInfo(id: string, transcriptPath: string, agent?: string): Promise<void> {
     if (!transcriptPath || previousInfoLoading.has(id)) {
         return;
     }
-    if (globalStore.get(previousInfoByIdAtom)[id]) {
+    if (globalStore.get(previousInfoByIdAtom)[id]?.path === transcriptPath) {
         return;
     }
     previousInfoLoading.add(id);
     try {
         const result = await fetchPreviousInfo(transcriptPath, agent);
+        if (result.failed) {
+            return;
+        }
         const current = globalStore.get(previousInfoByIdAtom);
-        globalStore.set(previousInfoByIdAtom, { ...current, [id]: { entries: result.entries, title: result.title } });
+        globalStore.set(previousInfoByIdAtom, {
+            ...current,
+            [id]: { path: transcriptPath, entries: result.entries, title: result.title },
+        });
     } finally {
         previousInfoLoading.delete(id);
+    }
+}
+
+/** Drop the cached previous-info of every agent not in `askingIds`, so its next ask reads afresh. */
+export function prunePreviousInfo(askingIds: string[]): void {
+    const current = globalStore.get(previousInfoByIdAtom);
+    const kept = Object.fromEntries(Object.entries(current).filter(([id]) => askingIds.includes(id)));
+    if (Object.keys(kept).length !== Object.keys(current).length) {
+        globalStore.set(previousInfoByIdAtom, kept);
     }
 }
