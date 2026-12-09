@@ -98,6 +98,51 @@ func TestApplyOpsRemoveLastChunkGuard(t *testing.T) {
 	expectErrCode(t, err, "EC-LAST-CHUNK")
 }
 
+// each op is checked against the effort as the batch's earlier ops left it, not as it was before the batch
+func TestApplyOpsBatchSeesEarlierOps(t *testing.T) {
+	cases := []struct {
+		name    string
+		ops     []wshrpc.EffortOp
+		wantErr string
+		want    string // chunk labels after a batch that succeeds
+	}{
+		{name: "removing every chunk", wantErr: "EC-LAST-CHUNK", ops: []wshrpc.EffortOp{
+			{Op: "removeChunk", Chunk: "Phase 3"}, {Op: "removeChunk", Chunk: "Phase 2"}, {Op: "removeChunk", Chunk: "Phase 1"},
+		}},
+		{name: "adding one label twice", wantErr: "EC-DUPLICATE-LABEL", ops: []wshrpc.EffortOp{
+			{Op: "addChunk", Label: "Phase 4"}, {Op: "addChunk", Label: "Phase 4"},
+		}},
+		{name: "naming a chunk an earlier op removed", wantErr: "EC-UNKNOWN-CHUNK", ops: []wshrpc.EffortOp{
+			{Op: "removeChunk", Chunk: "Phase 1"}, {Op: "setChunkStatus", Chunk: "Phase 1", Status: "done"},
+		}},
+		{name: "naming a chunk by its old label", wantErr: "EC-UNKNOWN-CHUNK", ops: []wshrpc.EffortOp{
+			{Op: "renameChunk", Chunk: "Phase 1", Label: "Intro"}, {Op: "appendNote", Chunk: "Phase 1", Note: "x"},
+		}},
+		{name: "naming a chunk by its new label", want: "Intro, Phase 2, Phase 3", ops: []wshrpc.EffortOp{
+			{Op: "renameChunk", Chunk: "Phase 1", Label: "Intro"}, {Op: "appendNote", Chunk: "Intro", Note: "x"},
+		}},
+		{name: "moving a chunk an earlier op added", want: "Phase 4, Phase 1, Phase 2, Phase 3", ops: []wshrpc.EffortOp{
+			{Op: "addChunk", Label: "Phase 4"}, {Op: "moveChunk", Chunk: "Phase 4", At: intPtr(1)},
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := mkEffort()
+			err := ApplyEffortOps(e, tc.ops, "", effortNow)
+			if tc.wantErr != "" {
+				expectErrCode(t, err, tc.wantErr)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := chunkLabels(e); got != tc.want {
+				t.Fatalf("chunks: %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // the note names the removed chunk by its label however the op referred to it
 func TestApplyOpsRemoveChunkNotesLabel(t *testing.T) {
 	for _, ref := range []string{"Phase 2", "2"} {
