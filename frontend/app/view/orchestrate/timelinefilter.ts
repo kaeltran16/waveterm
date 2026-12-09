@@ -26,7 +26,6 @@ export function timelineLayout(windowWidth: number): TimelineLayout {
 export const ATTENTION_KINDS = new Set<string>([
     "task-review-failed",
     "child-ask",
-    "dag-plan-gated",
     "phase-held",
     "task-failed",
     "task-stalled",
@@ -41,6 +40,7 @@ export const ATTENTION_KINDS = new Set<string>([
     "lead-exited",
     "interrupted",
     "merge-held",
+    "land-held",
 ]);
 
 // FINAL_FAILED_BLOCK is the engine's BlockingKindFinalFailed: a dag-blocked row of this kind is the final stage
@@ -104,6 +104,7 @@ const TASK_TARGET_KINDS: Record<string, TimelineTarget["kind"]> = {
     "dag-blocked": "gate",
     "task-merge-started": "merge",
     "task-merge-blocked": "merge",
+    "task-merge-failed": "merge",
     "task-merge-continued": "merge",
     "task-merged": "merge",
     "task-verify-started": "merge",
@@ -113,6 +114,9 @@ const TASK_TARGET_KINDS: Record<string, TimelineTarget["kind"]> = {
     "task-cleanup-completed": "dag-task",
     "task-cleanup-failed": "dag-task",
     "task-forwarded": "dag-task",
+    "task-escalated": "dag-task",
+    "task-skipped": "dag-task",
+    "task-goalpost": "dag-task",
 };
 
 // eventClickTarget decides where a row navigates. A row whose detail lacks the id its target needs

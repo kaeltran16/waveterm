@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from "vitest";
-import { coerceFontSize, coerceScrollback, startupSurfaceOptions, vaultPathError } from "./cockpitprefsstore";
+import {
+    coerceFontSize,
+    coerceScrollback,
+    coerceStartupSurface,
+    startupSurfaceOptions,
+    vaultPathError,
+} from "./cockpitprefsstore";
 
 // the tests never render the cockpit surface, and its component tree is most of this file's import time
 vi.mock("./cockpitsurface", () => ({ CockpitSurface: () => null }));
@@ -14,6 +20,19 @@ describe("startupSurfaceOptions", () => {
         expect(opts).not.toContain("settings");
         expect(opts).toContain("cockpit");
         expect(opts).toContain("usage");
+    });
+});
+
+describe("coerceStartupSurface", () => {
+    it.each([
+        ["code", "code"],
+        ["settings", "settings"],
+        ["setup", "setup"],
+        ["activity", "sessions"],
+        ["radar", "cockpit"],
+        ["", "cockpit"],
+    ])("coerces %j to %s", (stored, want) => {
+        expect(coerceStartupSurface(stored)).toBe(want);
     });
 });
 

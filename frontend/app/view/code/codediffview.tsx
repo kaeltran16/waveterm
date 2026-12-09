@@ -28,6 +28,7 @@ import {
     codeDiffBaseAtom,
     codeDiffTargetAtom,
     codeHeadAtom,
+    codeHeadShaAtom,
     DISK_REF,
     loadCommitted,
     loadDisk,
@@ -99,6 +100,9 @@ export function CodeDiffView({ path, text, fixedTarget }: { path: string; text: 
     // null while the base step has no commit to read: the base failed to resolve
     const ref = target === "head" ? "HEAD" : target === "disk" ? DISK_REF : (usable?.sha ?? null);
     const failTitle = FAIL_TITLE[target];
+    // the literal "HEAD" never changes, so a refresh that sees HEAD move must reload the committed copy
+    const headSha = useAtomValue(codeHeadShaAtom);
+    const headKey = ref === "HEAD" ? headSha : "";
 
     useEffect(() => {
         if (ref === DISK_REF) {
@@ -106,7 +110,7 @@ export function CodeDiffView({ path, text, fixedTarget }: { path: string; text: 
         } else if (ref != null) {
             fireAndForget(() => loadCommitted(path, ref));
         }
-    }, [path, ref]);
+    }, [path, ref, headKey]);
 
     // asked up front so Branch base is disabled before a click rather than doing nothing on one
     useEffect(() => {
