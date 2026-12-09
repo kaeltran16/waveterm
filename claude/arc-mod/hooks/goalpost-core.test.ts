@@ -141,6 +141,22 @@ describe("test files", () => {
         ).toEqual(["tests.expected"]);
     });
 
+    test("long evidence lines are clipped so the findings fit Windows' command line", async () => {
+        const golden = (n: number, c: string) => `  expect(render(${n})).toBe("${c.repeat(6_000)}")`;
+        const before = [1, 2, 3].map((n) => golden(n, "a")).join("\n");
+        const after = [1, 2, 3].map((n) => golden(n, "b")).join("\n");
+        const findings = inspectChange({ path: "src/page.test.ts", before, after }, ALL);
+        expect(findings.map((finding) => finding.rule)).toEqual(["tests.expected"]);
+        const lines = [...(findings[0]?.before ?? []), ...(findings[0]?.after ?? [])];
+        expect(lines).toHaveLength(6);
+        for (const line of lines) {
+            expect(line.length).toBeLessThan(500);
+            expect(line.startsWith("expect(render(")).toBe(true);
+            expect(line.endsWith("…")).toBe(true);
+        }
+        expect(JSON.stringify(findings).length).toBeLessThan(32_767);
+    });
+
     test("rewriting an assertion into a different one, or touching only other lines, is not a value change", async () => {
         expect(
             rules("src/add.test.ts", SPEC, SPEC.replace("expect(add(0, 0)).toBe(0)", "expect(add(0, 0)).toEqual(0)"))

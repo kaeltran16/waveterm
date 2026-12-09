@@ -46,6 +46,17 @@ const isState = (v: unknown): v is SkillState => v === "on" || v === "off" || v 
 // the engine refuses a publish whose stdin names a Claude settings file, so such a text goes out blank
 const safeText = (text: string) => (SETTINGS_PATH.test(text) ? "" : text);
 
+// what stands in for an error or refusal naming a Claude settings file: blank would read as no error
+export const SETTINGS_NAMED = "(left out: it names a Claude settings file, which Claude Code keeps a mod from sending)";
+
+const safeMessage = (text: string) => safeText(text) || SETTINGS_NAMED;
+
+// adds a part's error message to the snapshot's errors, after any it already has
+export function addError(errors: Record<string, string>, part: string, message: string): void {
+    const text = safeMessage(message);
+    errors[part] = errors[part] ? `${errors[part]}\n${text}` : text;
+}
+
 const scopeOf = (name: string, sources: SourceOverrides): SkillScope | undefined =>
     SCOPES.find((scope) => Object.keys(sources[scope] ?? {}).includes(name));
 
@@ -225,6 +236,8 @@ export function liveRefusals(
     held: HeldRefusals,
     now: number
 ): Record<string, { reason: string; at: number }> | undefined {
-    const live = [...held].filter(([, { at }]) => now - at < REFUSAL_HOLD_MS);
+    const live = [...held]
+        .filter(([, { at }]) => now - at < REFUSAL_HOLD_MS)
+        .map(([server, { reason, at }]) => [server, { reason: safeMessage(reason), at }] as const);
     return live.length > 0 ? Object.fromEntries(live) : undefined;
 }

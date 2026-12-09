@@ -6,7 +6,7 @@ import type { EngineInterface, Register } from "claude-code";
 import { drawCacheMiss } from "./cache-band";
 import { cacheMissNotice, transcriptEntries } from "./cache-core";
 import { claudecmdsArgs, commandsPayload } from "./commands-core";
-import { controlMsg, deliver, isDropped, steerNotice, takeLines, toggleMcp } from "./control-core";
+import { controlMsg, deliver, droppedRun, isDropped, steerNotice, takeLines, toggleMcp } from "./control-core";
 import type { McpToggle, Session } from "./control-core";
 import { ALL_CATEGORIES, applyEdit, goalpostNote, goalpostRole, inspectChange, inspectCommand } from "./goalpost-core";
 import type { GoalpostFinding } from "./goalpost-core";
@@ -35,6 +35,7 @@ import {
 } from "./mention-core";
 import type { AgentRow, Suggestion } from "./mention-core";
 import {
+    addError,
     claudeJsonPath,
     clearRefusal,
     connectorName,
@@ -247,8 +248,7 @@ const refusals = newRefusals();
 async function publishSession($: EngineInterface): Promise<void> {
     const errors: Record<string, string> = {};
     const fail = (part: string, err: unknown) => {
-        const message = err instanceof Error ? err.message : String(err);
-        errors[part] = errors[part] ? `${errors[part]}\n${message}` : message;
+        addError(errors, part, err instanceof Error ? err.message : String(err));
     };
     const part = async <T>(name: string, fallback: T, get: () => Promise<T>): Promise<T> => {
         try {
@@ -381,13 +381,30 @@ async function onControl($: EngineInterface, session: Session, line: string) {
         })
         .catch((err) => {
             $.ui.log(`arc: running the cockpit's prompt failed: ${String(err)}`, { to: "debug" });
+            return notifyLost($);
         });
+}
+
+const PROMPT_LOST = "A prompt from the cockpit did not reach this agent: send it again";
+
+// the cockpit already called the prompt sent, so its loss is told there. never with the text: sec-default refuses a
+// process.run naming a Claude settings file, the likeliest reason it was lost
+async function notifyLost($: EngineInterface): Promise<void> {
+    try {
+        const ran = await $.process.run([WSH, "notify", PROMPT_LOST, "--level", "warn"]);
+        if (ran.exitCode !== 0) {
+            $.ui.log(`arc: wsh notify exited ${ran.exitCode}: ${ran.stderr.trim()}`, { to: "debug" });
+        }
+    } catch (err) {
+        $.ui.log(`arc: telling the cockpit a prompt was lost failed: ${String(err)}`, { to: "debug" });
+    }
 }
 
 // after the person's Stop the engine drops the mod's prompts until they type, so a dropped one is typed into the
 // terminal, which is that input; left to the log it would be lost, the cockpit having already called it sent
 async function typeDropped($: EngineInterface, text: string): Promise<void> {
-    const ran = await $.process.run([WSH, "agentctl", "--dropped"], { stdin: text });
+    const { args, stdin } = droppedRun(text);
+    const ran = await $.process.run([WSH, ...args], { stdin });
     if (ran.exitCode !== 0) {
         throw new Error(`typing a dropped prompt: wsh agentctl --dropped exited ${ran.exitCode}: ${ran.stderr.trim()}`);
     }
@@ -695,7 +712,10 @@ export const register: Register = (on) => {
         }
         if (!e.agentId) {
             isTurnOpen = false;
-            sendHeld($);
+            // in every session, Arc's or not: the band shows the person the miss either way. not awaited, as
+            // reading a long transcript must not hold the turn's end; held prompts wait for it, as the next
+            // prompt's row would reset the miss and its turn.start must clear the band after the notice lands
+            void reportCacheMiss($).then(() => sendHeld($));
         }
         const args = active ? idleArgs(e, wasAskInDialog) : null;
         if (args) {
@@ -708,11 +728,6 @@ export const register: Register = (on) => {
                 // the idle notification still corrects the cockpit, later
                 $.ui.log(`arc: wsh agentstatus --state idle failed: ${String(err)}`, { to: "debug" });
             }
-        }
-        // in every session, Arc's or not: the band shows the person the miss either way
-        if (!e.agentId) {
-            // not awaited: reading a long transcript must not hold the turn's end
-            void reportCacheMiss($);
         }
         return next(e);
     });
