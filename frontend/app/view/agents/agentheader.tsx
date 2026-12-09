@@ -168,6 +168,44 @@ function useHeaderFacts(model: AgentsViewModel, agent: AgentVM, rendered: boolea
     return rendered ? { facts, yours: yours.length } : { facts: null, yours: 0 };
 }
 
+// m4: one-shot settle on the state pill when the focused agent reaches idle. Keyed by agent id: the header stays
+// mounted across focus changes, so its edge state would read a switch to an idle agent as that agent finishing.
+function StatePill({
+    agent,
+    ended,
+    standingBy,
+    failed,
+    color,
+    text,
+}: {
+    agent: AgentVM;
+    ended: boolean;
+    standingBy: boolean;
+    failed: boolean;
+    color: string;
+    text: string;
+}) {
+    const readPending = shellReadPending(agent, useAtomValue(shellReadAtByIdAtom)[agent.id]);
+    // held until a shell-task read since the Stop lands, so a just-launched task never settles first;
+    // nextSnap is idempotent for the same inputs, so advancing it in render is safe
+    const snapRef = useRef<AgentSnap>(undefined);
+    snapRef.current = nextSnap(snapRef.current, agent.state, standingBy, readPending);
+    const settling = useSettle(!ended && agent.state === "idle" && !standingBy && !snapRef.current.held);
+    return (
+        <span
+            className={cn(
+                "shrink-0 whitespace-nowrap rounded-[5px] border px-[7px] py-[1px] font-mono text-[10.5px] font-medium opacity-85 transition-colors duration-[140ms]",
+                failed && "border-error text-error",
+                settling && !failed && "animate-[settle_0.5s_ease-out] motion-reduce:animate-none"
+            )}
+            style={failed ? undefined : { color, borderColor: color }}
+            data-agent-state-pill
+        >
+            {text}
+        </span>
+    );
+}
+
 export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const railVisible = useAtomValue(railVisibleAtom);
     const fullscreen = useAtomValue(terminalFullscreenAtom);
@@ -215,13 +253,6 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     // a controller that refused to start reads as failed, never as still booting
     const failed = stateView?.tone === "error";
     const stateColor = stateView ? STATE_TONE_COLOR[stateView.tone] : STATE_TONE_COLOR.idle;
-    // m4: one-shot settle on the state pill when the focused agent reaches idle
-    const readPending = shellReadPending(agent, useAtomValue(shellReadAtByIdAtom)[agent.id]);
-    // held until a shell-task read since the Stop lands, so a just-launched task never settles first;
-    // nextSnap is idempotent for the same inputs, so advancing it in render is safe
-    const snapRef = useRef<AgentSnap>(undefined);
-    snapRef.current = nextSnap(snapRef.current, agent.state, standingBy, readPending);
-    const settling = useSettle(!ended && agent.state === "idle" && !standingBy && !snapRef.current.held);
     const review = parseDocReview(agent.ask);
     const reviewOpen = useAtomValue(docReviewAtom) != null;
     const viewMode = effectiveViewMode(useAtomValue(viewModeAtom(agent.id)), useAtomValue(pickerFlipAtom(agent.id)));
@@ -421,19 +452,15 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                                 {rt.label}
                             </span>
                             {stateView ? (
-                                <span
-                                    className={cn(
-                                        "shrink-0 whitespace-nowrap rounded-[5px] border px-[7px] py-[1px] font-mono text-[10.5px] font-medium opacity-85 transition-colors duration-[140ms]",
-                                        failed && "border-error text-error",
-                                        settling &&
-                                            !failed &&
-                                            "animate-[settle_0.5s_ease-out] motion-reduce:animate-none"
-                                    )}
-                                    style={failed ? undefined : { color: stateColor, borderColor: stateColor }}
-                                    data-agent-state-pill
-                                >
-                                    {stateView.text}
-                                </span>
+                                <StatePill
+                                    key={agent.id}
+                                    agent={agent}
+                                    ended={ended}
+                                    standingBy={standingBy}
+                                    failed={failed}
+                                    color={stateColor}
+                                    text={stateView.text}
+                                />
                             ) : null}
                         </>
                     )}
