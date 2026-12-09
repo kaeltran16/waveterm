@@ -86,6 +86,20 @@ describe("groupGrepMatches", () => {
         expect(groups.map((g) => g.file)).toEqual(["src/a.ts", "src/b.ts"]);
     });
 
+    // a repeated group can backtrack exponentially in JS where ripgrep ran it in linear time, freezing the renderer
+    it.each(["(\\w+\\s?)+:", "(a|ab)*c", "(?:\\w+ )+x", "(\\w+){2,}:"])(
+        "yields no ranges for a repeated group: %s",
+        (p) => {
+            const [g] = groupGrepMatches([{ loc: "a.ts:1", code: "  label: abcdefghijklmnop end x" }], p);
+            expect(g.lines[0].ranges).toEqual([]);
+        }
+    );
+
+    it("still marks a group that is not repeated", () => {
+        const [g] = groupGrepMatches([{ loc: "a.ts:1", code: "a retry" }], "(retry|again)");
+        expect(g.lines[0].ranges).toEqual([[2, 7]]);
+    });
+
     it("yields no ranges without a pattern", () => {
         expect(groupGrepMatches(matches)[0].lines[0].ranges).toEqual([]);
     });

@@ -28,6 +28,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { conversationText, formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { ArcMessageRow, BoardChip, HumanActionRow } from "./arcmessagerow";
 import { ClampedText } from "./clampedtext";
+import { entryBase } from "./livetranscriptatoms";
 import { MarkdownMessage } from "./markdownmessage";
 import {
     entryFades,
@@ -691,6 +692,9 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         () => layoutTranscript(entries, { active: !!active, thoughts, ...layout.opts }),
         [entries, active, thoughts, layout.key]
     );
+    // rows and folds key by their position since the stream opened, so a live stream's head trim does not remount them
+    // (a reader's opened fold closing) or replay their fades
+    const base = entryBase(entries);
     const parentId = ctx?.agentId;
     const subagentSteps = useMemo((): SubagentSteps | null => {
         if (parentId == null || subagents == null || subagents.length === 0) {
@@ -728,7 +732,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     const markRows = (list: TimelineMark[] | undefined) =>
         (list ?? []).map((m, k) => (
             <motion.div
-                key={"node" in m ? m.key : `pm${m.afterEntry}-${k}`}
+                key={"node" in m ? m.key : `pm${base + m.afterEntry}-${k}`}
                 variants={viewFade}
                 initial="initial"
                 animate="animate"
@@ -746,7 +750,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "turn") {
             return (
                 <TurnFold
-                    key={"f" + item.startIndex}
+                    key={"f" + (base + item.startIndex)}
                     fold={item.fold}
                     live={!!item.live}
                     finishing={mounted.current && item === lastTurn}
@@ -760,7 +764,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "message") {
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     data-find-turn
                     data-entry-index={item.index}
                     className={cn(
@@ -770,7 +774,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     )}
                     onContextMenu={copyMenu(item.text)}
                     variants={viewFade}
-                    initial={entering("m" + item.index) && shouldFadeEntry("message") ? "initial" : false}
+                    initial={entering("m" + (base + item.index)) && shouldFadeEntry("message") ? "initial" : false}
                     animate="animate"
                 >
                     <MarkdownMessage text={item.text} breaks />
@@ -780,11 +784,11 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "thought") {
             return (
                 <motion.div
-                    key={"t" + item.index}
+                    key={"t" + (base + item.index)}
                     data-thought
                     className={cn("min-w-0", isCompact ? "my-2" : "my-2.5")}
                     variants={viewFade}
-                    initial={entering("t" + item.index) && shouldFadeEntry("thought") ? "initial" : false}
+                    initial={entering("t" + (base + item.index)) && shouldFadeEntry("thought") ? "initial" : false}
                     animate="animate"
                 >
                     <ThoughtText text={item.text} compact={isCompact} />
@@ -797,7 +801,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (own != null) {
             return (
                 <motion.div
-                    key={(item.kind === "arc" ? "a" : "") + at}
+                    key={(item.kind === "arc" ? "a" : "") + (base + at)}
                     data-entry-row
                     data-entry-index={at}
                     variants={viewFade}
@@ -811,7 +815,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "user") {
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     data-user-bubble
                     data-entry-index={item.index}
                     className={cn("flex justify-end", isCompact ? "my-3.5 ml-7" : "my-6")}
@@ -831,7 +835,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "command") {
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     variants={viewFade}
                     initial="initial"
                     animate="animate"
@@ -843,7 +847,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "compaction") {
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     variants={viewFade}
                     initial="initial"
                     animate="animate"
@@ -857,9 +861,9 @@ export const NarrationTimeline = memo(function NarrationTimeline({
             const onOpen = finished != null ? () => subagentSteps!.open(finished) : undefined;
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     variants={viewFade}
-                    initial={entering("n" + item.index) ? "initial" : false}
+                    initial={entering("n" + (base + item.index)) ? "initial" : false}
                     animate="animate"
                 >
                     {item.notice ? (
@@ -887,7 +891,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "interrupted") {
             return (
                 <motion.div
-                    key={item.index}
+                    key={base + item.index}
                     variants={viewFade}
                     initial="initial"
                     animate="animate"
@@ -899,7 +903,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "arc" && item.message.kind === "board") {
             return (
                 <motion.div
-                    key={"a" + item.index}
+                    key={"a" + (base + item.index)}
                     data-arc-message="board"
                     data-user-bubble
                     data-entry-index={item.index}
@@ -916,7 +920,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         }
         if (item.kind === "arc") {
             return (
-                <motion.div key={"a" + item.index} variants={cardVariants} initial="initial" animate="animate">
+                <motion.div key={"a" + (base + item.index)} variants={cardVariants} initial="initial" animate="animate">
                     <ArcMessageRow
                         message={item.message}
                         ts={item.ts}
@@ -931,10 +935,10 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         if (item.kind === "card") {
             return (
                 <motion.div
-                    key={"c" + item.index}
+                    key={"c" + (base + item.index)}
                     className={isCompact ? "my-2" : "my-2.5"}
                     variants={cardVariants}
-                    initial={entering("c" + item.index) ? "initial" : false}
+                    initial={entering("c" + (base + item.index)) ? "initial" : false}
                     animate="animate"
                 >
                     <WshCardItem step={item.step} ctx={cardCtx} compact={isCompact} />
@@ -943,7 +947,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         }
         if (item.kind === "shell") {
             return (
-                <motion.div key={"sh" + item.index} variants={cardVariants} initial="initial" animate="animate">
+                <motion.div key={"sh" + (base + item.index)} variants={cardVariants} initial="initial" animate="animate">
                     <ShellRunRow
                         command={item.command}
                         stdout={item.stdout}
@@ -960,9 +964,9 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         // a new stretch arrives as one box, so its fade is one entrance, never a burst of tool lines
         return (
             <motion.div
-                key={"s" + item.startIndex}
+                key={"s" + (base + item.startIndex)}
                 variants={viewFade}
-                initial={entering("s" + item.startIndex) ? "initial" : false}
+                initial={entering("s" + (base + item.startIndex)) ? "initial" : false}
                 animate="animate"
             >
                 <StepBox

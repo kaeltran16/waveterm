@@ -62,9 +62,14 @@ function matchRanges(code: string, re: RegExp | null): [number, number][] {
     return ranges;
 }
 
-// ripgrep's pattern as a JS regex; null when JS cannot read it, so nothing is marked rather than the wrong thing
+// a group under *, + or {..}: ripgrep runs it in linear time, but V8's backtracking can take exponential time on it
+// and freeze the renderer. coarse on purpose (an escaped "\)+" counts too): a false hit only drops the marks
+const REPEATED_GROUP = /\)[*+{]/;
+
+// ripgrep's pattern as a JS regex; null when JS cannot read it or could hang on it, so nothing is marked rather than
+// the wrong thing
 function patternRegex(pattern: string | undefined, ignoreCase: boolean | undefined): RegExp | null {
-    if (!pattern) {
+    if (!pattern || REPEATED_GROUP.test(pattern)) {
         return null;
     }
     try {

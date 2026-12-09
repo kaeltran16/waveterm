@@ -334,7 +334,7 @@ same `n`. In that one write:
   fresh judge, never weighed by you. In that write, add any alternative they name to `approaches` and
   set `working`; then run
   `wsh brainstorm judge <absolute path of brainstorm.json> --line "<their line, verbatim>"` and end
-  the turn. Keep the question's `options`, `read` and `judge` until the new `judge.json` is copied
+  the turn. Keep the question's `options`, `read` and `judge` until the new result file is copied
   over them: Arc reads the earlier options and pick from there (writing no `options` or `read` is for
   a question's first judge only). Do not weigh their point in `why`: the judge's new result is the
   reply. A plain question back (what something means) is no pushback: answer it in `why` as the first
@@ -440,7 +440,7 @@ script, never by retyping it; it sets `working` to `null` in the same write:
 node -e "const fs=require('fs'),[f,j]=process.argv.slice(1),b=JSON.parse(fs.readFileSync(f));Object.assign(b.question,JSON.parse(fs.readFileSync(j)));b.working=null;fs.writeFileSync(f,JSON.stringify(b,null,2))" "<absolute path of brainstorm.json>" "<path>"
 ```
 
-`<path>` is `judge.json` beside `brainstorm.json`: `{ "options", "read", "judge": { "added",
+`<path>` is `judge-q<n>.json` beside `brainstorm.json` (`<n>` is the question's number): `{ "options", "read", "judge": { "added",
 "dropped" } }`. `approaches` stays in the question for a rerun. Each judged option names the
 approaches it came from in `from`, and Arc sets the option's `boards` and `spikes` from those
 approaches' `boards` and `spikes` itself, so copy `options` exactly as they are, `from`, `boards` and

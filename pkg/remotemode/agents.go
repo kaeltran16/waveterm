@@ -355,12 +355,16 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 			tailed = a.TranscriptPath
 			path := tailed
 			backlog := true
+			// the backlog asks one line past the tail: the extra line only proves the file holds earlier lines
 			send := func(lines []string) error {
-				cut := backlog && len(lines) >= transcriptTailLines
+				cut := backlog && len(lines) > transcriptTailLines
+				if cut {
+					lines = lines[len(lines)-transcriptTailLines:]
+				}
 				backlog = false
 				return sink.Lines(lines, cut)
 			}
-			go func() { tailDone <- TranscriptHook(ctx, path, transcriptTailLines, send) }()
+			go func() { tailDone <- TranscriptHook(ctx, path, transcriptTailLines+1, send) }()
 		}
 		select {
 		case <-ctx.Done():
