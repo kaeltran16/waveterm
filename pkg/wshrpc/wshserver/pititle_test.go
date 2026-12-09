@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
+	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 )
 
@@ -224,17 +227,97 @@ func TestPiTitleProviderHandlesWireShapedEvents(t *testing.T) {
 	}
 }
 
-func TestPiTitleProviderTracksLatestState(t *testing.T) {
-	p := NewPiTitleProvider(func(ctx context.Context, prompt string) (string, error) {
-		return "t", nil
-	})
-	path := writePiSession(t, []string{`{"type":"message","id":"m1","message":{"role":"user","content":"why"}}`})
-	p.NoteEvent(piStatusEvent("block:uuid-1", "working", "", path, "sess-1"))
-	p.NoteEvent(piStatusEvent("block:uuid-1", "idle", "", path, "sess-1"))
-	p.mu.Lock()
-	state := p.lastState["block:uuid-1"]
-	p.mu.Unlock()
-	if state != "idle" {
-		t.Fatalf("lastState = %q, want idle", state)
+// The title lands on the block's newest retained status, whatever reports arrived while the LLM call ran.
+func TestPiTitleProviderTitlesLatestStatus(t *testing.T) {
+	const title = "Fix the flicker"
+	path := writePiSession(t, []string{`{"type":"message","id":"m1","message":{"role":"user","content":"fix the flicker"}}`})
+	base := time.Now().UnixMilli() - 10_000
+	cases := []struct {
+		name  string
+		later func(trigger baseds.AgentStatusData) *baseds.AgentStatusData // the report that lands during the LLM call
+		want  func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData
+	}{
+		{
+			name:  "no later report: the trigger gains the title and keeps its time",
+			later: func(trigger baseds.AgentStatusData) *baseds.AgentStatusData { return nil },
+			want: func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData {
+				trigger.Title = title
+				return trigger
+			},
+		},
+		{
+			name: "a later report keeps its own fields and time",
+			later: func(trigger baseds.AgentStatusData) *baseds.AgentStatusData {
+				trigger.State, trigger.Detail, trigger.Model, trigger.Ts = "idle", "settled", "m2", base+5
+				return &trigger
+			},
+			want: func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData {
+				later.Title = title
+				return later
+			},
+		},
+		{
+			name: "an ended session is not revived",
+			later: func(trigger baseds.AgentStatusData) *baseds.AgentStatusData {
+				trigger.State, trigger.Ended, trigger.Ts = "idle", true, base+5
+				return &trigger
+			},
+			want: func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData { return later },
+		},
+		{
+			name: "a new session's transcript is not pointed back at the old one",
+			later: func(trigger baseds.AgentStatusData) *baseds.AgentStatusData {
+				trigger.State, trigger.TranscriptPath, trigger.Ts = "idle", path+".new", base+5
+				return &trigger
+			},
+			want: func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData { return later },
+		},
+		{
+			name: "a user's session name wins",
+			later: func(trigger baseds.AgentStatusData) *baseds.AgentStatusData {
+				trigger.Title, trigger.Ts = "my name", base+5
+				return &trigger
+			},
+			want: func(trigger, later baseds.AgentStatusData) baseds.AgentStatusData { return later },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oref := "block:" + uuid.NewString()
+			trigger := baseds.AgentStatusData{ORef: oref, State: "working", Agent: "pi", Detail: "thinking", Model: "m1",
+				TranscriptPath: path, SessionID: "sess-1", Ts: base}
+			later := tc.later(trigger)
+			var p *PiTitleProvider
+			// mirrors publishEvent: the provider observes each report, then the broker retains it
+			publish := func(data baseds.AgentStatusData) {
+				ev := wps.WaveEvent{Event: wps.Event_AgentStatus, Scopes: []string{oref}, Persist: 1, Data: data}
+				p.NoteEvent(&ev)
+				wps.Broker.Publish(ev)
+			}
+			p = NewPiTitleProvider(func(ctx context.Context, prompt string) (string, error) {
+				if later != nil {
+					publish(*later)
+				}
+				return title, nil
+			})
+			wps.Broker.Publish(wps.WaveEvent{Event: wps.Event_AgentStatus, Scopes: []string{oref}, Persist: 1, Data: trigger})
+			p.generate(trigger)
+
+			events := wps.Broker.ReadEventHistory(wps.Event_AgentStatus, oref, 1)
+			if len(events) != 1 {
+				t.Fatalf("retained %d statuses, want 1", len(events))
+			}
+			var got baseds.AgentStatusData
+			if err := utilfn.ReUnmarshal(&got, events[0].Data); err != nil {
+				t.Fatal(err)
+			}
+			laterData := trigger
+			if later != nil {
+				laterData = *later
+			}
+			if want := tc.want(trigger, laterData); !reflect.DeepEqual(got, want) {
+				t.Errorf("retained status\n got %+v\nwant %+v", got, want)
+			}
+		})
 	}
 }

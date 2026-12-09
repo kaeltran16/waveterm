@@ -123,17 +123,15 @@ type PiTitleProvider struct {
 	mu sync.Mutex
 	// transcriptPath -> settled title (only non-empty; an empty transcript stays un-cached
 	// so a later event can retry once the first user message exists); inFlight guards concurrent generation
-	cache     map[string]string
-	inFlight  map[string]bool
-	lastState map[string]string // block oref -> most recent state, for the generated event
+	cache    map[string]string
+	inFlight map[string]bool
 }
 
 func NewPiTitleProvider(gen titleGenerator) *PiTitleProvider {
 	return &PiTitleProvider{
-		gen:       gen,
-		cache:     make(map[string]string),
-		inFlight:  make(map[string]bool),
-		lastState: make(map[string]string),
+		gen:      gen,
+		cache:    make(map[string]string),
+		inFlight: make(map[string]bool),
 	}
 }
 
@@ -154,14 +152,10 @@ func (p *PiTitleProvider) NoteEvent(ev *wps.WaveEvent) {
 	if data.Agent != "pi" || data.TranscriptPath == "" {
 		return
 	}
-	p.mu.Lock()
-	if data.State != "" {
-		p.lastState[data.ORef] = data.State
-	}
 	if data.Title != "" {
-		p.mu.Unlock()
 		return // explicit name — the user wins
 	}
+	p.mu.Lock()
 	cached, has := p.cache[data.TranscriptPath]
 	if has {
 		p.mu.Unlock()
@@ -204,24 +198,38 @@ func (p *PiTitleProvider) generate(data baseds.AgentStatusData) {
 	// cache only a settled (non-empty) title. An empty transcript means the first user
 	// message has not been written yet (session_start fires at pi boot) — leave the path
 	// un-cached so a later event retries once the message exists.
+	if title == "" {
+		return
+	}
 	p.mu.Lock()
-	if title != "" {
-		p.cache[data.TranscriptPath] = title
-	}
-	state := p.lastState[data.ORef]
+	p.cache[data.TranscriptPath] = title
 	p.mu.Unlock()
-	if title == "" || state == "" {
-		return // nothing to show, or we never saw a real state for this block
+	latest, ok := latestPiStatus(data.ORef, data.TranscriptPath)
+	if !ok {
+		return
 	}
-	data.Title = title
-	data.State = state
-	data.Ts = time.Now().UnixMilli()
+	// the newest report keeps its own time, so a report stamped before this publish still orders after it
+	latest.Title = title
 	wps.Broker.Publish(wps.WaveEvent{
 		Event:   wps.Event_AgentStatus,
 		Scopes:  []string{data.ORef},
 		Persist: 1,
-		Data:    data,
+		Data:    latest,
 	})
+}
+
+// latestPiStatus returns the block's retained status when a generated title may land on it: not when the
+// session ended, moved to another transcript (/new), or already carries a title (a user's name wins).
+func latestPiStatus(oref, transcriptPath string) (baseds.AgentStatusData, bool) {
+	var latest baseds.AgentStatusData
+	events := wps.Broker.ReadEventHistory(wps.Event_AgentStatus, oref, 1)
+	if len(events) == 0 || utilfn.ReUnmarshal(&latest, events[0].Data) != nil {
+		return latest, false
+	}
+	if latest.Ended || latest.TranscriptPath != transcriptPath || latest.Title != "" || latest.State == "" {
+		return latest, false
+	}
+	return latest, true
 }
 
 // Result returns the settled title for a transcript path (tests, with a wait for async generation).
