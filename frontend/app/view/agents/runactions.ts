@@ -123,10 +123,18 @@ export async function resumeRun(channelId: string, runId: string, phaseIdx: numb
     });
 }
 
+// as long as `wsh runs` waits on a cancel (runsCancelTimeoutMs): a cancel stops each live worker gracefully, and the
+// deadline also ends the server's own work, so the default 5s cut a busy cancel off halfway
+const RUN_STOP_TIMEOUT_MS = 60_000;
+
 export async function cancelRun(channelId: string, runId: string): Promise<void> {
     globalStore.set(cancellingRunIdsAtom, (prev) => new Set(prev).add(runId));
     try {
-        await RpcApi.CancelRunCommand(TabRpcClient, { channelid: channelId, runid: runId });
+        await RpcApi.CancelRunCommand(
+            TabRpcClient,
+            { channelid: channelId, runid: runId },
+            { timeout: RUN_STOP_TIMEOUT_MS }
+        );
     } finally {
         globalStore.set(cancellingRunIdsAtom, (prev) => {
             const next = new Set(prev);
@@ -137,9 +145,6 @@ export async function cancelRun(channelId: string, runId: string): Promise<void>
 }
 
 export type FinalEndOutcome = "unverified" | "failed";
-
-// as long as `wsh runs` waits on a cancel (runsCancelTimeoutMs): stopping the verifier stops its worker
-const END_FINAL_TIMEOUT_MS = 60_000;
 
 // endFinalStage ends a run's running final stage on the human's word; the engine records the reason on the
 // stage.
@@ -152,7 +157,7 @@ export function endFinalStage(
     return RpcApi.DagActionCommand(
         TabRpcClient,
         { channelid: channelId, runid: runId, taskid: "", action: `final-end-${outcome}`, notes: reason },
-        { timeout: END_FINAL_TIMEOUT_MS }
+        { timeout: RUN_STOP_TIMEOUT_MS }
     );
 }
 

@@ -302,10 +302,12 @@ describe("cancelRun", () => {
         const call = cancelRun("channel-1", "run-1");
 
         expect([...globalStore.get(cancellingRunIdsAtom)]).toEqual(["run-1"]);
-        expect(cancelRunCommand).toHaveBeenCalledWith(expect.anything(), {
-            channelid: "channel-1",
-            runid: "run-1",
-        });
+        expect(cancelRunCommand).toHaveBeenCalledWith(
+            expect.anything(),
+            { channelid: "channel-1", runid: "run-1" },
+            // the default 5s also ends the server's cancel halfway through stopping its workers
+            { timeout: 60_000 }
+        );
 
         pending.resolve();
         await call;
@@ -334,10 +336,11 @@ describe("confirmCancelRun", () => {
 
         expect(pushModal).not.toHaveBeenCalled();
         await vi.waitFor(() =>
-            expect(cancelRunCommand).toHaveBeenCalledWith(expect.anything(), {
-                channelid: "channel-1",
-                runid: "run-1",
-            })
+            expect(cancelRunCommand).toHaveBeenCalledWith(
+                expect.anything(),
+                { channelid: "channel-1", runid: "run-1" },
+                expect.anything()
+            )
         );
     });
 

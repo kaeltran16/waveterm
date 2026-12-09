@@ -13,7 +13,8 @@ import type { AgentVM } from "./agentsviewmodel";
 import { closeSessionCopy, finishedWorkOf, type FinishedWork } from "./closesession";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
-import { leadRunTabIds, runFinished } from "./runlineage";
+import { cancelRun } from "./runactions";
+import { leadRunTabIds, runFinished, type RunInfo } from "./runlineage";
 
 // a busy store can hold a worker's close past the default 5s, and the next close must not start beside it: each one
 // rewrites the workspace's tab list
@@ -25,6 +26,25 @@ function closeTabs(workspaceId: string, tabIds: string[]): void {
             await WorkspaceService.CloseTab(workspaceId, id);
         }
     });
+}
+
+type ClosingRun = Pick<RunInfo, "runId" | "channelId" | "title" | "status" | "dag">;
+
+// A live run is cancelled before its tabs close: the engine reads a closed tab as a crashed worker and starts it
+// again. A cancel that fails leaves the tabs open, so the run is never left going with nothing in the tree to show it.
+// A run with no channel has no record to cancel.
+function closeRun(workspaceId: string, run: ClosingRun, tabIds: string[]): void {
+    if (runFinished(run) || run.channelId === "") {
+        closeTabs(workspaceId, tabIds);
+        return;
+    }
+    cancelRun(run.channelId, run.runId).then(
+        () => closeTabs(workspaceId, tabIds),
+        (e) =>
+            modalsModel.pushModal("MessageModal", {
+                children: `Couldn't cancel "${run.title}", so its sessions stay open: ${e instanceof Error ? e.message : String(e)}`,
+            })
+    );
 }
 
 // The conductor's tab goes last: a worker closes only for a parent that is still there. One that will not close (it
@@ -86,12 +106,12 @@ export function confirmCloseSession(
         isTerminal: vm.kind === "terminal",
         finished,
     });
-    if (runTabIds) {
+    if (run && runTabIds) {
         modalsModel.pushModal("ConfirmModal", {
             ...copy,
             altLabel: "Close lead only",
             destructive: true,
-            onConfirm: () => closeTabs(ws.oid, runTabIds),
+            onConfirm: () => closeRun(ws.oid, run, runTabIds),
             onAlt: () => closeTabs(ws.oid, [vm.id]),
         });
         return;
@@ -105,18 +125,19 @@ export function confirmCloseSession(
 
 // Close every tab a run still holds. A run whose lead was closed stays in the roster for as long as any of its
 // task tabs does, and those hide under its folds, so the run row is the one place to clear them from.
-export function confirmCloseRun(title: string, tabIds: string[]) {
+export function confirmCloseRun(run: ClosingRun, tabIds: string[]) {
     const ws = globalStore.get(atoms.workspace);
     if (ws?.oid == null || tabIds.length === 0) {
         return;
     }
     const sessions = tabIds.length === 1 ? "its 1 open session" : `its ${tabIds.length} open sessions`;
+    const what = runFinished(run) ? `Close "${run.title}" and` : `Cancel "${run.title}" and close`;
     modalsModel.pushModal("ConfirmModal", {
         title: "Close run",
-        message: `Close "${title}" and ${sessions}? This stops those agents and can't be undone.`,
+        message: `${what} ${sessions}? This stops those agents and can't be undone.`,
         confirmLabel: "Close run",
         destructive: true,
-        onConfirm: () => closeTabs(ws.oid, tabIds),
+        onConfirm: () => closeRun(ws.oid, run, tabIds),
     });
 }
 

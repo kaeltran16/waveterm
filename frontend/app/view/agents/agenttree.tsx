@@ -1024,7 +1024,7 @@ function RunRow({
                 label: "Close run",
                 icon: <X size={15} />,
                 danger: true,
-                click: () => confirmCloseRun(run.title, tabIds),
+                click: () => confirmCloseRun(run, tabIds),
             },
         ];
         ContextMenuModel.getInstance().showContextMenu(items, e);
