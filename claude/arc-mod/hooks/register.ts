@@ -146,6 +146,10 @@ let step = newStep();
 // follows it, and the engine refuses the mod's prompts until the person next sends input
 let isStopping = false;
 
+// the main loop's ended turn whose held prompts wait for its cache-miss notice: a text arriving meanwhile waits behind
+// them. a token, so an earlier turn's late notice does not end a later turn's wait
+let endingTurn: object | null = null;
+
 // what the cockpit's messages run through
 function sessionOf($: EngineInterface): Session {
     return {
@@ -364,7 +368,8 @@ async function onControl($: EngineInterface, session: Session, line: string) {
     // read before isHeld, whose false branch narrows every text away though a text not held reaches the deliver
     const text = "compact" in msg ? null : msg.text;
     // a text that arrives while the turn's end is still sending waits behind what it sends
-    if (isHeld(msg, isTurnOpen || queue.isOut)) {
+    // after the person's Stop the turn's end sends nothing, so a text then is not held but typed
+    if (isHeld(msg, isTurnOpen || queue.isOut || (endingTurn !== null && !isStopping))) {
         hold(queue, msg.text);
         return;
     }
@@ -588,6 +593,7 @@ export const register: Register = (on) => {
         mentionCache = null;
         // a reload or a /clear starts empty
         queue = newQueue();
+        endingTurn = null;
         const started = await next(e);
         if (active) {
             void listenToCockpit($);
@@ -715,7 +721,15 @@ export const register: Register = (on) => {
             // in every session, Arc's or not: the band shows the person the miss either way. not awaited, as
             // reading a long transcript must not hold the turn's end; held prompts wait for it, as the next
             // prompt's row would reset the miss and its turn.start must clear the band after the notice lands
-            void reportCacheMiss($).then(() => sendHeld($));
+            const ending = {};
+            endingTurn = ending;
+            const flush = () => {
+                if (endingTurn === ending) {
+                    endingTurn = null;
+                }
+                sendHeld($);
+            };
+            void reportCacheMiss($).then(flush, flush);
         }
         const args = active ? idleArgs(e, wasAskInDialog) : null;
         if (args) {
