@@ -455,6 +455,8 @@ func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
 		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
+		"waveterm-control.ts":             piControlExtensionTemplate,
+		"waveterm-control-core.ts":        piControlCoreExtensionTemplate,
 	}
 	for name, src := range templates {
 		if !strings.Contains(src, "export default") {
@@ -1400,5 +1402,28 @@ func TestInstallAgentHooks_unparseableClaudeSettingsStillInstallPi(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".pi", "agent", "settings.json")); err != nil {
 		t.Fatalf("pi settings not installed: %v", err)
+	}
+}
+
+func TestInstallPiControlExtension_writesSubstitutedPair(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	wshExe := `C:\Users\Jane Doe\bin\wsh.exe`
+	if err := installPiControlExtension(home, wshExe); err != nil {
+		t.Fatalf("installPiControlExtension error: %v", err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	for name, want := range map[string]string{
+		"waveterm-control.ts":      strings.ReplaceAll(piControlExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe)),
+		"waveterm-control-core.ts": piControlCoreExtensionTemplate,
+	} {
+		body, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatalf("reading installed %s: %v", name, err)
+		}
+		if string(body) != want {
+			t.Fatalf("%s differs from the authored template with the wsh path substituted", name)
+		}
 	}
 }

@@ -1009,19 +1009,40 @@ func TestSessionWithNoStreamIsTyped(t *testing.T) {
 	}
 }
 
-// a mod handed the wake and never ran it: nothing is in the composer for Enter to submit.
-func TestUnconfirmedStreamWakeIsRetypedWhole(t *testing.T) {
-	f := newFakeLead(t)
-	ctx := context.Background()
-	_, done := agentctl.Register(wakeLeadBlock)
-	defer done()
-	PostWake(ctx, wakeChannel, wakeRun, finishedLine)
+// a wake handed to a mod left nothing in the composer for Enter to submit, so its retry types it whole; a typed one
+// is still there, so its retry is Enter alone. how it was sent decides, whatever the stream is by the retry
+func TestUnconfirmedWakeRetryFollowsHowItWasSent(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		atSend, atRetry bool
+		want            string
+	}{
+		{"streamed, stream still open", true, true, finishedLine},
+		{"streamed, session restarted since", true, false, finishedLine},
+		{"typed, stream opened since", false, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeLead(t)
+			ctx := context.Background()
+			stream := func(open bool) func() {
+				if !open {
+					return func() {}
+				}
+				_, done := agentctl.Register(wakeLeadBlock)
+				return done
+			}
+			closeSend := stream(tc.atSend)
+			PostWake(ctx, wakeChannel, wakeRun, finishedLine)
+			closeSend()
+			defer stream(tc.atRetry)()
 
-	f.now += WakeConfirmTimeout.Milliseconds()
-	tickWakes(ctx)
+			f.now += WakeConfirmTimeout.Milliseconds()
+			tickWakes(ctx)
 
-	if len(f.sends) != 2 || f.sends[1] != finishedLine {
-		t.Fatalf("the retry types the whole wake into a session with a stream, got %q", f.sends)
+			if len(f.sends) != 2 || f.sends[1] != tc.want {
+				t.Fatalf("retry typed %q, want %q", f.sends, tc.want)
+			}
+		})
 	}
 }
 

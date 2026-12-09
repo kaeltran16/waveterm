@@ -727,6 +727,12 @@ var piSimplifyGateExtensionTemplate string
 //go:embed pi-simplify-gate-core-extension.ts
 var piSimplifyGateCoreExtensionTemplate string
 
+//go:embed pi-control-extension.ts
+var piControlExtensionTemplate string
+
+//go:embed pi-control-core-extension.ts
+var piControlCoreExtensionTemplate string
+
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
@@ -864,6 +870,26 @@ func installPiSimplifyGateExtension(home string) error {
 		return err
 	}
 	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+}
+
+// installPiControlExtension writes the cockpit control-stream extension pair into pi's global extension directory,
+// where pi auto-loads every file. Same contract as installPiToolsExtension, whose core module it imports.
+func installPiControlExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating pi extensions dir: %w", err)
+	}
+	control := strings.ReplaceAll(piControlExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))
+	if err := os.WriteFile(filepath.Join(dir, "waveterm-control.ts"), []byte(control), 0o644); err != nil {
+		return fmt.Errorf("writing waveterm-control.ts: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "waveterm-control-core.ts"), []byte(piControlCoreExtensionTemplate), 0o644); err != nil {
+		return fmt.Errorf("writing waveterm-control-core.ts: %w", err)
+	}
+	return nil
 }
 
 // removeStalePiMemoryExtension deletes the waveterm-memory.ts an older Arc installed. pi auto-loads
@@ -1045,6 +1071,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiSimplifyGateExtension(home); err != nil {
+		return err
+	}
+	if err := installPiControlExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := removeStalePiMemoryExtension(home); err != nil {

@@ -138,9 +138,10 @@ export function registerWavetermTools(pi: any, wshPath: string): void {
 
     // --- early compaction on 1M-window models ------------------------------------------------------
 
-    // ctx.compact aborts a running turn, so the check waits for the session to settle.
+    // ctx.compact aborts a running turn, so the check waits for the session to settle. inside a Wave block
+    // waveterm-control.ts runs it instead, in turn with the prompts Arc sends.
     pi.on("agent_settled", (_event: any, ctx: any) => {
-        if (!shouldAutoCompact(ctx.getContextUsage?.())) {
+        if (process.env.WAVETERM_BLOCKID || !shouldAutoCompact(ctx.getContextUsage?.())) {
             return;
         }
         ctx.compact({
