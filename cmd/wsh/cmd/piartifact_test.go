@@ -73,3 +73,10 @@ func TestEmbeddedPiSessionTabExtensionMatchesPackage(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-mention.ts")
+	if piMentionExtensionTemplate != want {
+		t.Fatalf("piMentionExtensionTemplate != pi/extensions/waveterm-mention.ts\nrun: task sync:piartifacts")
+	}
+}

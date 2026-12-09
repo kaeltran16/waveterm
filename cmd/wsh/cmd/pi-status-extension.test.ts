@@ -10,6 +10,7 @@ const LIFECYCLE_EVENTS = [
     "agent_start",
     "tool_execution_start",
     "message_end",
+    "after_provider_response",
     "agent_settled",
     "session_shutdown",
     "session_before_compact",
@@ -223,7 +224,36 @@ describe("registerWavetermStatus", () => {
             "42.5",
             "--context-max",
             "200000",
+            "--cost-usd",
+            "0",
         ]);
+    });
+
+    it("message_end carries the session cost and the last response's windows, never a stale one", async () => {
+        const pi = fakePi();
+        registerWavetermStatus(pi, "wsh");
+        const appended = { role: "assistant", usage: { cost: { total: 0.25 } } };
+        const ctx = usageCtx({
+            sessionManager: { ...sessionCtx().sessionManager, getEntries: () => [{ type: "message", message: appended }] },
+        });
+        // pi has not appended the message a message_end is for yet, but one it already holds counts once
+        const ended = { role: "assistant", usage: { cost: { total: 0.25 } } };
+        const usageAfter = async (headers: Record<string, string>, message = ended) => {
+            await pi.handlers.get("after_provider_response")![0]({ status: 200, headers }, ctx);
+            await pi.handlers.get("message_end")![0]({ message }, ctx);
+            return pi.exec.mock.calls.at(-1)![1] as string[];
+        };
+        const subscribed = await usageAfter({
+            "x-codex-primary-used-percent": "30",
+            "x-codex-primary-window-minutes": "300",
+            "x-codex-primary-reset-at": "1750700000",
+        });
+        expect(subscribed).toEqual(
+            expect.arrayContaining(["--cost-usd", "0.5", "--five-hour-pct", "30", "--five-hour-reset", "1750700000"])
+        );
+        const payPerToken = await usageAfter({ "x-zen-model": "deepseek-v4.1-flash" }, appended);
+        expect(payPerToken).toEqual(expect.arrayContaining(["--cost-usd", "0.25"]));
+        expect(payPerToken).not.toContain("--five-hour-pct");
     });
 
     it("message_end without usage reports state only", async () => {
