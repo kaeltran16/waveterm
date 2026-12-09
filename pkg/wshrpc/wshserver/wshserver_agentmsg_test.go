@@ -438,7 +438,7 @@ func TestAgentPromptDroppedByTheModIsTyped(t *testing.T) {
 	t.Cleanup(func() { typeAgentMessage, messageConductor = oldType, oldConductor })
 	var typed []agentsDelivery
 	typeAgentMessage = func(blockId, text string) { typed = append(typed, agentsDelivery{blockId, text}) }
-	messageConductor = func(context.Context, string, string) (bool, error) {
+	messageConductor = func(context.Context, string, string, bool) (bool, error) {
 		t.Error("a dropped line was offered to the conductor")
 		return false, nil
 	}
@@ -989,14 +989,20 @@ func TestAgentPromptToAConductor(t *testing.T) {
 	refused := errors.New("memory is short")
 	cases := []struct {
 		name      string
+		person    bool
 		taken     bool
 		err       error
 		delivered []agentsDelivery
 	}{
 		{name: "stopped or booting", taken: true},
+		{name: "the person's line, stopped or booting", person: true, taken: true},
 		{name: "refused start", err: refused},
 		// its process started between the read that found it stopped and the conductor's answer
 		{name: "running", delivered: []agentsDelivery{{agentsBlockB, "and the docs"}}},
+	}
+	type offer struct {
+		tabId, text string
+		person      bool
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1006,17 +1012,17 @@ func TestAgentPromptToAConductor(t *testing.T) {
 			sent := scriptAgents(t, facts)
 			old := messageConductor
 			t.Cleanup(func() { messageConductor = old })
-			var got []agentsDelivery
-			messageConductor = func(_ context.Context, tabId, text string) (bool, error) {
-				got = append(got, agentsDelivery{tabId, text})
+			var got []offer
+			messageConductor = func(_ context.Context, tabId, text string, person bool) (bool, error) {
+				got = append(got, offer{tabId, text, person})
 				return c.taken, c.err
 			}
 
-			err := (&WshServer{}).AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockB, Text: " and the docs\n"})
+			err := (&WshServer{}).AgentPromptCommand(context.Background(), wshrpc.CommandAgentPromptData{BlockId: agentsBlockB, Text: " and the docs\n", Person: c.person})
 			if !errors.Is(err, c.err) {
 				t.Errorf("err = %v, want %v", err, c.err)
 			}
-			if want := []agentsDelivery{{agentsTabB, "and the docs"}}; !slices.Equal(got, want) {
+			if want := []offer{{agentsTabB, "and the docs", c.person}}; !slices.Equal(got, want) {
 				t.Errorf("offered the conductor %+v, want %+v", got, want)
 			}
 			if !slices.Equal(*sent, c.delivered) {

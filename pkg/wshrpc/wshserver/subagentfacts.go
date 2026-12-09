@@ -53,6 +53,8 @@ type subagentScan struct {
 	metaSize int64
 	metaMod  time.Time
 	meta     subagentMeta
+
+	listedAt time.Time // guarded by the cache's mu, not the scan's
 }
 
 // subagentRecords is what the transcript's records up to offset showed; a file that shrank starts it over.
@@ -68,13 +70,18 @@ type subagentRecords struct {
 	interrupted bool       // the last record is the user's interrupt marker
 }
 
+// a scan no listing touched for this long is dropped: an ended session's parent is never listed again, so
+// nothing else frees its scans, and a later listing only pays one full re-read
+const subagentScanIdle = time.Hour
+
 type subagentScanCache struct {
 	mu        sync.Mutex
 	scans     map[string]*subagentScan
+	now       func() time.Time
 	bytesRead atomic.Int64 // transcript bytes read, so tests can prove a listing reads only what was appended
 }
 
-var subagentScans = &subagentScanCache{scans: map[string]*subagentScan{}}
+var subagentScans = &subagentScanCache{scans: map[string]*subagentScan{}, now: time.Now}
 
 func (c *subagentScanCache) get(path string) *subagentScan {
 	c.mu.Lock()
@@ -84,10 +91,11 @@ func (c *subagentScanCache) get(path string) *subagentScan {
 		scan = &subagentScan{}
 		c.scans[path] = scan
 	}
+	scan.listedAt = c.now()
 	return scan
 }
 
-// prune drops the scans of dir's files that are no longer on disk.
+// prune drops the scans of dir's files that are no longer on disk, and any scan idle past subagentScanIdle.
 func (c *subagentScanCache) prune(dir string, onDisk []string) {
 	keep := make(map[string]bool, len(onDisk))
 	for _, p := range onDisk {
@@ -95,8 +103,9 @@ func (c *subagentScanCache) prune(dir string, onDisk []string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for p := range c.scans {
-		if filepath.Dir(p) == dir && !keep[p] {
+	now := c.now()
+	for p, scan := range c.scans {
+		if (filepath.Dir(p) == dir && !keep[p]) || now.Sub(scan.listedAt) > subagentScanIdle {
 			delete(c.scans, p)
 		}
 	}

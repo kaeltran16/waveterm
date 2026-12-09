@@ -463,34 +463,115 @@ func TestJudgeListReturnsTheSessionsJudgesOldestFirst(t *testing.T) {
 	}
 }
 
-func stubLivePromptBlock(t *testing.T) *[]agentsDelivery {
+// stubPromptBlock makes every block read as pb and records what is typed into one.
+func stubPromptBlock(t *testing.T, pb promptBlock) *[]agentsDelivery {
 	t.Helper()
 	var typed []agentsDelivery
 	oldType, oldPrompt := typeAgentMessage, readPromptBlock
 	typeAgentMessage = func(blockId, text string) { typed = append(typed, agentsDelivery{blockId, text}) }
-	readPromptBlock = func(context.Context, string) (promptBlock, error) {
-		return promptBlock{Stored: true, ShellRunning: true}, nil
-	}
+	readPromptBlock = func(context.Context, string) (promptBlock, error) { return pb, nil }
 	t.Cleanup(func() { typeAgentMessage, readPromptBlock = oldType, oldPrompt })
 	return &typed
 }
 
-func TestJudgeSendWithTextTypesOneMessageTextFirst(t *testing.T) {
-	ctx := context.Background()
-	typed := stubLivePromptBlock(t)
-	_, blockId, session := seedJudgeAgent(t, ctx, "claude", t.TempDir())
-	rec := doneJudge(t, session, blockId, 100)
+func stubLivePromptBlock(t *testing.T) *[]agentsDelivery {
+	t.Helper()
+	return stubPromptBlock(t, promptBlock{Stored: true, ShellRunning: true})
+}
 
-	data := wshrpc.CommandJudgeSendData{BlockId: blockId, Id: rec.Id, Text: "go with the judge's pick"}
-	if err := (&WshServer{}).JudgeSendCommand(ctx, data); err != nil {
-		t.Fatalf("JudgeSendCommand: %v", err)
+// the person's text goes first in one message, and an attachments block it ends with stays last so the transcript
+// still finds it
+func TestJudgeSendWithTextTypesOneMessageTextFirst(t *testing.T) {
+	const attachments = "Attachments (read these files):\n- C:\\shots\\a.png\n- C:\\shots\\b.png"
+	for _, tc := range []struct {
+		name, text, head, tail string
+	}{
+		{"text", "go with the judge's pick", "go with the judge's pick\n\n", ""},
+		{"text and attachments", "go with the judge's pick\n\n" + attachments, "go with the judge's pick\n\n", "\n\n" + attachments},
+		{"attachments alone", attachments + "\n", "", "\n\n" + attachments},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			typed := stubLivePromptBlock(t)
+			_, blockId, session := seedJudgeAgent(t, ctx, "claude", t.TempDir())
+			rec := doneJudge(t, session, blockId, 100)
+
+			data := wshrpc.CommandJudgeSendData{BlockId: blockId, Id: rec.Id, Text: tc.text}
+			if err := (&WshServer{}).JudgeSendCommand(ctx, data); err != nil {
+				t.Fatalf("JudgeSendCommand: %v", err)
+			}
+			want := agentsDelivery{blockId, tc.head + minijudge.AgentMessage(rec) + tc.tail}
+			if len(*typed) != 1 || (*typed)[0] != want {
+				t.Fatalf("typed %+v, want one message %+v", *typed, want)
+			}
+			if got, _ := minijudge.Get(session, rec.Id); got.SentTs == 0 {
+				t.Fatalf("record = %+v, want sentts stamped", got)
+			}
+		})
 	}
-	want := agentsDelivery{blockId, data.Text + "\n\n" + minijudge.AgentMessage(rec)}
-	if len(*typed) != 1 || (*typed)[0] != want {
-		t.Fatalf("typed %+v, want one message: the text, a blank line, the verdict", *typed)
+}
+
+// a verdict takes the route the person's box line takes: a stopped worker resumes with it, a conductor is offered it
+// as the person's, and one nothing reaches is refused and left unsent
+func TestJudgeSendRoutesLikeABoxLine(t *testing.T) {
+	type offer struct {
+		tabId, text string
+		person      bool
 	}
-	if got, _ := minijudge.Get(session, rec.Id); got.SentTs == 0 {
-		t.Fatalf("record = %+v, want sentts stamped", got)
+	for _, tc := range []struct {
+		name    string
+		pb      func(tabId string) promptBlock
+		resumed bool
+		offered bool
+		sent    bool
+	}{
+		{name: "stopped worker", pb: func(tabId string) promptBlock { return promptBlock{Stored: true, WorkerTab: tabId} },
+			resumed: true, sent: true},
+		{name: "booting conductor", pb: func(tabId string) promptBlock {
+			return promptBlock{Stored: true, ShellRunning: true, ConductorTab: tabId}
+		}, offered: true, sent: true},
+		{name: "no live terminal", pb: func(string) promptBlock { return promptBlock{Stored: true} }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			tabId, blockId, session := seedJudgeAgent(t, ctx, "claude", t.TempDir())
+			typed := stubPromptBlock(t, tc.pb(tabId))
+			calls := scriptWorkers(t, nil)
+			old := messageConductor
+			t.Cleanup(func() { messageConductor = old })
+			var offers []offer
+			messageConductor = func(_ context.Context, tabId, text string, person bool) (bool, error) {
+				offers = append(offers, offer{tabId, text, person})
+				return true, nil
+			}
+			rec := doneJudge(t, session, blockId, 100)
+			msg := minijudge.AgentMessage(rec)
+
+			err := (&WshServer{}).JudgeSendCommand(ctx, wshrpc.CommandJudgeSendData{BlockId: blockId, Id: rec.Id})
+			if (err == nil) != tc.sent {
+				t.Fatalf("err = %v, want sent %v", err, tc.sent)
+			}
+			if len(*typed) != 0 {
+				t.Errorf("typed %+v, want nothing typed", *typed)
+			}
+			var wantResumed []agentsDelivery
+			if tc.resumed {
+				wantResumed = []agentsDelivery{{tabId, msg}}
+			}
+			if !slices.Equal(calls.resumed, wantResumed) {
+				t.Errorf("resumed %+v, want %+v", calls.resumed, wantResumed)
+			}
+			var wantOffers []offer
+			if tc.offered {
+				wantOffers = []offer{{tabId, msg, true}}
+			}
+			if !slices.Equal(offers, wantOffers) {
+				t.Errorf("offered the conductor %+v, want %+v", offers, wantOffers)
+			}
+			if got, _ := minijudge.Get(session, rec.Id); (got.SentTs != 0) != tc.sent {
+				t.Errorf("sentts = %d, want stamped %v", got.SentTs, tc.sent)
+			}
+		})
 	}
 }
 

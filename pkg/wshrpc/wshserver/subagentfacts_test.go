@@ -280,6 +280,35 @@ func TestSubagentFactsIncremental(t *testing.T) {
 	}
 }
 
+func TestSubagentScansEvictIdle(t *testing.T) {
+	now := time.Now()
+	subagentScans.now = func() time.Time { return now }
+	t.Cleanup(func() { subagentScans.now = time.Now })
+
+	parent, subdir := newSubagentsDir(t)
+	path := writeSubagent(t, subdir, "a1", recPrompt(tsPrompt, "go"), recToolUse(tsCall, "toolu_1", "Read", `{}`))
+	listOne(t, parent)
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// an ended session's parent is never listed again; another parent's listing must still free its scans
+	now = now.Add(subagentScanIdle + time.Minute)
+	otherParent, otherSubdir := newSubagentsDir(t)
+	writeSubagent(t, otherSubdir, "b1", recPrompt(tsPrompt, "other"))
+	listOne(t, otherParent)
+
+	before := subagentScans.bytesRead.Load()
+	got := listOne(t, parent)
+	if read := subagentScans.bytesRead.Load() - before; read != st.Size() {
+		t.Errorf("listing an idle-evicted child read %d bytes, want the whole %d-byte file again", read, st.Size())
+	}
+	if got.ToolCount != 1 || got.FirstPrompt != "go" {
+		t.Errorf("after the re-read: %+v", got)
+	}
+}
+
 func TestSubagentFactsRescan(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -254,8 +255,25 @@ func (ws *WshServer) JudgeListCommand(ctx context.Context, data wshrpc.CommandJu
 	return minijudge.List(tgt.session)
 }
 
-// JudgeSendCommand types the verdict into the agent's session as the user's message, and stamps it sent. With text,
-// the person's composed message goes first in the same message, so the verdict's wording stays here.
+// attachmentsTail is the attachments block a composed message ends with, the twin of ATTACHMENTS_BLOCK
+// (frontend/app/view/agents/attachmentsblock.ts): the transcript draws its files only while it ends the text.
+var attachmentsTail = regexp.MustCompile(`(?:^|\n\n)Attachments \(read these files\):\n(?:- [^\n]+\n?)+\s*$`)
+
+// judgeSendMessage is the person's text, then the verdict, then the text's attachments block.
+func judgeSendMessage(text, verdict string) string {
+	text = strings.TrimSpace(text)
+	tail := ""
+	if loc := attachmentsTail.FindStringIndex(text); loc != nil {
+		text, tail = strings.TrimSpace(text[:loc[0]]), "\n\n"+strings.TrimSpace(text[loc[0]:])
+	}
+	if text != "" {
+		verdict = text + "\n\n" + verdict
+	}
+	return verdict + tail
+}
+
+// JudgeSendCommand hands the verdict to the agent's session as the person's box line, and stamps it sent once taken.
+// With text, the person's composed message goes first in the same message, so the verdict's wording stays here.
 func (ws *WshServer) JudgeSendCommand(ctx context.Context, data wshrpc.CommandJudgeSendData) error {
 	tgt, err := resolveJudgeTarget(ctx, data.BlockId)
 	if err != nil {
@@ -268,18 +286,10 @@ func (ws *WshServer) JudgeSendCommand(ctx context.Context, data wshrpc.CommandJu
 	if rec.Verdict == nil {
 		return fmt.Errorf("judge %s has no verdict to send", data.Id)
 	}
-	pb, err := readPromptBlock(ctx, data.BlockId)
-	if err != nil {
-		return fmt.Errorf("%w: nothing was sent", err)
-	}
-	if err := unreachablePrompt(pb, data.BlockId); err != nil {
+	msg := judgeSendMessage(data.Text, minijudge.AgentMessage(rec))
+	if err := ws.AgentPromptCommand(ctx, wshrpc.CommandAgentPromptData{BlockId: data.BlockId, Text: msg, Person: true}); err != nil {
 		return err
 	}
-	msg := minijudge.AgentMessage(rec)
-	if text := strings.TrimSpace(data.Text); text != "" {
-		msg = text + "\n\n" + msg
-	}
-	typeAgentMessage(data.BlockId, msg)
 	unlock := minijudge.Lock(tgt.session)
 	defer unlock()
 	rec, err = minijudge.Get(tgt.session, data.Id)

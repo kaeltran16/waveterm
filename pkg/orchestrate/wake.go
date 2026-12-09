@@ -534,7 +534,7 @@ func RelaunchLead(ctx context.Context, channelId, runId string) error {
 	}
 	wake := replacementLeadWake(missed)
 	// a phase that still names the dead lead's tab is skipped by EnsureWorkers, which is what spawns the new one
-	err = clearLeadTab(ctx, channelId, runId)
+	err = clearLeadTab(ctx, run, channelId, runId)
 	if err == nil {
 		err = startLead(ctx, channelId, runId, wake)
 	}
@@ -583,8 +583,21 @@ func replacementLeadWake(missed []string) string {
 	return b.String()
 }
 
-// clearLeadTab drops the run's stale lead tab oref, leaving the tab itself for the human to read.
-func clearLeadTab(ctx context.Context, channelId, runId string) error {
+// clearLeadTab drops the run's stale lead tab oref, leaving the tab itself for the human to read. The tab's
+// block is disarmed first: the terminal's resync recreates any engine block of a run that is still going, so
+// opening the tab to read it would start the dead lead's session beside its replacement. A failed disarm
+// changes nothing, so the relaunch can be retried.
+func clearLeadTab(ctx context.Context, run *waveobj.Run, channelId, runId string) error {
+	for i := range run.Phases {
+		for _, oref := range run.Phases[i].WorkerOrefs {
+			if !strings.HasPrefix(oref, "tab:") {
+				continue
+			}
+			if err := stopWorkerTab(ctx, oref); err != nil {
+				return fmt.Errorf("disarming the replaced lead's tab %s: %w", oref, err)
+			}
+		}
+	}
 	return wstore.UpdateRun(ctx, channelId, runId, func(r *waveobj.Run) error {
 		for i := range r.Phases {
 			kept := r.Phases[i].WorkerOrefs[:0]

@@ -81,8 +81,9 @@ type cutItem struct {
 	turn   int
 }
 
-// CutForJudge reads the claude or pi transcript at path. working: the agent is mid-turn, so the turn since its
-// latest prompt is left out of the cut and the judged message. The cut is kept within budgetTokens.
+// CutForJudge reads the claude or pi transcript at path. working: the agent is mid-turn, so the running turn, from
+// the prompt that opened it (not a message steered into it), is left out of the cut and the judged message. The cut
+// is kept within budgetTokens.
 func CutForJudge(path, runtime string, working bool, budgetTokens int) (JudgeCut, error) {
 	switch runtime {
 	case "claude":
@@ -96,7 +97,7 @@ func CutForJudge(path, runtime string, working bool, budgetTokens int) (JudgeCut
 func claudeCutForJudge(path string, working bool, budgetTokens int) (JudgeCut, error) {
 	recs := mainChainLines(readLines(path))
 	if working {
-		recs = recs[:max(latestPromptIndex(recs), 0)]
+		recs = recs[:max(turnStartIndex(recs), 0)]
 	}
 	end, judged, ok := judgedMessage(recs)
 	if !ok {
@@ -119,10 +120,11 @@ func mainChainLines(lines []string) []judgeLine {
 	return recs
 }
 
-// latestPromptIndex is the index of the last record carrying a received prompt, -1 when none does.
-func latestPromptIndex(recs []judgeLine) int {
+// turnStartIndex is the index of the prompt that opened the latest turn, -1 when none did. A message typed mid-turn
+// is a queued-command attachment, which joins the running turn rather than opening one.
+func turnStartIndex(recs []judgeLine) int {
 	for i := len(recs) - 1; i >= 0; i-- {
-		if claudeReceivedPrompt(recs[i].claudeLine) != "" {
+		if recs[i].Type == "user" && claudeReceivedPrompt(recs[i].claudeLine) != "" {
 			return i
 		}
 	}

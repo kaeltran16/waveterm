@@ -688,6 +688,7 @@ type relaunchFixture struct {
 	fake    *fakeLead
 	spawns  int
 	prompts []string
+	stopped []string
 }
 
 func newRelaunchFixture(t *testing.T) *relaunchFixture {
@@ -717,7 +718,9 @@ func newRelaunchFixture(t *testing.T) *relaunchFixture {
 			return nil
 		})
 	}
-	restoreAfterStages(t, func() { jarvis.SpawnRunWorker, LaunchLeadHook = oldSpawn, oldHook })
+	oldStop := stopWorkerTab
+	stopWorkerTab = func(_ context.Context, oref string) error { f.stopped = append(f.stopped, oref); return nil }
+	restoreAfterStages(t, func() { jarvis.SpawnRunWorker, LaunchLeadHook, stopWorkerTab = oldSpawn, oldHook, oldStop })
 	return f
 }
 
@@ -743,6 +746,18 @@ func TestRelaunchLeadReplacesTheStaleTabOref(t *testing.T) {
 	}
 	if got := f.owner(t).Phases[0].WorkerOrefs; len(got) != 1 || got[0] != "tab:new-tab" {
 		t.Fatalf("the phase must name only the new tab, got %v", got)
+	}
+}
+
+// a replaced lead's tab stays for reading, but an armed block would start the dead session again when the
+// human opens it: the terminal's resync recreates any engine block whose run is still going.
+func TestRelaunchLeadDisarmsTheReplacedLeadTab(t *testing.T) {
+	f := newRelaunchFixture(t)
+	if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.stopped) != 1 || f.stopped[0] != "tab:lead-tab" {
+		t.Fatalf("want only the dead lead's tab disarmed, got %v", f.stopped)
 	}
 }
 
