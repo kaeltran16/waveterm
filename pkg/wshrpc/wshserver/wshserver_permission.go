@@ -6,10 +6,12 @@ package wshserver
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentask"
+	"github.com/wavetermdev/waveterm/pkg/agentobserve"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -75,8 +77,10 @@ func listAgentPermissions(all map[string][]agentask.PendingPermission) []baseds.
 }
 
 // retirePermissions drops the pending permission requests a status proves answered elsewhere: a PostToolUse
-// or PostToolUseFailure for the same tool call, or a new prompt, a Stop or a new session after them. It runs before publishEvent's
-// stale and out-of-turn drops, since a late PostToolUse those discard still proves its tool ran.
+// or PostToolUseFailure for the same tool call, or a new prompt, a Stop, a new session or the session's end after
+// them, or a later idle whose transcript has no call left open (a rejection in the terminal fires no Post hook
+// and no Stop). It runs before publishEvent's stale and out-of-turn drops, since a late PostToolUse those
+// discard still proves its tool ran.
 func retirePermissions(ev *wps.WaveEvent) {
 	if ev == nil || ev.Event != wps.Event_AgentStatus {
 		return
@@ -91,8 +95,30 @@ func retirePermissions(ev *wps.WaveEvent) {
 		retired = agentask.GlobalPermissions.RetireKey(data.ORef, data.ToolKey, data.Ts)
 	case baseds.AgentHook_UserPromptSubmit, baseds.AgentHook_Stop, baseds.AgentHook_SessionStart:
 		retired = agentask.GlobalPermissions.RetireUpTo(data.ORef, data.Ts)
+	default:
+		if data.Ended {
+			retired = agentask.GlobalPermissions.RetireUpTo(data.ORef, data.Ts)
+			dropAskOnEnd(data.ORef, data.Ts)
+		} else if data.State == baseds.AgentState_Idle && len(agentask.GlobalPermissions.List(data.ORef)) > 0 && toolCallSettled(data.TranscriptPath) {
+			retired = agentask.GlobalPermissions.RetireUpTo(data.ORef, data.Ts)
+		}
 	}
 	for _, p := range retired {
 		agentask.PublishPermission(baseds.AgentPermissionData{ORef: data.ORef, PermId: p.PermId, Cleared: true})
 	}
+}
+
+// toolCallSettled reports a transcript with no tool call left open. claude's idle_prompt can fire while a
+// permission dialog is still on screen, so an idle alone does not prove the request was answered. A status with
+// no transcript, or one that cannot be read, proves nothing and keeps the request.
+func toolCallSettled(transcriptPath string) bool {
+	if transcriptPath == "" {
+		return false
+	}
+	open, err := agentobserve.ToolCallOpen(transcriptPath)
+	if err != nil {
+		log.Printf("retire permissions: reading transcript %s: %v\n", transcriptPath, err)
+		return false
+	}
+	return !open
 }

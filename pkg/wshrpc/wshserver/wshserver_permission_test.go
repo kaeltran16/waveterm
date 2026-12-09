@@ -193,6 +193,52 @@ func TestAgentPermissionListEmptyIsNotNil(t *testing.T) {
 	}
 }
 
+// a session that exits, or a request rejected in the terminal (no Post hook, no Stop), must not leave its card
+// live: the next idle retires it once the transcript shows no tool call still waiting on its dialog
+func TestPublishEventRetiresPermissionOnEndOrSettledIdle(t *testing.T) {
+	const (
+		recEditUse      = `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"e1","name":"Edit"}]}}`
+		recEditRejected = `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e1","is_error":true}]}}`
+	)
+	settled := writeTranscript(t, recEditUse, recEditRejected)
+	open := writeTranscript(t, recEditUse)
+	cases := []struct {
+		name       string
+		status     baseds.AgentStatusData
+		afterMs    int64
+		wantRetire bool
+	}{
+		{"session end", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: "SessionEnd", Ended: true}, 10, true},
+		{"session end before the request", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: "SessionEnd", Ended: true}, -10, false},
+		{"idle after a terminal rejection", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: baseds.AgentHook_Notification, NotificationType: "idle_prompt", TranscriptPath: settled}, 60_000, true},
+		{"idle while the dialog is open", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: baseds.AgentHook_Notification, NotificationType: "idle_prompt", TranscriptPath: open}, 60_000, false},
+		{"idle with no transcript", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: baseds.AgentHook_Notification, NotificationType: "idle_prompt"}, 60_000, false},
+		{"idle with an unreadable transcript", baseds.AgentStatusData{State: baseds.AgentState_Idle, Hook: baseds.AgentHook_Notification, NotificationType: "idle_prompt", TranscriptPath: settled + ".missing"}, 60_000, false},
+		{"working after a terminal rejection", baseds.AgentStatusData{State: baseds.AgentState_Working, Hook: baseds.AgentHook_PreToolUse, TranscriptPath: settled}, 60_000, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oref := waveobj.MakeORef(waveobj.OType_Block, uuid.NewString()).String()
+			events := capturePermissionEvents(t, oref)
+			p := raisePermission(t, oref, "k1")
+			status := tc.status
+			status.ORef, status.Agent, status.Ts = oref, "claude", p.Ts+tc.afterMs
+			publishEvent(context.Background(), wps.WaveEvent{Event: wps.Event_AgentStatus, Scopes: []string{oref}, Persist: 1, Data: status})
+			left := agentask.GlobalPermissions.List(oref)
+			if tc.wantRetire {
+				got := events()
+				if len(left) != 0 || !got[len(got)-1].Cleared || got[len(got)-1].PermId != p.PermId {
+					t.Fatalf("want the request retired with a cleared event, left %v, events %v", left, got)
+				}
+				return
+			}
+			if len(left) != 1 {
+				t.Fatalf("the request must stay pending, left %v", left)
+			}
+		})
+	}
+}
+
 // claude fires PostToolUseFailure, not PostToolUse, for a call that ran and failed; it proves the request
 // was answered as well, and a late one after the Stop is out of turn like a PostToolUse
 func TestPublishEventRetiresPermissionOnToolFailure(t *testing.T) {

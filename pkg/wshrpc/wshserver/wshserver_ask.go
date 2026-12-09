@@ -156,6 +156,22 @@ func retireAskOnResume(ev *wps.WaveEvent) {
 	recordAskTransition(data.ORef, claimed.AskId, waveobj.RunEventKindChildAskCleared, orchestrate.AskClearReasonResumed)
 }
 
+// dropAskOnEnd drops a block's pending ask when its session ended: an exited agent sends no working status,
+// answer or clear, so nothing else would retire its card. An ask raised after the end is the next session's.
+func dropAskOnEnd(oref string, endTs int64) {
+	pending, ok := agentask.GlobalRegistry.Get(oref)
+	if !ok || pending.Ts > endTs {
+		return
+	}
+	claimed, ok := agentask.GlobalRegistry.Claim(oref, pending.AskId)
+	if !ok {
+		return
+	}
+	agentask.GlobalRegistry.ResolveWaiter(claimed.AskId, agentask.WaitResult{Cancelled: true})
+	publishAgentAsk(baseds.AgentAskData{ORef: oref, AskId: claimed.AskId, Cleared: true})
+	recordAskTransition(oref, claimed.AskId, waveobj.RunEventKindChildAskCleared, orchestrate.AskClearReasonWaiterEnded)
+}
+
 // askStillOpen reports a transcript that shows the agent's question dialog still open. A status with no
 // transcript, or one that cannot be read, proves nothing and leaves the working status to decide.
 // ponytail: reads the whole transcript per working status while an ask is pending; keep the ask's
