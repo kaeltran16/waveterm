@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -262,24 +261,21 @@ func workStampKey(ev ccHookEvent) string {
 	return ""
 }
 
-// workStampMeta is the block meta an event stamps at ts. A commit also stamps its branch when made in a linked
-// worktree, so the cockpit's Done mark does not read as landed, and clears it otherwise; a failed branch read
+// workStamp is the edit or commit stamp an event makes at ts, zero for any other event. A commit also stamps its
+// branch when made in a linked worktree, so the cockpit's Done mark does not read as landed; a failed branch read
 // stamps no branch and never fails the hook.
-func workStampMeta(ev ccHookEvent, ts int64, branchOf func(cwd string) (string, error)) waveobj.MetaMapType {
-	meta := waveobj.MetaMapType{}
-	key := workStampKey(ev)
-	if key == "" {
-		return meta
+func workStamp(ev ccHookEvent, ts int64, branchOf func(cwd string) (string, error)) wshrpc.CommandSetWorkStampData {
+	var stamp wshrpc.CommandSetWorkStampData
+	switch workStampKey(ev) {
+	case waveobj.MetaKey_AgentLastEditTs:
+		stamp.EditTs = ts
+	case waveobj.MetaKey_AgentLastCommitTs:
+		stamp.CommitTs = ts
+		if branch, err := branchOf(ev.Cwd); err == nil {
+			stamp.CommitBranch = branch
+		}
 	}
-	meta[key] = ts
-	if key != waveobj.MetaKey_AgentLastCommitTs {
-		return meta
-	}
-	meta[waveobj.MetaKey_AgentLastCommitBranch] = nil
-	if branch, err := branchOf(ev.Cwd); err == nil && branch != "" {
-		meta[waveobj.MetaKey_AgentLastCommitBranch] = branch
-	}
-	return meta
+	return stamp
 }
 
 // linkedWorktreeBranch bounds the hook's one git call: the hook has 10s in all
@@ -625,10 +621,17 @@ func agentHookRun(cmd *cobra.Command, args []string) error {
 	if transcriptPath != "" {
 		meta[waveobj.MetaKey_AgentTranscriptPath] = transcriptPath
 	}
-	// startedTs, not arrival time: the per-tool hooks run in the background and can land out of order
-	maps.Copy(meta, workStampMeta(ev, startedTs, linkedWorktreeBranch))
+	if workStampKey(ev) == waveobj.MetaKey_AgentTurnStartTs {
+		meta[waveobj.MetaKey_AgentTurnStartTs] = startedTs
+	}
 	if len(meta) > 0 {
 		_ = wshclient.SetMetaCommand(RpcClient, wshrpc.CommandSetMetaData{ORef: *oref, Meta: meta}, &wshrpc.RpcOpts{Timeout: 2000})
+	}
+	// startedTs, not arrival time: the per-tool hooks run in the background and can land out of order, so the
+	// server keeps whichever stamp is newer
+	if stamp := workStamp(ev, startedTs, linkedWorktreeBranch); stamp.EditTs != 0 || stamp.CommitTs != 0 {
+		stamp.ORef = *oref
+		_ = wshclient.SetWorkStampCommand(RpcClient, stamp, &wshrpc.RpcOpts{Timeout: 2000})
 	}
 	permissionMode, key := hookStatusIdentity(ev)
 	data := baseds.AgentStatusData{

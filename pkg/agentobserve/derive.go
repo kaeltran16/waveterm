@@ -99,7 +99,12 @@ func lastRecordTerminal(lines []string) bool {
 // AskUserQuestion whose id has no matching tool_result later in the tail. That is precisely the
 // window in which the agent is blocked waiting on the human.
 func pendingAsk(lines []string) bool {
-	askIDs := map[string]bool{}
+	return openToolUse(lines, "AskUserQuestion")
+}
+
+// openToolUse reports a tool call named name (any name when empty) with no tool_result after it.
+func openToolUse(lines []string, name string) bool {
+	openIDs := map[string]bool{}
 	for _, line := range lines {
 		rec, ok := parseRecord(line)
 		if !ok {
@@ -108,15 +113,15 @@ func pendingAsk(lines []string) bool {
 		for _, b := range blocksOf(rec) {
 			switch b.Type {
 			case "tool_use":
-				if b.Name == "AskUserQuestion" && b.ID != "" {
-					askIDs[b.ID] = true
+				if (name == "" || b.Name == name) && b.ID != "" {
+					openIDs[b.ID] = true
 				}
 			case "tool_result":
-				delete(askIDs, b.ToolUseID)
+				delete(openIDs, b.ToolUseID)
 			}
 		}
 	}
-	return len(askIDs) > 0
+	return len(openIDs) > 0
 }
 
 // AskOpen reports whether the transcript at path holds an AskUserQuestion call with no result yet: the
@@ -128,4 +133,14 @@ func AskOpen(path string) (bool, error) {
 		return false, err
 	}
 	return pendingAsk(tail.Lines), nil
+}
+
+// ToolCallOpen reports whether the transcript at path holds any tool call with no result yet: one still running
+// or still waiting on its permission dialog. A call rejected in the terminal gets a result, so it reads closed.
+func ToolCallOpen(path string) (bool, error) {
+	tail, err := ReadTail(path, 0)
+	if err != nil {
+		return false, err
+	}
+	return openToolUse(tail.Lines, ""), nil
 }

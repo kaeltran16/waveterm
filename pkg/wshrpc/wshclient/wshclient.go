@@ -1403,6 +1403,12 @@ func SetSecretsCommand(w *wshutil.WshRpc, data map[string]*string, opts *wshrpc.
 	return err
 }
 
+// command "setworkstamp", wshserver.SetWorkStampCommand
+func SetWorkStampCommand(w *wshutil.WshRpc, data wshrpc.CommandSetWorkStampData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "setworkstamp", data, opts)
+	return err
+}
+
 // command "stoprunworker", wshserver.StopRunWorkerCommand
 func StopRunWorkerCommand(w *wshutil.WshRpc, data wshrpc.CommandStopRunWorkerData, opts *wshrpc.RpcOpts) error {
 	_, err := sendRpcRequestCallHelper[any](w, "stoprunworker", data, opts)

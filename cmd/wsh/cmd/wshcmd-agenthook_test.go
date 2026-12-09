@@ -14,6 +14,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
 func TestPlanEmission(t *testing.T) {
@@ -457,7 +458,7 @@ func TestWorkStampKey(t *testing.T) {
 	}
 }
 
-func TestWorkStampMeta(t *testing.T) {
+func TestWorkStamp(t *testing.T) {
 	commit := ccHookEvent{HookEventName: "PostToolUse", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"git commit -m x"}`), Cwd: "/wt"}
 	edit := ccHookEvent{HookEventName: "PostToolUse", ToolName: "Edit", ToolInput: json.RawMessage(`{"file_path":"/wt/a.go"}`), Cwd: "/wt"}
 	branchIs := func(branch string, err error) func(string) (string, error) {
@@ -472,21 +473,20 @@ func TestWorkStampMeta(t *testing.T) {
 		t.Error("git asked for an event that is not a commit")
 		return "", nil
 	}
-	ts, branch := waveobj.MetaKey_AgentLastCommitTs, waveobj.MetaKey_AgentLastCommitBranch
 	cases := []struct {
 		name     string
 		ev       ccHookEvent
 		branchOf func(string) (string, error)
-		want     waveobj.MetaMapType
+		want     wshrpc.CommandSetWorkStampData
 	}{
-		{"commit in a linked worktree", commit, branchIs("feat/x", nil), waveobj.MetaMapType{ts: int64(42), branch: "feat/x"}},
-		{"commit in a main checkout", commit, branchIs("", nil), waveobj.MetaMapType{ts: int64(42), branch: nil}},
-		{"git fails", commit, branchIs("feat/x", errors.New("boom")), waveobj.MetaMapType{ts: int64(42), branch: nil}},
-		{"edit", edit, noGit, waveobj.MetaMapType{waveobj.MetaKey_AgentLastEditTs: int64(42)}},
-		{"turn ended", ccHookEvent{HookEventName: "Stop", Cwd: "/wt"}, noGit, waveobj.MetaMapType{}},
+		{"commit in a linked worktree", commit, branchIs("feat/x", nil), wshrpc.CommandSetWorkStampData{CommitTs: 42, CommitBranch: "feat/x"}},
+		{"commit in a main checkout", commit, branchIs("", nil), wshrpc.CommandSetWorkStampData{CommitTs: 42}},
+		{"git fails", commit, branchIs("feat/x", errors.New("boom")), wshrpc.CommandSetWorkStampData{CommitTs: 42}},
+		{"edit", edit, noGit, wshrpc.CommandSetWorkStampData{EditTs: 42}},
+		{"turn ended", ccHookEvent{HookEventName: "Stop", Cwd: "/wt"}, noGit, wshrpc.CommandSetWorkStampData{}},
 	}
 	for _, c := range cases {
-		if got := workStampMeta(c.ev, 42, c.branchOf); !reflect.DeepEqual(got, c.want) {
+		if got := workStamp(c.ev, 42, c.branchOf); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}

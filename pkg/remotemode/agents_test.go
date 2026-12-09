@@ -452,6 +452,33 @@ func TestStreamSaysWhenItsBacklogIsCut(t *testing.T) {
 	}
 }
 
+// a new session (/clear, pi's /new) moves the transcript path: the stream ends without a reason, so the phone
+// reconnects and the new file's backlog replaces the old session's lines
+func TestStreamEndsWhenTheSessionChanges(t *testing.T) {
+	a := liveTestClaude("tab-a")
+	a.TranscriptPath = "C:/t/old.jsonl"
+	roster := liveTestScript(t, a)
+	agentsTestPoll(t, 20*time.Millisecond)
+	tail := agentsTestScriptTail(t)
+	sink := agentsTestNewSink()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- remoteStream(ctx, "tab-a", sink) }()
+	agentsTestRecv(t, tail.calls, "tail call")
+
+	roster.edit("tab-a", func(a *Agent) { a.TranscriptPath = "C:/t/new.jsonl" })
+	if err := agentsTestRecv(t, done, "stream end"); err != nil {
+		t.Errorf("stream = %v, want nil so the phone reconnects", err)
+	}
+	agentsTestRecv(t, tail.exited, "tail exit")
+	select {
+	case path := <-tail.calls:
+		t.Errorf("tailed %q in the ended stream", path)
+	default:
+	}
+}
+
 func TestStreamWithoutTranscriptWaits(t *testing.T) {
 	liveTestScript(t, liveTestClaude("tab-a"))
 	agentsTestPoll(t, 20*time.Millisecond)

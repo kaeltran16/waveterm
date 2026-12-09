@@ -381,6 +381,57 @@ func TestRetireAskOnResumeIgnoresOtherEvents(t *testing.T) {
 	}
 }
 
+// an exited session sends no working status, answer or clear, so its end must drop the block's pending ask
+// itself; an ask raised after that end belongs to the next session in the block
+func TestPublishEventDropsAskOnSessionEnd(t *testing.T) {
+	askTs := time.Now().UnixMilli()
+	cases := []struct {
+		name     string
+		endTs    int64
+		wantDrop bool
+	}{
+		{"end after the ask", askTs + 10, true},
+		{"end before the ask", askTs - 10, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oref := waveobj.MakeORef("block", uuid.NewString()).String()
+			setPendingAsk(t, oref, "ask-ended", askTs)
+			waiter := agentask.GlobalRegistry.RegisterWaiter("ask-ended")
+			publishEvent(context.Background(), wps.WaveEvent{
+				Event:  wps.Event_AgentStatus,
+				Scopes: []string{oref},
+				Data:   baseds.AgentStatusData{ORef: oref, State: baseds.AgentState_Idle, Hook: "SessionEnd", Ended: true, Agent: "claude", Ts: tc.endTs},
+			})
+			_, pending := agentask.GlobalRegistry.Get(oref)
+			if !tc.wantDrop {
+				if !pending {
+					t.Fatal("an ask raised after the end must stay pending")
+				}
+				return
+			}
+			if pending {
+				t.Fatal("an ended session's ask must be claimed out of the registry")
+			}
+			select {
+			case res := <-waiter:
+				if !res.Cancelled {
+					t.Fatalf("waiter must be cancelled, got %#v", res)
+				}
+			default:
+				t.Fatal("blocked --wait caller was left hanging")
+			}
+			events := wps.Broker.ReadEventHistory(wps.Event_AgentAsk, oref, 1)
+			if len(events) != 1 {
+				t.Fatalf("want one cleared event, got %d", len(events))
+			}
+			if got, ok := events[0].Data.(baseds.AgentAskData); !ok || !got.Cleared || got.AskId != "ask-ended" {
+				t.Fatalf("clear event = %#v", events[0].Data)
+			}
+		})
+	}
+}
+
 // the tail of run 24de67e0's t-3 worker: one assistant turn that asks and reads at once. The read gets its
 // result while the question dialog stays open.
 const (

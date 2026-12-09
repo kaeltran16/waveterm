@@ -102,6 +102,17 @@ func TestEmbeddedPiJudgeExtensionMatchesPackage(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPiSkillAndPromptMatchPackage(t *testing.T) {
+	for rel, got := range map[string]string{
+		"pi/skills/arc-dev/SKILL.md": piArcDevSkill,
+		"pi/prompts/arc-review.md":   piArcReviewPrompt,
+	} {
+		if got != readRepoFile(t, rel) {
+			t.Fatalf("the embedded copy of %s is stale\nrun: task sync:piartifacts", rel)
+		}
+	}
+}
+
 func TestEmbeddedPiControlExtensionMatchesPackage(t *testing.T) {
 	for rel, got := range map[string]string{
 		"pi/extensions/waveterm-control.ts":      piControlExtensionTemplate,

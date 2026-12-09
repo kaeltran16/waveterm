@@ -460,14 +460,15 @@ func withoutManagedHooks(group any) (any, bool) {
 	return gm, true
 }
 
-// managedHookAsync is whether Arc writes the (event, matcher, args) hook as a background one.
-func managedHookAsync(event, matcher, args string) bool {
-	for _, mh := range managedHooks {
-		if mh.Event == event && mh.Matcher == matcher && mh.Args == args {
-			return mh.Async
-		}
+// hookTimeout reads a hook's timeout: a float64 once settings.json is parsed, an int in a map built in memory.
+func hookTimeout(hm map[string]any) int {
+	switch t := hm["timeout"].(type) {
+	case float64:
+		return int(t)
+	case int:
+		return t
 	}
-	return false
+	return 0
 }
 
 // mergeAgentHooks returns a copy of existing with Arc's managed hook entries added or
@@ -654,7 +655,13 @@ func configIsHealthy(existing map[string]any, wantExe string, modDirs []string, 
 	if hooks == nil {
 		return false
 	}
-	count := 0
+	// the set must match the managed list exactly: a count alone reads an older build's same-size set,
+	// one hook swapped for another, as healthy and never rewrites it
+	type hookKey struct{ event, matcher, args string }
+	want := make(map[hookKey]managedHook, len(managedHooks))
+	for _, mh := range managedHooks {
+		want[hookKey{mh.Event, mh.Matcher, mh.Args}] = mh
+	}
 	for _, event := range managedEventScan(hooks) {
 		groups, _ := hooks[event].([]any)
 		for _, g := range groups {
@@ -676,16 +683,21 @@ func configIsHealthy(existing map[string]any, wantExe string, modDirs []string, 
 				if exe != wantExe {
 					return false
 				}
-				// a hook written before its async flag changed is rewritten, like one naming an old binary
 				matcher, _ := gm["matcher"].(string)
-				if async, _ := hm["async"].(bool); async != managedHookAsync(event, matcher, strings.TrimSpace(rest)) {
+				key := hookKey{event, matcher, strings.TrimSpace(rest)}
+				mh, ok := want[key]
+				if !ok {
+					return false // retired, misplaced, or a duplicate of one already seen
+				}
+				delete(want, key)
+				// a hook written before its async flag or timeout changed is rewritten, like one naming an old binary
+				if async, _ := hm["async"].(bool); async != mh.Async || hookTimeout(hm) != mh.Timeout {
 					return false
 				}
-				count++
 			}
 		}
 	}
-	if count != len(managedHooks) {
+	if len(want) != 0 {
 		return false
 	}
 	if !pluginDirsInclude(existing, modDirs) {
@@ -753,6 +765,12 @@ var arcThemeTemplate string
 
 //go:embed pi-judge-extension.ts
 var piJudgeExtensionTemplate string
+
+//go:embed pi-arc-dev-skill.md
+var piArcDevSkill string
+
+//go:embed pi-arc-review-prompt.md
+var piArcReviewPrompt string
 
 // piLookPath is a var so tests can simulate a machine with or without pi installed.
 var piLookPath = exec.LookPath
@@ -1055,14 +1073,28 @@ func installPiTheme(home string) error {
 	return nil
 }
 
-// arcPackageEntry is the settings.packages entry provisioning adds so pi loads the arc package
-// (extensions/skills/prompts/themes declared in the pi manifest).
-const arcPackageEntry = "git:github.com/kaeltran16/waveterm"
+// installPiSkillAndPrompt writes pi/'s arc-dev skill and arc-review prompt into the folders pi
+// auto-loads loose skills and prompts from. No-op when pi is absent; an unchanged file is left alone.
+func installPiSkillAndPrompt(home string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	agentDir := filepath.Join(home, ".pi", "agent")
+	if err := writeFileIfChanged(filepath.Join(agentDir, "skills", "arc-dev", "SKILL.md"), piArcDevSkill); err != nil {
+		return err
+	}
+	return writeFileIfChanged(filepath.Join(agentDir, "prompts", "arc-review.md"), piArcReviewPrompt)
+}
 
-// mergePiSettingsDefaults writes pi settings defaults only when keys are absent: the arc theme and
-// the arc package entry. provider/model/thinking defaults are deliberately not written (arc defines
-// no canonical values; pi's built-ins apply on fresh installs). Never clobbers existing values.
-// Returns what was installed and what was skipped for the idempotent report.
+// retiredArcPackageEntry is the settings.packages entry an older Arc added. It named the repo root,
+// so pi loaded a clone of Arc's skills frozen at `pi install` time and never the pi/ package, whose
+// extensions, theme, skill and prompt install-agent-hooks now writes as loose files.
+const retiredArcPackageEntry = "git:github.com/kaeltran16/waveterm"
+
+// mergePiSettingsDefaults writes the arc theme only when the key is absent, and drops
+// retiredArcPackageEntry from packages. provider/model/thinking defaults are deliberately not written
+// (arc defines no canonical values; pi's built-ins apply on fresh installs). Never clobbers existing
+// values. Returns what was installed and what was skipped for the idempotent report.
 func mergePiSettingsDefaults(home string) (installed []string, skipped []string, err error) {
 	path := filepath.Join(home, ".pi", "agent", "settings.json")
 	settings, err := claudemod.ReadSettings(path)
@@ -1075,11 +1107,19 @@ func mergePiSettingsDefaults(home string) (installed []string, skipped []string,
 	} else {
 		skipped = append(skipped, "theme")
 	}
-	if pkgs, _ := settings["packages"].([]any); !containsString(pkgs, arcPackageEntry) {
-		settings["packages"] = append(pkgs, arcPackageEntry)
-		installed = append(installed, "packages")
-	} else {
-		skipped = append(skipped, "packages")
+	if pkgs, _ := settings["packages"].([]any); containsString(pkgs, retiredArcPackageEntry) {
+		var kept []any
+		for _, p := range pkgs {
+			if s, ok := p.(string); !ok || s != retiredArcPackageEntry {
+				kept = append(kept, p)
+			}
+		}
+		if len(kept) == 0 {
+			delete(settings, "packages")
+		} else {
+			settings["packages"] = kept
+		}
+		fmt.Printf("removed %s from pi packages in %s\n", retiredArcPackageEntry, path)
 	}
 	out, merr := json.MarshalIndent(settings, "", "  ")
 	if merr != nil {
@@ -1207,6 +1247,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiTheme(home); err != nil {
+		return err
+	}
+	if err := installPiSkillAndPrompt(home); err != nil {
 		return err
 	}
 	if err := installPiJudgeExtension(home, wsh); err != nil {

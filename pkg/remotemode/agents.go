@@ -321,8 +321,9 @@ func streamKeyOf(a Agent) streamKey {
 }
 
 // remoteStream sends the agent, then its transcript backlog and appends beside a state poll that sends the
-// agent on each change. It returns ErrExited when the agent is gone, and nil when ctx ends; it never returns
-// while the tail is still running. A tail that ends on its own leaves the stream open.
+// agent on each change. It returns ErrExited when the agent is gone, and nil when ctx ends or the agent moves to
+// a new session's transcript; it never returns while the tail is still running. A tail that ends on its own
+// leaves the stream open.
 func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 	live, err := lookupLive(ctx, tab)
 	if err != nil {
@@ -337,7 +338,7 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 	}
 	tailDone := make(chan error, 1)
 	tailing := false
-	// the path the last tail read: one that ended is not started again on it, since it would end the same way
+	// the path the stream tails, once: one that ended is not started again, since it would end the same way
 	tailed := ""
 	defer func() {
 		if tailing {
@@ -348,8 +349,8 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 	poll := time.NewTicker(remoteStreamPoll)
 	defer poll.Stop()
 	for {
-		// a path that appears later (a session not yet written), or a new session's, starts the tail then
-		if !tailing && a.TranscriptPath != "" && a.TranscriptPath != tailed && TranscriptHook != nil {
+		// a path that appears later (a session not yet written) starts the tail then
+		if tailed == "" && a.TranscriptPath != "" && TranscriptHook != nil {
 			tailing = true
 			tailed = a.TranscriptPath
 			path := tailed
@@ -395,6 +396,11 @@ func remoteStream(ctx context.Context, tab string, sink StreamSink) error {
 				if err := sink.Agent(phoneAgent(a)); err != nil {
 					return err
 				}
+			}
+			// a new session's transcript: the phone drops a stream's lines only on reconnect, whose backlog
+			// replaces them, so end without a reason rather than append the new file under the old one
+			if tailed != "" && a.TranscriptPath != "" && a.TranscriptPath != tailed {
+				return nil
 			}
 		}
 	}
