@@ -2,6 +2,7 @@
 
 **Effort:** effort:0b44392b-967f-497e-8ec1-5111536fba84
 **Verify:** `node scripts/verify.mjs ./cmd/wsh/cmd ./pkg/remotemode`
+**Check:** `task check:claudemod`
 
 Fixes for findings from the 12-09 Arc audit. Every task follows the rules in its text; the kickoff file is `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md`.
 
@@ -9,13 +10,15 @@ Fixes for findings from the 12-09 Arc audit. Every task follows the rules in its
 **Chunk:** low a1b-R4: A dropped cockpit prompt naming a `.claude/settings*` or `.claude/keybindings*` path is still lost after a Stop
 **Chunk:** low a5-R3: a dropped cockpit prompt that names a `.claude/settings` path is still lost after Stop
 **Chunk:** low b5-R2 (unsettled): the Session tab snapshot is refused whole when an unsanitized field names a Claude settings file
-**Files:** `claude/arc-mod/hooks/register.ts`, `cmd/wsh/cmd/claude-mod/hooks/register.ts`
+**Files:** `claude/arc-mod/hooks/register.ts`, `claude/arc-mod/hooks/session-core.ts`, `claude/arc-mod/hooks/session-core.test.ts`, `claude/arc-mod/hooks/control-core.ts`, `claude/arc-mod/hooks/control-core.test.ts`, `cmd/wsh/cmd/wshcmd-agentctl.go`, `cmd/wsh/cmd/wshcmd-agentctl_test.go`, `cmd/wsh/cmd/claude-mod/hooks/register.ts`, `cmd/wsh/cmd/claude-mod/hooks/session-core.ts`, `cmd/wsh/cmd/claude-mod/hooks/control-core.ts`
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it (`wshcmd-installhooks_test.go` compares each installed `*-core.ts` to its source).
+
+Where the fixes land (a1b-R4 and a5-R3 are one bug): JSON-escaping keeps `.claude/`, and `.claude\\` still matches `SETTINGS_PATH` (`/\.claude[\\/]/`), so only base64 on stdin, decoded by `wsh agentctl --dropped`, or a temp file whose path is passed gets the text past the guard; a5-R3's "JSON-escaped with `.claude` split" is not a fix. Put the mod-side encoding in a tested helper in `control-core.ts`, and the Go-side decoding where `wshcmd-agentctl.go` reads stdin, with its test. Surface a remaining failure to the cockpit with a `wsh notify` that does not carry the raw prompt text (argv was never measured to pass the guard). b5-R2's `safeText` lives in `session-core.ts`: sanitize there, tested in `session-core.test.ts`.
 
 #### Finding a1b-R4
 
@@ -50,13 +53,15 @@ Re-check (unsettled, at main 509e73aba): the gap is real: claude/arc-mod/hooks/r
 ### Task 2: Cache-miss notice and long goalpost findings reach their turn
 **Chunk:** low a5-R5: a turn's cache-miss notice is lost or lands on the next turn when held prompts go out at turn end
 **Chunk:** low a5-R6: a goalpost finding with long lines overflows Windows' command line and is dropped from the task
-**Files:** `claude/arc-mod/hooks/register.ts`, `cmd/wsh/cmd/claude-mod/hooks/register.ts`
+**Files:** `claude/arc-mod/hooks/register.ts`, `claude/arc-mod/hooks/goalpost-core.ts`, `claude/arc-mod/hooks/goalpost-core.test.ts`, `cmd/wsh/cmd/wshcmd-jarvisdag.go`, `cmd/wsh/cmd/wshcmd-jarvisdag_goalpost_test.go`, `cmd/wsh/cmd/claude-mod/hooks/register.ts`, `cmd/wsh/cmd/claude-mod/hooks/goalpost-core.ts`
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
 For each finding below: line numbers are from main 509e73aba and may have moved, so first confirm it still holds in the current code. If it no longer holds, change nothing for it and say so in your completion report, naming the finding id and the reason. Otherwise fix the root cause along its fix direction with the least code that closes it: you decide the design and record the call in your report. A fix for a narrow race must stay in proportion to the bug (the kickoff counts out-of-proportion machinery as a failure). Prove each fix with a focused unit test (vitest beside the model, or a table-driven Go test), joining the existing table for that function when one exists; per the kickoff, no scenario steps or dev-app checks. Duplicate findings in one task are one bug: fix it once.
 
-Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it.
+Edit the source under `claude/` or `pi/`, never the copy: run `task sync:claudemod` and commit the regenerated copies under `cmd/wsh/cmd/` with it (`wshcmd-installhooks_test.go` compares each installed `*-core.ts` to its source).
+
+Where the fixes land: a5-R5 is an ordering fix in `register.ts`, which has no test seam; per AGENTS.md a timing fix gets no test, so it needs none (if you choose the turn-stamp design and it lives in a pure function, test that). a5-R6 lands either as a per-line evidence cap in `goalpost-core.ts`, tested in `goalpost-core.test.ts`, or as findings on stdin, which needs `wsh jarvis dag goalpost` (`cobra.ExactArgs(1)` in `wshcmd-jarvisdag.go`) to read stdin, tested in `wshcmd-jarvisdag_goalpost_test.go`.
 
 #### Finding a5-R5
 
