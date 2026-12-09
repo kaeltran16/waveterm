@@ -206,6 +206,20 @@ func TestCutForJudgeJudgedMessage(t *testing.T) {
 			wantSubject: "The earlier answer.",
 			wantUuid:    "a2",
 		},
+		{
+			name: "working and steered: a message typed mid-turn does not start a turn",
+			lines: []string{prompt, reply("a2", "m2", "The earlier answer."),
+				`{"type":"user","uuid":"u2","timestamp":"2026-12-02T10:01:00Z","message":{"role":"user","content":"UNFINISHED PROMPT"}}`,
+				`{"type":"assistant","uuid":"a4","timestamp":"2026-12-02T10:01:01Z","message":{"id":"m4","content":[{"type":"text","text":"Let me read the config first."}]}}`,
+				`{"type":"assistant","uuid":"a5","timestamp":"2026-12-02T10:01:02Z","message":{"id":"m4","content":[{"type":"tool_use","id":"t5","name":"Read","input":{"file_path":"config.json"}}]}}`,
+				`{"type":"user","uuid":"r5","timestamp":"2026-12-02T10:01:03Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t5","content":"CONFIG"}]}}`,
+				`{"type":"attachment","uuid":"q1","timestamp":"2026-12-02T10:01:04Z","attachment":{"type":"queued_command","prompt":"STEER","commandMode":"prompt","origin":{"kind":"human"}}}`,
+			},
+			working:     true,
+			wantText:    "The earlier answer.",
+			wantSubject: "The earlier answer.",
+			wantUuid:    "a2",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -368,6 +382,30 @@ func TestCutForJudgePi(t *testing.T) {
 			judged:  "# Fix the row filter\nJUDGED PROPOSAL",
 			kept:    []string{"why does the parser drop rows"},
 			gone:    []string{"SECOND PROMPT", "BASH RESULT 42", "MID TURN"},
+		},
+		{
+			name: "working and steered: the turn the steer joined is left out",
+			entries: []string{prompt, proposal, piMsg("user", `"content":"SECOND PROMPT"`),
+				piMsg("assistant", `"stopReason":"toolUse","content":[{"type":"text","text":"PROGRESS NOTE"},{"type":"toolCall","id":"t5","name":"read","arguments":{"path":"config.json"}}]`),
+				piMsg("toolResult", `"toolCallId":"t5","toolName":"read","isError":false,"content":[{"type":"text","text":"CONFIG RESULT"}]`),
+				piMsg("user", `"content":[{"type":"text","text":"STEER"}]`),
+				piMsg("assistant", `"stopReason":"toolUse","content":[{"type":"toolCall","id":"t6","name":"bash","arguments":{"command":"ls"}}]`),
+			},
+			working: true,
+			judged:  "# Fix the row filter\nJUDGED PROPOSAL",
+			kept:    []string{"why does the parser drop rows"},
+			gone:    []string{"SECOND PROMPT", "CONFIG RESULT", "STEER"},
+		},
+		{
+			name: "working after an aborted turn: the prompt after it starts the running turn",
+			entries: []string{prompt, piMsg("assistant", `"stopReason":"aborted","content":[{"type":"text","text":"# Fix the row filter\nJUDGED PROPOSAL"},{"type":"toolCall","id":"t7","name":"bash","arguments":{"command":"ls"}}]`),
+				piMsg("user", `"content":"SECOND PROMPT"`),
+				piMsg("assistant", `"stopReason":"toolUse","content":[{"type":"text","text":"MID TURN"},{"type":"toolCall","id":"t8","name":"bash","arguments":{"command":"ls"}}]`),
+			},
+			working: true,
+			judged:  "# Fix the row filter\nJUDGED PROPOSAL",
+			kept:    []string{"why does the parser drop rows"},
+			gone:    []string{"SECOND PROMPT", "MID TURN"},
 		},
 	}
 	for _, c := range cases {

@@ -19,10 +19,14 @@ const (
 
 // piJudgeMessage is the part of a pi message entry the cut reads.
 type piJudgeMessage struct {
-	Role    string          `json:"role"`
-	Content json.RawMessage `json:"content"`
-	IsError bool            `json:"isError"`
+	Role       string          `json:"role"`
+	Content    json.RawMessage `json:"content"`
+	IsError    bool            `json:"isError"`
+	StopReason string          `json:"stopReason"`
 }
+
+// piStopToolUse is the stop reason of an assistant message whose turn goes on with its tool calls.
+const piStopToolUse = "toolUse"
 
 type piJudgeBlock struct {
 	Type      string          `json:"type"`
@@ -42,7 +46,7 @@ func piCutForJudge(path string, working bool, budgetTokens int) (JudgeCut, error
 		return JudgeCut{}, err
 	}
 	if working {
-		branch = branch[:max(piLatestPromptIndex(branch), 0)]
+		branch = branch[:max(piTurnStartIndex(branch), 0)]
 	}
 	end, judged, ok := piJudgedMessage(branch)
 	if !ok {
@@ -52,13 +56,23 @@ func piCutForJudge(path string, working bool, budgetTokens int) (JudgeCut, error
 	return JudgeCut{Text: text, Tokens: len(text) / charsPerToken, Cwd: file.Header.Cwd, Judged: judged}, nil
 }
 
-func piLatestPromptIndex(branch []pisession.Entry) int {
-	for i := len(branch) - 1; i >= 0; i-- {
-		if pisession.UserText(branch[i].Message) != "" {
-			return i
+// piTurnStartIndex is the index of the prompt that opened the latest turn, -1 when none did. A user message after
+// an assistant message that stopped for tool use joined that running turn: pi persists a steer that way.
+func piTurnStartIndex(branch []pisession.Entry) int {
+	start, midTurn := -1, false
+	for i, e := range branch {
+		var m piJudgeMessage
+		if e.Type != piEntryMessage || json.Unmarshal(e.Message, &m) != nil {
+			continue
+		}
+		switch {
+		case m.Role == "assistant":
+			midTurn = m.StopReason == piStopToolUse
+		case !midTurn && pisession.UserText(e.Message) != "":
+			start = i
 		}
 	}
-	return -1
+	return start
 }
 
 // piJudgedMessage finds the last assistant message with text; end is its index, where the cut stops.
