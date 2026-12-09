@@ -267,6 +267,7 @@ tasks:
             - cmd: cp pi/extensions/waveterm-prose-core.ts cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate.ts cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate-core.ts cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd: cp pi/extensions/waveterm-mention.ts cmd/wsh/cmd/pi-mention-extension.ts
         sources:
             - pi/extensions/waveterm-status.ts
             - pi/themes/arc.json
@@ -277,6 +278,7 @@ tasks:
             - pi/extensions/waveterm-prose-core.ts
             - pi/extensions/waveterm-simplify-gate.ts
             - pi/extensions/waveterm-simplify-gate-core.ts
+            - pi/extensions/waveterm-mention.ts
         generates:
             - cmd/wsh/cmd/pi-status-extension.ts
             - cmd/wsh/cmd/arc-theme.json
@@ -287,6 +289,7 @@ tasks:
             - cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd/wsh/cmd/pi-mention-extension.ts
 
     sync:remoteweb:
         desc: Write the phone page's generated assets under pkg/remotemode/web/static (tokens.css from the @theme block, the woff2 fonts, the 256 px icon, projectors.js bundled from the cockpit's claude and pi projectors and its transcript layout, markdown.js bundled from the cockpit's markdown parser) from their single sources (generated, never hand-edited).
