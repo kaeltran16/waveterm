@@ -10,6 +10,7 @@ import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmS
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 
 // a change to one of these can move any test's outcome
 const FRONTEND_CONFIG = new Set(["package.json", "package-lock.json", "vitest.config.ts", "tsconfig.json"]);
@@ -390,25 +391,93 @@ function shardProcs(tmp, env) {
 }
 
 // capture runs cmd to its end and resolves to its exit status, its stdout, and its stdout and stderr as they
-// interleaved.
-function capture(cmd, args, opts) {
+// interleaved. Given limitMs, it kills cmd and every process under it at that limit and resolves with timedOut set.
+function capture(cmd, args, opts, limitMs = 0) {
     return new Promise((done) => {
         const stdout = [];
         const all = [];
+        let timedOut = false;
         const child = spawn(cmd, args, opts);
+        const timer =
+            limitMs > 0 &&
+            setTimeout(() => {
+                timedOut = true;
+                killTree(child);
+            }, limitMs);
         child.stdout.on("data", (c) => {
             stdout.push(c);
             all.push(c);
         });
         child.stderr.on("data", (c) => all.push(c));
-        child.on("error", (e) => done({ ok: false, stdout: "", output: `verify: could not run ${cmd}: ${e.message}\n` }));
-        child.on("close", (code) =>
-            done({ ok: code === 0, stdout: Buffer.concat(stdout).toString("utf8"), output: Buffer.concat(all).toString("utf8") })
-        );
+        child.on("error", (e) => {
+            clearTimeout(timer);
+            done({ ok: false, stdout: "", output: `verify: could not run ${cmd}: ${e.message}\n` });
+        });
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            done({ ok: code === 0 && !timedOut, timedOut, stdout: Buffer.concat(stdout).toString("utf8"), output: Buffer.concat(all).toString("utf8") });
+        });
     });
 }
 
-const VITEST = ["node_modules/vitest/vitest.mjs", "run"];
+// on Windows child.kill() ends only the child, leaving a forks pool's workers running and holding its pipes open
+function killTree(child) {
+    if (process.platform === "win32") {
+        spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)], { stdio: "ignore" });
+    } else {
+        child.kill("SIGKILL");
+    }
+}
+
+// a test result line of the verbose reporter, piped: " ✓ path/a.test.ts > suite > test 3ms"
+const VITEST_RESULT = /^ \S+ (\S+) > /;
+// the header of a test's console output: "stderr | path/a.test.ts > suite > test"
+const VITEST_LOG = /^(?:stdout|stderr) \| (\S+)/;
+const TEST_FILE = /^\S+\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+// unreportedFiles names, sorted, the test files that vitest list collected or that logged in the run, but for which
+// the run printed no test result: where a killed run was stuck.
+export function unreportedFiles(runOutput, listOutput) {
+    const lines = (text) => stripVTControlCharacters(text).split("\n").map((l) => l.replace(/\r$/, ""));
+    const reported = new Set();
+    const seen = new Set(lines(listOutput).map((l) => l.trim()).filter((l) => TEST_FILE.test(l)));
+    for (const line of lines(runOutput)) {
+        const result = line.match(VITEST_RESULT);
+        if (result) {
+            reported.add(result[1]);
+        }
+        const log = line.match(VITEST_LOG);
+        if (log) {
+            seen.add(log[1]);
+        }
+    }
+    return [...seen].filter((f) => !reported.has(f)).sort();
+}
+
+const VITEST_BIN = "node_modules/vitest/vitest.mjs";
+const VITEST = [VITEST_BIN, "run"];
+// matches go test's -test.timeout=10m: the suite takes ~1 min alone and Verify 250-310 s, so only a hang reaches it,
+// and it does so inside the engine's 20-minute Verify limit
+const VITEST_LIMIT_MS = 10 * 60 * 1000;
+// vitest list --filesOnly globs without importing a file: ~6 s
+const VITEST_LIST_LIMIT_MS = 60 * 1000;
+
+// reportVitestHang prints, as Verify's last lines (the engine keeps only their tail), where a killed vitest run was stuck.
+async function reportVitestHang(runOutput) {
+    const listed = await capture("node", [VITEST_BIN, "list", "--filesOnly"], {}, VITEST_LIST_LIMIT_MS);
+    if (!listed.ok) {
+        console.log(`verify: vitest list failed, so only files that logged can be named:\n${listed.output}`);
+    }
+    const files = unreportedFiles(runOutput, listed.stdout);
+    const limit = `${VITEST_LIMIT_MS / 60000} min`;
+    if (files.length === 0) {
+        console.log(`verify: vitest did not exit within ${limit} though every test file reported: it hung after its tests finished, likely an open handle in teardown`);
+        return;
+    }
+    console.log(files.join("\n"));
+    console.log(`verify: vitest did not exit within ${limit}; killed it; the ${files.length} test file(s) above never reported a result`);
+}
+
 const TSC = ["--stack-size=4000", "node_modules/typescript/lib/tsc.js", "--noEmit"];
 
 async function main(patterns) {
@@ -424,10 +493,13 @@ async function main(patterns) {
         let vitest;
         const goOk = await goTest(patterns, () => {
             console.log(`verify: node ${VITEST.join(" ")}, beside the rest of go test`);
-            vitest = capture("node", VITEST, {});
+            vitest = capture("node", VITEST, {}, VITEST_LIMIT_MS);
         });
         const tests = await vitest;
         process.stdout.write(tests.output);
+        if (tests.timedOut) {
+            await reportVitestHang(tests.output);
+        }
         if (!goOk || !tests.ok) {
             process.exit(1);
         }
