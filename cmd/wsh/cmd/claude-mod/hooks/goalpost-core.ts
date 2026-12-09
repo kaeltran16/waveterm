@@ -96,6 +96,8 @@ const CATEGORY_OF: Record<GoalpostRule, GoalpostCategory> = {
 };
 
 const SAMPLE = 3;
+// the findings reach wsh as one argument, and Windows caps a command line at 32,767 characters
+const LINE_CAP = 200;
 
 // ---------------------------------------------------------------- text helpers
 
@@ -112,6 +114,10 @@ function code(text: string): string {
         .split("\n")
         .filter((line) => !/^\s*(?:\/\/|#(?![!\[])|\/\*|\*|--|<!--)/.test(line))
         .join("\n");
+}
+
+function clip(line: string): string {
+    return line.length > LINE_CAP ? `${line.slice(0, LINE_CAP)}…` : line;
 }
 
 /** The lines of `after` that match `pattern` and were not in `before`, trimmed, at most a few. */
@@ -822,7 +828,9 @@ export function inspectChange(raw: FileChange, options: DetectOptions): Goalpost
         ...coverageFindings(change),
     ];
 
-    return all.filter((finding) => options.categories.has(CATEGORY_OF[finding.rule]));
+    return all
+        .filter((finding) => options.categories.has(CATEGORY_OF[finding.rule]))
+        .map((finding) => ({ ...finding, before: finding.before?.map(clip), after: finding.after?.map(clip) }));
 }
 
 /**

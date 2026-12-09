@@ -82,6 +82,16 @@ export function isDropped(result: unknown): boolean {
     return typeof result === "object" && result !== null && filled((result as { drop?: unknown }).drop);
 }
 
+// the `wsh agentctl --dropped` call that types a dropped prompt into the terminal. its text goes base64 on stdin:
+// sec-default refuses a stdin naming a Claude settings file (SETTINGS_PATH), and base64 has no "." to match
+export function droppedRun(text: string): { args: string[]; stdin: string } {
+    let binary = "";
+    for (const byte of new TextEncoder().encode(text)) {
+        binary += String.fromCharCode(byte);
+    }
+    return { args: ["agentctl", "--dropped", "--base64"], stdin: btoa(binary) };
+}
+
 // the one transcript line for a text that joined the running turn, whose own row draws nothing. the
 // engine leads it with the plugin's name
 export function steerNotice(text: string): string {

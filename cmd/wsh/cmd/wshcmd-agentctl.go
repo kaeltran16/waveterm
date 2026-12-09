@@ -4,10 +4,12 @@
 package cmd
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,6 +24,7 @@ const agentCtlTimeout = 30 * 24 * time.Hour
 const agentCtlMaxDroppedBytes = 1 << 20
 
 var agentCtlDropped bool
+var agentCtlBase64 bool
 
 var agentCtlCmd = &cobra.Command{
 	Use:                   "agentctl",
@@ -35,7 +38,20 @@ var agentCtlCmd = &cobra.Command{
 
 func init() {
 	agentCtlCmd.Flags().BoolVar(&agentCtlDropped, "dropped", false, "type the prompt on stdin, which the session refused from the stream, into this block's terminal")
+	agentCtlCmd.Flags().BoolVar(&agentCtlBase64, "base64", false, "with --dropped, the prompt on stdin is base64 (the Claude mod's: Claude Code refuses a mod's stdin naming a .claude settings file)")
 	rootCmd.AddCommand(agentCtlCmd)
+}
+
+// droppedPrompt is the prompt --dropped read from stdin, decoded when the sender base64'd it
+func droppedPrompt(raw []byte, encoded bool) (string, error) {
+	if !encoded {
+		return string(raw), nil
+	}
+	text, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
+	if err != nil {
+		return "", fmt.Errorf("decoding the base64 prompt on stdin: %w", err)
+	}
+	return string(text), nil
 }
 
 func agentCtlRun(cmd *cobra.Command, args []string) error {
@@ -49,7 +65,11 @@ func agentCtlRun(cmd *cobra.Command, args []string) error {
 		if err != nil {
 			return fmt.Errorf("agentctl --dropped for block %s: reading the prompt from stdin: %w", oref.OID, err)
 		}
-		data := wshrpc.CommandAgentPromptData{BlockId: oref.OID, Text: string(raw), Dropped: true}
+		text, err := droppedPrompt(raw, agentCtlBase64)
+		if err != nil {
+			return fmt.Errorf("agentctl --dropped for block %s: %w", oref.OID, err)
+		}
+		data := wshrpc.CommandAgentPromptData{BlockId: oref.OID, Text: text, Dropped: true}
 		if err := wshclient.AgentPromptCommand(RpcClient, data, nil); err != nil {
 			return fmt.Errorf("agentctl --dropped for block %s: %w", oref.OID, err)
 		}

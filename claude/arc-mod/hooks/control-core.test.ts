@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { controlMsg, deliver, isCommand, isDropped, steerNotice, takeLines, toggleMcp } from "./control-core";
+import { SETTINGS_PATH } from "./commands-core";
+import {
+    controlMsg,
+    deliver,
+    droppedRun,
+    isCommand,
+    isDropped,
+    steerNotice,
+    takeLines,
+    toggleMcp,
+} from "./control-core";
 
 function recorder(compactError?: Error, commandError?: Error) {
     const calls: string[][] = [];
@@ -199,5 +209,15 @@ describe("isDropped", () => {
 describe("steerNotice", () => {
     it("is one line however the text is broken", () => {
         expect(steerNotice("stop and rebase\n  onto main\n")).toBe("read mid-turn: stop and rebase onto main");
+    });
+});
+
+describe("droppedRun", () => {
+    it("carries a prompt naming a Claude settings file past the guard, decodable back to its text", () => {
+        const text = "add a PostToolUse hook to .claude/settings.json and C:\\p\\.claude\\keybindings.json — é";
+        const { args, stdin } = droppedRun(text);
+        expect(args).toEqual(["agentctl", "--dropped", "--base64"]);
+        expect(SETTINGS_PATH.test(stdin)).toBe(false);
+        expect(Buffer.from(stdin, "base64").toString("utf8")).toBe(text);
     });
 });

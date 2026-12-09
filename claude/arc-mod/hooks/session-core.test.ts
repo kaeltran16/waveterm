@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConnectAnswer } from "./session-core";
 import {
+    addError,
     claudeJsonPath,
     clearRefusal,
     connectorName,
@@ -10,6 +11,7 @@ import {
     newRefusals,
     noteRefusal,
     sessionSkills,
+    SETTINGS_NAMED,
 } from "./session-core";
 
 const command = (name: string, plugin?: string) => ({
@@ -246,5 +248,21 @@ describe("held refusals", () => {
         noteRefusal(held, "siem-portal", "not found", 10000);
         expect(liveRefusals(held, 1000 + HOLD)).toEqual({ "siem-portal": { reason: "not found", at: 10000 } });
         expect(liveRefusals(held, 10000 + HOLD)).toBeUndefined();
+    });
+
+    it("leaves out a reason that names a Claude settings file, keeping the refusal", () => {
+        const held = newRefusals();
+        noteRefusal(held, "github", "invalid config in C:\\Users\\me\\.claude\\settings.json", 1000);
+        expect(liveRefusals(held, 2000)).toEqual({ github: { reason: SETTINGS_NAMED, at: 1000 } });
+    });
+});
+
+describe("addError", () => {
+    it("joins a part's messages, leaving out one that names a Claude settings file", () => {
+        const errors: Record<string, string> = {};
+        addError(errors, "mcp.connect", "github: timed out");
+        addError(errors, "mcp.connect", "siem: bad entry in /home/me/.claude/settings.local.json");
+        addError(errors, "usage", "no session");
+        expect(errors).toEqual({ "mcp.connect": `github: timed out\n${SETTINGS_NAMED}`, usage: "no session" });
     });
 });
