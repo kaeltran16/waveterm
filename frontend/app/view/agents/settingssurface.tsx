@@ -40,6 +40,7 @@ import { syncClaudeApiKeyActive } from "./claudeapikeystore";
 import {
     coerceFontSize,
     coerceScrollback,
+    coerceStartupSurface,
     DEFAULT_STARTUP_SURFACE,
     startupSurfaceAtom,
     startupSurfaceOptions,
@@ -130,7 +131,8 @@ function useRowBindings(sections: SettingSectionDef[]) {
     const [overrides, setOverrides] = useAtom(themeOverridesAtom);
     const [sans, setSans] = useAtom(fontSansAtom);
     const [mono, setMono] = useAtom(fontMonoAtom);
-    const [startup, setStartup] = useAtom(startupSurfaceAtom);
+    const [storedStartup, setStartup] = useAtom(startupSurfaceAtom);
+    const startup = coerceStartupSurface(storedStartup);
     const [rail, setRail] = useAtom(railVisibleAtom);
     const [viewDefault, setViewDefault] = useAtom(defaultViewModeAtom);
     const [flags, setFlags] = useAtom(naFlagsAtom);
@@ -922,7 +924,8 @@ function FontsSection() {
 }
 
 function GeneralSection() {
-    const [startup, setStartup] = useAtom(startupSurfaceAtom);
+    const [storedStartup, setStartup] = useAtom(startupSurfaceAtom);
+    const startup = coerceStartupSurface(storedStartup);
     const [railVisible, setRailVisible] = useAtom(railVisibleAtom);
     const [viewDefault, setViewDefault] = useAtom(defaultViewModeAtom);
     const options = startupSurfaceOptions();

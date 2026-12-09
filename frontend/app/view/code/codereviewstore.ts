@@ -12,22 +12,25 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { atom, type PrimitiveAtom } from "jotai";
-import { debounce } from "throttle-debounce";
 import {
     addComment,
     clearProject,
-    parseStoredReviews,
     projectComments,
     reanchor,
     removeComment,
     reviewHandoffLine,
     reviewMarkdown,
     selectionLines,
-    storedReviewsJson,
     type ReviewComment,
-    type Reviews,
 } from "./codereview";
-import { codeDraftsAtom, codeFileAtom, codeProjectAtom, codeViewModeAtom, draftKey } from "./codestore";
+import {
+    codeDraftsAtom,
+    codeFileAtom,
+    codeProjectAtom,
+    codeReviewsAtom,
+    codeViewModeAtom,
+    draftKey,
+} from "./codestore";
 import { showsSourceEditor } from "./codeviewmode";
 
 export interface CommentDraft {
@@ -37,36 +40,7 @@ export interface CommentDraft {
     anchor: string;
 }
 
-const REVIEWS_STORAGE_KEY = "code.reviews";
-// a comment save must not wait on a write, and a burst of deletes needs only the last one
-const REVIEWS_PERSIST_MS = 500;
-
-function readStoredReviews(): Reviews {
-    try {
-        return parseStoredReviews(window.localStorage.getItem(REVIEWS_STORAGE_KEY));
-    } catch {
-        return new Map(); // no localStorage: a restricted webview, or vitest's node
-    }
-}
-
-function writeStoredReviews(r: Reviews): void {
-    try {
-        window.localStorage.setItem(REVIEWS_STORAGE_KEY, storedReviewsJson(r));
-    } catch (e) {
-        console.warn("[code] review comments were not persisted", e);
-    }
-}
-
-export const codeReviewsAtom = atom<Reviews>(readStoredReviews()) as PrimitiveAtom<Reviews>;
-const persistReviewsSoon = debounce(REVIEWS_PERSIST_MS, () => writeStoredReviews(globalStore.get(codeReviewsAtom)));
-globalStore.sub(codeReviewsAtom, persistReviewsSoon);
-// a reload inside the debounce window would otherwise drop the last comment
-if (typeof window !== "undefined") {
-    window.addEventListener("pagehide", () => {
-        persistReviewsSoon.cancel();
-        writeStoredReviews(globalStore.get(codeReviewsAtom));
-    });
-}
+export { codeReviewsAtom };
 export const codeCommentDraftAtom = atom<CommentDraft | null>(null) as PrimitiveAtom<CommentDraft | null>;
 // a draft names its file by relative path only: another checkout of the same repository has that path too, and
 // would take the draft (anchor and lines read from this one's file) as its own

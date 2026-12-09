@@ -12,10 +12,16 @@ export const DEFAULT_STARTUP_SURFACE: SurfaceKey = "cockpit";
 
 export const startupSurfaceAtom = atomWithStorage<SurfaceKey>("cockpit.startup.surface", DEFAULT_STARTUP_SURFACE);
 
-// A persisted "activity" (the retired surface) coerces to "sessions" — its successor. Callers that seed
-// surfaceAtom from the stored value must route through this so a stale key never renders a blank surface.
-export function coerceStartupSurface(k: SurfaceKey | "activity"): SurfaceKey {
-    return (k as string) === "activity" ? "sessions" : (k as SurfaceKey);
+const KNOWN_SURFACES = new Set<string>([...SURFACE_ORDER, "settings", "setup"]);
+
+// A persisted "activity" (the retired surface) coerces to "sessions", its successor; any other key the
+// shell does not render (a retired "radar") falls back to the default. Callers that seed surfaceAtom from
+// the stored value must route through this so a stale key never renders a blank surface.
+export function coerceStartupSurface(k: string): SurfaceKey {
+    if (k === "activity") {
+        return "sessions";
+    }
+    return KNOWN_SURFACES.has(k) ? (k as SurfaceKey) : DEFAULT_STARTUP_SURFACE;
 }
 
 // Surfaces offered as a startup choice: the numbered workflow set minus "agent" (it needs a live

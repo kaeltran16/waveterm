@@ -59,6 +59,7 @@ describe("filterEvents", () => {
             "lead-wake-failed",
             "lead-exited",
             "interrupted",
+            "land-held",
         ]) {
             expect(ATTENTION_KINDS.has(kind), kind).toBe(true);
         }
@@ -123,6 +124,15 @@ describe("eventClickTarget", () => {
             kind: "dag-task",
             taskId: "t-6",
         });
+    });
+
+    it.each([
+        ["task-merge-failed", "merge"],
+        ["task-escalated", "dag-task"],
+        ["task-skipped", "dag-task"],
+        ["task-goalpost", "dag-task"],
+    ])("routes %s to the %s target", (kind, target) => {
+        expect(eventClickTarget(ev(kind, { taskid: "t-7" }))).toEqual({ kind: target, taskId: "t-7" });
     });
 
     it("routes child completion to the child run", () => {

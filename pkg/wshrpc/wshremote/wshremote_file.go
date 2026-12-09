@@ -390,12 +390,6 @@ func (impl *ServerImpl) RemoteFileMoveCommand(ctx context.Context, data wshrpc.C
 		return fmt.Errorf("cannot parse destination URI %q: %w", srcUri, err)
 	}
 	destPathCleaned := filepath.Clean(wavebase.ExpandHomeDirSafe(destConn.Path))
-	_, err = os.Stat(destPathCleaned)
-	if err == nil {
-		return fmt.Errorf("destination %q already exists", destUri)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("cannot stat destination %q: %w", destUri, err)
-	}
 
 	srcConn, err := connparse.ParseURIAndReplaceCurrentHost(ctx, srcUri)
 	if err != nil {
@@ -407,6 +401,16 @@ func (impl *ServerImpl) RemoteFileMoveCommand(ctx context.Context, data wshrpc.C
 	}
 
 	srcPathCleaned := filepath.Clean(wavebase.ExpandHomeDirSafe(srcConn.Path))
+	destInfo, err := os.Stat(destPathCleaned)
+	if err == nil {
+		// on a case-insensitive filesystem a case-only rename finds the source itself at the destination
+		srcInfo, srcErr := os.Stat(srcPathCleaned)
+		if srcErr != nil || !os.SameFile(srcInfo, destInfo) {
+			return fmt.Errorf("destination %q already exists", destUri)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot stat destination %q: %w", destUri, err)
+	}
 	err = os.Rename(srcPathCleaned, destPathCleaned)
 	if err != nil {
 		return fmt.Errorf("cannot move file %q to %q: %w", srcPathCleaned, destPathCleaned, err)

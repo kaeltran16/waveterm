@@ -9,22 +9,26 @@ const listFiles = vi.fn();
 const fileInfo = vi.fn();
 const fileDelete = vi.fn();
 const fileMkdir = vi.fn();
+const fileCreate = vi.fn();
 const fileMove = vi.fn();
 const listWorktrees = vi.fn();
 const fileRead = vi.fn();
 const fileWrite = vi.fn();
 const listBranches = vi.fn();
 const divergence = vi.fn();
+const gitGrep = vi.fn();
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: {
         ListBranchesCommand: (...a: any[]) => listBranches(...a),
         GitDivergenceCommand: (...a: any[]) => divergence(...a),
         GitListFilesCommand: (...a: any[]) => listFiles(...a),
+        GitGrepCommand: (...a: any[]) => gitGrep(...a),
         GitChangesCommand: async () => ({ statusz: "", numstat: "" }),
         GitListWorktreesCommand: (...a: any[]) => listWorktrees(...a),
         FileInfoCommand: (...a: any[]) => fileInfo(...a),
         FileDeleteCommand: (...a: any[]) => fileDelete(...a),
         FileMkdirCommand: (...a: any[]) => fileMkdir(...a),
+        FileCreateCommand: (...a: any[]) => fileCreate(...a),
         FileMoveCommand: (...a: any[]) => fileMove(...a),
         FileReadCommand: (...a: any[]) => fileRead(...a),
         FileWriteCommand: (...a: any[]) => fileWrite(...a),
@@ -40,7 +44,8 @@ vi.mock("@/app/view/agents/projectsstore", async (importOriginal) => {
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { atom } from "jotai";
 import { EMPTY_HISTORY, push } from "./codehistory";
-import { codeSearchModeAtom } from "./codesearchstore";
+import { DEFAULT_SEARCH_OPTS } from "./codesearchopts";
+import { codeSearchModeAtom, codeSearchTitleAtom, runSearch } from "./codesearchstore";
 import {
     codeBodyPhase,
     codeCursorAtom,
@@ -56,6 +61,7 @@ import {
     codeMutateErrorAtom,
     codePendingJumpAtom,
     codeProjectAtom,
+    codeReviewsAtom,
     codeSaveAtom,
     codeSessionDirsAtom,
     codeStaleAtom,
@@ -68,6 +74,7 @@ import {
     draftKey,
     editDraft,
     ensureIndex,
+    goToDefinition,
     goToLine,
     isCurrentPick,
     lastCodeProjectAtom,
@@ -330,6 +337,28 @@ describe("createEntry", () => {
         expect(globalStore.get(codeExpandedAtom).has("src/fresh")).toBe(true);
         expect(globalStore.get(codeCursorAtom)).toBe("src/fresh");
     });
+
+    // the index omits gitignored files and anything written since it loaded, and NTFS matches a case variant
+    it("refuses a file that already exists on disk without writing it", async () => {
+        seedSession(["src/a.ts"]);
+        fileInfo.mockResolvedValueOnce({ size: 12 });
+
+        await createEntry("", ".env", false);
+
+        expect(fileCreate).not.toHaveBeenCalled();
+        expect(globalStore.get(codeMutateErrorAtom)).toMatch(/\.env.*already exists/);
+    });
+
+    it("creates a file that does not exist yet", async () => {
+        seedSession(["src/a.ts"]);
+        fileInfo.mockResolvedValueOnce({ notfound: true });
+        fileCreate.mockResolvedValue(undefined);
+
+        await createEntry("src", "new.ts", false);
+
+        expect(fileCreate).toHaveBeenCalledTimes(1);
+        expect(globalStore.get(codeMutateErrorAtom)).toBeNull();
+    });
 });
 
 describe("renamePath", () => {
@@ -341,6 +370,30 @@ describe("renamePath", () => {
         await renamePath("src/fresh", "renamed");
 
         expect([...globalStore.get(codeSessionDirsAtom)].sort()).toEqual(["keep", "src/renamed", "src/renamed/inner"]);
+    });
+
+    it("review comments follow a rename, other projects' comments stay", async () => {
+        const project = seedSession(["src/a.ts"]);
+        const c = (id: string, path: string) => ({ id, path, startLine: 1, endLine: 1, anchor: "", note: "n" });
+        globalStore.set(
+            codeReviewsAtom,
+            new Map([
+                [project.path, [c("1", "src/util.ts"), c("2", "src/util.ts.bak"), c("3", "src/util.ts/x")]],
+                ["C:\\repos\\other", [c("4", "src/util.ts")]],
+            ])
+        );
+        fileMove.mockResolvedValue(undefined);
+
+        await renamePath("src/util.ts", "helpers.ts");
+
+        const reviews = globalStore.get(codeReviewsAtom);
+        expect(reviews.get(project.path)?.map((x) => x.path)).toEqual([
+            "src/helpers.ts",
+            "src/util.ts.bak",
+            "src/helpers.ts/x",
+        ]);
+        expect(reviews.get("C:\\repos\\other")?.map((x) => x.path)).toEqual(["src/util.ts"]);
+        globalStore.set(codeReviewsAtom, new Map());
     });
 });
 
@@ -727,5 +780,52 @@ describe("jumps", () => {
         expect(globalStore.get(codeCursorAtom)).toBe("docs/x");
         expect([...globalStore.get(codeExpandedAtom)]).toEqual(expect.arrayContaining(["src", "docs", "docs/x"]));
         expect(globalStore.get(codeSearchModeAtom)).toBe("files");
+    });
+});
+
+describe("goToDefinition", () => {
+    const model = { surfaceAtom: atom("code") } as unknown as AgentsViewModel;
+    const oneHit = { matches: [{ path: "src/def.ts", line: 3, text: "function foo() {" }] };
+
+    beforeEach(() => {
+        fileInfo.mockResolvedValue({ size: 2, mimetype: "text/plain", modtime: 2 });
+        fileRead.mockResolvedValue({ data64: btoa("x\n") });
+    });
+
+    afterEach(() => {
+        globalStore.set(codePendingJumpAtom, null);
+        globalStore.set(codeSearchTitleAtom, null);
+    });
+
+    it("jumps to its one hit", async () => {
+        seedSession(["src/a.ts", "src/def.ts"]);
+        gitGrep.mockResolvedValue(oneHit);
+
+        expect(await goToDefinition(model, "foo", "ts")).toBe(false);
+
+        expect(globalStore.get(codeFileAtom)).toMatchObject({ kind: "text", path: "src/def.ts" });
+    });
+
+    // whatever the user did while the grep was out is what they want now; the late answer is dropped
+    it.each([
+        ["a search", () => runSearch(globalStore.get(codeProjectAtom)!, "q", DEFAULT_SEARCH_OPTS)],
+        ["a file open", () => openPath("README.md")],
+        ["a newer lookup", () => goToDefinition(model, "bar", "ts")],
+    ])("a result landing after %s is dropped", async (_name, moveOn) => {
+        seedSession(["src/a.ts", "src/def.ts", "README.md"]);
+        for (const outcome of ["hit", "error"] as const) {
+            const late = deferred<unknown>();
+            gitGrep.mockReturnValueOnce(late.promise).mockResolvedValue({ matches: [] });
+            const lookup = goToDefinition(model, "foo", "ts");
+            await moveOn();
+            const file = globalStore.get(codeFileAtom);
+            const title = globalStore.get(codeSearchTitleAtom);
+
+            late.resolve(outcome === "hit" ? oneHit : Promise.reject(new Error("grep timed out")));
+            await lookup;
+
+            expect(globalStore.get(codeFileAtom)).toBe(file);
+            expect(globalStore.get(codeSearchTitleAtom)).toBe(title);
+        }
     });
 });

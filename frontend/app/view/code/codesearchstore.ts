@@ -44,6 +44,12 @@ const GREP_RPC_TIMEOUT_MS = 20_000;
 // guards a slow search against a newer one, same pattern as codestore's index and file loads
 const current = { token: "" };
 
+// counts searches run, so a lookup that greps on its own (go to definition) can tell one ran meanwhile
+let searchesRun = 0;
+export function searchCount(): number {
+    return searchesRun;
+}
+
 export function grepProject(projectPath: string, query: string, opts: SearchOpts): Promise<CommandGitGrepRtnData> {
     return RpcApi.GitGrepCommand(TabRpcClient, grepData(projectPath, query, opts), { timeout: GREP_RPC_TIMEOUT_MS });
 }
@@ -55,9 +61,11 @@ export async function runSearch(
     title: string | null = null
 ): Promise<void> {
     const q = query.trim();
+    searchesRun++;
     globalStore.set(codeSearchInvalidAtom, false);
     globalStore.set(codeSearchTitleAtom, title);
     if (q === "") {
+        current.token = "";
         globalStore.set(codeSearchAtom, { kind: "idle" });
         return;
     }

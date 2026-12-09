@@ -172,7 +172,8 @@ async function findPartialPath(raw: string, dir: string | null, current: () => b
     }
     try {
         const list = await RpcApi.GitListFilesCommand(TabRpcClient, { cwd: dir });
-        const rel = current() ? uniqueSuffixMatch(raw, list?.files ?? []) : null;
+        // a cut list may hide another file ending the same way, so its one hit is not unique
+        const rel = current() && !list?.truncated ? uniqueSuffixMatch(raw, list?.files ?? []) : null;
         return rel == null ? null : resolvePeekPath(rel, dir, "");
     } catch {
         return null;
