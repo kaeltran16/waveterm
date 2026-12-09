@@ -6,9 +6,11 @@ import {
     MAX_DIFF_FILES,
     MAX_DIFF_LINES,
     SIMPLIFY_PROMPT_MARKER,
+    commitNumstatArgs,
     computeDiffHash,
     decideGate,
     diffComplexity,
+    hasSimplifyCommand,
     isComplex,
     isExcludedPath,
     isSimplifyReviewPrompt,
@@ -35,8 +37,23 @@ describe("waveterm-simplify-gate-core", () => {
         });
 
         it("finds a commit in a compound command", () => {
-            expect(parseCommitCommand("git add . && git commit -m y")).toEqual({});
             expect(parseCommitCommand("cd foo && git commit")).toEqual({});
+        });
+
+        it.each([
+            ["git commit -a -m x", { all: true }],
+            ["git commit --all", { all: true }],
+            ["git commit -am x", { all: true }],
+            ["git commit -n -m x", { noVerify: true }],
+            ["git commit --no-verify", { noVerify: true }],
+            ["git commit -anm x", { all: true, noVerify: true }],
+            ["git commit -mand", {}], // -m takes the rest of the bundle as its value
+            ["git commit -m x && git push --no-verify", {}],
+            ["git add . && git commit -m y", { chainedStage: true }],
+            ["git add -A ; git -C ../o commit -m y", { repoDir: "../o", chainedStage: true }],
+            ["git status && git commit -m y", {}],
+        ])("reads the commit's flags in %s", (command, want) => {
+            expect(parseCommitCommand(command)).toEqual(want);
         });
 
         it("rejects non-commit git commands", () => {
@@ -76,6 +93,7 @@ describe("waveterm-simplify-gate-core", () => {
             expect(isExcludedPath("pnpm-lock.yaml")).toBe(true);
             expect(isExcludedPath("yarn.lock")).toBe(true);
             expect(isExcludedPath("Cargo.lock")).toBe(true);
+            expect(isExcludedPath("bun.lockb")).toBe(true);
             expect(isExcludedPath("go.sum")).toBe(true);
             expect(isExcludedPath("frontend/types/gotypes.d.ts")).toBe(true);
             expect(isExcludedPath("frontend/app/store/wshclientapi.ts")).toBe(true);
@@ -88,6 +106,9 @@ describe("waveterm-simplify-gate-core", () => {
             expect(isExcludedPath("pkg/wshclient/wshclient.go")).toBe(false);
             expect(isExcludedPath("distro/foo.ts")).toBe(false);
             expect(isExcludedPath("blockchain.go")).toBe(false);
+            expect(isExcludedPath("pkg/x/file-lock.go")).toBe(false);
+            expect(isExcludedPath("frontend/lock-screen.tsx")).toBe(false);
+            expect(isExcludedPath("lock.ts")).toBe(false);
         });
     });
 
@@ -125,28 +146,66 @@ describe("waveterm-simplify-gate-core", () => {
     describe("decideGate", () => {
         const complexity = { lines: 60, files: 2 };
         const diffHash = "abc";
+        const base = {
+            complexity,
+            hasVerifyFlag: false,
+            stampHash: null,
+            diffHash,
+            simplifyAvailable: true,
+            runAgent: false,
+        };
 
         it("lets small diffs through without evidence", () => {
-            expect(decideGate({ complexity: { lines: 5, files: 1 }, hasVerifyFlag: false, stampHash: null, diffHash }).block).toBe(false);
+            expect(decideGate({ ...base, complexity: { lines: 5, files: 1 } }).block).toBe(false);
         });
 
         it("blocks complex diffs without a matching stamp", () => {
-            const r = decideGate({ complexity, hasVerifyFlag: false, stampHash: null, diffHash });
+            const r = decideGate(base);
             expect(r.block).toBe(true);
             expect(r.reason).toContain("/simplify");
             expect(r.reason).toContain("60");
         });
 
         it("passes complex diffs with a matching stamp", () => {
-            expect(decideGate({ complexity, hasVerifyFlag: false, stampHash: diffHash, diffHash }).block).toBe(false);
+            expect(decideGate({ ...base, stampHash: diffHash }).block).toBe(false);
         });
 
         it("blocks when the stamp covers a different diff", () => {
-            expect(decideGate({ complexity, hasVerifyFlag: false, stampHash: "other", diffHash }).block).toBe(true);
+            expect(decideGate({ ...base, stampHash: "other" }).block).toBe(true);
         });
 
         it("honors the --no-verify override without evidence", () => {
-            expect(decideGate({ complexity, hasVerifyFlag: true, stampHash: null, diffHash }).block).toBe(false);
+            expect(decideGate({ ...base, hasVerifyFlag: true }).block).toBe(false);
+        });
+
+        it("fails open when the session has no /simplify to run", () => {
+            expect(decideGate({ ...base, simplifyAvailable: false }).block).toBe(false);
+        });
+
+        it("skips a run's agent, whose commit the task reviewer judges", () => {
+            expect(decideGate({ ...base, runAgent: true }).block).toBe(false);
+        });
+    });
+
+    describe("hasSimplifyCommand", () => {
+        it.each([
+            [[{ name: "simplify", source: "extension" }], true],
+            [[{ name: "/simplify" }], true],
+            [[{ name: "review" }, { name: "simplify-all" }], false],
+            [[], false],
+            [undefined, false],
+        ])("finds /simplify in %j", (commands, want) => {
+            expect(hasSimplifyCommand(commands)).toBe(want);
+        });
+    });
+
+    describe("commitNumstatArgs", () => {
+        it.each([
+            [{}, ["diff", "--cached", "--numstat"]],
+            [{ all: true }, ["diff", "--numstat", "HEAD"]],
+            [{ chainedStage: true }, null],
+        ])("sizes %j by its own scope", (commit, want) => {
+            expect(commitNumstatArgs(commit)).toEqual(want);
         });
     });
 
