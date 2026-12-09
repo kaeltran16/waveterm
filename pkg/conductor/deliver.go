@@ -47,6 +47,7 @@ var (
 		return rs != nil && rs.ShellProcStatus == blockcontroller.Status_Running
 	}
 	sendLine    = orchestrate.SendToSession
+	typeLine    = orchestrate.TypeToSession
 	sendCompact = compactSession
 )
 
@@ -78,6 +79,9 @@ type sessionState struct {
 	compactResumed bool
 	// booting marks a session started again whose prompt has not opened its turn yet: typed text would be lost in it
 	booting bool
+	// personHeld is the person's box lines held while it boots or compacts, typed at its prompt so the harness reads
+	// them as the person's own; in memory only, like booting
+	personHeld []string
 	// busy is the busy mark last written to the block, nil before this process wrote one
 	busy *bool
 	// shareCheck is where the check of a finished compaction's share stands
@@ -146,9 +150,10 @@ func post(ctx context.Context, effortOID, line string) {
 }
 
 // Message takes a message for the conductor in the tab when typing it would lose it: a stopped conductor resumes its own
-// session with it, and one a line has just resumed is owed it like a line. taken is false for a session that takes typed
-// text, which the caller delivers to. On an error nothing was sent.
-func Message(ctx context.Context, tabId, text string) (taken bool, err error) {
+// session with it, and one a line has just resumed is owed it like a line, or, for the person's own, held to be typed at
+// its prompt. taken is false for a session that takes typed text, which the caller delivers to. On an error nothing was
+// sent.
+func Message(ctx context.Context, tabId, text string, person bool) (taken bool, err error) {
 	oid, blockId := conductorOfStatus(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String())
 	if oid == "" {
 		return false, fmt.Errorf("tab %s holds no conductor", tabId)
@@ -159,6 +164,10 @@ func Message(ctx context.Context, tabId, text string) (taken bool, err error) {
 	if sessionRunning(blockId) {
 		if !st.booting && !st.compactResumed {
 			return false, nil
+		}
+		if person {
+			st.personHeld = append(st.personHeld, text)
+			return true, nil
 		}
 		if err := owe(ctx, oid, text); err != nil {
 			return false, err
@@ -240,9 +249,9 @@ func promptState(state string) bool {
 }
 
 // deliverLocked hands the conductor what it is owed: the lines joined into one message when it is at its prompt, a
-// resume of its own session with them when its process is stopped, nothing while it boots or works. When freshDue, a fresh
-// session in its tab carries them instead. When compactDue, a compaction goes first, typed or as the resume's message,
-// and the lines wait for it to finish. Lines leave Pending only once handed over. It reports whether it found nothing
+// resume of its own session with them when its process is stopped, nothing while it boots or works. The person's held
+// lines are typed at its prompt before any of that. When freshDue, a fresh session in its tab carries them instead.
+// When compactDue, a compaction goes first, typed or as the resume's message, and the lines wait for it to finish. Lines leave Pending only once handed over. It reports whether it found nothing
 // to do.
 func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	e, err := effortstore.Get(ctx, effortOID)
@@ -275,7 +284,13 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	}
 	st := stateOf(s.blockId)
 	if st.booting || st.compactSent != 0 || !s.atPrompt() {
-		return len(lines) == 0 && st.compactSent == 0
+		return len(lines) == 0 && len(st.personHeld) == 0 && st.compactSent == 0
+	}
+	// the person's lines go as typed at this prompt would have; Arc's wait for the next one
+	if len(st.personHeld) > 0 {
+		typeLine(s.blockId, strings.Join(st.personHeld, "\n"))
+		st.personHeld = nil
+		return false
 	}
 	// a compaction would free nothing, so none goes before the fresh session
 	if freshDue(a, st) {

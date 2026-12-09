@@ -250,7 +250,8 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 // oweIdle owes a conductor at its prompt with no run and no worker of its own live the idle line, once per idle
 // stretch: something of its own seen live, or another line delivered, arms it again.
 func oweIdle(ctx context.Context, oid string, s *session, st *sessionState) {
-	if st.compactSent != 0 || !s.atPrompt() {
+	// the person's held lines are work given to it, as owed lines are
+	if st.compactSent != 0 || len(st.personHeld) > 0 || !s.atPrompt() {
 		return
 	}
 	if workerRunning(ctx, s.tabId) || runLive(ctx, oid) {

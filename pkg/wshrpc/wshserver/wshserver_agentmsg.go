@@ -549,7 +549,7 @@ func (ws *WshServer) AgentPromptCommand(ctx context.Context, data wshrpc.Command
 		return nil
 	}
 	if pb.ConductorTab != "" {
-		taken, err := messageConductor(ctx, pb.ConductorTab, text)
+		taken, err := messageConductor(ctx, pb.ConductorTab, text, data.Person)
 		if err != nil {
 			return fmt.Errorf("messaging conductor %s: %w: nothing was sent", pb.ConductorTab, err)
 		}

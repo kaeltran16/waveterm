@@ -26,12 +26,13 @@ import (
 const typedCompact = "compact"
 
 // fakes stands in for the processes: a block runs while the test says so and its block is armed, so a stop the code
-// makes reads as stopped and a resume as running. typed is what reached the session, in order; started the prompt each
-// process start (a first start or a resume) ran with.
+// makes reads as stopped and a resume as running. typed is what reached the session, in order; keyed what was typed
+// into its terminal as the person's own; started the prompt each process start (a first start or a resume) ran with.
 type fakes struct {
 	mu       sync.Mutex
 	running  map[string]bool
 	typed    []string
+	keyed    []string
 	started  []string
 	root     string
 	resumeCh chan string
@@ -43,13 +44,18 @@ func fake(t *testing.T) *fakes {
 	t.Cleanup(effortstore.UseRootForTest(f.root))
 	t.Cleanup(memgate.SetStoreDirForTest(t.TempDir()))
 	t.Cleanup(memgate.SetFreeForTest(func() (uint64, error) { return ^uint64(0), nil }))
-	prevRunning, prevLine, prevCompact := sessionRunning, sendLine, sendCompact
+	prevRunning, prevLine, prevType, prevCompact := sessionRunning, sendLine, typeLine, sendCompact
 	sessionRunning = func(blockId string) bool {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		return f.running[blockId] && armed(t, blockId)
 	}
 	sendLine = func(_ string, text string) { f.record(text) }
+	typeLine = func(_ string, text string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.keyed = append(f.keyed, text)
+	}
 	sendCompact = func(string) { f.record(typedCompact) }
 	t.Cleanup(agentworker.SetStartForTest(func(_ context.Context, _, blockId string) error {
 		prompt := blockMeta(t, blockId).GetStringList(waveobj.MetaKey_CmdArgs)
@@ -61,7 +67,7 @@ func fake(t *testing.T) *fakes {
 		return nil
 	}))
 	t.Cleanup(func() {
-		sessionRunning, sendLine, sendCompact = prevRunning, prevLine, prevCompact
+		sessionRunning, sendLine, typeLine, sendCompact = prevRunning, prevLine, prevType, prevCompact
 		mu.Lock()
 		clear(sessions)
 		mu.Unlock()
@@ -79,6 +85,12 @@ func (f *fakes) typedLines() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.typed)
+}
+
+func (f *fakes) keyedLines() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.keyed)
 }
 
 func (f *fakes) startPrompts() []string {
@@ -504,7 +516,7 @@ func TestMessageToAStoppedConductorResumesItsSession(t *testing.T) {
 	free := uint64(0)
 	t.Cleanup(memgate.SetFreeForTest(func() (uint64, error) { return free, nil }))
 
-	if _, err := Message(ctx, c.tabId, "try the other parser"); err == nil || !strings.Contains(err.Error(), "memory is short") {
+	if _, err := Message(ctx, c.tabId, "try the other parser", true); err == nil || !strings.Contains(err.Error(), "memory is short") {
 		t.Fatalf("err = %v, want the refused start's", err)
 	}
 	if got := c.pending(t); len(got) != 0 || len(f.startPrompts()) != 0 {
@@ -512,7 +524,7 @@ func TestMessageToAStoppedConductorResumesItsSession(t *testing.T) {
 	}
 
 	free = ^uint64(0)
-	if taken, err := Message(ctx, c.tabId, "try the other parser"); err != nil || !taken {
+	if taken, err := Message(ctx, c.tabId, "try the other parser", true); err != nil || !taken {
 		t.Fatalf("taken %v, %v; want the message resumed with", taken, err)
 	}
 	if got := f.startPrompts(); !slices.Equal(got, []string{"try the other parser"}) {
@@ -523,27 +535,35 @@ func TestMessageToAStoppedConductorResumesItsSession(t *testing.T) {
 	}
 }
 
-// a line that resumed the conductor first leaves it booting: the message waits for the prompt after that turn
+// a line that resumed the conductor first leaves it booting: the message waits for the prompt after that turn, then
+// is typed as the person's own when it is theirs, and goes as Arc's lines do when not
 func TestMessageToAConductorALineResumedWaitsForItsPrompt(t *testing.T) {
+	const msg = "try the other parser"
 	for _, tc := range []struct {
 		name, startHook string // pi names no hook on its session start
-	}{{"claude", baseds.AgentHook_SessionStart}, {"pi", ""}} {
+		person          bool
+		streamed, keyed []string
+	}{
+		{"claude", baseds.AgentHook_SessionStart, true, nil, []string{msg}},
+		{"pi", "", true, nil, []string{msg}},
+		{"not from the person", baseds.AgentHook_SessionStart, false, []string{msg}, nil},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := fake(t)
 			c := f.conductor(t, false)
 			ctx := context.Background()
 			Post(ctx, c.oid, unblockedLine)
 
-			if taken, err := Message(ctx, c.tabId, "try the other parser"); err != nil || !taken {
+			if taken, err := Message(ctx, c.tabId, msg, tc.person); err != nil || !taken {
 				t.Fatalf("taken %v, %v; want the message owed", taken, err)
 			}
 			c.status(t, baseds.AgentState_Idle, tc.startHook, time.Now())
 			sessionTick(ctx)
-			if got := f.typedLines(); len(got) != 0 {
-				t.Fatalf("typed %q into a session still booting", got)
+			if got, keyed := f.typedLines(), f.keyedLines(); len(got) != 0 || len(keyed) != 0 {
+				t.Fatalf("sent %q and typed %q into a session still booting", got, keyed)
 			}
 			c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now().Add(time.Millisecond))
-			if taken, err := Message(ctx, c.tabId, "and the docs"); err != nil || taken {
+			if taken, err := Message(ctx, c.tabId, "and the docs", tc.person); err != nil || taken {
 				t.Fatalf("taken %v, %v; want a message to a session at work left to the caller", taken, err)
 			}
 			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(2*time.Millisecond))
@@ -551,8 +571,11 @@ func TestMessageToAConductorALineResumedWaitsForItsPrompt(t *testing.T) {
 			if got := f.startPrompts(); !slices.Equal(got, []string{unblockedLine}) {
 				t.Errorf("started %q, want the session started once, for the line", got)
 			}
-			if got := f.typedLines(); !slices.Equal(got, []string{"try the other parser"}) {
-				t.Errorf("typed %q, want the message once", got)
+			if got := f.typedLines(); !slices.Equal(got, tc.streamed) {
+				t.Errorf("sent %q, want %q", got, tc.streamed)
+			}
+			if got := f.keyedLines(); !slices.Equal(got, tc.keyed) {
+				t.Errorf("typed %q, want %q", got, tc.keyed)
 			}
 		})
 	}
@@ -565,7 +588,7 @@ func TestMessageToAConductorCutOffMidTurnKeepsItsRestartOwed(t *testing.T) {
 	c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
 	f.setRunning(c.blockId, false)
 
-	if _, err := Message(context.Background(), c.tabId, "try the other parser"); err != nil {
+	if _, err := Message(context.Background(), c.tabId, "try the other parser", true); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.pending(t); !slices.Equal(got, []string{lineRestarted}) {
