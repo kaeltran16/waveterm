@@ -14,10 +14,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
+	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/minijudge"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -32,21 +34,29 @@ const (
 )
 
 // seedJudgeAgent inserts a workspace holding a tab whose agent block runs harness in cwd with a transcript of its
-// own session. It returns the tab, the block and the session id.
+// own session: on the block as claude's hook records it, in its status alone as pi's extension reports it. It returns
+// the tab, the block and the session id.
 func seedJudgeAgent(t *testing.T, ctx context.Context, harness, cwd string) (string, string, string) {
 	t.Helper()
 	tabId, blockId, session := uuid.NewString(), uuid.NewString(), uuid.NewString()
+	transcript := cwd + "/" + session + ".jsonl"
+	blockMeta := waveobj.MetaMapType{waveobj.MetaKey_CmdCwd: cwd}
+	if harness != "pi" {
+		blockMeta[waveobj.MetaKey_AgentTranscriptPath] = transcript
+	}
 	for _, obj := range []waveobj.WaveObj{
 		&waveobj.Workspace{OID: uuid.NewString(), TabIds: []string{tabId}},
 		&waveobj.Tab{OID: tabId, BlockIds: []string{blockId}, Meta: waveobj.MetaMapType{waveobj.MetaKey_SessionAgent: harness}},
-		&waveobj.Block{OID: blockId, ParentORef: "tab:" + tabId, Meta: waveobj.MetaMapType{
-			waveobj.MetaKey_AgentTranscriptPath: cwd + "/" + session + ".jsonl",
-			waveobj.MetaKey_CmdCwd:              cwd,
-		}},
+		&waveobj.Block{OID: blockId, ParentORef: "tab:" + tabId, Meta: blockMeta},
 	} {
 		if err := wstore.DBInsert(ctx, obj); err != nil {
 			t.Fatalf("DBInsert: %v", err)
 		}
+	}
+	if harness == "pi" {
+		oref := blockORef(blockId)
+		publishEvent(ctx, wps.WaveEvent{Event: wps.Event_AgentStatus, Scopes: []string{oref}, Persist: 1, Data: baseds.AgentStatusData{
+			ORef: oref, State: baseds.AgentState_Idle, Agent: harness, TranscriptPath: transcript, Ts: time.Now().UnixMilli()}})
 	}
 	return tabId, blockId, session
 }
@@ -61,9 +71,9 @@ func stubArmJudge(t *testing.T) *[]judgeSession {
 }
 
 type cutCall struct {
-	path    string
-	working bool
-	budget  int
+	path, runtime string
+	working       bool
+	budget        int
 }
 
 // stubCut makes the transcript cut return cut and err, and records each call.
@@ -71,8 +81,8 @@ func stubCut(t *testing.T, cut agentsessions.JudgeCut, err error) *[]cutCall {
 	t.Helper()
 	var calls []cutCall
 	oldCut, oldWorking := cutForJudge, judgeAgentWorking
-	cutForJudge = func(path string, working bool, budget int) (agentsessions.JudgeCut, error) {
-		calls = append(calls, cutCall{path, working, budget})
+	cutForJudge = func(path, runtime string, working bool, budget int) (agentsessions.JudgeCut, error) {
+		calls = append(calls, cutCall{path, runtime, working, budget})
 		return cut, err
 	}
 	judgeAgentWorking = func(context.Context, string, string) bool { return true }
@@ -117,7 +127,7 @@ func TestJudgeStartRefusals(t *testing.T) {
 	armed := stubArmJudge(t)
 	stubCut(t, agentsessions.JudgeCut{}, agentsessions.ErrNoFinishedTurn)
 	cwd := t.TempDir()
-	_, piBlock, piSession := seedJudgeAgent(t, ctx, "pi", cwd)
+	_, codexBlock, codexSession := seedJudgeAgent(t, ctx, "codex", cwd)
 	_, busyBlock, busySession := seedJudgeAgent(t, ctx, "claude", cwd)
 	saveJudge(t, &wshrpc.JudgeRecord{Id: uuid.NewString(), Session: busySession, State: wshrpc.JudgeState_Checking})
 	_, freshBlock, freshSession := seedJudgeAgent(t, ctx, "claude", cwd)
@@ -131,7 +141,7 @@ func TestJudgeStartRefusals(t *testing.T) {
 	}{
 		{"a judge still reading", busyBlock, busySession, wshrpc.CommandJudgeStartData{}, judgeBusyLine},
 		{"a judge still reading, again", busyBlock, busySession, wshrpc.CommandJudgeStartData{Again: true}, judgeBusyLine},
-		{"a pi agent", piBlock, piSession, wshrpc.CommandJudgeStartData{}, "Claude"},
+		{"an agent with no transcript cut", codexBlock, codexSession, wshrpc.CommandJudgeStartData{}, judgeUnsupportedLine},
 		{"no finished turn", freshBlock, freshSession, wshrpc.CommandJudgeStartData{}, agentsessions.ErrNoFinishedTurn.Error()},
 		{"again with no judge", freshBlock, freshSession, wshrpc.CommandJudgeStartData{Again: true}, judgeNoVerdictLine},
 		{"again with only a failed judge", failedBlock, failedSession, wshrpc.CommandJudgeStartData{Again: true}, judgeNoVerdictLine},
@@ -154,37 +164,41 @@ func TestJudgeStartRefusals(t *testing.T) {
 }
 
 func TestJudgeStartWritesTheRecordAndCut(t *testing.T) {
-	ctx := context.Background()
-	armed := stubArmJudge(t)
-	cwd := t.TempDir()
-	tabId, blockId, session := seedJudgeAgent(t, ctx, "claude", cwd)
-	cut := agentsessions.JudgeCut{Text: "user: why is ingest slow?", Tokens: 6, Cwd: cwd + "/sub",
-		Judged: agentsessions.JudgedMessage{Uuid: "msg-9", Text: "## Three targeted fixes\n...", Subject: "Three targeted fixes", Ts: 1234}}
-	calls := stubCut(t, cut, nil)
+	for _, harness := range []string{"claude", "pi"} {
+		t.Run(harness, func(t *testing.T) {
+			ctx := context.Background()
+			armed := stubArmJudge(t)
+			cwd := t.TempDir()
+			tabId, blockId, session := seedJudgeAgent(t, ctx, harness, cwd)
+			cut := agentsessions.JudgeCut{Text: "user: why is ingest slow?", Tokens: 6, Cwd: cwd + "/sub",
+				Judged: agentsessions.JudgedMessage{Uuid: "msg-9", Text: "## Three targeted fixes\n...", Subject: "Three targeted fixes", Ts: 1234}}
+			calls := stubCut(t, cut, nil)
 
-	rec, err := (&WshServer{}).JudgeStartCommand(ctx, wshrpc.CommandJudgeStartData{BlockId: blockId, Line: "look at the bench"})
-	if err != nil {
-		t.Fatalf("JudgeStartCommand: %v", err)
-	}
-	if len(*calls) != 1 || (*calls)[0] != (cutCall{cwd + "/" + session + ".jsonl", true, minijudge.BudgetTokens}) {
-		t.Fatalf("cut calls = %+v, want one on the block's transcript, mid-turn, with the budget", *calls)
-	}
-	stored := listJudges(t, session)
-	if len(stored) != 1 || stored[0].Id != rec.Id {
-		t.Fatalf("stored %+v, want the returned record", stored)
-	}
-	got := stored[0]
-	if got.State != wshrpc.JudgeState_Picking || got.BlockId != blockId || got.Line != "look at the bench" ||
-		got.JudgedUuid != "msg-9" || got.JudgedText != cut.Judged.Text || got.JudgedTs != 1234 ||
-		got.Subject != "Three targeted fixes" || got.CutTokens != 6 || got.Model != minijudge.Model || got.AskedTs == 0 {
-		t.Fatalf("record = %+v", got)
-	}
-	if text, err := minijudge.ReadCut(session, rec.Id); err != nil || text != cut.Text {
-		t.Fatalf("stored cut = %q, %v", text, err)
-	}
-	want := judgeSession{Session: session, Id: rec.Id, TabId: tabId, Cwd: cut.Cwd}
-	if len(*armed) != 1 || (*armed)[0] != want {
-		t.Fatalf("armed %+v, want %+v", *armed, want)
+			rec, err := (&WshServer{}).JudgeStartCommand(ctx, wshrpc.CommandJudgeStartData{BlockId: blockId, Line: "look at the bench"})
+			if err != nil {
+				t.Fatalf("JudgeStartCommand: %v", err)
+			}
+			if len(*calls) != 1 || (*calls)[0] != (cutCall{cwd + "/" + session + ".jsonl", harness, true, minijudge.BudgetTokens}) {
+				t.Fatalf("cut calls = %+v, want one on the block's transcript, its runtime, mid-turn, with the budget", *calls)
+			}
+			stored := listJudges(t, session)
+			if len(stored) != 1 || stored[0].Id != rec.Id {
+				t.Fatalf("stored %+v, want the returned record", stored)
+			}
+			got := stored[0]
+			if got.State != wshrpc.JudgeState_Picking || got.BlockId != blockId || got.Line != "look at the bench" ||
+				got.JudgedUuid != "msg-9" || got.JudgedText != cut.Judged.Text || got.JudgedTs != 1234 ||
+				got.Subject != "Three targeted fixes" || got.CutTokens != 6 || got.Model != minijudge.Model || got.AskedTs == 0 {
+				t.Fatalf("record = %+v", got)
+			}
+			if text, err := minijudge.ReadCut(session, rec.Id); err != nil || text != cut.Text {
+				t.Fatalf("stored cut = %q, %v", text, err)
+			}
+			want := judgeSession{Session: session, Id: rec.Id, TabId: tabId, Cwd: cut.Cwd, Harness: harness}
+			if len(*armed) != 1 || (*armed)[0] != want {
+				t.Fatalf("armed %+v, want %+v", *armed, want)
+			}
+		})
 	}
 }
 
@@ -235,12 +249,12 @@ func TestJudgeLaunchRecordsTheRun(t *testing.T) {
 	ctx := context.Background()
 	launched := stubLaunchBrainstormSession(t, "run-7", nil)
 	cwd := t.TempDir()
-	tabId, blockId, session := seedJudgeAgent(t, ctx, "claude", cwd)
+	tabId, blockId, session := seedJudgeAgent(t, ctx, "pi", cwd)
 	rec := &wshrpc.JudgeRecord{Id: uuid.NewString(), Session: session, BlockId: blockId, State: wshrpc.JudgeState_Picking,
 		Subject: "three targeted fixes", Line: "look at the bench"}
 	saveJudge(t, rec)
 
-	if err := launchJudgeRun(ctx, judgeSession{Session: session, Id: rec.Id, TabId: tabId, Cwd: cwd}); err != nil {
+	if err := launchJudgeRun(ctx, judgeSession{Session: session, Id: rec.Id, TabId: tabId, Cwd: cwd, Harness: "pi"}); err != nil {
 		t.Fatalf("launchJudgeRun: %v", err)
 	}
 	if len(*launched) != 1 {
@@ -250,7 +264,7 @@ func TestJudgeLaunchRecordsTheRun(t *testing.T) {
 	cutPath, _ := minijudge.CutPath(session, rec.Id)
 	pickPath, _ := minijudge.PickPath(session, rec.Id)
 	if s.Role != jarvis.UsageRole_MiniJudge || s.Route != (waveobj.RoutePin{Runtime: "claude", Model: "opus"}) ||
-		s.Lead != "claude:"+session || s.Tree != cwd || s.ChannelId == "" || s.WorkspaceId == "" {
+		s.Lead != "pi:"+session || s.Tree != cwd || s.ChannelId == "" || s.WorkspaceId == "" {
 		t.Fatalf("launched %+v", s)
 	}
 	for _, want := range []string{cutPath, pickPath, rec.Line} {

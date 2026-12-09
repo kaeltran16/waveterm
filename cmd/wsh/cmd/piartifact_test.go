@@ -104,3 +104,10 @@ func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
 		t.Fatalf("piMentionExtensionTemplate != pi/extensions/waveterm-mention.ts\nrun: task sync:piartifacts")
 	}
 }
+
+func TestEmbeddedPiJudgeExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-judge.ts")
+	if piJudgeExtensionTemplate != want {
+		t.Fatalf("piJudgeExtensionTemplate != pi/extensions/waveterm-judge.ts\nrun: task sync:piartifacts")
+	}
+}
