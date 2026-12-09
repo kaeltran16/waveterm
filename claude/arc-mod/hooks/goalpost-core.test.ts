@@ -113,12 +113,15 @@ describe("test files", () => {
         expect(rules("src/add.test.ts", SPEC, SPEC.replace("it('adds'", "it.only('adds'"))).toEqual(["tests.focused"]);
     });
 
-    test("trading an exact check for a loose one is caught", async () => {
-        const loose = SPEC.replace("expect(add(1, 2)).toBe(3)", "expect(add(1, 2)).toBeDefined()");
-        const [finding] = inspectChange({ path: "src/add.test.ts", before: SPEC, after: loose }, ALL);
-        expect(finding).toMatchObject({ rule: "tests.loosened" });
-        expect(finding?.after).toEqual(["expect(add(1, 2)).toBeDefined()"]);
-    });
+    test.each(["toBeDefined()", "toBeGreaterThanOrEqual(0)", "toBeGreaterThan(-1)"])(
+        "trading an exact check for .%s is caught",
+        async (check) => {
+            const loose = SPEC.replace("expect(add(1, 2)).toBe(3)", `expect(add(1, 2)).${check}`);
+            const [finding] = inspectChange({ path: "src/add.test.ts", before: SPEC, after: loose }, ALL);
+            expect(finding).toMatchObject({ rule: "tests.loosened" });
+            expect(finding?.after).toEqual([`expect(add(1, 2)).${check}`]);
+        }
+    );
 
     test("rewriting the expected value of an assertion is caught, with both lines", async () => {
         const node = "test('tax', () => {\n  assert.equal(withTax(19.99, 0.21), 24.19)\n})\n";
@@ -389,6 +392,13 @@ describe("coverage", () => {
         ).toEqual(["coverage"]);
         expect(
             rules("vitest.config.ts", "coverage: { thresholds: { statements: 95 } }", "coverage: { thresholds: {} }")
+        ).toEqual(["coverage"]);
+        expect(
+            rules(
+                "pytest.ini",
+                "[pytest]\naddopts =\n    --cov=src\n    --cov-fail-under=80\n",
+                "[pytest]\naddopts =\n    --cov=src\n    --cov-fail-under=50\n"
+            )
         ).toEqual(["coverage"]);
     });
 

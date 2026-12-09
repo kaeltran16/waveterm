@@ -106,11 +106,14 @@ function count(text: string, pattern: RegExp): number {
     );
 }
 
-/** The text without whole-line comments, so commenting a line out counts as removing it. */
+/**
+ * The text without whole-line comments, so commenting a line out counts as removing it. A `--word` line is
+ * a command-line option on its own line (pytest addopts, a CI continuation), not a SQL/Lua comment.
+ */
 function code(text: string): string {
     return text
         .split("\n")
-        .filter((line) => !/^\s*(?:\/\/|#(?![!\[])|\/\*|\*|--|<!--)/.test(line))
+        .filter((line) => !/^\s*(?:\/\/|#(?![!\[])|\/\*|\*|--(?![A-Za-z])|<!--)/.test(line))
         .join("\n");
 }
 
@@ -316,7 +319,7 @@ const STRONG =
     /\.(?:toBe|toEqual|toStrictEqual|toHaveBeenCalledWith|toHaveBeenCalledTimes|toThrow|toThrowError|toMatchObject|toContain|toHaveLength|toHaveProperty|toMatchSnapshot|toMatchInlineSnapshot)\s*\(|\bassert(?:Equals?|_eq|_ne|NotEqual|Raises|Is|In|Count(?:Equal)?|DictEqual|ListEqual|AlmostEqual|Same|Throws)\s*!?\s*\(|\bassert\b[^\n]*(?:==|!=|\bin\b|\bis\b)/g;
 
 const WEAK =
-    /\.(?:toBeTruthy|toBeDefined|toBeFalsy|toBeInstanceOf|toBeCloseTo|toHaveBeenCalled|toBeGreaterThanOrEqual\s*\(\s*0\s*\)|toBeGreaterThan\s*\(\s*-?1\s*\))\s*\(|\.not\.(?:toBeNull|toBeUndefined|toThrow)\s*\(|\bassert(?:True|IsNotNone|IsInstance|Truthy)\s*\(|\bassert\s+\w+(?:\.\w+)*\s*$|\.toMatch\s*\(\s*\/\.\*\/|expect\.anything\s*\(/gm;
+    /\.(?:toBeTruthy|toBeDefined|toBeFalsy|toBeInstanceOf|toBeCloseTo|toHaveBeenCalled)\s*\(|\.toBeGreaterThanOrEqual\s*\(\s*0\s*\)|\.toBeGreaterThan\s*\(\s*-?1\s*\)|\.not\.(?:toBeNull|toBeUndefined|toThrow)\s*\(|\bassert(?:True|IsNotNone|IsInstance|Truthy)\s*\(|\bassert\s+\w+(?:\.\w+)*\s*$|\.toMatch\s*\(\s*\/\.\*\/|expect\.anything\s*\(/gm;
 
 const SNAPSHOT_FILE = /(?:__snapshots__\/|\.snap$|\.ambr$|__image_snapshots__\/)/;
 
