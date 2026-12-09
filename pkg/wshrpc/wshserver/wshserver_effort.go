@@ -5,6 +5,7 @@ package wshserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"slices"
@@ -223,7 +224,19 @@ func linkSessionToEffort(ctx context.Context, sourceBlock string, effortOID stri
 	}
 }
 
+// EffortDeleteCommand deletes an effort. An autonomous one leaves autonomy first: its conductor would otherwise run
+// on with nothing to feed, gate or stop it.
 func (ws *WshServer) EffortDeleteCommand(ctx context.Context, data wshrpc.CommandEffortDeleteData) error {
+	e, err := effortstore.Get(ctx, data.EffortOID)
+	if err != nil && !errors.Is(err, wstore.ErrNotFound) {
+		return err
+	}
+	if e != nil && e.Autonomy != nil {
+		// ErrState: it left autonomy, or went, meanwhile
+		if _, err := leaveAutonomy(ctx, e.OID); err != nil && !errors.Is(err, effortauto.ErrState) {
+			return err
+		}
+	}
 	return effortstore.Delete(ctx, data.EffortOID)
 }
 

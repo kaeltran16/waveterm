@@ -2,11 +2,14 @@ package wshserver
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 func cleanupEffort(t *testing.T, oid string) {
@@ -278,5 +281,24 @@ func TestEffortSelfLinkRejectedAcrossIDForms(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "EC-BAD-PARENT") {
 			t.Fatalf("link %s --parent %s: want EC-BAD-PARENT, got %v", c[0], c[1], err)
 		}
+	}
+}
+
+// deleting an autonomous initiative stops its conductor, which nothing would feed, gate or stop once the record went
+func TestEffortDeleteClosesAnAutonomousInitiativesConductor(t *testing.T) {
+	ctx := context.Background()
+	stubConductor(t, nil)
+	e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 1)
+	tabId := strings.TrimPrefix(e.Autonomy.Conductor, "tab:")
+	seedWorkspace(t, tabId)
+
+	if err := (&WshServer{}).EffortDeleteCommand(ctx, wshrpc.CommandEffortDeleteData{EffortOID: e.OID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := effortstore.Get(ctx, e.OID); !errors.Is(err, wstore.ErrNotFound) {
+		t.Fatalf("after delete: get err = %v, want not found", err)
+	}
+	if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, tabId); tab != nil {
+		t.Fatalf("the conductor's tab %s stayed open", tabId)
 	}
 }
