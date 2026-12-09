@@ -52,15 +52,25 @@ func CaptureRunDispatch(ctx context.Context, run *waveobj.Run) error {
 // captureRunDossier creates the dossier, references the run, and commits. Returns the dossier id.
 // Takes an explicit vault so tests exercise it against a fixture vault.
 func captureRunDossier(ctx context.Context, v *wavevault.Vault, run *waveobj.Run) (string, error) {
-	id, hash, err := jarvisdossier.CreateDossier(v, jarvisdossier.DossierFacts{
-		Ticket:     runTicket(ctx, run),
-		Objective:  run.Goal,
-		Confidence: "med",
-	})
+	facts := jarvisdossier.DossierFacts{Ticket: runTicket(ctx, run), Objective: run.Goal, Confidence: "med"}
+	id := jarvisdossier.DossierID(facts)
+	refs := []string{"run-" + run.OID}
+	var hash string
+	existing, err := jarvisdossier.LoadDossier(v.Retriever(wavevault.Scope{Collections: []string{wavevault.CollTasks}}), id)
+	switch {
+	case err != nil:
+		id, hash, err = jarvisdossier.CreateDossier(v, facts)
+	case existing.Objective == run.Goal:
+		// the same goal dispatched again is the same work: link the run to its dossier
+		refs, hash = append(existing.Refs, refs...), existing.Hash
+	default:
+		// the id is length-bounded, so a different goal can share it; the run's short id keeps them apart
+		id, hash, err = jarvisdossier.CreateDossierAs(v, id+"-"+run.OID[:min(8, len(run.OID))], facts)
+	}
 	if err != nil {
 		return "", err
 	}
-	if _, err := jarvisdossier.SetRefs(v, id, []string{"run-" + run.OID}, hash); err != nil {
+	if _, err := jarvisdossier.SetRefs(v, id, refs, hash); err != nil {
 		return id, err
 	}
 	if err := v.Commit(ctx, "jarvis: capture dossier for run "+run.OID); err != nil {
