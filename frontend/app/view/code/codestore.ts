@@ -50,6 +50,7 @@ import { outlineOf } from "./codeoutline";
 import { cleanPathInput, pathErrorMessage, statPathError, validatePathInput } from "./codepathinput";
 import type { PendingJump } from "./codependingjump";
 import { pruneRecent, pushRecent } from "./coderecents";
+import { parseStoredReviews, storedReviewsJson, type Reviews } from "./codereview";
 import { DEFAULT_SEARCH_OPTS, type SearchOpts } from "./codesearchopts";
 import {
     codeSearchModeAtom,
@@ -58,6 +59,7 @@ import {
     grepProject,
     resetSearch,
     runSearch,
+    searchCount,
     showSearch,
     type SearchState,
 } from "./codesearchstore";
@@ -168,6 +170,39 @@ if (typeof window !== "undefined") {
     window.addEventListener("pagehide", () => {
         persistDraftsSoon.cancel();
         writeStoredDrafts(globalStore.get(codeDraftsAtom));
+    });
+}
+
+const REVIEWS_STORAGE_KEY = "code.reviews";
+// a comment save must not wait on a write, and a burst of deletes needs only the last one
+const REVIEWS_PERSIST_MS = 500;
+
+function readStoredReviews(): Reviews {
+    try {
+        return parseStoredReviews(window.localStorage.getItem(REVIEWS_STORAGE_KEY));
+    } catch {
+        return new Map(); // no localStorage: a restricted webview, or vitest's node
+    }
+}
+
+function writeStoredReviews(r: Reviews): void {
+    try {
+        window.localStorage.setItem(REVIEWS_STORAGE_KEY, storedReviewsJson(r));
+    } catch (e) {
+        console.warn("[code] review comments were not persisted", e);
+    }
+}
+
+// Review comments live here rather than in codereviewstore, which imports this module: a rename carries
+// their paths (carryRename) the way it carries drafts and history.
+export const codeReviewsAtom = atom<Reviews>(readStoredReviews()) as PrimitiveAtom<Reviews>;
+const persistReviewsSoon = debounce(REVIEWS_PERSIST_MS, () => writeStoredReviews(globalStore.get(codeReviewsAtom)));
+globalStore.sub(codeReviewsAtom, persistReviewsSoon);
+// a reload inside the debounce window would otherwise drop the last comment
+if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", () => {
+        persistReviewsSoon.cancel();
+        writeStoredReviews(globalStore.get(codeReviewsAtom));
     });
 }
 export const codeSaveAtom = atom<SaveState>({ kind: "idle" }) as PrimitiveAtom<SaveState>;
@@ -283,7 +318,8 @@ export function draftKey(project: CodeProject, rel: string): string {
 const indexCache = new Map<string, CodeIndex>();
 
 // guards a slow load against a newer one, same pattern as filesstore.ts
-const current = { indexToken: "", fileToken: "", statusToken: "", headToken: "", worktreesToken: "" };
+// navSeq: bumped by every file open and definition lookup, so a slow lookup can tell the user moved on
+const current = { indexToken: "", fileToken: "", statusToken: "", headToken: "", worktreesToken: "", navSeq: 0 };
 
 export async function selectProject(p: CodeProject | null): Promise<void> {
     // a file or committed-copy read still out belongs to the project being left
@@ -787,6 +823,12 @@ export async function createEntry(dir: string, name: string, isDir: boolean): Pr
         if (isDir) {
             await RpcApi.FileMkdirCommand(TabRpcClient, { info: { path: abs } });
         } else {
+            // the create truncates an existing file, and validateName's index misses gitignored files,
+            // files written since it loaded and (on NTFS) case variants
+            const info = await RpcApi.FileInfoCommand(TabRpcClient, { info: { path: abs } });
+            if (!info.notfound) {
+                throw new Error("already exists");
+            }
             await RpcApi.FileCreateCommand(TabRpcClient, { info: { path: abs } });
         }
     } catch (e) {
@@ -860,6 +902,16 @@ function carryRename(project: CodeProject, rel: string, next: string): void {
         idx: h.idx,
     }));
     globalStore.set(codeSessionDirsAtom, (d) => new Set([...d].map((p) => renamedPath(p, rel, next))));
+    globalStore.set(codeReviewsAtom, (r) => {
+        const comments = r.get(project.path);
+        if (comments == null) {
+            return r;
+        }
+        return new Map(r).set(
+            project.path,
+            comments.map((c) => ({ ...c, path: renamedPath(c.path, rel, next) }))
+        );
+    });
     revealPath(next);
 }
 
@@ -961,6 +1013,7 @@ export async function openPath(rel: string, opts?: { pushHistory?: boolean; line
     }
     const token = `file:${project.path}:${rel}`;
     current.fileToken = token;
+    current.navSeq++;
     const abs = joinRepoPath(project.path, rel);
     // deferred until the path is known to be a file, so a folder leaves history and the save state alone
     let begun = false;
@@ -1370,10 +1423,15 @@ export async function goToDefinition(model: AgentsViewModel, name: string, lang:
         include: langGlobs(lang).join(", "),
     };
     const show = (state: SearchState) => showSearch({ query: pattern, opts, title: `Definitions of ${name}`, state });
+    const nav = ++current.navSeq;
+    const searches = searchCount();
+    // the user moved on while the grep ran: a search, a file open, another lookup or another project
+    const stale = () =>
+        current.navSeq !== nav || searchCount() !== searches || globalStore.get(codeProjectAtom)?.path !== project.path;
     try {
         const res = await grepProject(project.path, pattern, opts);
-        if (globalStore.get(codeProjectAtom)?.path !== project.path) {
-            return false; // the project changed under the lookup; its answer is for a repository not shown
+        if (stale()) {
+            return false;
         }
         if (res.invalidpattern) {
             // the pattern is built here, so this is a bug in codesymbolquery, never the user's typo
@@ -1393,6 +1451,9 @@ export async function goToDefinition(model: AgentsViewModel, name: string, lang:
         });
         return true;
     } catch (e) {
+        if (stale()) {
+            return false;
+        }
         show({ kind: "error", query: pattern, message: errorText(e) });
         return true;
     }

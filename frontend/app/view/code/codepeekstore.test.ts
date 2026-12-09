@@ -172,6 +172,21 @@ describe("togglePeek", () => {
         });
     });
 
+    // another file ending the same way may sit past the cut, so one hit in the listed part is not unique
+    it("keeps a partial path missing when the file list was cut short", async () => {
+        rpc.FileInfoCommand.mockImplementation(async (_client: unknown, { info }: { info: { path: string } }) =>
+            info.path === "C:\\repo\\docs\\view\\tab.tsx" ? { notfound: true } : fileInfo()
+        );
+        rpc.GitListFilesCommand.mockResolvedValue({ files: ["app/view/tab.tsx"], isrepo: true, truncated: true });
+
+        await togglePeek({ ...anchor, raw: "view/tab.tsx" });
+
+        expect(globalStore.get(codePeekAtom)).toMatchObject({
+            abs: "C:\\repo\\docs\\view\\tab.tsx",
+            file: { kind: "missing" },
+        });
+    });
+
     it("keeps a missing ./ path missing, without listing files", async () => {
         rpc.FileInfoCommand.mockResolvedValue({ notfound: true });
 
