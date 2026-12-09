@@ -58,6 +58,9 @@ type AskRtnData struct {
 }
 
 type CommandAnswerAgentData struct {
-	ORef    string                   `json:"oref"`
+	ORef string `json:"oref"`
+	// AskId names the ask the answer was made for, so it cannot land on a newer ask raised since; empty
+	// answers whatever is pending (the lead's dag answer and run paths)
+	AskId   string                   `json:"askid,omitempty"`
 	Answers []baseds.AgentAnswerItem `json:"answers"`
 }

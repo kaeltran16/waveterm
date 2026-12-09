@@ -147,6 +147,30 @@ func TestAnswerAgentCommandPublishesClearedEvent(t *testing.T) {
 	}
 }
 
+func TestAnswerAgentCommandRefusesAnswerForAnotherAsk(t *testing.T) {
+	ws := &WshServer{}
+	oref := waveobj.MakeORef("block", uuid.NewString()).String()
+	agentask.GlobalRegistry = agentask.MakeRegistry()
+	agentask.GlobalRegistry.Set(oref, agentask.PendingAsk{
+		AskId:     "ask-newer",
+		BlockId:   uuid.NewString(),
+		Questions: askData(oref, false).Questions,
+	})
+	agentask.GlobalRegistry.RegisterWaiter("ask-newer")
+
+	err := ws.AnswerAgentCommand(context.Background(), wshrpc.CommandAnswerAgentData{
+		ORef:    oref,
+		AskId:   "ask-older",
+		Answers: []baseds.AgentAnswerItem{{SelectedIndexes: []int{1}}},
+	})
+	if err == nil {
+		t.Fatal("an answer naming a retired ask must be refused")
+	}
+	if pending, ok := agentask.GlobalRegistry.Get(oref); !ok || pending.AskId != "ask-newer" {
+		t.Fatalf("the newer ask must stay pending, got %#v ok=%v", pending, ok)
+	}
+}
+
 func TestAskCommandWaitCancelCleansUp(t *testing.T) {
 	ws := &WshServer{}
 	oref := waveobj.MakeORef("block", uuid.NewString()).String()

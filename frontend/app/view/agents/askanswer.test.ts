@@ -35,6 +35,7 @@ describe("answerAgentAsk", () => {
         const m = model();
         expect(answerAgentAsk(m, "a1", { 0: new Set([0]) }, {})).toBe(true);
         expect(globalStore.get(m.sentIdsAtom).has("ask-1")).toBe(true);
+        expect(answer).toHaveBeenCalledWith({}, expect.objectContaining({ oref: "block:b1", askid: "ask-1" }));
         await settle();
         expect(globalStore.get(m.sentIdsAtom).has("ask-1")).toBe(true);
         expect(pushToast).not.toHaveBeenCalled();

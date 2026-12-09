@@ -787,6 +787,7 @@ declare global {
     // wshrpc.CommandAnswerAgentData
     type CommandAnswerAgentData = {
         oref: string;
+        askid?: string;
         answers: AgentAnswerItem[];
     };
 

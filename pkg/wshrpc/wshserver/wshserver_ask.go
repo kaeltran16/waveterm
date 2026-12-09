@@ -87,7 +87,7 @@ func (ws *WshServer) AnswerAgentCommand(ctx context.Context, data wshrpc.Command
 	if data.ORef == "" {
 		return fmt.Errorf("oref is required")
 	}
-	_, err := agentask.DeliverAnswer(data.ORef, "", data.Answers)
+	_, err := agentask.DeliverAnswer(data.ORef, data.AskId, data.Answers)
 	return err
 }
 
