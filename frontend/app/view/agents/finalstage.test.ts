@@ -820,6 +820,27 @@ describe("finalStageView, memory holds", () => {
         expect(detailOfStep(finalStageView(dag(running("check")), others, NOW), "check")).toBeUndefined();
     });
 
+    it("final step waiting for CPU, with core figures", () => {
+        const cpu = (ts: number, free: number, need: number) =>
+            memory("memory-held", ts, {
+                taskid: "",
+                role: "Check",
+                resource: "cpu",
+                freemillicores: free,
+                needmillicores: need,
+            });
+        const text = (events: RunEvent[]) => detailOfStep(finalStageView(dag(running("check")), events, NOW), "check");
+        expect(text([cpu(NOW - 4 * S, 400, 1000)])).toBe("waiting for CPU · 0.4 cores free, 1 core needed");
+        expect(text([cpu(NOW - 4 * S, 1000, 4000)])).toBe("waiting for CPU · 1 core free, 4 cores needed");
+        // the latest hold wins, whichever resource it names
+        expect(text([held("Check", NOW - 4 * S), cpu(NOW - 2 * S, 400, 1000)])).toBe(
+            "waiting for CPU · 0.4 cores free, 1 core needed"
+        );
+        expect(text([cpu(NOW - 4 * S, 400, 1000), held("Check", NOW - 2 * S)])).toBe(
+            "waiting for memory · 2.1 GB free, 3.5 GB needed"
+        );
+    });
+
     it("previous round's hold is not shown", () => {
         const events = [
             held("Verify", NOW - 60 * S),

@@ -56,6 +56,21 @@ func TestDigestMemoryWaiting(t *testing.T) {
 	}
 }
 
+func TestDigestMemoryCPUHold(t *testing.T) {
+	detail, _ := json.Marshal(map[string]any{
+		"taskid": "t-0", "role": "worker", "resource": "cpu", "freemillicores": 400, "needmillicores": 1000,
+	})
+	held := waveobj.RunEvent{ID: uuid.NewString(), RunID: "run-1", ChannelID: "ch-1", Ts: 5_000, Kind: waveobj.RunEventKindMemoryHeld, Detail: detail}
+	m := memoryDigestOf(t, TaskState_Pending, held)
+	if m == nil || m.State != "waiting" || m.Resource != "cpu" || m.FreeMillicores != 400 || m.NeedMillicores != 1000 {
+		t.Fatalf("pending worker held on cpu: memory = %+v", m)
+	}
+	mem := memoryEvent(waveobj.RunEventKindMemoryHeld, "t-0", "worker", 5_000)
+	if m := memoryDigestOf(t, TaskState_Pending, mem); m == nil || m.Resource != "" || m.FreeMillicores != 0 || m.NeedMillicores != 0 {
+		t.Fatalf("a memory hold carries no cpu fields: memory = %+v", m)
+	}
+}
+
 func TestDigestMemoryAdmittedClears(t *testing.T) {
 	held := memoryEvent(waveobj.RunEventKindMemoryHeld, "t-0", "worker", 5_000)
 	admitted := memoryEvent(waveobj.RunEventKindMemoryAdmitted, "t-0", "worker", 6_000)

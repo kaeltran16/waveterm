@@ -302,6 +302,10 @@ type DagMemoryState struct {
 	Free  int64  `json:"free"`  // bytes
 	Need  int64  `json:"need"`  // bytes
 	Ts    int64  `json:"ts"`    // UnixMilli the hold or pause began
+	// a hold on CPU: Free and Need are then the memory figures the gate also saw, and the cores are these
+	Resource       string `json:"resource,omitempty"` // "cpu"; empty = memory
+	FreeMillicores int64  `json:"freemillicores,omitempty"`
+	NeedMillicores int64  `json:"needmillicores,omitempty"`
 }
 
 type DagDurationDigest struct {

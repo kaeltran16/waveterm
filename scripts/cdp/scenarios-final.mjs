@@ -651,15 +651,18 @@ async function fstPublishStepMs(h, ctx, step, ms) {
 }
 // a task-less memory-held for one of the stage's commands, as the memory gate writes it on the dag owner's run
 const FST_MEMORY_TEXT = "waiting for memory · 2.1 GB free, 3.5 GB needed";
-async function fstPublishMemoryHeld(h, ctx, role) {
+const FST_CPU_TEXT = "waiting for CPU · 0.4 cores free, 1 core needed";
+const FST_CPU_HOLD = { resource: "cpu", freemillicores: 400, needmillicores: 1000 };
+// cpu: the hold's resource and core figures, as the gate writes a CPU hold
+async function fstPublishMemoryHeld(h, ctx, role, cpu = null) {
     const GIB = 1024 ** 3;
     const event = {
-        id: `fst-memory-held-${role}`,
+        id: `fst-memory-held-${role}${cpu ? "-cpu" : ""}`,
         runid: ctx.runId,
         channelid: ctx.channelId,
         ts: Date.now(),
         kind: "memory-held",
-        detail: JSON.stringify({ taskid: "", role, free: Math.round(2.1 * GIB), need: Math.round(3.5 * GIB) }),
+        detail: JSON.stringify({ taskid: "", role, free: Math.round(2.1 * GIB), need: Math.round(3.5 * GIB), ...cpu }),
     };
     await h.rpc("eventpublish", {
         event: "run:event",
@@ -1203,6 +1206,22 @@ export const finalStageScenario = {
                 heldLook.warning &&
                 !heldLook.command,
             { heldPeek, heldPane, heldLook }
+        );
+
+        // a later CPU hold for the same command replaces the memory text with its own figures
+        const publishCpuHold = () => fstPublishMemoryHeld(h, ctx, "Check", FST_CPU_HOLD);
+        const cpuNudge = async () => {
+            await wait.nudge();
+            await publishCpuHold();
+        };
+        await publishCpuHold();
+        // the page is on the Agent surface after B3b, where the peek card is not mounted: the pane's step only
+        const cpuPane = await fstUntil(h, memoryOf(FST_PANE), (t) => t === FST_CPU_TEXT, { nudge: cpuNudge });
+        await shot("b3b-cpu-pane");
+        rec(
+            "B3b2. a later CPU hold for the running Check reads waiting for CPU · 0.4 cores free, 1 core needed on its step in the pane, in place of the memory text",
+            () => cpuPane === FST_CPU_TEXT,
+            { cpuPane }
         );
 
         wait = await fstShowEndReview(h, ctx, "reviewing");
