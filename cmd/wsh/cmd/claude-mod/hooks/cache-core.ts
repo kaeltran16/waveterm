@@ -61,9 +61,9 @@ function isPrompt(e: TranscriptEntry): boolean {
 
 // misses paid by main-thread requests since the last prompt. requests are compared across turn
 // boundaries so the first request after an idle gap is caught
-function turnMisses(entries: readonly TranscriptEntry[]): Miss[] {
+function turnMisses(entries: readonly TranscriptEntry[], defaultTtlMs: number): Miss[] {
     let prev: Request | undefined;
-    let ttlMs = TTL_5M_MS;
+    let ttlMs = defaultTtlMs;
     let misses: Miss[] = [];
     for (const e of entries) {
         if (e.type === "system" && e.subtype === "compact_boundary") {
@@ -128,9 +128,10 @@ function cause(miss: Miss): string {
     return miss.idleMs >= miss.ttlMs ? `, ${Math.round(miss.idleMs / MINUTE_MS)}m idle` : "";
 }
 
-// one notice a turn; null when the turn re-billed nothing worth saying
-export function cacheMissNotice(entries: readonly TranscriptEntry[]): string | null {
-    const misses = turnMisses(entries).filter((m) => m.missedTokens >= NOTICE_MIN_TOKENS);
+// one notice a turn; null when the turn re-billed nothing worth saying. defaultTtlMs is the cache window until
+// a cache write names its own; Infinity, for a provider whose window is unknown, never names idle time
+export function cacheMissNotice(entries: readonly TranscriptEntry[], defaultTtlMs = TTL_5M_MS): string | null {
+    const misses = turnMisses(entries, defaultTtlMs).filter((m) => m.missedTokens >= NOTICE_MIN_TOKENS);
     const [first] = misses;
     if (!first) {
         return null;

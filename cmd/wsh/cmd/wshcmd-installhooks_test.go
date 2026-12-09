@@ -426,15 +426,10 @@ func TestInstallPiVerbatimExtensions_writeEveryFile(t *testing.T) {
 	if err := installPiSimplifyGateExtension(home); err != nil {
 		t.Fatalf("installPiSimplifyGateExtension error: %v", err)
 	}
-	if err := installPiGuardExtension(home); err != nil {
-		t.Fatalf("installPiGuardExtension error: %v", err)
-	}
 	dir := filepath.Join(home, ".pi", "agent", "extensions")
 	for name, want := range map[string]string{
 		"waveterm-simplify-gate.ts":      piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts": piSimplifyGateCoreExtensionTemplate,
-		"waveterm-guard.ts":              piGuardExtensionTemplate,
-		"waveterm-guard-core.ts":         piGuardCoreExtensionTemplate,
 	} {
 		path := filepath.Join(dir, name)
 		body, err := os.ReadFile(path)
@@ -452,22 +447,22 @@ func TestInstallPiVerbatimExtensions_writeEveryFile(t *testing.T) {
 // TS but crashes the whole extensions dir at pi boot. Guard every template that lands there.
 func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 	templates := map[string]string{
-		"waveterm-status.ts":              piStatusExtensionTemplate,
-		"waveterm-tools.ts":               piToolsExtensionTemplate,
-		"waveterm-tools-core.ts":          piToolsCoreExtensionTemplate,
-		"waveterm-ask.ts":                 piAskExtensionTemplate,
-		"waveterm-ask-core.ts":            piAskCoreExtensionTemplate,
-		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
-		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
-		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
-		"waveterm-guard.ts":               piGuardExtensionTemplate,
-		"waveterm-guard-core.ts":          piGuardCoreExtensionTemplate,
-		"waveterm-sessiontab.ts":          piSessionTabExtensionTemplate,
-		"waveterm-sessiontab-core.ts":     piSessionTabCoreExtensionTemplate,
-		"waveterm-mention/index.ts":       piMentionExtensionTemplate,
-		"waveterm-judge/index.ts":         piJudgeExtensionTemplate,
-		"waveterm-control.ts":             piControlExtensionTemplate,
-		"waveterm-control-core.ts":        piControlCoreExtensionTemplate,
+		"waveterm-status.ts":             piStatusExtensionTemplate,
+		"waveterm-tools.ts":              piToolsExtensionTemplate,
+		"waveterm-tools-core.ts":         piToolsCoreExtensionTemplate,
+		"waveterm-ask.ts":                piAskExtensionTemplate,
+		"waveterm-ask-core.ts":           piAskCoreExtensionTemplate,
+		"waveterm-prose-core.ts":         piProseCoreExtensionTemplate,
+		"waveterm-simplify-gate.ts":      piSimplifyGateExtensionTemplate,
+		"waveterm-simplify-gate-core.ts": piSimplifyGateCoreExtensionTemplate,
+		"waveterm-guard/index.ts":        piGuardExtensionTemplate,
+		"waveterm-sessiontab.ts":         piSessionTabExtensionTemplate,
+		"waveterm-sessiontab-core.ts":    piSessionTabCoreExtensionTemplate,
+		"waveterm-mention/index.ts":      piMentionExtensionTemplate,
+		"waveterm-judge/index.ts":        piJudgeExtensionTemplate,
+		"waveterm-control.ts":            piControlExtensionTemplate,
+		"waveterm-control-core.ts":       piControlCoreExtensionTemplate,
+		"waveterm-cache/index.ts":        piCacheExtensionTemplate,
 	}
 	for name, src := range templates {
 		if !strings.Contains(src, "export default") {
@@ -1441,7 +1436,8 @@ func TestInstallPiSessionTabExtension_writesSubstitutedPair(t *testing.T) {
 }
 
 // an extension that imports an arc mod core lands as a folder: its index.ts imports the core installed beside it,
-// which must be the arc mod's own
+// which must be the arc mod's own. call is the register function index.ts hands the wsh path to; empty for an
+// extension that registers inline and takes no wsh path.
 func TestInstallPiCoreFolderExtensions(t *testing.T) {
 	stubPiLookPath(t)
 	for _, c := range []struct {
@@ -1450,6 +1446,8 @@ func TestInstallPiCoreFolderExtensions(t *testing.T) {
 	}{
 		{"waveterm-mention", "mention-core", "registerMentions", installPiMentionExtension},
 		{"waveterm-judge", "judge-core", "registerJudge", installPiJudgeExtension},
+		{"waveterm-cache", "cache-core", "registerCacheMiss", installPiCacheExtension},
+		{"waveterm-guard", "guard-core", "", installPiGuardExtension},
 	} {
 		t.Run(c.folder, func(t *testing.T) {
 			home := t.TempDir()
@@ -1461,7 +1459,11 @@ func TestInstallPiCoreFolderExtensions(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reading installed index.ts: %v", err)
 			}
-			for _, want := range []string{piCoreInstalledImport(c.core), c.call + "(pi, " + jsonString(fakeWshPath(t)) + ")"} {
+			wants := []string{piCoreInstalledImport(c.core)}
+			if c.call != "" {
+				wants = append(wants, c.call+"(pi, "+jsonString(fakeWshPath(t))+")")
+			}
+			for _, want := range wants {
 				if !strings.Contains(string(index), want) {
 					t.Fatalf("installed index.ts lacks %s:\n%s", want, index)
 				}
@@ -1477,6 +1479,31 @@ func TestInstallPiCoreFolderExtensions(t *testing.T) {
 				t.Fatalf("installed %s.ts differs from the arc mod's\nrun: task sync:claudemod", c.core)
 			}
 		})
+	}
+}
+
+// an older Arc installed the guard as flat files; pi loads every file in its extensions dir, so left beside the
+// folder they would load the guard twice
+func TestInstallPiGuardExtension_removesFlatGuard(t *testing.T) {
+	stubPiLookPath(t)
+	home := t.TempDir()
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("creating extension dir: %v", err)
+	}
+	flat := []string{"waveterm-guard.ts", "waveterm-guard-core.ts"}
+	for _, name := range flat {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("export default () => {}"), 0o644); err != nil {
+			t.Fatalf("seeding stale %s: %v", name, err)
+		}
+	}
+	if err := installPiGuardExtension(home, fakeWshPath(t)); err != nil {
+		t.Fatalf("installPiGuardExtension error: %v", err)
+	}
+	for _, name := range flat {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("stale flat %s survived the install", name)
+		}
 	}
 }
 

@@ -28,6 +28,11 @@ describe("cacheMissNotice", () => {
         expect(cacheMissNotice(entries)).toEqual("Cache miss: 85k re-billed, 12m idle");
     });
 
+    it("names no idle time when the caller's cache window is unknown", () => {
+        const entries = [prompt(), request("a", 0, 0, 100_000), prompt(), request("b", 12, 15_000, 85_000)];
+        expect(cacheMissNotice(entries, Infinity)).toEqual("Cache miss: 85k re-billed");
+    });
+
     it("names a model switch, even past the cache window", () => {
         const entries = [prompt(), request("a", 0, 0, 212_000), prompt(), request("b", 12, 0, 212_000, SONNET)];
         expect(cacheMissNotice(entries)).toEqual("Cache miss: 212k re-billed, model switch");

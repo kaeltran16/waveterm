@@ -6,7 +6,6 @@ package cmd
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -64,26 +63,10 @@ func TestEmbeddedPiAskCoreExtensionMatchesPackage(t *testing.T) {
 	}
 }
 
-// the installed extensions dir is flat, so the embedded guard imports its core from beside it
 func TestEmbeddedPiGuardExtensionMatchesPackage(t *testing.T) {
-	authored := readRepoFile(t, "pi/extensions/waveterm-guard.ts")
-	want := strings.Replace(authored, `"../../claude/arc-mod/hooks/guard-core"`, `"./waveterm-guard-core"`, 1)
-	if want == authored {
-		t.Fatalf("pi/extensions/waveterm-guard.ts no longer imports the arc mod's guard-core")
-	}
+	want := readRepoFile(t, "pi/extensions/waveterm-guard.ts")
 	if piGuardExtensionTemplate != want {
-		t.Fatalf("piGuardExtensionTemplate != pi/extensions/waveterm-guard.ts with its core import made local\nrun: task sync:piartifacts")
-	}
-}
-
-// pi's guard core is the arc mod's guard-core.ts itself, plus the no-op factory pi needs of every file it loads
-func TestEmbeddedPiGuardCoreExtensionMatchesArcMod(t *testing.T) {
-	core := readRepoFile(t, "claude/arc-mod/hooks/guard-core.ts")
-	if !strings.HasPrefix(piGuardCoreExtensionTemplate, core) {
-		t.Fatalf("piGuardCoreExtensionTemplate does not start with claude/arc-mod/hooks/guard-core.ts\nrun: task sync:piartifacts")
-	}
-	if !strings.Contains(piGuardCoreExtensionTemplate[len(core):], "export default") {
-		t.Fatalf("piGuardCoreExtensionTemplate lacks the appended no-op default export\nrun: task sync:piartifacts")
+		t.Fatalf("piGuardExtensionTemplate != pi/extensions/waveterm-guard.ts\nrun: task sync:piartifacts")
 	}
 }
 
@@ -102,6 +85,13 @@ func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
 	want := readRepoFile(t, "pi/extensions/waveterm-mention.ts")
 	if piMentionExtensionTemplate != want {
 		t.Fatalf("piMentionExtensionTemplate != pi/extensions/waveterm-mention.ts\nrun: task sync:piartifacts")
+	}
+}
+
+func TestEmbeddedPiCacheExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-cache.ts")
+	if piCacheExtensionTemplate != want {
+		t.Fatalf("piCacheExtensionTemplate != pi/extensions/waveterm-cache.ts\nrun: task sync:piartifacts")
 	}
 }
 

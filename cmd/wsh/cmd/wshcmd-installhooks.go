@@ -730,9 +730,6 @@ var piSimplifyGateCoreExtensionTemplate string
 //go:embed pi-guard-extension.ts
 var piGuardExtensionTemplate string
 
-//go:embed pi-guard-core-extension.ts
-var piGuardCoreExtensionTemplate string
-
 //go:embed pi-sessiontab-extension.ts
 var piSessionTabExtensionTemplate string
 
@@ -747,6 +744,9 @@ var piControlExtensionTemplate string
 
 //go:embed pi-control-core-extension.ts
 var piControlCoreExtensionTemplate string
+
+//go:embed pi-cache-extension.ts
+var piCacheExtensionTemplate string
 
 //go:embed arc-theme.json
 var arcThemeTemplate string
@@ -869,15 +869,6 @@ func installPiSimplifyGateExtension(home string) error {
 	)
 }
 
-// installPiGuardExtension writes the guard that refuses stopping Arc by image name, and its core (the
-// arc mod's guard-core.ts), under the same contract as installPiSimplifyGateExtension.
-func installPiGuardExtension(home string) error {
-	return installPiVerbatimExtension(home,
-		[2]string{"waveterm-guard.ts", piGuardExtensionTemplate},
-		[2]string{"waveterm-guard-core.ts", piGuardCoreExtensionTemplate},
-	)
-}
-
 // installPiVerbatimExtension writes each {name, content} file into pi's global extension directory.
 // No-op when pi is absent; a file already holding its content is left alone, so its mtime survives.
 func installPiVerbatimExtension(home string, files ...[2]string) error {
@@ -977,6 +968,20 @@ func installPiJudgeExtension(home, wshExe string) error {
 	return installPiCoreFolder(home, wshExe, "waveterm-judge", piJudgeExtensionTemplate, "judge-core")
 }
 
+// installPiCacheExtension writes the cache-miss notice beside the arc mod's cache core.
+func installPiCacheExtension(home, wshExe string) error {
+	return installPiCoreFolder(home, wshExe, "waveterm-cache", piCacheExtensionTemplate, "cache-core")
+}
+
+// installPiGuardExtension writes the guard that refuses stopping Arc by image name beside the arc mod's guard core,
+// then removes the flat waveterm-guard*.ts an older Arc installed, which pi would load as a second guard.
+func installPiGuardExtension(home, wshExe string) error {
+	if err := installPiCoreFolder(home, wshExe, "waveterm-guard", piGuardExtensionTemplate, "guard-core"); err != nil {
+		return err
+	}
+	return removeStalePiExtensions(home, "waveterm-guard.ts", "waveterm-guard-core.ts")
+}
+
 // installPiControlExtension writes the cockpit control-stream extension pair into pi's global extension directory,
 // where pi auto-loads every file. Same contract as installPiToolsExtension, whose core module it imports.
 func installPiControlExtension(home, wshExe string) error {
@@ -1001,17 +1006,25 @@ func installPiControlExtension(home, wshExe string) error {
 // every file in its extensions dir, so leaving it there keeps registering tools that shell out to a
 // `wsh memory` subcommand that no longer exists. Absent file, or pi not installed, is a no-op.
 func removeStalePiMemoryExtension(home string) error {
+	return removeStalePiExtensions(home, "waveterm-memory.ts")
+}
+
+// removeStalePiExtensions deletes the named files an older Arc left in pi's extensions dir. An absent file, or pi
+// not installed, is a no-op.
+func removeStalePiExtensions(home string, names ...string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to clean up
 	}
-	path := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-memory.ts")
-	if err := os.Remove(path); err != nil {
-		if os.IsNotExist(err) {
-			return nil
+	for _, name := range names {
+		path := filepath.Join(home, ".pi", "agent", "extensions", name)
+		if err := os.Remove(path); err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return fmt.Errorf("removing stale %s: %w", path, err)
 		}
-		return fmt.Errorf("removing stale %s: %w", path, err)
+		fmt.Printf("removed stale pi extension %s\n", path)
 	}
-	fmt.Printf("removed stale pi memory extension %s\n", path)
 	return nil
 }
 
@@ -1178,7 +1191,7 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 	if err := installPiSimplifyGateExtension(home); err != nil {
 		return err
 	}
-	if err := installPiGuardExtension(home); err != nil {
+	if err := installPiGuardExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := installPiSessionTabExtension(home, wsh); err != nil {
@@ -1197,6 +1210,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiJudgeExtension(home, wsh); err != nil {
+		return err
+	}
+	if err := installPiCacheExtension(home, wsh); err != nil {
 		return err
 	}
 	// settings defaults + keybindings are pi config; skip entirely when pi is absent (the extension
