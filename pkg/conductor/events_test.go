@@ -141,5 +141,14 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 	// a run with no initiative posts nothing
 	noInitiative := seedRun(t, ch.OID, jarvis.RunMode_Orchestrator, nil)
 	publishRunEvent(t, ch.OID, noInitiative, waveobj.RunEventKindLanded, nil)
+	// a quick run on its own branch is told by its land, not by its worker's complete as well
+	onBranch := uuid.NewString()
+	if err := wstore.AppendRun(context.Background(), ch.OID, waveobj.Run{ID: onBranch, Mode: quick, LandPath: t.TempDir(),
+		EffortRef: &waveobj.RunEffortRef{EffortOID: auto, ChunkLabel: "Docs"}}); err != nil {
+		t.Fatal(err)
+	}
+	publishRunEvent(t, ch.OID, onBranch, waveobj.RunEventKindPhaseComplete, nil)
+	publishRunEvent(t, ch.OID, onBranch, waveobj.RunEventKindLanded, nil)
+	want = append(want, postedLine{auto, "initiative: run " + onBranch[:8] + ` landed (chunk "Docs")`})
 	expectPosts(t, posted, want...)
 }

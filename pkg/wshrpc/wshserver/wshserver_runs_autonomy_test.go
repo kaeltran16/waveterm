@@ -93,7 +93,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 		}
 	}
 
-	t.Run("auto starts a quick run alone in the tree", func(t *testing.T) {
+	t.Run("auto starts a quick run on its own branch", func(t *testing.T) {
 		_, origin, tree := arrange(t, waveobj.EffortAuto_Auto, false, "")
 		run, err := start(origin, "")
 		if err != nil {
@@ -103,10 +103,14 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 			t.Errorf("mode = %q, autonomous = %v; want a quick run without autonomous approvals", run.Mode, run.Autonomous)
 		}
 		if a, aerr := os.Stat(run.ProjectPath); aerr != nil || !os.SameFile(a, mustStat(t, tree)) {
-			t.Errorf("projectpath = %q, want the initiative's tree %s", run.ProjectPath, tree)
+			t.Errorf("projectpath = %q, want the initiative's tree %s, which it lands into", run.ProjectPath, tree)
 		}
-		if _, err := startOn(origin, jarvis.RunMode_Orchestrator, "c2"); err == nil || !strings.Contains(err.Error(), "EC-TREE-BUSY") {
-			t.Fatalf("err = %v, want a run beside the quick run refused", err)
+		if run.LandPath == "" {
+			t.Fatal("a conductor's quick run has no landing tree of its own")
+		}
+		t.Cleanup(func() { execGit("worktree", "remove", "--force", run.LandPath) })
+		if _, err := startOn(origin, jarvis.RunMode_Orchestrator, "c2"); err != nil {
+			t.Fatalf("a run beside the quick run was refused: %v", err)
 		}
 	})
 

@@ -22,6 +22,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarvisvolunteer"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/util/keyedmutex"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wconfig"
@@ -368,6 +369,27 @@ func landRunOnBranch(ctx context.Context, channelId string, run *waveobj.Run) er
 	})
 }
 
+// prepareQuickTree runs the project's Setup in a quick run's landing tree, else links its dependencies, as a
+// plan's submit does for an engine run's tree.
+func prepareQuickTree(ctx context.Context, run waveobj.Run) error {
+	setup, err := orchestrate.ProjectSetup(run.LandPath)
+	if err != nil {
+		return err
+	}
+	tail, _, err := orchestrate.PrepareTree(landTreeSetupCtx(ctx, run.ID), run.LandPath, setup)
+	if err != nil {
+		return fmt.Errorf("setup %q in %s: %w\n%s", setup, run.LandPath, err, tail)
+	}
+	return nil
+}
+
+// landTreeSetupCtx is the ctx Setup runs under in a run's landing tree: bounded by Setup's own timeout, not the
+// caller's RPC deadline, and admitted, since the RPC must never wait at the memory gate and nothing else of the
+// run is live yet.
+func landTreeSetupCtx(ctx context.Context, runID string) context.Context {
+	return orchestrate.WithGateAdmitted(jobobject.WithOwner(context.WithoutCancel(ctx), jobobject.Owner{Kind: jobobject.OwnerKind_RunCmd, Id: runID, Cmd: orchestrate.PlanCmd_Setup}))
+}
+
 // specInLandTree moves an untracked spec into the run's landing tree (orchestrate.MoveSpecIntoTree) and returns
 // the path the run should name. A failed move leaves the spec in the checkout, where the land deals with it.
 func specInLandTree(ctx context.Context, run *waveobj.Run, spec string) string {
@@ -449,11 +471,6 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if err := refuseBusyChunk(eff, idx, live); err != nil {
 			return nil, err
-		}
-		if conductorEffort != "" {
-			if err := effortauto.GateTree(data.Mode != jarvis.RunMode_Orchestrator, live); err != nil {
-				return nil, err
-			}
 		}
 		effortRef = &waveobj.RunEffortRef{EffortOID: data.EffortOID, ChunkLabel: data.ChunkLabel}
 	}
@@ -587,13 +604,24 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 	run.ChannelOID = data.ChannelId
 	// lifecycle log seeded before worker spawn, so a spawn failure still shows the run was created.
 	appendRunEvent(ctx, data.ChannelId, run.ID, waveobj.RunEventKindCreated, nil, map[string]any{"runtime": run.Runtime, "mode": run.Mode})
-	// every engine run lands on its own branch; an unborn repo has no base to branch from, and a non-git project
-	// has no lanes to land
-	if engineLaunch && run.BaseCommit != "" {
-		if err := landRunOnBranch(ctx, data.ChannelId, &run); err != nil {
+	// every engine run lands on its own branch, and so does a conductor's quick run, so it shares no tree with the
+	// initiative's other runs; an unborn repo has no base to branch from, and a non-git project has no lanes to land
+	if (engineLaunch || conductorEffort != "") && run.BaseCommit != "" {
+		err := landRunOnBranch(ctx, data.ChannelId, &run)
+		// an engine run's Setup waits for its plan's Setup line; a quick worker starts at once, so its tree is
+		// prepared now
+		if err == nil && !engineLaunch {
+			err = prepareQuickTree(ctx, run)
+		}
+		if err != nil {
 			// a run must not fall back to landing in the checkout
 			if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: data.ChannelId, RunId: run.ID}); cerr != nil {
 				log.Printf("CreateRun: cancelling run %s after its landing tree failed: %v", run.ID, cerr)
+			}
+			if run.LandPath != "" {
+				if rerr := orchestrate.RemoveRunWorktree(ctx, run.ProjectPath, run.ID); rerr != nil {
+					log.Printf("CreateRun: removing run %s's landing tree after its setup failed: %v", run.ID, rerr)
+				}
 			}
 			return nil, fmt.Errorf("creating landing tree: %w", err)
 		}

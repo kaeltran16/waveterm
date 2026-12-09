@@ -412,33 +412,6 @@ func TestGateRunShapesEachMode(t *testing.T) {
 	}
 }
 
-func TestGateTreeKeepsAQuickRunAlone(t *testing.T) {
-	quickRun := &waveobj.Run{ID: "q1", Mode: jarvis.RunMode_Quick}
-	engineRun := &waveobj.Run{ID: "o1", Mode: jarvis.RunMode_Orchestrator}
-	for _, c := range []struct {
-		name    string
-		quick   bool
-		live    []*waveobj.Run
-		refused string // the live run the refusal names; "" starts
-	}{
-		{"quick with nothing live", true, nil, ""},
-		{"quick beside an orchestrator run", true, []*waveobj.Run{engineRun}, "o1"},
-		{"orchestrator beside a quick run", false, []*waveobj.Run{engineRun, quickRun}, "q1"},
-		{"orchestrator beside orchestrator runs", false, []*waveobj.Run{engineRun}, ""},
-	} {
-		err := GateTree(c.quick, c.live)
-		if c.refused == "" {
-			if err != nil {
-				t.Fatalf("%s: refused: %v", c.name, err)
-			}
-			continue
-		}
-		if err == nil || !strings.Contains(err.Error(), "EC-TREE-BUSY") || !strings.Contains(err.Error(), c.refused) {
-			t.Fatalf("%s: err = %v, want EC-TREE-BUSY naming %s", c.name, err, c.refused)
-		}
-	}
-}
-
 func TestUnblockedLines(t *testing.T) {
 	before := []waveobj.EffortChunk{{Label: "a", Status: "blocked"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "active"}}
 	after := []waveobj.EffortChunk{{Label: "a", Status: "active"}, {Label: "b", Status: "blocked"}, {Label: "c", Status: "blocked"}}

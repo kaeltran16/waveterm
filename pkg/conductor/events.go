@@ -63,6 +63,10 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	if quickOnly(data.Event.Kind) && run.Mode != jarvis.RunMode_Quick {
 		return
 	}
+	// a quick run on its own branch lands as any run does, and its land is its outcome
+	if data.Event.Kind == waveobj.RunEventKindPhaseComplete && run.LandPath != "" {
+		return
+	}
 	if isCancel(data.Event.Kind) {
 		if _, told := cancelPosted.LoadOrStore(run.ID, struct{}{}); told {
 			return
@@ -75,8 +79,8 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	Post(ctx, effortOID, line)
 }
 
-// runOutcome is the line's outcome for a run event the conductor is woken for, "" for any other. A quick run has
-// no land: its worker's complete is its end, and its worker's exit its failure.
+// runOutcome is the line's outcome for a run event the conductor is woken for, "" for any other. A quick run with
+// no branch of its own has no land: its worker's complete is its end, and its worker's exit its failure.
 func runOutcome(ev waveobj.RunEvent) string {
 	switch {
 	case ev.Kind == waveobj.RunEventKindLanded:

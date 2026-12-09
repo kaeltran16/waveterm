@@ -465,18 +465,6 @@ func GateRun(effortOID string, a *waveobj.EffortAutonomy, data *wshrpc.CommandCr
 	return nil
 }
 
-// GateTree refuses a conductor's run that would share the initiative's tree with a quick run, given the runs of
-// the initiative still working. A quick run commits straight into that tree, where a live run's land writes too
-// and holds on the edits, so a quick run starts only with nothing else live, and nothing starts beside one.
-func GateTree(quick bool, live []*waveobj.Run) error {
-	for _, r := range live {
-		if quick || r.Mode == jarvis.RunMode_Quick {
-			return fmt.Errorf("EC-TREE-BUSY: run %s (%s) is working in the initiative's tree, and a quick run shares it with no other run; start this once that run is done", r.ID, r.Mode)
-		}
-	}
-	return nil
-}
-
 // Kickoff is the record the kickoff hands off.
 type Kickoff struct {
 	Done, NotDoing, FailedIf, Landing string
