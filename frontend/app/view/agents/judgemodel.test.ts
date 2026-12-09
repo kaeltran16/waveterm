@@ -14,6 +14,7 @@ import {
     judgeArrival,
     judgeCardMode,
     judgedEntryIndex,
+    judgeInPane,
     judgeSendState,
     judgeSteps,
     judgeView,
@@ -176,6 +177,17 @@ describe("stagedAfterList", () => {
         ["clears when the staged record is gone", "a", null, [landed], true, null],
     ] as const)("%s", (_, staged, arrival, records, renders, want) => {
         expect(stagedAfterList(staged, arrival, [...records], renders)).toBe(want);
+    });
+});
+
+describe("judgeInPane", () => {
+    it.each([
+        ["a Rendered agent with its pane on screen", true, true, true],
+        ["a Rendered agent with its pane off screen", true, false, true],
+        ["a Terminal agent zoomed in the Cockpit", false, true, true],
+        ["a Terminal agent with no pane on screen", false, false, false],
+    ])("%s", (_, rendered, paneShown, want) => {
+        expect(judgeInPane(rendered, paneShown)).toBe(want);
     });
 });
 

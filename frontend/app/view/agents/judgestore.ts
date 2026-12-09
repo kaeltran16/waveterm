@@ -15,8 +15,8 @@ import { useEffect } from "react";
 import type { AgentsViewModel } from "./agents";
 import { recordSentPrompt } from "./agentsend";
 import type { AgentVM } from "./agentsviewmodel";
-import { applyJudgeArrival, judgeArrival, stagedAfterList, type JudgeArrival } from "./judgemodel";
-import { rendersNow, stepWorkspace } from "./workspacestore";
+import { applyJudgeArrival, judgeArrival, judgeInPane, stagedAfterList, type JudgeArrival } from "./judgemodel";
+import { paneShown, rendersNow, stepWorkspace } from "./workspacestore";
 
 export type JudgeMode = "terminal" | "judge";
 
@@ -72,10 +72,10 @@ const listed = new Map<string, JudgeRecord[]>();
 // the latest list asked per agent, so an older answer landing late never overwrites a newer one
 const asked = new Map<string, number>();
 
-// a start shows the judge where the agent shows it: its tab in Rendered, the center in Terminal. A landing only joins
-// the pane, behind what is shown, so it reaches neither view's center
-function openOn(model: AgentsViewModel, agentId: string, arrival: JudgeArrival): void {
-    if (arrival === "start" && !rendersNow(model, agentId)) {
+// a start shows the judge where the agent shows it: its tab when its pane holds it (judgeInPane), else the Terminal
+// view's center. A landing only joins the pane, behind what is shown, so it reaches neither view's center
+function openOn(agentId: string, arrival: JudgeArrival, inPane: boolean): void {
+    if (arrival === "start" && !inPane) {
         setJudgeMode(agentId, "judge");
         return;
     }
@@ -98,9 +98,10 @@ export async function loadJudges(model: AgentsViewModel, agentId: string, blockI
     const arrival = judgeArrival(listed.get(agentId) ?? null, next);
     listed.set(agentId, next);
     globalStore.set(keyed(recordAtoms, agentId, []), next);
+    const inPane = judgeInPane(rendersNow(model, agentId), paneShown(model, agentId));
     const staged = keyed(stagedAtoms, agentId, null);
-    globalStore.set(staged, stagedAfterList(globalStore.get(staged), arrival, next, rendersNow(model, agentId)));
-    openOn(model, agentId, arrival);
+    globalStore.set(staged, stagedAfterList(globalStore.get(staged), arrival, next, inPane));
+    openOn(agentId, arrival, inPane);
 }
 
 // the agents whose transcript the server can cut for a judge (judgedHarnesses in wshserver_judge.go)

@@ -181,19 +181,25 @@ export function carriesJudge(text: string): boolean {
     return t !== "" && !t.startsWith("/");
 }
 
-// the agent's staged verdict after a fresh list: the newest verdict landing unsent while the agent shows Rendered is
-// staged; a newer judge starting, or the staged record sent or gone, clears it
+// whether the agent's judge goes to its pane's Judge tab and Rendered composer rather than its Terminal view's center: a
+// Rendered agent's pane holds it, and so does a Cockpit zoom, which draws the pane and composer whatever the agent's view
+export function judgeInPane(rendered: boolean, paneShown: boolean): boolean {
+    return rendered || paneShown;
+}
+
+// the agent's staged verdict after a fresh list: the newest verdict landing unsent while the agent's pane holds it
+// (judgeInPane) is staged; a newer judge starting, or the staged record sent or gone, clears it
 export function stagedAfterList(
     staged: string | null,
     arrival: JudgeArrival,
     records: JudgeRecord[],
-    renders: boolean
+    inPane: boolean
 ): string | null {
     if (arrival === "start") {
         return null;
     }
     const newest = shownJudge(records);
-    if (arrival === "land" && renders && newest != null && judgeView(newest) === "verdict" && newest.sentts == null) {
+    if (arrival === "land" && inPane && newest != null && judgeView(newest) === "verdict" && newest.sentts == null) {
         return newest.id;
     }
     const kept = records.find((r) => r.id === staged);
