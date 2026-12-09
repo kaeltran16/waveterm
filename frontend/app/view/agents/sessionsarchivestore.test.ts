@@ -1,6 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { toastsAtom } from "@/app/cockpit/notificationstore";
 import { ClientModel } from "@/app/store/client-model";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
@@ -11,6 +12,7 @@ import {
     filterByProject,
     filterByStatus,
     groupByRecency,
+    isTranscriptPinned,
     loadSessionsArchive,
     mergedFeed,
     overlayLive,
@@ -18,7 +20,9 @@ import {
     pageGroups,
     resolveSelectedSession,
     SESSIONS_WINDOW_DAYS,
+    sessionsArchiveAtom,
     sessionsPinnedAtom,
+    setTranscriptPinned,
     shouldPrunePins,
     totalEvents,
     type RecencyGroup,
@@ -297,17 +301,79 @@ describe("pins: prune gate and the unloaded client", () => {
         setPins(["claude:x"]);
 
         const first = loadSessionsArchive();
-        await loadSessionsArchive();
-        await loadSessionsArchive();
+        let laterSettled = false;
+        const later = Promise.all([loadSessionsArchive(), loadSessionsArchive()]).then(() => (laterSettled = true));
+        await new Promise((r) => setTimeout(r, 0));
         expect(get).toHaveBeenCalledTimes(1);
+        // a call during a load settles with it, so its caller reads what the load brought
+        expect(laterSettled).toBe(false);
         setPins(["claude:x", "claude:y"]);
         release();
+        await later;
         await first;
 
         expect(get).toHaveBeenCalledTimes(2);
         expect(get.mock.calls[1][1].pinned).toEqual(["claude:x", "claude:y"]);
         // the held load was not asked about claude:y, so it does not prune it
         expect(RpcApi.SetMetaCommand).not.toHaveBeenCalled();
+    });
+});
+
+describe("pinning an agent's transcript from outside the Sessions surface", () => {
+    const clientAtom = ClientModel.getInstance().clientAtom as unknown as PrimitiveAtom<Client>;
+    const setPins = (pins: string[]) =>
+        globalStore.set(clientAtom, { meta: { "sessions:pinned": pins } } as unknown as Client);
+    const path = "C:\\Users\\me\\.claude\\projects\\p\\new.jsonl";
+    const session = mk({ id: "new", transcriptpath: "c:/users/me/.claude/projects/p/new.jsonl" });
+    const get = vi.mocked(RpcApi.GetSessionsActivityCommand);
+    const setMeta = vi.mocked(RpcApi.SetMetaCommand);
+    const reset = (archive: SessionActivity[] | null, pins: string[]) => {
+        get.mockReset();
+        setMeta.mockClear();
+        globalStore.set(sessionsArchiveAtom, archive);
+        globalStore.set(toastsAtom, []);
+        setPins(pins);
+    };
+
+    it("a pin asked during a load that lacks the session waits for the load and is written", async () => {
+        reset([], []);
+        let release: () => void;
+        const held = new Promise<void>((r) => (release = r));
+        get.mockImplementationOnce(async () => {
+            await held;
+            return { sessions: [], incomplete: false };
+        });
+        get.mockResolvedValue({ sessions: [session], incomplete: false });
+
+        const load = loadSessionsArchive();
+        const pin = setTranscriptPinned(path, true);
+        release();
+        await pin;
+        await load;
+
+        expect(setMeta).toHaveBeenCalledTimes(1);
+        expect(setMeta.mock.calls[0][1].meta).toEqual({ "sessions:pinned": ["claude:new"] });
+    });
+
+    it("an unloaded archive reads as unknown, and the click resolves it after loading: a pinned session unpins", async () => {
+        reset(null, ["claude:new"]);
+        get.mockResolvedValue({ sessions: [session], incomplete: false });
+
+        expect(isTranscriptPinned(path)).toBeNull();
+        await setTranscriptPinned(path, null);
+
+        expect(setMeta).toHaveBeenCalledTimes(1);
+        expect(setMeta.mock.calls[0][1].meta).toEqual({ "sessions:pinned": null });
+    });
+
+    it("a session the loaded archive still lacks is reported, and nothing is written", async () => {
+        reset([], []);
+        get.mockResolvedValue({ sessions: [], incomplete: false });
+
+        await setTranscriptPinned(path, true);
+
+        expect(setMeta).not.toHaveBeenCalled();
+        expect(globalStore.get(toastsAtom).map((t) => t.level)).toEqual(["error"]);
     });
 });
 

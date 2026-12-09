@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import { waitNote, type CockpitSession, type RunWait } from "./cockpitsessionmodel";
-import { noteParts, runTabDot, stepTab, tabNeeds, waitAnchor, zoomTabs } from "./cockpitzoommodel";
+import { noteParts, runTabDot, stepTab, tabNeeds, waitAnchor, zoomTabFor, zoomTabs } from "./cockpitzoommodel";
 import { EMPTY_WORKSPACE, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
 
 const run = (over: Partial<Run>): Run => ({ id: "r", version: 1, status: "executing", createdts: 0, ...over }) as Run;
@@ -126,6 +126,18 @@ describe("zoomTabs", () => {
 
     it("adds none for a session with no runs and no tabs", () => {
         expect(zoomTabs(session([]), {}, new Map(), EMPTY_WORKSPACE)).toEqual({ tabs: [], activate: null });
+    });
+});
+
+describe("zoomTabFor", () => {
+    const tab: WorkspaceTab = { kind: "run", runId: "r1", view: "tasks" };
+    it.each([
+        ["shows the tab while the session it was asked for is zoomed", { id: "a", tab }, "a", tab],
+        ["drops it once the zoom moves to another session", { id: "a", tab }, "b", null],
+        ["drops it once the zoom closes", { id: "a", tab }, null, null],
+        ["has none when no tab was asked for", null, "a", null],
+    ])("%s", (_, ask, zoomId, want) => {
+        expect(zoomTabFor(ask, zoomId)).toEqual(want);
     });
 });
 

@@ -636,12 +636,14 @@ function sessionsPinItem(transcriptPath: string | undefined): ContextMenuItem[] 
     if (!transcriptPath) {
         return [];
     }
+    // null until an archive loads: the item toggles, and the click reads the state once the archive is in
     const pinned = isTranscriptPinned(transcriptPath);
+    const label = pinned == null ? "Toggle pin in Sessions" : pinned ? "Unpin in Sessions" : "Pin in Sessions";
     return [
         {
-            label: pinned ? "Unpin in Sessions" : "Pin in Sessions",
+            label,
             icon: pinned ? <PinOff size={15} /> : <Pin size={15} />,
-            click: () => fireAndForget(() => setTranscriptPinned(transcriptPath, !pinned)),
+            click: () => fireAndForget(() => setTranscriptPinned(transcriptPath, pinned == null ? null : !pinned)),
         },
     ];
 }

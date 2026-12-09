@@ -10,12 +10,12 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { cockpitZoomAtom } from "./cockpitsessionstore";
+import { cockpitViewAtomFor, cockpitZoomAtom, sessionSightAtom } from "./cockpitsessionstore";
 import { devMockEffortsAtom } from "./devmock";
 import type { Lineage, RunInfo } from "./runlineage";
 import { treeFoldsAtom } from "./runlineagestore";
 import { openWorkRef } from "./workrefnav";
-import { workRowOf } from "./workrefnavmodel";
+import { cockpitTileOf, workRowOf } from "./workrefnavmodel";
 
 const EFFORT = {
     oref: "effort:e-1",
@@ -133,6 +133,17 @@ describe("workRowOf", () => {
     });
 });
 
+describe("cockpitTileOf", () => {
+    const view = { sessions: [{ agent: agent("tiled") }], idle: [{ agent: agent("dismissed") }] };
+    it.each([
+        ["a board tile", "tiled", "board"],
+        ["an Idle-line session", "dismissed", "idle"],
+        ["no Cockpit session", "solo", null],
+    ])("names %s", (_, id, want) => {
+        expect(cockpitTileOf(view, id)).toBe(want);
+    });
+});
+
 describe("openWorkRef", () => {
     const CLOSED = {
         collapsed: new Set(["cond"]),
@@ -151,6 +162,7 @@ describe("openWorkRef", () => {
             lineageAtom: atom(LINEAGE),
             surfaceAtom,
             focusIdAtom,
+            structuralNowAtom: atom(Date.now()),
         } as unknown as AgentsViewModel;
         return {
             model,
@@ -162,6 +174,7 @@ describe("openWorkRef", () => {
     afterEach(() => {
         globalStore.set(devMockEffortsAtom, null);
         globalStore.set(cockpitZoomAtom, null);
+        globalStore.set(sessionSightAtom, {});
         openTarget.mockReset();
     });
 
@@ -190,6 +203,15 @@ describe("openWorkRef", () => {
         const m = fakeModel("cockpit");
         openWorkRef(m.model, agentRef("solo"));
         expect(globalStore.get(cockpitZoomAtom)).toBe("solo");
+        expect(m.surface()).toBe("cockpit");
+    });
+
+    it("returns an Idle-line session to the board to zoom onto it", () => {
+        globalStore.set(sessionSightAtom, { solo: { dismissedAt: Date.now(), prompted: true, state: null } });
+        const m = fakeModel("cockpit");
+        openWorkRef(m.model, agentRef("solo"));
+        expect(globalStore.get(cockpitZoomAtom)).toBe("solo");
+        expect(globalStore.get(cockpitViewAtomFor(m.model)).sessions.map((s) => s.agent.id)).toContain("solo");
         expect(m.surface()).toBe("cockpit");
     });
 

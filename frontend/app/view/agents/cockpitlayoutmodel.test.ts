@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
     boxDistance,
     cellBox,
+    fitsGrid,
     gridOf,
     liveBox,
     metricsOf,
@@ -281,5 +282,17 @@ describe("sameLayout", () => {
         ["a tile more", { ...layout, 3: cell(0, 2, 1, 1) }, false],
     ])("%s", (_, other, want) => {
         expect(sameLayout(layout, other)).toBe(want);
+    });
+});
+
+describe("fitsGrid", () => {
+    it.each<[string, Layout, number, boolean, boolean]>([
+        ["the count's own layout", seedLayout(3, false), 3, false, true],
+        ["a session joined", seedLayout(3, false), 4, false, false],
+        ["a session left", seedLayout(4, false), 3, false, false],
+        ["the window turned narrow", seedLayout(3, false), 3, true, false],
+        ["no sessions", seedLayout(0, false), 0, false, true],
+    ])("%s", (_, layout, n, narrow, want) => {
+        expect(fitsGrid(layout, n, gridOf(n, narrow))).toBe(want);
     });
 });

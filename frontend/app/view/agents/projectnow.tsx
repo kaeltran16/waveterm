@@ -17,9 +17,10 @@ import { atomWithStorage } from "jotai/utils";
 import { AnimatePresence, motion, type Transition } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { formatAge, projectOf, type AgentVM } from "./agentsviewmodel";
-import { leadlessCardId } from "./cardgridlayout";
 import { agentEventsAtom } from "./cockpiteventsrail";
+import { cockpitViewAtomFor, undismissSession } from "./cockpitsessionstore";
 import { RegionHead, RegionNote, type OverviewRegionProps } from "./overviewregion";
+import { runCardId } from "./projecthistorymodel";
 import {
     finishedRows,
     isQuiet,
@@ -31,7 +32,7 @@ import {
 } from "./projectnowmodel";
 import { projectsAtom } from "./projectsstore";
 import { ensureRunEvents, runEventsAtom } from "./runeventstore";
-import { leadAgentOf, type Lineage } from "./runlineage";
+import type { Lineage } from "./runlineage";
 
 const RUNNING_COMMAND = "running-command";
 const INSTANT: Transition = { duration: 0 };
@@ -129,11 +130,15 @@ export function ProjectNow({ model, project, close }: OverviewRegionProps) {
     useReadOnLeave(project, finished);
 
     const open = (kind: "agent" | "run" | "terminal", id: string) => {
-        if (kind === "run") {
-            // the run's card on the Cockpit: its lead's, or the run's own with no lead in the roster
-            const cardId = leadAgentOf(lineage, agents, id)?.id ?? leadlessCardId(id);
-            globalStore.set(model.cursorIdAtom, cardId);
+        const tile = kind === "run" ? runCardId(globalStore.get(cockpitViewAtomFor(model)), lineage, agents, id) : null;
+        if (tile != null) {
+            if (tile.idle) {
+                undismissSession(tile.id);
+            }
+            globalStore.set(model.cursorIdAtom, tile.id);
             globalStore.set(model.surfaceAtom, "cockpit");
+        } else if (kind === "run") {
+            fireAndForget(() => openTarget(model, { kind: "run", runId: id }));
         } else {
             fireAndForget(() => openTarget(model, { kind: "agent", tabId: id }));
         }

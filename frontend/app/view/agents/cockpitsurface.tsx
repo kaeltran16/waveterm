@@ -38,6 +38,7 @@ import {
 import { ambientEnterExit, RuntimeGlyph, SelectionRing } from "./cockpitthumbnail";
 import { ambientSlideOf } from "./cockpittilefooter";
 import { CockpitZoom } from "./cockpitzoom";
+import { zoomTabFor, type ZoomAsk } from "./cockpitzoommodel";
 import { ensurePreviousInfo, rosterSeededAtom } from "./liveagents";
 import type { RunInfo } from "./runlineage";
 import { useRunDigests } from "./runlineagestore";
@@ -174,14 +175,15 @@ export function CockpitSurface({ model }: { model: AgentsViewModel }) {
     };
     const unzoom = () => globalStore.set(cockpitZoomAtom, null);
     // the tab this zoom was opened for, over the one a zoom shows by itself
-    const [zoomTab, setZoomTab] = useState<WorkspaceTab | null>(null);
+    const [zoomAsk, setZoomAsk] = useState<ZoomAsk | null>(null);
+    const zoomTab = zoomTabFor(zoomAsk, zoomId);
     useEffect(() => {
-        if (zoomId == null) {
-            setZoomTab(null);
+        if (zoomTab == null) {
+            setZoomAsk(null);
         }
     }, [zoomId]);
     const openTab = (id: string, tab: WorkspaceTab) => {
-        setZoomTab(tab);
+        setZoomAsk({ id, tab });
         globalStore.set(cockpitZoomAtom, id);
     };
     const zoomIdle = (id: string) => {

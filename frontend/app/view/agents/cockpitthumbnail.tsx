@@ -56,6 +56,7 @@ import { tileNudgesAtom } from "./cockpitlayoutstore";
 import { LeadFooter } from "./cockpitleadfooter";
 import { askSummary, fillEntries, inTurn, type CockpitSession, type SessionState } from "./cockpitsessionmodel";
 import { steppedModel } from "./cockpitsessionstore";
+import { morphHoldMs } from "./cockpitthumbnailmodel";
 import { ambientSlideOf, INSTANT, NARROW_TILE_PX, own, ThumbFooter } from "./cockpittilefooter";
 import { conductorTile, type ConductorCard, type ConductorControl } from "./conductortile";
 import { entriesAtomFor } from "./livetranscriptatoms";
@@ -569,6 +570,14 @@ function CockpitThumbnailInner({
         }
     }, [zoomed]);
     const shownBox = useMorphBox(box, morphing && !dragging);
+    // the way back's transitionend lets go of the morph; this does when none comes
+    useEffect(() => {
+        if (zoomed || !morphing) {
+            return;
+        }
+        const timer = setTimeout(() => setMorphing(false), morphHoldMs(shownBox, box));
+        return () => clearTimeout(timer);
+    }, [zoomed, morphing]);
     return (
         <motion.div
             variants={reduce ? instantTile : tileVariants}
