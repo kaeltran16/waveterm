@@ -249,6 +249,11 @@ func TestConductorThatExitsMidTurnIsOwedARestart(t *testing.T) {
 			c.ended(t)
 			f.running[c.blockId] = false
 		}, true},
+		{"its process dies after a mid-turn auto-compaction", func(t *testing.T, f *fakes, c seeded) {
+			c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now())
+			f.running[c.blockId] = false
+		}, true},
 		{"it exits at its prompt", func(t *testing.T, f *fakes, c seeded) {
 			c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
 			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now())
@@ -270,6 +275,25 @@ func TestConductorThatExitsMidTurnIsOwedARestart(t *testing.T) {
 				t.Fatalf("resumed with %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+// claude's own compaction inside a turn reports its session start at the prompt; the turn goes on, so owed lines wait
+// for its end
+func TestMidTurnAutoCompactionDoesNotEndTheTurn(t *testing.T) {
+	f := fake(t)
+	c := f.conductor(t, true)
+	c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now())
+	Post(context.Background(), c.oid, landedLine)
+
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(time.Millisecond))
+	if got := f.typedLines(); len(got) != 0 {
+		t.Fatalf("typed %q into a turn its compaction did not end", got)
+	}
+	c.status(t, baseds.AgentState_Working, baseds.AgentHook_PreToolUse, time.Now().Add(2*time.Millisecond))
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(3*time.Millisecond))
+	if got := f.typedLines(); !slices.Equal(got, []string{landedLine}) {
+		t.Fatalf("typed %q at the turn's end, want %q", got, landedLine)
 	}
 }
 

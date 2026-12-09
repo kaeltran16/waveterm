@@ -72,6 +72,8 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 	if data.State == "" {
 		return
 	}
+	// read before noteCompaction ends it: only the session start of a compaction Arc sent is the turn's end
+	arcCompacting := st.compactSent != 0
 	noteCompaction(st, data)
 	// its prompt opens a turn; a resume's own session start reports idle before that
 	if data.State == baseds.AgentState_Working || data.Hook == baseds.AgentHook_Stop {
@@ -83,6 +85,9 @@ func noteSession(ctx context.Context, data *baseds.AgentStatusData) {
 		return
 	case data.State == baseds.AgentState_Working:
 		setBusy(ctx, st, blockId, true)
+		return
+	case data.Hook == baseds.AgentHook_SessionStart && !arcCompacting:
+		// claude's own compaction inside a turn reports its session start at the prompt; the turn goes on
 		return
 	case promptState(data.State):
 		setBusy(ctx, st, blockId, false)
