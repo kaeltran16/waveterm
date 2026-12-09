@@ -105,6 +105,13 @@ func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPiJudgeExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-judge.ts")
+	if piJudgeExtensionTemplate != want {
+		t.Fatalf("piJudgeExtensionTemplate != pi/extensions/waveterm-judge.ts\nrun: task sync:piartifacts")
+	}
+}
+
 func TestEmbeddedPiControlExtensionMatchesPackage(t *testing.T) {
 	for rel, got := range map[string]string{
 		"pi/extensions/waveterm-control.ts":      piControlExtensionTemplate,

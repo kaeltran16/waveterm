@@ -27,14 +27,14 @@ import (
 
 // /judge's server side: the start, the watcher that drives the judge's two phases, the list and the send. The
 // lifecycle is the brainstorm judge's (LaunchJudgingSession, JudgingSessionLost, stopStageSession); the records
-// are pkg/minijudge's files, keyed by the agent's Claude session.
+// are pkg/minijudge's files, keyed by the agent's claude or pi session. The judge itself is always a claude session.
 
 const (
-	judgeHarness   = "claude"
+	judgeRuntime   = "claude"
 	judgeLabelHead = "Quick judge · "
 
 	judgeBusyLine                   = "a judge is still reading this session: its verdict lands in the Judge tab"
-	judgeNotClaudeLine              = "/judge works in Claude sessions only"
+	judgeUnsupportedLine            = "/judge works in Claude and pi sessions only"
 	judgeNoTranscriptLine           = "the agent has no transcript yet, so there is nothing to judge"
 	judgeNoVerdictLine              = "there is no verdict on this session to judge again: run /judge first"
 	judgeNoCwdLine                  = "Arc does not know the agent's working directory, so the judge has nowhere to read"
@@ -45,11 +45,14 @@ const (
 
 // an agent /judge cannot run on: the list shows it no judges
 var (
-	errJudgeNotClaude    = errors.New(judgeNotClaudeLine)
+	errJudgeUnsupported  = errors.New(judgeUnsupportedLine)
 	errJudgeNoTranscript = errors.New(judgeNoTranscriptLine)
 )
 
-var judgeRoute = waveobj.RoutePin{Runtime: judgeHarness, Model: minijudge.Model}
+// judgedHarnesses are the agents whose transcript agentsessions.CutForJudge can cut
+var judgedHarnesses = map[string]bool{"claude": true, "pi": true}
+
+var judgeRoute = waveobj.RoutePin{Runtime: judgeRuntime, Model: minijudge.Model}
 
 // cutForJudge cuts the agent's transcript. A var so tests need no transcript.
 var cutForJudge = agentsessions.CutForJudge
@@ -70,18 +73,19 @@ var judgeAgentWorking = func(_ context.Context, tabId, blockId string) bool {
 // watcher's steps themselves.
 var armJudge = func(s judgeSession) { go watchJudge(context.Background(), s) }
 
-// judgeSession is one judge in flight; its record holds the rest. TabId and Cwd are set only before the launch.
+// judgeSession is one judge in flight; its record holds the rest. TabId, Cwd and Harness (the judged agent's) are
+// set only before the launch.
 type judgeSession struct {
-	Session, Id string
-	TabId, Cwd  string
+	Session, Id         string
+	TabId, Cwd, Harness string
 }
 
 // judgeTarget is the agent a /judge names.
 type judgeTarget struct {
-	tabId, session, transcript string
+	tabId, harness, session, transcript string
 }
 
-// resolveJudgeTarget finds the block's tab and its agent's Claude session, refusing any other agent.
+// resolveJudgeTarget finds the block's tab and its agent's claude or pi session, refusing any other agent.
 func resolveJudgeTarget(ctx context.Context, blockId string) (judgeTarget, error) {
 	if blockId == "" {
 		return judgeTarget{}, fmt.Errorf("a block id is required")
@@ -94,17 +98,21 @@ func resolveJudgeTarget(ctx context.Context, blockId string) (judgeTarget, error
 	if err != nil {
 		return judgeTarget{}, fmt.Errorf("loading tab %s: %w", tabId, err)
 	}
-	if tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") != judgeHarness {
-		return judgeTarget{}, errJudgeNotClaude
+	harness := tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "")
+	if !judgedHarnesses[harness] {
+		return judgeTarget{}, errJudgeUnsupported
 	}
-	transcript, err := blockTranscriptMeta(ctx, blockId)
+	// pi reports its transcript in its status, not on the block as claude's hook does
+	row := &agentRow{blockId: blockId, status: orchestrate.LatestAgentStatus(blockId, tabId)}
+	row.Harness = harness
+	transcript, err := agentTranscriptPath(ctx, row)
 	if err != nil {
 		return judgeTarget{}, err
 	}
 	if transcript == "" {
 		return judgeTarget{}, errJudgeNoTranscript
 	}
-	return judgeTarget{tabId: tabId, session: usagestats.SessionIdOf(judgeHarness, transcript), transcript: transcript}, nil
+	return judgeTarget{tabId: tabId, harness: harness, session: usagestats.SessionIdOf(harness, transcript), transcript: transcript}, nil
 }
 
 func (ws *WshServer) JudgeStartCommand(ctx context.Context, data wshrpc.CommandJudgeStartData) (*wshrpc.JudgeRecord, error) {
@@ -147,14 +155,14 @@ func (ws *WshServer) JudgeStartCommand(ctx context.Context, data wshrpc.CommandJ
 	if err := minijudge.Save(rec); err != nil {
 		return nil, err
 	}
-	armJudge(judgeSession{Session: tgt.session, Id: rec.Id, TabId: tgt.tabId, Cwd: cwd})
+	armJudge(judgeSession{Session: tgt.session, Id: rec.Id, TabId: tgt.tabId, Cwd: cwd, Harness: tgt.harness})
 	return rec, nil
 }
 
 // judgeFreshCut cuts the transcript for a new judge and fills rec's judged message. It returns the cut and the
 // agent's working directory at that message.
 func judgeFreshCut(ctx context.Context, tgt judgeTarget, data wshrpc.CommandJudgeStartData, rec *wshrpc.JudgeRecord) (string, string, error) {
-	jc, err := cutForJudge(tgt.transcript, judgeAgentWorking(ctx, tgt.tabId, data.BlockId), minijudge.BudgetTokens)
+	jc, err := cutForJudge(tgt.transcript, tgt.harness, judgeAgentWorking(ctx, tgt.tabId, data.BlockId), minijudge.BudgetTokens)
 	if err != nil {
 		if errors.Is(err, agentsessions.ErrNoFinishedTurn) {
 			return "", "", err
@@ -238,7 +246,7 @@ func blockCwd(ctx context.Context, blockId string) string {
 func (ws *WshServer) JudgeListCommand(ctx context.Context, data wshrpc.CommandJudgeListData) ([]*wshrpc.JudgeRecord, error) {
 	tgt, err := resolveJudgeTarget(ctx, data.BlockId)
 	if err != nil {
-		if errors.Is(err, errJudgeNotClaude) || errors.Is(err, errJudgeNoTranscript) {
+		if errors.Is(err, errJudgeUnsupported) || errors.Is(err, errJudgeNoTranscript) {
 			return []*wshrpc.JudgeRecord{}, nil
 		}
 		return nil, err
@@ -343,7 +351,7 @@ func launchJudgeRun(ctx context.Context, s judgeSession) error {
 		Role: jarvis.UsageRole_MiniJudge, Label: judgeLabelHead + rec.Subject, Tree: s.Cwd,
 		Prompt: minijudge.PickPrompt(cutPath, rec.Line, pickPath),
 		Route:  judgeRoute,
-		Lead:   judgeHarness + ":" + s.Session,
+		Lead:   s.Harness + ":" + s.Session,
 	})
 	if err != nil {
 		return err

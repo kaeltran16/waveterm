@@ -751,6 +751,9 @@ var piControlCoreExtensionTemplate string
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
+//go:embed pi-judge-extension.ts
+var piJudgeExtensionTemplate string
+
 // piLookPath is a var so tests can simulate a machine with or without pi installed.
 var piLookPath = exec.LookPath
 
@@ -933,34 +936,45 @@ func installPiSessionTabExtension(home, wshExe string) error {
 	return nil
 }
 
-// the mention extension's import of the arc mod's core, as written in the repo, and as installed beside it
-const (
-	piMentionCoreRepoImport      = `"../../claude/arc-mod/hooks/mention-core"`
-	piMentionCoreInstalledImport = `"./mention-core"`
-)
+// a pi extension's import of an arc mod core, as written in the repo, and as installed beside it
+func piCoreRepoImport(core string) string      { return `"../../claude/arc-mod/hooks/` + core + `"` }
+func piCoreInstalledImport(core string) string { return `"./` + core + `"` }
 
-// installPiMentionExtension writes the @@ agent tag extension into its own folder under pi's extensions
-// directory: index.ts, and the arc mod's embedded mention-core.ts beside it, so both harnesses tag through one
-// core. A folder because pi loads only a folder's index.ts, while a loose file without a default export (the
-// core has none) is a load error. Same contract as installPiStatusExtension otherwise.
-func installPiMentionExtension(home, wshExe string) error {
+// installPiCoreFolder writes a pi extension that imports an arc mod core into its own folder under pi's extensions
+// directory: index.ts, with that import pointed beside it and the wsh path substituted, and the arc mod's embedded
+// <core>.ts, so both harnesses run one core. A folder because pi loads only a folder's index.ts, while a loose file
+// without a default export (the cores have none) is a load error. Same contract as installPiStatusExtension
+// otherwise.
+func installPiCoreFolder(home, wshExe, folder, template, core string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
 	}
-	core, err := claudeModFS.ReadFile("claude-mod/hooks/mention-core.ts")
+	body, err := claudeModFS.ReadFile("claude-mod/hooks/" + core + ".ts")
 	if err != nil {
-		return fmt.Errorf("reading the embedded mention core: %w", err)
+		return fmt.Errorf("reading the embedded %s: %w", core, err)
 	}
-	if !strings.Contains(piMentionExtensionTemplate, piMentionCoreRepoImport) {
-		return fmt.Errorf("pi mention extension no longer imports %s; update installPiMentionExtension", piMentionCoreRepoImport)
+	repoImport := piCoreRepoImport(core)
+	if !strings.Contains(template, repoImport) {
+		return fmt.Errorf("pi extension %s no longer imports %s; update its install", folder, repoImport)
 	}
-	index := strings.ReplaceAll(piMentionExtensionTemplate, piMentionCoreRepoImport, piMentionCoreInstalledImport)
+	index := strings.ReplaceAll(template, repoImport, piCoreInstalledImport(core))
 	index = strings.ReplaceAll(index, `"__WSH_PATH__"`, jsonString(wshExe))
-	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-mention")
-	if err := writeFileIfChanged(filepath.Join(dir, "mention-core.ts"), string(core)); err != nil {
+	dir := filepath.Join(home, ".pi", "agent", "extensions", folder)
+	// the core first, so pi never loads an index.ts whose import is missing
+	if err := writeFileIfChanged(filepath.Join(dir, core+".ts"), string(body)); err != nil {
 		return err
 	}
 	return writeFileIfChanged(filepath.Join(dir, "index.ts"), index)
+}
+
+// installPiMentionExtension writes the @@ agent tag extension beside the arc mod's mention core.
+func installPiMentionExtension(home, wshExe string) error {
+	return installPiCoreFolder(home, wshExe, "waveterm-mention", piMentionExtensionTemplate, "mention-core")
+}
+
+// installPiJudgeExtension writes pi's /judge beside the arc mod's judge core.
+func installPiJudgeExtension(home, wshExe string) error {
+	return installPiCoreFolder(home, wshExe, "waveterm-judge", piJudgeExtensionTemplate, "judge-core")
 }
 
 // installPiControlExtension writes the cockpit control-stream extension pair into pi's global extension directory,
@@ -1180,6 +1194,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiTheme(home); err != nil {
+		return err
+	}
+	if err := installPiJudgeExtension(home, wsh); err != nil {
 		return err
 	}
 	// settings defaults + keybindings are pi config; skip entirely when pi is absent (the extension

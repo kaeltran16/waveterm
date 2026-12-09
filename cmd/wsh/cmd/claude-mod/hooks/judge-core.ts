@@ -1,5 +1,5 @@
-// /judge -> `wsh judge` arguments and the line the command shows. kept free of the engine so vitest can run it;
-// register.ts does the call.
+// /judge -> `wsh judge` arguments and the line the command shows. kept free of the engine so vitest can run it and
+// pi can load it: register.ts does the call, and pi/extensions/waveterm-judge.ts, installed beside this file.
 
 export type WshRun = { exitCode: number; stdout: string; stderr: string };
 
