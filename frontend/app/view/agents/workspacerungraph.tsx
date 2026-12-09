@@ -9,14 +9,11 @@
 import { morphTransition } from "@/app/element/motiontokens";
 import { StepSwap } from "@/app/element/stepswap";
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
-import { globalStore } from "@/app/store/jotaiStore";
-import { openTaskWorker, resolveTaskWorker, type TaskWorkerView } from "@/app/view/orchestrate/taskcorrelate";
+import { openTaskWorker, resolveTaskWorker } from "@/app/view/orchestrate/taskcorrelate";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { motion } from "motion/react";
 import { Fragment, useMemo, useRef, useState, type ReactNode } from "react";
-import { openAgentDiff } from "./agentdiffnav";
-import type { AgentsViewModel } from "./agents";
 import { diffStatsByIdAtom } from "./cardgitstore";
 import { runFinished } from "./runlineage";
 import { tabKey, type RunGraphState } from "./workspacemodel";
@@ -46,8 +43,8 @@ import {
 } from "./workspacerungraphmodel";
 import type { RunViewProps } from "./workspaceruntab";
 import { finalRow, planReviewRow, ROW_DOT, type RowDot, type StageRowView } from "./workspaceruntabmodel";
-import { STATE_TEXT, useChildRuns } from "./workspaceruntasks";
-import { openBeside, updateWorkspaceTab } from "./workspacestore";
+import { openTaskChanges, STATE_TEXT, useChildRuns } from "./workspaceruntasks";
+import { updateWorkspaceTab } from "./workspacestore";
 
 // the canvas's gutter: 34px rows, lanes 13px apart, the first lane 10px in (gutterPath matches it to the pixel)
 const GEO = { rowH: 34, laneW: 13, x0: 10 };
@@ -60,13 +57,6 @@ function stageDot(dot: RowDot): string {
 }
 
 type SetGraph = (next: RunGraphState) => void;
-
-// the run's Changes tab holds merged work only, so a running worker's changes open as its own diff; the Diff surface
-// follows focus, so the worker takes it first, as the cockpit's Review changes does
-function openWorkerDiff(model: AgentsViewModel, worker: TaskWorkerView): void {
-    globalStore.set(model.focusIdAtom, worker.agent.id);
-    openAgentDiff(model, worker.agent);
-}
 
 export function GraphView({ model, paneKey, agent, tab, run, asks, events }: RunViewProps) {
     const now = useAtomValue(model.nowAtom);
@@ -115,12 +105,7 @@ export function GraphView({ model, paneKey, agent, tab, run, asks, events }: Run
                 run={run}
                 onOpenAgent={() => openTaskWorker(worker, model)}
                 onOpenChanges={
-                    agent
-                        ? (selected) =>
-                              selected || worker.agent == null
-                                  ? openBeside(model, agent.id, { kind: "changes", selected })
-                                  : openWorkerDiff(model, worker)
-                        : undefined
+                    agent ? (selected) => openTaskChanges(model, agent.id, run.runId, worker, selected) : undefined
                 }
             />
         );

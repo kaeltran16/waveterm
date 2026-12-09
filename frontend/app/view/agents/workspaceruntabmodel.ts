@@ -12,7 +12,15 @@ import { formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
 import { finalStageView, type FinalStageView } from "./finalstage";
 import { fmtClock } from "./runcompletion";
-import { formatLeft, PLAN_REVIEWER_ROLE, runFinished, taskStateLabel, workerAsk, type RunInfo } from "./runlineage";
+import {
+    formatLeft,
+    PLAN_REVIEWER_ROLE,
+    runFinished,
+    taskStateLabel,
+    workerAsk,
+    type RunInfo,
+    type RunRole,
+} from "./runlineage";
 import { runStatusView } from "./runmodel";
 import { runElapsedMs } from "./runrail";
 import { STRIP_MAX } from "./runstrip";
@@ -479,6 +487,23 @@ function bodyLead(task: TaskNode, ev: RunEvidence | undefined): string {
         return headline ?? MERGED_LEAD;
     }
     return task.state === "done" ? (headline ?? "") : "";
+}
+
+// where a task's Open changes reads: the pane's Changes tab lists the pane holder's checkout, which is the run's merged
+// work only in its lead's pane, so any other holder gets the run's range on the Diff surface; a live worker with no
+// sealed file yet opens its own diff
+export type OpenChangesTarget = "tab" | "worker" | "run";
+
+export function openChangesTarget(
+    holder: RunRole | undefined,
+    runId: string,
+    selected: string,
+    liveWorker: boolean
+): OpenChangesTarget {
+    if (selected === "" && liveWorker) {
+        return "worker";
+    }
+    return holder?.kind === "lead" && holder.runId === runId ? "tab" : "run";
 }
 
 // taskBody is what a task's opened row says, by its state
