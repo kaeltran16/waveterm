@@ -163,33 +163,30 @@ export function loadDetachedEdges(key: string): void {
 }
 
 // A correction invalidates the caches of the record AND both detached lists that could show it — the
-// record's own, and the run's, which a channel's band reads.
-async function afterEdgeWrite(dossierId: string, runORef: string): Promise<void> {
-    await afterRecordWrite(dossierId);
+// record's own, and the run's, which a channel's band reads. The lists refresh even when the record's
+// re-read failed, since the edge changed either way.
+async function writeEdge(dossierId: string, runORef: string, what: string, op: () => Promise<void>): Promise<void> {
+    if (!(await write(dossierId, what, op))) {
+        return;
+    }
     loadDetachedEdges("task:" + dossierId);
     loadDetachedEdges(runORef);
 }
 
 export function detachEdge(dossierId: string, runORef: string): void {
-    fireAndForget(async () => {
-        try {
+    fireAndForget(() =>
+        writeEdge(dossierId, runORef, "detach the run", async () => {
             await RpcApi.DetachDossierEdgeCommand(TabRpcClient, { dossierid: dossierId, runoref: runORef });
-            await afterEdgeWrite(dossierId, runORef);
-        } catch (e) {
-            reportFailure("detach the run", e);
-        }
-    });
+        })
+    );
 }
 
 // One call serves Confirm, Restore and Attach: accepting a pair with no existing edge appends the override
 // and hardens the run into the record's refs block, which is a canonical layer-1 edge on the next read.
 export function acceptEdge(dossierId: string, runORef: string): void {
-    fireAndForget(async () => {
-        try {
+    fireAndForget(() =>
+        writeEdge(dossierId, runORef, "attach the run", async () => {
             await RpcApi.AcceptDossierEdgeCommand(TabRpcClient, { dossierid: dossierId, runoref: runORef });
-            await afterEdgeWrite(dossierId, runORef);
-        } catch (e) {
-            reportFailure("attach the run", e);
-        }
-    });
+        })
+    );
 }
