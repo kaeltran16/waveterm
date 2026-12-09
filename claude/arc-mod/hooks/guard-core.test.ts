@@ -16,6 +16,14 @@ describe("denial: stopping Arc by image name", () => {
         "kill -Name wave-tauri",
         "pkill -f wavesrv",
         "killall wavesrv.x64",
+        "Stop-Process -Id (Get-Process wavesrv.x64).Id -Force",
+        "(Get-Process wave-tauri).Kill()",
+        "Get-Process wavesrv.x64 | ForEach-Object { $_.Kill() }",
+        "kill $(pgrep wavesrv)",
+        "taskkill /F /PID (Get-Process wavesrv.x64).Id",
+        "kill -9 `pidof wavesrv`",
+        "wmic process where name='wavesrv.x64.exe' call terminate",
+        "Get-CimInstance Win32_Process -Filter \"Name='wave-tauri.exe'\" | Invoke-CimMethod -MethodName Terminate",
     ])("refuses %s", (command) => {
         expect(denial(command, CHECKOUT)).toMatch(/image name/);
     });
@@ -25,6 +33,9 @@ describe("denial: stopping Arc by image name", () => {
         "Stop-Process -Id 4242",
         "Get-Process wavesrv.x64 | Select Id,Path; Stop-Process -Id 4242 -Force",
         "taskkill /PID 4242 /F",
+        "pgrep wavesrv; kill -9 4242",
+        'tasklist /FI "IMAGENAME eq wavesrv.x64.exe" && taskkill /F /PID 4242',
+        "Get-Process wavesrv.x64 | Select Id,Path; Stop-Process -Id 4242,4243 -Force",
         "taskkill /IM node.exe /F",
         "go build ./cmd/wavesrv",
     ])("lets %s through", (command) => {
