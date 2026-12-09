@@ -29,6 +29,15 @@ import { conversationText, formatTokens, type AgentEntry } from "./agentsviewmod
 import { ArcMessageRow, BoardChip, HumanActionRow } from "./arcmessagerow";
 import { ClampedText } from "./clampedtext";
 import { MarkdownMessage } from "./markdownmessage";
+import {
+    entryFades,
+    foldOpen,
+    foldSettledAtMount,
+    isJsonDocument,
+    layoutInputs,
+    noticeTones,
+    statusTone,
+} from "./narrationtimelinemodel";
 import { noticeHead, type NotificationSource } from "./noticehead";
 import { placeMarks, type TimelineMark } from "./permissionmodel";
 import { ImageThumbs } from "./imagethumbs";
@@ -114,16 +123,13 @@ function TurnFold({
     children: React.ReactNode;
 }) {
     const [toggled, setToggled] = useState(false);
-    // open for one render after the turn is done, which clips the pane before it collapses: an exiting pane keeps the
-    // props it last rendered with
-    const [settled, setSettled] = useState(!finishing && !live);
+    const [settled, setSettled] = useState(() => foldSettledAtMount({ live, finishing }));
     useEffect(() => {
         if (!live) {
             setSettled(true);
         }
     }, [live]);
-    // live draws open even once settled: an interrupted turn can fold for a moment before its interruption lands
-    const open = unfold || live || !settled || toggled;
+    const open = foldOpen({ unfold, live, settled, toggled });
     // a turn that mounts live gains rows as they arrive, and those enter as the feed's own do
     const body = <AnimatePresence initial={live}>{children}</AnimatePresence>;
     return (
@@ -291,20 +297,6 @@ const NOTIFICATION_ICONS: Record<NotificationSource, LucideIcon> = {
     subagent: GitBranch,
 };
 
-const NOTIFICATION_COMPLETED = "completed";
-const NOTIFICATION_FAILED = "failed";
-const NOTIFICATION_RUNNING = "running";
-
-// a background task's status in its tone (E4): failed in the error tone, completed in success, any other end (stopped,
-// killed) or a running one in warning
-function statusTone(status: string): string {
-    return status === NOTIFICATION_FAILED
-        ? "text-error"
-        : status === NOTIFICATION_COMPLETED
-          ? "text-success"
-          : "text-warning";
-}
-
 // A finished background task (<task-notification> as its own record): "<label> · summary · status", opening to its
 // full result (which can be large) through MarkdownMessage. onOpen: a subagent's finish, which opens that subagent; its
 // Open sits outside the row's own toggle, before the chevron.
@@ -325,7 +317,7 @@ function TaskNotificationRow({
 }) {
     const [open, setOpen] = useState(false);
     const canExpand = !!result;
-    const tone = statusTone(status ?? NOTIFICATION_COMPLETED);
+    const tone = statusTone(status);
     const { label, text, word } = noticeHead({ source, summary, status });
     const Icon = source != null ? NOTIFICATION_ICONS[source] : Info;
     const gap = compact ? "gap-2" : "gap-2.5";
@@ -401,6 +393,7 @@ function NoticeRow({
     const canExpand = summary.includes("\n") || !!result;
     const size = compact ? "text-[12.5px]" : "text-[13.5px]";
     const { label, text, word } = noticeHead({ source, summary, status, notice: true });
+    const tones = noticeTones(status, word);
     return (
         <div data-notice data-notification-source={source} className={compact ? "my-2" : "my-3"}>
             <div className="flex min-w-0 items-center gap-2">
@@ -415,26 +408,10 @@ function NoticeRow({
                         canExpand ? "cursor-pointer hover:text-ink-mid" : "cursor-default"
                     )}
                 >
-                    {/* a notice stays muted while it runs or when it went well; its icon carries a failure or a stop */}
-                    <Info
-                        size={13}
-                        strokeWidth={2.2}
-                        className={cn(
-                            "shrink-0",
-                            status != null &&
-                                status !== NOTIFICATION_COMPLETED &&
-                                status !== NOTIFICATION_RUNNING &&
-                                statusTone(status)
-                        )}
-                        aria-hidden
-                    />
+                    <Info size={13} strokeWidth={2.2} className={cn("shrink-0", tones.icon)} aria-hidden />
                     <span className="shrink-0 text-ink-mid">{label}</span>
                     <span className="min-w-0 truncate">{text}</span>
-                    {word ? (
-                        <span className={cn("shrink-0", word !== NOTIFICATION_COMPLETED && statusTone(word))}>
-                            · {word}
-                        </span>
-                    ) : null}
+                    {word ? <span className={cn("shrink-0", tones.word)}>· {word}</span> : null}
                     {canExpand && onOpen == null ? (
                         <span className="flex shrink-0">
                             <TurnChevron open={open} size={12} strokeWidth={2.2} />
@@ -456,17 +433,6 @@ function NoticeRow({
             </PaneReveal>
         </div>
     );
-}
-
-// a prompt that is one JSON document (a pasted payload) reads as code, not as prose
-function isJsonDocument(text: string): boolean {
-    if (!/^[[{]/.test(text)) return false;
-    try {
-        JSON.parse(text);
-        return true;
-    } catch {
-        return false;
-    }
 }
 
 // A You bubble renders its markdown as the agent's prose does, keeping the prompt's line breaks; a long one (a run's
@@ -720,27 +686,10 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     // display-rate frames; a running step's spinner turns on the pulse driver's 12 fps instead (pulse.ts pulse-spin)
     still?: boolean;
 }) {
-    // ctx feeds the layout only through its role (a run brief), its conductor binding (a kickoff prompt) and whether the
-    // transcript's start is missing, so a host's fresh ctx object does not relayout; a host's fresh marks array relayouts
-    // only when a mark moves, and a fresh subagent list only when which ones run changes
-    const role = ctx?.role;
-    const conductorOf = ctx?.conductorOf;
-    const startMissing = ctx?.startMissing;
-    const marksKey = (marks ?? []).map((m) => m.afterEntry).join(",");
-    const runningKey = (subagents ?? [])
-        .filter((s) => s.state === "working" && s.toolUseId)
-        .map((s) => s.toolUseId)
-        .join(",");
+    const layout = layoutInputs(ctx, marks, subagents);
     const items = useMemo(
-        () =>
-            layoutTranscript(entries, {
-                active: !!active,
-                ctx: { role, conductorOf, startMissing },
-                thoughts,
-                marks,
-                runningSubagents: new Set(runningKey ? runningKey.split(",") : []),
-            }),
-        [entries, active, role, conductorOf, startMissing, thoughts, marksKey, runningKey]
+        () => layoutTranscript(entries, { active: !!active, thoughts, ...layout.opts }),
+        [entries, active, thoughts, layout.key]
     );
     const parentId = ctx?.agentId;
     const subagentSteps = useMemo((): SubagentSteps | null => {
@@ -755,17 +704,10 @@ export const NarrationTimeline = memo(function NarrationTimeline({
     useEffect(() => {
         mounted.current = true;
     }, []);
-    // a row enters with its fade once: one a turn takes in (its first step, or the live turn's start) is redrawn
-    // inside it, and must not fade in again. Recorded after commit, so a render React discards records nothing
-    const drawn = useRef(new Set<string>());
-    const rendered: string[] = [];
-    const entering = (id: string) => {
-        rendered.push(id);
-        return mounted.current && !drawn.current.has(id);
-    };
-    useEffect(() => {
-        rendered.forEach((id) => drawn.current.add(id));
-    });
+    const [fades] = useState(entryFades);
+    const fadePass = fades.pass(mounted.current);
+    const entering = fadePass.entering;
+    useEffect(() => fadePass.commit());
     const cardCtx = ctx ?? NO_CTX;
     const isCompact = !!compact;
     const visibleItems =
