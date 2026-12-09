@@ -23,6 +23,7 @@ type fakeMachine struct {
 	rising    map[jobobject.Owner]bool // each read adds a GiB to these jobs' use
 	suspended []jobobject.Owner
 	resumed   []jobobject.Owner
+	busy      time.Duration // the machine's cumulative busy CPU, read through SetBusyCPUForTest after readCPU
 
 	clock time.Time
 }
@@ -68,9 +69,6 @@ func newLoop(t *testing.T, free uint64) (*recorder, *fakeMachine) {
 		return nil
 	}
 	now = func() time.Time { return m.clock }
-	book.mu.Lock()
-	loop.haveBase, loop.base = false, 0
-	book.mu.Unlock()
 	t.Cleanup(func() {
 		liveUsage, suspendJob, resumeJob, now = oldUsage, oldSuspend, oldResume, oldNow
 		book.mu.Lock()
@@ -525,13 +523,13 @@ func TestCloseReleasesBlockClaims(t *testing.T) {
 	tickN(m, 1)
 
 	m.gone(w)
-	onJobClosed(w, 0)
+	onJobClosed(w, jobobject.JobStats{})
 	if got := LiveClaimsForTest(); got != 1 {
 		t.Fatalf("%d live claims after the block closed, want only the plan command's", got)
 	}
 
 	// a plan command's claim is its caller's to release
-	onJobClosed(verify, 0)
+	onJobClosed(verify, jobobject.JobStats{})
 	if got := LiveClaimsForTest(); got != 1 {
 		t.Fatalf("%d live claims after the plan command's job closed, want 1", got)
 	}
@@ -648,7 +646,7 @@ func TestPausedTreeExit(t *testing.T) {
 	tickN(m, 2) // pauses c, then b
 
 	m.gone(c)
-	onJobClosed(c, 0)
+	onJobClosed(c, jobobject.JobStats{})
 	resumed := rec.ofKind(EventResumed)
 	if len(resumed) != 1 || resumed[0].Reason != ReasonExited || resumed[0].Tag.TaskId != "c" {
 		t.Fatalf("resumed events after a paused tree closed: %+v", resumed)
@@ -774,7 +772,7 @@ func TestNeverSeenClaimForgetsItsKey(t *testing.T) {
 	if LiveClaimsForTest() != 0 || !kept {
 		t.Fatalf("after a seen job left live usage: %d claims, key kept %v; want 0 and true", LiveClaimsForTest(), kept)
 	}
-	onJobClosed(o, 5*gib)
+	onJobClosed(o, jobobject.JobStats{Peak: 5 * gib})
 	flush()
 	book.mu.Lock()
 	n = len(book.ownerKeys)
@@ -782,4 +780,153 @@ func TestNeverSeenClaimForgetsItsKey(t *testing.T) {
 	if n != 0 || Estimate(k) != 5*gib {
 		t.Fatalf("after the close: %d remembered keys, estimate %d; want 0 and the 5 GiB peak", n, Estimate(k))
 	}
+}
+
+// readCPU makes the gate read cores logical cores and m's busy CPU.
+func (m *fakeMachine) readCPU(t *testing.T, cores int) {
+	t.Helper()
+	t.Cleanup(SetCoresForTest(cores))
+	t.Cleanup(SetBusyCPUForTest(func() (time.Duration, error) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return m.busy, nil
+	}))
+}
+
+// addCPU adds d to o's job's CPU time, and so to the machine's busy CPU.
+func (m *fakeMachine) addCPU(o jobobject.Owner, d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	u := m.live[o]
+	u.CPU += d
+	m.live[o] = u
+	m.busy += d
+}
+
+// addOutside adds d of busy CPU no job accounts for.
+func (m *fakeMachine) addOutside(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.busy += d
+}
+
+func TestClaimCountsItsRateAboveItsReservation(t *testing.T) {
+	_, m := newLoop(t, 64*gib)
+	m.readCPU(t, 4)
+	_, o := m.liveTree(t, "r1", "w", RoleWorker)
+	tickN(m, 1)
+	m.addCPU(o, 7*time.Second) // 3.5 cores over the 2 s tick, above its 1-core reservation
+	tickN(m, 1)
+	_, why := TryAdmitOrWhy(req("r1", "next"))
+	if why == nil || why.Resource != ResourceCPU || why.FreeMillicores != 500 {
+		t.Fatalf("shortfall %+v, want cpu with 500 millicores free beside a tree running at 3.5 cores", why)
+	}
+}
+
+// a burst of goal runs on as many cores: leads that reserved their cores for life would refuse every worker they
+// wait on
+func TestLeadsReserveCoresOnlyWhileStarting(t *testing.T) {
+	_, m := newLoop(t, 64*gib)
+	m.readCPU(t, 4)
+	var leads []jobobject.Owner
+	for _, id := range []string{"l1", "l2", "l3", "l4"} {
+		o := block(id)
+		c := mustAdmit(t, Request{Key: Key{Role: RoleLead}, Tag: Tag{"r-" + id, "", RoleLead, ""}, Owner: o})
+		defer c.Release()
+		leads = append(leads, o)
+	}
+	w := req("r-l1", "t1")
+	if _, why := TryAdmitOrWhy(w); why == nil || why.Resource != ResourceCPU {
+		t.Fatalf("shortfall %+v, want cpu: four starting leads hold 4 cores", why)
+	}
+	for _, o := range leads {
+		m.setLive(o)
+	}
+	tickN(m, 1)
+	for _, o := range leads {
+		m.addCPU(o, 100*time.Millisecond)
+	}
+	tickN(m, 1)
+	c, why := TryAdmitOrWhy(w)
+	if why != nil {
+		t.Fatalf("a worker refused beside four running leads idling at 0.05 cores: %+v", *why)
+	}
+	c.Release()
+}
+
+// outside load is the machine's busy cores less what Arc's jobs use
+func TestOutsideLoadReducesFreeCores(t *testing.T) {
+	_, m := newLoop(t, 64*gib)
+	m.readCPU(t, 8)
+	_, o := m.liveTree(t, "r1", "w", RoleWorker)
+	verify := Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", ""}}
+	c, why := TryAdmitOrWhy(verify)
+	if why != nil {
+		t.Fatalf("a 4-core Verify refused on 8 idle cores beside a 1-core worker: %+v", *why)
+	}
+	c.Release()
+	tickN(m, 1)
+	for range 2 {
+		m.addCPU(o, 4*time.Second)    // the worker at 2 cores
+		m.addOutside(6 * time.Second) // 3 cores outside Arc
+		tickN(m, 1)
+	}
+	_, why = TryAdmitOrWhy(verify)
+	if why == nil || why.Resource != ResourceCPU || why.FreeMillicores != 3000 {
+		t.Fatalf("shortfall %+v, want cpu with 8 - 3 outside - 2 for the worker = 3000 millicores free", why)
+	}
+}
+
+func TestRoomHookOnCPURateDrop(t *testing.T) {
+	rec, m := newLoop(t, 64*gib)
+	m.readCPU(t, 4)
+	_, o := m.liveTree(t, "", "busy", RoleWorker)
+	tickN(m, 1)
+	m.addCPU(o, 7*time.Second) // 3.5 cores: 0.5 free
+	tickN(m, 1)
+	if _, ok := TryAdmit(req("r1", "t1")); ok {
+		t.Fatal("a worker admitted with 0.5 cores free")
+	}
+	before := len(rec.roomCalls())
+
+	m.addCPU(o, 5200*time.Millisecond) // 2.6 cores: a 900 millicore rise
+	tickN(m, 1)
+	if got := rec.roomCalls(); len(got) != before {
+		t.Fatalf("room hook called on a 900 millicore rise: %v", got[before:])
+	}
+	m.addCPU(o, 5*time.Second) // 2.5 cores: 1000 above the lowest
+	tickN(m, 1)
+	got := rec.roomCalls()
+	if len(got) != before+1 || !slices.Equal(got[before], []string{"r1"}) {
+		t.Fatalf("room calls after a 1000 millicore rise: %v, want one with [r1]", got[before:])
+	}
+}
+
+func TestEmptyBookAdmitsHoweverBusyTheCPU(t *testing.T) {
+	_, m := newLoop(t, 64*gib)
+	m.readCPU(t, 1)
+	tickN(m, 1)
+	m.addOutside(4 * time.Second) // 2 cores busy on a 1-core machine
+	tickN(m, 1)
+	c, why := TryAdmitOrWhy(Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", ""}})
+	if why != nil {
+		t.Fatalf("an empty book refused: %+v", *why)
+	}
+	c.Release()
+}
+
+func TestUnreadableCPUAdmits(t *testing.T) {
+	_, m := newLoop(t, 64*gib)
+	m.readCPU(t, 1)
+	defer mustAdmit(t, req("", "a")).Release()
+	if _, ok := TryAdmit(req("", "b")); ok {
+		t.Fatal("a second worker admitted on 1 core held by the first")
+	}
+	t.Cleanup(SetBusyCPUForTest(func() (time.Duration, error) { return 0, errors.New("unreadable") }))
+	tickN(m, 1)
+	c, why := TryAdmitOrWhy(req("", "b"))
+	if why != nil {
+		t.Fatalf("refused with CPU unreadable: %+v", *why)
+	}
+	c.Release()
 }

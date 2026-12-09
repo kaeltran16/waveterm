@@ -8,6 +8,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"time"
 )
 
 const (
@@ -28,15 +29,24 @@ type LiveJob struct {
 	Members []int // pids currently in the job
 }
 
-// JobUsage is a registered job's memory: Current is its committed memory now.
+// JobUsage is a registered job's use: Current is its committed memory now, CPU the processor time its processes
+// have used since it was registered (0 off Windows).
 type JobUsage struct {
 	Owner   Owner
 	RootPid int
 	Current uint64
+	CPU     time.Duration
 }
 
-// CloseHook is told the owner, root pid and peak memory of each registered job that Close closes.
-type CloseHook func(o Owner, rootPid int, peak uint64)
+// JobStats is what a closing job leaves behind: its peak memory in bytes, the total CPU time of its processes
+// (user + kernel), and its wall time from registration to close. CPU is 0 when the read failed or off Windows.
+type JobStats struct {
+	Peak      uint64
+	CPU, Wall time.Duration
+}
+
+// CloseHook is told the owner, root pid and stats of each registered job that Close closes.
+type CloseHook func(o Owner, rootPid int, s JobStats)
 
 var (
 	ErrNotMember = errors.New("not a member of the job") // includes: no live job for that owner
@@ -57,6 +67,7 @@ func OwnerFrom(ctx context.Context) (Owner, bool) {
 type regEntry struct {
 	owner     Owner
 	rootPid   int
+	since     time.Time       // when Register recorded it: the start of its wall time
 	suspended map[int]uintptr // pid -> the process handle Suspend keeps open until Resume or Close
 }
 
@@ -82,7 +93,7 @@ func Register(job uintptr, rootPid int, o Owner) {
 	}
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
-	registry.jobs[job] = &regEntry{owner: o, rootPid: rootPid}
+	registry.jobs[job] = &regEntry{owner: o, rootPid: rootPid, since: time.Now()}
 }
 
 // unregister removes job and returns its entry (nil when it was not registered) and the close hook.

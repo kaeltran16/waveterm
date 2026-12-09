@@ -55,23 +55,30 @@ func SetNoticeOwed(ctx context.Context, blockId string, owed bool) error {
 	return err
 }
 
-// Admit asks the memory gate for a worker started in cwd, without waiting: a refusal is an error that says how much
-// memory is free, what the worker needs and who holds the rest, and leaves no claim. A worker is sized on the same
-// learned peaks as a run's worker in the same project, and the loop may pause it.
-func Admit(cwd, tabId string) (*memgate.Claim, error) {
+// Admit asks the gate for a session started in cwd as role (memgate.RoleWorker for an agent's worker,
+// memgate.RoleLead for a lead), without waiting: a refusal is an error that names the short resource (memory, or cpu
+// when only cores are short), how much of it is free, what the session needs and who holds memory, and leaves no
+// claim. It is sized on the same learned peaks and cores as a run's session of that role in the same project, and
+// the loop may pause it.
+func Admit(cwd, tabId, role string) (*memgate.Claim, error) {
 	claim, why := memgate.TryAdmitOrWhy(memgate.Request{
-		Key: memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: memgate.RoleWorker},
-		Tag: memgate.Tag{Role: memgate.RoleWorker, TabId: tabId},
+		Key: memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: role},
+		Tag: memgate.Tag{Role: role, TabId: tabId},
 	})
 	if why != nil {
-		return nil, shortError(why)
+		return nil, shortError(why, role)
 	}
 	return claim, nil
 }
 
-func shortError(s *memgate.Shortfall) error {
+func shortError(s *memgate.Shortfall, role string) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "memory is short: %s free, the worker needs %s", gigabytes(s.Free), gigabytes(s.Need))
+	if s.Resource == memgate.ResourceCPU {
+		need := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(s.NeedMillicores)/1000), ".0")
+		fmt.Fprintf(&b, "cpu is busy: %.1f cores free, the %s needs %s", float64(s.FreeMillicores)/1000, role, need)
+	} else {
+		fmt.Fprintf(&b, "memory is short: %s free, the %s needs %s", gigabytes(s.Free), role, gigabytes(s.Need))
+	}
 	if len(s.Holders) == 0 {
 		return fmt.Errorf("%s", b.String())
 	}

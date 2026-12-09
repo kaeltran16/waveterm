@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -33,7 +34,7 @@ func TestSpawnStageSessionRecordsARunWithItsRoleAndNoTask(t *testing.T) {
 	f := newFakeLead(t)
 	owner := dagOwner(t, ctx, dag)
 	tree := t.TempDir()
-	runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: "verifier", Label: "final check", Tree: tree, Prompt: "judge it"})
+	runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: "verifier", Label: "final check", Tree: tree, Prompt: "judge it"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +143,7 @@ func TestSpawnStageSessionReportsASpawnFailure(t *testing.T) {
 		return "", errors.New("no terminal")
 	}
 	restoreAfterStages(t, func() { spawnWorker = old })
-	if _, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()}); err == nil || !strings.Contains(err.Error(), "no terminal") {
+	if _, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()}, nil); err == nil || !strings.Contains(err.Error(), "no terminal") {
 		t.Fatalf("want the spawn's error, got %v", err)
 	}
 }
@@ -151,7 +152,7 @@ func TestStageSessionLost(t *testing.T) {
 	ctx, dag := seedPendingDag(t)
 	captureSpawns(t)
 	newFakeLead(t)
-	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()})
+	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +174,7 @@ func TestJudgeIdleAtItsPromptIsLostAfterTheGrace(t *testing.T) {
 	ctx, dag := seedPendingDag(t)
 	captureSpawns(t)
 	newFakeLead(t)
-	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: jarvis.UsageRole_PlanReviewer, Tree: t.TempDir()})
+	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: jarvis.UsageRole_PlanReviewer, Tree: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +247,7 @@ func TestSpawnStageSessionRunsOnItsRouteAndNamesItsLens(t *testing.T) {
 	f := newFakeLead(t)
 	owner := dagOwner(t, ctx, dag)
 	route := waveobj.RoutePin{Runtime: "claude", Model: "haiku"}
-	runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: jarvis.UsageRole_PlanReviewer, Tree: t.TempDir(), Lens: PlanReviewLens_Second, Route: route})
+	runID, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: jarvis.UsageRole_PlanReviewer, Tree: t.TempDir(), Lens: PlanReviewLens_Second, Route: route}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestSpawnStageSessionRunsOnItsRouteAndNamesItsLens(t *testing.T) {
 	if run.Runtime != "claude" || run.Model != "haiku" || (*calls)[0].cap.Runtime != "claude" {
 		t.Fatalf("the session runs on its route, got run %s/%s", run.Runtime, run.Model)
 	}
-	if _, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: jarvis.UsageRole_Verifier, Tree: t.TempDir()}); err != nil {
+	if _, err := spawnStageSession(ctx, ctx, dag, owner, StageSession{Role: jarvis.UsageRole_Verifier, Tree: t.TempDir()}, nil); err != nil {
 		t.Fatal(err)
 	}
 	var lenses []any
@@ -278,7 +279,7 @@ func TestLostSessionsSayWhyTheirLastTurnFailed(t *testing.T) {
 	captureSpawns(t)
 	newFakeLead(t)
 	stubSessionsRoot(t, t.TempDir())
-	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()})
+	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,7 +325,7 @@ func TestRefusedSessionsAreLostAtOnceAndForGood(t *testing.T) {
 	captureSpawns(t)
 	newFakeLead(t)
 	stubSessionsRoot(t, t.TempDir())
-	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()})
+	runID, err := spawnStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), StageSession{Role: "verifier", Tree: t.TempDir()}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,5 +346,76 @@ func TestRefusedSessionsAreLostAtOnceAndForGood(t *testing.T) {
 	review := &waveobj.TaskNode{ReviewRunID: runID, ReviewSpawnedTs: now}
 	if reason, final := reviewerLost(ctx, dag, review, now); reason != "reviewer's route refused it: "+deadRouteError || !final {
 		t.Fatalf("reviewer: got %q final %v", reason, final)
+	}
+}
+
+// 2026-12-09: a burst of plan starts spawned every reviewer at once, none of them asking the gate
+func TestPlanReviewWaitsAtTheGateWithoutSpendingARespawn(t *testing.T) {
+	ctx, dag := seedPlanReviewDag(t)
+	calls := captureSpawns(t)
+	newFakeLead(t)
+	cleanBook(t)
+	blocker, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{Role: "test"}})
+	if !ok {
+		t.Fatal("an empty book must admit")
+	}
+	restoreFree := memgate.SetFreeForTest(func() (uint64, error) { return 0, nil })
+	t.Cleanup(func() {
+		restoreFree()
+		blocker.Release()
+	})
+
+	schedule(t, ctx, dag.OID)
+	if len(*calls) != 0 {
+		t.Fatalf("a gate that refuses must hold the reviewers, got %d spawns", len(*calls))
+	}
+	for _, r := range loadDag(t, ctx, dag.OID).PlanReview.Reviewers {
+		if r.State != PlanReviewerState_Reviewing || r.RunID != "" || r.Respawns != 0 {
+			t.Fatalf("a held reviewer waits with its respawns unspent, got %+v", r)
+		}
+	}
+	restoreFree()
+	schedule(t, ctx, dag.OID)
+	if len(*calls) != len(planRoundOneLenses) {
+		t.Fatalf("the tick after the gate admits must spawn the round's %d reviewers, got %d", len(planRoundOneLenses), len(*calls))
+	}
+}
+
+// a started session's claim belongs to its job; one that could not start gives its claim back
+func TestStageSessionClaimIsBoundOrReleased(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		spawnErr error
+		wantLive int
+	}{
+		{"started", nil, 1},
+		{"spawn fails", errors.New("no terminal"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, dag := seedPendingDag(t)
+			allowWorkerHarnessForTest(t)
+			cleanBook(t)
+			t.Cleanup(releaseBoundClaims)
+			tab, _ := newWorkerTabWithBlock(t)
+			claimsAtSpawn := -1
+			old := spawnWorker
+			spawnWorker = func(context.Context, runroute.Capability, string, string, string, string, jarvis.RunWorkerOptions) (string, error) {
+				claimsAtSpawn = memgate.LiveClaimsForTest()
+				return tab, tc.spawnErr
+			}
+			restoreAfterStages(t, func() { spawnWorker = old })
+			session := func() (StageSession, error) { return StageSession{Role: "verifier", Tree: t.TempDir()}, nil }
+			var runID string
+			var startedTs int64
+			var respawns int
+			var afterCommit []func()
+			tendStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), session, &runID, &startedTs, &respawns, 1, &afterCommit)
+			if claimsAtSpawn != 1 {
+				t.Fatalf("the session must spawn holding a gate claim, the book held %d", claimsAtSpawn)
+			}
+			if n := memgate.LiveClaimsForTest(); n != tc.wantLive {
+				t.Fatalf("the book holds %d claims after the tick, want %d", n, tc.wantLive)
+			}
+		})
 	}
 }

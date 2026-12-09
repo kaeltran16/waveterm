@@ -48,6 +48,17 @@ export function memoryFigures(free: number, need: number): string {
     return `${fmtGB(free)} free, ${fmtGB(need)} needed`;
 }
 
+// millicores as cores to one decimal, a whole number without its ".0", and "core" at exactly 1
+export function fmtCores(millicores: number): string {
+    const n = Math.round(millicores / 100) / 10;
+    return `${n} ${n === 1 ? "core" : "cores"}`;
+}
+
+// the figures a CPU hold shows, in the memory figures' form
+export function cpuFigures(free: number, need: number): string {
+    return `${fmtCores(free)} free, ${fmtCores(need)} needed`;
+}
+
 export function fmtClock(tsMs: number): string {
     if (!tsMs) {
         return "—";

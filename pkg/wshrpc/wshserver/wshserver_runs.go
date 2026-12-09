@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
@@ -20,6 +21,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarviscontinuity"
 	"github.com/wavetermdev/waveterm/pkg/jarvisstate"
 	"github.com/wavetermdev/waveterm/pkg/jarvisvolunteer"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
@@ -595,6 +597,22 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		run.OriginTranscript = transcript
 	}
+	// a start that spawns its first session now asks the gate before anything persists; a plan start's first
+	// sessions are the engine's stage sessions, which ask it themselves
+	var claim *memgate.Claim
+	if data.PlanPath == "" && (data.DesignFirst != "" || !data.DeferStart) {
+		// a goal run's first session is its lead and a design-first run's its design session; a quick run's is
+		// the worker that does the work
+		role := memgate.RoleWorker
+		if engineLaunch {
+			role = memgate.RoleLead
+		}
+		if claim, err = agentworker.Admit(projectPath, "", role); err != nil {
+			return nil, err
+		}
+		// every failure below leaves it unbound; a started session's belongs to its job
+		defer claim.ReleaseIfUnbound()
+	}
 	if err := wstore.AppendRun(ctx, data.ChannelId, run); err != nil {
 		return nil, fmt.Errorf("appending run: %w", err)
 	}
@@ -667,12 +685,14 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		// the session takes the lead's place until its design attaches, so phase 0 starts with it
 		phaseZero := 0
 		appendRunEvent(ctx, data.ChannelId, run.ID, waveobj.RunEventKindPhaseStarted, &phaseZero, map[string]any{})
-		if _, err := startDesignSession(ctx, data.ChannelId, &run, data.DesignFirst); err != nil {
+		blockId, err := startDesignSession(ctx, data.ChannelId, &run, data.DesignFirst)
+		if err != nil {
 			if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: data.ChannelId, RunId: run.ID}); cerr != nil {
 				log.Printf("CreateRun: cancelling run %s after its design session failed to start: %v", run.ID, cerr)
 			}
 			return nil, err
 		}
+		agentworker.Bind(claim, blockId)
 	case !data.DeferStart:
 		phaseZero := 0
 		appendRunEvent(ctx, data.ChannelId, run.ID, waveobj.RunEventKindPhaseStarted, &phaseZero, map[string]any{})
@@ -681,6 +701,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 			wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Channel, data.ChannelId))
 			return nil, fmt.Errorf("spawning first worker: %w", err)
 		}
+		bindFirstWorker(context.WithoutCancel(ctx), claim, data.ChannelId, run.ID)
 	}
 	out, err := readCreatedRun(ctx, data.ChannelId, run.ID)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -699,6 +720,26 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		out = &run
 	}
 	return &wshrpc.CommandCreateRunRtnData{Run: out}, nil
+}
+
+// bindFirstWorker binds a run's gate claim to its first worker's block: phase 0's first worker, which the spawn
+// recorded on the stored run. An unbound claim is released by the caller.
+func bindFirstWorker(ctx context.Context, claim *memgate.Claim, channelId, runId string) {
+	run, err := wstore.GetRun(ctx, channelId, runId)
+	if err != nil {
+		log.Printf("CreateRun: binding run %s's gate claim: reading the run: %v", runId, err)
+		return
+	}
+	if len(run.Phases) == 0 || len(run.Phases[0].WorkerOrefs) == 0 {
+		log.Printf("CreateRun: binding run %s's gate claim: phase 0 has no worker", runId)
+		return
+	}
+	blockId, err := tabBlockId(ctx, run.Phases[0].WorkerOrefs[0])
+	if err != nil {
+		log.Printf("CreateRun: binding run %s's gate claim: %v", runId, err)
+		return
+	}
+	agentworker.Bind(claim, blockId)
 }
 
 // handSetupToLead starts a plan start's lead on its failed Setup, and reports whether it did. The run and its

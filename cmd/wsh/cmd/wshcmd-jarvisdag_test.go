@@ -1199,6 +1199,12 @@ func TestDagStatusMemoryLine(t *testing.T) {
 		{"paused reviewer names its role", orchestrate.TaskState_Reviewing,
 			wshrpc.DagTaskDigest{Memory: &wshrpc.DagMemoryState{State: "paused", Role: "reviewer", Free: free, Need: need}},
 			"reviewer paused: memory (2.1 GB free, 3.5 GB needed)"},
+		{"cpu hold of a worker", orchestrate.TaskState_Pending,
+			wshrpc.DagTaskDigest{Memory: &wshrpc.DagMemoryState{State: "waiting", Role: "worker", Resource: "cpu", FreeMillicores: 400, NeedMillicores: 1000}},
+			"waiting for CPU (0.4 cores free, 1 core needed)"},
+		{"cpu hold names its role", orchestrate.TaskState_Verifying,
+			wshrpc.DagTaskDigest{Memory: &wshrpc.DagMemoryState{State: "waiting", Role: "Verify", Resource: "cpu", FreeMillicores: 400, NeedMillicores: 4000}},
+			"Verify waiting for CPU (0.4 cores free, 4 cores needed)"},
 		{"no memory state adds nothing", orchestrate.TaskState_Pending, wshrpc.DagTaskDigest{}, ""},
 	}
 	for _, c := range cases {

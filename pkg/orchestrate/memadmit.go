@@ -168,6 +168,9 @@ func RecordMemoryEvent(ev memgate.Event) {
 	switch ev.Kind {
 	case memgate.EventHeld, memgate.EventPaused:
 		detail["free"], detail["need"] = ev.Free, ev.Need
+		if ev.Resource == memgate.ResourceCPU {
+			detail["resource"], detail["freemillicores"], detail["needmillicores"] = ev.Resource, ev.FreeMillicores, ev.NeedMillicores
+		}
 	case memgate.EventAdmitted:
 		detail["ms"] = ev.Ms
 	case memgate.EventResumed:

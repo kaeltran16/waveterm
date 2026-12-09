@@ -15,9 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
-	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 // StagnationThreshold is how long a worker's worktree may stay unchanged while the worker is active before the
@@ -97,63 +95,46 @@ func suspectReason(unchangedMs int64, latestTool string) string {
 	return reason
 }
 
-// progressProbe is a running task's tree fingerprint, taken without the dag lock for the attempt (runID) and tree it
-// names.
+// progressProbe is a running task's tree fingerprint, taken without the dag lock for the tree it names; the task's
+// workerReading names the attempt.
 type progressProbe struct {
-	runID, projectPath string
-	fp                 string
-	err                error
+	projectPath string
+	fp          string
+	err         error
 }
 
 func progressDue(t *waveobj.TaskNode, now int64) bool {
 	return now-t.ProgressCheckTs >= progressCheckEvery.Milliseconds()
 }
 
-// probeProgress fingerprints the tree of each running task whose progress check is due, before the tick takes the dag
-// lock: git status takes seconds in a busy tree, and the lock holds the dag's exits and rpcs meanwhile. It reads the
-// dag unlocked, so a probe may be stale when it applies; checkProgress drops one whose task moved on.
-func probeProgress(ctx context.Context, dagID string) map[string]progressProbe {
-	g, err := wstore.GetDag(ctx, dagID)
-	if err != nil || g.Status == DagStatus_Cancelled {
+// probeTreeProgress fingerprints a running task's tree when its progress check is due, as part of the worker reading
+// taken before the dag lock: git status takes seconds in a busy tree. A worker on an ask is not checked, so its tree is
+// not read.
+func probeTreeProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, asking bool, now int64) *progressProbe {
+	if run == nil || run.ProjectPath == "" || asking || !progressDue(t, now) {
 		return nil
 	}
-	now := time.Now().UnixMilli()
-	probes := map[string]progressProbe{}
-	for i := range g.Tasks {
-		t := &g.Tasks[i]
-		if t.State != TaskState_Running || t.RunID == "" || !progressDue(t, now) {
-			continue
-		}
-		run, err := wstore.GetRun(ctx, g.ChannelId, t.RunID)
-		// a worker on an ask is not checked, so its tree is not read
-		if err != nil || run.ProjectPath == "" || workerAsking(ctx, run) {
-			continue
-		}
-		fp, err := progressFingerprint(ctx, run.ProjectPath)
-		probes[t.ID] = progressProbe{runID: t.RunID, projectPath: run.ProjectPath, fp: fp, err: err}
-	}
-	return probes
+	fp, err := progressFingerprint(ctx, run.ProjectPath)
+	return &progressProbe{projectPath: run.ProjectPath, fp: fp, err: err}
 }
 
 // checkProgress flags a running task whose worker is active but not progressing: its worktree unchanged for
 // StagnationThreshold while active. It fires once per episode and re-arms on a tree change. A worker waiting on an
 // ask is the question queue's, and its unchanged-tree clock restarts while it waits. The fingerprint is the task's
-// probe from before the lock; without one for this attempt and tree the check waits for the next tick.
-// detail is the task-suspect row's.
-func checkProgress(ctx context.Context, t *waveobj.TaskNode, run *waveobj.Run, probes map[string]progressProbe, now int64) (reason string, detail map[string]any, flagged bool) {
+// reading from before the lock, already matched to this attempt; without one for this tree the check waits for the
+// next tick. detail is the task-suspect row's.
+func checkProgress(t *waveobj.TaskNode, run *waveobj.Run, r workerReading, now int64) (reason string, detail map[string]any, flagged bool) {
 	if run == nil || run.ProjectPath == "" || !progressDue(t, now) {
 		return "", nil, false
 	}
-	if blockId, _ := workerBlockFn(ctx, run); blockId != "" {
-		if _, asking := agentask.GlobalRegistry.Get(waveobj.MakeORef(waveobj.OType_Block, blockId).String()); asking {
-			// the wait is not stagnation: without this, a worker answered after a long ask is flagged at once
-			t.ProgressTs = now
-			return "", nil, false
-		}
+	if r.asking {
+		// the wait is not stagnation: without this, a worker answered after a long ask is flagged at once
+		t.ProgressTs = now
+		return "", nil, false
 	}
-	// a probe of an earlier attempt (a retry while it ran) or of another tree says nothing about this one
-	probe, ok := probes[t.ID]
-	if !ok || probe.runID != t.RunID || probe.projectPath != run.ProjectPath {
+	// a probe of another tree says nothing about this one
+	probe := r.progress
+	if probe == nil || probe.projectPath != run.ProjectPath {
 		return "", nil, false
 	}
 	t.ProgressCheckTs = now

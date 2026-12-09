@@ -9,7 +9,7 @@ import { emptyRoundText, stageHasShots } from "@/app/view/jarvis/finalshotsmodel
 import type { LocalImageStatus } from "@/app/view/jarvis/localimage";
 import type { AgentVM } from "./agentsviewmodel";
 import { shortModel } from "./modelname";
-import { fmtClock, fmtDuration, memoryFigures } from "./runcompletion";
+import { cpuFigures, fmtClock, fmtDuration, memoryFigures } from "./runcompletion";
 import { detailOf } from "./runtimeline";
 import { isTestCommand, parseTestOutput, type TestSummary } from "./testoutput";
 
@@ -31,7 +31,8 @@ export interface FinalStep {
     command: string;
     // where a command step that ended kept its output; ts is its end, so a rerun's output is not read from cache
     kept?: { path: string; ts: number };
-    // a running command waiting at the memory gate: "waiting for memory · 2.1 GB free, 3.5 GB needed"
+    // a running command waiting at the gate: "waiting for memory · 2.1 GB free, 3.5 GB needed", or for CPU
+    // "waiting for CPU · 0.4 cores free, 1 core needed"
     memory?: string;
 }
 
@@ -158,7 +159,15 @@ type StepEvent = { ts: number; ms: number; ok: boolean };
 type StepEventDetail = { round?: number; step?: string; ms?: number; ok?: boolean };
 type Commands = Pick<TaskGroup, "check" | "verify" | "finalcmd">;
 
-type MemoryEventDetail = { taskid?: string; role?: string; free?: number; need?: number };
+type MemoryEventDetail = {
+    taskid?: string;
+    role?: string;
+    free?: number;
+    need?: number;
+    resource?: string;
+    freemillicores?: number;
+    needmillicores?: number;
+};
 
 // the stage's commands held at the memory gate, by role: a task-less memory-held with no later memory-admitted,
 // after the run's latest final-ended (the previous round's end), so a hold an earlier round left is not shown
@@ -182,7 +191,11 @@ function memoryHolds(events: RunEvent[]): Map<string, string> {
         if (e.kind === MEMORY_ADMITTED_EVENT) {
             admitted.set(d.role, Math.max(admitted.get(d.role) ?? 0, e.ts));
         } else if ((held.get(d.role)?.ts ?? 0) < e.ts) {
-            held.set(d.role, { ts: e.ts, text: `waiting for memory · ${memoryFigures(d.free ?? 0, d.need ?? 0)}` });
+            const text =
+                d.resource === "cpu"
+                    ? `waiting for CPU · ${cpuFigures(d.freemillicores ?? 0, d.needmillicores ?? 0)}`
+                    : `waiting for memory · ${memoryFigures(d.free ?? 0, d.need ?? 0)}`;
+            held.set(d.role, { ts: e.ts, text });
         }
     }
     const holds = new Map<string, string>();

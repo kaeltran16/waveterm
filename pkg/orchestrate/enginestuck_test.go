@@ -46,7 +46,7 @@ func engineStuckRows(lead *fakeLead) []map[string]any {
 // read as stuck too.
 func waitOnlyStage(t *testing.T, name string) {
 	t.Helper()
-	deadline := time.Now().Add(stageLeakTimeout)
+	deadline := time.Now().Add(backgroundWorkTimeout)
 	for !slices.Equal(runningStages(), []string{name}) {
 		if time.Now().After(deadline) {
 			t.Fatalf("want only %q still running, got %v", name, runningStages())
