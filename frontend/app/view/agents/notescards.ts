@@ -77,12 +77,12 @@ export function noteDataKey(call: WshCall, action: AgentActionEntry): string {
     return `note:${noteIdOf(action) ?? `title:${call.args[0] ?? ""}`}`;
 }
 
-// by id, else the newest with that title
+// by id; the newest with that title only when the call printed no id, since a known id that is gone was deleted
 export function findNote(notes: UserNote[] | undefined, id: string | undefined, title: string): UserNote | undefined {
     if (!notes) {
         return undefined;
     }
-    return (id ? notes.find((n) => n.id === id) : undefined) ?? [...notes].reverse().find((n) => n.title === title);
+    return id ? notes.find((n) => n.id === id) : [...notes].reverse().find((n) => n.title === title);
 }
 
 export function noteCardOf(call: WshCall, action: AgentActionEntry, record?: UserNote): NoteCard {
