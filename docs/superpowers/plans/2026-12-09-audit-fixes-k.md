@@ -6,9 +6,15 @@
 Fixes for findings from the 12-09 Arc audit. Every task follows the rules in its text; the kickoff file is `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md`.
 
 ### Task 1: Hook health checks which hooks, and provisions the pi package
+**Depends on:** none
 **Chunk:** medium a3a-R3 (holds-weaker): The hook health check counts Arc's hooks but never checks which, so a same-size stale set is never rewritten
 **Chunk:** low a5-R4: the pi package Arc provisions loads the repo root, so pi gets a frozen copy of Arc's skills and never the pi/ package
-**Files:** `cmd/wsh/cmd/wshcmd-installhooks.go`, `cmd/wsh/cmd/wshcmd-installhooks_test.go`
+**Files:** `cmd/wsh/cmd/wshcmd-installhooks.go`, `cmd/wsh/cmd/wshcmd-installhooks_test.go`, `cmd/wsh/cmd/piartifact_test.go`, `Taskfile.yml`, `cmd/wsh/cmd/pi-arc-dev-skill.md`, `cmd/wsh/cmd/pi-arc-review-prompt.md`, `docs/agents/claude-mods.md`
+
+**a5-R4 direction is decided (the lead's call, replacing the finding's either/or):** drop the package entry. Pointing it at `pi/` is ruled out: `pi/package.json` lists 6 extensions that install-agent-hooks already writes loose into `~/.pi/agent/extensions`, so pi would load each twice. So:
+- `mergePiSettingsDefaults` no longer adds `arcPackageEntry`, and removes that exact entry from an existing `packages` array (only that string; every other package, `git:github.com/ttqteo/arcterm` included, stays). Leave pi's git clone under `~/.pi/agent/git/` alone: it is pi's.
+- Install `pi/skills/arc-dev/SKILL.md` and `pi/prompts/arc-review.md` the way the extensions and theme are: embed copies `cmd/wsh/cmd/pi-arc-dev-skill.md` and `cmd/wsh/cmd/pi-arc-review-prompt.md`, made by new `cp` lines (with `sources`/`generates`) in `sync:piartifacts` in `Taskfile.yml`, and written by install-agent-hooks every launch into the directories pi auto-loads for loose skills and prompts (confirm those paths in the installed pi's resolver, `package-manager.js`, before writing; expected `~/.pi/agent/skills/arc-dev/SKILL.md` and `~/.pi/agent/prompts/arc-review.md`). If `piartifact_test.go` checks embed copies against their sources, add the two new pairs to it.
+- Accepted consequence: pi no longer gets Arc's `arc:` skills from the frozen clone. It reaches the current ones only when its settings' `skills` names the vault, which the agent-sync Setup note (`pkg/agentsync/status.go` `piSkillsNote`) already tells the user; Arc keeps not writing pi's `skills` setting. Update the `pi/skills/arc-dev` line in `docs/agents/claude-mods.md` to say how it is installed now.
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
@@ -57,7 +63,11 @@ Re-check (holds, at main 509e73aba): The tail starts only under `!tailing` (pkg/
 **Depends on:** none
 **Chunk:** medium b3-R1: a turn that starts without a UserPromptSubmit after the Stop (a queued prompt, an ask answered in the terminal) has every working report dropped, so the agent reads idle while it works
 **Chunk:** low b3-R3: a late async PostToolUse hook overwrites a newer work stamp with an older one, so the Done tick can show for uncommitted work
-**Files:** `pkg/wshrpc/wshserver/wshserver.go`, `cmd/wsh/cmd/wshcmd-agenthook.go`, `cmd/wsh/cmd/wshcmd-agenthook_test.go`
+**Files:** `pkg/wshrpc/wshserver/wshserver.go`, `pkg/wshrpc/wshserver/wshserver_agentmsg_test.go`, `cmd/wsh/cmd/wshcmd-agenthook.go`, `cmd/wsh/cmd/wshcmd-agenthook_test.go`, `pkg/wshrpc/wshrpctypes_agents.go`, `pkg/wshrpc/wshserver/wshserver_workstamp.go`, `pkg/wshrpc/wshserver/wshserver_workstamp_test.go`, `pkg/wshrpc/wshclient/wshclient.go`, `frontend/app/store/wshclientapi.ts`, `frontend/types/gotypes.d.ts`
+
+**b3-R1 design is pinned:** bound the drop in `outOfTurnStatus` by a named time window measured from the retained idle's `Ts`, longer than 2.6 s (5 s suggested): a tool report inside it is still dropped as a straggler, one past it opens the turn. The test that holds this behavior is `TestPublishEventDropsAToolReportAfterItsTurnEnded` in `pkg/wshrpc/wshserver/wshserver_agentmsg_test.go` (a sequence, not a table); its existing drops at +2500/+2600 ms after a Stop and +1000 ms after an unnamed idle must stay dropped. Add a queued-prompt case there: a Stop, then a tool report 10 s later reads working.
+
+**b3-R3 design is pinned:** a dedicated wshrpc command, not stamps on `AgentStatusData` (a status overtaken by start time is dropped whole by `staleAgentStatus`, which would lose a late commit's stamp). Add the command and its data type in `pkg/wshrpc/wshrpctypes_agents.go` (the block oref, the edit or commit ts, and the commit branch), its handler in the new `wshserver_workstamp.go`, and run `task generate`. The handler writes `agent:lasteditts` / `agent:lastcommitts` only when the new value is larger than the stored one, with `agent:lastcommitbranch` written (or cleared) only together with the commit ts it belongs to, and does the compare and write atomically. `agent-hook` sends the stamps through it and keeps `agent:transcriptpath` on its plain `SetMetaCommand`. Prove it with a test in `wshserver_workstamp_test.go`: an older stamp arriving after a newer one leaves the newer stamp (and its branch) in place. This task alone touches the generated files.
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
@@ -87,7 +97,9 @@ Re-check (holds, at main 509e73aba): `agent-hook` writes the work stamps with a 
 **Depends on:** none
 **Chunk:** low a3a-R4: A session that exits with a permission prompt open leaves its cockpit permission card live
 **Chunk:** low b3-R2: a permission rejected in the terminal leaves its cockpit card live until the next prompt, and its Allow types Enter into claude's prompt
-**Files:** `pkg/wshrpc/wshserver/wshserver_permission.go`, `pkg/wshrpc/wshserver/wshserver_permission_test.go`
+**Files:** `pkg/wshrpc/wshserver/wshserver_permission.go`, `pkg/wshrpc/wshserver/wshserver_permission_test.go`, `pkg/wshrpc/wshserver/wshserver_ask.go`, `pkg/wshrpc/wshserver/wshserver_ask_test.go`
+
+**Both fixes live in `retirePermissions` (pinned):** reach every change from `retirePermissions` in `wshserver_permission.go`. Never edit `publishEvent` in `wshserver.go` (Task 3 edits it at the same time) and never `DeliverPermission` in `pkg/agentask/permission.go`: b3-R2 is fixed by retiring in `retirePermissions`, not by a delivery-time check. a3a-R4's pending-ask drop (claim the block's ask, resolve its waiter as cancelled, `publishAgentAsk` the clear, `recordAskTransition`) goes in a helper in `wshserver_ask.go`, called from `retirePermissions` on the ended report, and is proven in `wshserver_ask_test.go`.
 
 Read the kickoff file first and weigh every call against it: `C:\Users\kael02\IdeaProjects\obsidian_vault\efforts\0b44392b-967f-497e-8ec1-5111536fba84-kickoff.md` (done line, non-goals, failure criteria).
 
