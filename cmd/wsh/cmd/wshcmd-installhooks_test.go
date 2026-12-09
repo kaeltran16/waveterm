@@ -540,53 +540,91 @@ func TestMergePiSettingsDefaults(t *testing.T) {
 	home := t.TempDir()
 	settingsPath := filepath.Join(home, ".pi", "agent", "settings.json")
 	os.MkdirAll(filepath.Dir(settingsPath), 0o755)
-	// pre-existing user config: theme already set, packages carry a user entry but not arc's,
-	// defaultProvider preserved.
-	os.WriteFile(settingsPath, []byte(`{"theme": "cc-dark", "packages": ["npm:pi-tasks"], "defaultProvider": "opencode-go"}`), 0o644)
+	// pre-existing user config: theme already set, defaultProvider preserved
+	os.WriteFile(settingsPath, []byte(`{"theme": "cc-dark", "defaultProvider": "opencode-go"}`), 0o644)
 
 	installed, skipped, err := mergePiSettingsDefaults(home)
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
-	if len(skipped) != 1 || skipped[0] != "theme" {
-		t.Fatalf("skipped = %v, want [theme] (packages gets the arc entry appended)", skipped)
-	}
-	if len(installed) != 1 || installed[0] != "packages" {
-		t.Fatalf("installed = %v, want [packages]", installed)
+	if len(skipped) != 1 || skipped[0] != "theme" || len(installed) != 0 {
+		t.Fatalf("installed = %v, skipped = %v, want [] and [theme]", installed, skipped)
 	}
 	got, err := os.ReadFile(settingsPath)
 	if err != nil {
 		t.Fatalf("read settings: %v", err)
 	}
-	var s struct {
-		Theme           string   `json:"theme"`
-		DefaultProvider string   `json:"defaultProvider"`
-		Packages        []string `json:"packages"`
-	}
+	var s map[string]any
 	if err := json.Unmarshal(got, &s); err != nil {
 		t.Fatalf("parse settings: %v", err)
 	}
-	if s.Theme != "cc-dark" {
-		t.Fatalf("theme clobbered: %v", s.Theme)
+	if s["theme"] != "cc-dark" {
+		t.Fatalf("theme clobbered: %v", s["theme"])
 	}
-	if s.DefaultProvider != "opencode-go" {
-		t.Fatalf("defaultProvider clobbered: %v", s.DefaultProvider)
+	if s["defaultProvider"] != "opencode-go" {
+		t.Fatalf("defaultProvider clobbered: %v", s["defaultProvider"])
 	}
-	// user entry preserved; arc entry appended once
-	if len(s.Packages) != 2 || s.Packages[0] != "npm:pi-tasks" || s.Packages[1] != arcPackageEntry {
-		t.Fatalf("packages = %v, want [npm:pi-tasks %s]", s.Packages, arcPackageEntry)
+	if _, ok := s["packages"]; ok {
+		t.Fatalf("packages = %v, want no key: Arc no longer provisions a pi package", s["packages"])
 	}
+}
 
-	// second run is a full no-op: theme and packages are now both present
-	installed2, skipped2, err := mergePiSettingsDefaults(home)
-	if err != nil {
-		t.Fatalf("re-merge: %v", err)
+// the repo-root package an older Arc added loaded a frozen clone of Arc's skills; only that entry goes
+func TestMergePiSettingsDefaults_removesTheArcPackageEntry(t *testing.T) {
+	const arcEntry = "git:github.com/kaeltran16/waveterm"
+	for _, tc := range []struct {
+		name string
+		pkgs string
+		want []string // nil => no packages key
+	}{
+		{"others kept in order", `["npm:pi-tasks", "` + arcEntry + `", "git:github.com/ttqteo/arcterm"]`,
+			[]string{"npm:pi-tasks", "git:github.com/ttqteo/arcterm"}},
+		{"only arc's drops the key", `["` + arcEntry + `"]`, nil},
+		{"without arc's is untouched", `["npm:pi-tasks"]`, []string{"npm:pi-tasks"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			settingsPath := filepath.Join(home, ".pi", "agent", "settings.json")
+			os.MkdirAll(filepath.Dir(settingsPath), 0o755)
+			os.WriteFile(settingsPath, []byte(`{"theme": "arc", "packages": `+tc.pkgs+`}`), 0o644)
+			if _, _, err := mergePiSettingsDefaults(home); err != nil {
+				t.Fatalf("merge: %v", err)
+			}
+			got, err := os.ReadFile(settingsPath)
+			if err != nil {
+				t.Fatalf("read settings: %v", err)
+			}
+			var s struct {
+				Packages []string `json:"packages"`
+			}
+			if err := json.Unmarshal(got, &s); err != nil {
+				t.Fatalf("parse settings: %v", err)
+			}
+			if strings.Join(s.Packages, ",") != strings.Join(tc.want, ",") || (tc.want == nil) != (s.Packages == nil) {
+				t.Fatalf("packages = %v, want %v", s.Packages, tc.want)
+			}
+		})
 	}
-	if len(installed2) != 0 {
-		t.Fatalf("second run installed %v, want nothing", installed2)
+}
+
+func TestInstallPiSkillAndPrompt_writesThemWherePiAutoLoads(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	if err := installPiSkillAndPrompt(home); err != nil {
+		t.Fatalf("install: %v", err)
 	}
-	if len(skipped2) != 2 {
-		t.Fatalf("second run skipped = %v, want [theme packages]", skipped2)
+	for rel, src := range map[string]string{
+		".pi/agent/skills/arc-dev/SKILL.md": "pi/skills/arc-dev/SKILL.md",
+		".pi/agent/prompts/arc-review.md":   "pi/prompts/arc-review.md",
+	} {
+		got, err := os.ReadFile(filepath.Join(home, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("%s not written: %v", rel, err)
+		}
+		if string(got) != readRepoFile(t, src) {
+			t.Fatalf("%s differs from %s", rel, src)
+		}
 	}
 }
 
@@ -1226,6 +1264,76 @@ func TestConfigIsHealthy_rewritesAHookWrittenBeforeItRanInTheBackground(t *testi
 	}
 	if !configIsHealthy(mergeAgentHooks(full, testWsh), testWsh, []string{testModDir}, false) {
 		t.Fatal("a reinstall should leave the config healthy")
+	}
+}
+
+// a set of the right size but the wrong members (an older build's) must still be rewritten
+func TestConfigIsHealthy_wantsExactlyTheManagedSet(t *testing.T) {
+	managedGroup := func(matcher, args string) map[string]any {
+		g := map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": quotePath(testWsh) + " " + args, "timeout": 10,
+		}}}
+		if matcher != "" {
+			g["matcher"] = matcher
+		}
+		return g
+	}
+	dropGroup := func(cfg map[string]any, event, matcher, args string) {
+		hooks := cfg["hooks"].(map[string]any)
+		var kept []any
+		for _, g := range hooks[event].([]any) {
+			gm := g.(map[string]any)
+			m, _ := gm["matcher"].(string)
+			c := gm["hooks"].([]any)[0].(map[string]any)["command"].(string)
+			if m == matcher && strings.HasSuffix(c, " "+args) {
+				continue
+			}
+			kept = append(kept, g)
+		}
+		hooks[event] = kept
+	}
+	addGroup := func(cfg map[string]any, event string, g map[string]any) {
+		hooks := cfg["hooks"].(map[string]any)
+		existing, _ := hooks[event].([]any)
+		hooks[event] = append(existing, g)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(cfg map[string]any)
+	}{
+		{"a retired hook in place of the reground one", func(cfg map[string]any) {
+			dropGroup(cfg, "SessionStart", "compact", "effort reground --inject")
+			addGroup(cfg, "PostToolUse", managedGroup("Skill", "agent-hook --skill-context"))
+		}},
+		{"a retired hook in place of PostToolUseFailure", func(cfg map[string]any) {
+			dropGroup(cfg, "PostToolUseFailure", "", "agent-hook")
+			addGroup(cfg, "SubagentStop", managedGroup("", "agent-hook"))
+		}},
+		{"one hook twice in place of another", func(cfg map[string]any) {
+			dropGroup(cfg, "SessionStart", "compact", "effort reground --inject")
+			addGroup(cfg, "Stop", managedGroup("", "agent-hook"))
+		}},
+		{"a hook under another matcher", func(cfg map[string]any) {
+			dropGroup(cfg, "SessionStart", "resume", "agent-hook")
+			addGroup(cfg, "SessionStart", managedGroup("startup", "agent-hook"))
+		}},
+		{"a hook written with another timeout", func(cfg map[string]any) {
+			managedHookEntries(t, cfg, "PermissionRequest")["|permission"]["timeout"] = 30
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			full := mergeClaudePluginDirs(mergeStatusLine(mergeAgentHooks(map[string]any{}, testWsh), testWsh), testModDir)
+			tc.mutate(full)
+			if got, want := countManaged(t, full), len(managedHooks); got != want {
+				t.Fatalf("fixture has %d managed hooks, want the same count as the managed list (%d)", got, want)
+			}
+			if configIsHealthy(full, testWsh, []string{testModDir}, false) {
+				t.Fatal("a same-size set that differs from the managed list should NOT be healthy")
+			}
+			if !configIsHealthy(mergeAgentHooks(full, testWsh), testWsh, []string{testModDir}, false) {
+				t.Fatal("a reinstall should leave the config healthy")
+			}
+		})
 	}
 }
 

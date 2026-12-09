@@ -34,4 +34,8 @@ agent-sync keeps them out of `~/.claude/skills`.
 - A skill's `.arc/` delta directory in the vault is kept, but does not reach the plugin copies.
 - **Renaming a shipped skill:** add the old name to `retiredShipped` (`pkg/agentsync/skills.go`), since
   nothing else marks a vault copy as Arc's.
-- `pi/skills/arc-dev` belongs to the pi package and stays there.
+- `pi/skills/arc-dev` and `pi/prompts/arc-review.md` stay in `pi/`: `task sync:piartifacts` copies them into
+  `cmd/wsh/cmd/`, and `wsh install-agent-hooks` writes them every launch to `~/.pi/agent/skills/arc-dev/SKILL.md`
+  and `~/.pi/agent/prompts/arc-review.md`, where pi loads loose skills and prompts. Arc adds no pi package (it
+  removes the repo-root one an older Arc added), so pi reaches Arc's own skills only when its settings'
+  `skills` names the vault.
