@@ -110,8 +110,12 @@ function makeModel(roster: string[] = [], terminals: string[] = []): AgentsViewM
 
 function deferred<T>() {
     let resolve!: (value: T) => void;
-    const promise = new Promise<T>((r) => (resolve = r));
-    return { promise, resolve };
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+        resolve = res;
+        reject = rej;
+    });
+    return { promise, resolve, reject };
 }
 
 beforeEach(() => {
@@ -687,7 +691,7 @@ describe("a newer open", () => {
             expect(globalStore.get(model.focusIdAtom)).toBe("t1");
         });
 
-        it.each([
+        const meanwhiles = [
             {
                 name: "an open made during the wait",
                 meanwhile: async (model: AgentsViewModel) => {
@@ -699,18 +703,42 @@ describe("a newer open", () => {
                 name: "a surface switched to during the wait",
                 meanwhile: async (model: AgentsViewModel) => globalStore.set(model.surfaceAtom, "files"),
             },
-        ])("is superseded by $name, and jumps nowhere", async ({ meanwhile }) => {
+        ];
+        const settles = [
+            {
+                ending: "ends",
+                settle: (wait: ReturnType<typeof deferred<OpenTarget & { kind: "agent" }>>) =>
+                    wait.resolve({ kind: "agent", tabId: "t1" }),
+            },
+            {
+                ending: "fails",
+                settle: (wait: ReturnType<typeof deferred<OpenTarget & { kind: "agent" }>>) =>
+                    wait.reject(new Error("not listed")),
+            },
+        ];
+        it.each(meanwhiles.flatMap((m) => settles.map((s) => ({ ...m, ...s }))))(
+            "is superseded by $name, and jumps nowhere when the wait $ending",
+            async ({ meanwhile, settle }) => {
+                const model = makeModel();
+                const wait = deferred<OpenTarget & { kind: "agent" }>();
+                const opening = openAfter(model, () => wait.promise);
+                await meanwhile(model);
+                const surface = globalStore.get(model.surfaceAtom);
+                agentListed(model, "t1");
+                settle(wait);
+                expect(await opening).toEqual({ ok: false, reason: "superseded", message: "" });
+                expect(globalStore.get(model.surfaceAtom)).toBe(surface);
+                expect(globalStore.get(model.focusIdAtom)).toBeUndefined();
+                expect(pushToast).not.toHaveBeenCalled();
+            }
+        );
+
+        it("throws on a failed wait nothing superseded", async () => {
             const model = makeModel();
             const wait = deferred<OpenTarget & { kind: "agent" }>();
             const opening = openAfter(model, () => wait.promise);
-            await meanwhile(model);
-            const surface = globalStore.get(model.surfaceAtom);
-            agentListed(model, "t1");
-            wait.resolve({ kind: "agent", tabId: "t1" });
-            expect(await opening).toEqual({ ok: false, reason: "superseded", message: "" });
-            expect(globalStore.get(model.surfaceAtom)).toBe(surface);
-            expect(globalStore.get(model.focusIdAtom)).toBeUndefined();
-            expect(pushToast).not.toHaveBeenCalled();
+            wait.reject(new Error("not listed"));
+            await expect(opening).rejects.toThrow("not listed");
         });
     });
 
