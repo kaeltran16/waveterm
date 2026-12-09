@@ -3,16 +3,20 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { describe, expect, it } from "vitest";
+import type { BoardFormRequest } from "./boardformrequest";
 import {
     aboutLine,
     aboutTitle,
     agentChip,
     agentChoices,
     askBox,
+    askingHere,
     askInput,
+    askTextAfter,
     boardFacts,
     boardRow,
     elapsedText,
+    formBelongs,
     latestBoardChannel,
     SLOW_AFTER_MS,
     switcherGroups,
@@ -484,6 +488,42 @@ describe("askBox", () => {
         const viewing = { disabled: false, hint: "Press Edit to ask about shapes", placeholder, stoppable: false };
         expect(askBox(talk([turn({})]), "wavesrv", false, false, false)).toEqual({ ...viewing, selected: null });
         expect(askBox(null, null, false, false, false)).toEqual({ ...viewing, selected: null });
+    });
+});
+
+describe("askingHere", () => {
+    it.each<[string, string | null, string | null, boolean]>([
+        ["nothing asking", null, "b1", false],
+        ["the open board asking", "b1", "b1", true],
+        ["another board's ask in flight", "b1", "b2", false],
+        ["no board open", "b1", null, false],
+    ])("%s", (_name, askingBoardId, boardId, want) => {
+        expect(askingHere(askingBoardId, boardId)).toBe(want);
+    });
+});
+
+describe("askTextAfter", () => {
+    it.each<[string, string, string, boolean, string]>([
+        ["clears once the ask lands", "why so slow? ", "why so slow?", true, ""],
+        ["keeps the question when the ask fails", "why so slow?", "why so slow?", false, "why so slow?"],
+        ["keeps what was typed while it asked", "and the cache?", "why so slow?", true, "and the cache?"],
+    ])("%s", (_name, current, asked, ok, want) => {
+        expect(askTextAfter(current, asked, ok)).toBe(want);
+    });
+});
+
+describe("formBelongs", () => {
+    it.each<[string, BoardFormRequest, string | null, boolean]>([
+        ["its own project", { kind: "new", channelId: "ch1" }, "ch1", true],
+        [
+            "another project",
+            { kind: "briefing", channelId: "ch1", fromBoardId: "b1", turnId: "t1", about, ask: "" },
+            "ch2",
+            false,
+        ],
+        ["no project", { kind: "handoff", channelId: "ch1", fromBoardId: "b1" }, null, false],
+    ])("%s", (_name, req, channelId, want) => {
+        expect(formBelongs(req, channelId)).toBe(want);
     });
 });
 

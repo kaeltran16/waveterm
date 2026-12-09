@@ -48,6 +48,7 @@ import {
     agentChoices,
     askBox,
     boardFacts,
+    formBelongs,
     latestBoardChannel,
     switcherGroups,
     talkItems,
@@ -191,6 +192,12 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
 
     const openForm = (req: BoardFormRequest) => setForm({ req, key: ++formKeyRef.current });
     const closeForm = () => setForm(null);
+
+    // a form acts on its own project, so a switch closes it; the updater spares the form a landing that pins its
+    // project opens in this same commit
+    useEffect(() => {
+        setForm((f) => (f != null && !formBelongs(f.req, channelId) ? null : f));
+    }, [channelId]);
 
     // a form asked for from anywhere (the palette, a toast) opens here, once
     useEffect(() => {
@@ -382,6 +389,7 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         } else if (board != null && talk != null) {
             column = (
                 <BoardTalk
+                    key={board.id}
                     about={aboutTitle(talk.about, project)}
                     items={talkItems(talk, now)}
                     ask={askBox(talk, view.selection.label, view.asking, !!loadError, view.editing)}

@@ -27,6 +27,7 @@ import {
     loadBoardList,
     loadBoardTalk,
 } from "./boardstore";
+import { askingHere } from "./boardtalkmodel";
 
 // vite.config.ts (excalidrawFonts) serves Excalidraw's fonts from the app, under this path's fonts/
 const EXCALIDRAW_ASSET_PATH = "/excalidraw/";
@@ -51,14 +52,19 @@ export function errorText(e: unknown): string {
     return e instanceof Error ? e.message : String(e);
 }
 
+// resolves whether fn succeeded; a failure is toasted
+async function tryAct(what: string, fn: () => Promise<unknown>): Promise<boolean> {
+    try {
+        await fn();
+        return true;
+    } catch (e) {
+        pushToast({ title: `Couldn't ${what}`, message: errorText(e), level: "error" });
+        return false;
+    }
+}
+
 export function act(what: string, fn: () => Promise<unknown>): void {
-    fireAndForget(async () => {
-        try {
-            await fn();
-        } catch (e) {
-            pushToast({ title: `Couldn't ${what}`, message: errorText(e), level: "error" });
-        }
-    });
+    fireAndForget(() => tryAct(what, fn));
 }
 
 // Retry on a failed turn, in place
@@ -120,7 +126,7 @@ export interface BoardView {
     onSelection: (ids: string[]) => void;
     onPickDrawing: (drawingId: string) => void;
     retryCanvas: () => void;
-    onAsk: (question: string) => void;
+    onAsk: (question: string) => Promise<boolean>; // whether the ask landed
     onShow: (turnId: string, ids: string[]) => void;
     onStop: () => void;
     onRetry: (turnId: string) => void;
@@ -135,7 +141,7 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
     const [shapes, setShapes] = useState<{ boardId: string; count: number } | null>(null);
     const [selection, setSelection] = useState<BoardSelection>(NO_SELECTION);
     const [shown, setShown] = useState<{ turnId: string; ids: string[] } | null>(null);
-    const [asking, setAsking] = useState(false);
+    const [askingBoardId, setAskingBoardId] = useState<string | null>(null);
     const controlRef = useRef<BoardCanvasControl | null>(null);
 
     const editing = useAtomValue(boardEditingAtom(boardId ?? ""));
@@ -167,7 +173,7 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
         selection,
         editing,
         shownTurnId: shown?.turnId ?? null,
-        asking,
+        asking: askingHere(askingBoardId, boardId),
         shapes: shapes != null && shapes.boardId === boardId ? shapes.count : null,
         drawings: row?.drawings.length ?? null,
         canvasError,
@@ -195,17 +201,17 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
             setCanvasError(null);
             setAttempt((n) => n + 1);
         },
-        onAsk: (question) => {
+        onAsk: async (question) => {
             if (ref == null) {
-                return;
+                return false;
             }
             // in view mode a selection is Show's, not the person's
             const asked = editing ? selection : NO_SELECTION;
             // shapes selected in one drawing name it; otherwise the drawing in view is the one asked about
             const drawingId = askedDrawing(controlRef.current?.elements() ?? [], asked.ids, row?.inView ?? null);
-            act("ask the board", async () => {
-                setAsking(true);
-                try {
+            setAskingBoardId(ref.boardid);
+            try {
+                return await tryAct("ask the board", async () => {
                     await controlRef.current?.flush();
                     await RpcApi.BoardAskCommand(TabRpcClient, {
                         ...ref,
@@ -215,10 +221,11 @@ export function useBoardView(channelId: string | null, boardId: string | null): 
                         drawingid: drawingId ?? undefined,
                     });
                     await loadBoardTalk(ref.channelid, ref.boardid);
-                } finally {
-                    setAsking(false);
-                }
-            });
+                });
+            } finally {
+                // a later ask on another board owns the flag now
+                setAskingBoardId((cur) => (cur === ref.boardid ? null : cur));
+            }
         },
         onShow: (turnId, ids) => {
             if (shown?.turnId === turnId) {
