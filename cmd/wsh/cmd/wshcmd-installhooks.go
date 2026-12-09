@@ -727,6 +727,12 @@ var piSimplifyGateExtensionTemplate string
 //go:embed pi-simplify-gate-core-extension.ts
 var piSimplifyGateCoreExtensionTemplate string
 
+//go:embed pi-guard-extension.ts
+var piGuardExtensionTemplate string
+
+//go:embed pi-guard-core-extension.ts
+var piGuardCoreExtensionTemplate string
+
 //go:embed arc-theme.json
 var arcThemeTemplate string
 
@@ -839,6 +845,24 @@ func installPiAskExtension(home, wshExe string) error {
 // verbatim. Same contract as installPiStatusExtension: skips when pi is absent, rewrites only the
 // files that changed so a no-op reinstall preserves mtime.
 func installPiSimplifyGateExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate},
+		[2]string{"waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate},
+	)
+}
+
+// installPiGuardExtension writes the guard that refuses stopping Arc by image name, and its core (the
+// arc mod's guard-core.ts), under the same contract as installPiSimplifyGateExtension.
+func installPiGuardExtension(home string) error {
+	return installPiVerbatimExtension(home,
+		[2]string{"waveterm-guard.ts", piGuardExtensionTemplate},
+		[2]string{"waveterm-guard-core.ts", piGuardCoreExtensionTemplate},
+	)
+}
+
+// installPiVerbatimExtension writes each {name, content} file into pi's global extension directory.
+// No-op when pi is absent; a file already holding its content is left alone, so its mtime survives.
+func installPiVerbatimExtension(home string, files ...[2]string) error {
 	if _, err := piLookPath("pi"); err != nil {
 		return nil // pi not installed; nothing to hook
 	}
@@ -846,24 +870,20 @@ func installPiSimplifyGateExtension(home string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("creating pi extensions dir: %w", err)
 	}
-	write := func(name, want string) error {
-		path := filepath.Join(dir, name)
-		if cur, err := os.ReadFile(path); err == nil && string(cur) == want {
-			return nil
+	for _, file := range files {
+		path := filepath.Join(dir, file[0])
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == file[1] {
+			continue
 		}
 		tmp := path + ".tmp"
-		if err := os.WriteFile(tmp, []byte(want), 0o644); err != nil {
+		if err := os.WriteFile(tmp, []byte(file[1]), 0o644); err != nil {
 			return fmt.Errorf("writing %s: %w", tmp, err)
 		}
 		if err := os.Rename(tmp, path); err != nil {
 			return fmt.Errorf("replacing %s: %w", path, err)
 		}
-		return nil
 	}
-	if err := write("waveterm-simplify-gate.ts", piSimplifyGateExtensionTemplate); err != nil {
-		return err
-	}
-	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+	return nil
 }
 
 // removeStalePiMemoryExtension deletes the waveterm-memory.ts an older Arc installed. pi auto-loads
@@ -1045,6 +1065,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiSimplifyGateExtension(home); err != nil {
+		return err
+	}
+	if err := installPiGuardExtension(home); err != nil {
 		return err
 	}
 	if err := removeStalePiMemoryExtension(home); err != nil {

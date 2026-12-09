@@ -267,6 +267,10 @@ tasks:
             - cmd: cp pi/extensions/waveterm-prose-core.ts cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate.ts cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate-core.ts cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            # the installed extensions dir is flat, so the guard imports its core from beside it
+            - cmd: sed 's#[.][.]/[.][.]/claude/arc-mod/hooks/guard-core#./waveterm-guard-core#' pi/extensions/waveterm-guard.ts > cmd/wsh/cmd/pi-guard-extension.ts
+            # pi loads every file in that dir as an extension, so the arc mod's guard core gains a no-op factory
+            - cmd: "{ cat claude/arc-mod/hooks/guard-core.ts; printf '\\nexport default function wavetermGuardCore(): void {\\n    // no-op dependency module\\n}\\n'; } > cmd/wsh/cmd/pi-guard-core-extension.ts"
         sources:
             - pi/extensions/waveterm-status.ts
             - pi/themes/arc.json
@@ -277,6 +281,8 @@ tasks:
             - pi/extensions/waveterm-prose-core.ts
             - pi/extensions/waveterm-simplify-gate.ts
             - pi/extensions/waveterm-simplify-gate-core.ts
+            - pi/extensions/waveterm-guard.ts
+            - claude/arc-mod/hooks/guard-core.ts
         generates:
             - cmd/wsh/cmd/pi-status-extension.ts
             - cmd/wsh/cmd/arc-theme.json
@@ -287,6 +293,8 @@ tasks:
             - cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd/wsh/cmd/pi-guard-extension.ts
+            - cmd/wsh/cmd/pi-guard-core-extension.ts
 
     sync:remoteweb:
         desc: Write the phone page's generated assets under pkg/remotemode/web/static (tokens.css from the @theme block, the woff2 fonts, the 256 px icon, projectors.js bundled from the cockpit's claude and pi projectors and its transcript layout, markdown.js bundled from the cockpit's markdown parser) from their single sources (generated, never hand-edited).
