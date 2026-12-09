@@ -173,7 +173,7 @@ func TestContinueTakesEffectAfterItsCallerGaveUp(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- ContinueMerge(caller, f.channel, f.ownerID, "t-0") }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(backgroundWorkTimeout)
 	for !projectClaimed(f.project) {
 		if time.Now().After(deadline) {
 			t.Fatal("the continue never claimed the project")
@@ -230,7 +230,7 @@ func TestContinueFailingAfterItsCallerGaveUpWakesTheLead(t *testing.T) {
 	caller, cancel := context.WithCancel(f.ctx)
 	done := make(chan error, 1)
 	go func() { done <- ContinueMerge(caller, f.channel, f.ownerID, "t-0") }()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(backgroundWorkTimeout)
 	for !projectClaimed(f.project) {
 		if time.Now().After(deadline) {
 			t.Fatal("the continue never claimed the project")

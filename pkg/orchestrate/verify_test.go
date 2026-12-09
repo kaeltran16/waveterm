@@ -33,7 +33,7 @@ func awaitVerify(t *testing.T) func() {
 		t.Helper()
 		select {
 		case <-done:
-		case <-time.After(10 * time.Second):
+		case <-time.After(backgroundWorkTimeout):
 			t.Fatal("verify did not finish")
 		}
 	}
@@ -68,7 +68,7 @@ func (b *blockingVerify) waitStarted(t *testing.T) {
 	t.Helper()
 	select {
 	case <-b.started:
-	case <-time.After(10 * time.Second):
+	case <-time.After(backgroundWorkTimeout):
 		t.Fatal("verify did not start")
 	}
 }

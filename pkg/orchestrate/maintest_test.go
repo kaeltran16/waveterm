@@ -97,14 +97,16 @@ func skipVerifier(_, _ context.Context, g *waveobj.TaskGroup, owner *waveobj.Run
 	finishFinal(context.Background(), g, true, afterCommit)
 }
 
-// stageLeakTimeout bounds how long a test's cleanup waits for the background stages it started.
-const stageLeakTimeout = 10 * time.Second
+// backgroundWorkTimeout bounds every wait on background work that runs real git or processes: a stage, a Verify, a
+// continue. A loaded machine slows that work, and a passing wait returns as soon as the work is done, so a long
+// bound costs time only when something hangs.
+const backgroundWorkTimeout = 60 * time.Second
 
 // waitStages waits until no background stage is running, and fails the test, naming them, if some still are
-// after stageLeakTimeout: a stage that outlives its test lands in the next test's fakes.
+// after backgroundWorkTimeout: a stage that outlives its test lands in the next test's fakes.
 func waitStages(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(stageLeakTimeout)
+	deadline := time.Now().Add(backgroundWorkTimeout)
 	for len(runningStages()) > 0 {
 		if time.Now().After(deadline) {
 			t.Errorf("background stages outlived the test: %s", strings.Join(runningStages(), ", "))
