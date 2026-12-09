@@ -5,7 +5,8 @@
 // Pure: everything a mutation needs to decide before any IO happens. No React, no RPC.
 //
 // Validation reads the index snapshot rather than the disk, so it can be wrong — which is exactly
-// why the write still surfaces the backend's error instead of trusting this.
+// why the mutation checks the disk itself instead of trusting this: a create stats the path first,
+// and every other write surfaces the backend's own error.
 
 import type { CodeStatus } from "./codestatus";
 import type { TreeRow } from "./codetree";
