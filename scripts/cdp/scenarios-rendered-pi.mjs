@@ -53,6 +53,9 @@ const PUBLISHED = [
 const GROUPS = ["Built-in", "Extensions", "Prompts", "Skills"];
 // the reasoning of a message with no reply text, before its tool call
 const THOUGHT = "The call sites may live outside this package, so list them first.";
+// a message holding thinking, reply text and a tool call, as pi writes most of its turns: the thought draws above the reply
+const REPLY_THOUGHT = "main.go is the only caller, so read it before renaming.";
+const MID_REPLY = "Reading main.go to find the retry helper's call site.";
 const BASH_CMD = "echo from-pi";
 // a `!` command already in P's transcript, as pi writes one the person ran
 const BANG_CMD = "git status --short";
@@ -215,6 +218,17 @@ export const renderedPi = {
                     provider: "anthropic",
                 },
                 { role: "toolResult", toolCallId: "fx-ls", toolName: "ls", content: [{ type: "text", text: "main.go" }], isError: false },
+                {
+                    role: "assistant",
+                    content: [
+                        { type: "thinking", thinking: REPLY_THOUGHT, thinkingSignature: "fx" },
+                        { type: "text", text: MID_REPLY },
+                        { type: "toolCall", id: "fx-read", name: "read", arguments: { path: "cmd/main.go" } },
+                    ],
+                    model: MODEL_ID,
+                    provider: "anthropic",
+                },
+                { role: "toolResult", toolCallId: "fx-read", toolName: "read", content: [{ type: "text", text: "package main" }], isError: false },
                 { role: "assistant", content: [{ type: "text", text: REPLY }], model: MODEL_ID, provider: "anthropic" },
                 {
                     role: "bashExecution",
@@ -307,6 +321,27 @@ export const renderedPi = {
             await agentPage(h, `(() => { ${FLAT} ${thoughtOf}?.scrollIntoView({ block: "center" }); })(); await nap(200); return true;`);
             await h.shot(SHOT(1, "thought"));
             return [drawn, { drawn }];
+        });
+
+        await step("rendered-pi: a message in P's transcript that thinks, replies and calls a tool draws its thought above its reply", async () => {
+            // the previous step opened the turn's fold
+            const thoughtOf = `[...(${RV}?.querySelectorAll("[data-thought]") ?? [])].find((t) => flat(t) === ${JSON.stringify(REPLY_THOUGHT)})`;
+            const replyOf = `[...(${RV}?.querySelectorAll("[data-find-turn]") ?? [])].find((m) => flat(m) === ${JSON.stringify(MID_REPLY)})`;
+            const drawn = await wait(`(() => { ${FLAT} return ${thoughtOf} != null && ${replyOf} != null; })()`);
+            await agentPage(h, `(() => { ${FLAT} ${thoughtOf}?.scrollIntoView({ block: "center" }); })(); await nap(200); return true;`);
+            const order = await h.ev(`(() => {
+                ${FLAT}
+                const thought = ${thoughtOf};
+                const reply = ${replyOf};
+                if (thought == null || reply == null) return null;
+                return {
+                    domBefore: (thought.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+                    thoughtBottom: Math.round(thought.getBoundingClientRect().bottom),
+                    replyTop: Math.round(reply.getBoundingClientRect().top),
+                };
+            })()`);
+            await h.shot(SHOT(1, "thought-above-reply"));
+            return [drawn && order?.domBefore === true && order.thoughtBottom <= order.replyTop, { drawn, order }];
         });
 
         await step("rendered-pi: / lists pi's built-ins with /settings opening in Terminal, then the published commands under Extensions, Prompts and Skills", async () => {
