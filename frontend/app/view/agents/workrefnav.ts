@@ -9,10 +9,10 @@ import { openTarget } from "@/app/view/jarvis/openref";
 import { fireAndForget } from "@/util/util";
 import type { AgentsViewModel } from "./agents";
 import { jumpToAgent } from "./channelsprimitives";
-import { cockpitZoomAtom, sessionsAtomFor } from "./cockpitsessionstore";
+import { cockpitViewAtomFor, cockpitZoomAtom, undismissSession } from "./cockpitsessionstore";
 import { conductorsAtom } from "./conductorstore";
 import { revealUnderConductor } from "./runlineagestore";
-import { workRowOf } from "./workrefnavmodel";
+import { cockpitTileOf, workRowOf } from "./workrefnavmodel";
 
 export function openWorkRef(model: AgentsViewModel, ref: ChunkWorkRef): void {
     const row = workRowOf(
@@ -25,11 +25,15 @@ export function openWorkRef(model: AgentsViewModel, ref: ChunkWorkRef): void {
         fireAndForget(() => openTarget(model, row.target));
         return;
     }
-    // the Cockpit keeps the user there when the row has a tile to zoom onto
-    if (
-        globalStore.get(model.surfaceAtom) === "cockpit" &&
-        globalStore.get(sessionsAtomFor(model)).some((s) => s.agent.id === row.agentId)
-    ) {
+    // the Cockpit keeps the user there when the row has a session to zoom onto, as its Idle-line chip does
+    const tile =
+        globalStore.get(model.surfaceAtom) === "cockpit"
+            ? cockpitTileOf(globalStore.get(cockpitViewAtomFor(model)), row.agentId)
+            : null;
+    if (tile != null) {
+        if (tile === "idle") {
+            undismissSession(row.agentId);
+        }
         globalStore.set(cockpitZoomAtom, row.agentId);
         return;
     }

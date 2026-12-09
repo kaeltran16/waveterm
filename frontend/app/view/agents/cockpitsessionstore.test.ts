@@ -25,6 +25,7 @@ import {
     cockpitViewAtomFor,
     dismissSession,
     escalationStateAtom,
+    fetchChannelRuns,
     hubRunCountsAtomFor,
     outwardAttentionAtomFor,
     refreshCockpitRuns,
@@ -219,6 +220,38 @@ describe("refreshCockpitRuns", () => {
 
         expect(writes).toBe(1);
         readers.forEach((a, i) => expect(globalStore.get(a)).toBe(before[i]));
+    });
+
+    it("a channel's read that lands after a newer one of it changes nothing", async () => {
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+            vi.setSystemTime(1_000_000);
+            getChannels.mockResolvedValue({ channels: [{ oid: "c" }, { oid: "slow" }] });
+            let releaseSlow: (v: unknown) => void;
+            runChanges.mockImplementation(async (_c: unknown, data: { channelid: string }) =>
+                data.channelid === "slow"
+                    ? new Promise((res) => (releaseSlow = res))
+                    : { runids: ["r1"], runs: [run("r1", { version: 1, status: "executing", createdts: 1 })] }
+            );
+            const poll = refreshCockpitRuns();
+            await vi.waitFor(() => expect(runChanges).toHaveBeenCalledTimes(2));
+
+            vi.setSystemTime(1_000_500);
+            const newer = [run("r1", { version: 2, status: "done", createdts: 1 }), run("r2", { createdts: 2 })];
+            runChanges.mockResolvedValue({ runids: ["r1", "r2"], runs: newer });
+            await fetchChannelRuns("c");
+            releaseSlow({ runids: [], runs: [] });
+            await poll;
+
+            const held = globalStore.get(cockpitRunsAtom);
+            expect(held.byChannel.c.map((r) => [r.id, r.status])).toEqual([
+                ["r1", "done"],
+                ["r2", "executing"],
+            ]);
+            expect(held.fetchedAt.c).toBe(1_000_500);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });
 

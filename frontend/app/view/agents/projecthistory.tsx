@@ -20,6 +20,7 @@ import { atom, useAtomValue } from "jotai";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatAgeShort } from "./agentsviewmodel";
+import { cockpitViewAtomFor, undismissSession } from "./cockpitsessionstore";
 import { RegionAlert, RegionHead, RegionNote, type OverviewRegionProps } from "./overviewregion";
 import {
     HISTORY_PAGE,
@@ -173,11 +174,14 @@ export function ProjectHistory({ model, project, path, close }: OverviewRegionPr
         landOn(model.surfaceAtom, "sessions");
         close();
     };
-    // the run's Cockpit card while it has one; an ended run has none, so its sheet on the Hub
+    // the run's Cockpit tile while it has one; else its sheet on the Hub
     const openRun = (runId: string) => {
-        const cardId = runCardId(lineage, roster, runId);
-        if (cardId != null) {
-            globalStore.set(model.cursorIdAtom, cardId);
+        const tile = runCardId(globalStore.get(cockpitViewAtomFor(model)), lineage, roster, runId);
+        if (tile != null) {
+            if (tile.idle) {
+                undismissSession(tile.id);
+            }
+            globalStore.set(model.cursorIdAtom, tile.id);
             globalStore.set(model.surfaceAtom, "cockpit");
         } else {
             fireAndForget(() => openTarget(model, { kind: "run", runId }));

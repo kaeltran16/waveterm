@@ -56,6 +56,17 @@ function agentRow(agent: RosterAgent, agents: RosterAgent[], conductors: Record<
     return { kind: "row", agentId: agent.id, reveal: conductorId != null ? { conductorId, landed: false } : null };
 }
 
+type CockpitSessions = { sessions: { agent: { id: string } }[]; idle: { agent: { id: string } }[] };
+
+// where an agent sits on the Cockpit: a tile on the board, the Idle line (which must return it to the board before a
+// zoom can show it), or nowhere
+export function cockpitTileOf(view: CockpitSessions, agentId: string): "board" | "idle" | null {
+    if (view.sessions.some((s) => s.agent.id === agentId)) {
+        return "board";
+    }
+    return view.idle.some((s) => s.agent.id === agentId) ? "idle" : null;
+}
+
 export function workRowOf(
     ref: ChunkWorkRef,
     lineage: Lineage,

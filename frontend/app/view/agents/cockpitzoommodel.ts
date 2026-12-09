@@ -69,6 +69,18 @@ export function zoomTabs(
     return { tabs: runs.length > 0 ? tabs : [], activate };
 }
 
+// a tab a footer click zoomed one session for
+export interface ZoomAsk {
+    id: string;
+    tab: WorkspaceTab;
+}
+
+// the asked tab shows only while the session it was asked for is zoomed, so a zoom that moves straight to another
+// session never carries it there
+export function zoomTabFor(ask: ZoomAsk | null, zoomId: string | null): WorkspaceTab | null {
+    return ask != null && ask.id === zoomId ? ask.tab : null;
+}
+
 // the pane's [ / ]: the next tab's key, wrapping; null with no tab to step to
 export function stepTab(ws: WorkspaceState, delta: number): string | null {
     const n = ws.tabs.length;
