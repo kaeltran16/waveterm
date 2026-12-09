@@ -411,6 +411,42 @@ func TestAnAnswerToAClosedConductorStartsANewOne(t *testing.T) {
 	}
 }
 
+// a line owed meanwhile opened a replacement (replaceLocked) while the press started a new conductor for its own line
+func TestAnAnswerLeavesAReplacementStartedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	_, posted := stubConductor(t, nil)
+	closed, replacement := "tab:"+uuid.NewString(), "tab:"+uuid.NewString()
+	paused := waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, Conductor: closed, Harness: "pi"}
+	e := autoEffort(t, paused, 1)
+	var startedTab string
+	startConductor = func(ctx context.Context, oid, _, _, _ string) (string, error) {
+		startedTab, _ = seedConductorTab(t, oid, nil)
+		seedWorkspace(t, startedTab)
+		if err := effortstore.Update(ctx, oid, func(s *waveobj.Effort) error {
+			s.Autonomy.Conductor = replacement
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return startedTab, nil
+	}
+
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Resume, WorkspaceId: "ws-1"})
+	if !errors.Is(err, effortauto.ErrState) {
+		t.Fatalf("err = %v, want ErrState", err)
+	}
+	a := mustEffort(t, e.OID).Autonomy
+	if a.Conductor != replacement || a.State != waveobj.EffortAuto_Paused {
+		t.Fatalf("conductor %q in state %s, want the replacement %q kept and the resume not applied", a.Conductor, a.State, replacement)
+	}
+	if len(*posted) != 0 {
+		t.Fatalf("posted %q", *posted)
+	}
+	if tab, _ := wstore.DBGet[*waveobj.Tab](ctx, startedTab); tab != nil {
+		t.Fatalf("the unrecorded new conductor %s stayed open", startedTab)
+	}
+}
+
 // overlapWindow is how long a test keeps a conductor's start open for a press that does not wait for it.
 const overlapWindow = 300 * time.Millisecond
 

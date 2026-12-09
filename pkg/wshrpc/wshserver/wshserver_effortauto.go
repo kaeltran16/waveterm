@@ -111,9 +111,22 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 	if err != nil {
 		return nil, fmt.Errorf("starting a new conductor: %w", err)
 	}
-	return applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) {
+	rtn, err := applyAutonomy(ctx, e.OID, action, effortauto.Facts{}, func(s *waveobj.Effort) error {
+		// a line owed meanwhile may have opened a replacement (replaceLocked does not take startLock)
+		if s.Autonomy.Conductor != e.Autonomy.Conductor {
+			return fmt.Errorf("%w: the initiative got another conductor while this one started (tab %s)", effortauto.ErrState, tabId)
+		}
 		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		return nil
 	})
+	if err != nil {
+		// unrecorded, it would be a conductor nothing feeds or stops
+		if cerr := closeConductorTab(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); cerr != nil {
+			log.Printf("effort %s: closing the unrecorded new conductor %s: %v", oid, tabId, cerr)
+		}
+		return nil, err
+	}
+	return rtn, nil
 }
 
 // reopenAutonomy gives an initiative whose conductor's tab was closed that conductor back: a tab in workspaceId resuming
@@ -184,8 +197,8 @@ func goneAsState(err error) error {
 }
 
 // applyAutonomy applies action to the stored record, then (when given) fills the rest of the effort in the same
-// write, and delivers the line it owes the conductor.
-func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, then func(*waveobj.Effort)) (*wshrpc.CommandEffortMutateRtnData, error) {
+// write, and delivers the line it owes the conductor. An error from then refuses the whole write.
+func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, then func(*waveobj.Effort) error) (*wshrpc.CommandEffortMutateRtnData, error) {
 	var owe string
 	var updated *waveobj.Effort
 	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
@@ -198,7 +211,9 @@ func applyAutonomy(ctx context.Context, oid, action string, f effortauto.Facts, 
 			return err
 		}
 		if then != nil {
-			then(e)
+			if err := then(e); err != nil {
+				return err
+			}
 		}
 		owe, updated = line, e
 		return nil
@@ -320,9 +335,10 @@ func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*w
 		undoBranch()
 		return nil, err
 	}
-	rtn, err := applyAutonomy(ctx, e.OID, effortauto.Action_Handoff, facts, func(s *waveobj.Effort) {
+	rtn, err := applyAutonomy(ctx, e.OID, effortauto.Action_Handoff, facts, func(s *waveobj.Effort) error {
 		s.Autonomy.Kickoff, s.Autonomy.Branch, s.Autonomy.Worktree = path, branch, tree
 		s.Autonomy.Done, s.Autonomy.NotDoing, s.Autonomy.FailedIf = data.Done, data.NotDoing, data.FailedIf
+		return nil
 	})
 	if err != nil {
 		undoBranch()
@@ -356,15 +372,16 @@ func finishAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*ws
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, facts, func(s *waveobj.Effort) {
+	return applyAutonomy(ctx, e.OID, effortauto.Action_Finish, facts, func(s *waveobj.Effort) error {
 		s.Autonomy.Report, s.Autonomy.Summary = path, strings.TrimSpace(data.Summary)
 		if s.Autonomy.State != waveobj.EffortAuto_Done {
-			return
+			return nil
 		}
 		// through the op, so the status change gets its note and event like any other
 		if err := jarvis.ApplyEffortOpsAs(s, []wshrpc.EffortOp{{Op: "setStatus", Status: "done"}}, "", now, jarvis.NoteAuthor{Who: "agent"}); err != nil {
 			log.Printf("effort %s: marking a finished initiative done: %v", s.OID, err)
 		}
+		return nil
 	})
 }
 

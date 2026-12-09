@@ -347,8 +347,8 @@ func sameTab(attached, tabId string) bool {
 	return len(attached) >= runIdLen && strings.HasPrefix(tabId, attached)
 }
 
-// Post owes the conductor one line (they all begin "initiative:") and delivers it. A var so tests in other
-// packages replace it.
+// Post owes the conductor one line (an "initiative:" line, or "brainstorm: approved") and delivers it. A var so
+// tests in other packages replace it.
 var Post = func(ctx context.Context, effortOID, line string) {}
 
 // NoteStatus is the agent-status feed: the conductor's session state and the usage limits are read from it.
