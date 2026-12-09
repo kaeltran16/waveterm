@@ -13,6 +13,7 @@ import {
     graphBloomAtom,
     graphBloomStatusAtom,
     graphSelectedIdAtom,
+    invalidateBloom,
     retryBloom,
     selectBloomedRun,
 } from "./jarvisgraphstore";
@@ -107,6 +108,27 @@ describe("focusDossier bloom", () => {
                 ?.runs.map((r) => r.id)
         ).toEqual(["run:a"]);
         expect(globalStore.get(graphBloomStatusAtom).has("task-a")).toBe(false);
+    });
+
+    // a record written while its bloom is in flight: the pre-write edges must not be cached as current
+    it("drops a bloom that lands after the record was invalidated, and reloads on the next focus", async () => {
+        const old = deferred();
+        rpc.ResolveDossierEdgesCommand.mockReturnValueOnce(old.promise);
+        const pending = focusDossier("task-a");
+        invalidateBloom("task-a");
+        old.resolve(edges("run:detached"));
+        await pending;
+        expect(globalStore.get(graphBloomAtom).has("task-a")).toBe(false);
+        expect(globalStore.get(graphBloomStatusAtom).has("task-a")).toBe(false);
+
+        rpc.ResolveDossierEdgesCommand.mockResolvedValueOnce(edges("run:kept"));
+        await focusDossier("task-a");
+        expect(
+            globalStore
+                .get(graphBloomAtom)
+                .get("task-a")
+                ?.runs.map((r) => r.id)
+        ).toEqual(["run:kept"]);
     });
 
     it("gives the bloom call the longer bloom budget", async () => {

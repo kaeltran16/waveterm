@@ -80,8 +80,8 @@ function setBloomStatus(dossierId: string, status: BloomStatus | null): void {
     });
 }
 
-// only a record's newest request writes its status, so an older call settling late cannot mark a
-// record failed (or loaded) over the one still in flight
+// only a record's newest request writes its bloom and status, so an older call settling late cannot mark
+// a record failed (or loaded) over the one still in flight
 let bloomSeq = 0;
 const latestBloom = new Map<string, number>();
 
@@ -95,11 +95,13 @@ async function loadBloom(dossierId: string): Promise<void> {
             { dossierid: dossierId },
             { timeout: BLOOM_RPC_TIMEOUT_MS }
         );
+        // a superseded or invalidated request read edges from before the record's last write
+        if (latestBloom.get(dossierId) !== req) return;
         // the latest map, not one read before the await: two overlapping blooms must both land
         globalStore.set(graphBloomAtom, (prev) =>
             new Map(prev).set(dossierId, { runs: r.runs ?? [], links: r.links ?? [] })
         );
-        if (latestBloom.get(dossierId) === req) setBloomStatus(dossierId, null);
+        setBloomStatus(dossierId, null);
     } catch (e) {
         console.warn(`graph: resolving edges for ${dossierId} failed`, e);
         if (latestBloom.get(dossierId) === req) setBloomStatus(dossierId, "failed");
@@ -119,6 +121,8 @@ export function retryBloom(dossierId: string): Promise<void> {
 // The base graph is the vault's node set and a correction does not change it; the bloom IS the attribution,
 // so that is the only part that goes stale.
 export function invalidateBloom(dossierId: string): void {
+    // orphan any request in flight; its "loading" goes with it, since nothing would ever clear it
+    if (latestBloom.delete(dossierId)) setBloomStatus(dossierId, null);
     const next = new Map(globalStore.get(graphBloomAtom));
     if (next.delete(dossierId)) {
         globalStore.set(graphBloomAtom, next);

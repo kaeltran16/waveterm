@@ -83,9 +83,7 @@ export function DagGraphHeader({ group, owner }: { group: TaskGroup; owner: Run 
         useAtomValue(cockpitRosterAtom),
         useAtomValue(childAsksAtom)[group.runid] ?? []
     );
-    useEffect(() => {
-        bindChildAsks(group.channelid, group.runid);
-    }, [group.channelid, group.runid]);
+    useEffect(() => bindChildAsks(group.channelid, group.runid), [group.channelid, group.runid]);
     const usage = useRunUsage(group.channelid, group.runid);
     const spent = summarizeUsage(usage?.rows);
     return (
