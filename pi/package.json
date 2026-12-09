@@ -15,7 +15,8 @@
             "./extensions/waveterm-tools.ts",
             "./extensions/waveterm-simplify-gate.ts",
             "./extensions/waveterm-ask.ts",
-            "./extensions/waveterm-mention.ts"
+            "./extensions/waveterm-mention.ts",
+            "./extensions/waveterm-cache.ts"
         ],
         "skills": [
             "./skills"
