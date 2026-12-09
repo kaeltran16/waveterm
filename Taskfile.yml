@@ -267,6 +267,8 @@ tasks:
             - cmd: cp pi/extensions/waveterm-prose-core.ts cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate.ts cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd: cp pi/extensions/waveterm-simplify-gate-core.ts cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd: cp pi/extensions/waveterm-sessiontab.ts cmd/wsh/cmd/pi-sessiontab-extension.ts
+            - cmd: cp pi/extensions/waveterm-sessiontab-core.ts cmd/wsh/cmd/pi-sessiontab-core-extension.ts
             - cmd: cp pi/extensions/waveterm-mention.ts cmd/wsh/cmd/pi-mention-extension.ts
         sources:
             - pi/extensions/waveterm-status.ts
@@ -278,6 +280,8 @@ tasks:
             - pi/extensions/waveterm-prose-core.ts
             - pi/extensions/waveterm-simplify-gate.ts
             - pi/extensions/waveterm-simplify-gate-core.ts
+            - pi/extensions/waveterm-sessiontab.ts
+            - pi/extensions/waveterm-sessiontab-core.ts
             - pi/extensions/waveterm-mention.ts
         generates:
             - cmd/wsh/cmd/pi-status-extension.ts
@@ -289,6 +293,8 @@ tasks:
             - cmd/wsh/cmd/pi-prose-core-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-extension.ts
             - cmd/wsh/cmd/pi-simplify-gate-core-extension.ts
+            - cmd/wsh/cmd/pi-sessiontab-extension.ts
+            - cmd/wsh/cmd/pi-sessiontab-core-extension.ts
             - cmd/wsh/cmd/pi-mention-extension.ts
 
     sync:remoteweb:

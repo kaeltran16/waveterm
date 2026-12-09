@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The Session workspace tab: Claude's /context, /usage, /cost, /status, /mcp and /skills dialogs, read-only. Usage and
-// Cost read agent.usage; the rest read the snapshot the arc mod publishes on request (wsh claudesession set). This is
-// where the snapshot's shape is defined; the mod does the joins, so the tab only parses and draws.
+// Cost read agent.usage; the rest read the snapshot the arc mod publishes on request (wsh claudesession set). A pi
+// session has the MCP and Skills sections only, from the snapshot its arc extension publishes unasked whenever it
+// changes (pi/extensions/waveterm-sessiontab.ts). This is where the snapshot's shape is defined; the mod and the
+// extension do the joins, so the tab only parses and draws.
 
 import { PI_HARNESS } from "./picommands";
 
@@ -25,12 +27,23 @@ const COMMAND_SECTION: Record<string, SessionSection> = Object.fromEntries(
     SESSION_SECTIONS.map(({ section }) => [`/${section}`, section])
 );
 
-// a bare command only: with arguments it is the TUI's to handle, and pi has none of these dialogs
+// pi reports its skills and MCP servers and none of the rest
+const PI_SECTIONS: SessionSection[] = ["mcp", "skills"];
+
+// whether the session publishes its snapshot unasked rather than answering a request: pi's extension cannot open a
+// control stream of its own beside the one its control extension reads
+export function pushesSnapshot(harness: string | undefined): boolean {
+    return harness === PI_HARNESS;
+}
+
+export function sessionSections(harness: string | undefined): { section: SessionSection; label: string }[] {
+    return pushesSnapshot(harness) ? SESSION_SECTIONS.filter((s) => PI_SECTIONS.includes(s.section)) : SESSION_SECTIONS;
+}
+
+// a bare command only: with arguments it is the TUI's to handle. pi's own /mcp manager stays one click away in the tab
 export function sessionSection(text: string, harness: string | undefined): SessionSection | null {
-    if (harness === PI_HARNESS) {
-        return null;
-    }
-    return COMMAND_SECTION[text.trim()] ?? null;
+    const section = COMMAND_SECTION[text.trim()] ?? null;
+    return section != null && sessionSections(harness).some((s) => s.section === section) ? section : null;
 }
 
 export type SkillState = "on" | "off" | "user-invocable-only";
@@ -86,7 +99,8 @@ export type SessionMcpServer = {
     // the name /mcp enable|disable takes, and the row's name when set. a claude.ai connector's row is named by its
     // toggle name when the mod can rebuild it from the tool spelling, else it keeps the tool spelling and has none
     toggleName?: string;
-    tools: { name: string; tokens: number; loaded: boolean }[];
+    // pi reports no token counts, and how the model reaches each tool (codemode, deferred, direct)
+    tools: { name: string; tokens?: number; loaded: boolean; exposure?: string }[];
 };
 
 export type SessionSnapshot = {
@@ -100,6 +114,9 @@ export type SessionSnapshot = {
     // keyed by toggleName, with when the mod noted it. the mod repeats a refusal in each snapshot until that server
     // is toggled again or SESSION_ANSWER_MS passes
     mcpRefused?: Record<string, { reason: string; at: number }>;
+    // what a section says in place of an empty list, when empty does not mean none: pi's MCP turned off or run by an
+    // extension, or its skills not yet named
+    notes?: Partial<Record<SessionSection, string>>;
 };
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -144,6 +161,14 @@ export function sessionView(requestedAt: number, taken: boolean, snapshotTs: num
         return "ready";
     }
     return now < requestedAt + SESSION_ANSWER_MS ? "waiting" : "unanswered";
+}
+
+// a pushed snapshot is current whenever it was published, so any one is ready; with none the tab waits the answer time
+export function pushedSessionView(openedAt: number, snapshotTs: number, now: number): SessionView {
+    if (snapshotTs > 0) {
+        return "ready";
+    }
+    return now < openedAt + SESSION_ANSWER_MS ? "waiting" : "unanswered";
 }
 
 export const NO_STREAM_REASON = "The session's Arc mod is not listening, so no change could be confirmed.";

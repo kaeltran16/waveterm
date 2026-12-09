@@ -727,6 +727,12 @@ var piSimplifyGateExtensionTemplate string
 //go:embed pi-simplify-gate-core-extension.ts
 var piSimplifyGateCoreExtensionTemplate string
 
+//go:embed pi-sessiontab-extension.ts
+var piSessionTabExtensionTemplate string
+
+//go:embed pi-sessiontab-core-extension.ts
+var piSessionTabCoreExtensionTemplate string
+
 //go:embed pi-mention-extension.ts
 var piMentionExtensionTemplate string
 
@@ -867,6 +873,38 @@ func installPiSimplifyGateExtension(home string) error {
 		return err
 	}
 	return write("waveterm-simplify-gate-core.ts", piSimplifyGateCoreExtensionTemplate)
+}
+
+// installPiSessionTabExtension writes the Session tab snapshot pair into pi's global extension
+// directory, where pi auto-loads every file. __WSH_PATH__ is replaced with the absolute wsh exe path
+// on the extension file; the core module has no placeholder. Skips when pi is absent and rewrites
+// only a file that changed, so a no-op reinstall preserves mtime.
+func installPiSessionTabExtension(home, wshExe string) error {
+	if _, err := piLookPath("pi"); err != nil {
+		return nil // pi not installed; nothing to hook
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("creating pi extensions dir: %w", err)
+	}
+	files := []struct{ name, want string }{
+		{"waveterm-sessiontab.ts", strings.ReplaceAll(piSessionTabExtensionTemplate, `"__WSH_PATH__"`, jsonString(wshExe))},
+		{"waveterm-sessiontab-core.ts", piSessionTabCoreExtensionTemplate},
+	}
+	for _, f := range files {
+		path := filepath.Join(dir, f.name)
+		if cur, err := os.ReadFile(path); err == nil && string(cur) == f.want {
+			continue
+		}
+		tmp := path + ".tmp"
+		if err := os.WriteFile(tmp, []byte(f.want), 0o644); err != nil {
+			return fmt.Errorf("writing %s: %w", tmp, err)
+		}
+		if err := os.Rename(tmp, path); err != nil {
+			return fmt.Errorf("replacing %s: %w", path, err)
+		}
+	}
+	return nil
 }
 
 // the mention extension's import of the arc mod's core, as written in the repo, and as installed beside it
@@ -1078,6 +1116,9 @@ func installAgentHooksRun(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if err := installPiSimplifyGateExtension(home); err != nil {
+		return err
+	}
+	if err := installPiSessionTabExtension(home, wsh); err != nil {
 		return err
 	}
 	if err := installPiMentionExtension(home, wsh); err != nil {
