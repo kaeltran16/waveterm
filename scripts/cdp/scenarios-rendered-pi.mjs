@@ -51,6 +51,30 @@ const PUBLISHED = [
     { name: "skill:fx-pdf", description: "Read PDFs", source: "skill" },
 ];
 const GROUPS = ["Built-in", "Extensions", "Prompts", "Skills"];
+// what the arc pi extension publishes for P's Session tab (pi/extensions/waveterm-sessiontab.ts): a user skill, a
+// package's, one the model cannot pick; a connected server with its tools, a disabled one and one with no tools yet
+const PI_SESSION = {
+    cwd: "C:/fx",
+    skills: [
+        { name: "fx-pdf", description: "Read PDFs", source: "user", state: "on" },
+        { name: "fx-subagent", description: "Delegate", source: "user", plugin: "npm:pi-subagents", state: "on" },
+        { name: "fx-deploy", description: "Ship it", source: "project", state: "user-invocable-only" },
+    ],
+    mcp: [
+        {
+            name: "fx-docs",
+            connected: true,
+            tools: [
+                { name: "search", loaded: false, exposure: "codemode" },
+                { name: "open", loaded: true, exposure: "direct" },
+            ],
+        },
+        { name: "fx-off", connected: false, reason: "disabled", tools: [] },
+        { name: "fx-broken", connected: false, reason: "not connected", message: "pi has no tools from this server yet", tools: [] },
+    ],
+};
+// the snapshot of a pi session whose built-in MCP is off: no servers, and the note in their place
+const PI_MCP_OFF_NOTE = "MCP is off in this pi session: pi's built-in MCP extension is not loaded.";
 // the reasoning of a message with no reply text, before its tool call
 const THOUGHT = "The call sites may live outside this package, so list them first.";
 // a message holding thinking, reply text and a tool call, as pi writes most of its turns: the thought draws above the reply
@@ -368,6 +392,86 @@ export const renderedPi = {
                     row("config") == null;
                 return [ok, { opened, groups }];
             } finally {
+                await typeComposer(h, "");
+            }
+        });
+
+        await step("rendered-pi: session tab — /skills in P's composer opens the Session tab on Skills with only the MCP and Skills sections, ready from the published snapshot with no request: the package skill under its package, the model-hidden one user-invocable-only, no switches and no Open in terminal; /mcp switches to MCP with the connected server's tools by exposure, the disabled and unconnected servers, no switches and Open in terminal; a snapshot with MCP off shows its note in place of the list", async () => {
+            const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
+            const TAB = `${PANE}?.querySelector("[data-workspace-session]")`;
+            const publish = (snap) => h.rpc("setclaudesession", { blockid: ctx.pBlock, snapshot: JSON.stringify(snap) });
+            const submit = async (text) => {
+                await typeComposer(h, text);
+                await new Promise((r) => setTimeout(r, 80));
+                return pressInBox(h, "Enter");
+            };
+            const onSection = (s) => wait(`${TAB}?.dataset.sessionSection === ${JSON.stringify(s)} && ${TAB}?.dataset.sessionView === "ready"`);
+            await publish(PI_SESSION);
+            try {
+                const from = probeLines(ctx).length;
+                await submit("/skills");
+                const skillsOpen = await onSection("skills");
+                const skills = await h.ev(`(() => {
+                    const t = ${TAB};
+                    const rows = [...(t?.querySelectorAll("[data-session-skill]") ?? [])];
+                    return {
+                        sections: [...(t?.querySelectorAll("[data-session-section-tab]") ?? [])].map((b) => b.dataset.sessionSectionTab),
+                        rows: rows.map((r) => ({ name: r.dataset.sessionSkill, state: r.dataset.skillState, text: (r.textContent ?? "").replace(/\\s+/g, " ").trim() })),
+                        controls: t?.querySelectorAll("[data-session-switch], [data-session-every-project], [data-session-open-terminal]").length ?? -1,
+                    };
+                })()`);
+                const stayed = await h.ev(viewOf(ctx.pId));
+                await h.shot(SHOT(9, "session-skills"));
+                const row = (name) => skills.rows.find((r) => r.name === name);
+                const skillsOk =
+                    skillsOpen &&
+                    JSON.stringify(skills.sections) === JSON.stringify(["mcp", "skills"]) &&
+                    JSON.stringify(skills.rows.map((r) => r.name)) === JSON.stringify(PI_SESSION.skills.map((s) => s.name)) &&
+                    (row("fx-subagent")?.text ?? "").includes("npm:pi-subagents") &&
+                    row("fx-deploy")?.state === "user-invocable-only" &&
+                    skills.controls === 0 &&
+                    stayed.rendered;
+
+                await submit("/mcp");
+                const mcpOpen = await onSection("mcp");
+                const mcp = await h.ev(`(() => {
+                    const t = ${TAB};
+                    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+                    return {
+                        rows: [...(t?.querySelectorAll("[data-session-mcp]") ?? [])].map((r) => ({ name: r.dataset.sessionMcp, text: flat(r) })),
+                        switches: t?.querySelectorAll("[data-session-switch]").length ?? -1,
+                        terminal: t?.querySelector("[data-session-open-terminal]") != null,
+                    };
+                })()`);
+                await h.shot(SHOT(9, "session-mcp"));
+                const text = (name) => mcp.rows.find((r) => r.name === name)?.text ?? "";
+                const mcpOk =
+                    mcpOpen &&
+                    JSON.stringify(mcp.rows.map((r) => r.name)) === JSON.stringify(PI_SESSION.mcp.map((s) => s.name)) &&
+                    text("fx-docs").includes("connected") &&
+                    text("fx-docs").includes("codemode") &&
+                    text("fx-docs").includes("loaded") &&
+                    text("fx-off").includes("disabled") &&
+                    text("fx-broken").includes("not connected") &&
+                    mcp.switches === 0 &&
+                    mcp.terminal;
+
+                await publish({ cwd: PI_SESSION.cwd, skills: PI_SESSION.skills, mcp: [], notes: { mcp: PI_MCP_OFF_NOTE } });
+                const noted = await wait(
+                    `${TAB}?.querySelector("[data-session-mcp]") == null && (${TAB}?.querySelector("[data-session-note]")?.textContent ?? "") === ${JSON.stringify(PI_MCP_OFF_NOTE)}`
+                );
+                await h.shot(SHOT(9, "session-mcp-off"));
+                // neither command reached pi's terminal
+                const typed = Buffer.from(probeLines(ctx).slice(from).join(""), "hex").toString("utf8");
+                const ok = skillsOk && mcpOk && noted && !typed.includes("/skills") && !typed.includes("/mcp");
+                return [ok, { skillsOpen, skills, stayed, mcpOpen, mcp, noted, typed: JSON.stringify(typed.slice(-80)) }];
+            } finally {
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.closeWorkspaceTab(${JSON.stringify(ctx.pId)}, "session");
+                    return true;`
+                );
                 await typeComposer(h, "");
             }
         });

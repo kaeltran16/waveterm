@@ -86,3 +86,21 @@ func TestEmbeddedPiGuardCoreExtensionMatchesArcMod(t *testing.T) {
 		t.Fatalf("piGuardCoreExtensionTemplate lacks the appended no-op default export\nrun: task sync:piartifacts")
 	}
 }
+
+func TestEmbeddedPiSessionTabExtensionMatchesPackage(t *testing.T) {
+	for rel, got := range map[string]string{
+		"pi/extensions/waveterm-sessiontab.ts":      piSessionTabExtensionTemplate,
+		"pi/extensions/waveterm-sessiontab-core.ts": piSessionTabCoreExtensionTemplate,
+	} {
+		if got != readRepoFile(t, rel) {
+			t.Fatalf("embedded copy != %s\nrun: task sync:piartifacts", rel)
+		}
+	}
+}
+
+func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-mention.ts")
+	if piMentionExtensionTemplate != want {
+		t.Fatalf("piMentionExtensionTemplate != pi/extensions/waveterm-mention.ts\nrun: task sync:piartifacts")
+	}
+}

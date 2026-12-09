@@ -4,8 +4,9 @@
 // The workspace pane's Session tab: Claude's /context, /usage, /cost, /status, /mcp and /skills. Opening it and
 // Refresh ask the session's arc mod for a snapshot, then read wavesrv's copy until a newer one lands or
 // SESSION_ANSWER_MS passes. Skills and MCP rows have switches: a skill writes its settings override through wavesrv,
-// an MCP server asks the mod to run /mcp, and the row reads pending until a snapshot shows the change. What each
-// section shows is sessiontabmodel's; this file draws it.
+// an MCP server asks the mod to run /mcp, and the row reads pending until a snapshot shows the change. A pi session's
+// tab asks nothing: it reads the snapshot pi's extension publishes as it changes, and its rows have no switches. What
+// each section shows is sessiontabmodel's; this file draws it.
 
 import { barFillClass, indicatorSlide } from "@/app/element/motiontokens";
 import { ViewSwap } from "@/app/element/viewswap";
@@ -32,9 +33,11 @@ import {
     NO_STREAM_REASON,
     NOT_SHOWN_NOTE,
     parseSessionSnapshot,
+    pushedSessionView,
+    pushesSnapshot,
     sectionErrors,
     SESSION_ANSWER_MS,
-    SESSION_SECTIONS,
+    sessionSections,
     sessionView,
     settleChanges,
     skillOn,
@@ -59,6 +62,8 @@ type SessionTabProps = {
 
 // how often a taken request re-reads wavesrv's copy while it waits on the mod
 const POLL_MS = 400;
+// how often a pushed snapshot is re-read while the tab is open: the pi extension checks for a change every 3 s
+const PUSHED_READ_MS = 2000;
 // how often a pending toggle asks for a fresh snapshot: a settings write reaches the session in about 3 s, so the
 // first snapshot after a toggle can predate it
 const TOGGLE_ASK_MS = 1000;
@@ -80,8 +85,8 @@ async function readSnapshot(blockId: string): Promise<Held> {
 }
 
 // one request per mount and per Refresh, and one a second while polling; the last snapshot wavesrv holds is drawn
-// whatever the answer
-function useSessionSnapshot(blockId: string | undefined, polling: boolean) {
+// whatever the answer. a pushed snapshot is only read, on mount, on Refresh and every PUSHED_READ_MS
+function useSessionSnapshot(blockId: string | undefined, polling: boolean, pushed: boolean) {
     const [req, setReq] = useState<Request | null>(null);
     const [held, setHeld] = useState<Held>({ ts: 0, snapshot: null });
     const [now, setNow] = useState(() => Date.now());
@@ -102,6 +107,25 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean) {
             }
             return got.ts;
         };
+        if (pushed) {
+            fireAndForget(async () => {
+                while (live) {
+                    try {
+                        await read();
+                    } catch (e) {
+                        console.error(`read block ${blockId}'s published session snapshot`, e);
+                    }
+                    if (live) {
+                        setNow(Date.now());
+                    }
+                    await sleep(PUSHED_READ_MS);
+                }
+            });
+            return () => {
+                live = false;
+                clearTimeout(deadline);
+            };
+        }
         fireAndForget(async () => {
             // a request that fails reads as one the mod did not take; the last snapshot still draws
             let taken = false;
@@ -126,7 +150,7 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean) {
             live = false;
             clearTimeout(deadline);
         };
-    }, [blockId, asks]);
+    }, [blockId, asks, pushed]);
     // quietly, so the view does not swap to waiting each second; the tick also moves the clock a toggle times out on
     useEffect(() => {
         if (!blockId || !polling) {
@@ -156,13 +180,21 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean) {
         };
     }, [blockId, polling]);
     const view: SessionView =
-        req == null || req.taken == null ? "waiting" : sessionView(req.at, req.taken, held.ts, now);
+        req == null
+            ? "waiting"
+            : pushed
+              ? pushedSessionView(req.at, held.ts, now)
+              : req.taken == null
+                ? "waiting"
+                : sessionView(req.at, req.taken, held.ts, now);
     return { view, held, taken: req?.taken ?? null, now, refresh: () => setAsks((n) => n + 1) };
 }
 
 type Toggles = {
     changes: Record<string, RowChange>;
     taken: boolean | null;
+    // a pi session's rows: pi changes skills and MCP servers only from its own /mcp and settings
+    readOnly: boolean;
     // send resolves to the reason the toggle did not go out, or null when it did
     toggle: (ask: ToggleAsk, send: () => Promise<string | null>) => void;
 };
@@ -172,7 +204,8 @@ const changeKey = (section: ToggleAsk["section"], name: string) => `${section}:$
 export function SessionTab({ model, agent, tab }: SessionTabProps) {
     const [changes, setChanges] = useState<Record<string, RowChange>>({});
     const polling = Object.values(changes).some((c) => c.phase === "pending");
-    const { view, held, taken, now, refresh } = useSessionSnapshot(agent.blockId, polling);
+    const pushed = pushesSnapshot(agent.agent);
+    const { view, held, taken, now, refresh } = useSessionSnapshot(agent.blockId, polling, pushed);
     const snapshot = held.snapshot;
     useEffect(() => setChanges((prev) => settleChanges(prev, held.ts, held.snapshot, now)), [held, now]);
     const toggle = (ask: ToggleAsk, send: () => Promise<string | null>) => {
@@ -191,7 +224,7 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
             }
         });
     };
-    const toggles: Toggles = { changes, taken, toggle };
+    const toggles: Toggles = { changes, taken, readOnly: pushed, toggle };
     const pick = (section: SessionSection) => updateWorkspaceTab(agent.id, tabKey(tab), { section });
     return (
         <div
@@ -201,7 +234,12 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
             className="flex min-h-0 flex-1 flex-col overflow-y-auto"
         >
             <div className="flex flex-none items-center gap-[10px] border-b border-border px-[18px] pb-[12px] pt-[14px]">
-                <SectionRow agentId={agent.id} section={tab.section} onPick={pick} />
+                <SectionRow
+                    agentId={agent.id}
+                    sections={sessionSections(agent.agent)}
+                    section={tab.section}
+                    onPick={pick}
+                />
                 <span className="flex-1" />
                 <button type="button" data-session-refresh onClick={refresh} className={BUTTON}>
                     <RefreshCw size={12} aria-hidden />
@@ -220,9 +258,11 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
                         className="flex items-center gap-[7px] rounded-[8px] border border-edge-mid bg-surface-raised px-[12px] py-[8px] text-[12.5px] text-secondary"
                     >
                         <span aria-hidden className="h-1.5 w-1.5 flex-none rounded-full bg-warning" />
-                        {snapshot != null
-                            ? "The session's Arc mod did not answer. Showing its last snapshot."
-                            : "The session's Arc mod did not answer."}
+                        {pushed
+                            ? "The session's Arc extension has not reported. Restart pi to load it."
+                            : snapshot != null
+                              ? "The session's Arc mod did not answer. Showing its last snapshot."
+                              : "The session's Arc mod did not answer."}
                     </div>
                 ) : null}
                 <SectionBody model={model} agent={agent} section={tab.section} snapshot={snapshot} toggles={toggles} />
@@ -231,20 +271,22 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
     );
 }
 
-// the active section's marker slides between the six (moment 9)
+// the active section's marker slides between the session's sections (moment 9)
 function SectionRow({
     agentId,
+    sections,
     section,
     onPick,
 }: {
     agentId: string;
+    sections: { section: SessionSection; label: string }[];
     section: SessionSection;
     onPick: (s: SessionSection) => void;
 }) {
     return (
         <div role="tablist" aria-label="Session sections" className="flex min-w-0 flex-wrap items-center gap-[2px]">
             <LayoutGroup id={`session-sections:${agentId}`}>
-                {SESSION_SECTIONS.map(({ section: s, label }) => (
+                {sections.map(({ section: s, label }) => (
                     <button
                         key={s}
                         type="button"
@@ -551,7 +593,7 @@ function McpSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot: Se
         );
     return (
         <Block title="MCP servers" action={<OpenInTerminal agent={agent} command="/mcp" />}>
-            {snapshot.mcp.length === 0 ? <span className="text-[12.5px] text-muted">No MCP servers.</span> : null}
+            {snapshot.mcp.length === 0 ? <EmptyNote text={snapshot.notes?.mcp ?? "No MCP servers."} /> : null}
             {snapshot.mcp.map((s: SessionMcpServer) => {
                 const toggleName = s.toggleName;
                 const change = toggleName ? toggles.changes[changeKey("mcp", toggleName)] : undefined;
@@ -577,21 +619,23 @@ function McpSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot: Se
                                 {s.connected ? "connected" : (s.reason ?? "not connected")}
                             </span>
                             <PendingMark change={change} />
-                            <RowSwitch
-                                on={on}
-                                label={`${s.name} in this project`}
-                                block={mcpSwitchBlock(toggles.taken, s)}
-                                pending={change?.phase === "pending"}
-                                onToggle={() => toggleName && toggle(toggleName, !on)}
-                            />
+                            {toggles.readOnly ? null : (
+                                <RowSwitch
+                                    on={on}
+                                    label={`${s.name} in this project`}
+                                    block={mcpSwitchBlock(toggles.taken, s)}
+                                    pending={change?.phase === "pending"}
+                                    onToggle={() => toggleName && toggle(toggleName, !on)}
+                                />
+                            )}
                         </div>
                         <ChangeNote change={change} />
                         {s.tools.map((t) => (
                             <div key={t.name} className={cn(ROW, "pl-[16px] text-muted")}>
                                 <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{t.name}</span>
-                                <span className={META}>{formatTokens(t.tokens)}</span>
+                                <span className={META}>{t.tokens != null ? formatTokens(t.tokens) : "–"}</span>
                                 <span className={cn(META, "w-[56px] text-right")}>
-                                    {t.loaded ? "loaded" : "deferred"}
+                                    {t.loaded ? "loaded" : (t.exposure ?? "deferred")}
                                 </span>
                             </div>
                         ))}
@@ -610,8 +654,8 @@ function SkillsSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot:
             return null;
         });
     return (
-        <Block title="Skills" action={<OpenInTerminal agent={agent} command="/skills" />}>
-            {snapshot.skills.length === 0 ? <span className="text-[12.5px] text-muted">No skills.</span> : null}
+        <Block title="Skills" action={toggles.readOnly ? null : <OpenInTerminal agent={agent} command="/skills" />}>
+            {snapshot.skills.length === 0 ? <EmptyNote text={snapshot.notes?.skills ?? "No skills."} /> : null}
             {snapshot.skills.map((s: SessionSkill) => {
                 const change = toggles.changes[changeKey("skills", s.name)];
                 const block = skillSwitchBlock(toggles.taken, s);
@@ -638,30 +682,43 @@ function SkillsSection({ agent, snapshot, toggles }: { agent: AgentVM; snapshot:
                             ) : null}
                             <span className={cn(META, "w-[120px] text-right", on && "text-secondary")}>{s.state}</span>
                             <PendingMark change={change} />
-                            <button
-                                type="button"
-                                data-session-every-project={every.on ? "on" : "off"}
-                                aria-label={every.title}
-                                title={block ?? every.title}
-                                disabled={block != null || pending}
-                                onClick={() => toggle(s.name, "user", every.on)}
-                                className="inline-flex h-[23px] w-[23px] flex-none cursor-pointer items-center justify-center rounded-[6px] text-muted hover:bg-surface-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
-                            >
-                                <Globe size={13} aria-hidden />
-                            </button>
-                            <RowSwitch
-                                on={on}
-                                label={`${s.name} in this project`}
-                                block={block}
-                                pending={pending}
-                                onToggle={() => toggle(s.name, "project", !on)}
-                            />
+                            {toggles.readOnly ? null : (
+                                <>
+                                    <button
+                                        type="button"
+                                        data-session-every-project={every.on ? "on" : "off"}
+                                        aria-label={every.title}
+                                        title={block ?? every.title}
+                                        disabled={block != null || pending}
+                                        onClick={() => toggle(s.name, "user", every.on)}
+                                        className="inline-flex h-[23px] w-[23px] flex-none cursor-pointer items-center justify-center rounded-[6px] text-muted hover:bg-surface-hover hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                        <Globe size={13} aria-hidden />
+                                    </button>
+                                    <RowSwitch
+                                        on={on}
+                                        label={`${s.name} in this project`}
+                                        block={block}
+                                        pending={pending}
+                                        onToggle={() => toggle(s.name, "project", !on)}
+                                    />
+                                </>
+                            )}
                         </div>
                         <ChangeNote change={change} />
                     </div>
                 );
             })}
         </Block>
+    );
+}
+
+// what a section says when it has no rows: the snapshot's note for it when empty does not mean none
+function EmptyNote({ text }: { text: string }) {
+    return (
+        <span data-session-note className="text-[12.5px] text-muted">
+            {text}
+        </span>
     );
 }
 
