@@ -137,6 +137,9 @@ type CommandJiraPostRtnData struct {
 	MovedTo    string `json:"movedto,omitempty"`
 	MoveError  string `json:"moveerror,omitempty"`
 	Status     string `json:"status"`
+	// the comment is on Jira but the initiative's record of the post or the move failed; never an rpc
+	// error, since a caller reading that as "not posted" would comment twice
+	RecordError string `json:"recorderror,omitempty"`
 }
 
 type CommandJiraAttachmentsData struct {

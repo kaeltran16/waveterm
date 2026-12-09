@@ -126,6 +126,19 @@ describe("appendDecision", () => {
 
         expect(globalStore.get(recordDetailAtom)["task-a"].status).toBe("completed");
     });
+
+    // a false "couldn't record" keeps the form open, and Save again appends the decision twice
+    it.each([
+        ["the scope", () => resolveScope.mockRejectedValueOnce(new Error("EC-TIME: timeout"))],
+        ["the detail", () => getDossier.mockRejectedValueOnce(new Error("EC-TIME: timeout"))],
+    ])("a decision that was appended reads as recorded when re-reading %s fails", async (_name, failRead) => {
+        appendDecisionRpc.mockResolvedValue({ decisionid: "d1" });
+        failRead();
+
+        await expect(appendDecision("task-a", "summary", "why", [])).resolves.toBe(true);
+
+        expect(globalStore.get(briefToastAtom)).toBeNull();
+    });
 });
 
 describe("setDossierStatus", () => {

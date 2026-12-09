@@ -492,10 +492,10 @@ func (ws *WshServer) JiraPostCommand(ctx context.Context, data wshrpc.CommandJir
 		return nil, err
 	}
 	post := waveobj.EffortJiraPost{Ts: jiraNow(), CommentURL: url, From: t.Status}
-	if err := recordPost(ctx, e.OID, data.DoneChunks, t, post); err != nil {
-		return nil, fmt.Errorf("the comment is on Jira (%s), but Arc could not record it: %w", url, err)
-	}
 	rtn := &wshrpc.CommandJiraPostRtnData{CommentURL: url, PostedTs: post.Ts, From: t.Status, Status: t.Status}
+	if err := recordPost(ctx, e.OID, data.DoneChunks, t, post); err != nil {
+		rtn.RecordError = err.Error()
+	}
 	if move == nil {
 		logSeenAfterPost(ctx, t)
 		return rtn, nil
@@ -507,8 +507,11 @@ func (ws *WshServer) JiraPostCommand(ctx context.Context, data wshrpc.CommandJir
 		post.MovedTo = move.to
 		rtn.MovedTo, rtn.Status = move.to, move.to
 	}
-	if err := recordMove(ctx, e.OID, post); err != nil {
-		return nil, fmt.Errorf("the comment is on Jira (%s), but Arc could not record the move: %w", url, err)
+	// with no recorded post there is nothing for the move to join
+	if rtn.RecordError == "" {
+		if err := recordMove(ctx, e.OID, post); err != nil {
+			rtn.RecordError = err.Error()
+		}
 	}
 	// Jira's own status after the move, above all when it refused it
 	after, err := client.Issue(ctx, key)

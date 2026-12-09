@@ -58,15 +58,22 @@ function reportFailure(what: string, e: unknown): void {
     pushToast({ title: `Couldn't ${what}`, message, level: "error" });
 }
 
+// Once op resolves the write happened, whatever the refresh does: reporting a failed re-read as a failed
+// write keeps a form open whose Save would append the same entry again. A failed detail re-read already
+// marks the record stale (recordDetailErrorAtom).
 async function write(dossierId: string, what: string, op: () => Promise<void>): Promise<boolean> {
     try {
         await op();
-        await afterRecordWrite(dossierId);
-        return true;
     } catch (e) {
         reportFailure(what, e);
         return false;
     }
+    try {
+        await afterRecordWrite(dossierId);
+    } catch (e) {
+        console.warn(`${what}: done, but the record's re-read failed`, e);
+    }
+    return true;
 }
 
 export function appendDecision(

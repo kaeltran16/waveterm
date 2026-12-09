@@ -12,6 +12,7 @@ import {
     onEdit,
     onSummaries,
     postLabel,
+    postOutcome,
     postSentence,
 } from "./jirapost";
 
@@ -160,6 +161,31 @@ describe("moveFailedLines", () => {
         expect(moveFailedLines("In Review", rtn)).toEqual({
             failed: "Couldn't move it to In Review, so it is still To Do.",
             jira: "Jira: Field 'Reviewer' is required for this transition.",
+        });
+    });
+});
+
+describe("postOutcome", () => {
+    const posted: CommandJiraPostRtnData = { commenturl: "u", postedts: NOW, from: "To Do", status: "To Do" };
+
+    it.each([
+        ["a clean post closes", { rtn: posted }, "posted"],
+        ["a failed move stays to say so", { rtn: { ...posted, moveerror: "EC-JIRA-HTTP 400: no" } }, "partly"],
+        ["a failed record stays to say so", { rtn: { ...posted, recorderror: "write effort: disk full" } }, "partly"],
+        ["a client timeout may have landed", { error: new Error("EC-TIME: timeout waiting for response") }, "unknown"],
+        [
+            "a refusal before the comment can be retried",
+            { error: new Error("EC-JIRA-HTTP 500: Comment refused") },
+            "failed",
+        ],
+    ])("%s", (_name, settled, kind) => {
+        expect(postOutcome(settled).kind).toBe(kind);
+    });
+
+    it("carries the parsed refusal for a failed post", () => {
+        expect(postOutcome({ error: new Error("EC-JIRA-HTTP 500: Comment refused") })).toEqual({
+            kind: "failed",
+            error: { kind: "refused", status: 500, message: "Comment refused" },
         });
     });
 });

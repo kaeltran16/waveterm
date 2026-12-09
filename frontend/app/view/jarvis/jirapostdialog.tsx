@@ -26,9 +26,11 @@ import {
     onEdit,
     onSummaries,
     postLabel,
+    postOutcome,
     postSentence,
     type MovePick,
     type PostDraft,
+    type PostOutcome,
 } from "./jirapost";
 import { parseJiraError, ticketUrl, type JiraFailure } from "./jiraticket";
 
@@ -46,7 +48,8 @@ const textCrossfade: Variants = {
 
 const LABEL = "font-mono text-[10.5px] font-bold uppercase tracking-[.09em] text-ink-mid";
 
-type MoveFailed = { rtn: CommandJiraPostRtnData; picked: string };
+// a post that may be on Jira: the dialog says what happened and offers no Post
+type Settled = { outcome: PostOutcome; picked: string };
 
 export function JiraPostDialog({
     oref,
@@ -100,7 +103,7 @@ function PostBody({
     const [pick, setPick] = useState<MovePick>(moveOptions(undefined)[0]);
     const [posting, setPosting] = useState(false);
     const [postError, setPostError] = useState<JiraFailure | null>(null);
-    const [moveFailed, setMoveFailed] = useState<MoveFailed | null>(null);
+    const [settled, setSettled] = useState<Settled | null>(null);
     // the summaries land in a promise callback, which must see the draft as it is then, edits included
     const draftRef = useRef<PostDraft | null>(null);
     const applyDraft = (next: PostDraft) => {
@@ -145,13 +148,14 @@ function PostBody({
         };
     }, [effortoid]);
 
-    const canPost = rtn != null && draft != null && draft.text.trim() !== "" && !posting && moveFailed == null;
+    const canPost = rtn != null && draft != null && draft.text.trim() !== "" && !posting && settled == null;
     const submit = useCallback(async () => {
         if (!canPost) {
             return;
         }
         setPosting(true);
         setPostError(null);
+        let outcome: PostOutcome;
         try {
             const r = await RpcApi.JiraPostCommand(
                 TabRpcClient,
@@ -163,17 +167,20 @@ function PostBody({
                 },
                 { timeout: POST_TIMEOUT_MS }
             );
-            // the record is already written, so a failed refresh only delays the footer until the next load
+            // a failed refresh only delays the footer until the next load
             fireAndForget(() => loadEffortDetail(oref, r.postedts));
-            if (r.moveerror) {
-                setMoveFailed({ rtn: r, picked: pick.label });
-            } else {
-                onClose();
-            }
+            outcome = postOutcome({ rtn: r });
         } catch (e) {
-            setPostError(parseJiraError(e));
+            outcome = postOutcome({ error: e });
         } finally {
             setPosting(false);
+        }
+        if (outcome.kind === "posted") {
+            onClose();
+        } else if (outcome.kind === "failed") {
+            setPostError(outcome.error);
+        } else {
+            setSettled({ outcome, picked: pick.label });
         }
     }, [canPost, effortoid, draft, pick, rtn, oref, onClose]);
 
@@ -194,20 +201,22 @@ function PostBody({
                     <h2 className="text-[15px] font-semibold text-primary">
                         Post progress to <span className="font-mono text-accent-soft">{key}</span>
                     </h2>
-                    {rtn != null && moveFailed == null ? (
+                    {rtn != null && settled == null ? (
                         <span data-jira-post-status className="text-[12px] text-ink-mid">
                             Currently {status} in Jira. {lastPostedLine(rtn.lastpost, now)}
                         </span>
                     ) : null}
                 </div>
-                {moveFailed == null ? (
+                {settled == null ? (
                     <span className="rounded-[5px] border border-edge-strong px-[7px] py-0.5 font-mono text-[10.5px] text-ink-mid">
                         ctrl+⏎ to post
                     </span>
                 ) : null}
             </div>
-            {moveFailed != null ? (
-                <MoveFailedView failed={moveFailed} url={url} onClose={onClose} />
+            {settled?.outcome.kind === "partly" ? (
+                <PartlyPostedView rtn={settled.outcome.rtn} picked={settled.picked} url={url} onClose={onClose} />
+            ) : settled != null ? (
+                <MayHavePostedView ticket={key} url={url} onClose={onClose} />
             ) : loadError != null ? (
                 <LoadErrorView error={loadError} onClose={onClose} onConnectJira={onConnectJira} />
             ) : (
@@ -347,33 +356,86 @@ function CommentBox({
     );
 }
 
-function MoveFailedView({ failed, url, onClose }: { failed: MoveFailed; url: string | null; onClose: () => void }) {
-    const lines = moveFailedLines(failed.picked, failed.rtn);
+function ProblemLine({ text, detail }: { text: string; detail: string }) {
     return (
-        <motion.div data-jira-post-result="move-failed" variants={viewFade} initial="initial" animate="animate">
+        <div className="flex flex-col gap-1">
+            <span className="flex items-start gap-2 text-[13px] leading-[1.5] text-ink-hi">
+                <CircleAlert size={13} aria-hidden className="mt-[3px] flex-none text-error" />
+                {text}
+            </span>
+            <span className="pl-[21px] font-mono text-[11px] text-ink-mid">{detail}</span>
+        </div>
+    );
+}
+
+function ResultFooter({ jiraLabel, url, onClose }: { jiraLabel: string; url: string | null; onClose: () => void }) {
+    return (
+        <div className="flex justify-end gap-2 border-t border-edge-faint px-[18px] py-3">
+            {url != null ? (
+                <DialogButton variant="secondary" onClick={() => getApi().openExternal(url)}>
+                    {jiraLabel}
+                </DialogButton>
+            ) : null}
+            <DialogButton variant="primary" onClick={onClose}>
+                Close
+            </DialogButton>
+        </div>
+    );
+}
+
+// the comment is on Jira, but the move or Arc's record of the post failed
+function PartlyPostedView({
+    rtn,
+    picked,
+    url,
+    onClose,
+}: {
+    rtn: CommandJiraPostRtnData;
+    picked: string;
+    url: string | null;
+    onClose: () => void;
+}) {
+    const lines = rtn.moveerror ? moveFailedLines(picked, rtn) : null;
+    return (
+        <motion.div
+            data-jira-post-result={lines != null ? "move-failed" : "not-recorded"}
+            variants={viewFade}
+            initial="initial"
+            animate="animate"
+        >
             <div className="flex flex-col gap-3 px-[18px] py-4">
                 <span className="flex items-center gap-2 text-[13px] text-ink-hi">
                     <Check size={13} strokeWidth={2.4} aria-hidden className="flex-none text-success" />
                     Comment posted.
                 </span>
-                <div className="flex flex-col gap-1">
-                    <span className="flex items-start gap-2 text-[13px] leading-[1.5] text-ink-hi">
-                        <CircleAlert size={13} aria-hidden className="mt-[3px] flex-none text-error" />
-                        {lines.failed}
-                    </span>
-                    <span className="pl-[21px] font-mono text-[11px] text-ink-mid">{lines.jira}</span>
-                </div>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-edge-faint px-[18px] py-3">
-                {url != null ? (
-                    <DialogButton variant="secondary" onClick={() => getApi().openExternal(url)}>
-                        Move it in Jira ↗
-                    </DialogButton>
+                {lines != null ? <ProblemLine text={lines.failed} detail={lines.jira} /> : null}
+                {rtn.recorderror ? (
+                    <ProblemLine
+                        text="Arc couldn't record the post on this initiative, so it won't show here as posted."
+                        detail={rtn.recorderror}
+                    />
                 ) : null}
-                <DialogButton variant="primary" onClick={onClose}>
-                    Close
-                </DialogButton>
             </div>
+            <ResultFooter
+                jiraLabel={lines != null ? "Move it in Jira ↗" : "Open in Jira ↗"}
+                url={url}
+                onClose={onClose}
+            />
+        </motion.div>
+    );
+}
+
+// the call timed out, and the server goes on posting past the client's deadline
+function MayHavePostedView({ ticket, url, onClose }: { ticket: string; url: string | null; onClose: () => void }) {
+    return (
+        <motion.div data-jira-post-result="may-have-posted" variants={viewFade} initial="initial" animate="animate">
+            <div className="flex flex-col gap-3 px-[18px] py-4">
+                <ProblemLine
+                    text={`No answer from Arc in time, so the comment may already be on ${ticket}.`}
+                    detail="Check the ticket before posting again."
+                />
+            </div>
+            <ResultFooter jiraLabel="Open in Jira ↗" url={url} onClose={onClose} />
         </motion.div>
     );
 }
