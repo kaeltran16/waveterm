@@ -14,6 +14,9 @@ describe("providerLabel", () => {
     it("falls back to the raw provider id when unknown", () => {
         expect(providerLabel("gemini")).toBe("gemini");
     });
+    it("names a pi window key by harness and its upstream provider", () => {
+        expect(providerLabel("pi:anthropic")).toBe("Pi · anthropic");
+    });
 });
 
 describe("providerDot", () => {
@@ -21,6 +24,7 @@ describe("providerDot", () => {
         expect(providerDot("claude")).toBe("bg-provider-claude");
         expect(providerDot("codex")).toBe("bg-provider-codex");
         expect(providerDot("pi")).toBe("bg-provider-pi");
+        expect(providerDot("pi:openai-codex")).toBe("bg-provider-pi");
     });
     it("falls back to bg-muted when unknown", () => {
         expect(providerDot("gemini")).toBe("bg-muted");

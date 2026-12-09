@@ -4,7 +4,7 @@
 // Pure glue for the cockpit's plan-usage meters (UsageMeters). Extracted so the provider gating and
 // meter visibility are unit-testable without rendering.
 
-import { formatReset, formatTokens } from "./agentsviewmodel";
+import { formatReset, formatTokens, rateLimitHarness } from "./agentsviewmodel";
 import type { WindowTokens } from "./windowtokenstore";
 
 // provider identity for the plan strip. not theme tokens — brand colors, single source.
@@ -19,12 +19,17 @@ const PROVIDER_LABEL: Record<string, string> = {
     pi: "Pi",
 };
 
+// a provider here is a rateLimitKey: a harness, or pi's "pi:<upstream provider>"
 export function providerLabel(provider: string): string {
+    const harness = rateLimitHarness(provider);
+    if (harness !== provider) {
+        return `${PROVIDER_LABEL[harness] ?? harness} · ${provider.slice(harness.length + 1)}`;
+    }
     return PROVIDER_LABEL[provider] ?? provider;
 }
 
 export function providerDot(provider: string): string {
-    return PROVIDER_DOT[provider] ?? "bg-muted";
+    return PROVIDER_DOT[rateLimitHarness(provider)] ?? "bg-muted";
 }
 
 // real used-token sum is claude-only (windowtokenstore); other providers report no token line.

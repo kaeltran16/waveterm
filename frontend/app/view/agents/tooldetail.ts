@@ -150,7 +150,13 @@ export function unwrapToolError(body: string): string {
 
 const GREP_PREFIX = /^(.*?:\d+):?(.*)$/;
 
+// a grep that found nothing says so in one line, claude code's and pi's alike
+const GREP_EMPTY = /^\s*No (?:matches|files) found\s*$/;
+
 export function parseGrep(output: string): GrepMatch[] {
+    if (GREP_EMPTY.test(output)) {
+        return [];
+    }
     return output
         .split("\n")
         .filter((l) => l.trim() !== "")

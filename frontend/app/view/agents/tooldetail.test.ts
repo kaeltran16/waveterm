@@ -167,6 +167,9 @@ describe("parseGrep", () => {
     it("falls back to whole line as code when no prefix", () => {
         expect(parseGrep("no-prefix line")).toEqual([{ loc: "", code: "no-prefix line" }]);
     });
+    it.each(["No matches found", "No files found", "No matches found\n"])("reads %j as no matches", (output) => {
+        expect(parseGrep(output)).toEqual([]);
+    });
 });
 
 describe("sliceRead", () => {

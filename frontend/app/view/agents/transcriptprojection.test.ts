@@ -983,6 +983,29 @@ describe("extractSubagentSpawns", () => {
         expect(extractSubagentSpawns(lines)[0]).toMatchObject({ done: true, failed: false, background: true });
     });
 
+    it("a notification queued mid-turn as an attachment ends a background spawn", () => {
+        const midTurn = (id: string, status: string) =>
+            JSON.stringify({
+                type: "attachment",
+                attachment: {
+                    type: "queued_command",
+                    commandMode: "task-notification",
+                    prompt: `<task-notification>\n<tool-use-id>${id}</tool-use-id>\n<status>${status}</status>\n<summary>s</summary>\n</task-notification>`,
+                },
+            });
+        const lines = [
+            spawnAgent("b1"),
+            launchAck("b1", { isAsync: true }),
+            spawnAgent("b2"),
+            launchAck("b2", { isAsync: true }),
+            midTurn("b1", "completed"),
+            midTurn("b2", "failed"),
+        ];
+        const [ok, failed] = extractSubagentSpawns(lines);
+        expect(ok).toMatchObject({ done: true, failed: false, background: true });
+        expect(failed).toMatchObject({ done: true, failed: true, background: true });
+    });
+
     it("failed notification marks the background spawn failed", () => {
         const lines = [spawnAgent("b1"), launchAck("b1", { status: "async_launched" }), notification("b1", "failed")];
         expect(extractSubagentSpawns(lines)[0]).toMatchObject({ done: true, failed: true, background: true });
@@ -2029,6 +2052,16 @@ describe("projectTranscript fix round 2", () => {
                 },
             ],
         });
+    });
+
+    it.each([
+        ["no hit", "No matches found", "0 matches", []],
+        ["files_with_matches header", "Found 2 files\nsrc/a.ts\nsrc/b.ts", "2 matches", ["src/a.ts", "src/b.ts"]],
+        ["count footer", "src/a.ts:3\n\nFound 3 total occurrences across 1 file.", "1 match", ["src/a.ts:3"]],
+    ])("leaves Claude Code's status lines out of a Grep's matches: %s", (_, body, summary, locs) => {
+        const out = projectTranscript([use("g1", "Grep", { pattern: "x" }), result("g1", body)]);
+        expect((out[0] as any).summary).toBe(summary);
+        expect((out[0] as any).detail.matches.map((m: any) => m.loc || m.code)).toEqual(locs);
     });
 
     it("leaves ignoreCase off a case-sensitive Grep", () => {

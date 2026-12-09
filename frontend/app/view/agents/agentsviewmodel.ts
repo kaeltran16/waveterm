@@ -53,7 +53,7 @@ export interface AskQuestionDetail {
 
 // One item of "previous info": something the agent said, or something it did.
 export type AgentEntry =
-    // ts: the transcript record's time (UnixMilli), Claude's projection only; absent when the record carried none
+    // ts: the transcript record's time (UnixMilli), Claude's and pi's projections; absent when the record carried none
     | { kind: "message"; text: string; ts?: number }
     // the thinking text of an assistant message that has no reply text (Claude's projection only); a message with a
     // reply keeps its thinking hidden
@@ -104,11 +104,11 @@ export type AgentEntry =
           summary?: string; // e.g. "14 matches", "80 lines", "24 passing"
           durationMs?: number; // tool_use → tool_result wall time, when timestamps present
           startedTs?: number; // tool_use time while the call has no outcome yet, so a live call can show its elapsed
-          ts?: number; // tool_use time, Claude's projection only
+          ts?: number; // tool_use time, Claude's and pi's projections
           command?: string; // the raw Bash command at tool_use, so a running wsh call is recognised before its result
           toolUseId?: string; // an Agent/Task call's id, which its subagent's meta names
-          // no tool_result yet: running, waiting on a permission prompt, or never finished. Claude's projection only;
-          // absent reads as done.
+          // no tool_result yet: running, waiting on a permission prompt, or never finished. Claude's and pi's
+          // projections; absent reads as done.
           pending?: true;
           detail?: ActionDetail; // rich, expandable detail; absent = bare line
           images?: ToolImage[]; // image items of the tool_result (e.g. a Read of a png)
@@ -148,6 +148,7 @@ export interface AgentVM {
     task: string; // e.g. "Fix duplicate-session race"
     state: AgentState;
     agent?: string; // coding-agent identity (claude | codex | …) — selects the transcript projector
+    provider?: string; // the model's upstream provider the agent reports (pi: anthropic | openai-codex | …)
     model?: string; // short family label (e.g. "opus")
     project?: string; // explicit project name; preferred over the lossy transcript-path derivation
     activity?: string; // working: live activity line; idle: reason
@@ -407,6 +408,21 @@ export function formatReset(resetSec: number, now: number): string {
 }
 
 const PROVIDER_RANK: Record<string, number> = { claude: 0, codex: 1 };
+const PI_HARNESS = "pi";
+const KEY_SEP = ":";
+
+/** Pure: the key a rate-limit window is shown and saved under. Claude and codex windows belong to the
+ *  harness's account, but pi reports those of whichever upstream provider served it, so pi's key names that
+ *  provider: two pi sessions on two plans must not speak as one window. */
+export function rateLimitKey(agent: string | undefined, provider: string | undefined): string {
+    const harness = agent || "claude";
+    return harness === PI_HARNESS && provider ? `${harness}${KEY_SEP}${provider}` : harness;
+}
+
+/** Pure: the harness a rateLimitKey belongs to. */
+export function rateLimitHarness(key: string): string {
+    return key.split(KEY_SEP)[0];
+}
 
 /** Pure: one plan-limit usage row per agent that carries rate data (no per-provider collapse), so
  *  multiple concurrent agents each show a row. Sorted claude-first, then codex, then others in
@@ -420,7 +436,7 @@ export function providerPlanUsage(
         if (!u || (u.fivehourpct == null && u.weekpct == null)) {
             continue;
         }
-        rows.push({ agentId: a.id, name: a.name, provider: a.agent || "claude", usage: u });
+        rows.push({ agentId: a.id, name: a.name, provider: rateLimitKey(a.agent, a.provider), usage: u });
     }
     // stable sort keeps active-first input order within a provider; claude before codex across providers
     return rows.sort((x, y) => (PROVIDER_RANK[x.provider] ?? 99) - (PROVIDER_RANK[y.provider] ?? 99));
@@ -444,6 +460,7 @@ export interface LiveAgentInput {
     status: string;
     detail?: string;
     agent?: string; // coding-agent identity (claude | codex | …)
+    provider?: string; // the model's upstream provider (agentstatus --provider)
     model?: string; // raw model id
     ts?: number; // last status change (UnixMilli)
     transcriptPath?: string;
@@ -478,6 +495,7 @@ export function agentVMFromInput(input: LiveAgentInput, now: number): AgentVM {
         task: "",
         state,
         agent: input.agent,
+        provider: input.provider,
         model: modelLabel(input.model),
         activity: input.detail,
         transcriptPath: input.transcriptPath,

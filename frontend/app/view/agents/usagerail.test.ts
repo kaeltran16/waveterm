@@ -99,6 +99,25 @@ describe("buildUsageRail", () => {
         });
     });
 
+    // a pi window keyed by its upstream provider is a quota-only row ranked as pi; pi's history stays on its row
+    it("ranks a pi provider window as pi and leaves pi's totals on the pi row", () => {
+        const piDaily = [day("2026-09-01", { pi: { tokens: 500, spendUsd: 1 } })];
+        const donuts = mergeRateLimitWindows(
+            [
+                { provider: "amp", usage: { fivehourpct: 5 } },
+                { provider: "pi:anthropic", usage: { fivehourpct: 20 } },
+            ],
+            {},
+            now
+        );
+        const rows = railRows(buildUsageRail(["pi"], piDaily, donuts, catalog));
+        expect(rows.map((r) => [r.harness, r.state, r.tokens])).toEqual([
+            ["pi:anthropic", "live", 0],
+            ["amp", "live", 0],
+            ["pi", "none", 500],
+        ]);
+    });
+
     it("sorts harnesses outside the catalog last, alphabetically", () => {
         const rows = railRows(buildUsageRail(["zed", "amp", "claude"], [], [], catalog));
         expect(rows.map((r) => r.harness)).toEqual(["claude", "amp", "zed"]);

@@ -52,6 +52,9 @@ interface PiMessage {
     cancelled?: boolean;
     truncated?: boolean;
     excludeFromContext?: boolean;
+    // an assistant message's end: "error" (the reason in errorMessage) or "aborted" ends a turn that failed or was stopped
+    stopReason?: string;
+    errorMessage?: string;
 }
 
 interface PiRecord {
@@ -178,6 +181,24 @@ function thoughtOf(content: unknown[]): string {
         .join("\n\n");
 }
 
+const UNKNOWN_ERROR = "unknown error";
+
+// a turn that ended on a provider error or an abort, drawn after whatever the message got out before it stopped
+function stopEntry(rec: PiRecord): AgentEntry | undefined {
+    const msg = rec.message;
+    if (msg?.stopReason === "error") {
+        const reason =
+            typeof msg.errorMessage === "string" && msg.errorMessage.trim() !== ""
+                ? msg.errorMessage.trim()
+                : UNKNOWN_ERROR;
+        return { kind: "message", text: `Error: ${reason}`, ...recTs(rec) };
+    }
+    if (msg?.stopReason === "aborted") {
+        return { kind: "interrupted" };
+    }
+    return undefined;
+}
+
 function mapAssistantContent(rec: PiRecord, entries: AgentEntry[], actionById: Map<string, ActionEntry>): void {
     const content = rec.message?.content;
     // pi's TUI draws a message's thinking before its reply and calls
@@ -188,7 +209,7 @@ function mapAssistantContent(rec: PiRecord, entries: AgentEntry[], actionById: M
         }
     }
     for (const text of textBlocks(content)) {
-        entries.push({ kind: "message", text });
+        entries.push({ kind: "message", text, ...recTs(rec) });
     }
     if (!Array.isArray(content)) {
         return;
@@ -200,7 +221,12 @@ function mapAssistantContent(rec: PiRecord, entries: AgentEntry[], actionById: M
             continue;
         }
         const args = b.arguments ?? b.args;
-        const action: ActionEntry = { kind: "action", verb: verbFor(b.name), target: targetFor(b.name, args) };
+        const action: ActionEntry = {
+            kind: "action",
+            verb: verbFor(b.name),
+            target: targetFor(b.name, args),
+            ...recTs(rec),
+        };
         const detail = editDetailFor(b.name, args);
         if (detail) {
             action.detail = detail;
@@ -249,6 +275,7 @@ function applyToolResult(rec: PiRecord, actionById: Map<string, ActionEntry>): v
     if (action == null) {
         return;
     }
+    (action as any)._done = true;
     const failed = toolResultFailed(msg);
     const tool = (action as any)._tool as string | undefined;
     const body = cleanToolText(toolResultText(msg.content));
@@ -399,6 +426,10 @@ function mapRecord(rec: PiRecord, entries: AgentEntry[], actionById: Map<string,
     }
     if (msg.role === "assistant") {
         mapAssistantContent(rec, entries, actionById);
+        const stop = stopEntry(rec);
+        if (stop) {
+            entries.push(stop);
+        }
         return;
     }
     if (msg.role === "toolResult") {
@@ -488,6 +519,10 @@ export function projectPiTranscriptRecords(parsed: readonly TranscriptRecord[]):
             if (!e.outcome && Number.isFinite(useTs)) {
                 e.startedTs = useTs;
             }
+            if (!(e as any)._done) {
+                e.pending = true;
+            }
+            delete (e as any)._done;
             delete (e as any)._useTs;
             delete (e as any)._tool;
             delete (e as any)._command;

@@ -8,6 +8,7 @@
 // harness too, so the harness is the only key both halves of the surface share. Pure module — no
 // React, no Wave runtime imports.
 
+import { rateLimitHarness } from "./agentsviewmodel";
 import type { DonutWindow, ProviderDonuts } from "./ratelimitstore";
 import type { DailyHarnessUsage, DailyUsage } from "./usagestats";
 
@@ -64,8 +65,9 @@ export function buildUsageRail(
     const totals = harnessTotals(daily);
     const byHarness = new Map(donuts.map((d) => [d.provider, d]));
     const keys = [...new Set([...harnesses, ...Object.keys(totals), ...byHarness.keys()])];
+    // a pi window keyed by its upstream provider ranks as pi, beside pi's own row
     const rank = (h: string): number => {
-        const i = catalogOrder.indexOf(h);
+        const i = catalogOrder.indexOf(rateLimitHarness(h));
         return i === -1 ? catalogOrder.length : i;
     };
     const rows = keys

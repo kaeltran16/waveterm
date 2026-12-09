@@ -15,6 +15,7 @@ const op = (operation: string, ms: number, extra: Record<string, unknown> = {}) 
 });
 const enqueue = (content: string | undefined, ms: number) => op("enqueue", ms, content == null ? {} : { content });
 const texts = (records: unknown[]) => waitingPrompts(records).map((w) => w.text);
+const prompt = (content: unknown) => ({ type: "user", message: { role: "user", content } });
 
 describe("waitingPrompts (Claude Code's own queue)", () => {
     it("an enqueue with nothing after it waits", () => {
@@ -28,6 +29,31 @@ describe("waitingPrompts (Claude Code's own queue)", () => {
 
     it("a dequeue takes the oldest", () => {
         expect(texts([enqueue("x", T), enqueue("y", T + 1), op("dequeue", T + 2)])).toEqual(["y"]);
+    });
+
+    // the retained window opened after A's enqueue: A's dequeue must not take B, still waiting
+    it("a dequeue whose prompt was enqueued before the records takes nothing", () => {
+        expect(texts([enqueue("B", T), op("dequeue", T + 1), prompt("A")])).toEqual(["B"]);
+        expect(texts([enqueue("B", T), op("dequeue", T + 1), prompt([{ type: "text", text: "A" }])])).toEqual(["B"]);
+    });
+
+    it("a dequeue takes the prompt claude then writes, wherever it waits", () => {
+        expect(texts([enqueue("x", T), enqueue("y", T + 1), op("dequeue", T + 2), prompt("y")])).toEqual(["x"]);
+    });
+
+    it("a dequeue whose prompt is not queued takes one claude recorded no text for", () => {
+        const recs = [
+            enqueue(undefined, T),
+            enqueue("x", T + 1),
+            op("dequeue", T + 2),
+            prompt("typed in a compaction"),
+        ];
+        expect(texts(recs)).toEqual(["x"]);
+    });
+
+    it("a queued prompt is taken when its text lands, even after another prompt", () => {
+        const recs = [enqueue("x", T), enqueue("y", T + 1), op("dequeue", T + 2), prompt("other"), prompt("x")];
+        expect(texts(recs)).toEqual(["y"]);
     });
 
     it("popAll drops every waiting one", () => {

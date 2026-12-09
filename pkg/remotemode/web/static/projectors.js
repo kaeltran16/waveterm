@@ -126,7 +126,11 @@ function unwrapToolError(body) {
   return (m ? m[1] : body).trim();
 }
 var GREP_PREFIX = /^(.*?:\d+):?(.*)$/;
+var GREP_EMPTY = /^\s*No (?:matches|files) found\s*$/;
 function parseGrep(output) {
+  if (GREP_EMPTY.test(output)) {
+    return [];
+  }
   return output.split("\n").filter((l) => l.trim() !== "").map((l) => {
     const m = GREP_PREFIX.exec(l);
     return m ? { loc: m[1], code: m[2] } : { loc: "", code: l };
@@ -284,6 +288,7 @@ function globSummary(body) {
   }
   return plural(body.split("\n").filter((l) => l !== "" && !l.startsWith("(Results are truncated")).length, "file");
 }
+var GREP_STATUS_LINE = /^Found \d+ (?:files?|total occurrences? across \d+ files?\.?)$/;
 var USER_REJECTED_RE = /^(?:The user doesn't want to proceed with this tool use|The tool use was rejected)\b/;
 var PERMISSION_DENIED_RE = /^(?:Permission (?:to|for) [^\n]*?\b(?:has been|was) denied\b|[^\n]*\bdenied by your permission settings\b)/;
 var USER_REJECTED_KIND = "user-rejected";
@@ -677,7 +682,8 @@ function projectTranscriptRecords(records) {
           delete action.detail;
         }
         if (tool === "Grep" && body && !failed) {
-          const matches = parseGrep(body).map((m) => m.loc ? { ...m, loc: relativePath(m.loc, cwd) } : m);
+          const hits = body.split("\n").filter((l) => !GREP_STATUS_LINE.test(l)).join("\n");
+          const matches = parseGrep(hits).map((m) => m.loc ? { ...m, loc: relativePath(m.loc, cwd) } : m);
           action.detail = {
             kind: "grep",
             matches,
@@ -815,6 +821,11 @@ function extractSubagentSpawns(lines2) {
     } catch {
       continue;
     }
+    const att = rec?.type === "attachment" ? rec.attachment : void 0;
+    if (att?.type === "queued_command" && att.commandMode === "task-notification" && typeof att.prompt === "string") {
+      applyTaskNotification(spawns, att.prompt);
+      continue;
+    }
     if (rec?.type !== "user" && rec?.type !== "assistant") {
       continue;
     }
@@ -950,6 +961,18 @@ function editDetailFor(name, args) {
 function thoughtOf(content) {
   return content.filter((b) => b?.type === "thinking" && typeof b.thinking === "string" && b.thinking.trim() !== "").map((b) => b.thinking.trim()).join("\n\n");
 }
+var UNKNOWN_ERROR = "unknown error";
+function stopEntry(rec) {
+  const msg = rec.message;
+  if (msg?.stopReason === "error") {
+    const reason = typeof msg.errorMessage === "string" && msg.errorMessage.trim() !== "" ? msg.errorMessage.trim() : UNKNOWN_ERROR;
+    return { kind: "message", text: `Error: ${reason}`, ...recTs2(rec) };
+  }
+  if (msg?.stopReason === "aborted") {
+    return { kind: "interrupted" };
+  }
+  return void 0;
+}
 function mapAssistantContent(rec, entries, actionById) {
   const content = rec.message?.content;
   if (Array.isArray(content)) {
@@ -959,7 +982,7 @@ function mapAssistantContent(rec, entries, actionById) {
     }
   }
   for (const text of textBlocks(content)) {
-    entries.push({ kind: "message", text });
+    entries.push({ kind: "message", text, ...recTs2(rec) });
   }
   if (!Array.isArray(content)) {
     return;
@@ -969,7 +992,12 @@ function mapAssistantContent(rec, entries, actionById) {
       continue;
     }
     const args = b.arguments ?? b.args;
-    const action = { kind: "action", verb: verbFor2(b.name), target: targetFor2(b.name, args) };
+    const action = {
+      kind: "action",
+      verb: verbFor2(b.name),
+      target: targetFor2(b.name, args),
+      ...recTs2(rec)
+    };
     const detail = editDetailFor(b.name, args);
     if (detail) {
       action.detail = detail;
@@ -1010,6 +1038,7 @@ function applyToolResult(rec, actionById) {
   if (action == null) {
     return;
   }
+  action._done = true;
   const failed = toolResultFailed(msg);
   const tool = action._tool;
   const body = cleanToolText(toolResultText(msg.content));
@@ -1138,6 +1167,10 @@ function mapRecord(rec, entries, actionById) {
   }
   if (msg.role === "assistant") {
     mapAssistantContent(rec, entries, actionById);
+    const stop = stopEntry(rec);
+    if (stop) {
+      entries.push(stop);
+    }
     return;
   }
   if (msg.role === "toolResult") {
@@ -1208,6 +1241,10 @@ function projectPiTranscriptRecords(parsed) {
       if (!e.outcome && Number.isFinite(useTs)) {
         e.startedTs = useTs;
       }
+      if (!e._done) {
+        e.pending = true;
+      }
+      delete e._done;
       delete e._useTs;
       delete e._tool;
       delete e._command;
@@ -1222,11 +1259,38 @@ var NOTIFICATION_PREFIX = "<task-notification>";
 function drawable(content) {
   return typeof content === "string" && content.trim() !== "" && !content.trimStart().startsWith(NOTIFICATION_PREFIX);
 }
+function promptText(content) {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content.filter((b) => b?.type === "text" && typeof b.text === "string").map((b) => b.text).join("\n");
+}
 function waitingPrompts(records) {
   let queue = [];
+  let taking = 0;
   const atTime = /* @__PURE__ */ new Map();
   for (const r of records) {
     const rec = r;
+    if (rec?.type === "user") {
+      const text = promptText(rec.message?.content);
+      if (text === "") {
+        continue;
+      }
+      let at = queue.findIndex((q) => q.content === text);
+      if (taking > 0) {
+        taking--;
+        if (at < 0) {
+          at = queue.findIndex((q) => q.content === void 0);
+        }
+      }
+      if (at >= 0) {
+        queue.splice(at, 1);
+      }
+      continue;
+    }
     if (rec?.type !== "queue-operation") {
       continue;
     }
@@ -1248,13 +1312,15 @@ function waitingPrompts(records) {
         continue;
       }
       case "dequeue":
-        queue.shift();
+        taking++;
         continue;
       case "popAll":
         queue = [];
+        taking = 0;
         continue;
     }
   }
+  queue.splice(0, taking);
   return queue.filter((q) => q.content === void 0 || drawable(q.content)).map((q) => ({
     key: q.key,
     ...q.content === void 0 ? {} : { text: q.content },
@@ -1444,7 +1510,9 @@ function classifyKind(file) {
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
   return IMAGE_EXTS.has(ext) ? "image" : "file";
 }
-var ATTACHMENTS_BLOCK = new RegExp(`(?:^|\\n\\n)${escapeRegExp(ATTACHMENTS_HEADER)}\\n((?:- [^\\n]+\\n?)+)\\s*$`);
+var ATTACHMENTS_BLOCK = new RegExp(
+  `(?:^|\\n\\n)${escapeRegExp(ATTACHMENTS_HEADER)}\\n((?:- [^\\n]+(?:\\n|$))+)\\s*$`
+);
 function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
