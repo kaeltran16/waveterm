@@ -3,7 +3,15 @@
 // template's test in cmd/wsh/cmd/pi-status-extension.test.ts; this file tests beside the source per
 // repo convention.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { basename, detailForTool, registerWavetermStatus, sessionTitle } from "./waveterm-status";
+import {
+    basename,
+    detailForTool,
+    rateWindowsFromHeaders,
+    registerWavetermStatus,
+    sessionCostUsd,
+    sessionTitle,
+    usageArgs,
+} from "./waveterm-status";
 
 const spawnMock = vi.hoisted(() => vi.fn());
 vi.mock("node:child_process", () => ({ spawn: spawnMock }));
@@ -257,5 +265,93 @@ describe("registerWavetermStatus", () => {
         const on = vi.fn();
         registerWavetermStatus({ on }, "wsh");
         expect(on).toHaveBeenCalled();
+    });
+});
+
+describe("sessionCostUsd", () => {
+    const cost = (total: unknown) => ({ cost: { total } });
+    it("sums the entry kinds pi bills and nothing else", () => {
+        const entries = [
+            { type: "message", message: { role: "assistant", usage: cost(0.5) } },
+            { type: "message", message: { role: "toolResult", usage: cost(0.25) } },
+            { type: "message", message: { role: "user", usage: cost(100) } },
+            { type: "usage", usage: cost(0.125) },
+            { type: "compaction", usage: cost(1) },
+            { type: "branch_summary", usage: cost(2) },
+            { type: "model_change", usage: cost(100) },
+            { type: "message", message: { role: "assistant" } },
+            { type: "compaction", usage: cost("nan") },
+        ];
+        expect(sessionCostUsd(entries)).toBe(3.875);
+    });
+});
+
+describe("rateWindowsFromHeaders", () => {
+    it.each([
+        [
+            "no windows from a pay-per-token provider (opencode-go)",
+            { "x-zen-model": "deepseek", "x-opencode-log-id": "1" },
+            {},
+        ],
+        ["no windows from no headers", undefined, {}],
+        [
+            "anthropic unified utilization as a percent, with its resets",
+            {
+                "anthropic-ratelimit-unified-5h-utilization": "0.42",
+                "anthropic-ratelimit-unified-5h-reset": "1750700000",
+                "anthropic-ratelimit-unified-7d-utilization": "0.1",
+                "anthropic-ratelimit-unified-7d-reset": "1751200000",
+            },
+            { fiveHour: { pct: 42, resetSec: 1750700000 }, week: { pct: 10, resetSec: 1751200000 } },
+        ],
+        [
+            "header names in any case, a window without a reset",
+            { "Anthropic-Ratelimit-Unified-5h-Utilization": "1" },
+            { fiveHour: { pct: 100 } },
+        ],
+        [
+            "codex windows by their length, whichever slot carries them",
+            {
+                "x-codex-primary-used-percent": "80",
+                "x-codex-primary-window-minutes": "10080",
+                "x-codex-primary-reset-at": "1751200000",
+                "x-codex-secondary-used-percent": "12.5",
+                "x-codex-secondary-window-minutes": "300",
+                "x-codex-secondary-reset-at": "1750700000",
+            },
+            { fiveHour: { pct: 12.5, resetSec: 1750700000 }, week: { pct: 80, resetSec: 1751200000 } },
+        ],
+        [
+            "a codex window of another length is not relabelled",
+            { "x-codex-primary-used-percent": "50", "x-codex-primary-window-minutes": "60" },
+            {},
+        ],
+        ["an unreadable value reports nothing", { "anthropic-ratelimit-unified-5h-utilization": "n/a" }, {}],
+    ])("%s", (_name, headers, want) => {
+        expect(rateWindowsFromHeaders(headers as Record<string, string> | undefined)).toEqual(want);
+    });
+});
+
+describe("usageArgs", () => {
+    const usage = { percent: 12.5, contextWindow: 1000000 };
+    it("reports nothing before the first context reading", () => {
+        expect(usageArgs({ percent: null, contextWindow: 1000000 }, 1, {})).toBeNull();
+        expect(usageArgs(undefined, 1, {})).toBeNull();
+    });
+    it("sends context and cost, and only the windows the provider reported", () => {
+        expect(usageArgs(usage, 0.75, { week: { pct: 80.5, resetSec: 1751200000.9 } })).toEqual([
+            "agentstatus",
+            "--usage",
+            "--context-pct",
+            "12.5",
+            "--context-max",
+            "1000000",
+            "--cost-usd",
+            "0.75",
+            "--week-pct",
+            "80.5",
+            "--week-reset",
+            "1751200000",
+        ]);
     });
 });
