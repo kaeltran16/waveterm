@@ -75,21 +75,27 @@ function useSpent(oid: string, createdts: number): number | null {
 
 const listed = (model: AgentsViewModel, tabId: string) => globalStore.get(model.agentsAtom).some((a) => a.id === tabId);
 
-// resolves once the agent in tabId is in the roster, or after the timeout: a tab the server just opened is listed
-// only once its first status arrives
+// resolves once the agent in tabId is in the roster: a tab the server just opened is listed only once its first
+// status arrives. it rejects on timeout, since opening an unlisted tab would call the reopened session ended
 function whenListed(model: AgentsViewModel, tabId: string): Promise<void> {
-    return new Promise((resolve) => {
+    return new Promise((resolve, reject) => {
         if (listed(model, tabId)) {
             resolve();
             return;
         }
-        const done = () => {
+        const settle = (finish: () => void) => {
             clearTimeout(timer);
             unsub();
-            resolve();
+            finish();
         };
-        const timer = setTimeout(done, REOPEN_LISTED_TIMEOUT_MS);
-        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && done());
+        const timer = setTimeout(
+            () =>
+                settle(() =>
+                    reject(new Error("the reopened conductor has not reported yet; try Go to it again shortly"))
+                ),
+            REOPEN_LISTED_TIMEOUT_MS
+        );
+        const unsub = globalStore.sub(model.agentsAtom, () => listed(model, tabId) && settle(resolve));
     });
 }
 
