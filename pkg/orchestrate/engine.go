@@ -241,6 +241,21 @@ func sessionRunIDs(g *waveobj.TaskGroup) []string {
 	return ids
 }
 
+// stopUnrecordedSessions stops every judging session g names that recorded does not, returning what failed to stop.
+func stopUnrecordedSessions(ctx context.Context, g *waveobj.TaskGroup, recorded []string) []error {
+	var errs []error
+	for _, runID := range sessionRunIDs(g) {
+		if slices.Contains(recorded, runID) {
+			continue
+		}
+		if err := stopSession(ctx, g.ChannelId, runID); err != nil {
+			errs = append(errs, fmt.Errorf("stop session run %s: %w", runID, err))
+		}
+		wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, runID))
+	}
+	return errs
+}
+
 // cleanupScheduleFailure undoes a tick that cannot commit. It stops the workers the tick dispatched and fails their
 // tasks, and stops every judging session g names that recorded (the sessions of the dag the tick loaded) does not: the
 // tick started it, and left running it is a process no dag row names, which the next tick replaces with another.
@@ -251,16 +266,7 @@ func cleanupScheduleFailure(ctx, workerCtx context.Context, g *waveobj.TaskGroup
 		workerCtx = cleanupCtx
 	}
 
-	errs := []error{cause}
-	for _, runID := range sessionRunIDs(g) {
-		if slices.Contains(recorded, runID) {
-			continue
-		}
-		if err := stopSession(cleanupCtx, g.ChannelId, runID); err != nil {
-			errs = append(errs, fmt.Errorf("stop session run %s: %w", runID, err))
-		}
-		wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, runID))
-	}
+	errs := append([]error{cause}, stopUnrecordedSessions(cleanupCtx, g, recorded)...)
 	for _, sp := range spawned {
 		if err := stopSpawnedWorker(workerCtx, sp.oref); err != nil {
 			errs = append(errs, fmt.Errorf("stop worker %s for task %s: %w", sp.oref, sp.taskID, err))

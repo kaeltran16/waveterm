@@ -60,6 +60,17 @@ func (f *initFixture) landedRun(t *testing.T, verify string, completedTs int64) 
 	}
 }
 
+// landedQuickRun stores a done quick run, which has no plan, that landed on the initiative branch at completedTs.
+func (f *initFixture) landedQuickRun(t *testing.T, completedTs int64) {
+	t.Helper()
+	run := jarvis.NewRun("small chunk", "ws-1", f.tree, nil, jarvis.RunMode_Quick, jarvis.QuickPlaybook(), 1)
+	run.BaseBranch, run.Status, run.CompletedTs = f.branch, jarvis.RunStatus_Done, completedTs
+	run.Land = &waveobj.RunLand{State: LandState_Landed}
+	if err := wstore.AppendRun(f.ctx, f.channel, run); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *initFixture) land(t *testing.T) *waveobj.RunLand {
 	t.Helper()
 	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch)
@@ -113,11 +124,13 @@ func TestLandInitiativeMergesTheBranchIntoMain(t *testing.T) {
 	}
 }
 
-// the Verify is the newest landed run's: an older run's passing one does not let the branch through
+// the Verify is the newest landed plan's: an older run's passing one does not let the branch through, nor does a
+// newer quick run's having none
 func TestLandInitiativeHoldsOnTheNewestRunsFailingVerify(t *testing.T) {
 	f := newInitFixture(t)
 	f.landedRun(t, "true", 1)
 	f.landedRun(t, "exit 1", 2)
+	f.landedQuickRun(t, 3)
 	main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
 
 	f.assertHeld(t, f.land(t), main, tip, "Verify `exit 1` failed")
@@ -161,5 +174,21 @@ func TestLandInitiativeRefusesABranchNoRunLandedOn(t *testing.T) {
 	}
 	if !branchExists(f.project, f.branch) {
 		t.Fatal("a refused merge deleted the branch")
+	}
+}
+
+// a conductor that did every chunk as a quick run leaves no plan's Check or Verify, so the branch merges without
+func TestLandInitiativeMergesABranchOnlyQuickRunsLandedOn(t *testing.T) {
+	f := newInitFixture(t)
+	f.landedQuickRun(t, 1)
+	tip := gitCmd(t, f.project, "rev-parse", f.branch)
+
+	land := f.land(t)
+
+	if land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+	if got := gitCmd(t, f.project, "rev-parse", "main^2"); got != tip {
+		t.Fatalf("main's merged parent %s, want the branch tip %s", got, tip)
 	}
 }

@@ -63,6 +63,11 @@ func TestUsageLimitHoldsAutoInitiatives(t *testing.T) {
 		}
 		oids[i] = seedEffort(t, &waveobj.EffortAutonomy{State: c.state, Harness: c.harness, Conductor: conductor})
 	}
+	// a stale status line still at the limit of a window that already reset holds nothing
+	NoteStatus(ctx, limitStatus(100, 40, now-3600, weekReset))
+	if a := autonomyOf(t, oids[0]); a.State != waveobj.EffortAuto_Auto {
+		t.Fatalf("a window past its reset moved the initiative to %q", a.State)
+	}
 	NoteStatus(ctx, limitStatus(100, 40, fiveReset, weekReset))
 	for i, c := range cases {
 		a := autonomyOf(t, oids[i])

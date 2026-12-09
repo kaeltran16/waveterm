@@ -64,18 +64,23 @@ func usageTick(ctx context.Context) {
 }
 
 // limitResetTs is when the windows at their limit all reset (ms), 0 when none is at its limit. A window at
-// its limit with no reset time is skipped: without one nothing could return the initiative to auto.
+// its limit with no reset time is skipped: without one nothing could return the initiative to auto. So is one whose
+// reset has passed: a status line can still carry the numbers cached at the limit, and the window has rolled over.
 func limitResetTs(u *baseds.AgentUsage) int64 {
 	if u == nil {
 		return 0
 	}
+	now := time.Now().UnixMilli()
 	var resetTs int64
 	for _, w := range []struct {
 		pct   *float64
 		reset *int64
 	}{{u.FiveHourPct, u.FiveHourReset}, {u.WeekPct, u.WeekReset}} {
-		if w.pct != nil && *w.pct >= limitPct && w.reset != nil {
-			resetTs = max(resetTs, *w.reset*int64(time.Second/time.Millisecond))
+		if w.pct == nil || *w.pct < limitPct || w.reset == nil {
+			continue
+		}
+		if reset := *w.reset * int64(time.Second/time.Millisecond); reset > now {
+			resetTs = max(resetTs, reset)
 		}
 	}
 	return resetTs

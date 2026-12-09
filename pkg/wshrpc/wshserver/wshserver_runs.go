@@ -405,6 +405,23 @@ func specInLandTree(ctx context.Context, run *waveobj.Run, spec string) string {
 	return moved
 }
 
+// gateConductorRunAgent refuses a start by the agent of a run a conductor started while its initiative is out of
+// auto. Only gated, not shaped: the run is the agent's own delegation, not a chunk of the initiative.
+func gateConductorRunAgent(ctx context.Context, originBlockId string) error {
+	run, _, ok := ownerRunForBlock(ctx, waveobj.MakeORef(waveobj.OType_Block, originBlockId).String())
+	if !ok || run.ConductorEffort == "" {
+		return nil
+	}
+	e, err := effortstore.Get(ctx, run.ConductorEffort)
+	if errors.Is(err, wstore.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("reading the initiative %s of run %s: %w", run.ConductorEffort, run.ID, err)
+	}
+	return effortauto.GateStart(e.Autonomy)
+}
+
 // readCreatedRun reads a just-created run back for the reply. A var so a test can fail the read.
 var readCreatedRun = wstore.GetRun
 
@@ -428,6 +445,8 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if autonomy != nil {
 			conductorEffort = effortOID
+		} else if err := gateConductorRunAgent(ctx, data.OriginBlockId); err != nil {
+			return nil, err
 		}
 	}
 	// a plan start is refused before anything persists: a plan that will not parse, or a shape that cannot
