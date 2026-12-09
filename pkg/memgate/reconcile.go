@@ -27,6 +27,10 @@ const (
 	minPause = 15 * time.Second
 	// a rise this large since the last room call may admit a held tree, so the room hook runs
 	roomRise = 512 * mib
+	// a free-cores rise this large since the last room call may admit a held tree: a worker's default estimate
+	roomRiseMillicores = 1000
+	// outside load is averaged over this long, so one busy tick outside Arc does not hold a start
+	outsideWindow = 30 * time.Second
 	// claude's API timeout is 10 min and the stall threshold 15: a 3 min pause risks neither
 	pauseLimit    = 3 * time.Minute
 	pauseCooldown = 10 * time.Minute
@@ -49,11 +53,29 @@ var (
 	setCloseHook = jobobject.SetCloseHook
 )
 
-// loop holds the room-rise baseline; guarded by book.mu.
-var loop struct {
+// loopState is what the loop carries between ticks; guarded by book.mu.
+type loopState struct {
 	haveBase bool
 	base     uint64 // the lowest Available since the loop last called the room hook
+
+	haveCPUBase bool
+	cpuBase     uint64 // the lowest free cores, in millicores, since the last room call
+
+	cpuAt    time.Time                         // when the last CPU reading was taken; zero before the first
+	jobCPU   map[jobobject.Owner]time.Duration // each live job's cumulative CPU time at cpuAt
+	busy     time.Duration                     // the machine's cumulative busy CPU time at cpuAt, if haveBusy
+	haveBusy bool
+	outside  []cpuSample // the CPU used outside Arc's jobs over the last outsideWindow
+	// busyFailing is whether the last busy-CPU read failed: free cores read as unlimited until it reads again
+	busyFailing bool
 }
+
+type cpuSample struct {
+	at         time.Time
+	millicores uint64
+}
+
+var loop loopState
 
 // StartLoop installs the jobobject close hook and reconciles the book every 2 s until ctx ends.
 func StartLoop(ctx context.Context) {
@@ -75,22 +97,27 @@ func StartLoop(ctx context.Context) {
 
 func tick() {
 	use := make(map[jobobject.Owner]uint64)
+	jobCPU := make(map[jobobject.Owner]time.Duration)
 	for _, u := range liveUsage() {
 		use[u.Owner] += u.Current
+		jobCPU[u.Owner] += u.CPU
 	}
 	t := now()
-	if cands, avail, low := reconcile(use, t); low {
+	if cands, avail, low := reconcile(use, jobCPU, t); low {
 		pauseOne(cands, avail, t)
 	}
 }
 
-// reconcile brings the book up to date with the live jobs and free memory, resuming a pause that is due. When free
-// memory is under the low watermark it returns the pause candidates for pauseOne, which must run without the lock.
-func reconcile(use map[jobobject.Owner]uint64, t time.Time) ([]pauseCand, uint64, bool) {
+// reconcile brings the book up to date with the live jobs, their CPU and free memory, resuming a pause that is due.
+// When free memory is under the low watermark it returns the pause candidates for pauseOne, which must run without
+// the lock.
+func reconcile(use map[jobobject.Owner]uint64, jobCPU map[jobobject.Owner]time.Duration, t time.Time) ([]pauseCand, uint64, bool) {
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	correctClaimsLocked(use, t)
+	rates := measureCPULocked(jobCPU, t)
+	correctClaimsLocked(use, rates, t)
 	settleLocked(t)
+	checkCPURiseLocked(t)
 	// the pause limit needs no reading, so a failing read never lets a pause outlive it
 	resumeLimitedLocked(t)
 	avail, err := readFreeLocked()
@@ -107,11 +134,80 @@ func reconcile(use map[jobobject.Owner]uint64, t time.Time) ([]pauseCand, uint64
 	return nil, 0, false
 }
 
+// measureCPULocked returns each live job's CPU rate over the tick, in millicores, and samples the CPU used outside
+// Arc's jobs: the machine's busy cores less the jobs' rates. A job first read this tick has no rate yet.
+func measureCPULocked(jobCPU map[jobobject.Owner]time.Duration, t time.Time) map[jobobject.Owner]uint64 {
+	rates := make(map[jobobject.Owner]uint64, len(jobCPU))
+	busy, err := busyCPU()
+	switch {
+	case err != nil && !loop.busyFailing:
+		log.Printf("memgate: reading busy cpu, admitting on memory only until it reads again: %v", err)
+	case err == nil && loop.busyFailing:
+		log.Printf("memgate: reading busy cpu again")
+	}
+	loop.busyFailing = err != nil
+	elapsed := t.Sub(loop.cpuAt)
+	if !loop.cpuAt.IsZero() && elapsed > 0 {
+		var jobs uint64
+		for o, cpuTime := range jobCPU {
+			if prev, ok := loop.jobCPU[o]; ok && cpuTime > prev {
+				rates[o] = perMillicore(cpuTime-prev, elapsed)
+				jobs += rates[o]
+			}
+		}
+		if err == nil && loop.haveBusy && busy > loop.busy {
+			machine := perMillicore(busy-loop.busy, elapsed)
+			loop.outside = append(loop.outside, cpuSample{t, machine - min(machine, jobs)})
+		}
+	}
+	loop.outside = slices.DeleteFunc(loop.outside, func(s cpuSample) bool { return t.Sub(s.at) >= outsideWindow })
+	// a failed read leaves no baseline: the next delta would span more than one tick
+	loop.cpuAt, loop.jobCPU, loop.busy, loop.haveBusy = t, jobCPU, busy, err == nil
+	return rates
+}
+
+// perMillicore is cpuTime spent over elapsed as cores, in millicores.
+func perMillicore(cpuTime, elapsed time.Duration) uint64 {
+	return uint64(math.Round(float64(cpuTime) / float64(elapsed) * 1000))
+}
+
+// outsideLocked is the CPU used outside Arc's jobs, in millicores, averaged over the samples of the last
+// outsideWindow; 0 with none.
+func outsideLocked(t time.Time) uint64 {
+	var sum, n uint64
+	for _, s := range loop.outside {
+		if t.Sub(s.at) < outsideWindow {
+			sum, n = sum+s.millicores, n+1
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	return sum / n
+}
+
+// checkCPURiseLocked calls the room hook when free cores have risen roomRiseMillicores above their lowest since the
+// last room call: a tree's rate dropping frees cores no release announces.
+func checkCPURiseLocked(t time.Time) {
+	free, ok := freeCoresLocked(t)
+	if !ok {
+		return
+	}
+	if !loop.haveCPUBase || free < loop.cpuBase {
+		loop.haveCPUBase, loop.cpuBase = true, free
+		return
+	}
+	if free-loop.cpuBase >= roomRiseMillicores {
+		roomFreedLocked()
+		loop.haveCPUBase, loop.cpuBase = true, free
+	}
+}
+
 // correctClaimsLocked marks each bound claim whose job is live as seen and records its use, and drops a bound claim
 // whose job was seen and is gone or never appeared. A never-seen job gets no close, so its owner's key goes with its
 // claim; a seen one's close follows its unregister and still needs the key. An unbound claim is its caller's: a
 // serial batch of Setups can hold one for many minutes.
-func correctClaimsLocked(use map[jobobject.Owner]uint64, t time.Time) {
+func correctClaimsLocked(use map[jobobject.Owner]uint64, rates map[jobobject.Owner]uint64, t time.Time) {
 	for c := range book.claims {
 		if !c.bound {
 			continue
@@ -122,6 +218,7 @@ func correctClaimsLocked(use map[jobobject.Owner]uint64, t time.Time) {
 			}
 			c.prevUse, c.use = c.use, u
 			c.floor = min(c.floor, u)
+			c.rate = rates[c.owner]
 			continue
 		}
 		if c.seen {

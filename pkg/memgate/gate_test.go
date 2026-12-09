@@ -32,6 +32,7 @@ func newGate(t *testing.T, free uint64) *recorder {
 	book.held = make(map[Tag]time.Time)
 	book.ownerKeys = make(map[jobobject.Owner]*ownerKey)
 	book.freeFailing = false
+	loop = loopState{}
 	book.mu.Unlock()
 	t.Cleanup(SetStoreDirForTest(t.TempDir()))
 	t.Cleanup(SetFreeForTest(func() (uint64, error) { return free, nil }))
@@ -463,5 +464,58 @@ func TestPeakRecordedAfterEarlyRelease(t *testing.T) {
 	flush()
 	if got := Estimate(k); got != 6*gib {
 		t.Fatalf("estimate after a close past the release = %d, want the 6 GiB peak", got)
+	}
+}
+
+// readCores makes the gate read cores logical cores and no outside load, and CPU through those seams.
+func readCores(t *testing.T, cores int) {
+	t.Helper()
+	t.Cleanup(SetCoresForTest(cores))
+	t.Cleanup(SetBusyCPUForTest(func() (time.Duration, error) { return 0, nil }))
+}
+
+// the 2026-12-09 burst: runs started within seconds all admit before any job shows a rate, unless each start
+// reserves its cores from admission
+func TestBurstAdmitsWhatCoresCover(t *testing.T) {
+	rec := newGate(t, 64*gib)
+	readCores(t, 4)
+	for _, id := range []string{"a", "b", "c", "d"} {
+		defer mustAdmit(t, req("", id)).Release()
+	}
+	r := req("run1", "e")
+	c, why := TryAdmitOrWhy(r)
+	if c != nil || why == nil {
+		t.Fatalf("a fifth worker admitted on 4 cores each reserved by a 1-core estimate: claim %v", c)
+	}
+	if why.Resource != ResourceCPU || why.FreeMillicores != 0 || why.NeedMillicores != 1000 {
+		t.Fatalf("shortfall %+v, want cpu with 0 free and 1000 needed", *why)
+	}
+	held := rec.ofKind(EventHeld)
+	if len(held) != 1 || held[0].Resource != ResourceCPU || held[0].FreeMillicores != 0 || held[0].NeedMillicores != 1000 {
+		t.Fatalf("held events %+v, want one on cpu with 0 free and 1000 needed", held)
+	}
+}
+
+func TestShortOnMemoryAndCPUReportsMemory(t *testing.T) {
+	rec := newGate(t, gib)
+	readCores(t, 1)
+	defer mustAdmit(t, req("", "a")).Release()
+	_, why := TryAdmitOrWhy(req("run1", "b"))
+	if why == nil || why.Resource != ResourceMemory {
+		t.Fatalf("shortfall %+v, want memory", why)
+	}
+	if held := rec.ofKind(EventHeld); len(held) != 1 || held[0].Resource != ResourceMemory {
+		t.Fatalf("held events %+v, want one on memory", held)
+	}
+}
+
+// work that must progress is never held, but its cores count against the next request
+func TestAdmitReservesCores(t *testing.T) {
+	newGate(t, 64*gib)
+	readCores(t, 4)
+	defer Admit(Request{Key: Key{"c:\\proj", "Verify"}, Tag: Tag{"run1", "", "Verify", ""}}).Release()
+	defer Admit(req("", "a")).Release()
+	if _, why := TryAdmitOrWhy(req("", "b")); why == nil || why.Resource != ResourceCPU {
+		t.Fatalf("shortfall %+v, want cpu: a 4-core Verify and a worker hold all 4 cores", why)
 	}
 }

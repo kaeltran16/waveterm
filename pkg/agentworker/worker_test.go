@@ -113,6 +113,28 @@ func TestAdmitSizesAndTagsByRole(t *testing.T) {
 	}
 }
 
+func TestAdmitCPURefusalNamesCPUAndRole(t *testing.T) {
+	isolateGate(t)
+	t.Cleanup(memgate.SetCoresForTest(1))
+	cwd := t.TempDir()
+	holder, err := Admit(cwd, "tab-held", memgate.RoleWorker)
+	if err != nil {
+		t.Fatalf("an empty book must admit: %v", err)
+	}
+	t.Cleanup(holder.Release)
+	for _, role := range []string{memgate.RoleWorker, memgate.RoleLead} {
+		_, err := Admit(cwd, "tab-new", role)
+		if err == nil {
+			t.Fatalf("want a %s refusal: the one core is reserved by a worker", role)
+		}
+		for _, want := range []string{"cpu is busy: 0.0 cores free, the " + role + " needs 1;", "worker tab-held"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s refusal %q does not name %q", role, err, want)
+			}
+		}
+	}
+}
+
 func TestBoundClaimCacheExpiryIsTranscriptWriteTimePlusFiveMinutes(t *testing.T) {
 	transcript := filepath.Join(t.TempDir(), "session.jsonl")
 	_, blockId := seedWorker(t, waveobj.MetaMapType{}, waveobj.MetaMapType{waveobj.MetaKey_AgentTranscriptPath: transcript})
