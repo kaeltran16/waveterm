@@ -181,11 +181,15 @@ function resolvePath(path: string, base: string | undefined): string | undefined
 
 // a pipe stage (not `||`) into a filter that block-buffers when it writes to a file, or prints only at its end
 const FILTER_STAGE = /(?<!\|)\|&?(?!\|)\s*(grep|egrep|fgrep|sed|awk|tail|head|sort|uniq|cut|tr|wc)\b([^|;&]*)/g;
+// a `$(...)` with no parens left inside: its output fills a variable or an argument, never the output file
+const SUBSTITUTION = /\$\([^()]*\)/g;
+// the flags that make a grep stream line by line, or write nothing (a poll loop's `grep -q`)
+const GREP_STREAMS = /--line-buffered|--quiet|--silent|(?:^|\s)-[a-zA-Z]*q[a-zA-Z]*(?=\s|$)/;
 // the flags that make a filter stream line by line
 const STREAMING_FLAGS: Record<string, RegExp> = {
-    grep: /--line-buffered/,
-    egrep: /--line-buffered/,
-    fgrep: /--line-buffered/,
+    grep: GREP_STREAMS,
+    egrep: GREP_STREAMS,
+    fgrep: GREP_STREAMS,
     sed: /(?:^|\s)(?:-u|--unbuffered)(?=\s|$)/,
     tail: /(?:^|\s)(?:-[fF]|--follow\S*)(?=\s|$)/,
 };
@@ -193,7 +197,12 @@ const STREAMING_FLAGS: Record<string, RegExp> = {
 /** Pure: the first pipe stage that holds a command's output back from its output file until its buffer fills
  *  or the command ends, or undefined when the output streams. */
 export function bufferedBy(command: string): string | undefined {
-    const masked = command.replace(QUOTED, (q) => q[0] + "_".repeat(q.length - 2) + q[0]);
+    let masked = command.replace(QUOTED, (q) => q[0] + "_".repeat(q.length - 2) + q[0]);
+    // innermost first, so a nested substitution unwraps one level per pass
+    for (let prev = ""; prev !== masked; ) {
+        prev = masked;
+        masked = masked.replace(SUBSTITUTION, (s) => "_".repeat(s.length));
+    }
     for (const m of masked.matchAll(FILTER_STAGE)) {
         if (!STREAMING_FLAGS[m[1]]?.test(m[2])) {
             return m[1];

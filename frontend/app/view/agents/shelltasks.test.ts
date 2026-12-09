@@ -703,6 +703,7 @@ describe("bufferedBy", () => {
         ["pytest -q 2>&1 |& sed -n '1,40p'", "sed"],
         ["pytest 2>&1 | grep --line-buffered FAIL | tail -5", "tail"],
         ["make | sort -u", "sort"],
+        ["n=$(ls | wc -l); build | tail -5", "tail"],
     ])("%s -> %s", (command, want) => {
         expect(bufferedBy(command)).toBe(want);
     });
@@ -716,6 +717,8 @@ describe("bufferedBy", () => {
         "test -f x || grep -q y z",
         'node -e "a | grep"',
         "build | stdbuf -oL grep x",
+        "until git worktree list | grep -Eq wave/; do sleep 5; done; git log -3",
+        'while :; do out=$(node runs.mjs | tail -1); [ -n "$(echo $out | grep x)" ] && break; sleep 5; done',
     ])("%s streams", (command) => {
         expect(bufferedBy(command)).toBeUndefined();
     });
