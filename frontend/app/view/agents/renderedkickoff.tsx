@@ -199,7 +199,8 @@ export function KickoffCard({
         );
     } else {
         const asked = v.lines.find((l) => l.key === v.asked);
-        const settled = v.lines.filter((l) => l.state === "settled");
+        // every written line, a guess among them, while the conductor still asks
+        const settled = v.lines.filter((l) => l.text !== "");
         const tail =
             v.phase === "asking" && f.question != null ? (
                 <Asked agent={agent} f={f} label={asked?.label ?? null} compact={compact} />
@@ -224,7 +225,7 @@ export function KickoffCard({
                 s={s}
                 f={f}
                 asking={v.phase !== "writing"}
-                chip={v.phase === "ready" ? READY_CHIP : undefined}
+                chip={v.phase === "ready" && approveBlocker(f) == null ? READY_CHIP : undefined}
                 icon={<FlagIcon compact={compact} />}
                 kind={KICKOFF_KIND}
                 subject={effort?.title ?? s.topic}

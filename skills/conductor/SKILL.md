@@ -40,7 +40,8 @@ Arc stops an idle conductor, and its session crons die with it, so the check sil
 
 While the state is `kickoff`, run a short brainstorm with the user, as `arc:brainstorm` describes (the file, the
 questions, the lines Arc sends), with these differences. The user answers in the Initiative tab, which shows the
-kickoff record's four lines with your open question under its line (the brainstorm pane in Terminal view):
+kickoff record's four lines with your open question under its line (the transcript's Kickoff card mirrors it; Arc
+never shows a kickoff as the brainstorm pane):
 
 - **Each question's `part` is the line it settles:** `done`, `notdoing`, `failedif` or `landing`. Arc opens the
   question under that line; any other part id puts it under the first line not yet settled.
@@ -70,10 +71,11 @@ kickoff record's four lines with your open question under its line (the brainsto
   }
   ```
 
-- **Done.** Once the landing is answered and every part is `yours`, set `done: true`, `question: null`. The
-  pane shows **Approve and hand off to the conductor**; the user's **Hand off** saves the record as the kickoff
-  file (Done when, Not doing, Failed if, Lands on), creates the initiative branch on the branch landing, and
-  moves the state to `auto`. **Keep talking** arrives as `brainstorm: keep talking`, as in any brainstorm.
+- **Done.** Once the landing is answered and every part is `yours`, set `done: true`, `question: null`. A line
+  you wrote yourself is a `guess` the user confirms in the tab before its **Hand off** opens. **Hand off** saves the
+  record as the kickoff file (Done when, Not doing, Failed if, Lands on), creates the initiative branch on the
+  branch landing, and moves the state to `auto`. **Keep talking** arrives as `brainstorm: keep talking`, as in
+  any brainstorm.
 - **After `brainstorm: approved`**, read the initiative again. State `auto`: the kickoff is over; start working
   (below), and from here on ask the user nothing. State still `kickoff`: Hand off was refused; end your turn
   and wait.

@@ -8,10 +8,10 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { useAtomValue } from "jotai";
 import type { AgentsViewModel } from "./agents";
-import { brainstormAtom, setBrainstormMode, stampBrainstormViewed } from "./brainstormstore";
+import { brainstormAtom, openKickoffTab, setBrainstormMode, stampBrainstormViewed } from "./brainstormstore";
 import { canvasStateAtom, setCanvasMode, setMarking, stampCanvasViewed } from "./canvasstore";
 import { judgeModeAtom, judgeRecordsAtom, setJudgeMode, type JudgeMode } from "./judgestore";
-import { pickerFlipAtom, viewModeAtom } from "./renderedmode";
+import { canRender, pickerFlipAtom, viewModeAtom } from "./renderedmode";
 import { focusSubagentAtom } from "./subagentsstore";
 import type { WorkspaceState } from "./workspacemodel";
 import { closeWorkspaceTab, openWorkspaceTab, rendersNow, workspaceAtom } from "./workspacestore";
@@ -59,13 +59,24 @@ function judgeOf(agentId: string): { mode: JudgeMode } | null {
 
 // reads the per-agent atoms whenstate.ts's watchFocusedCanvas subscribes, so the key hints follow a change here
 export function paneShown(model: AgentsViewModel, agentId: string): PaneKind | null {
+    const brainstorm = globalStore.get(brainstormAtom(agentId));
     return shownPane(
         rendersNow(model, agentId),
-        globalStore.get(brainstormAtom(agentId)),
+        kickoffOnTab(model, agentId) ? null : brainstorm,
         globalStore.get(canvasStateAtom(agentId)),
         judgeOf(agentId),
         globalStore.get(workspaceAtom(agentId))
     );
+}
+
+// a conductor's kickoff shows on its Initiative tab (openKickoffTab), never as the brainstorm pane. That tab lives only
+// in the Rendered view, so an agent that cannot render yet (pi while booting) keeps the pane as its way in
+function kickoffOnTab(model: AgentsViewModel, agentId: string): boolean {
+    if (globalStore.get(brainstormAtom(agentId))?.file?.kickoff == null) {
+        return false;
+    }
+    const agent = globalStore.get(model.agentsAtom).find((a) => a.id === agentId);
+    return agent != null && canRender(agent, { ended: false, stage: false });
 }
 
 // paneShown for a component: it subscribes to what paneShown reads, so the caller redraws when any of it changes
@@ -84,6 +95,9 @@ export function usePaneShown(model: AgentsViewModel, agentId: string): PaneKind 
 
 // the tab beside the transcript, for a Rendered card, which has no model and is Rendered by being drawn
 export function openPaneTab(agentId: string, kind: PaneKind, now: number): void {
+    if (kind === "brainstorm" && openKickoffTab(agentId, now)) {
+        return;
+    }
     if (kind === "brainstorm") {
         stampBrainstormViewed(agentId, now);
     } else if (kind === "canvas") {
@@ -111,6 +125,13 @@ function setTerminalMode(agentId: string, kind: PaneKind, on: boolean, now: numb
 // shows or hides the agent's brainstorm, canvas or judge in the view it is in: its tab in Rendered, the center in
 // Terminal
 export function showPane(model: AgentsViewModel, agentId: string, kind: PaneKind, on: boolean, now: number): void {
+    // asking for a kickoff in Terminal moves to Rendered, where its Initiative tab is
+    if (on && kind === "brainstorm" && kickoffOnTab(model, agentId)) {
+        globalStore.set(pickerFlipAtom(agentId), null);
+        globalStore.set(viewModeAtom(agentId), "rendered");
+        openPaneTab(agentId, kind, now);
+        return;
+    }
     if (!rendersNow(model, agentId)) {
         setTerminalMode(agentId, kind, on, now);
         return;

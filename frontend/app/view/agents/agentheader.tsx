@@ -507,7 +507,8 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                                 key: "brainstorm",
                                 label: (
                                     <>
-                                        Brainstorm
+                                        {/* a kickoff opens its Initiative tab (agentpanes.ts showPane) */}
+                                        {brainstorm.file?.kickoff != null ? "Kickoff" : "Brainstorm"}
                                         {brainstormAsking ? (
                                             <span
                                                 aria-label="asking you"

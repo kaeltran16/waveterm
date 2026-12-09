@@ -8,6 +8,7 @@ import {
     kickoffReady,
     kickoffRows,
     LANDING_LINE,
+    partView,
     plural,
     type BrainstormFile,
     type KickoffLanding,
@@ -18,7 +19,8 @@ export type KickoffLine = {
     key: KickoffLineKey;
     label: string;
     text: string;
-    state: "settled" | "asked" | "open";
+    // guess: the conductor wrote the line and you have not confirmed it; changed: it rewrote one that was yours
+    state: "settled" | "guess" | "changed" | "asked" | "open";
     note: string | null;
 };
 export type KickoffView = {
@@ -52,9 +54,9 @@ function joinLabels(labels: string[]): string {
     return labels.length < 2 ? labels.join("") : `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
 }
 
-function openLineOf(open: string[]): string {
+function openLineOf(open: string[], unconfirmed: string[]): string {
     if (open.length === 0) {
-        return "";
+        return unconfirmed.length > 0 ? `Confirm ${joinLabels(unconfirmed)}` : "";
     }
     if (open.length === LINE_KEYS.length) {
         return "All four lines are still open";
@@ -74,7 +76,7 @@ export function kickoffView(f: BrainstormFile): KickoffView | null {
     const part = f.question?.part ?? "";
     const asked = phase !== "asking" ? null : isLineKey(part) ? part : firstOpen;
     const lines = LINE_KEYS.map((key, i): KickoffLine => {
-        const state = key === asked ? "asked" : filled[i] ? "settled" : "open";
+        const state = key === asked ? "asked" : filled[i] ? filledState(f, key) : "open";
         return {
             key,
             label: rows[i].label,
@@ -88,8 +90,19 @@ export function kickoffView(f: BrainstormFile): KickoffView | null {
         lines,
         settled: lines.filter((l) => l.state === "settled").length,
         asked,
-        openLine: openLineOf(lines.filter((l) => l.state !== "settled").map((l) => l.label)),
+        openLine: openLineOf(
+            lines.filter((l) => l.state === "asked" || l.state === "open").map((l) => l.label),
+            lines.filter((l) => l.state === "guess" || l.state === "changed").map((l) => l.label)
+        ),
     };
+}
+
+// a written line is settled once its part is yours; a part the conductor guessed or rewrote waits on you, as in any
+// brainstorm (approveBlocker holds Hand off until it is confirmed)
+function filledState(f: BrainstormFile, key: KickoffLineKey): KickoffLine["state"] {
+    const part = f.parts.find((p) => p.id === key);
+    const view = part != null ? partView(f, part) : null;
+    return view === "guess" || view === "changed" ? view : "settled";
 }
 
 // the working field is a sentence ("Sizing the chunks."); the row and the conductor's line read it without the stop
@@ -103,7 +116,8 @@ function settledOf(v: KickoffView): string {
 
 export function kickoffCardStatus(v: KickoffView, working: string | null, chunks: number): string {
     if (v.phase === "ready") {
-        return `All ${v.lines.length} settled · ${plural(chunks, "chunk", "chunks")}`;
+        const lead = v.openLine !== "" ? v.openLine : `All ${v.lines.length} settled`;
+        return `${lead} · ${plural(chunks, "chunk", "chunks")}`;
     }
     const lead =
         v.phase === "asking"

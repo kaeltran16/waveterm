@@ -121,6 +121,11 @@ const WRITING = bsFile({ failedif: LINES.failedif }, { working: "Sizing the chun
 const LANDING = bsFile({ failedif: LINES.failedif }, { question: LANDING_Q });
 const PAST = bsFile({ failedif: LINES.failedif, landing: "branch" }, { question: PAST_Q });
 const READY = bsFile({ failedif: LINES.failedif, landing: "branch" }, { done: true });
+// done, but the conductor wrote Not doing itself: the line waits on your confirm before Hand off opens
+const READY_GUESS = bsFile(
+    { failedif: LINES.failedif, landing: "branch" },
+    { done: true, parts: [{ id: "notdoing", title: "Not doing", state: "guess", body: LINES.notdoing }] }
+);
 const LEFT = bsFile({ done: "", notdoing: "" }, { question: DONE_Q });
 
 const chunk = (label, status, notes) => ({ label, status, updatedts: 0, ...(notes ? { notes } : {}) });
@@ -430,6 +435,40 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             r.own != null &&
             r.dot;
         return [ok, r];
+    });
+
+    await step("kickoff-tab ready with a guess: the conductor's own line reads as its guess with That's right and Edit, 3 of 4 settled, the footer names what Hand off waits on, and That's right settles it", async () => {
+        await patchAgent(h, ctx, { state: "idle", idleSince: Date.now() });
+        write(READY_GUESS);
+        // the count ticks down from the step before's 4, so wait for it to land
+        const r = await waitRead(
+            h,
+            (r) => r.kickoff === "ready" && r.lines.notdoing?.state === "guess" && r.settled === "3 of 4 settled"
+        );
+        const guess = await h.ev(`(() => {
+            const row = ${KO}?.querySelector('[data-kickoff-line="notdoing"]');
+            return {
+                note: (row?.querySelector("[data-kickoff-guess]")?.innerText ?? "").trim(),
+                buttons: [...(row?.querySelectorAll("button") ?? [])].map((b) => b.innerText.trim()),
+            };
+        })()`);
+        await polishNap(SETTLE_MS);
+        await h.shot(SHOT(5, "ready-guess"));
+        const before = (await held(h))?.typed.length ?? 0;
+        await h.ev(`${KO}?.querySelector('[data-kickoff-line="notdoing"] button[aria-pressed]')?.click()`);
+        const sent = await waitHeld(h, (x) => (x?.typed.length ?? 0) > before);
+        const line = sent?.typed[before];
+        // the settle is this step's own: the ready step after it checks the record from the earlier answer alone
+        await h.ev(`window.__kickoffTab.typed.length = ${before}`);
+        const ok =
+            r.settled === "3 of 4 settled" &&
+            guess.note !== "" &&
+            eq(guess.buttons, ["That’s right", "Edit"]) &&
+            r.footerLine === "Confirm 1 guess" &&
+            r.footerWarn === true &&
+            r.handoff?.disabled === true &&
+            line === "brainstorm: settle confirm notdoing";
+        return [ok, { settled: r.settled, notdoing: r.lines.notdoing, guess, footerLine: r.footerLine, handoff: r.handoff, line }];
     });
 
     await step("kickoff-tab ready (S3): All 4 settled, the hand-off note, check-in at 10, the footer's line with Keep talking and Hand off open; a held Hand off refused shows its reason", async () => {

@@ -230,6 +230,20 @@ export function openBrainstormHistory(agentId: string, open: boolean): void {
     updateBrainstorm(agentId, (s) => ({ ...s, historyOpen: open, designOpen: open ? false : s.designOpen }));
 }
 
+// a conductor kickoff has one view, its initiative's tab, so every way to the brainstorm pane opens that tab instead:
+// the generic pane draws the same file by other rules (a builder check and Run that a kickoff never reaches). Reports
+// whether the agent's brainstorm is a kickoff
+export function openKickoffTab(agentId: string, now: number): boolean {
+    const effortId = getBrainstorm(agentId)?.file?.kickoff?.effort;
+    if (effortId == null) {
+        return false;
+    }
+    stampBrainstormViewed(agentId, now);
+    closeWorkspaceTab(agentId, "brainstorm");
+    openWorkspaceTab(agentId, { kind: "initiative", effortId });
+    return true;
+}
+
 // The pane at a place, for a control outside it (the Rendered transcript's cards): a part opens the design at that
 // part's row (in the check phase, the review's cursor on it); neither, the pane as it was. Its callers are Rendered
 // cards, so the pane opens as the workspace's Brainstorm tab, beside the transcript. A board opens in the canvas
@@ -247,6 +261,9 @@ export function openBrainstormAt(
         if (s.file?.canvas != null) {
             openBrainstormBoard(agentId, s.file.canvas, at.board, now);
         }
+        return;
+    }
+    if (openKickoffTab(agentId, now)) {
         return;
     }
     stampBrainstormViewed(agentId, now);

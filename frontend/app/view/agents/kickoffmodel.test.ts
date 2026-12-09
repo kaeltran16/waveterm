@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import type { BrainstormFile, BrainstormQuestion, Kickoff } from "./brainstormmodel";
+import type { BrainstormFile, BrainstormPart, BrainstormQuestion, Kickoff } from "./brainstormmodel";
 import {
     checkInAt,
     handedOffLine,
@@ -41,6 +41,20 @@ const file = (k: Partial<Kickoff>, over: Partial<BrainstormFile> = {}): Brainsto
     kickoff: { ...SETTLED, ...k },
     ...over,
 });
+
+const part = (id: string, state: BrainstormPart["state"], was?: string): BrainstormPart => ({
+    id,
+    title: id,
+    state,
+    body: "",
+    ...(was != null ? { was } : {}),
+});
+// the conductor wrote not doing and failed if itself (rewriting failed if, which was yours) and called it done
+const guessed = () =>
+    file(
+        {},
+        { done: true, parts: [part("done", "yours"), part("notdoing", "guess"), part("failedif", "guess", "old")] }
+    );
 
 // R1: done and not doing settled, failed if asked, the landing still open
 const asking = () => file({ failedif: "", landing: null }, { question: question("failedif") });
@@ -90,6 +104,17 @@ describe("kickoffView", () => {
         const v = kickoffView(file({ landing: null }, { working: "Sizing the chunks", question: q }));
         expect(v).toMatchObject({ phase: "writing", settled: 3, asked: null });
         expect(notesOf(v)?.[3]).toEqual(["landing", "open", "Asked next"]);
+    });
+
+    it("holds a line the conductor guessed or rewrote out of the settled count until you confirm it", () => {
+        const v = kickoffView(guessed());
+        expect(v).toMatchObject({ phase: "ready", settled: 2, openLine: "Confirm Not doing and Failed if" });
+        expect(notesOf(v)?.map(([key, state]) => [key, state])).toEqual([
+            ["done", "settled"],
+            ["notdoing", "guess"],
+            ["failedif", "changed"],
+            ["landing", "settled"],
+        ]);
     });
 
     it("reads ready once the done kickoff waits on Hand off", () => {
@@ -147,6 +172,7 @@ describe("kickoffCardStatus", () => {
         ["asking", asking(), null, 5, "Failed if · 2 of 4 settled"],
         ["writing", file({ landing: null }), "Sizing the chunks", 5, "Sizing the chunks · 3 of 4 settled"],
         ["ready", file({}, { done: true }), null, 5, "All 4 settled · 5 chunks"],
+        ["ready with guesses", guessed(), null, 5, "Confirm Not doing and Failed if · 5 chunks"],
     ])("reads the %s phase", (_, f, working, chunks, want) => {
         expect(kickoffCardStatus(kickoffView(f)!, working, chunks)).toBe(want);
     });

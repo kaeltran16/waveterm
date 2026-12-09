@@ -27,6 +27,8 @@ import { entryRowView, type EntryRowView } from "./renderedbsrowsmodel";
 import { useTranscriptContext } from "./transcriptcontext";
 
 const ORIGIN_WORDS = { transcript: "picked here", pane: "picked in the brainstorm pane" } as const;
+// a kickoff's answers outside the transcript come from its Initiative tab (openKickoffTab)
+const KICKOFF_PANE_WORDS = "picked in the Initiative tab";
 const NO_RECORDS: never[] = [];
 
 type AnswerView = Extract<EntryRowView, { kind: "answer" }>;
@@ -104,8 +106,9 @@ function AnswerSummary({ view, compact }: { view: AnswerView; compact: boolean }
 
 // one answered question, folded to its pick and where it was picked; opened, read-only, to the question, its why and its
 // options with the pick marked (decision 4): answering again is the pane's
-function FoldedAnswer({ view, compact }: { view: AnswerView; compact: boolean }) {
+function FoldedAnswer({ view, agent, compact }: { view: AnswerView; agent: AgentVM; compact: boolean }) {
     const [open, setOpen] = useState(false);
+    const kickoff = useAtomValue(brainstormAtom(agent.id))?.file?.kickoff != null;
     return (
         <div
             data-rbs-row="answer"
@@ -125,7 +128,7 @@ function FoldedAnswer({ view, compact }: { view: AnswerView; compact: boolean })
                 <span
                     className={cn("shrink-0 whitespace-nowrap text-muted", compact ? "text-[11.5px]" : "text-[12px]")}
                 >
-                    {ORIGIN_WORDS[view.origin]}
+                    {kickoff && view.origin === "pane" ? KICKOFF_PANE_WORDS : ORIGIN_WORDS[view.origin]}
                 </span>
                 <ChevronDown
                     size={13}
@@ -283,7 +286,7 @@ function MarkBubble({ view, agent, compact }: { view: MarkView; agent: AgentVM; 
 function EntryRow({ view, agent, compact }: { view: EntryRowView; agent: AgentVM; compact: boolean }) {
     switch (view.kind) {
         case "answer":
-            return <FoldedAnswer view={view} compact={compact} />;
+            return <FoldedAnswer view={view} agent={agent} compact={compact} />;
         case "answered":
             return <AnsweredRow n={view.n} answer={view.answer} compact={compact} />;
         case "mark":

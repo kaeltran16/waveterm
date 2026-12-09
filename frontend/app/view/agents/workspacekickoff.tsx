@@ -15,10 +15,10 @@ import type { Atom } from "jotai";
 import { Check, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import type { AgentVM } from "./agentsviewmodel";
-import { approveBlocker, type BrainstormFile, type BrainstormQuestion } from "./brainstormmodel";
-import { handOffKickoff, sendBrainstorm } from "./brainstormsend";
-import type { BrainstormState } from "./brainstormstore";
-import { ErrorLine, FIELD, onEnter, useWorkingTurn, type useAction } from "./brainstormui";
+import { approveBlocker, type BrainstormFile, type BrainstormQuestion, type PartPick } from "./brainstormmodel";
+import { handOffKickoff, pickPart, sendBrainstorm } from "./brainstormsend";
+import { shownPicks, type BrainstormState } from "./brainstormstore";
+import { ErrorLine, FIELD, onEnter, PART_BTN, PickButton, useWorkingTurn, type useAction } from "./brainstormui";
 import { CANVAS_BTN, CANVAS_PRIMARY_BTN } from "./canvaspane";
 import { workingLine, type KickoffLine, type KickoffView } from "./kickoffmodel";
 import { questionRows } from "./renderedbsquestionmodel";
@@ -33,6 +33,8 @@ const HANDOFF_NOTE =
     "Hand off saves these four lines as the kickoff file. The conductor, the judge and every worker weigh their calls against it.";
 const OWN_WORDS = "Or say it in your own words";
 const KICKOFF_FILE = "kickoff.md";
+const GUESS_NOTE = "The conductor’s guess";
+const CHANGED_NOTE = "The conductor changed yours";
 
 // a line's label and text side by side, stacked under the tab's 420px breakpoint (S5)
 const LINE_ROW =
@@ -59,6 +61,9 @@ export function KickoffRecord({
 }) {
     const ready = view.phase === "ready";
     const total = view.lines.length;
+    // the green "All settled" is the ready state's, and a guess left to confirm keeps it from being ready
+    const allSettled = ready && view.settled === total;
+    const locked = act.busy || f.working != null;
     return (
         <section
             aria-label="Kickoff"
@@ -72,7 +77,7 @@ export function KickoffRecord({
                         <span className="hidden @max-[420px]:inline">{NARROW_HEAD}</span>
                     </span>
                     <span className="flex-1" />
-                    {ready ? (
+                    {allSettled ? (
                         <span data-kickoff-settled className="flex items-center gap-[5px] text-[12px] text-success">
                             <Check size={11} strokeWidth={2.6} aria-hidden />
                             All {total} settled
@@ -93,6 +98,8 @@ export function KickoffRecord({
             {view.lines.map((l) =>
                 l.state === "asked" && f.question != null ? (
                     <AskedLine key={l.key} agent={agent} line={l} q={f.question} act={act} />
+                ) : l.state === "guess" || l.state === "changed" ? (
+                    <GuessRow key={l.key} agent={agent} s={s} line={l} act={act} locked={locked} />
                 ) : (
                     <LineRow key={l.key} line={l} ready={ready} />
                 )
@@ -140,6 +147,101 @@ function LineRow({ line, ready }: { line: KickoffLine; ready: boolean }) {
     );
 }
 
+// a line the conductor wrote for you (or rewrote from yours): it settles once you confirm or keep it, which is what
+// Hand off waits on. The picks and the edit are the brainstorm pane's own, so the conductor reads them the same way
+function GuessRow({
+    agent,
+    s,
+    line,
+    act,
+    locked,
+}: {
+    agent: AgentVM;
+    s: BrainstormState;
+    line: KickoffLine;
+    act: KickoffAction;
+    locked: boolean;
+}) {
+    const [draft, setDraft] = useState<string | null>(null);
+    const picked = shownPicks(s)[line.key];
+    const pick = (label: string, p: PartPick, quiet = false) => (
+        <PickButton
+            label={label}
+            pressed={picked === p}
+            dimmed={picked != null}
+            className={cn(PART_BTN, quiet && "text-secondary")}
+            disabled={locked}
+            onClick={() => void act.run(() => pickPart(agent, line.key, p))}
+        />
+    );
+    const sendEdit = () => {
+        if (draft == null || draft.trim() === "" || locked) {
+            return;
+        }
+        void act
+            .run(() => sendBrainstorm(agent, { kind: "edit", part: line.key, text: draft }))
+            .then((ok) => ok && setDraft(null));
+    };
+    const changed = line.state === "changed";
+    return (
+        <div data-kickoff-line={line.key} data-kickoff-line-state={line.state} className={cn(LINE_ROW, "py-2")}>
+            <span className={cn(LINE_LABEL, "text-ink-mid")}>{line.label}</span>
+            <div className="flex min-w-0 flex-col gap-[6px]">
+                <span data-kickoff-line-text className="min-w-0 break-words text-[13px] leading-[1.5] text-ink-hi">
+                    {line.text}
+                </span>
+                {draft != null ? (
+                    <textarea
+                        data-kickoff-edit
+                        aria-label={`Edit ${line.label}`}
+                        autoFocus
+                        rows={2}
+                        value={draft}
+                        disabled={locked}
+                        onChange={(e) => setDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setDraft(null);
+                                return;
+                            }
+                            onEnter(e, sendEdit);
+                        }}
+                        className={cn(FIELD, "border-edge-mid px-3 py-2 disabled:opacity-50")}
+                    />
+                ) : (
+                    <div className="flex flex-wrap items-center gap-[8px]">
+                        <span data-kickoff-guess className="text-[12px] text-muted">
+                            {changed ? CHANGED_NOTE : GUESS_NOTE}
+                        </span>
+                        <span className="flex-1" />
+                        {changed ? (
+                            <>
+                                {pick("Keep the change", "keep")}
+                                {pick("Put mine back", "restore", true)}
+                            </>
+                        ) : (
+                            <>
+                                {pick("That’s right", "confirm")}
+                                <button
+                                    type="button"
+                                    data-kickoff-edit-open
+                                    disabled={locked}
+                                    onClick={() => setDraft(line.text)}
+                                    className={cn(PART_BTN, "text-secondary")}
+                                >
+                                    Edit
+                                </button>
+                            </>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
+
 // the asked line opened as its question (no line: a question past the four lines): its why, its numbered answers with
 // the conductor's pick and each one's reasons, and a box for your own words (none for where it lands, which is one of
 // two). A new question trades in place (moment 10)
@@ -167,7 +269,7 @@ function AskedLine({
         <div
             data-kickoff-line={line?.key}
             data-kickoff-line-state="asked"
-            className="flex flex-col gap-[10px] border-b border-edge-faint bg-warning/6 px-[14px] py-3 last:rounded-b-[9px] last:border-b-0 @max-[420px]:gap-[9px] @max-[420px]:px-3 @max-[420px]:py-[10px]"
+            className="flex flex-col gap-[10px] border-b border-edge-faint bg-surface-raised px-[14px] py-3 last:rounded-b-[9px] last:border-b-0 @max-[420px]:gap-[9px] @max-[420px]:px-3 @max-[420px]:py-[10px]"
         >
             {line != null ? (
                 <span className={cn(LINE_LABEL, "text-warning")}>
@@ -341,6 +443,9 @@ export function KickoffFooter({
     act: KickoffAction;
 }) {
     const blocker = s.file != null ? approveBlocker(s.file) : null;
+    // ready but shut (a guess to confirm, the conductor still writing): the reason is the line, not only a tooltip
+    const held = footer.ready && blocker != null;
+    const warn = held || footer.warn;
     return (
         <footer
             data-kickoff-footer={footer.ready ? "ready" : "open"}
@@ -350,15 +455,15 @@ export function KickoffFooter({
                 <span className="text-[13px] font-semibold text-primary">{HANDOFF_TITLE}</span>
                 <span
                     data-kickoff-footer-line
-                    data-warn={footer.warn ? "" : undefined}
+                    data-warn={warn ? "" : undefined}
                     className={cn(
                         "break-words",
-                        footer.ready
+                        footer.ready && !held
                             ? "font-mono text-[11px] text-muted"
-                            : cn("text-[12px]", footer.warn ? "text-warning" : "text-muted")
+                            : cn("text-[12px]", warn ? "text-warning" : "text-muted")
                     )}
                 >
-                    {footer.line}
+                    {held ? blocker : footer.line}
                 </span>
                 <ErrorLine error={act.error} attrs={{ "data-kickoff-error": "" }} />
             </div>

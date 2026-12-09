@@ -620,9 +620,9 @@ carries a top-level `kickoff` record:
 
 `landing` is `"branch"`, `"main"` or `null` until the user answers the landing question. On a file with
 `kickoff`, Arc labels your pick "Conductor's pick", skips the builder check (a kickoff settles intent, not a
-design a run builds: there is no spec and no `brainstorm: check`), and goes from `done` straight to the approve
-bar, **Approve and hand off to the conductor**, whose **Hand off** sends the record to Arc instead of opening
-the run launcher; it stays disabled while `landing` is `null`. `arc:conductor` has the rest.
+design a run builds: there is no spec and no `brainstorm: check`), and shows the kickoff only in the initiative's
+tab, whose **Hand off** sends the record to Arc instead of opening the run launcher; it stays disabled while
+`landing` is `null` or a line is still your guess. `arc:conductor` has the rest.
 
 **A worker an autonomous initiative started** has a brief naming the initiative's kickoff file. Write its
 absolute path as the top-level `kickofffile` at the first message: the judge reads it and weighs every

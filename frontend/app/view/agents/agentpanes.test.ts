@@ -8,7 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paneShown, showPane } from "./agentpanes";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
-import { attachBrainstorm, detachBrainstorm, getBrainstorm, setBrainstormMode } from "./brainstormstore";
+import type { BrainstormFile } from "./brainstormmodel";
+import {
+    attachBrainstorm,
+    detachBrainstorm,
+    getBrainstorm,
+    setBrainstormMode,
+    updateBrainstorm,
+} from "./brainstormstore";
 import { isUnseen } from "./canvasmodel";
 import { attachCanvas, detachCanvas, getCanvas, setCanvasMode, updateCanvas } from "./canvasstore";
 import { judgeModeAtom, loadJudges, setJudgeMode } from "./judgestore";
@@ -41,6 +48,19 @@ function view(mode: "rendered" | "terminal") {
 }
 
 const brainstorm = () => attachBrainstorm(id, { topic: "lag", cwd: "/p" }, 0);
+const KICKOFF_FILE: BrainstormFile = {
+    v: 1,
+    title: "Lag paging (kickoff)",
+    spec: "",
+    question: null,
+    working: null,
+    parts: [],
+    history: [],
+    done: false,
+    check: null,
+    run: null,
+    kickoff: { effort: "e1", done: "", notdoing: "", failedif: "", landing: null },
+};
 const canvas = () => attachCanvas(id, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
 
 const judgeRec = (jid: string, state: string): JudgeRecord => ({
@@ -253,6 +273,24 @@ describe("showPane", () => {
         showPane(model, id, "brainstorm", false, 800);
         expect(getBrainstorm(id)!.mode).toBe("terminal");
     });
+
+    it.each(["terminal", "rendered"] as const)(
+        "from %s, a kickoff opens its Initiative tab in Rendered, never the brainstorm pane",
+        (start) => {
+            view(start);
+            brainstorm();
+            updateBrainstorm(id, (s) => ({ ...s, file: KICKOFF_FILE }));
+            setBrainstormMode(id, "brainstorm", 1);
+            openWorkspaceTab(id, { kind: "brainstorm" });
+            showPane(model, id, "brainstorm", true, 900);
+            const ws = globalStore.get(workspaceAtom(id));
+            expect(globalStore.get(viewModeAtom(id))).toBe("rendered");
+            expect(ws.tabs.map((t) => t.kind)).toEqual(["initiative"]);
+            expect(paneShown(model, id)).toBeNull();
+            view("terminal");
+            expect(paneShown(model, id)).toBeNull();
+        }
+    );
 
     it("in Terminal hiding the canvas drops its mark", () => {
         view("terminal");
