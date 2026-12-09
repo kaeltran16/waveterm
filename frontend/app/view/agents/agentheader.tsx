@@ -392,7 +392,12 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
             )}
             <div className="min-w-0 flex-1 overflow-hidden">
                 <div data-agent-title-row className="flex flex-wrap items-center gap-x-[9px] gap-y-[3px]">
-                    <span className="min-w-[96px] max-w-full truncate font-mono text-[15px] font-semibold text-foreground">
+                    {/* wraps at its 96px basis, so a long title clips beside the pills before they drop a line;
+                        max-w-fit stops it growing past its text */}
+                    <span
+                        title={name}
+                        className="min-w-[96px] max-w-fit grow basis-[96px] truncate font-mono text-[15px] font-semibold text-foreground"
+                    >
                         {lineage?.kind === "lead" ? (
                             <Workflow
                                 size={13}

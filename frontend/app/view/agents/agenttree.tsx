@@ -696,6 +696,7 @@ function ParentRow({
                   : cview.mark
               : null;
     const MarkIcon = cview != null ? Compass : Workflow;
+    const rowTitle = lead != null ? leadDisplayName(agent, lead.run) : agent.name;
     const foldLabel = conductor != null ? conductorFoldLabel(conductor.runs, conductor.agents) : null;
     const commit = useCommitMark(agent.blockId, agent.state === "idle" && !standing);
     const runDone = agentRunDone(agent, standing);
@@ -832,8 +833,11 @@ function ParentRow({
                             </div>
                         ) : (
                             <>
-                                <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-hi">
-                                    {lead != null ? leadDisplayName(agent, lead.run) : agent.name}
+                                <div
+                                    title={rowTitle}
+                                    className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-hi"
+                                >
+                                    {rowTitle}
                                 </div>
                                 {agent.pinned ? (
                                     <Pin size={11} aria-label="Pinned" className="flex-none text-muted" />
@@ -1041,7 +1045,9 @@ function RunRow({
                 <Workflow size={13} aria-hidden className={LEAD_MARK_CLASS[leadMark(run, undefined).tone]} />
             </Slot>
             <div className="min-w-0 flex-1">
-                <div className="truncate text-[13px] font-medium text-ink-hi">{run.title}</div>
+                <div title={run.title} className="truncate text-[13px] font-medium text-ink-hi">
+                    {run.title}
+                </div>
                 <RunSubline run={run} open={open} live={live} leadless />
             </div>
         </div>
@@ -1161,7 +1167,9 @@ function WorkerRow({
                 )}
             </Slot>
             <div className="min-w-0 flex-1">
-                <div className="truncate text-[12.5px] font-medium text-ink-hi">{title}</div>
+                <div title={title} className="truncate text-[12.5px] font-medium text-ink-hi">
+                    {title}
+                </div>
                 <div className="mt-[3px] flex min-w-0 items-center gap-[6px]">
                     {extras != null && extras.count > 0 ? (
                         <FoldChip
@@ -1455,7 +1463,10 @@ function TerminalRow({ model, terminal }: { model: AgentsViewModel; terminal: Ag
                     <RenameBox tabId={terminal.id} />
                 ) : (
                     <div className="flex min-w-0 items-center gap-[6px]">
-                        <div className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-hi">
+                        <div
+                            title={terminal.name}
+                            className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-hi"
+                        >
                             {terminal.name}
                         </div>
                         {ports.length > 0 ? (

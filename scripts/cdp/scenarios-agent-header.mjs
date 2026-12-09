@@ -63,6 +63,8 @@ const TITLE_FLOOR_PX = 96;
 const HEADER_CHIPS = 4;
 // the title, then the runtime and state pills each on a line of their own when the column cannot hold both
 const MAX_LINES = 3;
+// the working agent's name runs past a wide header, so its title must clip beside the pills rather than push them down
+const LONG_NAME = " holds starts when the machine's CPU is spoken for by every other session on the box";
 
 // where the title row's parts sit: the title, each chip after it, the column that clips them, the buttons beside it
 const headerFit = `(() => {
@@ -135,7 +137,7 @@ export default function (_kit) {
                         termId: term.tabId,
                     });
                     await setRoster(h, [
-                        rosterAgent(working.tabId, working.blockId, `header-working-${tag}`, "working"),
+                        rosterAgent(working.tabId, working.blockId, `header-working-${tag}${LONG_NAME}`, "working"),
                         rosterAgent(idle.tabId, idle.blockId, `header-idle-${tag}`, "idle"),
                     ]);
                 } catch (e) {
@@ -245,8 +247,10 @@ export default function (_kit) {
                     const wide = await h.ev(headerFit);
                     await h.shot("cdp-shots/agent-header-6-wide-rail.png");
                     rec(
-                        "6. at 1600x950 with the rail open the model pill and context readout still show",
+                        "6. at 1600x950 with the rail open the model pill and context readout still show, and a long title clips on the pills' line",
                         wide != null &&
+                            wide.lines === 1 &&
+                            wide.titleClipped &&
                             wide.shown.includes("claude-opus-5-5") &&
                             wide.shown.length === HEADER_CHIPS &&
                             wide.titleWidth >= TITLE_FLOOR_PX &&
