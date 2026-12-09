@@ -1,8 +1,6 @@
 # Audit fixes N2, round 2: keep held prompts ahead of a text arriving at turn end
 
 **Effort:** effort:0b44392b-967f-497e-8ec1-5111536fba84
-**Verify:** `node scripts/verify.mjs ./cmd/wsh/cmd`
-**Check:** `task check:claudemod`
 
 Round 2 of the N2 audit-fix run. The final review on the merged round 1 (68a5e21ae) found that round 1's a5-R5 fix reopened the held-queue ordering window. This round closes that window and nothing else.
 
