@@ -419,17 +419,22 @@ func TestRemoveStalePiMemoryExtension_absentIsNotAnError(t *testing.T) {
 	}
 }
 
-func TestInstallPiSimplifyGateExtension_writesBothFiles(t *testing.T) {
+func TestInstallPiVerbatimExtensions_writeEveryFile(t *testing.T) {
 	stubPiLookPath(t)
 
 	home := t.TempDir()
 	if err := installPiSimplifyGateExtension(home); err != nil {
 		t.Fatalf("installPiSimplifyGateExtension error: %v", err)
 	}
+	if err := installPiGuardExtension(home); err != nil {
+		t.Fatalf("installPiGuardExtension error: %v", err)
+	}
 	dir := filepath.Join(home, ".pi", "agent", "extensions")
 	for name, want := range map[string]string{
 		"waveterm-simplify-gate.ts":      piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts": piSimplifyGateCoreExtensionTemplate,
+		"waveterm-guard.ts":              piGuardExtensionTemplate,
+		"waveterm-guard-core.ts":         piGuardCoreExtensionTemplate,
 	} {
 		path := filepath.Join(dir, name)
 		body, err := os.ReadFile(path)
@@ -455,6 +460,8 @@ func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
 		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
+		"waveterm-guard.ts":               piGuardExtensionTemplate,
+		"waveterm-guard-core.ts":          piGuardCoreExtensionTemplate,
 		"waveterm-sessiontab.ts":          piSessionTabExtensionTemplate,
 		"waveterm-sessiontab-core.ts":     piSessionTabCoreExtensionTemplate,
 		"waveterm-mention/index.ts":       piMentionExtensionTemplate,
