@@ -62,3 +62,14 @@ func TestEmbeddedPiAskCoreExtensionMatchesPackage(t *testing.T) {
 		t.Fatalf("piAskCoreExtensionTemplate != pi/extensions/waveterm-ask-core.ts\nrun: task sync:piartifacts")
 	}
 }
+
+func TestEmbeddedPiSessionTabExtensionMatchesPackage(t *testing.T) {
+	for rel, got := range map[string]string{
+		"pi/extensions/waveterm-sessiontab.ts":      piSessionTabExtensionTemplate,
+		"pi/extensions/waveterm-sessiontab-core.ts": piSessionTabCoreExtensionTemplate,
+	} {
+		if got != readRepoFile(t, rel) {
+			t.Fatalf("embedded copy != %s\nrun: task sync:piartifacts", rel)
+		}
+	}
+}

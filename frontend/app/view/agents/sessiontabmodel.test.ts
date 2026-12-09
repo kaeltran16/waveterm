@@ -11,6 +11,7 @@ import {
     NO_STREAM_REASON,
     NO_TOGGLE_NAME_REASON,
     parseSessionSnapshot,
+    pushedSessionView,
     SCOPE_LOCKED_REASON,
     SESSION_ANSWER_MS,
     sessionSection,
@@ -43,10 +44,29 @@ describe("sessionSection", () => {
         expect(sessionSection(text, "claude")).toBeNull();
     });
 
-    it("maps every one to null under pi", () => {
-        for (const text of ["/context", "/usage", "/cost", "/status", "/mcp", "/skills"]) {
-            expect(sessionSection(text, PI_HARNESS)).toBeNull();
-        }
+    it.each([
+        ["/mcp", "mcp"],
+        ["/skills", "skills"],
+        ["/context", null],
+        ["/usage", null],
+        ["/cost", null],
+        ["/status", null],
+        ["/mcp reconnect docs", null],
+    ])("maps %j to %s under pi, which reports only its MCP servers and skills", (text, section) => {
+        expect(sessionSection(text, PI_HARNESS)).toBe(section);
+    });
+});
+
+describe("pushedSessionView", () => {
+    const at = 1_000_000;
+
+    it("is ready with any published snapshot, however old", () => {
+        expect(pushedSessionView(at, at - 60_000, at)).toBe("ready");
+    });
+
+    it("waits for a first snapshot until the answer time runs out, then is unanswered", () => {
+        expect(pushedSessionView(at, 0, at + SESSION_ANSWER_MS - 1)).toBe("waiting");
+        expect(pushedSessionView(at, 0, at + SESSION_ANSWER_MS)).toBe("unanswered");
     });
 });
 
