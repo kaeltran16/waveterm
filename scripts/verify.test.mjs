@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SHARDS, SHARD_MIN_TESTS, countTopLevelTests, dealShards, goSummary, goTestEnv, limiter, needsGoGraph, packageResults, partitionPackages, planVerify, readChanged, readChangedFile, reportFlaky, rerunnableTests, runPattern, testSharded } from "./verify.mjs";
+import { SHARDS, SHARD_MIN_TESTS, countTopLevelTests, dealShards, goSummary, goTestEnv, limiter, needsGoGraph, packageResults, partitionPackages, planVerify, readChanged, readChangedFile, reportFlaky, rerunnableTests, runPattern, testSharded, unreportedFiles } from "./verify.mjs";
 
 const MOD = "github.com/wavetermdev/waveterm";
 const graph = [
@@ -155,6 +155,36 @@ describe("rerunning a failure alone", () => {
             ["m/pkg/c", true],
         ]);
         expect(rerunnableTests(results[1].output)).toEqual(["TestB"]);
+    });
+});
+
+describe("unreportedFiles", () => {
+    // as vitest prints them piped: colored, a deprecation notice before the list
+    const pass = (file, name) => ` \x1b[32m✓\x1b[39m ${file}\x1b[2m > \x1b[22m${name}\x1b[32m 3\x1b[2mms\x1b[22m\x1b[39m`;
+    const fail = (file, name) => ` \x1b[31m×\x1b[39m ${file}\x1b[2m > \x1b[22m${name}\x1b[33m 30001\x1b[2mms\x1b[22m\x1b[39m`;
+    const log = (file) => `\x1b[90mstderr\x1b[2m | ${file}\x1b[2m > \x1b[22mdescribe`;
+    const list = (...files) => ["\x1b[1m\x1b[43m DEPRECATED \x1b[49m\x1b[22m `poolMatchGlobs` is deprecated.", ...files].join("\n");
+    it.each([
+        {
+            name: "names the listed files that printed no test result, sorted",
+            run: [pass("a/one.test.ts", "works"), fail("b/two.test.tsx", "times out")],
+            listed: list("c/four.test.mjs", "a/one.test.ts", "b/two.test.tsx", "c/three.test.ts"),
+            want: ["c/four.test.mjs", "c/three.test.ts"],
+        },
+        {
+            name: "names a file that only logged, even when the list is missing",
+            run: [log("d/five.test.ts"), "verbose output from the test", pass("a/one.test.ts", "works")],
+            listed: "",
+            want: ["d/five.test.ts"],
+        },
+        {
+            name: "names nothing when every file reported",
+            run: [log("a/one.test.ts"), pass("a/one.test.ts", "works"), pass("b/two.test.tsx", "renders")],
+            listed: list("a/one.test.ts", "b/two.test.tsx"),
+            want: [],
+        },
+    ])("$name", ({ run, listed, want }) => {
+        expect(unreportedFiles(run.join("\n"), listed)).toEqual(want);
     });
 });
 

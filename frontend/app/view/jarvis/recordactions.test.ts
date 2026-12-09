@@ -126,6 +126,19 @@ describe("appendDecision", () => {
 
         expect(globalStore.get(recordDetailAtom)["task-a"].status).toBe("completed");
     });
+
+    // a false "couldn't record" keeps the form open, and Save again appends the decision twice
+    it.each([
+        ["the scope", () => resolveScope.mockRejectedValueOnce(new Error("EC-TIME: timeout"))],
+        ["the detail", () => getDossier.mockRejectedValueOnce(new Error("EC-TIME: timeout"))],
+    ])("a decision that was appended reads as recorded when re-reading %s fails", async (_name, failRead) => {
+        appendDecisionRpc.mockResolvedValue({ decisionid: "d1" });
+        failRead();
+
+        await expect(appendDecision("task-a", "summary", "why", [])).resolves.toBe(true);
+
+        expect(globalStore.get(briefToastAtom)).toBeNull();
+    });
 });
 
 describe("setDossierStatus", () => {
@@ -210,6 +223,25 @@ describe("edge writes", () => {
         expect(globalStore.get(briefToastAtom)?.text).toContain("run is gone");
         expect(globalStore.get(tasksErrorAtom)).toBeNull();
     });
+
+    it.each([
+        ["detach", () => detachCmd, detachEdge],
+        ["attach", () => acceptCmd, acceptEdge],
+    ] as const)(
+        "a %s that landed reads as done and refreshes both detached lists when the record's re-read fails",
+        async (_name, cmd, run) => {
+            cmd().mockResolvedValue(undefined);
+            getDossier.mockReset().mockRejectedValueOnce(new Error("EC-TIME: timeout"));
+            resolveScope.mockReset().mockResolvedValue({ runorefs: [], channeloids: [], tabids: [] });
+            listDetached.mockReset().mockResolvedValue({ tasks: [], edges: [] });
+
+            run("task-a", "run:r1");
+
+            await vi.waitFor(() => expect(listDetached).toHaveBeenCalledTimes(2));
+            expect(listDetached.mock.calls.map((c) => c[1])).toEqual([{ dossierid: "task-a" }, { runoref: "run:r1" }]);
+            expect(globalStore.get(briefToastAtom)).toBeNull();
+        }
+    );
 });
 
 describe("detachEdge", () => {

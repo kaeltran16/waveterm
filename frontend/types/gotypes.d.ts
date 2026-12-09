@@ -1893,6 +1893,7 @@ declare global {
         movedto?: string;
         moveerror?: string;
         status: string;
+        recorderror?: string;
     };
 
     // wshrpc.CommandJiraPostSummariesRtnData

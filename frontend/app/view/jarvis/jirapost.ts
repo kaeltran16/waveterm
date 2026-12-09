@@ -70,6 +70,25 @@ export function moveFailedLines(picked: string, rtn: CommandJiraPostRtnData): { 
     };
 }
 
+// What Post does once the call settles. Only "failed" offers Post again: once Jira may hold the comment, a
+// retry would post it twice, and Arc can't remove a comment from Jira.
+export type PostOutcome =
+    | { kind: "posted" }
+    | { kind: "partly"; rtn: CommandJiraPostRtnData } // on Jira, but the move or Arc's record of it failed
+    | { kind: "unknown" } // no answer in time: the server may still have posted
+    | { kind: "failed"; error: JiraFailure };
+
+const TIMEOUT_CODE = "EC-TIME";
+
+export function postOutcome(settled: { rtn: CommandJiraPostRtnData } | { error: unknown }): PostOutcome {
+    if ("rtn" in settled) {
+        const r = settled.rtn;
+        return r.moveerror || r.recorderror ? { kind: "partly", rtn: r } : { kind: "posted" };
+    }
+    const error = parseJiraError(settled.error);
+    return error.message.includes(TIMEOUT_CODE) ? { kind: "unknown" } : { kind: "failed", error };
+}
+
 // one line for a failed draft or comment: a refusal carries Jira's own status and message
 export function failureLine(f: JiraFailure): string {
     return f.kind === "refused" ? `Jira ${f.status}: ${f.message}` : f.message;

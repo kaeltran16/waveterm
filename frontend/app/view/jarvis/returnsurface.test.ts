@@ -62,6 +62,14 @@ describe("return to the surface a jump left", () => {
         expect(surface()).toBe("agent");
     });
 
+    it("stays put when the thing opened over the destination was opened from there", () => {
+        landOn(surfaceAtom, "jarvis");
+        landOn(surfaceAtom, "jarvis");
+        returnWhenClosed("dag");
+        returnToOrigin("dag");
+        expect(surface()).toBe("jarvis");
+    });
+
     it("forgets the trail once the user moves by hand", () => {
         landOn(surfaceAtom, "jarvis", "dag");
         globalStore.set(surfaceAtom, "usage");

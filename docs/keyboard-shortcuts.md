@@ -207,7 +207,7 @@ The row cursor and its keys stay on the index; opening a row opens its tab in Hu
 | `/` | Filter the Brief's rows (`Esc` clears) |
 | `Enter` | Open the row under the cursor: its tab in the pane |
 | `w` | Work on the initiative under the cursor in a new agent, or go to the agent already open on it |
-| `Alt`+`↑` / `Alt`+`↓` | Move the chunk under the cursor up / down within its stage |
+| `Alt`+`↑` / `Alt`+`↓` | Move the chunk open on Plan up / down within its stage |
 | `Shift`+`C` | Check Jira for your open tickets without an initiative |
 | `r` | New run |
 | `Shift`+`N` | New initiative |

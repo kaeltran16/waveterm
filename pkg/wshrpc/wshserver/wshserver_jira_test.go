@@ -30,6 +30,7 @@ type fakeJira struct {
 	failComment int      // status to answer a comment with; 0 posts it
 	failMove    string   // Jira's message refusing every move; "" allows it
 	attachments []any    // every issue's attachment field
+	onCall      func(call string)
 }
 
 var fakeStatusIDs = map[string]string{"To Do": "11", "In Progress": "21", "Done": "41"}
@@ -71,6 +72,9 @@ func (f *fakeJira) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	if f.onCall != nil {
+		f.onCall(r.Method + " " + r.URL.Path)
+	}
 	path := strings.TrimPrefix(r.URL.Path, "/rest/api/3")
 	reply := func(status int, v any) {
 		w.Header().Set("Content-Type", "application/json")
@@ -484,6 +488,37 @@ func TestJiraPostCommentFailsRecordsNothing(t *testing.T) {
 		if c == "POST /rest/api/3/issue/PAY-1/transitions" {
 			t.Error("moved after the comment failed")
 		}
+	}
+}
+
+// once Jira has the comment, a failed record must not read as a failed post: a retry would comment twice
+func TestJiraPostRecordFailsStillReportsPosted(t *testing.T) {
+	for _, tc := range []struct{ name, failOn string }{
+		{"recording the post", "POST /rest/api/3/issue/PAY-1/comment"},
+		{"recording the move", "POST /rest/api/3/issue/PAY-1/transitions"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, _ := useFakeJira(t, map[string]string{"PAY-1": "To Do"})
+			ctx := context.Background()
+			oid := postEffort(t)
+			f.onCall = func(call string) {
+				if call == tc.failOn {
+					if err := effortstore.Delete(ctx, oid); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			got, err := (&WshServer{}).JiraPostCommand(ctx, wshrpc.CommandJiraPostData{EffortOID: oid, Comment: "Progress", TransitionID: "21", DoneChunks: []string{"Build"}})
+			if err != nil {
+				t.Fatalf("err = %v", err)
+			}
+			if got.CommentURL == "" || got.RecordError == "" || got.MovedTo != "In Progress" || got.Status != "In Progress" {
+				t.Fatalf("post = %+v", got)
+			}
+			if len(f.comments) != 1 {
+				t.Fatalf("comments = %q", f.comments)
+			}
+		})
 	}
 }
 

@@ -67,8 +67,19 @@ export const briefEffortIndexAtom = atom<EffortIndex>(new Map()) as PrimitiveAto
 // it over the index.
 
 // whether the window leaves the index under its minimum beside the open pane, so the pane draws as its strip. Hub
-// sets it from its measured width; module scope so the router's opens read it
-export const hubNarrowAtom = atom(false) as PrimitiveAtom<boolean>;
+// sets it from its measured width (setHubNarrow), null while Hub is unmounted or unmeasured, so the router's opens
+// wait for it
+let hubNarrow: boolean | null = null;
+// an open made while the width was unknown, revealed once Hub measures it: the last visit's width may be stale
+let hubRevealPending = false;
+
+export function setHubNarrow(narrow: boolean | null): void {
+    hubNarrow = narrow;
+    if (narrow != null && hubRevealPending) {
+        hubRevealPending = false;
+        revealHubPane();
+    }
+}
 
 const HISTORY_TAB: WorkspaceTab = { kind: "history" };
 
@@ -86,7 +97,9 @@ export function seedHubHistory(): void {
 
 // narrow, the pane shows a tab only expanded over the index; otherwise a collapsed pane reopens
 function revealHubPane(): void {
-    if (globalStore.get(hubNarrowAtom)) {
+    if (hubNarrow == null) {
+        hubRevealPending = true;
+    } else if (hubNarrow) {
         setWorkspaceExpanded(HUB_PANE, true);
     } else {
         setWorkspaceCollapsed(HUB_PANE, false);
@@ -134,7 +147,7 @@ export function closeHubActiveTab(): boolean {
 
 // narrow, the strip and the expanded pane trade places; otherwise the pane collapses to its strip and back
 export function toggleHubPane(): boolean {
-    if (globalStore.get(hubNarrowAtom)) {
+    if (hubNarrow === true) {
         setWorkspaceExpanded(HUB_PANE, !globalStore.get(workspaceAtom(HUB_PANE)).expanded);
         return true;
     }

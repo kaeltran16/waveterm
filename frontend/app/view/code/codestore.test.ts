@@ -745,6 +745,23 @@ describe("jumps", () => {
         expect(globalStore.get(codePendingJumpAtom)).toEqual({ path: "docs/b.md", anchor: "b" });
     });
 
+    it("a jump still loading its project's index leaves a newer jump in place", async () => {
+        const project = nextProject();
+        globalStore.set(codeProjectAtom, null);
+        const files = deferred<{ files: string[]; isrepo: boolean }>();
+        listFiles.mockImplementation(() => files.promise);
+        textFile("x\n");
+
+        const first = openInCode(model, { projectPath: project.path, rel: "src/a.ts", line: 3 });
+        await openInCode(model, { projectPath: project.path, rel: "README.md", line: 5 });
+        files.resolve({ files: ["src/a.ts", "README.md"], isrepo: true });
+        await first;
+
+        expect(globalStore.get(codeFileAtom)).toMatchObject({ kind: "text", path: "README.md" });
+        expect(globalStore.get(codeCursorAtom)).toBe("README.md");
+        expect(globalStore.get(codePendingJumpAtom)).toEqual({ path: "README.md", line: 5 });
+    });
+
     it("opening another file drops a pending jump for a different path", async () => {
         seedSession(["src/a.ts", "src/b.ts", "README.md"]);
         textFile("x\n");

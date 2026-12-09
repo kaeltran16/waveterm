@@ -63,7 +63,7 @@ import { dagModalStateAtom, dismissDagModal } from "../orchestrate/dagmodalstate
 import { selectedTaskIdAtom } from "../orchestrate/dagstore";
 import type { OpenTarget } from "./address";
 import { effortDetailAtom } from "./effortstore";
-import { hubNarrowAtom, openHubTab, showHubHistory } from "./jarvisstore";
+import { openHubTab, setHubNarrow, showHubHistory } from "./jarvisstore";
 import { recordDetailAtom } from "./jarvissubjectstore";
 import {
     isPeekable,
@@ -130,7 +130,7 @@ beforeEach(() => {
     globalStore.set(taskListAtom, null);
     globalStore.set(tasksErrorAtom, null);
     stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
-    globalStore.set(hubNarrowAtom, false);
+    setHubNarrow(false);
     globalStore.set(pendingDecisionAnchorAtom, null);
     globalStore.set(recordDetailAtom, {});
     globalStore.set(effortDetailAtom, new Map());
@@ -198,9 +198,25 @@ describe("run and channel landings", () => {
         const model = makeModel();
         objects.set("run:r1", { oid: "r1", channeloid: "c1" });
         objects.set("channel:c1", { oid: "c1" });
-        globalStore.set(hubNarrowAtom, true);
+        setHubNarrow(true);
         await openTarget(model, { kind: "run", runId: "r1" });
         expect(hubPane().expanded).toBe(true);
+    });
+
+    // off Hub the window's width is unknown (the last visit's is stale), so the reveal waits for Hub to measure it
+    it.each([
+        ["narrow", true, { expanded: true, collapsed: false }],
+        ["wide", false, { expanded: false, collapsed: false }],
+    ])("an open made off Hub reveals the pane once Hub measures it %s", async (_name, narrow, shape) => {
+        const model = makeModel();
+        objects.set("run:r1", { oid: "r1", channeloid: "c1" });
+        objects.set("channel:c1", { oid: "c1" });
+        setHubNarrow(!narrow);
+        setHubNarrow(null);
+        await openTarget(model, { kind: "run", runId: "r1" });
+        expect(hubPane().expanded).toBe(false);
+        setHubNarrow(narrow);
+        expect(hubPane()).toMatchObject(shape);
     });
 
     // Hub's pane is apart from every agent's, both ways
