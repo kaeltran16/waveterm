@@ -62,3 +62,10 @@ func TestEmbeddedPiAskCoreExtensionMatchesPackage(t *testing.T) {
 		t.Fatalf("piAskCoreExtensionTemplate != pi/extensions/waveterm-ask-core.ts\nrun: task sync:piartifacts")
 	}
 }
+
+func TestEmbeddedPiMentionExtensionMatchesPackage(t *testing.T) {
+	want := readRepoFile(t, "pi/extensions/waveterm-mention.ts")
+	if piMentionExtensionTemplate != want {
+		t.Fatalf("piMentionExtensionTemplate != pi/extensions/waveterm-mention.ts\nrun: task sync:piartifacts")
+	}
+}

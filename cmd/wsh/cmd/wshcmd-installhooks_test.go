@@ -455,6 +455,7 @@ func TestPiExtensionTemplatesExportAFactory(t *testing.T) {
 		"waveterm-prose-core.ts":          piProseCoreExtensionTemplate,
 		"waveterm-simplify-gate.ts":       piSimplifyGateExtensionTemplate,
 		"waveterm-simplify-gate-core.ts":  piSimplifyGateCoreExtensionTemplate,
+		"waveterm-mention/index.ts":       piMentionExtensionTemplate,
 	}
 	for name, src := range templates {
 		if !strings.Contains(src, "export default") {
@@ -1400,5 +1401,35 @@ func TestInstallAgentHooks_unparseableClaudeSettingsStillInstallPi(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(home, ".pi", "agent", "settings.json")); err != nil {
 		t.Fatalf("pi settings not installed: %v", err)
+	}
+}
+
+// the installed index must import the core installed beside it, which must be the arc mod's own
+func TestInstallPiMentionExtension_writesIndexBesideTheArcModCore(t *testing.T) {
+	stubPiLookPath(t)
+
+	home := t.TempDir()
+	if err := installPiMentionExtension(home, fakeWshPath(t)); err != nil {
+		t.Fatalf("installPiMentionExtension error: %v", err)
+	}
+	dir := filepath.Join(home, ".pi", "agent", "extensions", "waveterm-mention")
+	index, err := os.ReadFile(filepath.Join(dir, "index.ts"))
+	if err != nil {
+		t.Fatalf("reading installed index.ts: %v", err)
+	}
+	for _, want := range []string{piMentionCoreInstalledImport, "registerMentions(pi, " + jsonString(fakeWshPath(t)) + ")"} {
+		if !strings.Contains(string(index), want) {
+			t.Fatalf("installed index.ts lacks %s:\n%s", want, index)
+		}
+	}
+	if strings.Contains(string(index), piMentionCoreRepoImport) {
+		t.Fatalf("installed index.ts still imports the repo path %s", piMentionCoreRepoImport)
+	}
+	core, err := os.ReadFile(filepath.Join(dir, "mention-core.ts"))
+	if err != nil {
+		t.Fatalf("reading installed mention-core.ts: %v", err)
+	}
+	if string(core) != readRepoFile(t, "claude/arc-mod/hooks/mention-core.ts") {
+		t.Fatalf("installed mention-core.ts differs from claude/arc-mod/hooks/mention-core.ts\nrun: task sync:claudemod")
 	}
 }
