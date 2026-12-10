@@ -5,6 +5,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -521,6 +522,51 @@ func TestLandUntrackedCopyInASubfolderProject(t *testing.T) {
 			t.Fatalf("spec.md = %q, want the human's file intact", got)
 		}
 	})
+}
+
+// a plan is deleted once it ships: each run used to end with a wrap-up commit undoing its plan's snapshot
+func TestLandDeletesTheRunsPlansInTheMerge(t *testing.T) {
+	for _, sub := range []string{"", "sub"} {
+		t.Run("project at "+sub+"/", func(t *testing.T) {
+			f, tree := landFixture(t)
+			for _, doc := range []string{"docs/spec.md", "docs/plan.md", "docs/fix.md"} {
+				writeFile(t, filepath.Join(tree, doc), doc+"\n")
+			}
+			gitCmd(t, tree, "add", ".")
+			gitCmd(t, tree, "commit", "-m", "docs: spec and plan for Coupon codes")
+			f.setFinal(t, &waveobj.FinalStage{State: FinalState_Passed, Round: 1, Commit: gitCmd(t, tree, "rev-parse", "HEAD")})
+			if err := wstore.UpdateDag(f.ctx, f.dagID, func(g *waveobj.TaskGroup) error {
+				g.SpecPath, g.PlanPath = "docs/spec.md", "docs/plan.md"
+				g.Tasks[0].Description = fmt.Sprintf(fixRoundLineFmt, 2, 1, "docs/fix.md")
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			project := filepath.Join(f.project, sub)
+			if err := os.MkdirAll(project, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+				r.ProjectPath = project
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			if land := f.landRun(t, false); land.State != LandState_Landed {
+				t.Fatalf("land = %+v, want landed", land)
+			}
+			if parents := strings.Fields(gitCmd(t, f.project, "log", "-1", "--format=%P")); len(parents) != 2 {
+				t.Fatalf("head has parents %v, want the plans deleted in the merge commit itself", parents)
+			}
+			if got := gitCmd(t, f.project, "ls-tree", "-r", "--name-only", "HEAD", "docs"); got != "docs/spec.md" {
+				t.Fatalf("docs after the land = %q, want only the spec", got)
+			}
+			if _, err := os.Stat(filepath.Join(f.project, "docs", "plan.md")); !os.IsNotExist(err) {
+				t.Fatalf("the plan is still in the checkout: %v", err)
+			}
+		})
+	}
 }
 
 func TestLandReverifiesCommitsAfterTheFinalStage(t *testing.T) {

@@ -143,7 +143,7 @@ Full map: `docs/reference/architecture.md`. Read it before working in an area yo
 ## Docs
 
 - Specs `docs/superpowers/specs/`, plans `docs/superpowers/plans/`, named `YYYY-MM-DD-<topic>[-design].md`.
-  Specs are kept; a plan is deleted once it ships.
+  Specs are kept; a plan is deleted once it ships (a branch-landed run's merge deletes its own plans).
 - `docs/open-issues.md` is the single "what's left" list; `docs/orchestrator-redesign-flaws.md` tracks the
   engine. Deferring something: add it to `docs/deferred.md` with the recovery command
   (`git show COMMIT:path`), and mark it RESOLVED with date and commits when built or declined.

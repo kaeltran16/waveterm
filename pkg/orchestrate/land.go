@@ -252,7 +252,7 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 		return heldLand("reading the checkout's head: " + err.Error())
 	}
 	title := landTitle(run, g, branchSubjects(ctx, project, pre, branch))
-	if _, err := git(ctx, project, "merge", "--no-ff", "-m", title, branch); err != nil {
+	if err := mergeShipped(ctx, project, branch, title, shippedPlans(g)); err != nil {
 		return heldLand(mergeRefusal(ctx, project, run.BaseBranch, err))
 	}
 	land := &waveobj.RunLand{State: LandState_Landed}
@@ -270,6 +270,49 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 	}
 	removeLandedTree(ctx, project, run.ID)
 	return land
+}
+
+// mergeShipped merges branch into the checkout as one --no-ff commit titled title that also deletes plans: a plan
+// is deleted once it ships, and deleting it in the merge spares the run a wrap-up commit undoing its snapshot.
+// A refused step leaves the checkout mid-merge, for mergeRefusal to abort.
+func mergeShipped(ctx context.Context, project, branch, title string, plans []string) error {
+	if len(plans) == 0 {
+		_, err := git(ctx, project, "merge", "--no-ff", "-m", title, branch)
+		return err
+	}
+	if _, err := git(ctx, project, "merge", "--no-ff", "--no-commit", branch); err != nil {
+		return err
+	}
+	// the paths are repo-relative and the project can be a subfolder of its repository; a plan the merge does
+	// not hold, such as one already deleted, is not an error. -f because the merge staged them, and it refuses
+	// to start over local edits, so nothing of the checkout's own is lost
+	args := []string{"rm", "-q", "-f", "--ignore-unmatch", "--"}
+	for _, p := range plans {
+		args = append(args, ":(top)"+filepath.ToSlash(p))
+	}
+	if _, err := git(ctx, project, args...); err != nil {
+		return err
+	}
+	_, err := git(ctx, project, "commit", "-m", title)
+	return err
+}
+
+// shippedPlans are the repo-relative paths of g's plan and its fix rounds' plans, each committed on the run's
+// branch at submit. An absolute path is a plan the run never committed, which the land leaves alone.
+func shippedPlans(g *waveobj.TaskGroup) []string {
+	var plans []string
+	add := func(p string) {
+		if p != "" && !filepath.IsAbs(p) && !slices.Contains(plans, p) {
+			plans = append(plans, p)
+		}
+	}
+	add(g.PlanPath)
+	for _, t := range g.Tasks {
+		if m := fixRoundLineRe.FindStringSubmatch(t.Description); m != nil {
+			add(m[1])
+		}
+	}
+	return plans
 }
 
 // landingTreeHold is why the land may not remove the run's landing tree, which every land ends by doing: changes

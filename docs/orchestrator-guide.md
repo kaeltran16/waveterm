@@ -1316,7 +1316,9 @@ A branch-landed run's work reaches its base without you. When the run completes 
 engine closing a lead-free run), the engine seals the evidence, then merges `wave/<runId>` into the base branch in
 the project checkout. The merge is `git merge --no-ff` with the plan's title (else the goal's first line) as a
 conventional subject, typed from the branch's own commits (`feat(cockpit): Shared Surface Toolbar`). Every land gets that subject, whether the engine starts it or you do with
-`wsh runs land` or **Retry land**: all of them go through one land function. It then removes the landing tree and
+`wsh runs land` or **Retry land**: all of them go through one land function. The merge commit also deletes the
+run's plan and its fix plans (a plan is deleted once it ships; the spec stays), so no wrap-up commit has to; each
+stays recoverable from the branch's docs snapshot with `git show <merge>^2:<path>`. It then removes the landing tree and
 deletes the branch; the evidence keeps the branch's tip. Landing is its own step with its own state (`pending`,
 `landed`, `held`). The lead's `wsh jarvis complete` waits for it and prints the outcome, `landed <sha>` or
 `held: <reason>`, before the lead exits and its tab closes, so the lead's report can say where the land stands
