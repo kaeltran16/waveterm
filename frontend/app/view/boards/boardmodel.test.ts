@@ -6,11 +6,14 @@ import {
     copyElements,
     mergeBoards,
     parseBoardFile,
+    saveBoard,
     sceneToSave,
     selectionLabel,
     serializeBoard,
     shapeCount,
     wrapEarlier,
+    type BoardSaveIO,
+    type BoardSaveState,
     type BoardScene,
 } from "./boardmodel";
 
@@ -623,6 +626,43 @@ describe("mergeBoards", () => {
             emptyScene([mineEl])
         );
         expect(merged.elements.find((el) => el.id === "r")).toEqual(want);
+    });
+});
+
+describe("saveBoard", () => {
+    // the first save hits a conflict (an answer saved straight to the file); the second was asked before the merge
+    it.each([
+        ["an open canvas", true],
+        ["a closed canvas", false],
+    ])("saveBoard writes the merged-in drawing in a save queued behind a conflict, with %s", async (_, open) => {
+        const landed = labelled("answer", 300, 0, "wavesrv");
+        const file = emptyScene([userRect]);
+        const first = emptyScene([userRect, userNote]);
+        const queued = emptyScene([userRect, userNote, rect("later", 0, 300, 50, 50)]);
+        let canvas: BoardScene | null = queued;
+        const writes: BoardScene[] = [];
+        const state: BoardSaveState = { file, rev: "r1", queue: Promise.resolve(), merges: 0 };
+        const io: BoardSaveIO = {
+            write: async (scene, baserev) => {
+                writes.push(scene);
+                return baserev === "r1" ? { conflict: true } : { rev: `${baserev}+` };
+            },
+            read: async () => ({ scene: emptyScene([userRect, ...landed]), rev: "r2" }),
+            canvas: () => canvas,
+            merged: (scene) => {
+                canvas = scene;
+            },
+            saved: () => {},
+        };
+        const a = saveBoard(state, io, first, 3);
+        const b = saveBoard(state, io, queued, 3);
+        if (!open) {
+            canvas = null;
+        }
+        await Promise.all([a, b]);
+        const ids = writes.at(-1).elements.map((el) => el.id);
+        expect(ids).toEqual(expect.arrayContaining(["answer", "answer-label", "user-note", "later"]));
+        expect(state.file).toBe(writes.at(-1));
     });
 });
 
