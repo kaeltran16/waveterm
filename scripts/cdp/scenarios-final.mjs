@@ -664,6 +664,21 @@ async function fstPublishMemoryHeld(h, ctx, role, cpu = null) {
         kind: "memory-held",
         detail: JSON.stringify({ taskid: "", role, free: Math.round(2.1 * GIB), need: Math.round(3.5 * GIB), ...cpu }),
     };
+    await fstPublishRunEvent(h, ctx, event);
+}
+// the gate's admit of a held task-less role, which ends its hold
+async function fstPublishMemoryAdmitted(h, ctx, role) {
+    const event = {
+        id: `fst-memory-admitted-${role}`,
+        runid: ctx.runId,
+        channelid: ctx.channelId,
+        ts: Date.now(),
+        kind: "memory-admitted",
+        detail: JSON.stringify({ taskid: "", role, ms: 1000 }),
+    };
+    await fstPublishRunEvent(h, ctx, event);
+}
+async function fstPublishRunEvent(h, ctx, event) {
     await h.rpc("eventpublish", {
         event: "run:event",
         scopes: [`run:${ctx.runId}`],
@@ -1237,6 +1252,23 @@ export const finalStageScenario = {
                 /^Verify · \S.* · end review alongside$/.test(a.rows[0].sub),
             { row: a?.rows, pane: a?.pane?.steps }
         );
+
+        // an end review whose session has not started waits at the gate: its own step reads its CPU hold
+        const publishReviewHold = () => fstPublishMemoryHeld(h, ctx, "end-reviewer", FST_CPU_HOLD);
+        const reviewHoldNudge = async () => {
+            await wait.nudge();
+            await publishReviewHold();
+        };
+        await publishReviewHold();
+        const reviewMemory = `(${FST_PANE})?.querySelector('[data-final-step="review"] [data-final-step-memory]')?.textContent.trim() ?? null`;
+        const reviewHeld = await fstUntil(h, reviewMemory, (t) => t === FST_CPU_TEXT, { nudge: reviewHoldNudge });
+        await shot("b3c-end-review-held");
+        rec(
+            "B3c2. an end review held at the gate before its session starts reads waiting for CPU · 0.4 cores free, 1 core needed on its own step in the pane",
+            () => reviewHeld === FST_CPU_TEXT,
+            { reviewHeld }
+        );
+        await fstPublishMemoryAdmitted(h, ctx, "end-reviewer");
 
         wait = await fstShowEndReview(h, ctx, "failed");
         a = await fstAgent(h, (s) => endReviewIs(s, "failed") && s.rows[0]?.tone === "fail", wait);

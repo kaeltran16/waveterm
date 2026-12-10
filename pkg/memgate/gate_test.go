@@ -87,7 +87,7 @@ func setFree(t *testing.T, free uint64) {
 }
 
 func req(runId, taskId string) Request {
-	return Request{Key: Key{Role: RoleWorker}, Tag: Tag{runId, taskId, RoleWorker, ""}}
+	return Request{Key: Key{Role: RoleWorker}, Tag: Tag{RunId: runId, TaskId: taskId, Role: RoleWorker}}
 }
 
 func mustAdmit(t *testing.T, r Request) *Claim {
@@ -121,7 +121,7 @@ func TestStartingClaimCountsItsMedian(t *testing.T) {
 		}
 	}()
 	for _, id := range []string{"a", "b", "c", "d"} {
-		if c, ok := TryAdmit(Request{Key: k, Tag: Tag{"", id, RoleWorker, ""}}); ok {
+		if c, ok := TryAdmit(Request{Key: k, Tag: Tag{"", id, RoleWorker, "", ""}}); ok {
 			admitted = append(admitted, c)
 		}
 	}
@@ -132,7 +132,7 @@ func TestStartingClaimCountsItsMedian(t *testing.T) {
 	for _, c := range admitted {
 		markSeen(c)
 	}
-	c, ok := TryAdmit(Request{Key: k, Tag: Tag{"", "c", RoleWorker, ""}})
+	c, ok := TryAdmit(Request{Key: k, Tag: Tag{"", "c", RoleWorker, "", ""}})
 	if !ok {
 		t.Fatal("a seen tree still counted its median against the next admission")
 	}
@@ -197,19 +197,31 @@ func TestTryAdmitOrWhyAdmitsAsTryAdmitDoes(t *testing.T) {
 	}
 }
 
-// a tree an agent started outside any run has no run to tell: it is refused and left out of the held set silently
-func TestTryAdmitOrWhyRefusalWithoutRunIdIsSilent(t *testing.T) {
-	rec := newGate(t, gib)
-	live := Admit(req("", "a"))
-	defer live.Release()
-	if c, why := TryAdmitOrWhy(Request{Key: Key{Role: RoleWorker}, Tag: Tag{TabId: "tab", Role: RoleWorker}}); c != nil || why == nil {
-		t.Fatalf("admitted beside a starting tree with 1 GiB free: claim %v shortfall %v", c, why)
-	}
-	book.mu.Lock()
-	held := len(book.held)
-	book.mu.Unlock()
-	if held != 0 || len(rec.kinds()) != 0 {
-		t.Fatalf("refusal held %d tags and emitted %v, want none", held, rec.kinds())
+// a refusal is left out of the held set silently for a tree an agent started outside any run, which has no run to
+// tell, and for a run's start that is never retried, whose run is not created
+func TestRefusalWithNothingToTellIsSilent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		admit func(Request) (*Claim, *Shortfall)
+		tag   Tag
+	}{
+		{"no run id", TryAdmitOrWhy, Tag{TabId: "tab", Role: RoleWorker}},
+		{"once", TryAdmitOnce, Tag{RunId: "run1", Role: RoleLead}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := newGate(t, gib)
+			live := Admit(req("", "a"))
+			defer live.Release()
+			if c, why := tc.admit(Request{Key: Key{Role: RoleWorker}, Tag: tc.tag}); c != nil || why == nil {
+				t.Fatalf("admitted beside a starting tree with 1 GiB free: claim %v shortfall %v", c, why)
+			}
+			book.mu.Lock()
+			held := len(book.held)
+			book.mu.Unlock()
+			if held != 0 || len(rec.kinds()) != 0 {
+				t.Fatalf("refusal held %d tags and emitted %v, want none", held, rec.kinds())
+			}
+		})
 	}
 }
 
@@ -343,14 +355,14 @@ func TestMedianAdmitsWithinFree(t *testing.T) {
 	defer running.Release()
 	markSeen(running)
 
-	c, ok := TryAdmit(Request{Key: k, Tag: Tag{"run1", "t1", RoleWorker, ""}})
+	c, ok := TryAdmit(Request{Key: k, Tag: Tag{"run1", "t1", RoleWorker, "", ""}})
 	if !ok {
 		t.Fatal("a 4.6 GB median was refused with 5.0 GB free")
 	}
 	c.Release()
 
 	setFree(t, 4500*gbDec/1000)
-	r := Request{Key: k, Tag: Tag{"run1", "t2", RoleWorker, ""}}
+	r := Request{Key: k, Tag: Tag{"run1", "t2", RoleWorker, "", ""}}
 	if _, ok := TryAdmit(r); ok {
 		t.Fatal("a 4.6 GB median was admitted with 4.5 GB free")
 	}
@@ -364,7 +376,7 @@ func TestAdmitNeverHolds(t *testing.T) {
 	rec := newGate(t, 0)
 	blocker := mustAdmit(t, req("", "blocker"))
 	defer blocker.Release()
-	verify := Admit(Request{Key: Key{"c:\\proj", "Verify"}, Tag: Tag{"run1", "", "Verify", ""}})
+	verify := Admit(Request{Key: Key{"c:\\proj", "Verify"}, Tag: Tag{"run1", "", "Verify", "", ""}})
 	if verify == nil {
 		t.Fatal("Admit returned no claim")
 	}
@@ -407,7 +419,7 @@ func TestPeakRecordedOnClose(t *testing.T) {
 	newGate(t, 64*gib)
 	k := Key{"c:\\proj", RoleWorker}
 	o := block("a")
-	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "a", RoleWorker, ""}, Owner: o})
+	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "a", RoleWorker, "", ""}, Owner: o})
 	onJobClosed(o, jobobject.JobStats{Peak: 5 * gib, CPU: 5 * time.Second, Wall: 10 * time.Second})
 	flush()
 	if got := Estimate(k); got != 5*gib {
@@ -424,7 +436,7 @@ func TestPeakRecordedOnClose(t *testing.T) {
 	k2 := Key{"c:\\proj", RoleReviewer}
 	o2 := block("twice")
 	for range 2 {
-		mustAdmit(t, Request{Key: k2, Tag: Tag{"r1", "b", RoleReviewer, ""}, Owner: o2})
+		mustAdmit(t, Request{Key: k2, Tag: Tag{"r1", "b", RoleReviewer, "", ""}, Owner: o2})
 	}
 	onJobClosed(o2, jobobject.JobStats{Peak: 2 * gib})
 	onJobClosed(o2, jobobject.JobStats{Peak: 4 * gib})
@@ -454,7 +466,7 @@ func TestPeakRecordedAfterEarlyRelease(t *testing.T) {
 	newGate(t, 64*gib)
 	k := Key{"c:\\proj", RoleWorker}
 	o := block("done")
-	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "a", RoleWorker, ""}})
+	c := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "a", RoleWorker, "", ""}})
 	c.Bind(o)
 	ReleaseOwner(o) // the run went done; its lane is reaped later
 	if n := LiveClaimsForTest(); n != 0 {
@@ -513,7 +525,7 @@ func TestShortOnMemoryAndCPUReportsMemory(t *testing.T) {
 func TestAdmitReservesCores(t *testing.T) {
 	newGate(t, 64*gib)
 	readCores(t, 4)
-	defer Admit(Request{Key: Key{"c:\\proj", "Verify"}, Tag: Tag{"run1", "", "Verify", ""}}).Release()
+	defer Admit(Request{Key: Key{"c:\\proj", "Verify"}, Tag: Tag{"run1", "", "Verify", "", ""}}).Release()
 	defer Admit(req("", "a")).Release()
 	if _, why := TryAdmitOrWhy(req("", "b")); why == nil || why.Resource != ResourceCPU {
 		t.Fatalf("shortfall %+v, want cpu: a 4-core Verify and a worker hold all 4 cores", why)

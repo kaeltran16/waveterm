@@ -165,6 +165,9 @@ func RecordMemoryEvent(ev memgate.Event) {
 		return
 	}
 	detail := map[string]any{"taskid": ev.Tag.TaskId, "role": ev.Tag.Role}
+	if ev.Tag.Lens != "" {
+		detail["lens"] = ev.Tag.Lens
+	}
 	switch ev.Kind {
 	case memgate.EventHeld, memgate.EventPaused:
 		detail["free"], detail["need"] = ev.Free, ev.Need

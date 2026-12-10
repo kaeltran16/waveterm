@@ -3,6 +3,7 @@
 // Pure: how a run's lifecycle events read as rows — title, text, detail payload, time label and tone.
 
 import { shortModel } from "./modelname";
+import { holdParts, memoryFigures, type GateHold } from "./runcompletion";
 
 // --- row rendering helpers (pure; the view maps them to DOM) ---
 
@@ -72,6 +73,10 @@ const KIND_TITLE: Record<string, string> = {
     "stage-session-started": "Judging session started",
     "plan-reviewed": "Plan reviewed",
     "final-ended": "Final stage ended",
+    "memory-held": "Waiting for memory",
+    "memory-admitted": "Admitted at the gate",
+    "memory-paused": "Paused: memory",
+    "memory-resumed": "Resumed after a pause",
 };
 
 // KIND_TONE stays inside the existing status tone utilities. No new colors: success = progress, warning =
@@ -139,6 +144,10 @@ const KIND_TONE: Record<string, string> = {
     "stage-session-started": "text-muted",
     "plan-reviewed": "text-muted",
     "final-ended": "text-muted",
+    "memory-held": "text-warning",
+    "memory-paused": "text-warning",
+    "memory-admitted": "text-muted",
+    "memory-resumed": "text-muted",
 };
 
 function eventKindTitle(kind: string): string {
@@ -219,7 +228,32 @@ export function eventTitle(event: RunEvent): string {
             return words[0].toUpperCase() + words.slice(1);
         }
     }
+    if (event.kind === "memory-held") {
+        return `Waiting for ${holdParts(detailOf<GateHold>(event) ?? {})[0]}`;
+    }
     return eventKindTitle(event.kind);
+}
+
+type GateEventDetail = GateHold & { taskid?: string; role?: string; lens?: string };
+
+// who a gate event is about: its task (with the role when not the task's worker), or a stage session's role and lens
+function gateHolder(d: GateEventDetail): string {
+    if (d.taskid) {
+        return d.role && d.role !== "worker" ? `${d.role} ${d.taskid}` : d.taskid;
+    }
+    return [d.role, d.lens ? planReviewLensTitle(d.lens) : ""].filter(Boolean).join(" · ");
+}
+
+// a gate event's row: its title, who it is about and, for a hold or pause, the figures in the resource that was short
+function gateEventText(event: RunEvent): string {
+    const d = detailOf<GateEventDetail>(event) ?? {};
+    let figures = "";
+    if (event.kind === "memory-held") {
+        figures = holdParts(d)[1];
+    } else if (event.kind === "memory-paused") {
+        figures = memoryFigures(d.free ?? 0, d.need ?? 0);
+    }
+    return [eventTitle(event), gateHolder(d), figures].filter(Boolean).join(" · ");
 }
 
 // eventTone is toneFor for one row: a final step's tone is its outcome, which its kind alone does not carry
@@ -279,6 +313,11 @@ export function eventText(event: RunEvent): string {
             return [`${eventTitle(event)} · ${task}`, d?.note?.replace(/\s+/g, " ")].filter(Boolean).join(" · ");
         case "merge-held":
             return [`${d?.held ?? 0} merge(s) held`, d?.reason].filter(Boolean).join(" · ");
+        case "memory-held":
+        case "memory-admitted":
+        case "memory-paused":
+        case "memory-resumed":
+            return gateEventText(event);
         default:
             return defaultText(event, task);
     }

@@ -2533,6 +2533,7 @@ declare global {
         resource?: string;
         freemillicores?: number;
         needmillicores?: number;
+        lens?: string;
     };
 
     // wshrpc.DagModelPick
@@ -2603,6 +2604,7 @@ declare global {
         lanes?: string[][];
         told?: DagTold[];
         timing?: DagTimingDigest;
+        stageholds?: DagMemoryState[];
     };
 
     // wshrpc.DagTaskDigest

@@ -261,6 +261,9 @@ func dagStatusLines(rtn *wshrpc.CommandDagStatusRtnData, now int64) []string {
 		lines = append(lines, fmt.Sprintf("unverified  %s: %s", n.TaskId, flatText(n.Text)))
 	}
 	lines = append(lines, finalLines(d.Final)...)
+	for _, h := range d.StageHolds {
+		lines = append(lines, "gate    "+memorySignal(&h))
+	}
 	if len(g.Tasks) == 0 {
 		return lines
 	}
@@ -488,8 +491,9 @@ func taskBaseSignal(state string, td wshrpc.DagTaskDigest, holderState string, n
 	return ""
 }
 
-// memorySignal words a task's hold at the memory gate or its pause by it, with the free and needed figures. The
-// role is named only when it is not the task's worker, so a Verify hold does not read as the worker's.
+// memorySignal words a task's or stage session's hold at the gate or its pause by it, with the free and needed
+// figures. The role is named only when it is not the task's worker, so a Verify hold does not read as the worker's,
+// and a plan reviewer's with its lens, so each of a round's reviewers reads as its own.
 func memorySignal(m *wshrpc.DagMemoryState) string {
 	text := "waiting for memory"
 	figures := fmt.Sprintf("%s free, %s needed", fmtGB(m.Free), fmtGB(m.Need))
@@ -501,7 +505,11 @@ func memorySignal(m *wshrpc.DagMemoryState) string {
 		figures = fmt.Sprintf("%s free, %s needed", fmtCores(m.FreeMillicores), fmtCores(m.NeedMillicores))
 	}
 	if m.Role != "" && m.Role != "worker" {
-		text = m.Role + " " + text
+		role := m.Role
+		if m.Lens != "" {
+			role += " (" + orchestrate.PlanReviewLensTitle(m.Lens) + ")"
+		}
+		text = role + " " + text
 	}
 	return fmt.Sprintf("%s (%s)", text, figures)
 }

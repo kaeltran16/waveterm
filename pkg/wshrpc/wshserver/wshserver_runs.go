@@ -626,7 +626,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		if engineLaunch {
 			role = memgate.RoleLead
 		}
-		if claim, err = agentworker.Admit(projectPath, "", role); err != nil {
+		if claim, err = agentworker.AdmitRun(projectPath, run.ID, role); err != nil {
 			return nil, err
 		}
 		// every failure below leaves it unbound; a started session's belongs to its job

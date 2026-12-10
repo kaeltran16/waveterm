@@ -142,7 +142,7 @@ func (m *fakeMachine) liveTree(t *testing.T, runId, taskId, role string) (*Claim
 	t.Helper()
 	o := block(taskId)
 	restore := UncapForTest()
-	c, ok := TryAdmit(Request{Tag: Tag{runId, taskId, role, ""}, Owner: o})
+	c, ok := TryAdmit(Request{Tag: Tag{RunId: runId, TaskId: taskId, Role: role}, Owner: o})
 	restore()
 	if !ok {
 		t.Fatalf("admitting %s refused", taskId)
@@ -544,7 +544,7 @@ func TestRunningTreesThatUseLittleDoNotBlock(t *testing.T) {
 	m.liveTree(t, "r2", "w2", RoleWorker)
 	tickN(m, 1) // the loop sees both jobs: their startup allowances end
 
-	c, ok := TryAdmit(Request{Tag: Tag{"r2", "w3", RoleWorker, ""}})
+	c, ok := TryAdmit(Request{Tag: Tag{"r2", "w3", RoleWorker, "", ""}})
 	if !ok {
 		t.Fatal("a third worker was refused with 7.7 GB available beside two running workers")
 	}
@@ -557,10 +557,10 @@ func TestStartupAllowanceEndsOnSeenOrGrace(t *testing.T) {
 	rec, m := newLoop(t, 4*gib)
 	wk := Key{Role: RoleWorker}
 	restore := UncapForTest()
-	seen := mustAdmit(t, Request{Key: wk, Tag: Tag{"r1", "a", RoleWorker, ""}, Owner: block("a")})
+	seen := mustAdmit(t, Request{Key: wk, Tag: Tag{"r1", "a", RoleWorker, "", ""}, Owner: block("a")})
 	restore()
 	defer seen.Release()
-	held := Request{Key: wk, Tag: Tag{"r1", "b", RoleWorker, ""}}
+	held := Request{Key: wk, Tag: Tag{"r1", "b", RoleWorker, "", ""}}
 	if _, ok := TryAdmit(held); ok {
 		t.Fatal("admitted beside a starting tree with 4 GiB free")
 	}
@@ -574,12 +574,12 @@ func TestStartupAllowanceEndsOnSeenOrGrace(t *testing.T) {
 	defer unseen.Release()
 
 	// an unbound claim is never seen: its allowance ends at startupGrace
-	if _, ok := TryAdmit(Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, ""}}); ok {
+	if _, ok := TryAdmit(Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, "", ""}}); ok {
 		t.Fatal("admitted beside a starting unbound tree with 4 GiB free")
 	}
 	m.clock = unseen.admitted.Add(startupGrace - time.Second)
 	tick()
-	if _, ok := TryAdmit(Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, ""}}); ok {
+	if _, ok := TryAdmit(Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, "", ""}}); ok {
 		t.Fatal("an unseen tree stopped counting its allowance before startupGrace")
 	}
 	m.clock = unseen.admitted.Add(startupGrace)
@@ -587,7 +587,7 @@ func TestStartupAllowanceEndsOnSeenOrGrace(t *testing.T) {
 	if got := rec.roomCalls(); len(got) != 2 || !slices.Equal(got[1], []string{"r2"}) {
 		t.Fatalf("room calls after startupGrace: %v, want a second with [r2]", got)
 	}
-	c := mustAdmit(t, Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, ""}})
+	c := mustAdmit(t, Request{Key: wk, Tag: Tag{"r2", "c", RoleWorker, "", ""}})
 	c.Release()
 }
 
@@ -597,7 +597,7 @@ func TestLowWaterPausesTreesAdmittedOnTheirEstimate(t *testing.T) {
 	rec, m := newLoop(t, 8*gib)
 	for _, id := range []string{"a", "b"} {
 		o := block(id)
-		c := mustAdmit(t, Request{Tag: Tag{"r1", id, RoleWorker, ""}, Owner: o})
+		c := mustAdmit(t, Request{Tag: Tag{"r1", id, RoleWorker, "", ""}, Owner: o})
 		c.SetCacheExpiry(freshCache)
 		m.setLive(o)
 		tickN(m, 1)
@@ -744,7 +744,7 @@ func TestNeverSeenClaimForgetsItsKey(t *testing.T) {
 	_, m := newLoop(t, 8*gib)
 	k := Key{"c:\\proj", RoleWorker}
 	restore := UncapForTest()
-	ghost := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "ghost", RoleWorker, ""}, Owner: block("ghost")})
+	ghost := mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "ghost", RoleWorker, "", ""}, Owner: block("ghost")})
 	restore()
 	m.clock = ghost.boundAt.Add(bindStale)
 	tickN(m, 1)
@@ -760,7 +760,7 @@ func TestNeverSeenClaimForgetsItsKey(t *testing.T) {
 
 	o := block("seen")
 	restore = UncapForTest()
-	mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "seen", RoleWorker, ""}, Owner: o})
+	mustAdmit(t, Request{Key: k, Tag: Tag{"r1", "seen", RoleWorker, "", ""}, Owner: o})
 	restore()
 	m.setLive(o)
 	tickN(m, 1)
@@ -831,7 +831,7 @@ func TestLeadsReserveCoresOnlyWhileStarting(t *testing.T) {
 	var leads []jobobject.Owner
 	for _, id := range []string{"l1", "l2", "l3", "l4"} {
 		o := block(id)
-		c := mustAdmit(t, Request{Key: Key{Role: RoleLead}, Tag: Tag{"r-" + id, "", RoleLead, ""}, Owner: o})
+		c := mustAdmit(t, Request{Key: Key{Role: RoleLead}, Tag: Tag{"r-" + id, "", RoleLead, "", ""}, Owner: o})
 		defer c.Release()
 		leads = append(leads, o)
 	}
@@ -859,7 +859,7 @@ func TestOutsideLoadReducesFreeCores(t *testing.T) {
 	_, m := newLoop(t, 64*gib)
 	m.readCPU(t, 8)
 	_, o := m.liveTree(t, "r1", "w", RoleWorker)
-	verify := Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", ""}}
+	verify := Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", "", ""}}
 	c, why := TryAdmitOrWhy(verify)
 	if why != nil {
 		t.Fatalf("a 4-core Verify refused on 8 idle cores beside a 1-core worker: %+v", *why)
@@ -908,7 +908,7 @@ func TestEmptyBookAdmitsHoweverBusyTheCPU(t *testing.T) {
 	tickN(m, 1)
 	m.addOutside(4 * time.Second) // 2 cores busy on a 1-core machine
 	tickN(m, 1)
-	c, why := TryAdmitOrWhy(Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", ""}})
+	c, why := TryAdmitOrWhy(Request{Key: Key{Role: "Verify"}, Tag: Tag{"r1", "", "Verify", "", ""}})
 	if why != nil {
 		t.Fatalf("an empty book refused: %+v", *why)
 	}

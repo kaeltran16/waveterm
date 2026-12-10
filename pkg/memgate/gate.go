@@ -45,8 +45,9 @@ const (
 const startupGrace = 30 * time.Second
 
 // Tag is where events about a tree go, and its Role whether the loop may pause it. RunId "" = no events. TabId names
-// a tree an agent started outside any run.
-type Tag struct{ RunId, TaskId, Role, TabId string }
+// a tree an agent started outside any run. Lens tells apart a run's task-less sessions of one Role that wait at once
+// (a plan review round's reviewers), so each is held and admitted on its own.
+type Tag struct{ RunId, TaskId, Role, TabId, Lens string }
 
 // Holder is a claim in the book: Use is its job's last reading, or its estimate while it starts.
 type Holder struct {
@@ -298,13 +299,25 @@ func TryAdmit(r Request) (*Claim, bool) {
 
 // TryAdmitOrWhy is TryAdmit that says why it refused: exactly one result is non-nil.
 func TryAdmitOrWhy(r Request) (*Claim, *Shortfall) {
+	return tryAdmit(r, true)
+}
+
+// TryAdmitOnce is TryAdmitOrWhy for a start that is never retried: a refusal marks nothing held, so it leaves no
+// hold the room hook kicks and no held event for a run its caller then does not create.
+func TryAdmitOnce(r Request) (*Claim, *Shortfall) {
+	return tryAdmit(r, false)
+}
+
+func tryAdmit(r Request, hold bool) (*Claim, *Shortfall) {
 	// outside book.mu: the store has its own lock and may read the file
 	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
 	book.mu.Lock()
 	defer book.mu.Unlock()
 	s, ok := fitsLocked(need, needMc)
 	if !ok {
-		holdLocked(r.Tag, s)
+		if hold {
+			holdLocked(r.Tag, s)
+		}
 		s.Holders = holdersLocked(now())
 		return nil, &s
 	}

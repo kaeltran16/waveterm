@@ -236,8 +236,8 @@ func TestCreateRunAsksTheGateForItsFirstSession(t *testing.T) {
 	}
 }
 
-// a started first session's claim stays, bound to its block, holding as its role; one that could not spawn gives
-// its claim back
+// a started first session's claim stays, bound to its block, holding as its run's role; one that could not spawn
+// gives its claim back
 func TestCreateRunBindsOrReleasesItsFirstSessionsClaim(t *testing.T) {
 	asking := false
 	goal := wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, Autonomous: &asking}
@@ -246,11 +246,11 @@ func TestCreateRunBindsOrReleasesItsFirstSessionsClaim(t *testing.T) {
 		name     string
 		data     wshrpc.CommandCreateRunData
 		spawnErr error
-		holder   string // how the kept claim reads in a refusal; "" = released
+		holder   string // how the kept claim reads in a refusal, after its run's id; "" = released
 	}{
-		{"quick", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, nil, "held by worker (3.5 GB)"},
-		{"goal", goal, nil, "held by lead (1.0 GB)"},
-		{"design first", design, nil, "held by lead (1.0 GB)"},
+		{"quick", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, nil, "worker (3.5 GB)"},
+		{"goal", goal, nil, "lead (1.0 GB)"},
+		{"design first", design, nil, "lead (1.0 GB)"},
 		{"quick spawn fails", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick}, errors.New("no terminal"), ""},
 		{"design spawn fails", design, errors.New("no terminal"), ""},
 	} {
@@ -276,7 +276,7 @@ func TestCreateRunBindsOrReleasesItsFirstSessionsClaim(t *testing.T) {
 			t.Cleanup(func() { jarvis.SpawnRunWorker = old })
 			data := tc.data
 			data.ChannelId, data.WorkspaceId, data.Goal, data.Runtime = ch.OID, "ws", "g", "pi"
-			_, err := (&WshServer{}).CreateRunCommand(ctx, data)
+			rtn, err := (&WshServer{}).CreateRunCommand(ctx, data)
 			if (err != nil) != (tc.spawnErr != nil) {
 				t.Fatalf("create: %v", err)
 			}
@@ -293,9 +293,11 @@ func TestCreateRunBindsOrReleasesItsFirstSessionsClaim(t *testing.T) {
 				t.Fatalf("a started session's claim must stay bound: the book went from %d to %d", before, n)
 			}
 			refuseAtTheGate(t)
+			// holders are listed largest first, so the kept claim is matched wherever it falls in the list
+			want := "run " + rtn.Run.ID + " " + tc.holder
 			_, err = agentworker.Admit(t.TempDir(), "", memgate.RoleWorker)
-			if err == nil || !strings.Contains(err.Error(), tc.holder) {
-				t.Fatalf("refusal %v, want the kept claim %q", err, tc.holder)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("refusal %v, want the kept claim %q", err, want)
 			}
 		})
 	}

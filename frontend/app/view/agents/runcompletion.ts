@@ -59,6 +59,22 @@ export function cpuFigures(free: number, need: number): string {
     return `${fmtCores(free)} free, ${fmtCores(need)} needed`;
 }
 
+// a gate hold's figures as its memory-held detail carries them; resource "cpu" is a hold on cores, else on memory
+export type GateHold = {
+    free?: number;
+    need?: number;
+    resource?: string;
+    freemillicores?: number;
+    needmillicores?: number;
+};
+
+// what a hold waits for and its figures in that resource: ["CPU", "0.4 cores free, 1 core needed"]
+export function holdParts(h: GateHold): [resource: string, figures: string] {
+    return h.resource === "cpu"
+        ? ["CPU", cpuFigures(h.freemillicores ?? 0, h.needmillicores ?? 0)]
+        : ["memory", memoryFigures(h.free ?? 0, h.need ?? 0)];
+}
+
 export function fmtClock(tsMs: number): string {
     if (!tsMs) {
         return "—";

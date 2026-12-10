@@ -193,8 +193,10 @@ func JudgingSessionLost(ctx context.Context, channelId, runID string, startedTs,
 // missing one, within MaxReviewRespawns. runID, startedTs and respawns are the stage's own bookkeeping. It
 // returns why the stage gives up on its session, or "" while one is working or the next tick retries. A session
 // starts only once the gate admits it: a refusal spends no respawn, and the gate's room hook ticks the run when room
-// frees. The session is built only when one is spawned; a builder error counts as a spawn failure.
-func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, session func() (StageSession, error), runID *string, startedTs *int64, respawns *int, now int64, afterCommit *[]func()) string {
+// frees. role and lens are the session's StageSession.Role and Lens, its own entry at the gate, so the digest and the
+// Final stage can tell whose hold it is. The session is built only when one is spawned; a builder error counts as a
+// spawn failure.
+func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, role, lens string, session func() (StageSession, error), runID *string, startedTs *int64, respawns *int, now int64, afterCommit *[]func()) string {
 	if *runID != "" {
 		reason, final := stageSessionLost(ctx, g, *runID, *startedTs, now)
 		if reason == "" {
@@ -209,7 +211,7 @@ func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner
 	}
 	claim, ok := memgate.TryAdmit(memgate.Request{
 		Key: memgate.Key{Project: MemProjectKey(owner.ProjectPath), Role: memgate.RoleReviewer},
-		Tag: memgate.Tag{RunId: g.RunID, Role: memgate.RoleReviewer},
+		Tag: memgate.Tag{RunId: g.RunID, Role: role, Lens: lens},
 	})
 	if !ok {
 		return ""

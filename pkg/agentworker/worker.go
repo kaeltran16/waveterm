@@ -61,12 +61,22 @@ func SetNoticeOwed(ctx context.Context, blockId string, owed bool) error {
 // claim. It is sized on the same learned peaks and cores as a run's session of that role in the same project, and
 // the loop may pause it.
 func Admit(cwd, tabId, role string) (*memgate.Claim, error) {
-	claim, why := memgate.TryAdmitOrWhy(memgate.Request{
-		Key: memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: role},
-		Tag: memgate.Tag{Role: role, TabId: tabId},
+	return admit(cwd, memgate.Tag{Role: role, TabId: tabId})
+}
+
+// AdmitRun is Admit for a run's first session, tagged with runId so the gate's events about it (a pause, its resume)
+// reach the run's log. A refusal marks nothing held: the caller does not create the run.
+func AdmitRun(cwd, runId, role string) (*memgate.Claim, error) {
+	return admit(cwd, memgate.Tag{RunId: runId, Role: role})
+}
+
+func admit(cwd string, tag memgate.Tag) (*memgate.Claim, error) {
+	claim, why := memgate.TryAdmitOnce(memgate.Request{
+		Key: memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: tag.Role},
+		Tag: tag,
 	})
 	if why != nil {
-		return nil, shortError(why, role)
+		return nil, shortError(why, tag.Role)
 	}
 	return claim, nil
 }
@@ -91,8 +101,11 @@ func shortError(s *memgate.Shortfall, role string) error {
 }
 
 func holderName(t memgate.Tag) string {
-	if t.RunId != "" {
+	if t.RunId != "" && t.TaskId != "" {
 		return fmt.Sprintf("run %s task %s", t.RunId, t.TaskId)
+	}
+	if t.RunId != "" {
+		return fmt.Sprintf("run %s %s", t.RunId, t.Role)
 	}
 	if t.TabId != "" {
 		return fmt.Sprintf("%s %s", t.Role, t.TabId)

@@ -841,6 +841,23 @@ describe("finalStageView, memory holds", () => {
         );
     });
 
+    it("a judging session not started yet shows its own hold", () => {
+        const verifying = (verifierrunid?: string, reviewrunid?: string) => ({
+            state: "verifying",
+            round: 1,
+            startedts: 1,
+            verifierrunid,
+            endreview: { state: "reviewing", runid: reviewrunid },
+        });
+        const events = [held("verifier", NOW - 4 * S), held("end-reviewer", NOW - 3 * S)];
+        const v = finalStageView(dag(verifying()), events, NOW);
+        expect(detailOfStep(v, "verifier")).toBe("waiting for memory · 2.1 GB free, 3.5 GB needed");
+        expect(detailOfStep(v, "review")).toBe("waiting for memory · 2.1 GB free, 3.5 GB needed");
+        // a started session is past the gate
+        const started = finalStageView(dag(verifying("run-v", "run-e")), events, NOW);
+        expect(started.steps.filter((s) => s.memory != null)).toEqual([]);
+    });
+
     it("previous round's hold is not shown", () => {
         const events = [
             held("Verify", NOW - 60 * S),
