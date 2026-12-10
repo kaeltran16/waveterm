@@ -22,6 +22,8 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { buildAgentBindings } from "@/app/store/keybindings/bindings";
 import { focusClaimed, isEditableTarget } from "@/app/store/keybindings/dispatcher";
 import { useKeybindings } from "@/app/store/keybindings/store";
+import { RpcApi } from "@/app/store/wshclientapi";
+import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { AnimatePresence, motion } from "motion/react";
@@ -126,6 +128,11 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
             globalStore.set(model.focusIdAtom, agent.id);
         }
     }, [agent?.id, focusId, model]);
+
+    // the stopped-worker sweep keeps the tab shown here; the workspace's active tab never moves in the cockpit
+    useEffect(() => {
+        RpcApi.SetViewedTabCommand(TabRpcClient, agent?.id ?? "", { noresponse: true });
+    }, [agent?.id]);
 
     // a row's first focus this session opens its tabs: a finished row's once its lineage places it, a conductor's
     // initiative once the efforts load

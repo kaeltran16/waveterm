@@ -383,10 +383,10 @@ func TestWorkerNoticeForAStoppedConductorResumesIt(t *testing.T) {
 	c := f.conductor(t, false)
 	plainTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionAgent: "claude"})
 
-	if agentworker.StoppedParentNotice(context.Background(), plainTab, "notice") {
+	if agentworker.ConductorNotice(context.Background(), plainTab, "notice") {
 		t.Fatal("a tab that is no conductor took a notice")
 	}
-	if !agentworker.StoppedParentNotice(context.Background(), c.tabId, "[worker notice]") {
+	if !agentworker.ConductorNotice(context.Background(), c.tabId, "[worker notice]") {
 		t.Fatal("the conductor did not take the notice")
 	}
 	select {

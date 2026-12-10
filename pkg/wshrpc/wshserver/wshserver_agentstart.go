@@ -65,3 +65,9 @@ func (ws *WshServer) AgentsCloseCommand(ctx context.Context, data wshrpc.Command
 	}
 	return closeWorker(ctx, target.Tab.OID)
 }
+
+// SetViewedTabCommand records the tab the Agent surface shows, so the stopped sweep does not close it under the user.
+func (ws *WshServer) SetViewedTabCommand(ctx context.Context, tabId string) error {
+	agentworker.SetViewedTab(tabId)
+	return nil
+}

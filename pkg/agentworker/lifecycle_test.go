@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
@@ -514,29 +515,84 @@ func TestConductorsWorkerSettlingIsHeardEnded(t *testing.T) {
 	}
 }
 
-// a parent that takes a notice while stopped (a conductor restarts for it) gets it instead of a hold
-func TestNoticeForAStoppedParentThatTakesItIsNotHeld(t *testing.T) {
-	f := fakeLife(t)
-	parentTab, parentBlock := f.agent(t, "", false)
-	f.running[parentBlock] = false
-	workerTab, workerBlock := f.agent(t, parentTab, true)
-	type taken struct{ parentTab, notice string }
-	var got []taken
-	prev := StoppedParentNotice
-	StoppedParentNotice = func(_ context.Context, tabId, notice string) bool {
-		got = append(got, taken{tabId, notice})
-		return true
-	}
-	t.Cleanup(func() { StoppedParentNotice = prev })
+// a parent that takes a notice (a conductor, which owes it and restarts for it or types it once its session takes
+// text) gets it instead of a hold or a typed notice, running or not
+func TestNoticeForAParentThatTakesItIsNotHeld(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running %v", running), func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, parentBlock := f.agent(t, "", false)
+			f.running[parentBlock] = running
+			workerTab, workerBlock := f.agent(t, parentTab, true)
+			type taken struct{ parentTab, notice string }
+			var got []taken
+			prev := ConductorNotice
+			ConductorNotice = func(_ context.Context, tabId, notice string) bool {
+				got = append(got, taken{tabId, notice})
+				return true
+			}
+			t.Cleanup(func() { ConductorNotice = prev })
 
-	f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
-	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
 
-	if len(got) != 1 || got[0].parentTab != parentTab || got[0].notice != agentmsg.WorkerNotice("", workerTab) {
-		t.Fatalf("taken %+v, want the worker's notice once for its parent %s", got, parentTab)
+			if len(got) != 1 || got[0].parentTab != parentTab || got[0].notice != agentmsg.WorkerNotice("", workerTab) {
+				t.Fatalf("taken %+v, want the worker's notice once for its parent %s", got, parentTab)
+			}
+			if len(f.delivered) != 0 {
+				t.Errorf("typed %+v as well as the taken notice", f.delivered)
+			}
+			if blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) || armed(t, workerBlock) {
+				t.Error("a taken notice is not held, and the worker stops as after a delivery")
+			}
+		})
 	}
-	if blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) || armed(t, workerBlock) {
-		t.Error("a taken notice is not held, and the worker stops as after a delivery")
+}
+
+// a parent with a permission prompt or question open and no mod stream would have a typed notice's Enter answer it,
+// so the notice is held, also through the parent's further reports, until it works again
+func TestNoticeWaitsOutAParentsOpenPrompt(t *testing.T) {
+	cases := []struct {
+		name string
+		open func(t *testing.T, f *lifeFakes, parentBlock string)
+	}{
+		{"a permission prompt", func(t *testing.T, f *lifeFakes, parentBlock string) {
+			f.report(t, parentBlock, baseds.AgentState_Waiting, baseds.AgentHook_Notification)
+		}},
+		{"a question", func(t *testing.T, f *lifeFakes, parentBlock string) {
+			oref := waveobj.MakeORef(waveobj.OType_Block, parentBlock).String()
+			agentask.GlobalRegistry.Set(oref, agentask.PendingAsk{})
+			t.Cleanup(func() { agentask.GlobalRegistry.Drop(oref) })
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, parentBlock := f.agent(t, "", false)
+			workerTab, workerBlock := f.agent(t, parentTab, true)
+			f.report(t, parentBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+			c.open(t, f, parentBlock)
+
+			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+			c.open(t, f, parentBlock)
+			if len(f.delivered) != 0 {
+				t.Fatalf("typed %+v into a parent with a prompt open", f.delivered)
+			}
+			if !blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) {
+				t.Fatal("the notice is not held")
+			}
+
+			agentask.GlobalRegistry.Drop(waveobj.MakeORef(waveobj.OType_Block, parentBlock).String())
+			f.report(t, parentBlock, baseds.AgentState_Working, baseds.AgentHook_PostToolUse)
+
+			if got := f.deliveredTo(parentBlock); len(got) != 1 || !strings.Contains(got[0], workerTab) {
+				t.Fatalf("delivered %+v, want the held notice once", f.delivered)
+			}
+			if blockMeta(t, workerBlock).GetBool(MetaNoticeHeld, false) || armed(t, workerBlock) {
+				t.Error("the delivered notice is still held, or its worker still runs")
+			}
+		})
 	}
 }
 
@@ -622,7 +678,7 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		blockMeta waveobj.MetaMapType
 		tabMeta   waveobj.MetaMapType
 		child     bool
-		active    bool
+		viewed    bool // the tab the Agent surface shows
 		finished  bool // its parent settled the work it was started for
 		byParent  bool // its parent closes it with CloseWorker instead of waiting for the sweep
 		closed    bool
@@ -634,7 +690,7 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "notice held", age: stoppedTabTTL, blockMeta: waveobj.MetaMapType{MetaNoticeHeld: true}},
 		{name: "orphan answer unread", age: stoppedTabTTL, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
 		{name: "has a worker of its own", age: stoppedTabTTL, child: true},
-		{name: "the active tab", age: stoppedTabTTL, active: true},
+		{name: "the viewed tab", age: stoppedTabTTL, viewed: true},
 		{name: "work finished, stopped a minute", age: time.Minute, finished: true, closed: true},
 		{name: "work finished, notice owed", age: time.Minute, finished: true, blockMeta: waveobj.MetaMapType{MetaNoticeOwed: true}},
 		{name: "closed by its parent, stopped a minute", age: time.Minute, byParent: true, closed: true},
@@ -643,7 +699,7 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "closed by its parent, notice held", age: time.Minute, byParent: true, blockMeta: waveobj.MetaMapType{MetaNoticeHeld: true}},
 		{name: "closed by its parent, orphan answer unread", age: time.Minute, byParent: true, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
 		{name: "closed by its parent, has a worker of its own", age: time.Minute, byParent: true, child: true},
-		{name: "closed by its parent, the active tab", age: time.Minute, byParent: true, active: true},
+		{name: "closed by its parent, the viewed tab", age: time.Minute, byParent: true, viewed: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -671,10 +727,13 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 				childTab, _ := seedWorker(t, waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: tabId}, nil)
 				tabIds = append(tabIds, childTab)
 			}
-			ws := &waveobj.Workspace{OID: uuid.NewString(), TabIds: tabIds}
-			if tc.active {
-				ws.ActiveTabId = tabId
+			// the cockpit never moves the workspace's active tab, so it says nothing about what the user views
+			ws := &waveobj.Workspace{OID: uuid.NewString(), TabIds: tabIds, ActiveTabId: tabId}
+			SetViewedTab(parentTab)
+			if tc.viewed {
+				SetViewedTab(tabId)
 			}
+			t.Cleanup(func() { SetViewedTab("") })
 			if err := wstore.DBInsert(ctx, ws); err != nil {
 				t.Fatal(err)
 			}

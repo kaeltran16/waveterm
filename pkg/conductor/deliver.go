@@ -53,7 +53,7 @@ var (
 
 func init() {
 	Post = post
-	agentworker.StoppedParentNotice = takeNotice
+	agentworker.ConductorNotice = takeNotice
 	agentworker.ConductorTabClosed = tabClosed
 	agentworker.WorkFinished = workFinished
 	agentworker.WorkerStarted = workerStarted
@@ -468,8 +468,8 @@ func compactSession(blockId string) {
 	orchestrate.TypeToSession(blockId, compactCommand)
 }
 
-// takeNotice owes a worker's notice to the stopped conductor it is for, so the conductor restarts for it. It runs
-// under agentworker's lifeMu, so the delivery runs apart.
+// takeNotice owes a worker's notice to the conductor it is for, which a stopped one restarts for and a running one
+// gets at its prompt, never while it boots. It runs under agentworker's lifeMu, so the delivery runs apart.
 func takeNotice(ctx context.Context, parentTabId, notice string) bool {
 	tab, err := wstore.DBGet[*waveobj.Tab](ctx, parentTabId)
 	if err != nil || tab == nil {
