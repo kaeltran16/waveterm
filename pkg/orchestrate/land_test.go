@@ -173,7 +173,7 @@ func TestLandRemovesALandingTreeItsLeadHeldOnceItLetsGo(t *testing.T) {
 		t.Fatalf("the held tree must survive the land's own removal: %v", err)
 	}
 	held.Close()
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(backgroundWorkTimeout); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 		if _, err := os.Stat(tree); os.IsNotExist(err) {
 			return
 		}

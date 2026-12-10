@@ -391,7 +391,7 @@ func TestPlanCommandNeverWaits(t *testing.T) {
 	ctx := withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "")
 	var out string
 	var err error
-	within(t, "the Verify", func() { out, err = execPlanCommandEnv(ctx, t.TempDir(), "echo ok", nil, 200*time.Millisecond, nil) })
+	within(t, "the Verify", func() { out, err = execPlanCommandEnv(ctx, t.TempDir(), "echo ok", nil, backgroundWorkTimeout, nil) })
 	if err != nil {
 		t.Fatalf("a plan command at a gate that refuses everything failed: %v (%s)", err, out)
 	}
