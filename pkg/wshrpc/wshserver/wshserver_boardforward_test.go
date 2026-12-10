@@ -36,8 +36,9 @@ type forwardFixture struct {
 	transcript string
 	drawer     *drawerCalls
 
-	mu    sync.Mutex
-	typed []agentsDelivery
+	mu      sync.Mutex
+	typed   []agentsDelivery
+	retries []func()
 }
 
 // newForwardFixture: the agent's tab and block ids are its own, so pending forwards other tests leave never reach it.
@@ -62,10 +63,26 @@ func newForwardFixture(t *testing.T, state string) *forwardFixture {
 		defer f.mu.Unlock()
 		f.typed = append(f.typed, agentsDelivery{blockId, text})
 	}
-	oldForwards := boardForwards
+	oldForwards, oldAfter := boardForwards, forwardAfter
 	boardForwards = &boardForwarder{}
-	t.Cleanup(func() { typeAgentMessage, boardForwards = oldType, oldForwards })
+	forwardAfter = func(_ time.Duration, fn func()) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.retries = append(f.retries, fn)
+	}
+	t.Cleanup(func() { typeAgentMessage, boardForwards, forwardAfter = oldType, oldForwards, oldAfter })
 	return f
+}
+
+// retry runs the re-reads the forwarder scheduled so far, as their timers would.
+func (f *forwardFixture) retry() {
+	f.mu.Lock()
+	due := f.retries
+	f.retries = nil
+	f.mu.Unlock()
+	for _, fn := range due {
+		fn()
+	}
 }
 
 func (f *forwardFixture) typedNow() []agentsDelivery {
@@ -143,12 +160,12 @@ func (f *forwardFixture) forwardState(id string) string {
 
 // status reports the agent in state, as its hook would: the roster reads it as the latest status.
 func (f *forwardFixture) status(state string) {
-	f.agent.Status.State = state
+	f.agent.Status.State, f.agent.Status.Ts = state, time.Now().UnixMilli()
 	oref := waveobj.MakeORef(waveobj.OType_Block, f.agent.BlockId).String()
 	publishEvent(f.ctx, wps.WaveEvent{
 		Event:  wps.Event_AgentStatus,
 		Scopes: []string{oref},
-		Data:   baseds.AgentStatusData{ORef: oref, State: state, Agent: "claude", Ts: time.Now().UnixMilli()},
+		Data:   baseds.AgentStatusData{ORef: oref, State: state, Agent: "claude", Ts: f.agent.Status.Ts},
 	})
 }
 
@@ -273,6 +290,38 @@ func TestBoardForwardCopiesTheReplyAtTurnEnd(t *testing.T) {
 	f.status(baseds.AgentState_Idle)
 	fw := f.turn(turn.ID).Forward
 	if fw.State != "replied" || fw.Reply != "one store caches the other" || fw.ReplyTs == 0 {
+		t.Errorf("forward: %+v", fw)
+	}
+}
+
+// 12-10: claude writes a turn's answer after its Stop hooks, so the forward read the transcript at the idle, found only
+// the line said before a tool call, and waited for the agent's next turn
+func TestBoardForwardWaitsForTheAnswerToLand(t *testing.T) {
+	f := newForwardFixture(t, baseds.AgentState_Idle)
+	turn := f.forwardedTurn(f.boardAgent(f.agent))
+	forwardBoardTurn(f.board, turn.ID)
+	f.write("user", f.typedNow()[0].text, time.Second)
+	f.write("agent", "checking the stores", 2*time.Second)
+	file, err := os.OpenFile(f.transcript, os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := time.Now().Add(2 * time.Second).UTC().Format("2006-01-02T15:04:05.000Z")
+	_, err = file.WriteString(`{"type":"assistant","timestamp":"` + ts + `","message":{"content":[{"type":"tool_use","name":"Grep"}]}}` + "\n")
+	file.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.status(baseds.AgentState_Working)
+	f.status(baseds.AgentState_Idle)
+	if got := f.forwardState(turn.ID); got != "sent" {
+		t.Fatalf("before the answer landed the forward is %s", got)
+	}
+	f.write("agent", "one store caches the other", 3*time.Second)
+	f.retry()
+
+	if fw := f.turn(turn.ID).Forward; fw.State != "replied" || !strings.HasSuffix(fw.Reply, "one store caches the other") {
 		t.Errorf("forward: %+v", fw)
 	}
 }

@@ -61,7 +61,16 @@ var boardForwards = &boardForwarder{}
 // forwardAsync runs a sweep off the status publisher's goroutine. A var so tests run it inline.
 var forwardAsync = func(fn func()) { go fn() }
 
-const forwardSweepTimeout = 30 * time.Second
+const (
+	forwardSweepTimeout = 30 * time.Second
+	// forwardAnswerWait bounds the re-reads of an idle agent's transcript for its answer: claude writes a turn's
+	// answer after its Stop hooks, so the idle that wakes a sweep can come first (as agentworker's answerWait).
+	forwardAnswerWait = 30 * time.Second
+	forwardAnswerPoll = 250 * time.Millisecond
+)
+
+// forwardAfter runs fn after d. A var so tests run the retries by hand.
+var forwardAfter = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 
 func forwardPending(fw *wshrpc.BoardForward) bool {
 	return fw != nil && (fw.State == boarddrawer.ForwardHeld || fw.State == boarddrawer.ForwardSent)
@@ -280,33 +289,44 @@ func (f *boardForwarder) sweep(due []waveobj.ORef) {
 		if row == nil || row.State == wshrpc.AgentsState_Asking {
 			continue
 		}
+		landing := false
 		for _, p := range slices.Clone(f.pending[tabId]) {
-			f.advance(ctx, row, p)
+			landing = f.advance(ctx, row, p) || landing
+		}
+		if landing {
+			tab := waveobj.MakeORef(waveobj.OType_Tab, tabId)
+			forwardAfter(forwardAnswerPoll, func() { f.kick(tab) })
 		}
 	}
 }
 
-func (f *boardForwarder) advance(ctx context.Context, row *agentRow, p pendingForward) {
+// answerLanding says an idle agent's answer may still be on its way to the transcript.
+func answerLanding(row *agentRow) bool {
+	return time.Since(time.UnixMilli(row.status.Ts)) < forwardAnswerWait
+}
+
+// advance moves one forward as far as its agent allows, and says when it waits on an answer still landing.
+func (f *boardForwarder) advance(ctx context.Context, row *agentRow, p pendingForward) bool {
 	b, _, err := drawerBoard(ctx, p.channelId, p.boardId)
 	if err != nil {
 		log.Printf("board %s: its forward of turn %s waits on a board that won't load: %v\n", p.boardId, p.turnId, err)
 		f.untrack(row.TabId, p)
-		return
+		return false
 	}
 	t, ok := readBoardTurn(ctx, b, p.turnId)
 	if !ok || !forwardPending(t.Forward) || t.Forward.TabId != row.TabId {
 		f.untrack(row.TabId, p)
-		return
+		return false
 	}
 	held := t.Forward.State == boarddrawer.ForwardHeld
 	var reply string
 	var replyTs int64
 	if !held {
 		if row.State != wshrpc.AgentsState_Idle {
-			return // not its turn end
+			return false // not its turn end
 		}
 		if reply, replyTs, ok = agentReply(ctx, row, t); !ok {
-			return
+			return answerLanding(row)
 		}
 	}
 	turn, err := updateBoardTurn(ctx, b, p.turnId, func(_ *wshrpc.BoardTalk, saved *wshrpc.BoardTurn) error {
@@ -323,9 +343,10 @@ func (f *boardForwarder) advance(ctx context.Context, row *agentRow, p pendingFo
 	})
 	if err != nil {
 		log.Printf("board %s: moving the forward of turn %s: %v\n", p.boardId, p.turnId, err)
-		return
+		return false
 	}
 	f.after(b, turn, row)
+	return false
 }
 
 // agentReply is the agent's reply to t's forward, read from its transcript.
@@ -335,6 +356,11 @@ func agentReply(ctx context.Context, row *agentRow, t wshrpc.BoardTurn) (string,
 		log.Printf("board forwards: finding %s's transcript: %v\n", row.TabId, err)
 	}
 	if path == "" {
+		return "", 0, false
+	}
+	// at the idle only a line said before a tool call may be written yet; once the wait is over, a turn that ended
+	// without an answer of its own takes what the transcript holds
+	if ts, ended := agentsessions.LastAnswerEnded(path, row.Harness); (!ended || ts < t.Forward.SentTs) && answerLanding(row) {
 		return "", 0, false
 	}
 	// the forward is typed after its turn was made, so nothing before the turn can hold its reply
