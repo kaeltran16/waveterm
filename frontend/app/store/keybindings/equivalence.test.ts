@@ -1,0 +1,1012 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+// The dispatcher table: key + state -> outcome, over every binding the builders register. It passed on the dispatcher
+// that ran the first active binding for a key, and has to pass unchanged on the layered one, which is how "no key
+// changes meaning" is proven. Rows may be added, never edited. A "page" row whose state also arms a lower binding on
+// the same key pins a decline: that binding would take the key if the upper one's guard or decline were lost.
+
+import { resmonOpenAtom } from "@/app/cockpit/resmonstore";
+import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
+import { registerModal } from "@/app/modals/modalstack";
+import { contextMenuAtom } from "@/app/store/contextmenu";
+import { globalStore } from "@/app/store/jotaiStore";
+import type { AgentsViewModel, SurfaceKey } from "@/app/view/agents/agents";
+import type { BrainstormFile } from "@/app/view/agents/brainstormmodel";
+import {
+    attachBrainstorm,
+    detachBrainstorm,
+    openBrainstormDesign,
+    openBrainstormHistory,
+    setBrainstormMode,
+    setReviewCursor,
+    updateBrainstorm,
+} from "@/app/view/agents/brainstormstore";
+import {
+    attachCanvas,
+    canvasWindowAtom,
+    detachCanvas,
+    openCanvasWindow,
+    setCanvasMode,
+    setMarking,
+    updateCanvas,
+} from "@/app/view/agents/canvasstore";
+import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
+import { ignoreWsAtom } from "@/app/view/agents/diffoptions";
+import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
+import { docReviewAtom } from "@/app/view/agents/docreview";
+import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
+import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
+import { viewModeAtom } from "@/app/view/agents/renderedmode";
+import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
+import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
+import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
+import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState } from "@/app/view/agents/workspacemodel";
+import { openWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
+import { boardOwnsEscapeAtom, registerBoardEscape } from "@/app/view/boards/boardstore";
+import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
+import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
+import { effortDetailAtom } from "@/app/view/jarvis/effortstore";
+import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
+import { graphPeekOpenAtom, openHubTab, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
+import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
+import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
+import * as keyutil from "@/util/keyutil";
+import { atom, type Atom, type PrimitiveAtom } from "jotai";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+    buildAgentBindings,
+    buildCanvasWindowBindings,
+    buildCockpitBindings,
+    buildCodeBindings,
+    buildFilesBindings,
+    buildFinalShotsBindings,
+    buildGlobalBindings,
+    buildJarvisBindings,
+    buildListNavBindings,
+    buildMemoryBindings,
+    buildResMonBindings,
+    buildSessionsBindings,
+} from "./bindings";
+import { handleWaveEvent, initKeybindingDispatcher } from "./dispatcher";
+import { activeLeaderAtom } from "./leaderatom";
+import { listNavAtom } from "./listnav";
+import { bindingsAtom } from "./store";
+import type { Binding, KeyContext } from "./types";
+
+// the tests never render the cockpit surface, and its component tree is most of this file's import time
+vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
+// the router loads from the backend; a row records which binding took the key, not where the open lands
+vi.mock("@/app/view/jarvis/openref", async (orig) => ({
+    ...(await orig<typeof import("@/app/view/jarvis/openref")>()),
+    openTarget: vi.fn(async () => ({ ok: true })),
+    peekTarget: vi.fn(async () => ({ ok: true })),
+}));
+
+// --- the harness ---
+
+let model: AgentsViewModel;
+let id: string;
+let seq = 0;
+const dom = new Map<string, Element>();
+const doc = { activeElement: null as Element | null, querySelector: (sel: string) => dom.get(sel) ?? null };
+const ran: string[] = [];
+const cleanups: (() => void)[] = [];
+let unbind: () => void = () => {};
+
+function el(tagName: string): Element {
+    return {
+        tagName,
+        disabled: false,
+        isContentEditable: false,
+        closest: () => null,
+        focus() {},
+        click() {},
+        getAttribute: () => null,
+        hasAttribute: () => false,
+        checkVisibility: () => true,
+        classList: { contains: () => false },
+    } as unknown as Element;
+}
+
+function makeModel(): AgentsViewModel {
+    return {
+        surfaceAtom: atom<SurfaceKey>("cockpit"),
+        paletteOpenAtom: atom(false),
+        paletteSeedAtom: atom(""),
+        newAgentOpenAtom: atom(false),
+        newRunOpenAtom: atom(false),
+        newInitiativeOpenAtom: atom(false),
+        newProjectOpenAtom: atom(false),
+        projectOverviewAtom: atom(null),
+        focusIdAtom: atom<string | undefined>(undefined),
+        focusOrderAtom: atom<string[]>([]),
+        focusReplyAtom: atom(false),
+        agentsAtom: atom<any[]>([]),
+        terminalsAtom: atom<any[]>([]),
+        answerSelAtom: atom({}),
+        answerTextAtom: atom({}),
+        answerTabAtom: atom({}),
+        cycleFocus: vi.fn(),
+        toggleAnswer: vi.fn(),
+        submitAnswer: vi.fn(),
+    } as unknown as AgentsViewModel;
+}
+
+// every builder the app registers, in the order it mounts them, each run recorded as it is called
+function registerAll(): void {
+    const noop = () => {};
+    const all = [
+        ...buildGlobalBindings(model),
+        ...buildListNavBindings(model),
+        ...buildResMonBindings(model),
+        ...buildAgentBindings(model),
+        ...buildCockpitBindings(),
+        ...buildFilesBindings(),
+        ...buildSessionsBindings(),
+        ...buildMemoryBindings(),
+        ...buildCodeBindings(model),
+        ...buildJarvisBindings(),
+        ...buildFinalShotsBindings({ scenario: noop, shot: noop, zoom: noop, steps: noop, close: noop }),
+        ...buildCanvasWindowBindings(noop),
+    ];
+    const watched: Binding[] = all.map((b) => ({
+        ...b,
+        run: (ctx: KeyContext) => {
+            const result = b.run(ctx);
+            ran.push(b.id);
+            return result;
+        },
+    }));
+    globalStore.set(bindingsAtom, watched);
+}
+
+// "Ctrl:Shift:b", "Shift:n", "Space", "Escape", "1"
+function keyEvent(token: string): WaveKeyboardEvent {
+    const parts = token.split(":");
+    let key = parts.pop()!;
+    const mods = new Set(parts);
+    if (key === "Space") {
+        key = " ";
+    }
+    if (mods.has("Shift") && key.length === 1) {
+        key = key.toUpperCase();
+    }
+    return keyutil.adaptFromReactOrNativeKeyEvent({
+        type: "keydown",
+        key,
+        code: "",
+        location: 0,
+        repeat: false,
+        ctrlKey: mods.has("Ctrl"),
+        shiftKey: mods.has("Shift"),
+        altKey: mods.has("Alt"),
+        metaKey: false,
+    } as KeyboardEvent);
+}
+
+// the outcome of the last press: the id of the binding whose run consumed it, "leader" (a leader opened), "reset" (the
+// key was consumed by the leader closing) or "page" (the key was not consumed)
+function press(keys: string): string {
+    let handled = false;
+    for (const k of keys.split(" ")) {
+        ran.length = 0;
+        handled = handleWaveEvent(keyEvent(k));
+    }
+    if (!handled) {
+        return "page";
+    }
+    if (ran.length > 0) {
+        return ran[ran.length - 1];
+    }
+    return globalStore.get(activeLeaderAtom) != null ? "leader" : "reset";
+}
+
+// --- states ---
+
+const set = <T>(a: PrimitiveAtom<T>, v: T) => globalStore.set(a, v);
+// the stub model's atoms are all primitive, though the view model types some read-only, and its rows carry only the
+// fields the bindings read
+const setModel = <T>(a: Atom<T>, v: unknown) => globalStore.set(a as PrimitiveAtom<T>, v as T);
+const surface = (s: SurfaceKey) => set(model.surfaceAtom, s);
+const typing = () => (doc.activeElement = el("TEXTAREA"));
+const buttonFocused = () => (doc.activeElement = el("BUTTON"));
+const present = (...selectors: string[]) => selectors.forEach((s) => dom.set(s, el("BUTTON")));
+const permissionBand = (i: number) => present(`[data-permission-band] [data-permission-choice="${i}"]`);
+const escapeMenu = () => set(escapeMenusOpenAtom, 1);
+
+// the focused agent on the Agent surface: a session that cannot render, so its center is the Terminal
+function agent(): void {
+    surface("agent");
+    setModel(model.agentsAtom, [{ id, name: "Agent", blockId: "b1", state: "idle" }]);
+    setModel(model.focusOrderAtom, ["before", id, "after"]);
+    set(model.focusIdAtom, id);
+}
+
+// the focused agent showing the Rendered view, with the workspace pane beside it
+function rendered(): void {
+    agent();
+    setModel(model.agentsAtom, [{ id, name: "Agent", blockId: "b1", state: "idle", agent: "claude" }]);
+    globalStore.set(viewModeAtom(id), "rendered");
+}
+
+function plainTerminal(): void {
+    agent();
+    setModel(model.terminalsAtom, [{ id, state: "idle", kind: "terminal" }]);
+}
+
+function canvas(ready = true, boards = 2): void {
+    attachCanvas(id, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
+    if (ready) {
+        updateCanvas(id, (s) => ({
+            ...s,
+            status: "ready",
+            boards: [
+                { name: "Main.dc.html", x: 0, y: 0, w: 1440, h: 900 },
+                { name: "States.dc.html", x: 0, y: 0, w: 1440, h: 900 },
+            ].slice(0, boards),
+        }));
+    }
+}
+
+function canvasShown(): void {
+    agent();
+    canvas();
+    setCanvasMode(id, "canvas", 1);
+}
+
+function canvasWindow(): void {
+    agent();
+    canvas();
+    openCanvasWindow(id, { board: "Main.dc.html" });
+}
+
+function renderedCanvasTab(boards = 2): void {
+    rendered();
+    canvas(true, boards);
+    openWorkspaceTab(id, { kind: "canvas" });
+}
+
+const options = (n: number) => Array.from({ length: n }, (_, i) => ({ label: `a${i}`, detail: "" }));
+
+// a question with three answers, waiting on the user
+const ASKING: BrainstormFile = {
+    v: 1,
+    title: "On-call",
+    spec: "",
+    question: { n: 5, text: "Which layout?", part: "layout", options: options(3) },
+    working: null,
+    parts: [{ id: "layout", title: "Layout", state: "asked", body: "" }],
+    history: [],
+    done: false,
+    check: null,
+    run: null,
+} as BrainstormFile;
+
+// the builder check's review: one change waiting on keep or put back, one new guess, one decision left as it was
+const CHECKED: BrainstormFile = {
+    v: 1,
+    title: "Forecast",
+    spec: "docs/spec.md",
+    question: null,
+    working: null,
+    parts: [
+        {
+            id: "grain",
+            title: "Forecast grain",
+            state: "guess",
+            was: "Daily, for every field.",
+            body: "Daily event_count.",
+            why: "builder question 1",
+        },
+        { id: "torch", title: "The move to PyTorch", state: "guess", body: "A shared torch base." },
+        { id: "intent", title: "Intent and why", state: "yours", body: "Why it exists." },
+    ],
+    history: [],
+    done: true,
+    check: {
+        yours: [{ q: "What should the forecast act on?", a: "event_count", into: ["grain"] }],
+        calls: [],
+        answered: [],
+        touched: ["grain"],
+    },
+    run: null,
+} as BrainstormFile;
+
+// a conductor's kickoff asking its third line, with three answers
+const KICKOFF_FILE: BrainstormFile = {
+    v: 1,
+    title: "Consumer lag paging",
+    spec: "",
+    question: { n: 3, text: "q", part: "failedif", options: options(3) },
+    working: null,
+    parts: [],
+    history: [],
+    done: false,
+    check: null,
+    run: null,
+    kickoff: {
+        effort: "e1",
+        done: "Every consumer group pages its owning team.",
+        notdoing: "No new dashboards.",
+        failedif: "",
+        landing: "branch",
+    },
+} as BrainstormFile;
+
+function brainstorm(file: BrainstormFile, shown = true): void {
+    attachBrainstorm(id, { topic: "bs", cwd: "/p" }, 0);
+    updateBrainstorm(id, (s) => ({ ...s, file }));
+    if (shown) {
+        setBrainstormMode(id, "brainstorm", 1);
+    }
+}
+
+function renderedBrainstormTab(): void {
+    rendered();
+    brainstorm(ASKING, false);
+    openWorkspaceTab(id, { kind: "brainstorm" });
+}
+
+function kickoff(): void {
+    rendered();
+    brainstorm(KICKOFF_FILE, false);
+    const effort = {
+        otype: "effort",
+        oid: "e1",
+        version: 1,
+        title: "T",
+        status: "active",
+        chunks: [{ label: "a", status: "pending", updatedts: 0 }],
+        createdts: 0,
+        updatedts: 0,
+        autonomy: { state: "kickoff" },
+    } as Effort;
+    set(effortDetailAtom, new Map([["effort:e1", effort]]));
+    openWorkspaceTab(id, { kind: "initiative", effortId: "e1" });
+}
+
+function runGraph(mode: "lanes" | "focus"): void {
+    rendered();
+    openWorkspaceTab(id, { kind: "run", runId: "r1", view: "graph", graph: { mode, focus: "t-7", trail: ["t-3"] } });
+}
+
+const subagent = () => set(focusSubagentAtom, { parentId: id, agentId: "s1" } as any);
+const shellTask = () => set(shellTaskPeekAtom, { parentId: id, taskId: "t1" } as any);
+
+// the Cockpit with a session zoomed; with tabs, its workspace pane holds two
+function zoom(tabs: boolean): void {
+    surface("cockpit");
+    const zid = `zoomed-${id}`;
+    set(cockpitZoomAtom, zid);
+    if (tabs) {
+        openWorkspaceTab(zid, { kind: "run", runId: "r1", view: "tasks" });
+        openWorkspaceTab(zid, { kind: "docs", selected: null });
+    }
+}
+
+// Hub with its list published, as the Brief does
+function hub(opts: { peek?: boolean } = {}): void {
+    surface("jarvis");
+    set(listNavAtom, {
+        surface: "jarvis",
+        navigableIds: ["r1", "r2"],
+        cursorId: "r1",
+        setCursor() {},
+        activate() {},
+        ...(opts.peek ? { peekTarget: () => ({ kind: "agent", tabId: "t1" }) } : {}),
+    } as any);
+}
+
+const hubTabs = () => openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+
+function compare(): void {
+    surface("files");
+    set(diffScopeAtom, {
+        repo: { origin: { kind: "agent", id: "a1" }, label: "a1" },
+        range: { kind: "compare", base: "main", head: "feat", form: "mergebase", from: { kind: "working" } },
+    } as any);
+}
+
+function filtered(): void {
+    surface("files");
+    set(historyFiltersAtom, { ...NO_FILTERS, author: "me" });
+}
+
+function usageDrilled(): void {
+    surface("usage");
+    set(usageLensAtom, "work");
+    set(usageWorkScopeAtom, "proj:/p");
+}
+
+function boardOwnsEscape(): void {
+    surface("boards");
+    const reg = registerBoardEscape(() => {});
+    reg.setOwns(true);
+    cleanups.push(() => reg.unregister());
+}
+
+function modalShell(): void {
+    cleanups.push(registerModal("equivalence-test"));
+}
+
+const dagModal = () => set(dagModalStateAtom, { kind: "live", dagOref: "dag:run-1", error: "" } as any);
+
+// --- the table ---
+
+type Row = [name: string, arrange: () => void, keys: string, want: string];
+
+const ROWS: Row[] = [
+    // the leader against same-letter singles
+    ["g opens the leader", agent, "g", "leader"],
+    ["g f is Diff, not fullscreen", agent, "g f", "go:files"],
+    ["f alone is fullscreen", agent, "f", "agent:fullscreen"],
+    ["g b is Code, with a brainstorm to open", () => (agent(), brainstorm(ASKING, false)), "g b", "go:code"],
+    ["b alone opens the brainstorm", () => (agent(), brainstorm(ASKING, false)), "b", "agent:brainstorm-open"],
+    ["g c is Hub, with a canvas to open", () => (agent(), canvas()), "g c", "go:jarvis"],
+    ["c alone opens the canvas", () => (agent(), canvas()), "c", "agent:canvas-open"],
+    ["g d falls back to the surface's d", agent, "g d", "agent:toggle-rail"],
+    ["g j falls back to the surface's j", agent, "g j", "agent:next-j"],
+    ["g x with no meaning closes the leader", agent, "g x", "reset"],
+    ["Escape under the leader closes it", agent, "g Escape", "reset"],
+    ["a chord under the leader closes it and runs", agent, "g Ctrl:1", "surface:cockpit"],
+
+    // the editable posture: the terminal holds focus
+    ["typing: j is the agent's", () => (agent(), typing()), "j", "page"],
+    ["typing: bare g is the agent's", () => (agent(), typing()), "g", "page"],
+    ["typing: Ctrl+G opens the leader", () => (agent(), typing()), "Ctrl:g", "leader"],
+    ["typing: Ctrl+G f is Diff", () => (agent(), typing()), "Ctrl:g f", "go:files"],
+    ["typing: Ctrl+G d reaches the surface's d", () => (agent(), typing()), "Ctrl:g d", "agent:toggle-rail"],
+    ["typing: Ctrl+G Escape closes the leader", () => (agent(), typing()), "Ctrl:g Escape", "reset"],
+    ["typing: a digit stays off under the leader", () => (agent(), typing()), "Ctrl:g 1", "reset"],
+    ["typing: Escape is the terminal's", () => (agent(), typing()), "Escape", "page"],
+    ["typing: F11 is fullscreen", () => (agent(), typing()), "F11", "agent:fullscreen-chord"],
+    ["typing: Shift+Escape returns to the nav", () => (agent(), typing()), "Shift:Escape", "agent:return-nav"],
+    ["typing: Hub's Enter is the field's", () => (hub(), typing()), "Enter", "page"],
+    ["typing: the list's j stays off under the leader", () => (hub(), typing()), "Ctrl:g j", "reset"],
+
+    // the Final shots viewer over Hub's list
+    [
+        "Final shots: ArrowUp",
+        () => (hub(), set(finalShotsViewerOpenAtom, true)),
+        "ArrowUp",
+        "final-shots:prev-scenario",
+    ],
+    [
+        "Final shots: ArrowLeft",
+        () => (hub(), set(finalShotsViewerOpenAtom, true)),
+        "ArrowLeft",
+        "final-shots:prev-shot",
+    ],
+    ["Final shots: Escape", () => (hub(), set(finalShotsViewerOpenAtom, true)), "Escape", "final-shots:close"],
+    ["Final shots: the list's j stands down", () => (hub(), set(finalShotsViewerOpenAtom, true)), "j", "page"],
+    ["Final shots: ] stands down", () => (hub(), hubTabs(), set(finalShotsViewerOpenAtom, true)), "]", "page"],
+    ["Final shots closed: ArrowUp is the list's", hub, "ArrowUp", "list:prev"],
+    ["Final shots closed: Escape goes home", hub, "Escape", "surface:back-home"],
+
+    // the canvas window over the Agent surface
+    ["canvas window: m marks", canvasWindow, "m", "canvas-window:mark-start"],
+    ["canvas window: m stops marking", () => (canvasWindow(), setMarking(id, true)), "m", "canvas-window:mark-stop"],
+    ["canvas window: [", canvasWindow, "[", "canvas-window:prev"],
+    ["canvas window: a digit", canvasWindow, "1", "canvas-window:digit-1"],
+    ["canvas window: Escape", canvasWindow, "Escape", "canvas-window:escape"],
+    ["canvas window: the tree's j stands down", canvasWindow, "j", "page"],
+    ["canvas window: the agent's c stands down", canvasWindow, "c", "page"],
+    ["canvas window: the note keeps Escape", () => (canvasWindow(), typing()), "Escape", "page"],
+    [
+        "canvas window: Escape over an escape menu",
+        () => (canvasWindow(), escapeMenu()),
+        "Escape",
+        "canvas-window:escape",
+    ],
+    [
+        "canvas window left set on Hub: Escape goes home",
+        () => (hub(), set(canvasWindowAtom, id)),
+        "Escape",
+        "surface:back-home",
+    ],
+
+    // the Resource Manager popover
+    ["Resource Manager: ArrowDown", () => set(resmonOpenAtom, true), "ArrowDown", "resmon:next"],
+    ["Resource Manager: Enter", () => set(resmonOpenAtom, true), "Enter", "resmon:enter"],
+    ["Resource Manager: x", () => set(resmonOpenAtom, true), "x", "resmon:kill"],
+    ["Resource Manager: Escape", () => set(resmonOpenAtom, true), "Escape", "resmon:close"],
+    ["Resource Manager: ] stands down", () => set(resmonOpenAtom, true), "]", "page"],
+    ["Resource Manager over Hub: ArrowDown", () => (hub(), set(resmonOpenAtom, true)), "ArrowDown", "resmon:next"],
+    ["Resource Manager over Hub: Escape", () => (hub(), set(resmonOpenAtom, true)), "Escape", "resmon:close"],
+    ["Resource Manager on the Agent surface: f stands down", () => (agent(), set(resmonOpenAtom, true)), "f", "page"],
+    [
+        "Resource Manager under the palette: Escape is the palette's",
+        () => (set(resmonOpenAtom, true), set(model.paletteOpenAtom, true)),
+        "Escape",
+        "page",
+    ],
+    [
+        "Resource Manager: Escape over an escape menu",
+        () => (set(resmonOpenAtom, true), escapeMenu()),
+        "Escape",
+        "resmon:close",
+    ],
+
+    // the avatar popup
+    ["avatar popup: the agent's f stands down", () => (agent(), set(petPeekOpenAtom, true)), "f", "page"],
+    ["avatar popup: the agent's Escape stands down", () => (agent(), set(petPeekOpenAtom, true)), "Escape", "page"],
+    ["avatar popup: Hub's Enter stands down", () => (hub(), set(petPeekOpenAtom, true)), "Enter", "page"],
+    ["avatar popup: Hub's j stands down", () => (hub(), set(petPeekOpenAtom, true)), "j", "page"],
+    ["avatar popup: Hub's Escape stands down", () => (hub(), set(petPeekOpenAtom, true)), "Escape", "page"],
+
+    // a context menu
+    [
+        "context menu: Hub's ArrowDown stands down",
+        () => (hub(), set(contextMenuAtom, { items: [], x: 0, y: 0 })),
+        "ArrowDown",
+        "page",
+    ],
+    [
+        "context menu: Hub's Escape stands down",
+        () => (hub(), set(contextMenuAtom, { items: [], x: 0, y: 0 })),
+        "Escape",
+        "page",
+    ],
+
+    // an escape menu (useEscapeClose) owns Escape over every surface's own
+    ["escape menu: over the agent", () => (agent(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Hub", () => (hub(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over a subagent", () => (agent(), subagent(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over a shell task peek", () => (agent(), shellTask(), escapeMenu()), "Escape", "page"],
+    [
+        "escape menu: over the code peek",
+        () => (agent(), set(codePeekFocusedAtom, true), escapeMenu()),
+        "Escape",
+        "page",
+    ],
+    ["escape menu: over the Cockpit zoom", () => (zoom(true), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Diff compare", () => (compare(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Diff filters", () => (filtered(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Hub's plan menu", () => (hub(), set(trackerMenuAtom, "c1"), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Usage drilled", () => (usageDrilled(), escapeMenu()), "Escape", "page"],
+    ["escape menu: over a board owning Escape", () => (boardOwnsEscape(), escapeMenu()), "Escape", "page"],
+    [
+        "escape menu: over the brainstorm history",
+        () => (agent(), brainstorm(ASKING), openBrainstormHistory(id, true), escapeMenu()),
+        "Escape",
+        "page",
+    ],
+    ["escape menu: over the Run graph in Focus", () => (runGraph("focus"), escapeMenu()), "Escape", "page"],
+
+    // other overlays that own Escape themselves
+    ["a ModalShell over Hub keeps Escape", () => (hub(), modalShell()), "Escape", "page"],
+    ["the DAG modal over Hub keeps Escape", () => (hub(), dagModal()), "Escape", "page"],
+    ["the DAG modal over Hub keeps Enter", () => (hub(), dagModal()), "Enter", "page"],
+    ["the DAG modal left set on Diff still holds Escape", () => (surface("files"), dagModal()), "Escape", "page"],
+
+    // the Cockpit's zoom
+    ["zoom: ] steps the pane's tabs", () => zoom(true), "]", "cockpit:zoom-tab-next"],
+    ["zoom: [ steps the pane's tabs", () => zoom(true), "[", "cockpit:zoom-tab-prev"],
+    ["zoom: d collapses the pane", () => zoom(true), "d", "cockpit:zoom-pane"],
+    ["zoom without tabs: ] does nothing, and does not cycle surfaces", () => zoom(false), "]", "page"],
+    ["zoom without tabs: [ does nothing", () => zoom(false), "[", "page"],
+    ["zoom without tabs: d does nothing", () => zoom(false), "d", "page"],
+    ["zoom: Enter opens the session", () => zoom(true), "Enter", "cockpit:zoom-open"],
+    ["zoom: a focused button keeps Enter", () => (zoom(true), buttonFocused()), "Enter", "page"],
+    ["zoom: Escape returns to the grid", () => zoom(true), "Escape", "cockpit:zoom-back"],
+    ["zoom: Space is the grid's own", () => zoom(true), "Space", "page"],
+    ["zoom: the composer keeps Escape", () => (zoom(true), typing()), "Escape", "page"],
+    ["zoom: the composer keeps Enter", () => (zoom(true), typing()), "Enter", "page"],
+    ["zoom kept on Diff: ] cycles surfaces", () => (zoom(true), surface("files")), "]", "surface:next"],
+    ["zoom kept on the Agent surface: d is the rail's", () => (zoom(true), agent()), "d", "agent:toggle-rail"],
+    ["Cockpit grid: ] cycles surfaces", () => surface("cockpit"), "]", "surface:next"],
+    ["Cockpit grid: d is the grid's own", () => surface("cockpit"), "d", "page"],
+    ["Cockpit grid: Enter is the grid's own", () => surface("cockpit"), "Enter", "page"],
+    ["Cockpit grid: Space is the grid's own", () => surface("cockpit"), "Space", "page"],
+    ["Cockpit grid: ArrowDown is the grid's own", () => surface("cockpit"), "ArrowDown", "page"],
+
+    // Hub
+    ["Hub without tabs: ] does nothing, and does not cycle surfaces", hub, "]", "page"],
+    ["Hub without tabs: [ does nothing", hub, "[", "page"],
+    ["Hub without tabs: x does nothing", hub, "x", "page"],
+    ["Hub without tabs: d does nothing", hub, "d", "page"],
+    ["Hub with tabs: ] steps the pane", () => (hub(), hubTabs()), "]", "jarvis:pane-next"],
+    ["Hub with tabs: x closes the tab", () => (hub(), hubTabs()), "x", "jarvis:pane-close"],
+    ["Hub with tabs: d collapses the pane", () => (hub(), hubTabs()), "d", "jarvis:pane-toggle"],
+    ["Hub graph peek: ] stands down", () => (hub(), hubTabs(), set(graphPeekOpenAtom, true)), "]", "page"],
+    ["Hub graph peek: Escape is the peek's", () => (hub(), set(graphPeekOpenAtom, true)), "Escape", "page"],
+    ["Hub graph peek: Shift+G closes it", () => (hub(), set(graphPeekOpenAtom, true)), "Shift:g", "jarvis:graph-peek"],
+    [
+        "Hub graph peek: r stands down",
+        () => (hub(), set(graphPeekOpenAtom, true), present("[data-new-run]")),
+        "r",
+        "page",
+    ],
+    [
+        "Hub plan menu: Escape closes it",
+        () => (hub(), set(trackerMenuAtom, "c1")),
+        "Escape",
+        "jarvis:close-tracker-menu",
+    ],
+    ["Hub plan menu: ] stands down", () => (hub(), hubTabs(), set(trackerMenuAtom, "c1")), "]", "page"],
+    ["Hub: Escape goes home", hub, "Escape", "surface:back-home"],
+    ["Hub: r starts a run", () => (hub(), present("[data-new-run]")), "r", "jarvis:new-run"],
+    ["Hub: r with no New run control", hub, "r", "page"],
+    ["Hub: / focuses the filter", () => (hub(), present("[data-jarvis-brief-filter]")), "/", "jarvis:filter"],
+    ["Hub: / with no filter", hub, "/", "page"],
+    [
+        "Hub: Shift+N starts an initiative",
+        () => (hub(), present("[data-jarvis-new-initiative]")),
+        "Shift:n",
+        "jarvis:new-initiative",
+    ],
+    ["Hub: Enter opens the row", hub, "Enter", "list:activate"],
+    ["Hub: j moves the cursor", hub, "j", "list:next-j"],
+    ["Hub: Space with no peek is the page's", hub, "Space", "page"],
+    ["Hub: Space peeks the row", () => hub({ peek: true }), "Space", "list:peek"],
+    [
+        "graph peek left set on Diff: Escape goes home",
+        () => (surface("files"), set(graphPeekOpenAtom, true)),
+        "Escape",
+        "surface:back-home",
+    ],
+    [
+        "plan menu left set on Diff: Escape goes home",
+        () => (surface("files"), set(trackerMenuAtom, "c1")),
+        "Escape",
+        "surface:back-home",
+    ],
+
+    // the agent's canvas in the Terminal view
+    ["canvas board: [", canvasShown, "[", "agent:canvas-prev"],
+    ["canvas board: ]", canvasShown, "]", "agent:canvas-next"],
+    ["canvas board: m marks", canvasShown, "m", "agent:mark-start"],
+    ["canvas board: c closes", canvasShown, "c", "agent:canvas-close"],
+    ["canvas board: Escape does not leave", canvasShown, "Escape", "page"],
+    ["canvas board: d stands down", canvasShown, "d", "page"],
+    ["canvas board: f stands down", canvasShown, "f", "page"],
+    ["canvas board: a digit stands down", canvasShown, "1", "page"],
+    ["canvas board: j still moves agents", canvasShown, "j", "agent:next-j"],
+    ["canvas marking: m stops", () => (canvasShown(), setMarking(id, true)), "m", "agent:mark-stop"],
+    [
+        "canvas marking: [ stays off, and does not cycle surfaces",
+        () => (canvasShown(), setMarking(id, true)),
+        "[",
+        "page",
+    ],
+    ["canvas not ready: [ does nothing", () => (agent(), canvas(false), setCanvasMode(id, "canvas", 1)), "[", "page"],
+    ["canvas not ready: m does nothing", () => (agent(), canvas(false), setCanvasMode(id, "canvas", 1)), "m", "page"],
+
+    // the agent's canvas as the Rendered view's list tab
+    ["canvas list: [", () => renderedCanvasTab(), "[", "agent:canvas-list-prev"],
+    ["canvas list: m marks in the window", () => renderedCanvasTab(), "m", "agent:canvas-list-mark"],
+    ["canvas list: c closes", () => renderedCanvasTab(), "c", "agent:canvas-close"],
+    ["canvas list: d collapses the pane", () => renderedCanvasTab(), "d", "agent:toggle-workspace"],
+    ["canvas list: f is fullscreen", () => renderedCanvasTab(), "f", "agent:fullscreen"],
+    ["canvas list: Escape does not leave", () => renderedCanvasTab(), "Escape", "page"],
+    ["canvas list with no boards: [ does not cycle surfaces", () => renderedCanvasTab(0), "[", "page"],
+
+    // the Rendered view
+    ["Rendered with no pane: d does nothing", rendered, "d", "page"],
+    ["Rendered: v flips the view", rendered, "v", "agent:toggle-view"],
+    ["Rendered: a digit with no prompt does nothing", rendered, "1", "page"],
+    [
+        "Rendered: a digit presses the permission choice",
+        () => (rendered(), permissionBand(0)),
+        "1",
+        "agent:permission-choice-1",
+    ],
+    ["Rendered: Enter with no ask does nothing", rendered, "Enter", "page"],
+    [
+        "Changes tab: d collapses the pane",
+        () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
+        "d",
+        "agent:toggle-workspace",
+    ],
+    [
+        "Changes tab: Shift+N with no hunk",
+        () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
+        "Shift:n",
+        "page",
+    ],
+    [
+        "Changes tab: Shift+P with no hunk",
+        () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
+        "Shift:p",
+        "page",
+    ],
+    [
+        "Changes tab: Shift+W ignores whitespace",
+        () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
+        "Shift:w",
+        "agent:changes-whitespace",
+    ],
+    ["Terminal: v on an agent with no Rendered view", agent, "v", "page"],
+    ["Terminal: r with nothing to review", agent, "r", "page"],
+    ["a plain terminal: d has no rail", plainTerminal, "d", "page"],
+
+    // the brainstorm's question in the Terminal view
+    [
+        "brainstorm question: a digit picks the answer",
+        () => (agent(), brainstorm(ASKING), present('[data-brainstorm-pane] [data-brainstorm-option="0"]')),
+        "1",
+        "agent:brainstorm-option-1",
+    ],
+    ["brainstorm question: a digit with no row drawn", () => (agent(), brainstorm(ASKING)), "1", "page"],
+    [
+        "brainstorm question: a digit past the answers",
+        () => (agent(), brainstorm(ASKING), permissionBand(3)),
+        "4",
+        "page",
+    ],
+    ["brainstorm question: j moves agents", () => (agent(), brainstorm(ASKING)), "j", "agent:next-j"],
+    ["brainstorm question: Escape at the top does not leave", () => (agent(), brainstorm(ASKING)), "Escape", "page"],
+    [
+        "brainstorm history: Escape closes it",
+        () => (agent(), brainstorm(ASKING), openBrainstormHistory(id, true)),
+        "Escape",
+        "agent:brainstorm-back",
+    ],
+    [
+        "brainstorm design: Escape returns to the question",
+        () => (agent(), brainstorm(ASKING), openBrainstormDesign(id, true)),
+        "Escape",
+        "agent:brainstorm-back",
+    ],
+    ["brainstorm question: b closes", () => (agent(), brainstorm(ASKING)), "b", "agent:brainstorm-close"],
+    ["brainstorm question: o with no board", () => (agent(), brainstorm(ASKING)), "o", "page"],
+    ["brainstorm question: f stands down", () => (agent(), brainstorm(ASKING)), "f", "page"],
+    ["brainstorm question: d stands down", () => (agent(), brainstorm(ASKING)), "d", "page"],
+    [
+        "a subagent over the brainstorm history: Escape leaves the subagent",
+        () => (agent(), brainstorm(ASKING), openBrainstormHistory(id, true), subagent()),
+        "Escape",
+        "subagent:back",
+    ],
+    [
+        "a shell task over the brainstorm history: Escape closes the peek",
+        () => (agent(), brainstorm(ASKING), openBrainstormHistory(id, true), shellTask()),
+        "Escape",
+        "shelltask:back",
+    ],
+
+    // the brainstorm as the Rendered view's tab
+    [
+        "brainstorm tab: a digit picks the answer",
+        () => (renderedBrainstormTab(), present('[data-brainstorm-pane] [data-brainstorm-option="0"]')),
+        "1",
+        "agent:brainstorm-option-1",
+    ],
+    [
+        "brainstorm tab: an answer's digit with no row drawn",
+        () => (renderedBrainstormTab(), permissionBand(0)),
+        "1",
+        "page",
+    ],
+    [
+        "brainstorm tab: a digit past the answers presses the permission choice",
+        () => (renderedBrainstormTab(), permissionBand(3)),
+        "4",
+        "agent:permission-choice-4",
+    ],
+
+    // the builder check's review
+    ["review: j moves the review cursor", () => (agent(), brainstorm(CHECKED)), "j", "agent:brainstorm-review-next"],
+    ["review: k moves the review cursor", () => (agent(), brainstorm(CHECKED)), "k", "agent:brainstorm-review-prev"],
+    ["review: ArrowDown stands down", () => (agent(), brainstorm(CHECKED)), "ArrowDown", "page"],
+    ["review: ArrowRight still moves agents", () => (agent(), brainstorm(CHECKED)), "ArrowRight", "agent:next"],
+    ["review: Enter with no cursor row", () => (agent(), brainstorm(CHECKED)), "Enter", "page"],
+    [
+        "review: Enter opens the cursor row",
+        () => (agent(), brainstorm(CHECKED), setReviewCursor(id, "grain")),
+        "Enter",
+        "agent:brainstorm-review-open",
+    ],
+    [
+        "review: a focused button keeps Enter",
+        () => (agent(), brainstorm(CHECKED), setReviewCursor(id, "grain"), buttonFocused()),
+        "Enter",
+        "page",
+    ],
+    ["review: y with no cursor row", () => (agent(), brainstorm(CHECKED)), "y", "page"],
+    ["review: u with no cursor row", () => (agent(), brainstorm(CHECKED)), "u", "page"],
+
+    // the kickoff on the Initiative tab
+    [
+        "kickoff: a digit picks the answer",
+        () => (kickoff(), present('[data-kickoff-tab] [data-kickoff-option="0"]')),
+        "1",
+        "agent:kickoff-option-1",
+    ],
+    ["kickoff: an answer's digit with no row drawn", () => (kickoff(), permissionBand(0)), "1", "page"],
+    [
+        "kickoff: a digit past the answers presses the permission choice",
+        () => (kickoff(), permissionBand(3)),
+        "4",
+        "agent:permission-choice-4",
+    ],
+
+    // the code peek with focus in it
+    [
+        "code peek: Escape closes it",
+        () => (agent(), set(codePeekFocusedAtom, true), typing()),
+        "Escape",
+        "codepeek:close",
+    ],
+    [
+        "code peek: Enter opens it in Code",
+        () => (agent(), set(codePeekFocusedAtom, true), typing()),
+        "Enter",
+        "codepeek:open",
+    ],
+    [
+        "code peek, not editing: Escape closes it",
+        () => (agent(), set(codePeekFocusedAtom, true)),
+        "Escape",
+        "codepeek:close",
+    ],
+    [
+        "code peek, not editing: Enter opens it",
+        () => (agent(), set(codePeekFocusedAtom, true)),
+        "Enter",
+        "codepeek:open",
+    ],
+    [
+        "code peek over a subagent: Escape closes the peek",
+        () => (agent(), subagent(), set(codePeekFocusedAtom, true)),
+        "Escape",
+        "codepeek:close",
+    ],
+    [
+        "code peek over the review: Enter opens it",
+        () => (agent(), brainstorm(CHECKED), setReviewCursor(id, "grain"), set(codePeekFocusedAtom, true)),
+        "Enter",
+        "codepeek:open",
+    ],
+    [
+        "code peek left set on Diff: Escape goes home",
+        () => (surface("files"), set(codePeekFocusedAtom, true)),
+        "Escape",
+        "surface:back-home",
+    ],
+
+    // a subagent's or shell task's peek
+    ["subagent: Escape returns to the parent", () => (agent(), subagent()), "Escape", "subagent:back"],
+    ["subagent: Escape from the terminal", () => (agent(), subagent(), typing()), "Escape", "subagent:back"],
+    [
+        "subagent: a row rename keeps Escape",
+        () => (agent(), subagent(), set(renamingRowAtom, "r1"), typing()),
+        "Escape",
+        "page",
+    ],
+    ["subagent over Rendered: v stands down", () => (rendered(), subagent()), "v", "page"],
+    ["shell task: Escape closes the peek", () => (agent(), shellTask()), "Escape", "shelltask:back"],
+    ["agent at rest: Escape goes back", agent, "Escape", "agent:back"],
+
+    // the Run tab's graph
+    ["Run graph in Focus: Escape returns to Lanes", () => runGraph("focus"), "Escape", "agent:graph-lanes"],
+    ["Run graph in Lanes: Escape goes back", () => runGraph("lanes"), "Escape", "agent:back"],
+    ["Run graph in Focus: a field keeps Escape", () => (runGraph("focus"), typing()), "Escape", "page"],
+
+    // Diff
+    ["compare: Escape leaves compare", compare, "Escape", "files:exit-compare"],
+    ["compare with filters: Escape leaves compare", () => (compare(), filtered()), "Escape", "files:exit-compare"],
+    ["compare: c changes the refs", () => (compare(), present("[data-ref-pair]")), "c", "files:change-refs"],
+    [
+        "compare: c with no ref pair does not compare again",
+        () => (compare(), present('[data-range-chip="compare"]')),
+        "c",
+        "page",
+    ],
+    ["compare: Tab with no other side", compare, "Tab", "page"],
+    ["compare: / has no filter", () => (compare(), present("[data-history-filter]")), "/", "page"],
+    ["compare: Shift+G has no graph", compare, "Shift:g", "page"],
+    ["compare: Shift+S with no repository", compare, "Shift:s", "page"],
+    ["filters: Escape clears them", filtered, "Escape", "files:clear-filters"],
+    ["Diff: Escape goes home", () => surface("files"), "Escape", "surface:back-home"],
+    ["Diff: c compares", () => (surface("files"), present('[data-range-chip="compare"]')), "c", "files:compare"],
+    ["Diff: / filters", () => (surface("files"), present("[data-history-filter]")), "/", "files:filter"],
+    ["Diff: Shift+G toggles the graph", () => surface("files"), "Shift:g", "files:toggle-graph"],
+    ["Diff: Shift+W ignores whitespace", () => surface("files"), "Shift:w", "files:toggle-whitespace"],
+    ["Diff: Shift+N with no editor", () => surface("files"), "Shift:n", "page"],
+    ["Diff: v with no open file", () => surface("files"), "v", "page"],
+    ["Diff: n with no list", () => surface("files"), "n", "page"],
+    ["Diff: p with no list", () => surface("files"), "p", "page"],
+    ["Diff: m with no editor", () => surface("files"), "m", "page"],
+    ["Diff: g g is the top of history", () => surface("files"), "g g", "files:top"],
+
+    // Usage
+    ["Usage drilled: Escape goes back a step", usageDrilled, "Escape", "usage:back"],
+    [
+        "Usage at All: Escape goes home",
+        () => (usageDrilled(), set(usageWorkScopeAtom, "all")),
+        "Escape",
+        "surface:back-home",
+    ],
+    [
+        "Usage on another lens: Escape goes home",
+        () => (usageDrilled(), set(usageLensAtom, "provider")),
+        "Escape",
+        "surface:back-home",
+    ],
+    [
+        "Usage drill left set on Diff: Escape goes home",
+        () => (usageDrilled(), surface("files")),
+        "Escape",
+        "surface:back-home",
+    ],
+
+    // Boards
+    ["board owning Escape: Escape clears it", boardOwnsEscape, "Escape", "boards:clear"],
+    ["Boards: Escape goes home", () => surface("boards"), "Escape", "surface:back-home"],
+
+    // Sessions, Code, Setup
+    ["Sessions: / searches", () => (surface("sessions"), present("[data-sessions-search]")), "/", "sessions:search"],
+    ["Sessions: / with no search box", () => surface("sessions"), "/", "page"],
+    ["Code tree: j with no rows", () => (surface("code"), set(codeTreeFocusedAtom, true)), "j", "page"],
+    ["Code tree: Enter with no rows", () => (surface("code"), set(codeTreeFocusedAtom, true)), "Enter", "page"],
+    ["Memory: j with no rows", () => surface("setup"), "j", "page"],
+    ["Memory: x with no rows", () => surface("setup"), "x", "page"],
+    ["Memory: u with no line", () => surface("setup"), "u", "page"],
+];
+
+describe("dispatcher equivalence table", () => {
+    beforeEach(() => {
+        id = `eq-${++seq}`;
+        vi.stubGlobal("window", {
+            addEventListener() {},
+            removeEventListener() {},
+            getSelection: () => null,
+            requestAnimationFrame: () => 0,
+        });
+        vi.stubGlobal("document", doc);
+        model = makeModel();
+        registerAll();
+        unbind = initKeybindingDispatcher(model);
+    });
+
+    afterEach(() => {
+        if (globalStore.get(activeLeaderAtom) != null) {
+            handleWaveEvent(keyEvent("Escape"));
+        }
+        unbind();
+        cleanups.splice(0).forEach((f) => f());
+        dom.clear();
+        doc.activeElement = null;
+        detachBrainstorm(id);
+        detachCanvas(id);
+        globalStore.set(workspaceAtom(HUB_PANE) as PrimitiveAtom<WorkspaceState>, EMPTY_WORKSPACE);
+        set(bindingsAtom, []);
+        set(cockpitZoomAtom, null);
+        set(graphPeekOpenAtom, false);
+        set(trackerMenuAtom, null);
+        set(escapeMenusOpenAtom, 0);
+        set(petPeekOpenAtom, false);
+        set(finalShotsViewerOpenAtom, false);
+        set(resmonOpenAtom, false);
+        set(contextMenuAtom, null);
+        set(canvasWindowAtom, null);
+        set(codePeekFocusedAtom, false);
+        set(codeTreeFocusedAtom, false);
+        set(focusSubagentAtom, null);
+        set(shellTaskPeekAtom, null);
+        set(renamingRowAtom, null);
+        set(diffScopeAtom, null);
+        set(historyFiltersAtom, NO_FILTERS);
+        set(usageLensAtom, "provider");
+        set(usageWorkScopeAtom, "all");
+        set(usageWorkItemAtom, null);
+        set(listNavAtom, null);
+        set(dagModalStateAtom, null);
+        set(docReviewAtom, null);
+        set(terminalFullscreenAtom, false);
+        set(railVisibleAtom, true);
+        set(ignoreWsAtom, false);
+        set(effortDetailAtom, new Map());
+        set(boardOwnsEscapeAtom, false);
+        vi.unstubAllGlobals();
+    });
+
+    it.each(ROWS)("%s", (_name, arrange, keys, want) => {
+        arrange();
+        expect(press(keys)).toBe(want);
+    });
+});
