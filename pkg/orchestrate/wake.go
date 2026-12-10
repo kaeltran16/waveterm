@@ -702,9 +702,16 @@ func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
 // leadHistoryKinds are the rows only a run that has had a lead holds: one started, woken or given up on.
 var leadHistoryKinds = []string{waveobj.RunEventKindLeadLaunched, waveobj.RunEventKindLeadWoken, waveobj.RunEventKindLeadWakeFailed}
 
-// hadLead reports a run whose stored rows show a lead, so a run naming no lead tab lost it rather than awaits
-// its first. A failed read keeps the run waiting: failing it on a read error would end a run that may be fine.
+// hadLead reports a run that has started a lead, so a run naming no lead tab lost it rather than awaits its first.
+// The run's LeadSessionIds is the record: it is never pruned and is filled before a relaunch can clear the tab.
+// Lead rows are the fallback for runs stored before that field was filled. A failed read keeps the run waiting:
+// failing it on a read error would end a run that may be fine.
 func hadLead(ctx context.Context, channelId, runId string) bool {
+	if run, err := wstore.GetRun(ctx, channelId, runId); err != nil {
+		log.Printf("run %s: reading its lead sessions: %v", runId, err)
+	} else if len(run.LeadSessionIds) > 0 {
+		return true
+	}
 	rows, err := wstore.QueryRunEventsByKind(ctx, channelId, runId, leadHistoryKinds, 1)
 	if err != nil {
 		log.Printf("run %s: reading its lead rows: %v", runId, err)
