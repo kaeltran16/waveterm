@@ -66,8 +66,11 @@ import { changesAtAtom, changesPatchAtom } from "@/app/view/agents/workspacechan
 import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
     closeWorkspaceTab,
+    keyboardSideAtom,
     openWorkspaceTab,
+    setKeyboardSide,
     setWorkspaceCollapsed,
+    setWorkspaceExpanded,
     stepWorkspace,
     workspaceAtom,
 } from "@/app/view/agents/workspacestore";
@@ -210,10 +213,7 @@ describe("layer placement", () => {
         [
             "pane",
             [
-                /^jarvis:pane-/,
-                /^cockpit:zoom-tab-/,
-                "cockpit:zoom-pane",
-                "agent:toggle-workspace",
+                /^pane:/,
                 /^agent:changes-/,
                 "agent:graph-lanes",
                 /^agent:kickoff-option-/,
@@ -323,45 +323,7 @@ describe("ctrlCReachesSession", () => {
     });
 });
 
-describe("surface switch [ / ]", () => {
-    it("cycles SURFACE_ORDER forward/back with wrap", () => {
-        const model = { surfaceAtom: atom<SurfaceKey>("cockpit") } as any;
-        const bindings = buildGlobalBindings(model);
-        const next = bindings.find((b) => b.id === "surface:next")!;
-        const prev = bindings.find((b) => b.id === "surface:prev")!;
-        expect(next.keys).toBe("]");
-        expect(prev.keys).toBe("[");
-
-        next.run(ctx()); // cockpit -> jarvis
-        expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
-
-        globalStore.set(model.surfaceAtom, "sessions");
-        next.run(ctx()); // sessions -> boards
-        expect(globalStore.get(model.surfaceAtom)).toBe("boards");
-
-        globalStore.set(model.surfaceAtom, SURFACE_ORDER[SURFACE_ORDER.length - 1]);
-        next.run(ctx()); // wrap forward to first
-        expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[0]);
-
-        prev.run(ctx()); // wrap back to last
-        expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[SURFACE_ORDER.length - 1]);
-    });
-
-    it("enters the cycle gracefully from a surface not in SURFACE_ORDER (settings)", () => {
-        const model = { surfaceAtom: atom<SurfaceKey>("settings") } as any;
-        const bindings = buildGlobalBindings(model);
-        bindings.find((b) => b.id === "surface:next")!.run(ctx("settings"));
-        expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[0]);
-    });
-
-    it("switch bindings are suppressed while typing / modal open", () => {
-        const model = { surfaceAtom: atom<SurfaceKey>("cockpit") } as any;
-        const next = buildGlobalBindings(model).find((b) => b.id === "surface:next")!;
-        expect(next.when!({ surface: "cockpit", editable: true, modalOpen: false, leader: null })).toBe(false);
-        expect(next.when!({ surface: "cockpit", editable: false, modalOpen: true, leader: null })).toBe(false);
-        expect(next.when!(ctx())).toBe(true);
-    });
-
+describe("surface keys", () => {
     it("binds nothing to g r", () => {
         const model = { surfaceAtom: atom<SurfaceKey>("cockpit") } as any;
         expect(buildGlobalBindings(model).find((x) => x.keys === "g r")).toBeUndefined();
@@ -718,9 +680,7 @@ describe("jarvis surface bindings", () => {
 
     it("suppresses the surface keys while the graph peek owns the surface", () => {
         globalStore.set(graphPeekOpenAtom, true);
-        for (const id of ["jarvis:new-run", "jarvis:pane-next", "jarvis:pane-close"]) {
-            expect(byId(id).when!(jarvisCtx)).toBe(false);
-        }
+        expect(byId("jarvis:new-run").when!(jarvisCtx)).toBe(false);
         globalStore.set(graphPeekOpenAtom, false);
         expect(byId("jarvis:new-run").when!(jarvisCtx)).toBe(true);
     });
@@ -1453,11 +1413,6 @@ describe("agent canvas mode keys", () => {
         }
     });
 
-    it("the surface switch still works on other surfaces while an agent is in canvas mode", () => {
-        setCanvasMode("a1", "canvas", 1);
-        expect(active("surface:next", { ...nav, surface: "sessions" })).toBe(true);
-    });
-
     it("board keys wait for the board to load", () => {
         setCanvasMode("a1", "canvas", 1);
         updateCanvas("a1", (s) => ({ ...s, status: "probing" }));
@@ -1502,7 +1457,6 @@ describe("agent canvas mode keys", () => {
         setCanvasMode("a1", "canvas", 1);
         globalStore.set(model.focusIdAtom, "a2");
         expect(active("agent:toggle-rail")).toBe(true);
-        expect(active("surface:next")).toBe(true);
         expect(active("agent:canvas-close")).toBe(false);
         expect(getCanvas("a1")!.mode).toBe("canvas");
     });
@@ -2018,38 +1972,6 @@ describe("global bindings", () => {
         vi.mocked(launchPiTab).mockClear();
     });
 
-    describe("surface cycle", () => {
-        const last = SURFACE_ORDER[SURFACE_ORDER.length - 1];
-
-        it("enters from an unlisted surface at the end the direction points away from", () => {
-            const { model, find } = build("settings");
-            find("surface:prev").run(ctx("settings"));
-            expect(globalStore.get(model.surfaceAtom)).toBe(last);
-            globalStore.set(model.surfaceAtom, "settings");
-            find("surface:next").run(ctx("settings"));
-            expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[0]);
-        });
-
-        it("steps one place from a listed surface, in the middle of the order", () => {
-            const { model, find } = build(SURFACE_ORDER[1]);
-            find("surface:next").run(ctx());
-            expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[2]);
-            globalStore.set(model.surfaceAtom, SURFACE_ORDER[1]);
-            find("surface:prev").run(ctx());
-            expect(globalStore.get(model.surfaceAtom)).toBe(SURFACE_ORDER[0]);
-        });
-
-        it("both switches stand down while typing, under a modal and in the agent's canvas, and are live otherwise", () => {
-            const { find } = build();
-            for (const id of ["surface:next", "surface:prev"]) {
-                const b = find(id);
-                expect(b.when!(at("cockpit")), id).toBe(true);
-                expect(b.when!(at("cockpit", { editable: true })), id).toBe(false);
-                expect(b.when!(at("cockpit", { modalOpen: true })), id).toBe(false);
-            }
-        });
-    });
-
     it("binds Ctrl+1..n to each surface in rail order, hidden from the palette", () => {
         const { model, bindings } = build();
         const chords = bindings.filter((b) => /^Ctrl:\d$/.test(b.keys));
@@ -2270,33 +2192,34 @@ describe("Jarvis keys, the surface's own controls", () => {
 
     describe("Hub's pane", () => {
         const hub = () => globalStore.get(workspaceAtom(HUB_PANE));
+        const paneKey = (id: string) => buildGlobalBindings(stubModel()).find((b) => b.id === id)!;
         // History, then a run, shown
         const aRun = () => openHubTab({ kind: "run", runId: "r1", view: "tasks" });
 
+        afterEach(() => setKeyboardSide(null));
+
         it.each([
-            ["jarvis:pane-next", "]", "history"],
-            ["jarvis:pane-prev", "[", "history"],
+            ["pane:next", "]", "history"],
+            ["pane:prev", "[", "history"],
         ])("%s (%s) steps Hub's tabs, wrapping, to %s", (id, keys, active) => {
             aRun();
-            expect(find(id).keys).toBe(keys);
-            expect(find(id).run(jarvis)).toBeUndefined();
+            expect(paneKey(id).keys).toBe(keys);
+            expect(paneKey(id).run(jarvis)).toBeUndefined();
             expect(hub().active).toBe(active);
         });
 
-        it("x closes the shown tab, and passes the key on History, which never closes", () => {
+        it("x closes the shown tab, and declines on History, which never closes", () => {
             aRun();
-            const close = find("jarvis:pane-close");
-            expect(close.keys).toBe("x");
+            const close = paneKey("pane:close");
             expect(close.run(jarvis)).toBeUndefined();
             expect(hub().active).toBe("history");
-            expect(close.run(jarvis)).toBe(TO_PAGE);
+            expect(close.run(jarvis)).toBe(false);
             expect(hub().tabs).toEqual([{ kind: "history" }]);
         });
 
         it("d collapses the pane to its strip and restores it", () => {
             aRun();
-            const d = find("jarvis:pane-toggle");
-            expect(d.keys).toBe("d");
+            const d = paneKey("pane:toggle");
             d.run(jarvis);
             expect(hub().collapsed).toBe(true);
             d.run(jarvis);
@@ -2307,32 +2230,46 @@ describe("Jarvis keys, the surface's own controls", () => {
         it("narrow, d and a step expand the pane over the index, and d returns it to the strip", () => {
             aRun();
             setHubNarrow(true);
-            find("jarvis:pane-toggle").run(jarvis);
+            paneKey("pane:toggle").run(jarvis);
             expect(hub().expanded).toBe(true);
-            find("jarvis:pane-toggle").run(jarvis);
+            paneKey("pane:toggle").run(jarvis);
             expect(hub().expanded).toBe(false);
-            find("jarvis:pane-next").run(jarvis);
+            paneKey("pane:next").run(jarvis);
             expect(hub().expanded).toBe(true);
         });
 
         it("leaves an agent's pane alone", () => {
             aRun();
             openWorkspaceTab("agent-1", { kind: "run", runId: "r9", view: "tasks" });
-            find("jarvis:pane-close").run(jarvis);
-            find("jarvis:pane-next").run(jarvis);
+            paneKey("pane:close").run(jarvis);
+            paneKey("pane:next").run(jarvis);
             expect(globalStore.get(workspaceAtom("agent-1")).active).toBe("run:r9");
             closeWorkspaceTab("agent-1", "run:r9");
         });
 
-        it.each(["jarvis:pane-next", "jarvis:pane-prev", "jarvis:pane-close", "jarvis:pane-toggle"])(
-            "%s stands down while a plan menu is open",
-            (id) => {
-                globalStore.set(trackerMenuAtom, "menu-1");
-                expect(find(id).when!(jarvis)).toBe(false);
-                globalStore.set(trackerMenuAtom, null);
-                expect(find(id).when!(jarvis)).toBe(true);
-            }
-        );
+        it("l moves the keyboard to the pane and h back to the index, letting go of a control focused in the side left", () => {
+            aRun();
+            const blur = vi.fn();
+            const inPane = { blur, closest: (sel: string) => (sel === "[data-workspace-pane]" ? {} : null) };
+            vi.stubGlobal("document", { activeElement: null, body: {} });
+            expect(paneKey("pane:to-pane").run(jarvis)).toBeUndefined();
+            expect(globalStore.get(keyboardSideAtom)).toBe(HUB_PANE);
+            vi.stubGlobal("document", { activeElement: inPane, body: {} });
+            expect(paneKey("pane:to-left").run(jarvis)).toBeUndefined();
+            expect(globalStore.get(keyboardSideAtom)).toBeNull();
+            expect(blur).toHaveBeenCalledOnce();
+        });
+
+        it("Esc on the pane side returns the keyboard to the index, and narrow returns the pane to its strip", () => {
+            aRun();
+            setHubNarrow(true);
+            paneKey("pane:toggle").run(jarvis);
+            vi.stubGlobal("document", { activeElement: null, body: {} });
+            expect(paneKey("pane:return").when!(jarvis)).toBe(true);
+            paneKey("pane:return").run(jarvis);
+            expect(hub().expanded).toBe(false);
+            expect(paneKey("pane:return").when!(jarvis)).toBe(false);
+        });
     });
 
     describe("chunk moves", () => {
@@ -2440,13 +2377,15 @@ describe("Agent keys, stepping and toggles", () => {
     describe("d in the Rendered view", () => {
         // a claude agent with a block renders; the stub roster's "a" does not, so it keeps the rail
         const renderable = () => {
-            const { model, find } = build("r");
+            const { model } = build("r");
             globalStore.set(model.agentsAtom, [{ id: "r", state: "idle", agent: "claude", blockId: "blk-r" }]);
             globalStore.set(viewModeAtom("r"), "rendered");
+            const all = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
+            const find = (id: string) => all.find((b) => b.id === id)!;
             return {
                 model,
                 find,
-                d: () => ["agent:toggle-rail", "agent:toggle-workspace"].filter((id) => find(id).when!(nav)),
+                d: () => ["agent:toggle-rail", "pane:toggle"].filter((id) => find(id).when!(nav)),
             };
         };
 
@@ -2463,11 +2402,11 @@ describe("Agent keys, stepping and toggles", () => {
         it("collapses and restores the pane with tabs open, and leaves the rail alone", () => {
             const { find, d } = renderable();
             openWorkspaceTab("r", { kind: "changes", selected: null });
-            expect(d()).toEqual(["agent:toggle-workspace"]);
+            expect(d()).toEqual(["pane:toggle"]);
             const rail = globalStore.get(railVisibleAtom);
-            find("agent:toggle-workspace").run(nav);
+            find("pane:toggle").run(nav);
             expect(globalStore.get(workspaceAtom("r")).collapsed).toBe(true);
-            find("agent:toggle-workspace").run(nav);
+            find("pane:toggle").run(nav);
             expect(globalStore.get(workspaceAtom("r")).collapsed).toBe(false);
             expect(globalStore.get(railVisibleAtom)).toBe(rail);
         });
@@ -2704,7 +2643,7 @@ describe("Agent keys, stepping and toggles", () => {
             const { model } = build("r");
             globalStore.set(model.agentsAtom, [{ id: "r", state: "idle", agent: "claude", blockId: "blk-r" }]);
             globalStore.set(viewModeAtom("r"), "rendered");
-            const all = buildAgentBindings(model);
+            const all = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
             const find = (id: string) => all.find((b) => b.id === id)!;
             const claiming = (key: string, c: KeyContext = nav) =>
                 availableBindings(all, c)
@@ -2721,6 +2660,7 @@ describe("Agent keys, stepping and toggles", () => {
             }
             detachBrainstorm("r");
             detachCanvas("r");
+            setKeyboardSide(null);
             vi.unstubAllGlobals();
         });
 
@@ -2776,19 +2716,23 @@ describe("Agent keys, stepping and toggles", () => {
             for (const n of [1, 2, 3, 4]) {
                 expect(claiming(String(n))).toEqual([`agent:brainstorm-option-${n}`]);
             }
-            expect(claiming("5")).toEqual(["agent:permission-choice-5"]);
-            expect(claiming("d")).toEqual(["agent:toggle-workspace"]);
+            // the permission prompt is docked under the transcript, so its digits are the left side's
+            expect(claiming("5")).toEqual([]);
+            expect(claiming("d")).toEqual(["pane:toggle"]);
             expect(claiming("b")).toEqual(["agent:brainstorm-close"]);
             for (const key of ["a", "c"]) {
                 expect(claiming(key), key).toEqual([]);
             }
-            // the tab hidden behind another, or the pane collapsed: the digits go back to the permission prompt
+            // the tab hidden behind another, or the pane collapsed: the answer digits stand down, and from the left side
+            // the digits are the permission prompt's
             openWorkspaceTab("r", { kind: "changes", selected: null });
+            expect(claiming("1")).toEqual([]);
+            setKeyboardSide(null);
             expect(claiming("1")).toEqual(["agent:permission-choice-1"]);
-            expect(claiming("d")).toEqual(["agent:toggle-workspace"]);
+            expect(claiming("d")).toEqual(["pane:toggle"]);
             setWorkspaceCollapsed("r", true);
             expect(claiming("4")).toEqual(["agent:permission-choice-4"]);
-            expect(claiming("d")).toEqual(["agent:toggle-workspace"]);
+            expect(claiming("d")).toEqual(["pane:toggle"]);
         });
 
         it("answers past the fourth take their digits up to 9", () => {
@@ -2813,13 +2757,17 @@ describe("Agent keys, stepping and toggles", () => {
             }
         });
 
-        it("Esc steps back in the shown tab, and otherwise leaves it alone as the center pane's does", () => {
+        it("Esc steps back in the shown tab, else returns the keyboard left, where it is the transcript's back", () => {
             const { claiming } = rendered();
             attachBrainstorm("r", { topic: "bs", cwd: "/p" }, 0);
             updateBrainstorm("r", (s) => ({ ...s, file: asking(["A", "B"]) }));
             openWorkspaceTab("r", { kind: "brainstorm" });
-            expect(claiming("Escape")).toEqual([]);
+            expect(claiming("Escape")).toEqual(["pane:return"]);
+            setKeyboardSide(null);
+            expect(claiming("Escape")).toEqual(["agent:back"]);
             openBrainstormDesign("r", true);
+            expect(claiming("Escape")).toEqual(["agent:back"]);
+            setKeyboardSide("r");
             expect(claiming("Escape")).toEqual(["agent:brainstorm-back"]);
             closeWorkspaceTab("r", "brainstorm");
             expect(claiming("Escape")).toEqual(["agent:back"]);
@@ -2845,21 +2793,23 @@ describe("Agent keys, stepping and toggles", () => {
                 find(ids[0]).run(nav);
             };
 
-            it("[ and ] move the selection through the boards, wrapping, with no All among them", () => {
+            it("j and k move the selection through the boards, wrapping, with no All among them", () => {
                 const { claiming, find } = withList();
-                press(claiming, find, "]");
+                press(claiming, find, "j");
                 expect(getCanvas("r")!.board).toBe("States.dc.html");
-                press(claiming, find, "]");
-                press(claiming, find, "]");
+                press(claiming, find, "j");
+                press(claiming, find, "ArrowDown");
                 expect(getCanvas("r")).toMatchObject({ board: "Main.dc.html", all: false });
-                press(claiming, find, "[");
+                press(claiming, find, "k");
                 expect(getCanvas("r")!.board).toBe("Cards.dc.html");
+                press(claiming, find, "ArrowUp");
+                expect(getCanvas("r")!.board).toBe("States.dc.html");
                 expect(globalStore.get(canvasWindowAtom)).toBeNull();
             });
 
             it("m opens the window on the selected board with marking on", () => {
                 const { claiming, find } = withList();
-                press(claiming, find, "]");
+                press(claiming, find, "j");
                 press(claiming, find, "m");
                 expect(globalStore.get(canvasWindowAtom)).toBe("r");
                 expect(getCanvas("r")).toMatchObject({
@@ -2880,17 +2830,15 @@ describe("Agent keys, stepping and toggles", () => {
 
             it("stand down under the open window, with the tab hidden, and while the canvas is not served", () => {
                 const { claiming } = withList();
-                const keys = ["m", "[", "]"];
-                expect(keys.map((k) => claiming(k, { ...nav, modalOpen: true }))).toEqual([[], [], []]);
+                const keys = ["m", "k", "j"];
+                const listClaims = (c?: KeyContext) =>
+                    keys.map((k) => claiming(k, c).filter((id) => id.startsWith("agent:canvas")));
+                expect(listClaims({ ...nav, modalOpen: true })).toEqual([[], [], []]);
                 updateCanvas("r", (s) => ({ ...s, status: "server-down" }));
-                expect(keys.map((k) => claiming(k))).toEqual([[], [], []]);
+                expect(listClaims()).toEqual([[], [], []]);
                 updateCanvas("r", (s) => ({ ...s, status: "ready" }));
                 openWorkspaceTab("r", { kind: "changes", selected: null });
-                expect(keys.map((k) => claiming(k).filter((id) => id.startsWith("agent:canvas")))).toEqual([
-                    [],
-                    [],
-                    [],
-                ]);
+                expect(listClaims()).toEqual([[], [], []]);
             });
         });
 
@@ -2911,12 +2859,12 @@ describe("Agent keys, stepping and toggles", () => {
             };
             const kinds = () => tabs().tabs.map((t) => t.kind);
 
-            it("with the Canvas tab shown, ] and [ move the list and m opens the window marking", () => {
+            it("with the Canvas tab shown, j and k move the list and m opens the window marking", () => {
                 const { claiming, find } = both();
-                expect(claiming("]")).toEqual(["agent:canvas-list-next"]);
+                expect(claiming("j")).toEqual(["agent:canvas-list-next"]);
                 find("agent:canvas-list-next").run(nav);
                 expect(getCanvas("r")!.board).toBe("States.dc.html");
-                find(claiming("[")[0]).run(nav);
+                find(claiming("k")[0]).run(nav);
                 expect(getCanvas("r")!.board).toBe("Main.dc.html");
                 expect(claiming("m")).toEqual(["agent:canvas-list-mark"]);
                 find("agent:canvas-list-mark").run(nav);
@@ -3889,12 +3837,15 @@ describe("the Cockpit's zoomed view", () => {
         openWorkspaceTab(ZOOMED, { kind: "run", runId: "r1", view: "tasks" });
         openWorkspaceTab(ZOOMED, { kind: "docs", selected: null });
         openWorkspaceTab(ZOOMED, { kind: "run", runId: "r1", view: "tasks" });
+        // the zoom's tabs join without moving the keyboard, which stays on the transcript
+        setKeyboardSide(null);
     });
 
     afterEach(() => {
         globalStore.set(cockpitZoomAtom, null);
         closeWorkspaceTab(ZOOMED, "run:r1");
         closeWorkspaceTab(ZOOMED, "docs");
+        vi.unstubAllGlobals();
     });
 
     it("] and [ step the pane's tabs, wrapping, and leave the surface", () => {
@@ -3920,11 +3871,45 @@ describe("the Cockpit's zoomed view", () => {
         expect(ws().collapsed).toBe(false);
     });
 
-    it("passes [ ] and d on when the session has no pane", () => {
+    it("x closes the shown tab, and the next shown one after it", () => {
+        expect(press("x")).toBe("pane:close");
+        expect(ws().tabs.map((t) => t.kind)).toEqual(["docs"]);
+        press("x");
+        expect(ws().tabs).toEqual([]);
+        expect(press("x")).toBeNull();
+    });
+
+    it("passes [ ] x and d on when the session has no pane", () => {
         closeWorkspaceTab(ZOOMED, "run:r1");
         closeWorkspaceTab(ZOOMED, "docs");
-        expect([press("]"), press("["), press("d")]).toEqual([null, null, null]);
+        expect([press("]"), press("["), press("x"), press("d")]).toEqual([null, null, null, null]);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+    });
+
+    it("l puts the keyboard on the pane; Esc there returns it to the transcript, focus on the host, and the next Esc leaves the zoom", () => {
+        const focus = vi.fn();
+        const surface = { focus };
+        const inPane = { closest: (sel: string) => (sel === "[data-workspace-pane]" ? {} : null) };
+        vi.stubGlobal("document", { activeElement: null, body: {}, querySelector: () => surface });
+        expect(press("l")).toBe("pane:to-pane");
+        expect(globalStore.get(keyboardSideAtom)).toBe(ZOOMED);
+        vi.stubGlobal("document", {
+            activeElement: inPane,
+            body: {},
+            querySelector: (sel: string) => (sel === "[data-cockpit-surface]" ? surface : null),
+        });
+        expect(press("Escape")).toBe("pane:return");
+        expect(globalStore.get(keyboardSideAtom)).toBeNull();
+        expect(focus).toHaveBeenCalledOnce();
+        expect(press("Escape")).toBe("cockpit:zoom-back");
+    });
+
+    it("Esc from an expanded pane restores it and returns the keyboard to the transcript", () => {
+        setWorkspaceExpanded(ZOOMED, true);
+        expect(press("Escape")).toBe("pane:return");
+        expect(ws().expanded).toBe(false);
+        expect(globalStore.get(keyboardSideAtom)).toBeNull();
+        expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
     });
 
     it("Esc returns to the grid", () => {
@@ -3936,20 +3921,6 @@ describe("the Cockpit's zoomed view", () => {
         const typing = { ...ctx(), editable: true };
         expect([press("Escape", typing), press("Enter", typing)]).toEqual([null, null]);
         expect(globalStore.get(cockpitZoomAtom)).toBe(ZOOMED);
-    });
-
-    it("[ ] cycle surfaces when nothing is zoomed", () => {
-        globalStore.set(cockpitZoomAtom, null);
-        press("]");
-        expect(globalStore.get(model.surfaceAtom)).not.toBe("cockpit");
-        expect(ws().active).toBe("run:r1");
-    });
-
-    it("[ ] cycle surfaces on another surface while a zoom is kept", () => {
-        globalStore.set(model.surfaceAtom, "agent");
-        press("]", ctx("agent"));
-        expect(globalStore.get(model.surfaceAtom)).not.toBe("agent");
-        expect(ws().active).toBe("run:r1");
     });
 });
 

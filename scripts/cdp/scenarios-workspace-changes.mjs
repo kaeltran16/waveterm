@@ -156,10 +156,12 @@ const LIB = `
     const click = (sel) => tab()?.querySelector(sel)?.click();
     const pressed = () => tab()?.querySelector("[data-changes-ignore-ws]")?.getAttribute("aria-pressed");
     // Shift+<letter> with focus on the surface wrapper, outside every field, as agent-keys presses keys: CDP
-    // Input.dispatchKeyEvent often never reaches the WebView
+    // Input.dispatchKeyEvent often never reaches the WebView. A tab's keys act with the keyboard on the pane, so l
+    // puts it there first (nothing, once it is there)
     const press = async (letter) => {
         const wrap = document.querySelector("[data-cockpit-surface-wrap]");
         wrap.focus();
+        wrap.dispatchEvent(new KeyboardEvent("keydown", { key: "l", code: "KeyL", bubbles: true, cancelable: true }));
         const key = letter.toUpperCase();
         wrap.dispatchEvent(new KeyboardEvent("keydown", { key, code: "Key" + key, shiftKey: true, bubbles: true, cancelable: true }));
         await nap(150);

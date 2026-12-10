@@ -55,6 +55,9 @@ const ASK = { taskid: "t-2", askid: "fx-workspace-ask", owner: "user", questions
 const KEY = {
     d: { key: "d", code: "KeyD", keyCode: 68 },
     f: { key: "f", code: "KeyF", keyCode: 70 },
+    x: { key: "x", code: "KeyX", keyCode: 88 },
+    next: { key: "]", code: "BracketRight", keyCode: 221 },
+    prev: { key: "[", code: "BracketLeft", keyCode: 219 },
 };
 
 const PANE = `document.querySelector('aside[aria-label="Workspace"]')`;
@@ -473,6 +476,53 @@ export const workspacePane = {
             return [f.pane === "open" && f.paneW === DEFAULT_PX, { pane: f.pane, paneW: f.paneW }];
         });
 
+        // the pane's own keys, the same as the Cockpit zoom's and Hub's. The closed tab is opened again after, and the
+        // first one re-shown, for the steps below
+        await step("Agent pane keys: ] [ step the tabs, ] opens the collapsed pane, x closes the shown tab, d collapses and restores", async () => {
+            const before = await facts();
+            const keys = before.state.tabs.map((t) => (t.kind === "run" ? `run:${t.runId}` : t.kind === "file" ? `file:${t.path}` : t.kind));
+            const from = keys.indexOf(before.state.active);
+            const next = keys[(from + 1) % keys.length];
+            await press(h, KEY.next);
+            const stepped = await facts();
+            await press(h, KEY.prev);
+            const back = await facts();
+            await press(h, KEY.d);
+            const collapsed = await facts();
+            await press(h, KEY.next);
+            const reopened = await facts();
+            await press(h, KEY.x);
+            const closed = await facts();
+            await h.shot("cdp-shots/workspace-pane-keys.png");
+            await press(h, KEY.d);
+            const strip = await facts();
+            await press(h, KEY.d);
+            const restored = await facts();
+            const closedTab = before.state.tabs[(from + 1) % keys.length];
+            await page(h, `W.openWorkspaceTab(${A}, ${JSON.stringify(closedTab)}); W.activateWorkspaceTab(${A}, ${JSON.stringify(before.state.active)}); return true;`);
+            await polishNap(SETTLE_MS);
+            const ok =
+                keys.length > 1 &&
+                stepped.state.active === next &&
+                back.state.active === before.state.active &&
+                collapsed.pane === "strip" &&
+                reopened.pane === "open" &&
+                reopened.state.active === next &&
+                closed.state.tabs.length === keys.length - 1 &&
+                !closed.tabs.includes(next) &&
+                strip.pane === "strip" &&
+                restored.pane === "open";
+            return [
+                ok,
+                {
+                    keys,
+                    active: [before.state.active, stepped.state.active, back.state.active, reopened.state.active],
+                    pane: [collapsed.pane, reopened.pane, strip.pane, restored.pane],
+                    closed: closed.tabs,
+                },
+            ];
+        });
+
         // Task 1: Run (long title, waiting), Changes, the file and Canvas at their full labels overflow the 600px strip,
         // so only the shown tab keeps its label. The Canvas tab it opens is closed again and the file tab re-shown
         await step("with more tabs than fit, every tab but the shown one drops to its icon, the Run tab's dot on the icon corner", async () => {
@@ -745,7 +795,8 @@ const KEY_M = { key: "m", code: "KeyM", keyCode: 77 };
 const WINDOW_INSET_PX = 40;
 const MARK_HINT = "Click the part of the board that should change";
 const ESC = { key: "Escape", code: "Escape", keyCode: 27 };
-const NEXT = { key: "]", code: "BracketRight", keyCode: 221 };
+const J = { key: "j", code: "KeyJ", keyCode: 74 };
+const L = { key: "l", code: "KeyL", keyCode: 76 };
 const CANVAS_SHOT = (n, what) => `cdp-shots/${CANVAS_NAME}-${n}-${what}.png`;
 
 const C_TAB = `document.querySelector('aside[aria-label="Workspace"] [data-canvas-tab]')`;
@@ -996,14 +1047,14 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
     });
 
     // thirty mockups, so the list scrolls: ] picks the row just below the fold
-    await step("] moves the tinted selection down a row and scrolls only the list to keep it in view; the window stays closed", async () => {
+    await step("j moves the tinted selection down a row and scrolls only the list to keep it in view; the window stays closed", async () => {
         writeCanvasJson(ctx, MANY_BOARDS);
         await waitBoardCount(h, ctx, MANY_BOARDS.length);
         await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${MANY_BOARDS.length}`, WAIT_MS);
         await canvasStore(h, ctx, `C.selectCanvasBoard(id, ${JSON.stringify(MANY_BOARDS[0])}); return true;`);
         await h.ev(`(() => { const s = ${C_TAB}?.querySelector("[data-canvas-tab-scroll]"); if (s) s.scrollTop = 0; return true; })()`);
         await polishNap(SETTLE_MS);
-        // the last row wholly in view, picked, so ] goes to the first one past the fold
+        // the last row wholly in view, picked, so j goes to the first one past the fold
         const top = await rowFacts(h);
         const fold = top.rows.findIndex((r) => !r.inView);
         const from = MANY_BOARDS[fold - 1];
@@ -1015,7 +1066,9 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             h.ev(`({ pane: ${PANE}?.scrollTop ?? null, body: ${PANE}?.querySelector("[data-canvas-tab]")?.parentElement?.scrollTop ?? null, doc: document.scrollingElement?.scrollTop ?? null })`);
         const outerBefore = await outer();
         await focusSurfaceWrap(h);
-        await pressKey(h, NEXT);
+        // the list's keys act with the keyboard on the pane
+        await pressKey(h, L);
+        await pressKey(h, J);
         await polishNap(SETTLE_MS);
         const after = await rowFacts(h);
         const outerAfter = await outer();
@@ -1259,10 +1312,11 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
     });
 
     // the States board's two edge states run last: no boards, then the folder gone, which ends the canvas
-    await step("canvas.json listing no mockups and no Main board shows No mockups yet, a head with no actions, and m and ] stand down (States board, left)", async () => {
-        // the control: ] reaches the list while boards are listed, so the keys below are not dead
+    await step("canvas.json listing no mockups and no Main board shows No mockups yet, a head with no actions, and m and j stand down (States board, left)", async () => {
+        // the control: j reaches the list while boards are listed, so the keys below are not dead
         await focusSurfaceWrap(h);
-        await pressKey(h, NEXT);
+        await pressKey(h, L);
+        await pressKey(h, J);
         const control = await canvasFacts(h, ctx);
         writeFileSync(join(canvasProject(ctx), "canvas.json"), JSON.stringify({ boards: {} }));
         rmSync(join(canvasProject(ctx), CANVAS_BOARDS[0]), { force: true });
@@ -1272,7 +1326,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
         await h.shot(CANVAS_SHOT(11, "no-boards"));
         await focusSurfaceWrap(h);
         await pressKey(h, KEY_M);
-        await pressKey(h, NEXT);
+        await pressKey(h, J);
         await polishNap(SETTLE_MS);
         const after = await canvasFacts(h, ctx);
         const ok =

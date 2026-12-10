@@ -328,6 +328,8 @@ export const workspaceBrainstormCheck = wbsScenario(NAME, async (h, ctx, step) =
         // the dispatcher listens on window; CDP key events often never reach the page, so the event is made there
         const press = (key) =>
             h.ev(`document.body.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })), true`);
+        // the review's keys act with the keyboard on the pane
+        await press("l");
         await press("j");
         const first = await polishWaitFor(h, `${IN_REVIEW}?.querySelector("[data-brainstorm-review-row][data-cursor]") != null`, 2000);
         const a = await cursor();

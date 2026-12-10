@@ -12,6 +12,7 @@ import { activeLeaderAtom } from "@/app/store/keybindings/leaderatom";
 import { bindingsAtom } from "@/app/store/keybindings/store";
 import { watchFocusedCanvas, whenVersionAtom } from "@/app/store/keybindings/whenstate";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
+import { watchPaneHost } from "@/app/view/agents/panehost";
 import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
@@ -85,6 +86,8 @@ export function HintsFooter({ model }: { model: AgentsViewModel }) {
     // this is what tells React to recompute chips below when that state changes.
     useAtomValue(whenVersionAtom);
     useEffect(() => watchFocusedCanvas(model), [model]);
+    // here because the footer is mounted for the window's life, across every surface the keyboard side spans
+    useEffect(() => watchPaneHost(model), [model]);
     // `editable` reads document.activeElement (not atom-tracked); recompute on focus moves.
     const [, recomputeOnFocus] = useState(0);
     useEffect(() => {

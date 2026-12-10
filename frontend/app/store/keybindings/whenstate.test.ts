@@ -10,6 +10,7 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { attachBrainstorm, detachBrainstorm, setBrainstormMode } from "@/app/view/agents/brainstormstore";
 import { attachCanvas, detachCanvas, setCanvasMode } from "@/app/view/agents/canvasstore";
+import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
@@ -17,7 +18,13 @@ import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
-import { closeWorkspaceTab, openWorkspaceTab, setWorkspaceCollapsed } from "@/app/view/agents/workspacestore";
+import { HUB_PANE } from "@/app/view/agents/workspacemodel";
+import {
+    closeWorkspaceTab,
+    openWorkspaceTab,
+    pushWorkspaceTab,
+    setWorkspaceCollapsed,
+} from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
@@ -250,7 +257,8 @@ describe("watchFocusedCanvas", () => {
             expect(bumps(() => setWorkspaceCollapsed("w1", true))).toBe(true);
             expect(bumps(() => globalStore.set(viewModeAtom("w1"), "terminal"))).toBe(true);
             expect(bumps(() => globalStore.set(pickerFlipAtom("w1"), 1))).toBe(true);
-            expect(bumps(() => openWorkspaceTab("w2", changes))).toBe(false); // not focused
+            // pushed, not opened: an open also moves the keyboard side, which bumps on its own
+            expect(bumps(() => pushWorkspaceTab("w2", changes))).toBe(false); // not focused
 
             globalStore.set(model.focusIdAtom, "w2");
             expect(bumps(() => closeWorkspaceTab("w2", "changes"))).toBe(true);
@@ -262,7 +270,40 @@ describe("watchFocusedCanvas", () => {
             globalStore.set(viewModeAtom("w1"), "rendered");
             globalStore.set(pickerFlipAtom("w1"), null);
         }
-        expect(bumps(() => openWorkspaceTab("w2", changes))).toBe(false);
+        expect(bumps(() => pushWorkspaceTab("w2", changes))).toBe(false);
         closeWorkspaceTab("w2", "changes");
+    });
+
+    it("bumps on the zoomed session's and Hub's workspace tabs, and follows the zoom", () => {
+        const model = {
+            focusIdAtom: atom<string | undefined>(undefined) as PrimitiveAtom<string | undefined>,
+            agentsAtom: atom([]),
+            terminalsAtom: atom([]),
+        } as any;
+        const docs = { kind: "docs", selected: null } as const;
+        const run = { kind: "run", runId: "r1", view: "tasks" } as const;
+        const stop = watchFocusedCanvas(model);
+        const bumps = (act: () => void) => {
+            const before = globalStore.get(whenVersionAtom);
+            act();
+            return globalStore.get(whenVersionAtom) > before;
+        };
+        try {
+            globalStore.set(cockpitZoomAtom, "z1");
+            expect(bumps(() => pushWorkspaceTab("z1", docs))).toBe(true);
+            expect(bumps(() => pushWorkspaceTab("z2", docs))).toBe(false); // not zoomed
+            expect(bumps(() => pushWorkspaceTab(HUB_PANE, run))).toBe(true);
+            globalStore.set(cockpitZoomAtom, "z2");
+            expect(bumps(() => closeWorkspaceTab("z2", "docs"))).toBe(true);
+            expect(bumps(() => closeWorkspaceTab("z1", "docs"))).toBe(false); // the zoom left it
+        } finally {
+            stop();
+            globalStore.set(cockpitZoomAtom, null);
+            closeWorkspaceTab("z1", "docs");
+            closeWorkspaceTab("z2", "docs");
+            closeWorkspaceTab(HUB_PANE, "run:r1");
+        }
+        expect(bumps(() => pushWorkspaceTab(HUB_PANE, run))).toBe(false);
+        closeWorkspaceTab(HUB_PANE, "run:r1");
     });
 });

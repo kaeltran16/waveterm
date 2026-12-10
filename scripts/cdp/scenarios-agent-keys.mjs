@@ -99,6 +99,23 @@ const cancelModals = (h) =>
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+// ] then [ from outside any field, dispatched on `on` (the page's body when null): the surface after each
+const pressBrackets = (h, on) =>
+    agentPage(
+        h,
+        `const model = agentsModel();
+        const seen = [];
+        for (const [key, code] of [["]", "BracketRight"], ["[", "BracketLeft"]]) {
+            document.activeElement?.blur?.();
+            const el = (${JSON.stringify(on)} && document.querySelector(${JSON.stringify(on)})) || document.body;
+            el.focus?.();
+            el.dispatchEvent(new KeyboardEvent("keydown", { key, code, bubbles: true, cancelable: true }));
+            await nap(250);
+            seen.push(globalStore.get(model.surfaceAtom));
+        }
+        return seen;`
+    );
+
 export default function (_kit) {
     return [
         {
@@ -288,6 +305,31 @@ export default function (_kit) {
                         !has(termChips, "d") &&
                         has(agentChips, "d"),
                     JSON.stringify({ termChips, agentChips })
+                );
+
+                // 7. [ ] step only a workspace pane's tabs or a board, and none shows on these three
+                await h.goto("cockpit");
+                const onCockpit = await pressBrackets(h, "[data-cockpit-surface]");
+                await h.goto("files");
+                const onDiff = await pressBrackets(h, null);
+                await h.goto("agent");
+                await setFocus(h, ctx.pinnedId);
+                const onTerminalAgent = await pressBrackets(h, "[data-cockpit-surface-wrap]");
+                const terminal = await h.ev(
+                    `document.querySelector('[data-agent-terminal="${ctx.pinnedId}"]') != null && document.querySelector("[data-cockpit-surface-wrap] [data-rendered-view]") == null`
+                );
+                // the control: the same dispatch reaches the agent keys, so the brackets were not dropped on the way
+                const control = await press(h, [{ key: "j", code: "KeyJ" }]);
+                await h.shot(SHOT(7, "brackets"));
+                rec(
+                    "7. [ ] never switch surfaces: on the Cockpit grid, Diff and an Agent in Terminal the surface stays",
+                    same(onCockpit, ["cockpit", "cockpit"]) &&
+                        same(onDiff, ["files", "files"]) &&
+                        same(onTerminalAgent, ["agent", "agent"]) &&
+                        terminal &&
+                        control.length === 1 &&
+                        control[0] !== ctx.pinnedId,
+                    JSON.stringify({ onCockpit, onDiff, onTerminalAgent, terminal, control })
                 );
                 return steps;
             },

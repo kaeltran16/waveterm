@@ -12,14 +12,24 @@ import {
 import { listNavAtom } from "@/app/store/keybindings/listnav";
 import type { Binding, KeyContext, SurfaceKey } from "@/app/store/keybindings/types";
 import { attachCanvas, detachCanvas, setCanvasMode, setMarking, updateCanvas } from "@/app/view/agents/canvasstore";
+import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
-import { closeWorkspaceTab, openWorkspaceTab } from "@/app/view/agents/workspacestore";
+import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
+import {
+    closeWorkspaceTab,
+    openWorkspaceTab,
+    pushWorkspaceTab,
+    setKeyboardSide,
+    setWorkspaceCollapsed,
+    stepWorkspace,
+} from "@/app/view/agents/workspacestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
+import { openHubTab } from "@/app/view/jarvis/jarvisstore";
 import { atom, type PrimitiveAtom } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { visibleHints } from "./footer-visible";
@@ -219,12 +229,28 @@ describe("change chip", () => {
         agentsAtom: atom([{ id: "r1", state: "idle", agent: "claude", blockId: "blk" }]),
     } as any;
     const real = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
-    const labels = () => visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS).map((c) => c.label);
+    const labels = (surface: SurfaceKey = "agent") =>
+        visibleHints({ ...rest, surface }, real, SURFACE_HINTS[surface]!, GLOBAL_HINTS).map((c) => c.label);
 
     afterEach(() => {
         closeWorkspaceTab("r1", "changes");
         closeWorkspaceTab("r1", "canvas");
+        closeWorkspaceTab("z1", "changes");
+        globalStore.set(cockpitZoomAtom, null);
         globalStore.set(viewModeAtom("r1"), "rendered");
+        setKeyboardSide(null);
+    });
+
+    it("shows only with the keyboard on the pane, on the Agent surface and in the Cockpit zoom", () => {
+        globalStore.set(viewModeAtom("r1"), "rendered");
+        openWorkspaceTab("r1", { kind: "changes", selected: null });
+        setKeyboardSide(null);
+        expect(labels()).not.toContain("change");
+        globalStore.set(cockpitZoomAtom, "z1");
+        openWorkspaceTab("z1", { kind: "changes", selected: null });
+        expect(labels("cockpit")).toContain("change");
+        setKeyboardSide(null);
+        expect(labels("cockpit")).not.toContain("change");
     });
 
     it("shows while the Changes tab shows, and not while another workspace tab does", () => {
@@ -240,6 +266,43 @@ describe("change chip", () => {
         openWorkspaceTab("r1", { kind: "changes", selected: null });
         globalStore.set(viewModeAtom("r1"), "terminal");
         expect(labels()).not.toContain("change");
+    });
+});
+
+describe("pane chips", () => {
+    const model = {
+        focusIdAtom: atom<string | undefined>("p1") as PrimitiveAtom<string | undefined>,
+        surfaceAtom: atom<SurfaceKey>("agent"),
+        terminalsAtom: atom([]),
+        agentsAtom: atom([{ id: "p1", state: "idle", agent: "claude", blockId: "blk" }]),
+    } as any;
+    const real = [...buildGlobalBindings(model), ...buildAgentBindings(model), ...buildCockpitBindings()];
+    const PANE = ["[ ] tab", "x close", "d pane", "h l side"];
+    const paneChips = (surface: SurfaceKey) =>
+        visibleHints({ ...rest, surface }, real, SURFACE_HINTS[surface]!, [])
+            .map((c) => `${c.glyph ?? c.keys} ${c.label}`)
+            .filter((c) => PANE.includes(c));
+
+    beforeEach(() => vi.stubGlobal("document", { querySelector: () => null }));
+    afterEach(() => {
+        closeWorkspaceTab("p1", "changes");
+        closeWorkspaceTab("z1", "docs");
+        globalStore.set(cockpitZoomAtom, null);
+        stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
+        setKeyboardSide(null);
+        vi.unstubAllGlobals();
+    });
+
+    it("show on each host while its pane has tabs, h l only while the pane is open beside the left side", () => {
+        globalStore.set(viewModeAtom("p1"), "rendered");
+        globalStore.set(cockpitZoomAtom, "z1");
+        expect([paneChips("agent"), paneChips("cockpit"), paneChips("jarvis")]).toEqual([[], [], []]);
+        openWorkspaceTab("p1", { kind: "changes", selected: null });
+        pushWorkspaceTab("z1", { kind: "docs", selected: null });
+        openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+        expect([paneChips("agent"), paneChips("cockpit"), paneChips("jarvis")]).toEqual([PANE, PANE, PANE]);
+        setWorkspaceCollapsed("p1", true);
+        expect(paneChips("agent")).toEqual(["[ ] tab", "x close", "d pane"]);
     });
 });
 

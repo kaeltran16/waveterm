@@ -27,7 +27,19 @@ export const GLOBAL_HINTS: FooterHint[] = [
     { ids: ["help"], glyph: "?", label: "help" }, // Shift+?; drops in the terminal
 ];
 
-// The agent surface and the Diff surface have surface-specific bindings; the rest fall back to
+// The workspace pane's keys, the same on each surface that draws the pane (the Agent surface, the Cockpit's zoom, Hub);
+// each shows while a pane with tabs is on screen.
+const PANE_HINTS: FooterHint[] = [
+    { ids: ["pane:prev", "pane:next"], glyph: "[ ]", label: "tab" },
+    { ids: ["pane:close"], glyph: "x", label: "close" },
+    { ids: ["pane:toggle"], glyph: "d", label: "pane" },
+    { ids: ["pane:to-left", "pane:to-pane"], glyph: "h l", label: "side" }, // only while the pane is open beside the left
+];
+
+// a tab's keys travel with the tab, so its chip shows on each host that draws it, with the keyboard on the pane
+const CHANGES_HINT: FooterHint = { ids: ["agent:changes-next", "agent:changes-prev"], glyph: "⇧N/⇧P", label: "change" };
+
+// The agent surface, the Diff surface and the pane's hosts have surface-specific bindings; the rest fall back to
 // GLOBAL_HINTS only.
 export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
     agent: [
@@ -56,8 +68,8 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:prev", "agent:next"], glyph: "←→", label: "agents" },
         { ids: ["agent:insert"], glyph: "i", label: "type" }, // arrival leaves the box and the xterm unfocused
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
-        { ids: ["agent:toggle-workspace"], glyph: "d", label: "pane" }, // Rendered, with workspace tabs open
-        { ids: ["agent:changes-next", "agent:changes-prev"], glyph: "⇧N/⇧P", label: "change" }, // Changes tab shown
+        ...PANE_HINTS, // Rendered, with workspace tabs open
+        CHANGES_HINT,
         { ids: ["agent:fullscreen"], glyph: "f", label: "full" },
         { ids: ["agent:fullscreen-chord"], keys: "F11", label: "full" }, // reachable in the terminal
         { ids: ["agent:canvas-open"], glyph: "c", label: "canvas" }, // terminal mode with a canvas
@@ -75,6 +87,8 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:canvas-prev", "agent:canvas-next"], glyph: "[ ]", label: "board" },
         { ids: ["agent:mark-start"], glyph: "m", label: "mark" },
     ],
+    cockpit: [...PANE_HINTS, CHANGES_HINT], // the zoom's pane
+    jarvis: PANE_HINTS,
     // ↑↓, ⏎ and g g left the footer for room; they still work and are in ? help.
     files: [
         { ids: ["files:filter"], glyph: "/", label: "filter" },

@@ -28,11 +28,18 @@ import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
-import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
+import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
+import {
+    closeWorkspaceTab,
+    openWorkspaceTab,
+    setKeyboardSide,
+    stepWorkspace,
+    workspaceAtom,
+} from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
-import { graphPeekOpenAtom } from "@/app/view/jarvis/jarvisstore";
+import { graphPeekOpenAtom, openHubTab } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { atom, type PrimitiveAtom } from "jotai";
 import { describe, expect, it, vi } from "vitest";
@@ -301,7 +308,6 @@ describe("keybinding conflict invariant", () => {
         }
     });
 
-    // the board a brainstorm opens full size steps with [ and ], so the surface switch stands down for it
     // a question's options take digits while the pane draws them, so b back to the terminal stays live beside them
     it("the option digits pick while the question shows them, and b still leaves", () => {
         const model = withCanvas();
@@ -350,6 +356,37 @@ describe("keybinding conflict invariant", () => {
             expect(live("agent:brainstorm-open")).toBe(true);
         } finally {
             detachBrainstorm("a1");
+            detachCanvas("a1");
+        }
+    });
+
+    // the pane keys share their layer with every tab's keys, on each of the pane's three hosts, from either side
+    it("the pane layer holds one claim per key with a pane shown on every host, on either side", () => {
+        const model = { ...withCanvas(), agentsAtom: atom([{ id: "a1", agent: "claude", blockId: "b1" }]) };
+        globalStore.set(viewModeAtom("a1"), "rendered");
+        globalStore.set(listNavAtom, null);
+        globalStore.set(cockpitZoomAtom, "z1");
+        const all = [
+            ...buildGlobalBindings(model),
+            ...buildListNavBindings(model),
+            ...buildJarvisBindings(),
+            ...buildCockpitBindings(),
+            ...buildAgentBindings(model),
+        ];
+        try {
+            openWorkspaceTab("a1", { kind: "canvas" });
+            openWorkspaceTab("z1", { kind: "docs", selected: null });
+            openHubTab({ kind: "run", runId: "r1", view: "graph", graph: { mode: "focus", focus: "t", trail: [] } });
+            for (const side of [null, "a1", "z1", HUB_PANE]) {
+                setKeyboardSide(side);
+                expect(() => assertNoConflicts(all), String(side)).not.toThrow();
+            }
+        } finally {
+            setKeyboardSide(null);
+            globalStore.set(cockpitZoomAtom, null);
+            closeWorkspaceTab("a1", "canvas");
+            closeWorkspaceTab("z1", "docs");
+            stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
             detachCanvas("a1");
         }
     });
@@ -527,6 +564,9 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
         globalStore.set(autonomyPanelOpenAtom, false);
         globalStore.set(petPeekOpenAtom, false);
         globalStore.set(renamingRowAtom, null);
+        // a zoom and Hub's pane with a tab, so the pane keys read the shown pane's workspace and the keyboard side
+        globalStore.set(cockpitZoomAtom, "z1");
+        openHubTab({ kind: "run", runId: "r1", view: "tasks" });
 
         const seen = new Set<unknown>();
         const realGet = globalStore.get;
@@ -544,12 +584,14 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             (globalStore as { get: typeof globalStore.get }).get = realGet;
             globalStore.set(diffScopeAtom, null);
             globalStore.set(renamingRowAtom, null);
+            globalStore.set(cockpitZoomAtom, null);
+            stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
             detachCanvas("a1");
         }
 
         // the focus id, the roster, the terminal roster, and the focused agent's canvas, brainstorm, workspace, view,
-        // picker flip, judge records and judge mode atoms are watched by watchFocusedCanvas, not listed; a1 is not in
-        // the stub roster, so its block id is ""
+        // picker flip, judge records and judge mode atoms are watched by watchFocusedCanvas, not listed, as are the
+        // zoomed session's and Hub's workspaces; a1 is not in the stub roster, so its block id is ""
         const registered = new Set<unknown>([
             ...PREDICATE_ATOMS,
             model.focusIdAtom,
@@ -562,6 +604,8 @@ describe("PREDICATE_ATOMS completeness (whenstate.ts)", () => {
             pickerFlipAtom("a1"),
             judgeRecordsAtom("a1"),
             judgeModeAtom("a1"),
+            workspaceAtom("z1"),
+            workspaceAtom(HUB_PANE),
         ]);
         const missing = [...seen].filter((a) => !registered.has(a));
         const unused = PREDICATE_ATOMS.filter((a) => !seen.has(a));

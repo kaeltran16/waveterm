@@ -39,7 +39,8 @@ import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
-import { workspaceAtom } from "@/app/view/agents/workspacestore";
+import { HUB_PANE } from "@/app/view/agents/workspacemodel";
+import { keyboardSideAtom, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { boardOwnsEscapeAtom } from "@/app/view/boards/boardstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
@@ -57,9 +58,9 @@ export const whenVersionAtom = atom(0) as PrimitiveAtom<number>;
 export const PREDICATE_ATOMS: Atom<unknown>[] = [
     compareOnAtom, // buildFilesBindings: on/inCompare/inHistory/filtering, and escapeNavigates off Diff
     historyFiltersAtom, // buildFilesBindings: filtering
-    graphPeekOpenAtom, // onStage (Hub and surface:next/prev), escapeNavigates
+    graphPeekOpenAtom, // onStage (Hub and its pane keys), escapeNavigates
     chunkMoveAtom, // buildJarvisBindings: jarvis:chunk-up / jarvis:chunk-down
-    trackerMenuAtom, // jarvis:close-tracker-menu, onPane (Hub and surface:next/prev)
+    trackerMenuAtom, // jarvis:close-tracker-menu, onPane (Hub's pane keys)
     autonomyPanelOpenAtom, // escapeNavigates
     petPeekOpenAtom, // escapeNavigates
     escapeMenusOpenAtom, // overlay:escape-menu, and the overlay Escapes and pane keys that stand down for it
@@ -73,7 +74,8 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     usageWorkScopeAtom, // usage:back
     usageWorkItemAtom, // usage:back
     boardOwnsEscapeAtom, // boards:clear
-    cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and surface:next/prev
+    cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and the pane keys' host (panehost.ts)
+    keyboardSideAtom, // the pane keys: h, l and Esc read which side has the keyboard
     transcriptNavAtom, // buildAgentBindings: the transcript:* keys
 ];
 
@@ -91,8 +93,9 @@ for (const predicateAtom of PREDICATE_ATOMS) {
 // id, so neither can be a static PREDICATE_ATOMS entry. Whether either shows (agentpanes.ts's paneShown) and the `d`
 // bindings read its workspace, view mode and picker flip the same way, and paneShown and Shift+J read its judge
 // records and judge mode (judgestore). This follows the focus and re-subscribes them, and watches the terminal roster
-// agent:toggle-rail reads; the completeness test counts these atoms and the roster as covered here. Returns the
-// unsubscribe.
+// agent:toggle-rail reads; the completeness test counts these atoms and the roster as covered here. The pane keys read
+// the shown pane's workspace the same way: the focused agent's, the zoomed session's (followed like the focus) and
+// Hub's. Returns the unsubscribe.
 export function watchFocusedCanvas(model: AgentsViewModel): () => void {
     let unsub = () => {};
     const follow = () => {
@@ -114,12 +117,23 @@ export function watchFocusedCanvas(model: AgentsViewModel): () => void {
         }
         bumpWhenVersion();
     };
-    const unsubFocus = globalStore.sub(model.focusIdAtom, follow);
-    const unsubTerminals = globalStore.sub(model.terminalsAtom, bumpWhenVersion);
+    let unsubZoom = () => {};
+    const followZoom = () => {
+        unsubZoom();
+        const zoomed = globalStore.get(cockpitZoomAtom);
+        unsubZoom = zoomed ? globalStore.sub(workspaceAtom(zoomed), bumpWhenVersion) : () => {};
+    };
+    const unsubs = [
+        globalStore.sub(model.focusIdAtom, follow),
+        globalStore.sub(cockpitZoomAtom, followZoom),
+        globalStore.sub(model.terminalsAtom, bumpWhenVersion),
+        globalStore.sub(workspaceAtom(HUB_PANE), bumpWhenVersion),
+    ];
     follow();
+    followZoom();
     return () => {
-        unsubFocus();
-        unsubTerminals();
+        unsubs.forEach((u) => u());
         unsub();
+        unsubZoom();
     };
 }

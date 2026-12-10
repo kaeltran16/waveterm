@@ -345,11 +345,15 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
     });
 
     await step("kickoff-tab answer: 2 focuses the second answer, and a click sends the first answer's label to the conductor", async () => {
+        // l puts the keyboard on the pane, whose tab the digits answer
         const pressed = await agentPage(
             h,
             `const wrap = ${SURF};
             wrap.focus();
-            wrap.dispatchEvent(new KeyboardEvent("keydown", { key: "2", code: "Digit2", bubbles: true, cancelable: true }));
+            const key = (k, code) => wrap.dispatchEvent(new KeyboardEvent("keydown", { key: k, code, bubbles: true, cancelable: true }));
+            key("l", "KeyL");
+            await nap(150);
+            key("2", "Digit2");
             await nap(150);
             return document.activeElement?.closest?.("[data-kickoff-tab]") != null
                 ? document.activeElement.getAttribute("data-kickoff-option")

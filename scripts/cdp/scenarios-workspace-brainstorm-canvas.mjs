@@ -39,6 +39,7 @@ const MOCKUP = `${RV}?.querySelector("[data-rendered-mockup]")`;
 const KEY = {
     b: { key: "b", code: "KeyB", keyCode: 66, text: "b" },
     c: { key: "c", code: "KeyC", keyCode: 67, text: "c" },
+    l: { key: "l", code: "KeyL", keyCode: 76, text: "l" },
     m: { key: "m", code: "KeyM", keyCode: 77, text: "m" },
     next: { key: "]", code: "BracketRight", keyCode: 221, text: "]" },
     four: { key: "4", code: "Digit4", keyCode: 52, text: "4" },
@@ -218,6 +219,8 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
     await step("4 focuses the fourth answer and Enter answers it, the pane stays open; the asking dot goes", async () => {
         await recordSends(h);
         await focusSurface(h);
+        // the tab's digits act with the keyboard on the pane
+        await press(h, KEY.l);
         await press(h, KEY.four);
         const focused = await polishWaitFor(h, `document.activeElement === ${BS_IN_TAB}?.querySelector('[data-brainstorm-option="3"]')`, WAIT_MS);
         const stillOpen = (await readPane(h)).shape === "open";

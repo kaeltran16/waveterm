@@ -66,7 +66,11 @@ export const hubWorkspaceWidthAtom = atomWithStorage<number>("hub.workspace.widt
 
 function apply(paneKey: string, step: (s: WorkspaceState) => WorkspaceState): void {
     const a = stateAtom(paneKey);
-    globalStore.set(a, step(globalStore.get(a)));
+    const next = step(globalStore.get(a));
+    globalStore.set(a, next);
+    if (globalStore.get(keyboardSideAtom) === paneKey && (next.tabs.length === 0 || next.collapsed)) {
+        setKeyboardSide(null);
+    }
 }
 
 // a transition decided elsewhere (judgemodel's applyJudgeArrival)
@@ -83,9 +87,20 @@ function isConductor(paneKey: string): boolean {
     return globalStore.get(conductorsAtom)[paneKey] != null;
 }
 
+// the pane key whose pane has the keyboard, null for the side left of it. Held, not derived: panehost.ts's sideOf
+// decides whether it shows. apply lets go of it when its pane empties or collapses, so a push or arrival that
+// reopens the pane does not hand it the keyboard
+export const keyboardSideAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
+
+export function setKeyboardSide(paneKey: string | null): void {
+    globalStore.set(keyboardSideAtom, paneKey);
+}
+
+// every user open, so the keyboard follows the tab the user asked for; arrivals, pushes and joins leave it
 export function openWorkspaceTab(paneKey: string, tab: WorkspaceTab): void {
     if (!refused(paneKey, tab)) {
         apply(paneKey, (s) => openTab(s, tab));
+        setKeyboardSide(paneKey);
     }
 }
 
