@@ -17,8 +17,27 @@ export function resolveTargetChannel(channels: Channel[], projectPath: string | 
     if (!projectPath) {
         return undefined;
     }
-    const want = normProjectPath(projectPath);
-    return channels.find((c) => c.projectpath != null && normProjectPath(c.projectpath) === want);
+    return channelsByPath(channels).get(normProjectPath(projectPath));
+}
+
+// the palette asks this once per listed thing on every open (hundreds of sessions against hundreds of channels), so
+// each channel list is indexed once. Keyed on the array: the store replaces the list, never mutates it
+const pathIndexes = new WeakMap<Channel[], Map<string, Channel>>();
+
+function channelsByPath(channels: Channel[]): Map<string, Channel> {
+    let index = pathIndexes.get(channels);
+    if (index == null) {
+        index = new Map();
+        for (const c of channels) {
+            const key = c.projectpath != null ? normProjectPath(c.projectpath) : null;
+            // the first match wins, as a find did
+            if (key != null && !index.has(key)) {
+                index.set(key, c);
+            }
+        }
+        pathIndexes.set(channels, index);
+    }
+    return index;
 }
 
 export interface ChannelPartition {
