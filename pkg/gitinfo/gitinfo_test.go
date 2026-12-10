@@ -696,6 +696,33 @@ func TestCreateWorktreeNewBranch(t *testing.T) {
 	}
 }
 
+func TestRemoveWorktreeDropsTheTreeAndItsBranch(t *testing.T) {
+	t.Parallel()
+	dir := repoWithChange(t)
+	ctx := context.Background()
+	wt, err := CreateWorktree(ctx, dir, "feat/gone")
+	if err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
+	}
+	// uncommitted work in it is the agent's own, removed with the tree
+	if err := os.WriteFile(filepath.Join(wt, "scratch.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := RemoveWorktree(ctx, dir, "feat/gone"); err != nil {
+		t.Fatalf("RemoveWorktree: %v", err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree dir still there (stat err %v)", err)
+	}
+	if _, err := ResolveCommit(ctx, dir, "refs/heads/feat/gone"); err == nil {
+		t.Error("branch feat/gone still exists")
+	}
+	if wts, err := ListWorktrees(ctx, dir); err != nil || len(wts) != 1 {
+		t.Errorf("worktrees %+v (%v), want only the main checkout", wts, err)
+	}
+}
+
 func TestCreateWorktreeNotARepo(t *testing.T) {
 	t.Parallel()
 	if _, err := CreateWorktree(context.Background(), t.TempDir(), "feat/x"); err == nil {
