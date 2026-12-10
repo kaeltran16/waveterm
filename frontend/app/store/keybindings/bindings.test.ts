@@ -3613,7 +3613,8 @@ describe("Rendered ask dock keys", () => {
     const dock = (shown: boolean) =>
         vi.stubGlobal("document", {
             activeElement: null,
-            querySelector: (sel: string) => (shown && sel === "[data-rendered-ask]" ? {} : null),
+            querySelector: (sel: string) =>
+                shown && sel === "[data-cockpit-surface-wrap] [data-rendered-ask]" ? {} : null,
         });
 
     beforeEach(() => {

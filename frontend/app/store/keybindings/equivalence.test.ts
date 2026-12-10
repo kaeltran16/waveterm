@@ -226,7 +226,9 @@ const surface = (s: SurfaceKey) => set(model.surfaceAtom, s);
 const typing = () => (doc.activeElement = el("TEXTAREA"));
 const buttonFocused = () => (doc.activeElement = el("BUTTON"));
 const present = (...selectors: string[]) => selectors.forEach((s) => dom.set(s, el("BUTTON")));
-const permissionBand = (i: number) => present(`[data-permission-band] [data-permission-choice="${i}"]`);
+// the docked permission prompt's choice, inside its host's Rendered view: the Agent surface's, or the zoom's center
+const permissionBand = (i: number, host = AGENT_HOST) =>
+    present(`${host} [data-permission-band] [data-permission-choice="${i}"]`);
 const escapeMenu = () => set(escapeMenusOpenAtom, 1);
 // the inputs i enters: the Agent surface's message box or the focused agent's xterm, and the Cockpit zoom's box
 const AGENT_BOX = "[data-cockpit-surface-wrap] [data-rendered-composer] textarea";
@@ -261,7 +263,7 @@ const judged = () => setModel(judgeRecordsAtom(id), [{ id: "j1" }]);
 function askingRendered(): void {
     rendered();
     setModel(model.agentsAtom, [{ id, name: "Agent", blockId: "b1", state: "asking", agent: "claude" }]);
-    present("[data-rendered-ask]");
+    present(`${AGENT_HOST} [data-rendered-ask]`);
 }
 
 function plainTerminal(): void {
@@ -446,6 +448,28 @@ const zoomKey = () => `zoomed-${id}`;
 // the rows a tab key presses, inside its host's container: the Agent surface's (its Terminal center too) or the zoom's
 const AGENT_HOST = "[data-cockpit-surface-wrap]";
 const ZOOM_HOST = "[data-cockpit-surface]";
+// the zoom's Rendered view, whose docked question and permission prompt answer from its transcript side
+const ZOOM_CENTER = "[data-cockpit-zoom-center]";
+
+// the zoomed session asking a question with two answers, its dock drawn in the zoom's center; the roster keeps whoever
+// it already holds
+function zoomAsking(): void {
+    zoom(true);
+    const question = { question: "Which layout?", header: "Layout", options: options(2) };
+    setModel(model.agentsAtom, [
+        ...globalStore.get(model.agentsAtom),
+        {
+            id: zoomKey(),
+            name: "Zoomed",
+            blockId: "b2",
+            state: "asking",
+            agent: "claude",
+            ask: { questions: [question] },
+        },
+    ]);
+    present(`${ZOOM_CENTER} [data-rendered-ask]`);
+}
+
 const answerRow = (host = AGENT_HOST) => present(`${host} [data-brainstorm-pane] [data-brainstorm-option="0"]`);
 const kickoffRow = (host = AGENT_HOST) => present(`${host} [data-kickoff-tab] [data-kickoff-option="0"]`);
 
@@ -1595,6 +1619,46 @@ const ROWS: Row[] = [
     ],
     ["zoom: another session's nav leaves Enter alone", () => (zoom(true), transcript()), "Enter", "page"],
     ["zoom: the composer keeps j", () => (zoom(true), zoomedTranscript(), typing()), "j", "page"],
+
+    // added with the zoom's docked question: it and the permission prompt answer from the zoom's transcript side, as
+    // the Agent surface's do, and only for the zoomed session
+    [
+        "zoom, docked question: Enter with no cursor drawn answers it",
+        () => (zoomAsking(), zoomedTranscript("pass")),
+        "Enter",
+        "agent:ask-submit",
+    ],
+    [
+        "zoom, docked question: Enter on a tool call expands it",
+        () => (zoomAsking(), zoomedTranscript("acted")),
+        "Enter",
+        "transcript:open",
+    ],
+    [
+        "zoom, docked question, pane side: Enter does not answer",
+        () => (zoomAsking(), zoomedTranscript("pass"), paneSide(zoomKey())),
+        "Enter",
+        "page",
+    ],
+    [
+        "zoom: the Agent surface's question leaves the zoom's Enter alone",
+        () => (askingRendered(), zoom(true), zoomedTranscript("pass")),
+        "Enter",
+        "page",
+    ],
+    [
+        "zoom, left side: a digit presses the permission choice",
+        () => (zoom(true), permissionBand(0, ZOOM_CENTER)),
+        "1",
+        "agent:permission-choice-1",
+    ],
+    ["zoom, left side with no band: a digit picks the answer", zoomAsking, "1", "agent:permission-choice-1"],
+    [
+        "zoom, pane side: a digit neither presses the choice nor picks the answer",
+        () => (zoomAsking(), permissionBand(0, ZOOM_CENTER), paneSide(zoomKey())),
+        "1",
+        "page",
+    ],
 ];
 
 describe("dispatcher equivalence table", () => {
@@ -1663,5 +1727,20 @@ describe("dispatcher equivalence table", () => {
     it.each(ROWS)("%s", (_name, arrange, keys, want) => {
         arrange();
         expect(press(keys)).toBe(want);
+    });
+
+    // the rows name the binding; this pins whose question it answers while the Agent surface, mounted off-screen, has
+    // its focused agent asking too
+    it("zoom: a digit and Enter answer the zoomed session, not the Agent surface's focused agent", () => {
+        askingRendered();
+        zoomAsking();
+        zoomedTranscript("pass");
+        press("1");
+        // the stub's toggleAnswer records the pick without storing it
+        setModel(model.answerSelAtom, { [zoomKey()]: { 0: new Set([0]) } });
+        press("Enter");
+        expect(model.toggleAnswer).toHaveBeenCalledWith(zoomKey(), 0, 0);
+        expect(model.submitAnswer).toHaveBeenCalledWith(zoomKey());
+        expect(model.submitAnswer).not.toHaveBeenCalledWith(id);
     });
 });

@@ -12,7 +12,8 @@
 // turning asks breathing from no glow, no infinite CSS animation in a tile, a dismissed tile gone and the ring at a new
 // stop within Ambient's timings, and under reduced motion, from the OS query and from the window:reducedmotion setting
 // alone, no loop and an instant ring, the setting also landing a modal's fade at once), fill (a tile whose last turn is
-// short drawing rows from earlier turns up to its transcript area's top, at its seed and made taller).
+// short drawing rows from earlier turns up to its transcript area's top, at its seed and made taller), cheatsheet (the
+// shortcut cheatsheet grouped by the dispatcher's layers, listing a binding from each hotkey-rethink chunk).
 
 import { agentPage } from "./agent-page-fixtures.mjs";
 import {
@@ -44,6 +45,12 @@ const LIVE = {
     by: "next",
 };
 const LONG_NAME = "Workspace pane: Run tab and Final, and the comment threads on the Diff surface";
+
+// the dispatcher's layers, top first, which the cheatsheet's groups follow
+const CHEATSHEET_LAYERS = ["overlay", "pane", "view", "surface", "global"];
+// a binding from each hotkey-rethink chunk: the pane keymap, the transcript cursor, the Terminal/Rendered flip, the
+// Rendered posture
+const CHEATSHEET_IDS = ["pane:to-pane", "transcript:newest", "agent:view-chord", "agent:insert"];
 
 // motion: a full scan sweep (1.8s), for the frame evidence
 const SCAN_SAMPLE_MS = 1_800;
@@ -187,6 +194,23 @@ const timeModalFade = (h) =>
             }
         }
         return { landFrames, goneFrames, midway };`
+    );
+
+// the cheatsheet opened (or closed) in the page; open, its group headings in order and the binding ids its rows list
+const cheatsheet = (h, open) =>
+    agentPage(
+        h,
+        `const M = await mod("app/cockpit/shortcuts-cheatsheet.tsx");
+        globalStore.set(M.cheatsheetOpenAtom, ${JSON.stringify(open)});
+        if (!${JSON.stringify(open)}) return null;
+        const start = performance.now();
+        while (document.querySelector("[data-cheatsheet-group]") == null && performance.now() - start < ${MOTION_WAIT_MS}) {
+            await new Promise((r) => requestAnimationFrame(r));
+        }
+        return {
+            groups: [...document.querySelectorAll("[data-cheatsheet-group]")].map((g) => g.dataset.cheatsheetGroup),
+            ids: [...document.querySelectorAll("[data-cheatsheet-binding]")].map((r) => r.dataset.cheatsheetBinding),
+        };`
     );
 
 // the cursor set in the page, then each frame until the ring sits on the tile's face. ms and frames count from the
@@ -772,6 +796,21 @@ export const cockpitPolish = {
             "fill: Detector, whose last turn is short, shows rows from an earlier turn with its first row at or above the transcript area's top; made the board's full height, the area takes more rows and still fills to its top",
             tall && filled(seedFill) && filled(tallFill) && tallFill.areaH > seedFill.areaH && tallFill.rows > seedFill.rows,
             JSON.stringify({ seedFill, tall, tallFill })
+        );
+
+        // cheatsheet: grouped by the dispatcher's layers, top first, listing a binding from each hotkey-rethink chunk
+        let sheet = null;
+        try {
+            sheet = await cheatsheet(h, true);
+            await h.ev(`new Promise((r) => setTimeout(r, ${HOVER_MS}))`);
+            await h.shot(SHOT(10, "cheatsheet"));
+        } finally {
+            await cheatsheet(h, false);
+        }
+        rec(
+            `cheatsheet: the group headings are the layers ${CHEATSHEET_LAYERS.join(", ")} in that order, and the rows list ${CHEATSHEET_IDS.join(", ")}`,
+            same(sheet?.groups, CHEATSHEET_LAYERS) && CHEATSHEET_IDS.every((id) => sheet.ids.includes(id)),
+            JSON.stringify({ groups: sheet?.groups, missing: CHEATSHEET_IDS.filter((id) => !sheet?.ids.includes(id)) })
         );
         return steps;
     },

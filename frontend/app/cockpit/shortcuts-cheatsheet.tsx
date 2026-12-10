@@ -1,12 +1,15 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// Centered modal listing every registered binding, grouped by `group`, generated from bindingsAtom.
+// Centered modal listing every registered binding, generated from bindingsAtom. Its sections are the dispatcher's
+// layers, top first, so the sheet reads in the order a key is resolved; within a layer the current surface's own
+// group leads, and each row names its group, since one layer holds several surfaces' keys.
 // Opens on `?` (navigate posture) or via the command palette "Keyboard shortcuts" entry.
 
 import { cheatsheetGroupOrder } from "@/app/cockpit/palette-commands";
 import { ModalShell } from "@/app/modals/modalshell";
 import { bindingsAtom } from "@/app/store/keybindings/store";
+import { LAYERS } from "@/app/store/keybindings/types";
 import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { REGION_LABEL } from "@/app/view/jarvis/briefstyle";
@@ -33,13 +36,11 @@ export function ShortcutsCheatSheet({ model }: { model: AgentsViewModel }) {
         const filtered = q
             ? bindings.filter((b) => b.label.toLowerCase().includes(q) || b.keys.toLowerCase().includes(q))
             : bindings;
-        const byGroup = new Map<string, typeof filtered>();
-        for (const b of filtered) {
-            const arr = byGroup.get(b.group) ?? [];
-            arr.push(b);
-            byGroup.set(b.group, arr);
-        }
-        return cheatsheetGroupOrder([...byGroup.keys()], surface).map((g) => [g, byGroup.get(g)] as const);
+        return LAYERS.map((layer) => {
+            const inLayer = filtered.filter((b) => b.layer === layer);
+            const order = cheatsheetGroupOrder([...new Set(inLayer.map((b) => b.group))], surface);
+            return [layer, order.flatMap((g) => inLayer.filter((b) => b.group === g))] as const;
+        }).filter(([, items]) => items.length > 0);
     }, [bindings, query, surface]);
 
     return (
@@ -59,14 +60,21 @@ export function ShortcutsCheatSheet({ model }: { model: AgentsViewModel }) {
                     </span>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-                    {groups.map(([group, items]) => (
-                        <div key={group} data-cheatsheet-group={group} className="mb-4">
+                    {groups.map(([layer, items]) => (
+                        <div key={layer} data-cheatsheet-group={layer} className="mb-4">
                             <div className={cn(REGION_LABEL, "mb-1 text-muted")}>
-                                {group}
+                                {layer}
                             </div>
                             {items.map((b) => (
-                                <div key={b.id} className="flex items-center justify-between py-[5px] text-[13px]">
-                                    <span className="text-secondary">{b.label}</span>
+                                <div
+                                    key={b.id}
+                                    data-cheatsheet-binding={b.id}
+                                    className="flex items-center justify-between py-[5px] text-[13px]"
+                                >
+                                    <span className="text-secondary">
+                                        {b.label}
+                                        <span className="ml-2 font-mono text-[10.5px] text-muted">{b.group}</span>
+                                    </span>
                                     <span className="flex items-center gap-1">
                                         {keyChips(b.keys).map((k, i) => (
                                             <span
