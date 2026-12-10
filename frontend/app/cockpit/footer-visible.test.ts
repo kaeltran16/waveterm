@@ -17,6 +17,7 @@ import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { closeWorkspaceTab, openWorkspaceTab } from "@/app/view/agents/workspacestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
 import { atom, type PrimitiveAtom } from "jotai";
@@ -239,6 +240,45 @@ describe("change chip", () => {
         openWorkspaceTab("r1", { kind: "changes", selected: null });
         globalStore.set(viewModeAtom("r1"), "terminal");
         expect(labels()).not.toContain("change");
+    });
+});
+
+// in Rendered with stops drawn ↑↓ walk the transcript and ← → step the tree; elsewhere all four step the tree
+describe("move chips", () => {
+    const model = {
+        focusIdAtom: atom<string | undefined>("m1") as PrimitiveAtom<string | undefined>,
+        surfaceAtom: atom<SurfaceKey>("agent"),
+        terminalsAtom: atom([]),
+        agentsAtom: atom([{ id: "m1", state: "idle", agent: "claude", blockId: "blk" }]),
+    } as any;
+    const real = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
+    const moves = () =>
+        visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS)
+            .map((c) => `${c.glyph ?? c.keys} ${c.label}`)
+            .filter((c) => c.startsWith("↑↓") || c.startsWith("←→"));
+    const publish = () =>
+        globalStore.set(transcriptNavAtom, { agentId: "m1", step() {}, newest() {}, open: () => "acted" as const });
+
+    afterEach(() => {
+        globalStore.set(transcriptNavAtom, null);
+        globalStore.set(viewModeAtom("m1"), "rendered");
+    });
+
+    it("Rendered with stops drawn names the transcript walk and ← → for agents", () => {
+        globalStore.set(viewModeAtom("m1"), "rendered");
+        publish();
+        expect(moves()).toEqual(["↑↓ entries", "←→ agents"]);
+    });
+
+    it("Rendered with no stops drawn keeps ↑↓ move", () => {
+        globalStore.set(viewModeAtom("m1"), "rendered");
+        expect(moves()).toEqual(["↑↓ move"]);
+    });
+
+    it("Terminal keeps ↑↓ move", () => {
+        globalStore.set(viewModeAtom("m1"), "terminal");
+        publish();
+        expect(moves()).toEqual(["↑↓ move"]);
     });
 });
 

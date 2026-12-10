@@ -37,6 +37,7 @@ import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { workspaceAtom } from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
@@ -73,6 +74,7 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     usageWorkItemAtom, // usage:back
     boardOwnsEscapeAtom, // boards:clear
     cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and surface:next/prev
+    transcriptNavAtom, // buildAgentBindings: the transcript:* keys
 ];
 
 // also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed

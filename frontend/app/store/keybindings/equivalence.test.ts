@@ -44,6 +44,7 @@ import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState } from "@/app/view/agents/workspacemodel";
 import { openWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
@@ -395,6 +396,11 @@ function runGraph(mode: "lanes" | "focus"): void {
     openWorkspaceTab(id, { kind: "run", runId: "r1", view: "graph", graph: { mode, focus: "t-7", trail: ["t-3"] } });
 }
 
+// the on-screen Rendered view's transcript draws stops: its nav is published for `agentId`, and its Enter answers `open`
+const transcript = (agentId = id, open: "acted" | "pass" | "none" = "acted") =>
+    set(transcriptNavAtom, { agentId, step() {}, newest() {}, open: () => open });
+const zoomedTranscript = (open: "acted" | "pass" | "none" = "acted") => transcript(`zoomed-${id}`, open);
+
 const subagent = () => set(focusSubagentAtom, { parentId: id, agentId: "s1" } as any);
 const shellTask = () => set(shellTaskPeekAtom, { parentId: id, taskId: "t1" } as any);
 
@@ -617,7 +623,8 @@ const ROWS: Row[] = [
     ["zoom without tabs: ] does nothing, and does not cycle surfaces", () => zoom(false), "]", "page"],
     ["zoom without tabs: [ does nothing", () => zoom(false), "[", "page"],
     ["zoom without tabs: d does nothing", () => zoom(false), "d", "page"],
-    ["zoom: Enter opens the session", () => zoom(true), "Enter", "cockpit:zoom-open"],
+    ["zoom: Enter with no transcript drawn does nothing", () => zoom(true), "Enter", "page"],
+    ["zoom: Shift+Enter opens the session", () => zoom(true), "Shift:Enter", "cockpit:zoom-open"],
     ["zoom: a focused button keeps Enter", () => (zoom(true), buttonFocused()), "Enter", "page"],
     ["zoom: Escape returns to the grid", () => zoom(true), "Escape", "cockpit:zoom-back"],
     ["zoom: Space is the grid's own", () => zoom(true), "Space", "page"],
@@ -1207,6 +1214,84 @@ const ROWS: Row[] = [
         "g 1",
         "page",
     ],
+
+    // the transcript cursor: in Rendered j/k and the vertical arrows walk the transcript, the tree keeps ← → Ctrl+Tab
+    ["Rendered transcript: j walks it", () => (rendered(), transcript()), "j", "transcript:next"],
+    ["Rendered transcript: k walks it", () => (rendered(), transcript()), "k", "transcript:prev"],
+    ["Rendered transcript: ArrowDown walks it", () => (rendered(), transcript()), "ArrowDown", "transcript:next-down"],
+    ["Rendered transcript: ArrowUp walks it", () => (rendered(), transcript()), "ArrowUp", "transcript:prev-up"],
+    ["Rendered transcript: Enter acts on the cursor", () => (rendered(), transcript()), "Enter", "transcript:open"],
+    [
+        "Rendered transcript: Shift+G resumes following",
+        () => (rendered(), transcript()),
+        "Shift:g",
+        "transcript:newest",
+    ],
+    ["Rendered transcript: ArrowLeft steps the tree", () => (rendered(), transcript()), "ArrowLeft", "agent:prev"],
+    ["Rendered transcript: ArrowRight steps the tree", () => (rendered(), transcript()), "ArrowRight", "agent:next"],
+    ["Rendered transcript: Ctrl+Tab steps the tree", () => (rendered(), transcript()), "Ctrl:Tab", "cycle-agent-next"],
+    [
+        "Rendered transcript: Enter with no cursor drawn answers the docked question",
+        () => (askingRendered(), transcript(id, "pass")),
+        "Enter",
+        "agent:ask-submit",
+    ],
+    [
+        "Rendered transcript: Enter on a message with no action stays off the docked question",
+        () => (askingRendered(), transcript(id, "none")),
+        "Enter",
+        "page",
+    ],
+    [
+        "Rendered transcript: a focused button keeps Enter",
+        () => (rendered(), transcript(), buttonFocused()),
+        "Enter",
+        "page",
+    ],
+    ["Rendered transcript: the box keeps j", () => (rendered(), transcript(), typing()), "j", "page"],
+    ["Rendered with no stops drawn: j steps the tree", rendered, "j", "agent:next-j"],
+    ["Rendered, another agent's nav: j steps the tree", () => (rendered(), transcript("other")), "j", "agent:next-j"],
+    [
+        "Terminal with a nav left published: j steps the tree",
+        () => (rendered(), transcript(), globalStore.set(viewModeAtom(id), "terminal")),
+        "j",
+        "agent:next-j",
+    ],
+    [
+        "Terminal with a nav left published: k steps the tree",
+        () => (rendered(), transcript(), globalStore.set(viewModeAtom(id), "terminal")),
+        "k",
+        "agent:prev-k",
+    ],
+    [
+        "subagent over the transcript: j steps the tree",
+        () => (rendered(), transcript(), subagent()),
+        "j",
+        "agent:next-j",
+    ],
+    [
+        "shell task over the transcript: j steps the tree",
+        () => (rendered(), transcript(), shellTask()),
+        "j",
+        "agent:next-j",
+    ],
+    ["zoom: j walks the transcript", () => (zoom(true), zoomedTranscript()), "j", "transcript:next"],
+    ["zoom: Enter acts on the transcript's cursor", () => (zoom(true), zoomedTranscript()), "Enter", "transcript:open"],
+    ["zoom: Shift+G resumes following", () => (zoom(true), zoomedTranscript()), "Shift:g", "transcript:newest"],
+    [
+        "zoom: Shift+Enter with a transcript opens the session",
+        () => (zoom(true), zoomedTranscript()),
+        "Shift:Enter",
+        "cockpit:zoom-open",
+    ],
+    [
+        "zoom: Enter on an entry with no action does nothing",
+        () => (zoom(true), zoomedTranscript("none")),
+        "Enter",
+        "page",
+    ],
+    ["zoom: another session's nav leaves Enter alone", () => (zoom(true), transcript()), "Enter", "page"],
+    ["zoom: the composer keeps j", () => (zoom(true), zoomedTranscript(), typing()), "j", "page"],
 ];
 
 describe("dispatcher equivalence table", () => {
@@ -1256,6 +1341,7 @@ describe("dispatcher equivalence table", () => {
         set(usageWorkScopeAtom, "all");
         set(usageWorkItemAtom, null);
         set(listNavAtom, null);
+        set(transcriptNavAtom, null);
         set(dagModalStateAtom, null);
         set(docReviewAtom, null);
         set(terminalFullscreenAtom, false);

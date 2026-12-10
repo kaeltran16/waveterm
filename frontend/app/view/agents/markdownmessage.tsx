@@ -21,7 +21,8 @@ import { remarkSoftBreaks } from "./softbreaks";
 export const FileLinkContext = createContext<((link: ReplyFileLink) => void) | null>(null);
 
 // A file path in a reply: a span, not an anchor, so a drag across it selects the text around it and copies the whole
-// path even where it ellipsizes. A click that ends a selection selects; it does not open.
+// path even where it ellipsizes. A click that ends a selection selects; it does not open. A message's first one is
+// its transcript cursor stop's action.
 function FileLink({ path, line, children }: { path: string; line: number | null; children: ReactNode }) {
     const open = useContext(FileLinkContext);
     const activate = () => open?.({ path, line });
@@ -30,6 +31,7 @@ function FileLink({ path, line, children }: { path: string; line: number | null;
             role="link"
             tabIndex={0}
             data-file-link={path}
+            data-stop-action
             title={line != null ? `${path}:${line}` : path}
             onClick={() => {
                 if (window.getSelection()?.isCollapsed !== false) {

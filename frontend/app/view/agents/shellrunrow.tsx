@@ -94,6 +94,7 @@ export function ShellRunRow({
                         <button
                             type="button"
                             data-shell-more
+                            data-stop-action
                             aria-expanded={open}
                             onClick={() => setOpen((v) => !v)}
                             className="mt-1 cursor-pointer text-[12px] text-accent-soft hover:text-primary"

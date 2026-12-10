@@ -93,6 +93,7 @@ import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { isEndedWorkerId } from "@/app/view/agents/runlineage";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom, type TranscriptNav } from "@/app/view/agents/transcriptcursorstore";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -688,14 +689,15 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             },
         },
         {
+            // Shift+Enter, since Enter acts on the zoomed transcript's cursor (transcript:open, in buildAgentBindings)
             id: "cockpit:zoom-open",
             layer: "view",
-            keys: "Enter",
+            keys: "Shift:Enter",
             group: "Cockpit",
             label: "Open the zoomed session on the Agent surface",
             when: zoomKeys,
-            // a focused button's Enter is its own press (the answer bar's options, a pane tab). Nothing lower claims
-            // Enter under the zoom: the grid's cockpit:open is the board's, which the zoom replaces
+            // a focused button keeps the key (the answer bar's options, a pane tab). Nothing lower claims it under the
+            // zoom
             run: (ctx) => {
                 const id = zoomedOnCockpit(ctx);
                 if (id == null || document.activeElement?.tagName === "BUTTON") {
@@ -1194,6 +1196,30 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         }
     };
     const codePeekFocused = () => globalStore.get(codePeekFocusedAtom);
+    // the nav the transcript keys run: published by the on-screen Rendered transcript of the Agent surface's focused
+    // agent (a subagent interior or a shell task's peek over it is not that transcript) or of the Cockpit's zoomed
+    // session, with no field or modal holding the keys. Every transcript key reads this one predicate, so which side
+    // holds the keyboard gates them in one place
+    const transcriptNav = (ctx: KeyContext): TranscriptNav | null => {
+        if (ctx.editable || ctx.modalOpen) {
+            return null;
+        }
+        const t = globalStore.get(transcriptNavAtom);
+        if (t == null) {
+            return null;
+        }
+        if (ctx.surface === "cockpit") {
+            return zoomedOnCockpit(ctx) === t.agentId ? t : null;
+        }
+        const shown =
+            ctx.surface === "agent" &&
+            globalStore.get(shellTaskPeekAtom) == null &&
+            renderableId() === t.agentId &&
+            rendered();
+        return shown ? t : null;
+    };
+    const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
+    const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
     // the Rendered view's ask dock draws only for an asking agent, and only the focused agent's view is mounted, so a
     // dock in the DOM is the renderable focused agent's
     const renderedAsker = (): AgentVM | null => {
@@ -1422,6 +1448,80 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) => agentNav(ctx) && !inReview(ctx),
             run: () => step(1),
         },
+        // in Rendered the transcript takes j/k and ↓/↑ from the tree a layer below, which keeps ← → and Ctrl+Tab; the
+        // Cockpit zoom's transcript takes the same keys. A view with no stop drawn publishes no nav, so they step the tree
+        {
+            id: "transcript:next",
+            layer: "view",
+            keys: "j",
+            group: "Transcript",
+            label: "Next entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(1),
+        },
+        {
+            id: "transcript:prev",
+            layer: "view",
+            keys: "k",
+            group: "Transcript",
+            label: "Previous entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(-1),
+        },
+        {
+            id: "transcript:next-down",
+            layer: "view",
+            keys: "ArrowDown",
+            group: "Transcript",
+            label: "Next entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(1),
+        },
+        {
+            id: "transcript:prev-up",
+            layer: "view",
+            keys: "ArrowUp",
+            group: "Transcript",
+            label: "Previous entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(-1),
+        },
+        {
+            id: "transcript:open",
+            layer: "view",
+            keys: "Enter",
+            group: "Transcript",
+            label: "Act on the cursor entry: expand a tool call, open a subagent or a file link",
+            paletteHidden: true,
+            when: transcriptKeys,
+            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes down to
+            // agent:ask-submit; an entry with no action ends the walk, so a cursor on a message never answers a question
+            run: (ctx) => {
+                const t = transcriptNav(ctx);
+                if (t == null || document.activeElement?.tagName === "BUTTON") {
+                    return false;
+                }
+                const result = t.open();
+                if (result === "pass") {
+                    return false;
+                }
+                return result === "none" ? TO_PAGE : undefined;
+            },
+        },
+        {
+            id: "transcript:newest",
+            layer: "view",
+            keys: "Shift:g",
+            group: "Transcript",
+            label: "Jump to the newest entry and follow again",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: (ctx) => transcriptNav(ctx)?.newest(),
+        },
         {
             id: "agent:brainstorm-review-next",
             layer: "pane",
@@ -1586,8 +1686,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             })
         ),
         {
+            // under transcript:open, which passes Enter down while the cursor is on the ask card or not drawn
             id: "agent:ask-submit",
-            layer: "view",
+            layer: "surface",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
