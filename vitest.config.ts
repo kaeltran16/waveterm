@@ -37,8 +37,17 @@ export default defineConfig({
         // the suite is bound by starting workers and loading modules, not by the tests; a thread starts faster than
         // a forked process on windows: ~27 s against ~35 s for the whole suite
         pool: "threads",
-        // process.env.TZ is ignored in a worker thread; this file's DST case sets it
-        poolMatchGlobs: [["**/usagestats.test.ts", "forks"]],
+        poolMatchGlobs: [
+            // process.env.TZ is ignored in a worker thread; this file's DST case sets it
+            ["**/usagestats.test.ts", "forks"],
+            // a test that starts a process runs in a fork, never a thread. windows children inherit every handle
+            // made inheritable at spawn time, so a child one thread starts takes the pipes of another thread's
+            // concurrent spawn; a spawnSync there blocks its thread until that unrelated child exits, which hung
+            // the full suite past 10 min under load (vitest.config.test.ts guards this)
+            // vitest matches these against the absolute path, so a glob needs its leading **/
+            ["**/scripts/**", "forks"],
+            ["**/codesymbolquery.test.ts", "forks"],
+        ],
         // under the full suite's load, tests that spawn git or node run ~5x slower than alone; the 5 s default
         // failed the final stage twice
         testTimeout: 30_000,
