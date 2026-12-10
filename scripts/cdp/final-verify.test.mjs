@@ -56,6 +56,14 @@ const CHILD_DIR_RM_TIMEOUT_MS = 30_000;
 // the CLI's wait loops otherwise sleep 1s between checks, which every stage test below would pay after its fake exits
 const TEST_POLL_MS = 50;
 
+// the CLI exits at its first check, yet under a loaded verify the child once took over 30 s just to start (the
+// child, not the CLI: ~0.4 s at most beside a full local run). the kill comes well before the test's own timeout,
+// so a stall fails as one and not as a bare vitest timeout
+const NO_OUT_CHILD_MS = 60_000;
+// a stage that waits for a build slot waits out the whole other stage, so it needs two stages' time, which ran past
+// 30 s under a full vitest run on a loaded machine. a passing child exits as soon as its stage ends
+const TWO_STAGE_CHILD_MS = 60_000;
+
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
 function run(env, args = [], cwd, timeout = 30_000) {
@@ -122,10 +130,6 @@ describe("final-verify.mjs", () => {
         dir = undefined;
     }, CHILD_DIR_RM_TIMEOUT_MS);
 
-    // the CLI exits at its first check, yet under a loaded verify the child once took over 30 s just to start (the
-    // child, not the CLI: ~0.4 s at most beside a full local run). the kill comes well before the test's own timeout,
-    // so a stall fails as one and not as a bare vitest timeout
-    const NO_OUT_CHILD_MS = 60_000;
     it("is unverified when ARC_FINAL_OUT is not set", async () => {
         const env = { ...process.env };
         delete env.ARC_FINAL_OUT;
@@ -351,10 +355,11 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
             ["out-a", "out-b"].map((name) => {
                 const tree = join(dir, `tree-${name}`);
                 mkdirSync(tree);
-                return run(fakeDevEnv(name, logFile, 1500), [], tree);
+                return run(fakeDevEnv(name, logFile, 1500), [], tree, TWO_STAGE_CHILD_MS);
             })
         );
         for (const r of stages) {
+            expect(r.killed, `a stage was still running after ${TWO_STAGE_CHILD_MS / 1000} s: it stalled`).toBe(false);
             expect(r.code).toBe(EXIT_UNVERIFIED);
             expect(r.last).toMatch(/^dev app exited with code 0 before answering on :\d+$/);
         }
@@ -381,7 +386,7 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
             expect(dirname(env.ARC_VITE_CACHE_DIR)).toBe(base);
             expect(env.ARC_VITE_CACHE_DIR).not.toContain("node_modules");
         }
-    }, 60_000);
+    }, TWO_STAGE_CHILD_MS + 30_000);
 
     it("runs two final stages one after the other when one slot is free", async () => {
         const base = makeBase();
@@ -393,7 +398,7 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
         } finally {
             await Promise.all(held.map(close));
         }
-    }, 60_000);
+    }, TWO_STAGE_CHILD_MS + 30_000);
 
     it("is unverified when other final stages keep every slot past the wait", async () => {
         const base = makeBase();
