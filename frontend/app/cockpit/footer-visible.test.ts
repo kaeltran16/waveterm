@@ -12,6 +12,9 @@ import {
 import { listNavAtom } from "@/app/store/keybindings/listnav";
 import type { Binding, KeyContext, SurfaceKey } from "@/app/store/keybindings/types";
 import { attachCanvas, detachCanvas, setCanvasMode, setMarking, updateCanvas } from "@/app/view/agents/canvasstore";
+import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
+import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
+import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { closeWorkspaceTab, openWorkspaceTab } from "@/app/view/agents/workspacestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
@@ -95,6 +98,32 @@ describe("visibleHints", () => {
             { ids: ["pane:move"], glyph: "j", label: "pane" },
         ];
         expect(visibleHints(rest, [...bindings, pane], s, []).map((c) => c.label)).toEqual(["pane"]);
+    });
+});
+
+// surface:back-home no longer stands down for Diff's own Escapes; they win by layer, and the footer shows only them
+describe("Escape chips on Diff", () => {
+    const files: KeyContext = { surface: "files", editable: false, modalOpen: false, leader: null };
+    const all = () => [...buildGlobalBindings({} as any), ...buildFilesBindings()];
+    const escChips = () =>
+        visibleHints(files, all(), SURFACE_HINTS.files, GLOBAL_HINTS)
+            .filter((c) => c.glyph === "esc")
+            .map((c) => c.label);
+
+    afterEach(() => {
+        globalStore.set(diffScopeAtom, null);
+        globalStore.set(historyFiltersAtom, NO_FILTERS);
+    });
+
+    it("shows one Escape meaning: home, clear filters, or leave compare", () => {
+        expect(escChips()).toEqual(["home"]);
+        globalStore.set(historyFiltersAtom, { ...NO_FILTERS, author: "dana" });
+        expect(escChips()).toEqual(["clear filters"]);
+        globalStore.set(diffScopeAtom, {
+            repo: { origin: { kind: "agent", id: "a1" }, label: "a1" },
+            range: { kind: "compare", base: "main", head: "feat", form: "mergebase", from: { kind: "working" } },
+        } as any);
+        expect(escChips()).toEqual(["leave compare"]);
     });
 });
 

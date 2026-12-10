@@ -118,8 +118,8 @@ import {
     ctrlCReachesSession,
 } from "./bindings";
 import { listNavAtom } from "./listnav";
-import { matchBinding } from "./matcher";
-import { LAYERS, type KeyContext, type Layer } from "./types";
+import { availableBindings, matchBinding } from "./matcher";
+import { LAYERS, TO_PAGE, type KeyContext, type Layer } from "./types";
 
 // the tests never render the cockpit surface, and its component tree is most of this file's import time
 vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
@@ -196,7 +196,17 @@ const ctx = (surface: SurfaceKey = "cockpit"): KeyContext => ({
 describe("layer placement", () => {
     // the plan's placement; an id named nowhere here belongs to one surface
     const PLACEMENT: [Layer, (string | RegExp)[]][] = [
-        ["overlay", [/^final-shots:/, /^canvas-window:/, /^resmon:/, /^codepeek:/, "jarvis:close-tracker-menu"]],
+        [
+            "overlay",
+            [
+                /^final-shots:/,
+                /^canvas-window:/,
+                /^resmon:/,
+                /^codepeek:/,
+                "jarvis:close-tracker-menu",
+                "overlay:escape-menu",
+            ],
+        ],
         [
             "pane",
             [
@@ -396,17 +406,6 @@ describe("Escape back to the Cockpit", () => {
         expect(b.when!(ctx("usage"))).toBe(true);
     });
 
-    // the project-switcher dropdowns close on Escape through useEscapeClose, a window bubble listener the
-    // capture-phase dispatcher would starve if this binding ran first
-    it("yields to an open useEscapeClose menu on every deep surface", () => {
-        const b = backHome();
-        globalStore.set(escapeMenusOpenAtom, 1);
-        expect(b.when!(ctx("files"))).toBe(false);
-        expect(b.when!(ctx("code"))).toBe(false);
-        globalStore.set(escapeMenusOpenAtom, 0);
-        expect(b.when!(ctx("files"))).toBe(true);
-    });
-
     // The DAG modal takes Escape itself, so one press must not both close it and leave the surface
     it("yields to the DAG modal", () => {
         const b = backHome();
@@ -428,9 +427,10 @@ describe("Escape back to the Cockpit", () => {
 // clears it and stays, the next goes home
 describe("Escape on the Boards surface", () => {
     const model = { surfaceAtom: atom<SurfaceKey>("boards") } as any;
+    // the Escapes the key reaches: a lower layer's is shadowed
     const liveEscapes = (c: KeyContext) =>
-        buildGlobalBindings(model)
-            .filter((b) => b.keys === "Escape" && (b.when ? b.when(c) : true))
+        availableBindings(buildGlobalBindings(model), c)
+            .filter((b) => b.keys === "Escape")
             .map((b) => b.id);
     let canvas: ReturnType<typeof registerBoardEscape> | null = null;
 
@@ -459,10 +459,10 @@ describe("Escape on the Boards surface", () => {
         expect(clear).toHaveBeenCalledTimes(1);
     });
 
-    it("lets the key through when no canvas registered what clearing means", () => {
+    it("lets the key through to the page when no canvas registered what clearing means", () => {
         globalStore.set(boardOwnsEscapeAtom, true);
         const run = buildGlobalBindings(model).find((b) => b.id === "boards:clear")!.run;
-        expect(run(ctx("boards"))).toBe(false);
+        expect(run(ctx("boards"))).toBe(TO_PAGE);
     });
 
     it("an owned Escape left set on Boards holds no other surface's Escape", () => {
@@ -482,10 +482,10 @@ describe("Escape on Usage's By work goes Back before it leaves", () => {
         globalStore.set(usageWorkScopeAtom, scope);
         globalStore.set(usageWorkItemAtom, item);
     };
-    // the Escapes the global set holds live in a context; a conflict is two of them at once
+    // the Escapes of the global set the key reaches in a context: a lower layer's is shadowed
     const liveEscapes = (c: KeyContext) =>
-        buildGlobalBindings(model)
-            .filter((b) => b.keys === "Escape" && (b.when ? b.when(c) : true))
+        availableBindings(buildGlobalBindings(model), c)
+            .filter((b) => b.keys === "Escape")
             .map((b) => b.id);
 
     beforeEach(() => {
@@ -530,10 +530,10 @@ describe("Escape on Usage's By work goes Back before it leaves", () => {
         expect(liveEscapes(ctx("files"))).toEqual(["surface:back-home"]);
     });
 
-    it("stands down under the same guards as back-home", () => {
+    it("stands down under an open escape menu and in a field, as back-home does", () => {
         drill("C:/work/arc", null);
         globalStore.set(escapeMenusOpenAtom, 1);
-        expect(liveEscapes(usage)).toEqual([]);
+        expect(liveEscapes(usage)).toEqual(["overlay:escape-menu"]);
         globalStore.set(escapeMenusOpenAtom, 0);
         expect(liveEscapes({ ...usage, editable: true })).toEqual([]);
     });
@@ -556,23 +556,14 @@ describe("Escape on Usage's By work goes Back before it leaves", () => {
 });
 
 // the capture-phase dispatcher stops propagation when a binding runs, so useEscapeClose's bubble listener
-// only sees Escape if every binding that could be live under the menu stands down while one is open
+// only sees Escape through overlay:escape-menu, which every lower layer's Escape yields to (the equivalence table's
+// "escape menu" rows); an overlay-layer Escape beside it stands down itself
 describe("Escape bindings yield to an open useEscapeClose menu", () => {
     const base = { editable: false, modalOpen: false, leader: null };
-    const agentCtx: KeyContext = { ...base, surface: "agent" };
-    const filesCtx: KeyContext = { ...base, surface: "files" };
     const jarvisCtx: KeyContext = { ...base, surface: "jarvis" };
-    const compare = {
-        repo: { origin: { kind: "agent", id: "a1" }, label: "a1" },
-        range: { kind: "compare", base: "main", head: "feat", form: "mergebase", from: { kind: "working" } },
-    } as any;
 
     afterEach(() => {
         globalStore.set(escapeMenusOpenAtom, 0);
-        globalStore.set(focusSubagentAtom, null);
-        globalStore.set(shellTaskPeekAtom, null);
-        globalStore.set(historyFiltersAtom, NO_FILTERS);
-        globalStore.set(diffScopeAtom, null);
         globalStore.set(trackerMenuAtom, null);
     });
 
@@ -585,35 +576,6 @@ describe("Escape bindings yield to an open useEscapeClose menu", () => {
         globalStore.set(escapeMenusOpenAtom, 0);
         expect(when(c)).toBe(true);
     };
-
-    it("agent:back", () => {
-        const b = buildAgentBindings(stubModel()).find((x) => x.id === "agent:back")!;
-        yields(b.when!, agentCtx);
-    });
-
-    it("subagent:back", () => {
-        globalStore.set(focusSubagentAtom, { parentId: "p", agentId: "s" } as any);
-        const b = buildAgentBindings(stubModel()).find((x) => x.id === "subagent:back")!;
-        yields(b.when!, agentCtx);
-    });
-
-    it("shelltask:back", () => {
-        globalStore.set(shellTaskPeekAtom, { parentId: "p", taskId: "t" });
-        const b = buildAgentBindings(stubModel()).find((x) => x.id === "shelltask:back")!;
-        yields(b.when!, agentCtx);
-    });
-
-    it("files:clear-filters", () => {
-        globalStore.set(historyFiltersAtom, { author: "dana", path: "", text: "" });
-        const b = buildFilesBindings().find((x) => x.id === "files:clear-filters")!;
-        yields(b.when!, filesCtx);
-    });
-
-    it("files:exit-compare", () => {
-        globalStore.set(diffScopeAtom, compare);
-        const b = buildFilesBindings().find((x) => x.id === "files:exit-compare")!;
-        yields(b.when!, filesCtx);
-    });
 
     it("jarvis:close-tracker-menu", () => {
         globalStore.set(trackerMenuAtom, "menu-1");
@@ -797,19 +759,20 @@ describe("subagent vs agent Escape", () => {
     it("routes Escape to subagent-back only while a subagent is focused, else to agent-back", () => {
         const bindings = buildAgentBindings(stubModel());
         const sub = bindings.find((b) => b.id === "subagent:back")!;
-        const back = bindings.find((b) => b.id === "agent:back")!;
         expect(sub.keys).toBe("Escape");
         const agentCtx: KeyContext = { surface: "agent", editable: false, modalOpen: false, leader: null };
+        const reached = () =>
+            availableBindings(bindings, agentCtx)
+                .filter((b) => b.keys === "Escape")
+                .map((b) => b.id);
 
         globalStore.set(focusSubagentAtom, { parentId: "p", agentId: "s" } as any);
-        expect(sub.when!(agentCtx)).toBe(true);
-        expect(back.when!(agentCtx)).toBe(false);
+        expect(reached()).toEqual(["subagent:back"]);
         sub.run(agentCtx);
         expect(globalStore.get(focusSubagentAtom)).toBeNull();
 
         // now that no subagent is focused, Escape falls to agent-back
-        expect(sub.when!(agentCtx)).toBe(false);
-        expect(back.when!(agentCtx)).toBe(true);
+        expect(reached()).toEqual(["agent:back"]);
     });
 
     // subagent:back is the one Escape on this surface that fires while a field has focus, so it is the
@@ -835,18 +798,19 @@ describe("shell task peek vs agent Escape", () => {
     it("routes Escape to shelltask-back only while a task's output peek is open, else to agent-back", () => {
         const bindings = buildAgentBindings(stubModel());
         const task = bindings.find((b) => b.id === "shelltask:back")!;
-        const back = bindings.find((b) => b.id === "agent:back")!;
         expect(task.keys).toBe("Escape");
         const agentCtx: KeyContext = { surface: "agent", editable: false, modalOpen: false, leader: null };
+        const reached = () =>
+            availableBindings(bindings, agentCtx)
+                .filter((b) => b.keys === "Escape")
+                .map((b) => b.id);
 
         globalStore.set(shellTaskPeekAtom, { parentId: "p", taskId: "t" });
-        expect(task.when!(agentCtx)).toBe(true);
-        expect(back.when!(agentCtx)).toBe(false);
+        expect(reached()).toEqual(["shelltask:back"]);
         task.run(agentCtx);
         expect(globalStore.get(shellTaskPeekAtom)).toBeNull();
 
-        expect(task.when!(agentCtx)).toBe(false);
-        expect(back.when!(agentCtx)).toBe(true);
+        expect(reached()).toEqual(["agent:back"]);
     });
 
     it("fires from the terminal's focus but yields to an open modal and an open row rename", () => {
@@ -870,9 +834,10 @@ describe("code peek Enter and Escape", () => {
     const typing: KeyContext = { ...nav, editable: true };
     let model: any;
     const all = () => [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildAgentBindings(model)];
+    // the bindings the key reaches: a lower layer's is shadowed
     const claiming = (key: string, c: KeyContext = nav) =>
-        all()
-            .filter((b) => b.keys === key && b.when?.(c) !== false)
+        availableBindings(all(), c)
+            .filter((b) => b.keys === key)
             .map((b) => b.id);
 
     beforeEach(() => {
@@ -957,10 +922,8 @@ describe("code peek Enter and Escape", () => {
         updateBrainstorm("a1", (s) => ({ ...s, file }));
         setBrainstormMode("a1", "brainstorm", 1);
         try {
-            const review = all().find((b) => b.id === "agent:brainstorm-review-open")!;
-            expect(review.when!(nav)).toBe(true);
+            expect(claiming("Enter")).toEqual(["agent:brainstorm-review-open"]);
             globalStore.set(codePeekFocusedAtom, true);
-            expect(review.when!(nav)).toBe(false);
             expect(claiming("Enter")).toEqual(["codepeek:open"]);
         } finally {
             detachBrainstorm("a1");
@@ -995,9 +958,10 @@ describe("brainstorm pane Escape", () => {
     let model: any;
     const all = () => [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildAgentBindings(model)];
     const back = () => all().find((b) => b.id === "agent:brainstorm-back")!;
+    // the Escapes the key reaches: a lower layer's is shadowed
     const claiming = (c: KeyContext = nav) =>
-        all()
-            .filter((b) => b.keys === "Escape" && b.when?.(c) !== false)
+        availableBindings(all(), c)
+            .filter((b) => b.keys === "Escape")
             .map((b) => b.id);
     const pane = () => {
         const s = getBrainstorm("a1")!;
@@ -1058,9 +1022,9 @@ describe("brainstorm pane Escape", () => {
         expect(back().when!({ ...nav, editable: true })).toBe(false);
         expect(back().when!({ ...nav, modalOpen: true })).toBe(false);
         globalStore.set(escapeMenusOpenAtom, 1);
-        expect(back().when!(nav)).toBe(false);
+        expect(claiming()).toEqual(["overlay:escape-menu"]);
         globalStore.set(escapeMenusOpenAtom, 0);
-        expect(back().when!(nav)).toBe(true);
+        expect(claiming()).toEqual(["agent:brainstorm-back"]);
     });
 
     it("stands down in the terminal, and while a subagent or a shell task peek holds Escape", () => {
@@ -1492,14 +1456,7 @@ describe("agent canvas mode keys", () => {
         }
         expect(active("agent:canvas-open")).toBe(false);
         expect(active("agent:mark-stop")).toBe(false);
-        for (const id of [
-            "surface:next",
-            "surface:prev",
-            "agent:toggle-rail",
-            "agent:fullscreen",
-            "agent:fullscreen-chord",
-            "agent:back",
-        ]) {
+        for (const id of ["agent:toggle-rail", "agent:fullscreen", "agent:fullscreen-chord", "agent:back"]) {
             expect(active(id), id).toBe(false);
         }
     });
@@ -2191,26 +2148,6 @@ describe("global bindings", () => {
     });
 
     describe("Escape back to the Cockpit", () => {
-        const files = at("files");
-
-        it("stands down on the Diff surface only while a history filter is active", () => {
-            const b = build().find("surface:back-home");
-            expect(b.when!(files)).toBe(true);
-            globalStore.set(historyFiltersAtom, { author: "dana", path: "", text: "" });
-            expect(b.when!(files)).toBe(false);
-            // the filter rule is the Diff surface's own
-            expect(b.when!(at("usage"))).toBe(true);
-        });
-
-        it("stands down while Hub's plan menu is open", () => {
-            const b = build().find("surface:back-home");
-            const jarvis = at("jarvis");
-            globalStore.set(trackerMenuAtom, "menu-1");
-            expect(b.when!(jarvis)).toBe(false);
-            globalStore.set(trackerMenuAtom, null);
-            expect(b.when!(jarvis)).toBe(true);
-        });
-
         it("a plan menu left set on Jarvis does not hold Escape on other surfaces", () => {
             const b = build().find("surface:back-home");
             globalStore.set(trackerMenuAtom, "menu-1");
@@ -2328,7 +2265,7 @@ describe("Jarvis keys, the surface's own controls", () => {
             expect(close.keys).toBe("x");
             expect(close.run(jarvis)).toBeUndefined();
             expect(hub().active).toBe("history");
-            expect(close.run(jarvis)).toBe(false);
+            expect(close.run(jarvis)).toBe(TO_PAGE);
             expect(hub().tabs).toEqual([{ kind: "history" }]);
         });
 
@@ -2372,14 +2309,6 @@ describe("Jarvis keys, the surface's own controls", () => {
                 expect(find(id).when!(jarvis)).toBe(true);
             }
         );
-
-        // on Hub [ ] step the pane's tabs, never the surfaces
-        it("the surface switch stands down on Jarvis", () => {
-            const global = buildGlobalBindings({ surfaceAtom: atom<SurfaceKey>("jarvis") } as any);
-            for (const id of ["surface:next", "surface:prev"]) {
-                expect(global.find((b) => b.id === id)!.when!(jarvis)).toBe(false);
-            }
-        });
     });
 
     describe("chunk moves", () => {
@@ -2545,8 +2474,11 @@ describe("Agent keys, stepping and toggles", () => {
             globalStore.set(viewModeAtom("r"), "rendered");
             const all = buildAgentBindings(model);
             const find = (id: string) => all.find((b) => b.id === id)!;
+            // the Escapes the key reaches: a lower layer's is shadowed
             const claiming = (c: KeyContext = nav) =>
-                all.filter((b) => b.keys === "Escape" && b.when?.(c) !== false).map((b) => b.id);
+                availableBindings(all, c)
+                    .filter((b) => b.keys === "Escape")
+                    .map((b) => b.id);
             return { find, claiming };
         };
         const openGraph = (mode: "lanes" | "focus") =>
@@ -2751,7 +2683,9 @@ describe("Agent keys, stepping and toggles", () => {
             const all = buildAgentBindings(model);
             const find = (id: string) => all.find((b) => b.id === id)!;
             const claiming = (key: string, c: KeyContext = nav) =>
-                all.filter((b) => b.keys === key && b.when?.(c) !== false).map((b) => b.id);
+                availableBindings(all, c)
+                    .filter((b) => b.keys === key)
+                    .map((b) => b.id);
             return { model, find, claiming };
         };
         const tabs = () => globalStore.get(workspaceAtom("r"));
@@ -3475,8 +3409,8 @@ describe("brainstorm check review keys", () => {
     const find = (id: string) => all().find((b) => b.id === id)!;
     const active = (id: string, c: KeyContext = nav) => find(id).when!(c);
     const claiming = (key: string, c: KeyContext = nav) =>
-        all()
-            .filter((b) => b.keys === key && b.when?.(c) !== false)
+        availableBindings(all(), c)
+            .filter((b) => b.keys === key)
             .map((b) => b.id);
     const withFile = (file: BrainstormFile) => updateBrainstorm("a1", (s) => ({ ...s, file }));
 
@@ -3499,12 +3433,10 @@ describe("brainstorm check review keys", () => {
         vi.unstubAllGlobals();
     });
 
-    it("in the review, j k Enter y u are the review's and the agent j/k stand down; the arrows still move agents", () => {
+    it("in the review, j k Enter y u are the review's; the arrows still move agents", () => {
         for (const id of REVIEW_KEYS) {
             expect(active(id), id).toBe(true);
         }
-        expect(active("agent:next-j")).toBe(false);
-        expect(active("agent:prev-k")).toBe(false);
         expect(active("agent:next")).toBe(true);
         expect(active("agent:prev")).toBe(true);
         for (const key of ["j", "k", "Enter", "y", "u"]) {
@@ -3542,7 +3474,6 @@ describe("brainstorm check review keys", () => {
         expect(active("agent:next-j")).toBe(true);
         openBrainstormDesign("a1", true);
         expect(active("agent:brainstorm-review-next")).toBe(true);
-        expect(active("agent:next-j")).toBe(false);
     });
 
     it("another focused agent keeps its j/k", () => {
@@ -3590,10 +3521,10 @@ describe("brainstorm check review keys", () => {
         expect(pickPart).not.toHaveBeenCalled();
     });
 
-    it("with no cursor row y, u and Enter pass the key on", () => {
+    it("with no cursor row y and u pass the key on, and Enter goes to the page", () => {
         expect(find("agent:brainstorm-review-keep").run(nav)).toBe(false);
         expect(find("agent:brainstorm-review-restore").run(nav)).toBe(false);
-        expect(find("agent:brainstorm-review-open").run(nav)).toBe(false);
+        expect(find("agent:brainstorm-review-open").run(nav)).toBe(TO_PAGE);
         expect(sendBrainstorm).not.toHaveBeenCalled();
     });
 
@@ -3604,7 +3535,7 @@ describe("brainstorm check review keys", () => {
         find("agent:brainstorm-review-open").run(nav);
         expect(getBrainstorm("a1")!.review.open).toEqual({ grain: false });
         vi.stubGlobal("document", { activeElement: { tagName: "BUTTON" } });
-        expect(find("agent:brainstorm-review-open").run(nav)).toBe(false);
+        expect(find("agent:brainstorm-review-open").run(nav)).toBe(TO_PAGE);
         expect(getBrainstorm("a1")!.review.open).toEqual({ grain: false });
     });
 });
@@ -3845,10 +3776,19 @@ describe("the Cockpit's zoomed view", () => {
         newAgentOpenAtom: atom(false),
     } as any;
     const all = () => [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildCockpitBindings()];
-    // the binding that took the key, or null when none did
+    // the binding that took the key, or null when none did: the dispatcher's walk, top layer first
     const press = (k: string, c: KeyContext = ctx()): string | null => {
         const r = matchBinding(key(k), c, all());
-        return r.kind === "run" && r.candidates[0].run(c) !== false ? r.candidates[0].id : null;
+        for (const b of r.kind === "run" ? r.candidates : []) {
+            const result = b.run(c);
+            if (result === TO_PAGE) {
+                return null;
+            }
+            if (result !== false) {
+                return b.id;
+            }
+        }
+        return null;
     };
     const ws = () => globalStore.get(workspaceAtom(ZOOMED));
 

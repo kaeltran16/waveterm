@@ -175,7 +175,7 @@ describe("keybinding conflict invariant", () => {
     });
 
     // Escape and Enter each carry another meaning on the agent surface; the peek's two are live only while focus is
-    // inside the card, and the ones they would clash with stand down for it
+    // inside the card, in the overlay layer over the others
     it("global + list-nav + agent bindings do not conflict while focus is inside the code peek", () => {
         const model = withCanvas();
         const all = [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildAgentBindings(model)];
@@ -444,29 +444,6 @@ describe("keybinding conflict invariant", () => {
             assertNoConflicts([...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildJarvisBindings()])
         ).not.toThrow();
         globalStore.set(listNavAtom, null);
-    });
-
-    it("hands Escape to the files surface while compare is on, without conflicting", () => {
-        const model = stubModel();
-        const filesCtx = { surface: "files" as const, editable: false, modalOpen: false, leader: null };
-        const all = [...buildGlobalBindings(model), ...buildFilesBindings()];
-        const backHome = all.find((b) => b.id === "surface:back-home")!;
-        const exitCompare = all.find((b) => b.id === "files:exit-compare")!;
-
-        // compare is on when the stored range says so, so this drives it the way the surface does
-        globalStore.set(diffScopeAtom, null);
-        expect(backHome.when!(filesCtx)).toBe(true);
-        expect(exitCompare.when!(filesCtx)).toBe(false);
-
-        globalStore.set(diffScopeAtom, {
-            repo: { origin: { kind: "agent", id: "a1" }, label: "a1" },
-            range: { kind: "compare", base: "main", head: "feat", form: "mergebase", from: { kind: "working" } },
-        });
-        // compare owns Escape: exactly one of the two is live, so the key never means two things
-        expect(backHome.when!(filesCtx)).toBe(false);
-        expect(exitCompare.when!(filesCtx)).toBe(true);
-        expect(() => assertNoConflicts(all)).not.toThrow();
-        globalStore.set(diffScopeAtom, null);
     });
 
     it("leaves Escape to an open modal rather than going home under it", () => {

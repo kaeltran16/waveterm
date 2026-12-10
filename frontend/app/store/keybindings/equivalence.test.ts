@@ -232,6 +232,13 @@ function rendered(): void {
     globalStore.set(viewModeAtom(id), "rendered");
 }
 
+// the Rendered view of an agent asking a question, with its ask dock drawn
+function askingRendered(): void {
+    rendered();
+    setModel(model.agentsAtom, [{ id, name: "Agent", blockId: "b1", state: "asking", agent: "claude" }]);
+    present("[data-rendered-ask]");
+}
+
 function plainTerminal(): void {
     agent();
     setModel(model.terminalsAtom, [{ id, state: "idle", kind: "terminal" }]);
@@ -946,6 +953,132 @@ const ROWS: Row[] = [
     ["Memory: j with no rows", () => surface("setup"), "j", "page"],
     ["Memory: x with no rows", () => surface("setup"), "x", "page"],
     ["Memory: u with no line", () => surface("setup"), "u", "page"],
+
+    // added with the layered Escape and Enter: each pins an upper binding's win, or a decline, that a removed guard
+    // used to decide
+    [
+        "Final shots: Escape over an escape menu",
+        () => (hub(), set(finalShotsViewerOpenAtom, true), escapeMenu()),
+        "Escape",
+        "final-shots:close",
+    ],
+    ["compare left set on Hub: Escape stays put", () => (compare(), hub()), "Escape", "page"],
+    ["a ModalShell over a board owning Escape keeps it", () => (boardOwnsEscape(), modalShell()), "Escape", "page"],
+    [
+        "a board owning Escape with nothing registered to clear: Escape stays put",
+        () => (surface("boards"), set(boardOwnsEscapeAtom, true)),
+        "Escape",
+        "page",
+    ],
+    ["escape menu: over Diff at rest", () => (surface("files"), escapeMenu()), "Escape", "page"],
+    ["escape menu: over Code", () => (surface("code"), escapeMenu()), "Escape", "page"],
+    [
+        "code peek over the Run graph in Focus: Escape closes the peek",
+        () => (runGraph("focus"), set(codePeekFocusedAtom, true)),
+        "Escape",
+        "codepeek:close",
+    ],
+    [
+        "code peek over the brainstorm history: Escape closes the peek",
+        () => (agent(), brainstorm(ASKING), openBrainstormHistory(id, true), set(codePeekFocusedAtom, true)),
+        "Escape",
+        "codepeek:close",
+    ],
+    [
+        "a shell task over the Run graph in Focus: Escape closes the peek",
+        () => (runGraph("focus"), shellTask()),
+        "Escape",
+        "shelltask:back",
+    ],
+    ["Rendered ask dock: Enter answers", askingRendered, "Enter", "agent:ask-submit"],
+    [
+        "code peek over the Rendered ask dock: Enter opens the peek",
+        () => (askingRendered(), set(codePeekFocusedAtom, true)),
+        "Enter",
+        "codepeek:open",
+    ],
+    [
+        "review in the Rendered tab: Enter with no cursor row stays off the ask dock",
+        () => (askingRendered(), brainstorm(CHECKED, false), openWorkspaceTab(id, { kind: "brainstorm" })),
+        "Enter",
+        "page",
+    ],
+    [
+        "review in the Rendered tab: a focused button keeps Enter from the ask dock",
+        () => (
+            askingRendered(),
+            brainstorm(CHECKED, false),
+            openWorkspaceTab(id, { kind: "brainstorm" }),
+            setReviewCursor(id, "grain"),
+            buttonFocused()
+        ),
+        "Enter",
+        "page",
+    ],
+
+    // added with the layered letters, brackets, digits and arrows
+    ["Diff: g ] cycles surfaces", () => surface("files"), "g ]", "surface:next"],
+    ["typing on Diff: Ctrl+G ] cycles surfaces", () => (surface("files"), typing()), "Ctrl:g ]", "surface:next"],
+    ["zoom: g ] steps the pane's tabs", () => zoom(true), "g ]", "cockpit:zoom-tab-next"],
+    ["zoom without tabs: g ] does nothing", () => zoom(false), "g ]", "page"],
+    ["zoom: the composer keeps ]", () => (zoom(true), typing()), "]", "page"],
+    ["zoom: Ctrl+G ] from the composer stays off", () => (zoom(true), typing()), "Ctrl:g ]", "reset"],
+    ["Hub with tabs: g ] steps the pane", () => (hub(), hubTabs()), "g ]", "jarvis:pane-next"],
+    ["Hub without tabs: g ] does nothing", hub, "g ]", "page"],
+    ["Hub: a field keeps ]", () => (hub(), hubTabs(), typing()), "]", "page"],
+    ["Hub: Ctrl+G ] from a field stays off", () => (hub(), hubTabs(), typing()), "Ctrl:g ]", "reset"],
+    ["Hub: a dropdown keeps ]", () => (hub(), hubTabs(), escapeMenu()), "]", "page"],
+    ["Hub graph peek: g ] stays off", () => (hub(), hubTabs(), set(graphPeekOpenAtom, true)), "g ]", "reset"],
+    ["canvas board: g ] steps the boards", canvasShown, "g ]", "agent:canvas-next"],
+    ["canvas marking: g [ stays off", () => (canvasShown(), setMarking(id, true)), "g [", "reset"],
+    ["canvas list with no boards: ] does not cycle surfaces", () => renderedCanvasTab(0), "]", "page"],
+    [
+        "review: g j moves the review cursor",
+        () => (agent(), brainstorm(CHECKED)),
+        "g j",
+        "agent:brainstorm-review-next",
+    ],
+    [
+        "review: j at the last decision stays in the review",
+        () => (agent(), brainstorm(CHECKED), setReviewCursor(id, "torch")),
+        "j",
+        "agent:brainstorm-review-next",
+    ],
+    [
+        "review: k at the first decision stays in the review",
+        () => (agent(), brainstorm(CHECKED), setReviewCursor(id, "grain")),
+        "k",
+        "agent:brainstorm-review-prev",
+    ],
+    ["review: ArrowUp stands down", () => (agent(), brainstorm(CHECKED)), "ArrowUp", "page"],
+    [
+        "brainstorm tab: a digit picks the answer over a permission prompt",
+        () => (
+            renderedBrainstormTab(),
+            permissionBand(0),
+            present('[data-brainstorm-pane] [data-brainstorm-option="0"]')
+        ),
+        "1",
+        "agent:brainstorm-option-1",
+    ],
+    [
+        "brainstorm tab: g 1 with no row drawn stays off the permission prompt",
+        () => (renderedBrainstormTab(), permissionBand(0)),
+        "g 1",
+        "page",
+    ],
+    [
+        "kickoff: a digit picks the answer over a permission prompt",
+        () => (kickoff(), permissionBand(0), present('[data-kickoff-tab] [data-kickoff-option="0"]')),
+        "1",
+        "agent:kickoff-option-1",
+    ],
+    [
+        "kickoff: g 1 with no row drawn stays off the permission prompt",
+        () => (kickoff(), permissionBand(0)),
+        "g 1",
+        "page",
+    ],
 ];
 
 describe("dispatcher equivalence table", () => {
