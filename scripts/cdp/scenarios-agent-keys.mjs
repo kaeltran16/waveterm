@@ -204,6 +204,11 @@ export default function (_kit) {
                     JSON.stringify({ rows, down: jk.down, up: jk.up })
                 );
 
+                // a page without OS focus fires no focus events, so the footer, which recomputes on them, would miss
+                // focus leaving the terminal's xterm in steps 2, 5 and 6
+                await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
+                ctx.focusEmulated = true;
+
                 // 2. ↓ / ↑, and the footer's move chip
                 const arrows = await walk({ key: "ArrowDown", code: "ArrowDown" }, { key: "ArrowUp", code: "ArrowUp" });
                 // the walk ends on a Terminal row, whose arrival lands in its xterm, where the footer hides the agent keys
@@ -248,11 +253,6 @@ export default function (_kit) {
                     same(after, rows),
                     JSON.stringify({ before: rows, after, cockpitOrder })
                 );
-
-                // a page without OS focus fires no focus events, so the footer, which recomputes on them, would miss
-                // focus leaving the terminal's xterm in steps 5 and 6
-                await h.cdp("Emulation.setFocusEmulationEnabled", { enabled: true });
-                ctx.focusEmulated = true;
 
                 // 5. double Ctrl+C: no confirm on the terminal, the close confirm on an agent
                 await setFocus(h, ctx.termId);
