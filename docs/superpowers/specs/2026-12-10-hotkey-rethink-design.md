@@ -115,6 +115,8 @@ longer means touching the bindings beside it.
   box; `v` does the same outside a field. Why: it did five things depending on what the agent had.
 - **Brainstorm, canvas and judge each have a letter, in both views:** `b`, `c` and Shift+J. In Rendered each opens or
   closes its pane tab; in Terminal each shows or closes its center view. Why: without the chord the judge had no key.
+  Exception: in Terminal an agent with a brainstorm never shows its canvas, so `c` stands down there; its boards open
+  in the canvas window through the brainstorm's `o`. Why: a canvas center beside a brainstorm would be a new feature.
 
 ### How a key is resolved
 
