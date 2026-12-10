@@ -34,31 +34,41 @@ Rules for every task:
 J1's final Verify. `TestABusyCheckoutHoldLandsOnceTheClaimIsFree` and `TestADirtyHoldLandsOnceTheCheckoutIsClean`
 (land_test.go) failed run 8e8355a1's final stage twice beside other verifies at ~96% CPU, and
 `TestContinueReRunsAFailedVerify` (continue_test.go) failed in Audit K's Verify. Fix all four. If the cause
-is in a shared test helper or in production code, add that file to your work and say so in the report.
+is in a shared test helper (`waitStages`/`backgroundWorkTimeout` in `maintest_test.go`) or in production code
+(`retryHeldLands`/`goStage` in `land.go`), add that file to your work and say so in the report. Do not edit
+`pkg/memgate`: Task 2 owns it and runs beside this task. If this task's cause lies there, report it under
+Found not fixed with the evidence instead.
 
 ### Task 2: TestCreateRunBindsOrReleasesItsFirstSessionsClaim survives memory pressure
 **Depends on:** none
 **Chunk:** Flaky under load: pkg/wshrpc/wshserver TestCreateRunBindsOrReleasesItsFirstSessionsClaim
-**Files:** `pkg/wshrpc/wshserver/wshserver_createrun_test.go`
+**Files:** `pkg/wshrpc/wshserver/wshserver_createrun_test.go`, `pkg/memgate/gate.go`, `pkg/memgate/gate_test.go`
 
 Its `design_first` case fails under machine memory pressure: the refusal lists a 'test' claim before
 'lead'. It failed in runs 4a728e52 and 826ac150 and passes alone. Find what leaks the 'test' claim into the
 refusal under pressure (the memory gate's reading, an ordering, a claim another case left behind) and fix it.
+A likely lead: the refusal lists holders by use, and a claim past memgate's `startupGrace` with no seen job
+reads its measured use (0 for the test's fake block) rather than its need (`startingLocked`/`holdersLocked` in
+`gate.go`), so on a slow machine the lead sorts after the blocker. This task is the only one that may edit
+`pkg/memgate`; a change to gate behavior there needs a memgate test that shows it.
 
 ### Task 3: TestInitiativeGitFacts survives load
 **Depends on:** none
 **Chunk:** Flaky under load: pkg/jarvis TestInitiativeGitFacts
-**Files:** `pkg/jarvis/attentioninitiative_test.go`
+**Files:** `pkg/jarvis/attentioninitiative_test.go`, `pkg/jarvis/attentioninitiative.go`
 
-Failed then passed on rerun in Audit K's Verify. Find what it races or overruns under load and fix it.
+Failed then passed on rerun in Audit K's Verify. Find what it races or overruns under load and fix it. A likely
+lead: `initiativeGitFacts` bounds DefaultBranch, diff, log and merge-base under one `initiativeGitTimeout`
+(5 s, `attentioninitiative.go`) and returns zero or partial facts on timeout.
 
 ### Task 4: pkg/gitinfo's git tests stay inside gitTimeout under load
 **Depends on:** none
 **Chunk:** pkg/gitinfo tests exceed the 10s gitTimeout under load (TestGetPatchSkipsUntrackedNestedRepo, TestListWorktreesFromALinkedWorktreeListsMainFirst, TestGetPatchNoCommitsReturnsUntracked)
-**Files:** `pkg/gitinfo/gitinfo_test.go`, `pkg/gitinfo/patch_test.go`
+**Files:** `pkg/gitinfo/gitinfo_test.go`, `pkg/gitinfo/patch_test.go`, `pkg/gitinfo/gitinfo.go`, `pkg/gitinfo/remote_test.go`
 
 These overran the 10 s `gitTimeout` in run 826ac150 (failed and on rerun) and J1. `gitTimeout` also bounds
 production git calls, so leave its value as it is for production. Find why one git call takes over 10 s here
 (a slow setup, many git processes per test, a repo the test builds that git scans in full, an index lock), and
-either make the test's git work cheap or give tests their own timeout through a seam the package already
-has or a minimal one, saying in the report which and why.
+either make the test's git work cheap or give tests their own timeout through a minimal seam, saying in the
+report which and why. No seam exists today: `gitTimeout` is a const in `gitinfo.go` used by every git call, so a
+seam edits `gitinfo.go`; a test override or git config belongs in the package `TestMain` (`remote_test.go`).
