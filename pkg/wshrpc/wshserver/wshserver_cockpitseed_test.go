@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -69,32 +70,50 @@ func blockORefsOf(ids ...string) []string {
 
 func TestGetCockpitSeedNamesTheTabsTheCockpitShows(t *testing.T) {
 	ctx := context.Background()
-	ws, blocks := insertSeedWorkspace(t, ctx, 3, []seedTab{
+	// the cockpit never moves the workspace's active tab (1); the Agent surface's viewed tab is what it shows
+	ws, blocks := insertSeedWorkspace(t, ctx, 1, []seedTab{
 		{agent: "", blocks: 2},                   // 0: plain terminal, two blocks
-		{agent: "claude", blocks: 1},             // 1: exited agent, no status: skipped
+		{agent: "claude", blocks: 1},             // 1: exited agent, no status, the workspace's active tab: skipped
 		{agent: "pi", blocks: 1, status: "idle"}, // 2: agent with a retained status
-		{agent: "claude", blocks: 1},             // 3: the active tab, no status
+		{agent: "claude", blocks: 1},             // 3: no status, kept only while viewed
 		{agent: "claude", blocks: 1, status: "working"},
 	})
-	rtn, err := (&WshServer{}).GetCockpitSeedCommand(ctx, wshrpc.CommandGetCockpitSeedData{WorkspaceId: ws.OID})
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		name     string
+		viewed   string
+		wantTabs []int
+	}{
+		{name: "viewed tab", viewed: ws.TabIds[3], wantTabs: []int{0, 2, 3, 4}},
+		{name: "cold start, none viewed", viewed: "", wantTabs: []int{0, 2, 4}},
 	}
-	wantTabs := []string{ws.TabIds[0], ws.TabIds[2], ws.TabIds[3], ws.TabIds[4]}
-	if !reflect.DeepEqual(rtn.TabIds, wantTabs) {
-		t.Errorf("tabids = %v, want %v", rtn.TabIds, wantTabs)
-	}
-	wantBlocks := blockORefsOf(blocks[0][0], blocks[0][1], blocks[2][0], blocks[3][0], blocks[4][0])
-	if !reflect.DeepEqual(rtn.BlockORefs, wantBlocks) {
-		t.Errorf("blockorefs = %v, want %v", rtn.BlockORefs, wantBlocks)
-	}
-	got := map[string]string{}
-	for _, st := range rtn.Statuses {
-		got[st.ORef] = st.State
-	}
-	want := map[string]string{blockORefsOf(blocks[2][0])[0]: "idle", blockORefsOf(blocks[4][0])[0]: "working"}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("statuses = %v, want %v", got, want)
+	t.Cleanup(func() { agentworker.SetViewedTab("") })
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			agentworker.SetViewedTab(c.viewed)
+			rtn, err := (&WshServer{}).GetCockpitSeedCommand(ctx, wshrpc.CommandGetCockpitSeedData{WorkspaceId: ws.OID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wantTabs, wantBlockIds []string
+			for _, i := range c.wantTabs {
+				wantTabs = append(wantTabs, ws.TabIds[i])
+				wantBlockIds = append(wantBlockIds, blocks[i]...)
+			}
+			if !reflect.DeepEqual(rtn.TabIds, wantTabs) {
+				t.Errorf("tabids = %v, want %v", rtn.TabIds, wantTabs)
+			}
+			if wantBlocks := blockORefsOf(wantBlockIds...); !reflect.DeepEqual(rtn.BlockORefs, wantBlocks) {
+				t.Errorf("blockorefs = %v, want %v", rtn.BlockORefs, wantBlocks)
+			}
+			got := map[string]string{}
+			for _, st := range rtn.Statuses {
+				got[st.ORef] = st.State
+			}
+			want := map[string]string{blockORefsOf(blocks[2][0])[0]: "idle", blockORefsOf(blocks[4][0])[0]: "working"}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("statuses = %v, want %v", got, want)
+			}
+		})
 	}
 }
 
