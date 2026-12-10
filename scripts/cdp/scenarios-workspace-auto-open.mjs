@@ -146,7 +146,12 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
 
     await step("showing the marked tab clears its dot", async () => {
         const clicked = await realClick(h, `document.querySelector('${tabSel("run:fx-auto-1")} [role="tab"]')`);
-        const cleared = await waitPane(h, ctx, `s.active === "run:fx-auto-1" && s.unseen.length === 0`);
+        // the store empties before React drops the dot, so the wait covers the DOM too
+        const cleared = await waitPane(
+            h,
+            ctx,
+            `s.active === "run:fx-auto-1" && s.unseen.length === 0 && document.querySelector('${tabSel("run:fx-auto-1")} [data-workspace-tab-unseen]') == null`
+        );
         const p = await readPane(h, ctx);
         return [clicked && cleared && p.dots.length === 0, p];
     });
