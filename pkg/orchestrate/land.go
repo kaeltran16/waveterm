@@ -53,11 +53,12 @@ var inProgressOps = []struct{ path, what string }{
 func LandRun(ctx context.Context, channelID, runID string, force bool) (*waveobj.RunLand, error) {
 	landLocks.Lock(runID)
 	defer landLocks.Unlock(runID)
-	return landRunLocked(ctx, channelID, runID, force)
+	return landRunLocked(ctx, channelID, runID, force, nil)
 }
 
-// landRunLocked is LandRun under the run's land lock.
-func landRunLocked(ctx context.Context, channelID, runID string, force bool) (*waveobj.RunLand, error) {
+// landRunLocked is LandRun under the run's land lock. pre is the caller's reading of the checkout under that same
+// lock hold, which the land reuses before it claims the checkout; nil reads it.
+func landRunLocked(ctx context.Context, channelID, runID string, force bool, pre *landReading) (*waveobj.RunLand, error) {
 	run, err := wstore.GetRun(ctx, channelID, runID)
 	if err != nil {
 		return nil, fmt.Errorf("loading run: %w", err)
@@ -80,7 +81,7 @@ func landRunLocked(ctx context.Context, channelID, runID string, force bool) (*w
 	if err := saveLand(ctx, channelID, runID, &waveobj.RunLand{State: LandState_Pending}); err != nil {
 		return nil, err
 	}
-	land := landRun(ctx, run, g, force)
+	land := landRun(ctx, run, g, force, pre)
 	if land.State == LandState_Held {
 		// the engine's own retry of a dirty hold must not drop the human's force
 		land.Force = force
@@ -118,13 +119,16 @@ func retryHeldLands(ctx context.Context) {
 		}
 		goStage("land retry "+run.ID, func() {
 			defer landLocks.Unlock(run.ID)
-			if mergedCommit(ctx, run) == "" && landPrecheck(ctx, run) != nil {
-				return
+			pre := &landReading{merged: mergedCommit(ctx, run)}
+			if pre.merged == "" {
+				if pre.hold = landPrecheck(ctx, run); pre.hold != nil {
+					return
+				}
 			}
 			// a merge cut off halfway would leave the checkout mid-merge
 			lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), LandTimeout)
 			defer cancel()
-			if _, err := landRunLocked(lctx, run.ChannelOID, run.ID, run.Land.Force); err != nil {
+			if _, err := landRunLocked(lctx, run.ChannelOID, run.ID, run.Land.Force, pre); err != nil {
 				log.Printf("run %s: retrying its land: %v", run.ID, err)
 			}
 		})
@@ -178,12 +182,20 @@ type branchLand struct {
 	what  string             // the branch's work as a hold names it
 	rerun string             // a failed re-run's lead-in: why Check and Verify ran again
 	retry string             // what lands it again once a hold is cleared
+	pre   *landReading       // the caller's reading before the claim, nil when the land reads it itself
+}
+
+// landReading is a land retry's reading of the checkout before it lands: each is git launches, and the land would
+// otherwise read both again at once. hold is read only when merged is empty.
+type landReading struct {
+	merged string           // mergedCommit
+	hold   *waveobj.RunLand // landPrecheck
 }
 
 // landRun makes a run's merge, or says why it may not.
-func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force bool) *waveobj.RunLand {
+func landRun(ctx context.Context, run *waveobj.Run, g *waveobj.TaskGroup, force bool, pre *landReading) *waveobj.RunLand {
 	b := &branchLand{run: run, g: g, what: "the run", rerun: "the run changed after the final stage verified it, and ",
-		retry: fmt.Sprintf("`wsh runs land %s`", run.ID)}
+		retry: fmt.Sprintf("`wsh runs land %s`", run.ID), pre: pre}
 	if !force {
 		b.hold = finalHold(g)
 	}
@@ -198,7 +210,13 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 	if reason := landingTreeHold(ctx, b); reason != "" {
 		return heldLand(reason)
 	}
-	if commit := mergedCommit(ctx, run); commit != "" {
+	var read landReading
+	if b.pre != nil {
+		read = *b.pre
+	} else {
+		read.merged = mergedCommit(ctx, run)
+	}
+	if commit := read.merged; commit != "" {
 		// no branch means mergedCommit read EndCommit, which the evidence seal uses instead of the tip
 		tip, _ := WorktreeHeadCommit(ctx, run.ProjectPath, run.ID)
 		removeLandedTree(ctx, run.ProjectPath, run.ID)
@@ -207,8 +225,11 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 	if b.hold != "" {
 		return heldLand(b.hold)
 	}
-	if hold := landPrecheck(ctx, run); hold != nil {
-		return hold
+	if b.pre == nil {
+		read.hold = landPrecheck(ctx, run)
+	}
+	if read.hold != nil {
+		return read.hold
 	}
 	project, branch := run.ProjectPath, "wave/"+run.ID
 	reason, checkedBase, checkNote := reverifyHold(ctx, b)

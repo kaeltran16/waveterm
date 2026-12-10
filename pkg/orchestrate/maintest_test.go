@@ -5,8 +5,10 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -104,17 +106,62 @@ func skipVerifier(_, _ context.Context, g *waveobj.TaskGroup, owner *waveobj.Run
 // timeout still names a hung wait before that timeout's panic does.
 const backgroundWorkTimeout = 5 * time.Minute
 
-// waitStages waits until no background stage is running, and fails the test, naming them, if some still are
-// after backgroundWorkTimeout: a stage that outlives its test lands in the next test's fakes.
-func waitStages(t *testing.T) {
+// waitStages waits until no background stage is running, and stops the test, naming them, if some still are
+// after backgroundWorkTimeout: a stage that outlives its test lands in the next test's fakes, and a test that went
+// on would fail every later assertion on that stage's half-done state. Like t.Fatalf, call it only on the test's
+// own goroutine (a t.Cleanup func runs there too).
+func waitStages(t testing.TB) {
 	t.Helper()
-	deadline := time.Now().Add(backgroundWorkTimeout)
+	waitStagesWithin(t, backgroundWorkTimeout)
+}
+
+func waitStagesWithin(t testing.TB, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
 	for len(runningStages()) > 0 {
 		if time.Now().After(deadline) {
-			t.Errorf("background stages outlived the test: %s", strings.Join(runningStages(), ", "))
-			return
+			t.Fatalf("background stages outlived %s: %s", timeout, strings.Join(runningStages(), ", "))
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// fatalRecorder stands in for a test, recording a Fatalf and stopping its goroutine as t.Fatalf does.
+type fatalRecorder struct {
+	testing.TB
+	fatal string
+}
+
+func (r *fatalRecorder) Helper() {}
+
+func (r *fatalRecorder) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+func TestWaitStagesStopsATestWhoseStageOutlivesIt(t *testing.T) {
+	release := make(chan struct{})
+	goStage("slow-stage", func() { <-release })
+	defer func() {
+		close(release)
+		waitStages(t)
+	}()
+
+	r := &fatalRecorder{TB: t}
+	wentOn := false
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		waitStagesWithin(r, 20*time.Millisecond)
+		wentOn = true
+	}()
+	<-done
+
+	if wentOn {
+		t.Fatal("the test went on past a stage that outlived the wait")
+	}
+	if !strings.Contains(r.fatal, "slow-stage") {
+		t.Fatalf("fatal = %q, want it to name slow-stage", r.fatal)
 	}
 }
 
@@ -152,6 +199,7 @@ func clearWatchdogWork(t *testing.T) {
 func restoreAfterStages(t *testing.T, restore func()) {
 	t.Helper()
 	t.Cleanup(func() {
+		// a stage still running past the wait keeps the fake: restoring under it would hand it the real hook
 		waitStages(t)
 		restore()
 	})

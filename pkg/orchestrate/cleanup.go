@@ -80,14 +80,16 @@ func CleanupTaskWorktree(ctx context.Context, g *waveobj.TaskGroup, taskID strin
 		return err
 	}
 	key := LaneWorktreeKey(g, taskID)
-	left := laneLeftovers(ctx, projectPath, key)
+	// one reading for both: the reap between them stops sessions and changes no tree
+	trees := newWorktreeList(projectPath)
+	left := trees.leftovers(ctx, key)
 	if task.Merged || g.Status == DagStatus_Cancelled {
-		reapLaneWorkers(ctx, g, taskID, append(left, laneTree(ctx, projectPath, key)))
+		reapLaneWorkers(ctx, g, taskID, append(left, trees.laneTree(ctx, key)))
 		err = RemoveTaskWorktree(ctx, projectPath, key)
 	} else {
 		reapTreeHolders(ctx, g, left, map[string]bool{})
 	}
-	// after the tree's own removal, which can leave its directory behind too
+	// after the tree's own removal, which can leave its directory behind too, so on a fresh reading
 	err = errors.Join(err, removeLeftovers(ctx, projectPath, key))
 	task.CleanupPending = false
 	if err != nil {
