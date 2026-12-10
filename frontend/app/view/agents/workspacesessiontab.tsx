@@ -35,6 +35,7 @@ import {
     parseSessionSnapshot,
     pushedSessionView,
     pushesSnapshot,
+    putChange,
     sectionErrors,
     SESSION_ANSWER_MS,
     sessionSections,
@@ -42,6 +43,7 @@ import {
     settleChanges,
     skillOn,
     skillSwitchBlock,
+    type AgentChanges,
     type RowChange,
     type SessionMcpServer,
     type SessionSection,
@@ -209,20 +211,27 @@ type Toggles = {
 const changeKey = (section: ToggleAsk["section"], name: string) => `${section}:${name}`;
 
 export function SessionTab({ model, agent, tab }: SessionTabProps) {
-    const [changes, setChanges] = useState<Record<string, RowChange>>({});
-    const [changesFor, setChangesFor] = useState(agent.blockId);
-    if (changesFor !== agent.blockId) {
-        setChangesFor(agent.blockId);
-        setChanges({});
+    const blockId = agent.blockId;
+    const [agentChanges, setAgentChanges] = useState<AgentChanges>({ blockId, rows: {} });
+    if (agentChanges.blockId !== blockId) {
+        setAgentChanges({ blockId, rows: {} });
     }
+    const changes = agentChanges.rows;
     const polling = Object.values(changes).some((c) => c.phase === "pending");
     const pushed = pushesSnapshot(agent.agent);
     const { view, held, taken, now, refresh } = useSessionSnapshot(agent.blockId, polling, pushed);
     const snapshot = held.snapshot;
-    useEffect(() => setChanges((prev) => settleChanges(prev, held.ts, held.snapshot, now)), [held, now]);
+    useEffect(
+        () =>
+            setAgentChanges((prev) => {
+                const rows = settleChanges(prev.rows, held.ts, held.snapshot, now);
+                return rows === prev.rows ? prev : { ...prev, rows };
+            }),
+        [held, now]
+    );
     const toggle = (ask: ToggleAsk, send: () => Promise<string | null>) => {
         const key = changeKey(ask.section, ask.name);
-        setChanges((prev) => ({ ...prev, [key]: { phase: "pending", ask } }));
+        setAgentChanges((prev) => putChange(prev, blockId, key, { phase: "pending", ask }));
         fireAndForget(async () => {
             let failure: string | null;
             try {
@@ -232,7 +241,7 @@ export function SessionTab({ model, agent, tab }: SessionTabProps) {
                 failure = errorMessage(e);
             }
             if (failure != null) {
-                setChanges((prev) => ({ ...prev, [key]: { phase: "failed", text: failure } }));
+                setAgentChanges((prev) => putChange(prev, blockId, key, { phase: "failed", text: failure }));
             }
         });
     };

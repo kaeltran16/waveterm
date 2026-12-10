@@ -1464,6 +1464,11 @@ declare global {
         sessions: SessionInfo[];
     };
 
+    // wshrpc.CommandGetRunData
+    type CommandGetRunData = {
+        runid: string;
+    };
+
     // wshrpc.CommandGetSessionGroupData
     type CommandGetSessionGroupData = {
         cwd: string;
@@ -1971,6 +1976,13 @@ declare global {
     type CommandListBranchesRtnData = {
         branches: BranchInfo[];
         default?: string;
+    };
+
+    // wshrpc.CommandListChannelRunsData
+    type CommandListChannelRunsData = {
+        channelid: string;
+        limit?: number;
+        tasks?: boolean;
     };
 
     // wshrpc.CommandListDetachedEdgesData

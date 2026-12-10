@@ -525,10 +525,16 @@ func SetViewedTab(tabId string) {
 	viewedTab.Store(tabId)
 }
 
+// ViewedTab is the tab the Agent surface shows, "" until a frontend reports one.
+func ViewedTab() string {
+	viewed, _ := viewedTab.Load().(string)
+	return viewed
+}
+
 // deleteWorkerTab closes a worker's tab, unless the user is looking at it.
 // Called under resumeMu and outside lifeMu, which the tab close hook takes.
 func deleteWorkerTab(ctx context.Context, tabId string) error {
-	if viewed, _ := viewedTab.Load().(string); viewed == tabId {
+	if ViewedTab() == tabId {
 		return fmt.Errorf("worker %s stays open: %w", tabId, errTabViewed)
 	}
 	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)

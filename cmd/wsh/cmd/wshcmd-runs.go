@@ -604,8 +604,13 @@ type runsRow struct {
 	Run     *waveobj.Run `json:"run"`
 }
 
-func runsOf(ch *waveobj.Channel) ([]runsRow, error) {
-	rtn, err := wshclient.GetChannelRunsCommand(RpcClient, wshrpc.CommandGetChannelRunsData{ChannelId: ch.OID}, &wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
+// runsOf reads the channel's newest limit runs (0 = every one), leaving out the runs that work one task of
+// another run unless tasks: an engine task's worker or reviewer, and a lead's child. A project's run list is its
+// top-level runs; these are reached through their parent. The server filters before it limits, so a channel of
+// thousands of worker runs still yields limit top-level runs, and only those are read.
+func runsOf(ch *waveobj.Channel, limit int, tasks bool) ([]runsRow, error) {
+	data := wshrpc.CommandListChannelRunsData{ChannelId: ch.OID, Limit: limit, Tasks: tasks}
+	rtn, err := wshclient.ListChannelRunsCommand(RpcClient, data, &wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
 	if err != nil {
 		return nil, fmt.Errorf("listing runs of %s: %w", ch.Name, err)
 	}
@@ -642,15 +647,11 @@ func runsListRun(cmd *cobra.Command, args []string) error {
 	}
 	var rows []runsRow
 	for _, ch := range chans {
-		chRows, err := runsOf(ch)
+		chRows, err := runsOf(ch, limit, tasks)
 		if err != nil {
 			return err
 		}
-		for _, row := range chRows {
-			if tasks || !runsIsTask(row.Run) {
-				rows = append(rows, row)
-			}
-		}
+		rows = append(rows, chRows...)
 	}
 	rows = runsNewest(rows, limit)
 	if isJSON(cmd) {
@@ -660,15 +661,6 @@ func runsListRun(cmd *cobra.Command, args []string) error {
 		fmt.Println(line)
 	}
 	return nil
-}
-
-// runsIsTask reports a run that exists to work one task of another run: an engine task's worker or reviewer
-// is a quick run carrying its parent's dagoref (only an orchestrator owns one), and a lead's child carries
-// the lead's oref. A project's run list is its top-level runs; these are reached through their parent. A
-// brainstorm session's run (builder check, approach judge) has no parent, but it is not a run the person started
-// either.
-func runsIsTask(r *waveobj.Run) bool {
-	return (r.DagORef != "" && r.Mode != jarvis.RunMode_Orchestrator) || r.ParentLeadORef != "" || jarvis.IsBrainstormSession(r)
 }
 
 func runsNewest(rows []runsRow, limit int) []runsRow {
@@ -698,33 +690,26 @@ func runsListLines(rows []runsRow, withChannel bool, now int64) []string {
 	return strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
 }
 
-// runsFind locates a run by id. No RPC reads one run directly, and a project holds few channels, so this
-// walks them: --channel or the current project first, since that is where the id usually came from.
-func runsFind(cmd *cobra.Command, runId string) (*waveobj.Channel, *waveobj.Run, error) {
+// runsFind locates a run by id: it reads that one run, then names its channel from the channel list.
+func runsFind(runId string) (*waveobj.Channel, *waveobj.Run, error) {
+	run, err := runsGetRun(runId)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w (ids come from 'wsh runs list')", err)
+	}
 	chans, err := runsChannels()
 	if err != nil {
 		return nil, nil, err
 	}
-	if here, herr := runsChannel(cmd, false); herr == nil {
-		chans = append([]*waveobj.Channel{here}, chans...)
-	}
-	seen := map[string]bool{}
 	for _, ch := range chans {
-		if seen[ch.OID] {
-			continue
-		}
-		seen[ch.OID] = true
-		rows, err := runsOf(ch)
-		if err != nil {
-			return nil, nil, err
-		}
-		for _, row := range rows {
-			if row.Run.ID == runId {
-				return ch, row.Run, nil
-			}
+		if ch.OID == run.ChannelOID {
+			return ch, run, nil
 		}
 	}
-	return nil, nil, fmt.Errorf("no run %s in any project (ids come from 'wsh runs list')", runId)
+	return nil, nil, fmt.Errorf("run %s is in no project", runId)
+}
+
+func runsGetRun(runId string) (*waveobj.Run, error) {
+	return wshclient.GetRunCommand(RpcClient, wshrpc.CommandGetRunData{RunId: runId}, &wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
 }
 
 // runsDigest reads the task digest of a run that owns a dag, or nil when it owns none or the read fails;
@@ -743,7 +728,7 @@ func runsDigest(channelId string, run *waveobj.Run) *wshrpc.CommandDagStatusRtnD
 }
 
 func runsShowRun(cmd *cobra.Command, args []string) error {
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -933,7 +918,7 @@ func runsAnswerRun(cmd *cobra.Command, args []string) error {
 	if err := json.Unmarshal([]byte(args[1]), &answers); err != nil {
 		return fmt.Errorf("answers json: %w", err)
 	}
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -945,7 +930,7 @@ func runsAnswerRun(cmd *cobra.Command, args []string) error {
 }
 
 func runsCancelRun(cmd *cobra.Command, args []string) error {
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -975,7 +960,7 @@ func runsEndFinalRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -992,7 +977,7 @@ func runsEndFinal(channelId, runId, action, reason string) error {
 }
 
 func runsRerunFinalRun(cmd *cobra.Command, args []string) error {
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -1023,7 +1008,7 @@ func runsLandLines(l *waveobj.RunLand) []string {
 }
 
 func runsLandRun(cmd *cobra.Command, args []string) error {
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}
@@ -1046,7 +1031,7 @@ func runsLand(channelId, runId string, force bool) (*waveobj.RunLand, error) {
 }
 
 func runsAckRun(cmd *cobra.Command, args []string) error {
-	ch, run, err := runsFind(cmd, args[0])
+	ch, run, err := runsFind(args[0])
 	if err != nil {
 		return err
 	}

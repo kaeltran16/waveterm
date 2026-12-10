@@ -55,9 +55,6 @@ func sweepDeadTabs(ctx context.Context, workspaceIds []string) (removed, left in
 			tabs[tab.OID], home[tab.OID] = tab, wsId
 			order = append(order, tab.OID)
 		}
-		if ws.ActiveTabId != "" {
-			keep[ws.ActiveTabId] = true
-		}
 	}
 	runs := &sweepRuns{ctx: ctx, runs: map[string]*waveobj.Run{}, owners: map[string]*waveobj.Run{}}
 	for id, tab := range tabs {

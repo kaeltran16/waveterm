@@ -99,6 +99,61 @@ export function mergeBoards(base: BoardScene, theirs: BoardScene, mine: BoardSce
     return { ...theirs, elements, files: { ...theirs.files, ...mine.files } };
 }
 
+// the canvas's saves, one at a time: the file as last read or saved, its rev, the save in flight and how many
+// conflicts have merged the file in so far
+export interface BoardSaveState {
+    file: BoardScene | null;
+    rev: string;
+    queue: Promise<void>;
+    merges: number;
+}
+
+export interface BoardSaveIO {
+    write(scene: BoardScene, baserev: string): Promise<{ conflict?: boolean; rev?: string } | null>;
+    read(): Promise<{ scene: BoardScene; rev: string }>;
+    // the scene on the canvas now, or null once the canvas has closed
+    canvas(): BoardScene | null;
+    // a conflict merged the file onto the canvas's scene, to show on the canvas
+    merged(scene: BoardScene): void;
+    saved(scene: BoardScene): void;
+}
+
+// queues a save of `scene`, the canvas as it was when asked. A conflict means the file changed under the canvas (an
+// answer saved straight to it): the canvas's scene is merged onto the file, shown, and saved again. A save asked
+// before an earlier save's merge would drop the merged-in drawing, so it writes the canvas as it stands after the
+// merge, or once the canvas has closed, its own scene merged onto the file the merge saved
+export function saveBoard(state: BoardSaveState, io: BoardSaveIO, scene: BoardScene, tries: number): Promise<void> {
+    const base = state.file;
+    const merges = state.merges;
+    const run = state.queue.then(async () => {
+        let next = scene;
+        if (state.merges !== merges) {
+            next = io.canvas() ?? mergeBoards(base, state.file, scene);
+        }
+        for (let i = 0; i < tries; i++) {
+            const saved = await io.write(next, state.rev);
+            if (!saved?.conflict) {
+                state.rev = saved?.rev ?? state.rev;
+                state.file = next;
+                io.saved(next);
+                return;
+            }
+            const read = await io.read();
+            const mine = io.canvas();
+            next = mergeBoards(state.file, read.scene, mine ?? next);
+            state.file = read.scene;
+            state.rev = read.rev;
+            state.merges++;
+            if (mine != null) {
+                io.merged(next);
+            }
+        }
+        throw new Error(`the board changed under ${tries} saves in a row`);
+    });
+    state.queue = run.catch(() => {});
+    return run;
+}
+
 // cyrb53: a fast 53-bit string hash; this only needs to notice change, not resist attack.
 function hash53(str: string): string {
     let h1 = 0xdeadbeef;

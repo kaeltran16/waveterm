@@ -252,6 +252,18 @@ export type RowChange =
     | { phase: "failed"; text: string }
     | { phase: "timedout" };
 
+// the tab shows one agent's changes at a time, keyed by section and name
+export type AgentChanges = { blockId: string; rows: Record<string, RowChange> };
+
+// a toggle's result belongs to the agent it was sent for: once the tab has moved to another agent, whose same-named
+// row is a different server or skill, it is dropped
+export function putChange(held: AgentChanges, blockId: string, key: string, change: RowChange): AgentChanges {
+    if (held.blockId !== blockId) {
+        return held;
+    }
+    return { ...held, rows: { ...held.rows, [key]: change } };
+}
+
 // a refusal is held only until its server is toggled again or SESSION_ANSWER_MS passes, so an answered change is
 // stored as the row's note rather than re-derived
 export function settleChanges(

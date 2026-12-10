@@ -5,6 +5,7 @@ package wshserver
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 
@@ -85,6 +86,84 @@ func TestGetChannelRunCommandsLeaveOutABuilderCheck(t *testing.T) {
 	chgRtn, err = ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID, Known: held})
 	if err != nil || !slices.Equal(chgRtn.RunIds, want) || len(chgRtn.Runs) != 0 {
 		t.Fatalf("GetChannelRunChanges with the rest held = ids %v rows %v err=%v, want ids %v and no rows", chgRtn.RunIds, idsOf(chgRtn.Runs), err, want)
+	}
+}
+
+// a channel whose newest rows are all task runs still lists the limit's worth of top-level runs, newest first:
+// the filters apply before the limit
+func TestListChannelRunsCommandFiltersBeforeTheLimit(t *testing.T) {
+	ctx := context.Background()
+	ws := &WshServer{}
+	ch, err := wstore.CreateChannel(ctx, "rpc-list", "/p")
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	other, err := wstore.CreateChannel(ctx, "rpc-list-other", "/q")
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	seed := func(channelId string, run waveobj.Run) {
+		t.Helper()
+		run.Goal, run.Status = "g", "done"
+		if err := wstore.AppendRun(ctx, channelId, run); err != nil {
+			t.Fatalf("append %s: %v", run.ID, err)
+		}
+	}
+	seed(ch.OID, waveobj.Run{ID: "quick", Mode: jarvis.RunMode_Quick, CreatedTs: 1})
+	seed(ch.OID, waveobj.Run{ID: "legacy", CreatedTs: 2})
+	seed(ch.OID, waveobj.Run{ID: "orch", Mode: jarvis.RunMode_Orchestrator, DagORef: "dag-1", CreatedTs: 3})
+	seed(ch.OID, waveobj.Run{ID: "plan-rev", Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_PlanReviewer, CreatedTs: 4})
+	seed(other.OID, waveobj.Run{ID: "elsewhere", Mode: jarvis.RunMode_Quick, CreatedTs: 50})
+	const taskRuns = 6
+	for i := range taskRuns {
+		ts := int64(10 + i*10)
+		seed(ch.OID, waveobj.Run{ID: fmt.Sprintf("worker-%d", i), Mode: jarvis.RunMode_Quick, DagORef: "dag-1", TaskId: "t-1", CreatedTs: ts})
+		seed(ch.OID, waveobj.Run{ID: fmt.Sprintf("child-%d", i), Mode: jarvis.RunMode_Quick, ParentLeadORef: "tab:lead", CreatedTs: ts + 1})
+		seed(ch.OID, waveobj.Run{ID: fmt.Sprintf("check-%d", i), Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_BuilderCheck, CreatedTs: ts + 2})
+		seed(ch.OID, waveobj.Run{ID: fmt.Sprintf("judge-%d", i), Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_BrainstormJudge, CreatedTs: ts + 3})
+		seed(ch.OID, waveobj.Run{ID: fmt.Sprintf("mini-%d", i), Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_MiniJudge, CreatedTs: ts + 4})
+	}
+	idsOf := func(runs []*waveobj.Run) []string {
+		var out []string
+		for _, r := range runs {
+			out = append(out, r.ID)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		data wshrpc.CommandListChannelRunsData
+		want []string
+	}{
+		{"top-level runs under the limit", wshrpc.CommandListChannelRunsData{Limit: 3}, []string{"plan-rev", "orch", "legacy"}},
+		{"every top-level run", wshrpc.CommandListChannelRunsData{Limit: 0}, []string{"plan-rev", "orch", "legacy", "quick"}},
+		{"with tasks, still no brainstorm session", wshrpc.CommandListChannelRunsData{Limit: 3, Tasks: true}, []string{"child-5", "worker-5", "child-4"}},
+	}
+	for _, tt := range cases {
+		tt.data.ChannelId = ch.OID
+		rtn, err := ws.ListChannelRunsCommand(ctx, tt.data)
+		if err != nil || !slices.Equal(idsOf(rtn.Runs), tt.want) {
+			t.Errorf("%s: ListChannelRuns = %v err=%v, want %v", tt.name, idsOf(rtn.Runs), err, tt.want)
+		}
+	}
+}
+
+func TestGetRunCommandReadsOneRunInAnyChannel(t *testing.T) {
+	ctx := context.Background()
+	ws := &WshServer{}
+	ch, err := wstore.CreateChannel(ctx, "rpc-getrun", "/p")
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	if err := wstore.AppendRun(ctx, ch.OID, waveobj.Run{ID: "r-one", Goal: "g", Status: "done", CreatedTs: 1}); err != nil {
+		t.Fatalf("append run: %v", err)
+	}
+	run, err := ws.GetRunCommand(ctx, wshrpc.CommandGetRunData{RunId: "r-one"})
+	if err != nil || run.ID != "r-one" || run.ChannelOID != ch.OID {
+		t.Fatalf("GetRun = %+v err=%v, want r-one in %s", run, err, ch.OID)
+	}
+	if _, err := ws.GetRunCommand(ctx, wshrpc.CommandGetRunData{RunId: "r-missing"}); err == nil {
+		t.Fatal("GetRun of an unknown id must fail")
 	}
 }
 

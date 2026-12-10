@@ -1425,8 +1425,8 @@ func dagReportText(summary, section string) (string, error) {
 	return body, nil
 }
 
-// dagReportSummary finds the sealed report of a task's worker among the channel's runs. taskArg is `3` or `t-3`.
-func dagReportSummary(g *waveobj.TaskGroup, runs []*waveobj.Run, taskArg string) (string, error) {
+// dagReportSummary is the sealed report of a task's worker run, which it reads with getRun. taskArg is `3` or `t-3`.
+func dagReportSummary(g *waveobj.TaskGroup, taskArg string, getRun func(runId string) (*waveobj.Run, error)) (string, error) {
 	id := strings.TrimSpace(taskArg)
 	if !strings.HasPrefix(id, "t-") {
 		id = "t-" + id
@@ -1443,15 +1443,14 @@ func dagReportSummary(g *waveobj.TaskGroup, runs []*waveobj.Run, taskArg string)
 	if task.RunID == "" {
 		return "", fmt.Errorf("task %s has no worker run yet", id)
 	}
-	for _, r := range runs {
-		if r != nil && r.ID == task.RunID {
-			if r.Evidence == nil {
-				return "", fmt.Errorf("task %s's worker has not sealed a report yet", id)
-			}
-			return r.Evidence.Summary, nil
-		}
+	r, err := getRun(task.RunID)
+	if err != nil {
+		return "", fmt.Errorf("reading task %s's worker run: %w", id, err)
 	}
-	return "", fmt.Errorf("task %s's worker run %s is not in this run's channel", id, task.RunID)
+	if r.Evidence == nil {
+		return "", fmt.Errorf("task %s's worker has not sealed a report yet", id)
+	}
+	return r.Evidence.Summary, nil
 }
 
 var dagReportCmd = &cobra.Command{
@@ -1473,11 +1472,7 @@ var dagReportCmd = &cobra.Command{
 		if st.Group == nil {
 			return fmt.Errorf("this run holds no dag")
 		}
-		rtn, err := wshclient.GetChannelRunsCommand(RpcClient, wshrpc.CommandGetChannelRunsData{ChannelId: channelId}, &wshrpc.RpcOpts{Timeout: runsReadTimeoutMs})
-		if err != nil {
-			return fmt.Errorf("listing runs: %w", err)
-		}
-		summary, err := dagReportSummary(st.Group, rtn.Runs, args[0])
+		summary, err := dagReportSummary(st.Group, args[0], runsGetRun)
 		if err != nil {
 			return err
 		}

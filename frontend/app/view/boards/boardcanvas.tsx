@@ -20,7 +20,15 @@ import { landedDrawings } from "./boardapplier";
 import "./boardcanvas.css";
 import { landAnswer } from "./boardconvert";
 import { drawingInView, drawingsOf, isFrame } from "./boarddrawings";
-import { mergeBoards, parseBoardFile, sceneToSave, serializeBoard, wrapEarlier, type BoardScene } from "./boardmodel";
+import {
+    parseBoardFile,
+    saveBoard,
+    sceneToSave,
+    serializeBoard,
+    wrapEarlier,
+    type BoardSaveState,
+    type BoardScene,
+} from "./boardmodel";
 import {
     boardDrawingsAtom,
     boardEditingAtom,
@@ -135,12 +143,11 @@ export default function BoardCanvas({
 }: BoardCanvasProps) {
     const [initial, setInitial] = useState<BoardScene | null>(null);
     const apiRef = useRef<ExcalidrawImperativeAPI | null>(null);
-    // the file as last read or saved: its arc record, appState and files ride along with Excalidraw's elements
-    const sceneRef = useRef<BoardScene | null>(null);
-    const revRef = useRef("");
+    // its file is the board as last read or saved: its arc record, appState and files ride along with Excalidraw's
+    // elements
+    const savesRef = useRef<BoardSaveState>({ file: null, rev: "", queue: Promise.resolve(), merges: 0 });
     const sigRef = useRef("");
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const savingRef = useRef<Promise<void>>(Promise.resolve());
     const ownsEscapeRef = useRef(false);
     const escapeRef = useRef<ReturnType<typeof registerBoardEscape> | null>(null);
     const selectionRef = useRef("");
@@ -168,56 +175,48 @@ export default function BoardCanvas({
     function current(): BoardScene {
         const api = closedRef.current ? null : apiRef.current;
         return sceneToSave(
-            sceneRef.current,
+            savesRef.current.file,
             api && { elements: api.getSceneElementsIncludingDeleted(), files: api.getFiles() }
         );
     }
 
-    // one save at a time, in order, of the scene as it was when asked. A conflict means the file changed under the
-    // canvas (an answer saved straight to it): the canvas's scene is merged onto the file, shown, and saved again
+    // one save at a time, in order, of the scene as it was when asked (saveBoard)
     async function save(): Promise<void> {
         const scene = current();
         sigRef.current = elementsSig(scene.elements);
-        const run = savingRef.current.then(async () => {
-            let next = scene;
-            for (let i = 0; i < SAVE_TRIES; i++) {
-                const data = serializeBoard(next);
-                const saved = await RpcApi.BoardSaveCommand(TabRpcClient, { ...ref, data, baserev: revRef.current });
-                if (!saved?.conflict) {
-                    revRef.current = saved?.rev ?? revRef.current;
-                    sceneRef.current = next;
-                    cbRef.current.onScene(next);
-                    return;
-                }
-                console.warn(
-                    "boards: the board file changed under the open canvas; merging the canvas onto it",
-                    boardId
-                );
-                const read = await RpcApi.BoardReadCommand(TabRpcClient, ref);
-                const theirs = parseBoardFile(read.data);
-                const open = !closedRef.current;
-                next = mergeBoards(sceneRef.current, theirs, open ? current() : next);
-                sceneRef.current = theirs;
-                revRef.current = read.rev;
-                if (open) {
+        return saveBoard(
+            savesRef.current,
+            {
+                write: (next, baserev) =>
+                    RpcApi.BoardSaveCommand(TabRpcClient, { ...ref, data: serializeBoard(next), baserev }),
+                read: async () => {
+                    console.warn(
+                        "boards: the board file changed under the open canvas; merging the canvas onto it",
+                        boardId
+                    );
+                    const read = await RpcApi.BoardReadCommand(TabRpcClient, ref);
+                    return { scene: parseBoardFile(read.data), rev: read.rev };
+                },
+                canvas: () => (closedRef.current ? null : current()),
+                merged: (next) => {
                     sigRef.current = elementsSig(next.elements);
                     apiRef.current.addFiles(Object.values(next.files) as BinaryFileData[]);
                     apiRef.current.updateScene({
                         elements: next.elements as ExcalidrawElement[],
                         captureUpdate: CaptureUpdateAction.NEVER,
                     });
-                }
-            }
-            throw new Error(`the board changed under ${SAVE_TRIES} saves in a row`);
-        });
-        savingRef.current = run.catch(() => {});
-        return run;
+                },
+                saved: (next) => cbRef.current.onScene(next),
+            },
+            scene,
+            SAVE_TRIES
+        );
     }
 
     // a pending autosave runs now; otherwise the save in flight, if any, finishes
     function flush(): Promise<void> {
         if (timerRef.current == null) {
-            return savingRef.current;
+            return savesRef.current.queue;
         }
         clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -403,8 +402,8 @@ export default function BoardCanvas({
                 const scene = wrapEarlier(parsed, drawerDrawings, Date.now());
                 wrappedRef.current = scene !== parsed;
                 openingRef.current = opening(scene, globalStore.get(boardViewportAtom(boardId)));
-                revRef.current = read.rev;
-                sceneRef.current = scene;
+                savesRef.current.rev = read.rev;
+                savesRef.current.file = scene;
                 setInitial(scene);
             } catch (e) {
                 ready.reject(e);
@@ -439,7 +438,7 @@ export default function BoardCanvas({
 
     function onApi(api: ExcalidrawImperativeAPI): void {
         apiRef.current = api;
-        if (sceneRef.current == null) {
+        if (savesRef.current.file == null) {
             return;
         }
         // Excalidraw hands the api over before it has restored the initial scene
@@ -479,7 +478,7 @@ export default function BoardCanvas({
             publishView(elements, appState);
         }
         const sig = elementsSig(elements);
-        if (sigRef.current === "" || sig === sigRef.current || sceneRef.current == null) {
+        if (sigRef.current === "" || sig === sigRef.current || savesRef.current.file == null) {
             sigRef.current = sigRef.current || sig;
             return;
         }

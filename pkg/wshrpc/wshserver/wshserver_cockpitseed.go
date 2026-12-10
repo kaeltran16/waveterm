@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -23,6 +24,8 @@ func (ws *WshServer) GetCockpitSeedCommand(ctx context.Context, data wshrpc.Comm
 	if err != nil {
 		return nil, fmt.Errorf("loading workspace %s: %w", data.WorkspaceId, err)
 	}
+	// the cockpit never moves the workspace's active tab; the Agent surface reports its own, none on a cold start
+	viewed := agentworker.ViewedTab()
 	rtn := &wshrpc.CommandGetCockpitSeedRtnData{TabIds: []string{}, BlockORefs: []string{}, Statuses: []baseds.AgentStatusData{}}
 	for _, tabId := range workspace.TabIds {
 		tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId)
@@ -39,7 +42,7 @@ func (ws *WshServer) GetCockpitSeedCommand(ctx context.Context, data wshrpc.Comm
 			}
 		}
 		isAgent := tab.Meta.GetString(waveobj.MetaKey_SessionAgent, "") != ""
-		if isAgent && tabId != workspace.ActiveTabId && len(statuses) == 0 {
+		if isAgent && tabId != viewed && len(statuses) == 0 {
 			continue
 		}
 		rtn.TabIds = append(rtn.TabIds, tabId)

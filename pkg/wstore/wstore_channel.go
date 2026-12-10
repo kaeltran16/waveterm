@@ -269,6 +269,42 @@ func GetChannelRuns(ctx context.Context, channelId string) ([]*waveobj.Run, erro
 		ORDER BY json_extract(data, '$.createdts') ASC`, channelId)
 }
 
+// RunListFilter names the runs GetNewestChannelRuns leaves out. It carries jarvis's values, which wstore cannot
+// import.
+type RunListFilter struct {
+	SkipStageRoles []string // the runs playing one of these stage roles
+	// DagOwnerMode, when set, leaves out the runs that work one task of another run: a lead's child (it carries a
+	// parentleadoref), and an engine task's worker or reviewer (it carries its parent's dagoref, though only a run
+	// in this mode owns a dag)
+	DagOwnerMode string
+}
+
+// GetNewestChannelRuns returns up to limit (0 = every one) of the channel's runs, newest first, leaving out the
+// runs filter names. The filter runs in SQL before the limit, so a channel whose rows are mostly task workers still
+// yields limit runs, and only the returned rows are decoded. Pure read (read pool).
+func GetNewestChannelRuns(ctx context.Context, channelId string, limit int, filter RunListFilter) ([]*waveobj.Run, error) {
+	where := `json_extract(data, '$.channeloid') = ?`
+	args := []any{channelId}
+	if len(filter.SkipStageRoles) > 0 {
+		marks := strings.TrimSuffix(strings.Repeat("?,", len(filter.SkipStageRoles)), ",")
+		where += ` AND coalesce(json_extract(data, '$.stagerole'), '') NOT IN (` + marks + `)`
+		for _, role := range filter.SkipStageRoles {
+			args = append(args, role)
+		}
+	}
+	if filter.DagOwnerMode != "" {
+		where += ` AND coalesce(json_extract(data, '$.parentleadoref'), '') = ''
+			AND (coalesce(json_extract(data, '$.dagoref'), '') = '' OR coalesce(json_extract(data, '$.mode'), '') = ?)`
+		args = append(args, filter.DagOwnerMode)
+	}
+	if limit <= 0 {
+		limit = -1 // sqlite: no limit
+	}
+	args = append(args, limit)
+	return selectRuns(ctx, `SELECT oid, version, data FROM db_run WHERE `+where+`
+		ORDER BY json_extract(data, '$.createdts') DESC LIMIT ?`, args...)
+}
+
 // GetChannelsShared is GetChannels for a caller that only reads: the channels are shared, not copies
 // (see selectShared).
 func GetChannelsShared(ctx context.Context) ([]*waveobj.Channel, error) {
