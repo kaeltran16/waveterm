@@ -75,6 +75,20 @@ const KEY = {
     esc: { key: "Escape", code: "Escape" },
     ctrlTab: { key: "Tab", code: "Tab", ctrlKey: true },
     ctrlShiftTab: { key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true },
+    one: { key: "1", code: "Digit1" },
+};
+
+// the transcript cursor's stop for the docked ask card (transcriptcursormodel.ts' ASK_STOP)
+const ASK_STOP = "ask";
+// B's docked question in the zoom: two answers, the first picked by its digit
+const ZOOM_QUESTION = {
+    question: "Which layout should the zoom use?",
+    header: "Layout",
+    multiSelect: false,
+    options: [
+        { label: "Rail", description: "the tabs in a rail" },
+        { label: "Strip", description: "the tabs in a strip" },
+    ],
 };
 
 // a stop's kind from its key prefix (narrationtimeline.tsx, steprows.tsx): a step row linked to a subagent, or a
@@ -293,7 +307,7 @@ export default function (_kit) {
                     const a = await makeTab(h, ctx, { label: `cursor-a-${tag}`, blockMeta: { view: "term", controller: null } });
                     const b = await makeTab(h, ctx, { label: `cursor-b-${tag}`, blockMeta: { view: "term", controller: null } });
                     const c = await makeTab(h, ctx, { label: `cursor-c-${tag}`, blockMeta: { view: "term", controller: null } });
-                    Object.assign(ctx, { aId: a.tabId, bId: b.tabId, cId: c.tabId });
+                    Object.assign(ctx, { aId: a.tabId, bId: b.tabId, cId: c.tabId, bBlockId: b.blockId });
                     const row = (id, name, extra) => ({
                         id,
                         name,
@@ -569,6 +583,74 @@ export default function (_kit) {
                     await h.shot(SHOT(10, "zoom-shift-enter"));
                     const ok = start.ok && down.ok && up.ok && at.ok && opened && still.surface === "cockpit" && landed.ok;
                     return [ok, { start: start.at, down: down.at, up: up.at, at: at.ok, opened, surfaceAfterEnter: still.surface, landed }];
+                });
+
+                // A stays the Agent surface's focused agent, mounted off-screen, so the keys must answer the zoomed B
+                await step("zoom, docked question: with no cursor entry to act on, 1 picks the answer and Enter sends it; the session stays zoomed", async () => {
+                    await h.goto("cockpit");
+                    const zoom = ZOOM(bId);
+                    const ask = { questions: [ZOOM_QUESTION], oref: `block:${ctx.bBlockId}`, askId: `fx-cursor-ask-${Date.now().toString(36)}` };
+                    // B asks first: idle, it sits off the board, and the Cockpit drops a zoom of a session off the board
+                    await agentPage(
+                        h,
+                        `const D = await mod("app/view/agents/devmock.ts");
+                        globalStore.set(D.devMockAgentsAtom, (prev) => prev.map((a) =>
+                            a.id === ${JSON.stringify(bId)} ? { ...a, state: "asking", ask: ${JSON.stringify(ask)} } : a));
+                        return true;`
+                    );
+                    await polishWaitFor(h, `${COCKPIT}?.querySelector(${JSON.stringify(`[data-cockpit-stop="${bId}"]`)}) != null`, WAIT_MS);
+                    await setZoom(h, bId);
+                    const ASK = `${zoom}?.querySelector("[data-rendered-ask]")`;
+                    const docked = await polishWaitFor(h, `${ASK} != null`, WAIT_MS);
+                    // following, the cursor rests on the ask card, the transcript's last stop, which passes Enter down
+                    const cursor = await probeUntil(h, zoom, bId, (p, v) => p.nav === v.bId && (p.cursor == null || p.cursor === v.stop), { bId, stop: ASK_STOP });
+                    // the answer goes to B's pty, which it has none of, so the call is caught here
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__zoomAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__zoomAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    let calls;
+                    let picked;
+                    try {
+                        await pressOn(h, COCKPIT, [KEY.one]);
+                        picked = await polishWaitFor(h, `${ASK}?.querySelector('[data-ask-option="0"][data-picked]') != null`, WAIT_MS);
+                        await h.shot(SHOT(11, "zoom-ask-picked"));
+                        await pressOn(h, COCKPIT, [KEY.enter]);
+                        await polishWaitFor(h, `(window.__zoomAnswer?.calls.length ?? 0) > 0`, WAIT_MS);
+                        calls = await h.ev(`window.__zoomAnswer?.calls ?? []`);
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__zoomAnswer) RpcApi.AnswerAgentCommand = window.__zoomAnswer.orig;
+                            delete window.__zoomAnswer;
+                            return true;`
+                        );
+                    }
+                    await polishNap(300);
+                    const after = await agentPage(
+                        h,
+                        `return {
+                            surface: globalStore.get(agentsModel().surfaceAtom),
+                            zoomed: globalStore.get((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom),
+                        };`
+                    );
+                    await h.shot(SHOT(11, "zoom-ask-sent"));
+                    // a picked option goes out as its index, to B's ask
+                    const sent = calls[0];
+                    const ok =
+                        docked &&
+                        cursor.ok &&
+                        picked &&
+                        calls.length === 1 &&
+                        sent?.askid === ask.askId &&
+                        JSON.stringify(sent?.answers) === JSON.stringify([{ selectedindexes: [0] }]) &&
+                        after.surface === "cockpit" &&
+                        after.zoomed === bId;
+                    return [ok, { docked, cursor: { nav: cursor.nav, cursor: cursor.cursor }, picked, calls, after }];
                 });
 
                 return steps;

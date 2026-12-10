@@ -652,6 +652,11 @@ function tabBackStep(model: AgentsViewModel, ctx: KeyContext): "agent:graph-lane
 // the hosts' focusable containers (renderedcomposer.tsx's HOST_SURFACE), whose keys need no focused control
 const PANE_HOST_DOM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]" } as const;
 const PANE_DOM = "[data-workspace-pane]";
+// the Cockpit zoom's Rendered view, beside its pane: its docked question and permission prompt are read inside it
+const ZOOM_CENTER_DOM = "[data-cockpit-zoom-center]";
+
+// the agent whose docked question and permission prompt a key answers, and the container its Rendered view draws in
+type AskHost = { agentId: string | null; scope: string };
 
 // the shown pane past the pane keys' guards: a field and a modal keep their keys, and on Hub its graph peek, a plan menu
 // and a dropdown do
@@ -1271,14 +1276,22 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     };
     const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
     const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
-    // the Rendered view's ask dock draws only for an asking agent, and only the focused agent's view is mounted, so a
-    // dock in the DOM is the renderable focused agent's
-    const renderedAsker = (): AgentVM | null => {
-        if (document.querySelector("[data-rendered-ask]") == null) {
+    // the Rendered view whose docked question and permission prompt the transcript side answers: the Agent surface's
+    // focused agent, or the Cockpit zoom's session. The Agent surface stays mounted off-screen, so each host's docks are
+    // read inside its own container, never another host's
+    const askHost = (ctx: KeyContext): AskHost =>
+        ctx.surface === "cockpit"
+            ? { agentId: zoomedOnCockpit(ctx), scope: ZOOM_CENTER_DOM }
+            : { agentId: renderableId(), scope: PANE_HOST_DOM.agent };
+    // the docks sit under the transcript, so they answer from the left side only, on either host
+    const askKeys = (ctx: KeyContext) => (nav(ctx) || zoomKeys(ctx)) && !ctx.editable && onLeftSide(model, ctx);
+    // the ask dock draws only for an asking agent, and a host mounts one agent's view, so a dock in the host is its
+    // agent's
+    const renderedAsker = (host: AskHost): AgentVM | null => {
+        if (host.agentId == null || document.querySelector(`${host.scope} [data-rendered-ask]`) == null) {
             return null;
         }
-        const id = renderableId();
-        const agent = globalStore.get(model.agentsAtom).find((a) => a.id === id);
+        const agent = globalStore.get(model.agentsAtom).find((a) => a.id === host.agentId);
         return agent?.state === "asking" ? agent : null;
     };
     const askAnswers = (id: string) => ({
@@ -1288,8 +1301,8 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     const selectAskQuestion = (id: string, qi: number) =>
         globalStore.set(model.answerTabAtom, (prev) => ({ ...prev, [id]: qi }));
     // a digit picks as the cockpit's does: toggle, move on from a single-select question, never send
-    const pickAskDigit = (n: number): boolean | void => {
-        const asker = renderedAsker();
+    const pickAskDigit = (host: AskHost, n: number): boolean | void => {
+        const asker = renderedAsker(host);
         const target =
             asker != null ? answerDigitTarget(asker, globalStore.get(model.answerTabAtom)[asker.id] ?? 0, n) : null;
         if (target == null) {
@@ -1701,11 +1714,11 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 toggleViewMode(id);
             },
         },
-        // the band owns the in-flight lock and the error, so a digit presses its button; only the focused agent's
-        // rendered view is mounted, so the band in the DOM is that agent's. With no band, the digit answers the ask
-        // dock. Both are docked under the transcript, so they answer from the left side only; on the pane side a shown
-        // Brainstorm tab's or kickoff's answer row claims the digit. Nothing below claims a digit on this surface, so a
-        // decline reaches the page
+        // the band owns the in-flight lock and the error, so a digit presses its button; a host mounts one agent's
+        // rendered view, so the band in the host is that agent's. With no band, the digit answers the ask dock. Both
+        // are docked under the transcript, so they answer from the left side only, on the Agent surface and in the
+        // Cockpit zoom; on the pane side a shown Brainstorm tab's or kickoff's answer row claims the digit. Nothing
+        // below claims a digit on either host, so a decline reaches the page
         ...Array.from(
             { length: 9 },
             (_, i): Binding => ({
@@ -1715,13 +1728,14 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                when: (ctx) => nav(ctx) && !ctx.editable && onLeftSide(model, ctx),
-                run: () => {
+                when: askKeys,
+                run: (ctx) => {
+                    const host = askHost(ctx);
                     const button = document.querySelector<HTMLButtonElement>(
-                        `[data-permission-band] [data-permission-choice="${i}"]`
+                        `${host.scope} [data-permission-band] [data-permission-choice="${i}"]`
                     );
                     if (button == null) {
-                        return pickAskDigit(i + 1);
+                        return pickAskDigit(host, i + 1);
                     }
                     if (button.disabled) {
                         return false;
@@ -1738,12 +1752,12 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Send the answer to the agent's question",
             paletteHidden: true,
-            // the dock is under the transcript, so it answers from the left side only
-            when: (ctx) => nav(ctx) && !ctx.editable && onLeftSide(model, ctx),
-            // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on the Agent
-            // surface, so a decline reaches the page
-            run: () => {
-                const asker = renderedAsker();
+            // the Agent surface's dock, or the Cockpit zoom's: its Rendered model is the Agent surface's
+            when: askKeys,
+            // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on either
+            // host, so a decline reaches the page
+            run: (ctx) => {
+                const asker = renderedAsker(askHost(ctx));
                 const active = document.activeElement;
                 if (asker == null || (active?.tagName === "BUTTON" && active.closest("[data-rendered-ask]") == null)) {
                     return false;
