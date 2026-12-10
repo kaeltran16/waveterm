@@ -14,8 +14,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
+	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -38,6 +40,8 @@ func stubDesignSpawn(t *testing.T) *[]designSpawn {
 		if err := wstore.DBInsert(ctx, tab); err != nil {
 			return "", err
 		}
+		// no job closes in a test, so the claim a started session binds to its block is released here
+		t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: tab.BlockIds[0]}) })
 		oref := waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String()
 		spawns = append(spawns, designSpawn{oref: oref, blockId: tab.BlockIds[0], prompt: prompt, opts: opts})
 		return oref, nil

@@ -269,7 +269,7 @@ func advancePlanReview(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owne
 			continue
 		}
 		session := func() (StageSession, error) { return planReviewSession(ctx, g, tree, r.Lens) }
-		if reason := tendStageSession(ctx, spawnCtx, g, owner, session, &r.RunID, &r.StartedTs, &r.Respawns, now, afterCommit); reason != "" {
+		if reason := tendStageSession(ctx, spawnCtx, g, owner, jarvis.UsageRole_PlanReviewer, r.Lens, session, &r.RunID, &r.StartedTs, &r.Respawns, now, afterCommit); reason != "" {
 			r.State, r.Text = PlanReviewerState_Lost, reason
 			replaceLostLightReviewer(pr)
 		}

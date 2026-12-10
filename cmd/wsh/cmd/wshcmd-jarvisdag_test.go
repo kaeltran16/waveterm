@@ -422,6 +422,38 @@ func TestDagStatusLinesCarriesUsage(t *testing.T) {
 	}
 }
 
+// each held stage session is its own line, a plan reviewer's named by its lens
+func TestDagStatusLinesCarriesStageHolds(t *testing.T) {
+	rtn := &wshrpc.CommandDagStatusRtnData{
+		Group: &waveobj.TaskGroup{ID: "dag-1", Status: "running", Parallelism: 1},
+		Digest: wshrpc.DagStatusDigest{StageHolds: []wshrpc.DagMemoryState{
+			{State: "waiting", Role: jarvis.UsageRole_PlanReviewer, Lens: orchestrate.PlanReviewLens_Full, Resource: "cpu", FreeMillicores: 400, NeedMillicores: 1000},
+			{State: "waiting", Role: jarvis.UsageRole_PlanReviewer, Lens: orchestrate.PlanReviewLens_Second, Free: 1 << 30, Need: 2 << 30},
+		}},
+	}
+	var gate []string
+	for _, l := range dagStatusLines(rtn, 0) {
+		if strings.HasPrefix(l, "gate ") {
+			gate = append(gate, l)
+		}
+	}
+	want := []string{
+		"gate    " + memorySignal(&rtn.Digest.StageHolds[0]),
+		"gate    " + memorySignal(&rtn.Digest.StageHolds[1]),
+	}
+	if !reflect.DeepEqual(gate, want) {
+		t.Fatalf("gate lines = %q, want %q", gate, want)
+	}
+	for i, lens := range []string{orchestrate.PlanReviewLens_Full, orchestrate.PlanReviewLens_Second} {
+		if !strings.Contains(gate[i], orchestrate.PlanReviewLensTitle(lens)) {
+			t.Errorf("gate line %q does not name its lens %q", gate[i], lens)
+		}
+	}
+	if !strings.Contains(gate[0], "0.4 cores free, 1 core needed") {
+		t.Errorf("a CPU hold reads in cores, got %q", gate[0])
+	}
+}
+
 func TestCompactTokens(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 999: "999", 1_000: "1k", 38_499: "38k", 142_500: "143k", 1_000_000: "1.0M", 3_449_600: "3.4M"} {
 		if got := compactTokens(n); got != want {

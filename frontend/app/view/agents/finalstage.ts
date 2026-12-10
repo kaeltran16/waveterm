@@ -9,7 +9,7 @@ import { emptyRoundText, stageHasShots } from "@/app/view/jarvis/finalshotsmodel
 import type { LocalImageStatus } from "@/app/view/jarvis/localimage";
 import type { AgentVM } from "./agentsviewmodel";
 import { shortModel } from "./modelname";
-import { cpuFigures, fmtClock, fmtDuration, memoryFigures } from "./runcompletion";
+import { fmtClock, fmtDuration, holdParts, type GateHold } from "./runcompletion";
 import { detailOf } from "./runtimeline";
 import { isTestCommand, parseTestOutput, type TestSummary } from "./testoutput";
 
@@ -31,8 +31,8 @@ export interface FinalStep {
     command: string;
     // where a command step that ended kept its output; ts is its end, so a rerun's output is not read from cache
     kept?: { path: string; ts: number };
-    // a running command waiting at the gate: "waiting for memory · 2.1 GB free, 3.5 GB needed", or for CPU
-    // "waiting for CPU · 0.4 cores free, 1 core needed"
+    // a running command or unstarted judging session waiting at the gate: "waiting for memory · 2.1 GB free,
+    // 3.5 GB needed", or for CPU "waiting for CPU · 0.4 cores free, 1 core needed"
     memory?: string;
 }
 
@@ -86,8 +86,15 @@ const FINAL_STEP_EVENT = "final-step";
 const FINAL_ENDED_EVENT = "final-ended";
 const MEMORY_HELD_EVENT = "memory-held";
 const MEMORY_ADMITTED_EVENT = "memory-admitted";
-// the memory gate's role for each command step; the stage runs no Setup of its own (finalTree reuses the landing tree)
-const MEMORY_ROLES: Partial<Record<FinalStepKey, string>> = { check: "Check", verify: "Verify", final: "Final" };
+// the gate's role for each step that waits at it: the commands (the stage runs no Setup of its own: finalTree reuses
+// the landing tree) and the judging sessions, the engine's jarvis.UsageRole_Verifier and UsageRole_EndReviewer
+const MEMORY_ROLES: Partial<Record<FinalStepKey, string>> = {
+    check: "Check",
+    verify: "Verify",
+    final: "Final",
+    verifier: "verifier",
+    review: "end-reviewer",
+};
 // the engine's finalEndedByHuman, trimmed: what opens the reason of a stage a human ended
 const ENDED_BY_HUMAN = "ended by the human:";
 const RUNNING_STATES = new Set(["checking", "final", "verifying"]);
@@ -159,18 +166,11 @@ type StepEvent = { ts: number; ms: number; ok: boolean };
 type StepEventDetail = { round?: number; step?: string; ms?: number; ok?: boolean };
 type Commands = Pick<TaskGroup, "check" | "verify" | "finalcmd">;
 
-type MemoryEventDetail = {
-    taskid?: string;
-    role?: string;
-    free?: number;
-    need?: number;
-    resource?: string;
-    freemillicores?: number;
-    needmillicores?: number;
-};
+type MemoryEventDetail = GateHold & { taskid?: string; role?: string };
 
-// the stage's commands held at the memory gate, by role: a task-less memory-held with no later memory-admitted,
-// after the run's latest final-ended (the previous round's end), so a hold an earlier round left is not shown
+// the stage's commands and judging sessions held at the gate, by role: a task-less memory-held with no later
+// memory-admitted, after the run's latest final-ended (the previous round's end), so a hold an earlier round left is
+// not shown
 function memoryHolds(events: RunEvent[]): Map<string, string> {
     let roundStart = 0;
     for (const e of events) {
@@ -191,11 +191,8 @@ function memoryHolds(events: RunEvent[]): Map<string, string> {
         if (e.kind === MEMORY_ADMITTED_EVENT) {
             admitted.set(d.role, Math.max(admitted.get(d.role) ?? 0, e.ts));
         } else if ((held.get(d.role)?.ts ?? 0) < e.ts) {
-            const text =
-                d.resource === "cpu"
-                    ? `waiting for CPU · ${cpuFigures(d.freemillicores ?? 0, d.needmillicores ?? 0)}`
-                    : `waiting for memory · ${memoryFigures(d.free ?? 0, d.need ?? 0)}`;
-            held.set(d.role, { ts: e.ts, text });
+            const [resource, figures] = holdParts(d);
+            held.set(d.role, { ts: e.ts, text: `waiting for ${resource} · ${figures}` });
         }
     }
     const holds = new Map<string, string>();
@@ -405,9 +402,20 @@ function buildSteps(
             text: withTime(STEP_WORDS[state], ms),
             command: WHAT_IT_DOES[key] ?? commandOf(group, key),
             kept,
-            memory: state === "running" && MEMORY_ROLES[key] ? holds.get(MEMORY_ROLES[key]) : undefined,
+            memory: state === "running" && waitsAtGate(stage, key) ? holds.get(MEMORY_ROLES[key]) : undefined,
         };
     });
+}
+
+// whether a running step can be waiting at the gate: a command, or a judging session not started yet
+function waitsAtGate(stage: FinalStage | undefined, key: FinalStepKey): boolean {
+    if (key === "verifier") {
+        return !stage?.verifierrunid;
+    }
+    if (key === "review") {
+        return !stage?.endreview?.runid;
+    }
+    return MEMORY_ROLES[key] != null;
 }
 
 // how an ended stage reads in a line: "failed at Final", "unverified", "passed"

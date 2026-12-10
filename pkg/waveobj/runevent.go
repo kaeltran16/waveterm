@@ -167,9 +167,11 @@ const (
 	RunEventKindPlanReviewed        = "plan-reviewed"
 
 	// memory gate (pkg/memgate), written on the dag owner's run. "taskid" is "" for a task-less command (the
-	// final stage's Setup, Check, Verify, Final), "role" is worker | reviewer | Setup | Verify | Check | Final,
-	// "free" and "need" are bytes.
-	//   memory-held      a tree is waiting for memory ("taskid", "role", "free", "need"); once per transition
+	// final stage's Setup, Check, Verify, Final) and a stage session, "role" is worker | reviewer | Setup | Verify |
+	// Check | Final | lead, or a stage session's plan-reviewer | verifier | end-reviewer, with "lens" naming a plan
+	// reviewer's lens. "free" and "need" are bytes.
+	//   memory-held      a tree is waiting for memory or CPU ("taskid", "role", "free", "need"; on CPU also
+	//                    "resource": cpu, "freemillicores", "needmillicores"); once per transition
 	//   memory-admitted  the held tree was admitted ("taskid", "role", "ms": time waited)
 	//   memory-paused    the loop suspended a running tree for lack of memory ("taskid", "role", "free", "need")
 	//   memory-resumed   a paused tree continued ("taskid", "role", "reason": memory | limit | exited, "ms": time

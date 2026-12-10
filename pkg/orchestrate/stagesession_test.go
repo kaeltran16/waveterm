@@ -211,10 +211,10 @@ func TestTendStageSessionGivesUpAfterOneRespawn(t *testing.T) {
 	var startedTs int64
 	var respawns int
 	var afterCommit []func()
-	if reason := tendStageSession(ctx, ctx, dag, owner, session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
+	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
 		t.Fatalf("the first failure is retried, got %q with %d respawns", reason, respawns)
 	}
-	if reason := tendStageSession(ctx, ctx, dag, owner, session, &runID, &startedTs, &respawns, 2, &afterCommit); !strings.Contains(reason, "could not start: no terminal") {
+	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); !strings.Contains(reason, "could not start: no terminal") {
 		t.Fatalf("the second failure gives up, got %q", reason)
 	}
 }
@@ -229,10 +229,10 @@ func TestTendStageSessionCountsABuilderErrorAsASpawnFailure(t *testing.T) {
 	var startedTs int64
 	var respawns int
 	var afterCommit []func()
-	if reason := tendStageSession(ctx, ctx, dag, owner, session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
+	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
 		t.Fatalf("the first builder error is retried, got %q with %d respawns", reason, respawns)
 	}
-	if reason := tendStageSession(ctx, ctx, dag, owner, session, &runID, &startedTs, &respawns, 2, &afterCommit); reason != "it could not start: no diff" {
+	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); reason != "it could not start: no diff" {
 		t.Fatalf("the second builder error gives up, got %q", reason)
 	}
 	if len(*calls) != 0 || runID != "" {
@@ -355,6 +355,13 @@ func TestPlanReviewWaitsAtTheGateWithoutSpendingARespawn(t *testing.T) {
 	calls := captureSpawns(t)
 	newFakeLead(t)
 	cleanBook(t)
+	held := make(chan memgate.Event, 2*len(planRoundOneLenses))
+	memgate.SetEventSink(func(ev memgate.Event) {
+		if ev.Kind == memgate.EventHeld {
+			held <- ev
+		}
+	})
+	t.Cleanup(func() { memgate.SetEventSink(nil) })
 	blocker, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{Role: "test"}})
 	if !ok {
 		t.Fatal("an empty book must admit")
@@ -372,6 +379,21 @@ func TestPlanReviewWaitsAtTheGateWithoutSpendingARespawn(t *testing.T) {
 	for _, r := range loadDag(t, ctx, dag.OID).PlanReview.Reviewers {
 		if r.State != PlanReviewerState_Reviewing || r.RunID != "" || r.Respawns != 0 {
 			t.Fatalf("a held reviewer waits with its respawns unspent, got %+v", r)
+		}
+	}
+	// each reviewer is its own entry at the gate, so the digest can show each one's hold
+	lenses := map[string]bool{}
+	for range planRoundOneLenses {
+		select {
+		case ev := <-held:
+			lenses[ev.Tag.Lens] = ev.Tag.Role == jarvis.UsageRole_PlanReviewer
+		case <-time.After(5 * time.Second):
+			t.Fatalf("held events for lenses %v, want one for each of %v", lenses, planRoundOneLenses)
+		}
+	}
+	for _, lens := range planRoundOneLenses {
+		if !lenses[lens] {
+			t.Fatalf("plan reviewers held as %v, want one for each of %v", lenses, planRoundOneLenses)
 		}
 	}
 	restoreFree()
@@ -409,7 +431,7 @@ func TestStageSessionClaimIsBoundOrReleased(t *testing.T) {
 			var startedTs int64
 			var respawns int
 			var afterCommit []func()
-			tendStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), session, &runID, &startedTs, &respawns, 1, &afterCommit)
+			tendStageSession(ctx, ctx, dag, dagOwner(t, ctx, dag), "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit)
 			if claimsAtSpawn != 1 {
 				t.Fatalf("the session must spawn holding a gate claim, the book held %d", claimsAtSpawn)
 			}

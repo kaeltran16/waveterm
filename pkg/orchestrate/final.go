@@ -223,8 +223,7 @@ func advanceFinal(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *wa
 	}
 	switch f.State {
 	case FinalState_Checking, FinalState_Final:
-		// the commands' goroutine sets the tree when it starts the verifier alongside them; until then there is none
-		if f.State == FinalState_Checking && f.Tree != "" && verifierAlongside(g) && !verifierGaveUp(f) {
+		if verifierTended(g) {
 			if _, held := heldFinalVerdict(g.OID, f, false); !held {
 				tendVerifier(ctx, spawnCtx, g, owner, now, afterCommit)
 			}
@@ -233,13 +232,26 @@ func advanceFinal(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *wa
 		dagID, ownerCopy := g.OID, *owner
 		*afterCommit = append(*afterCommit, func() { startFinalCommands(dagID, &ownerCopy) })
 	case FinalState_Verifying:
-		// a stage waiting on its end review is done with its verifier
-		if !endReviewWaiting(f) {
+		if verifierTended(g) {
 			tendVerifier(ctx, spawnCtx, g, owner, now, afterCommit)
 		}
 		tendEndReview(ctx, spawnCtx, g, owner, now, afterCommit)
 		RecomputeDagStatus(g)
 	}
+}
+
+// verifierTended reports whether the final stage's tick keeps its verifier going: alongside the commands once their
+// goroutine set the tree (until then there is none), or once they passed, unless the stage waits only on its end
+// review, which means it is done with its verifier.
+func verifierTended(g *waveobj.TaskGroup) bool {
+	f := g.Final
+	switch f.State {
+	case FinalState_Checking:
+		return f.Tree != "" && verifierAlongside(g) && !verifierGaveUp(f)
+	case FinalState_Verifying:
+		return !endReviewWaiting(f)
+	}
+	return false
 }
 
 // startFinalCommands runs a dag's Check and Final command on their own goroutine, unless they are running

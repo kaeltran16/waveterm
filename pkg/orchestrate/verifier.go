@@ -30,7 +30,7 @@ func tendVerifier(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *wa
 	session := func() (StageSession, error) {
 		return StageSession{Role: jarvis.UsageRole_Verifier, Label: "final verifier", Tree: f.Tree, Prompt: verifierPrompt(ctx, g, owner)}, nil
 	}
-	reason := tendStageSession(ctx, spawnCtx, g, owner, session, &f.VerifierRunID, &f.StartedTs, &f.Respawns, now, afterCommit)
+	reason := tendStageSession(ctx, spawnCtx, g, owner, jarvis.UsageRole_Verifier, "", session, &f.VerifierRunID, &f.StartedTs, &f.Respawns, now, afterCommit)
 	if reason == "" {
 		return
 	}

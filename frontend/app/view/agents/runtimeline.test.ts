@@ -148,6 +148,43 @@ describe("eventText", () => {
     });
 });
 
+describe("eventText: gate events", () => {
+    const GB = 1024 ** 3;
+    const ev = (kind: string, detail: object) => ({ id: "1", ts: 1, kind, detail: JSON.stringify(detail) }) as RunEvent;
+
+    it.each([
+        [
+            "a task's memory hold, with its role",
+            ev("memory-held", { taskid: "t-2", role: "Verify", free: 2.1 * GB, need: 3.5 * GB }),
+            "Waiting for memory · Verify t-2 · 2.1 GB free, 3.5 GB needed",
+        ],
+        [
+            "a plan reviewer's CPU hold, by its lens",
+            ev("memory-held", {
+                taskid: "",
+                role: "plan-reviewer",
+                lens: "full",
+                resource: "cpu",
+                freemillicores: 400,
+                needmillicores: 1000,
+            }),
+            `Waiting for CPU · plan-reviewer · ${planReviewLensTitle("full")} · 0.4 cores free, 1 core needed`,
+        ],
+        [
+            "a worker's pause",
+            ev("memory-paused", { taskid: "t-1", role: "worker", free: 1 * GB, need: 4 * GB }),
+            "Paused: memory · t-1 · 1.0 GB free, 4.0 GB needed",
+        ],
+        [
+            "an admit",
+            ev("memory-admitted", { taskid: "", role: "verifier", ms: 900 }),
+            "Admitted at the gate · verifier",
+        ],
+    ])("%s", (_name, event, want) => {
+        expect(eventText(event)).toBe(want);
+    });
+});
+
 describe("eventText: the human's and the lead's task actions", () => {
     const ev = (kind: string, detail?: object): RunEvent =>
         ({ id: "1", ts: 1, kind, detail: detail ? JSON.stringify(detail) : undefined }) as RunEvent;

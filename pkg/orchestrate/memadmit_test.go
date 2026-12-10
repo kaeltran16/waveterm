@@ -516,7 +516,9 @@ func TestRecordMemoryEventDetail(t *testing.T) {
 	}{
 		{"memory hold", memgate.Event{Free: free, Need: need},
 			map[string]any{"taskid": "t-1", "role": memgate.RoleWorker, "free": float64(free), "need": float64(need)},
-			[]string{"resource", "freemillicores", "needmillicores"}},
+			[]string{"resource", "freemillicores", "needmillicores", "lens"}},
+		{"plan reviewer's lens", memgate.Event{Tag: memgate.Tag{Role: jarvis.UsageRole_PlanReviewer, Lens: PlanReviewLens_Full}},
+			map[string]any{"taskid": "", "role": jarvis.UsageRole_PlanReviewer, "lens": PlanReviewLens_Full}, nil},
 		{"memory hold naming its resource", memgate.Event{Resource: memgate.ResourceMemory, Free: free, Need: need},
 			map[string]any{"taskid": "t-1", "free": float64(free), "need": float64(need)},
 			[]string{"resource", "freemillicores", "needmillicores"}},
@@ -528,7 +530,10 @@ func TestRecordMemoryEventDetail(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			_, _, channelID, runID := seedDispatchDag(t, "memgate-event")
 			c.ev.Kind = memgate.EventHeld
-			c.ev.Tag = memgate.Tag{RunId: runID, TaskId: "t-1", Role: memgate.RoleWorker}
+			if c.ev.Tag == (memgate.Tag{}) {
+				c.ev.Tag = memgate.Tag{TaskId: "t-1", Role: memgate.RoleWorker}
+			}
+			c.ev.Tag.RunId = runID
 			RecordMemoryEvent(c.ev)
 			detail := eventDetail(t, lifecycleEvents(t, channelID, runID), waveobj.RunEventKindMemoryHeld)
 			if detail == nil {

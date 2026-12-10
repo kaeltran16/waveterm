@@ -196,6 +196,9 @@ type DagStatusDigest struct {
 	// Timing is where the run's wall clock went; pointer + omitempty keeps the typed digest fixtures in
 	// the frontend tests compiling, like Shape
 	Timing *DagTimingDigest `json:"timing,omitempty"`
+	// StageHolds are the stage sessions (plan reviewers, the verifier, the end reviewer) waiting at the gate, each
+	// with its Role and a plan reviewer's Lens
+	StageHolds []DagMemoryState `json:"stageholds,omitempty"`
 }
 
 // DagTimingDigest is where the run's wall clock went: activities on a since-launch axis.
@@ -298,7 +301,7 @@ type DagTaskDigest struct {
 
 type DagMemoryState struct {
 	State string `json:"state"` // waiting | paused
-	Role  string `json:"role"`  // worker | reviewer | Setup | Verify | Check | Final
+	Role  string `json:"role"`  // worker | reviewer | Setup | Verify | Check | Final, or a stage session's plan-reviewer | verifier | end-reviewer
 	Free  int64  `json:"free"`  // bytes
 	Need  int64  `json:"need"`  // bytes
 	Ts    int64  `json:"ts"`    // UnixMilli the hold or pause began
@@ -306,6 +309,7 @@ type DagMemoryState struct {
 	Resource       string `json:"resource,omitempty"` // "cpu"; empty = memory
 	FreeMillicores int64  `json:"freemillicores,omitempty"`
 	NeedMillicores int64  `json:"needmillicores,omitempty"`
+	Lens           string `json:"lens,omitempty"` // a held plan reviewer's lens
 }
 
 type DagDurationDigest struct {

@@ -4,7 +4,9 @@
 package orchestrate
 
 import (
+	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
@@ -76,6 +78,7 @@ func BuildDigest(sn DagDigestSnapshot) wshrpc.DagStatusDigest {
 		withReview(&td, &g.Tasks[i], runByID[g.Tasks[i].RunID])
 		d.Tasks = append(d.Tasks, td)
 	}
+	d.StageHolds = stageHolds(g, sn.Retained)
 	return d
 }
 
@@ -87,37 +90,26 @@ const (
 // taskMemoryState is the task's memory hold or pause, from its latest memory event. A hold only counts while the
 // task's state still fits the role that waits (a worker holds a pending task, a reviewer a reviewing one with no
 // reviewer yet, Verify and Setup a verifying one), so a hold whose end event was never written, like a Wait
-// cancelled with the run, cannot outlive the state it blocked. Retained arrives newest first, but ts decides:
-// on a tie the clearing kind wins, since an admit straight after a hold is the likelier order.
+// cancelled with the run, cannot outlive the state it blocked.
 func taskMemoryState(t *waveobj.TaskNode, retained []waveobj.RunEvent) *wshrpc.DagMemoryState {
 	var latest *waveobj.RunEvent
+	var detail memoryDetail
 	for i := range retained {
 		ev := &retained[i]
-		if !isMemoryKind(ev.Kind) || memoryEventTaskID(ev) != t.ID {
+		if !isMemoryKind(ev.Kind) {
 			continue
 		}
-		if latest == nil || ev.Ts > latest.Ts || (ev.Ts == latest.Ts && isMemoryOpenKind(latest.Kind) && !isMemoryOpenKind(ev.Kind)) {
-			latest = ev
+		d, ok := parseMemoryDetail(ev)
+		if !ok || d.TaskID != t.ID || !newerMemoryEvent(ev, latest) {
+			continue
 		}
+		latest, detail = ev, d
 	}
 	if latest == nil || !isMemoryOpenKind(latest.Kind) {
 		return nil
 	}
-	var detail struct {
-		Role           string `json:"role"`
-		Free           int64  `json:"free"`
-		Need           int64  `json:"need"`
-		Resource       string `json:"resource"`
-		FreeMillicores int64  `json:"freemillicores"`
-		NeedMillicores int64  `json:"needmillicores"`
-	}
-	if json.Unmarshal(latest.Detail, &detail) != nil {
-		return nil
-	}
-	state := memoryStateWaiting
 	fits := false
 	if latest.Kind == waveobj.RunEventKindMemoryPaused {
-		state = memoryStatePaused
 		fits = t.State == TaskState_Running || t.State == TaskState_Stalled || t.State == TaskState_Reviewing
 	} else {
 		switch detail.Role {
@@ -132,10 +124,100 @@ func taskMemoryState(t *waveobj.TaskNode, retained []waveobj.RunEvent) *wshrpc.D
 	if !fits {
 		return nil
 	}
-	return &wshrpc.DagMemoryState{
-		State: state, Role: detail.Role, Free: detail.Free, Need: detail.Need, Ts: latest.Ts,
-		Resource: detail.Resource, FreeMillicores: detail.FreeMillicores, NeedMillicores: detail.NeedMillicores,
+	m := detail.state(latest)
+	return &m
+}
+
+// stageHolds are the stage sessions waiting at the gate: each session's (its role and lens) latest task-less memory
+// event, while it is a hold and the stage still waits for that session to start, oldest hold first (then by role and
+// lens, so the order is stable).
+func stageHolds(g *waveobj.TaskGroup, retained []waveobj.RunEvent) []wshrpc.DagMemoryState {
+	type session struct{ role, lens string }
+	latest := map[session]*waveobj.RunEvent{}
+	details := map[session]memoryDetail{}
+	for i := range retained {
+		ev := &retained[i]
+		if !isMemoryKind(ev.Kind) {
+			continue
+		}
+		d, ok := parseMemoryDetail(ev)
+		if !ok || d.TaskID != "" {
+			continue
+		}
+		k := session{d.Role, d.Lens}
+		if newerMemoryEvent(ev, latest[k]) {
+			latest[k], details[k] = ev, d
+		}
 	}
+	var holds []wshrpc.DagMemoryState
+	for k, ev := range latest {
+		if ev.Kind == waveobj.RunEventKindMemoryHeld && stageSessionWaits(g, k.role, k.lens) {
+			holds = append(holds, details[k].state(ev))
+		}
+	}
+	slices.SortFunc(holds, func(a, b wshrpc.DagMemoryState) int {
+		return cmp.Or(cmp.Compare(a.Ts, b.Ts), cmp.Compare(a.Role, b.Role), cmp.Compare(a.Lens, b.Lens))
+	})
+	return holds
+}
+
+// stageSessionWaits reports whether g's stage still waits for the session of role (and a plan reviewer's lens) to
+// start: a hold whose admit was never written, like one its stage ended under, cannot outlive the wait it blocked.
+func stageSessionWaits(g *waveobj.TaskGroup, role, lens string) bool {
+	switch role {
+	case jarvis.UsageRole_PlanReviewer:
+		pr := g.PlanReview
+		if pr == nil || pr.State != PlanReviewState_Reviewing {
+			return false
+		}
+		return slices.ContainsFunc(pr.Reviewers, func(r waveobj.PlanReviewer) bool {
+			return r.Lens == lens && r.State == PlanReviewerState_Reviewing && r.RunID == ""
+		})
+	case jarvis.UsageRole_Verifier:
+		return g.Final != nil && g.Final.VerifierRunID == "" && verifierTended(g)
+	case jarvis.UsageRole_EndReviewer:
+		if g.Final == nil || g.Final.EndReview == nil {
+			return false
+		}
+		er := g.Final.EndReview
+		return er.State == EndReviewState_Reviewing && er.RunID == ""
+	}
+	return false
+}
+
+// memoryDetail is a memory event's detail.
+type memoryDetail struct {
+	TaskID         string `json:"taskid"`
+	Role           string `json:"role"`
+	Lens           string `json:"lens"`
+	Free           int64  `json:"free"`
+	Need           int64  `json:"need"`
+	Resource       string `json:"resource"`
+	FreeMillicores int64  `json:"freemillicores"`
+	NeedMillicores int64  `json:"needmillicores"`
+}
+
+func parseMemoryDetail(ev *waveobj.RunEvent) (memoryDetail, bool) {
+	var d memoryDetail
+	return d, json.Unmarshal(ev.Detail, &d) == nil
+}
+
+// state is the hold or pause ev opened, with d's figures.
+func (d memoryDetail) state(ev *waveobj.RunEvent) wshrpc.DagMemoryState {
+	state := memoryStateWaiting
+	if ev.Kind == waveobj.RunEventKindMemoryPaused {
+		state = memoryStatePaused
+	}
+	return wshrpc.DagMemoryState{
+		State: state, Role: d.Role, Lens: d.Lens, Free: d.Free, Need: d.Need, Ts: ev.Ts,
+		Resource: d.Resource, FreeMillicores: d.FreeMillicores, NeedMillicores: d.NeedMillicores,
+	}
+}
+
+// newerMemoryEvent reports whether ev is later than latest. Retained arrives newest first, but ts decides: on a tie
+// the clearing kind wins, since an admit straight after a hold is the likelier order.
+func newerMemoryEvent(ev, latest *waveobj.RunEvent) bool {
+	return latest == nil || ev.Ts > latest.Ts || (ev.Ts == latest.Ts && isMemoryOpenKind(latest.Kind) && !isMemoryOpenKind(ev.Kind))
 }
 
 func isMemoryKind(kind string) bool {
@@ -148,14 +230,6 @@ func isMemoryKind(kind string) bool {
 
 func isMemoryOpenKind(kind string) bool {
 	return kind == waveobj.RunEventKindMemoryHeld || kind == waveobj.RunEventKindMemoryPaused
-}
-
-func memoryEventTaskID(ev *waveobj.RunEvent) string {
-	var detail struct {
-		TaskID string `json:"taskid"`
-	}
-	_ = json.Unmarshal(ev.Detail, &detail)
-	return detail.TaskID
 }
 
 // reportSectionKeys names the sections of a worker's report the lead can pull. Done is always there, so it is
