@@ -41,3 +41,46 @@ export function stepCursor(stops: string[], key: string | null, anchor: string |
     }
     return stops[Math.max(stops.length - 2, 0)];
 }
+
+// the docked ask card's stop key: Enter there belongs to the answer, not the cursor
+export const ASK_STOP = "ask";
+
+// stepCursor as the view applies it: landing on the newest while following (stuck to the bottom) stays following
+// (null), since a held key means released
+export function stepFrom(
+    stops: string[],
+    key: string | null,
+    anchor: string | null,
+    delta: 1 | -1,
+    released: boolean
+): string | null {
+    const next = stepCursor(stops, key, anchor, delta);
+    if (next != null && !released && next === stops[stops.length - 1]) {
+        return null;
+    }
+    return next;
+}
+
+export interface StopBox {
+    key: string;
+    top: number;
+    bottom: number;
+}
+
+// the last stop overlapping the viewport [top, bottom), boxes in document order
+export function lastInView(boxes: StopBox[], top: number, bottom: number): string | null {
+    for (let i = boxes.length - 1; i >= 0; i--) {
+        if (boxes[i].top < bottom && boxes[i].bottom > top) {
+            return boxes[i].key;
+        }
+    }
+    return null;
+}
+
+// what Enter does on the drawn cursor: no cursor drawn, or the ask card, leaves it to the binding below
+export function openOutcome(cursor: string | null, hasAction: boolean): "acted" | "pass" | "none" {
+    if (cursor == null || cursor === ASK_STOP) {
+        return "pass";
+    }
+    return hasAction ? "acted" : "none";
+}

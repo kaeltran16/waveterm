@@ -66,6 +66,8 @@ export function useStickToBottom(entries: unknown[], hold?: HoldPlace) {
     // the running glide's frame: one glide aims at the end afresh each frame, since a native smooth scroll restarted
     // by each resize of a feed that keeps growing (a row easing open) never got going and left the tail out of view
     const glideRef = useRef<number | null>(null);
+    // the next scroll event is the host's reveal, not the reader's
+    const revealedRef = useRef(false);
     const [atBottom, setAtBottom] = useState(true);
 
     const glide = (el: HTMLElement) => {
@@ -154,7 +156,9 @@ export function useStickToBottom(entries: unknown[], hold?: HoldPlace) {
         const resized = el.scrollHeight !== lastHeightRef.current;
         lastTopRef.current = top;
         lastHeightRef.current = el.scrollHeight;
-        const stuck = stuckAfterScroll({ stuck: stickRef.current, near, wentUp, resized });
+        const revealed = revealedRef.current;
+        revealedRef.current = false;
+        const stuck = !revealed && stuckAfterScroll({ stuck: stickRef.current, near, wentUp, resized });
         stickRef.current = stuck;
         setAtBottom(stuck);
         remember();
@@ -174,6 +178,19 @@ export function useStickToBottom(entries: unknown[], hold?: HoldPlace) {
         remember();
     };
 
+    // the host brought a row into view on purpose (the transcript cursor): released, and the scroll that makes is not
+    // the reader's, so a row near the end does not re-stick the region
+    const reveal = (row: Element) => {
+        const el = scrollRef.current;
+        if (!el) {
+            return;
+        }
+        const before = el.scrollTop;
+        row.scrollIntoView({ block: "nearest" });
+        revealedRef.current = el.scrollTop !== before;
+        release();
+    };
+
     const jumpToBottom = () => {
         const el = scrollRef.current;
         if (!el) {
@@ -190,7 +207,7 @@ export function useStickToBottom(entries: unknown[], hold?: HoldPlace) {
         el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
     };
 
-    return { scrollRef, onScroll, atBottom, jumpToBottom, release };
+    return { scrollRef, onScroll, atBottom, jumpToBottom, release, reveal };
 }
 
 // The jump-to-latest pill. Render inside a `relative` parent of the scroll region so it anchors to the

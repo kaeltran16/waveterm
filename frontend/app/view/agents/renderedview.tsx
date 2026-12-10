@@ -50,8 +50,10 @@ import { JumpToLatestPill, useStickToBottom } from "./sticktobottom";
 import { stopAgent } from "./stopsend";
 import { subagentsByIdAtom } from "./subagentsstore";
 import { useTranscriptContext, type TranscriptContext } from "./transcriptcontext";
+import { ASK_STOP } from "./transcriptcursormodel";
 import { lastCanvasReveal } from "./transcriptlayout";
 import { TranscriptSkeleton } from "./transcriptskeleton";
+import { CURSOR_CLASS, useTranscriptCursor } from "./usetranscriptcursor";
 import { openFileBeside } from "./workspacedocsstore";
 
 // the transcript column's measure, and the pinned bar's (the Working board)
@@ -91,14 +93,15 @@ export function useUnflipOnPrompt(agent: AgentVM | undefined) {
     }, [agent?.id, pi, flipTs, last, boundary]);
 }
 
-// the agent's question, after the last item in the column: the Needs your input label, then the ask card
+// the agent's question, after the last item in the column: the Needs your input label, then the ask card. The
+// transcript cursor's last stop, where Enter stays the answer's
 function AskCard({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) {
     const selections = useAtomValue(model.answerSelAtom)[agent.id] ?? {};
     const texts = useAtomValue(model.answerTextAtom)[agent.id] ?? {};
     const activeQuestion = useAtomValue(model.answerTabAtom)[agent.id] ?? 0;
     const sent = useAtomValue(model.sentIdsAtom).has(askSentKey(agent) ?? "");
     return (
-        <div data-rendered-ask className="mt-1 flex flex-col pb-2">
+        <div data-rendered-ask data-transcript-stop={ASK_STOP} className="mt-1 flex flex-col pb-2">
             <NeedsInputPill />
             <AnswerBar
                 agent={agent}
@@ -328,10 +331,11 @@ export function RenderedView({
     const whole = earlier === "shown";
     const feedRef = useRef<HTMLDivElement>(null);
     // the whole file remounts the feed, so its rows come in without an entrance fade; the reader keeps their place
-    const { scrollRef, onScroll, atBottom, jumpToBottom } = useStickToBottom(entries, {
+    const { scrollRef, onScroll, atBottom, jumpToBottom, release, reveal } = useStickToBottom(entries, {
         rows: () => feedRef.current?.firstElementChild,
         mount: whole,
     });
+    const cursor = useTranscriptCursor({ agentId: agent.id, held, scrollRef, atBottom, jumpToBottom, release, reveal });
     const ctx = useTranscriptContext(model, agent);
     useAutoOpen(model, agent, entries);
     const canvasReveal = useMemo(() => lastCanvasReveal(entries) ?? undefined, [entries]);
@@ -377,7 +381,8 @@ export function RenderedView({
                         onScroll();
                         pin.update();
                     }}
-                    className="h-full overflow-y-auto px-6 py-[18px]"
+                    onClickCapture={cursor.onClickCapture}
+                    className={`h-full overflow-y-auto px-6 py-[18px] ${CURSOR_CLASS}`}
                 >
                     {/* min-h, not h: the stick-to-bottom observer watches this box, so it must grow with the
                         timeline (an image or chart that lays out late) for the tail to stay pinned */}
