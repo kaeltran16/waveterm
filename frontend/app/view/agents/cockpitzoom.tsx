@@ -3,7 +3,8 @@
 //
 // The Cockpit's zoomed view's body: one session's Rendered transcript and composer in the middle, its own workspace
 // pane on the right. The zoomed tile draws it under its header (cockpitboard.tsx). Its keys (Esc, [ ], d, Shift+Enter)
-// are bindings.ts' cockpit:zoom-*, its transcript's (j/k, Enter, Shift+G) the transcript:* keys, and Space the board's
+// are bindings.ts' cockpit:zoom-*, its transcript's (j/k, Enter, Shift+G) the transcript:* keys, its docked question's
+// (digits, and Enter with no cursor) agent:permission-choice-N and agent:ask-submit, and Space the board's
 // (usecockpitkeyboard.ts); which tabs a zoom adds is cockpitzoommodel.ts'.
 
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
