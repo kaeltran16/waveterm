@@ -54,6 +54,7 @@ import { FinalStagePane } from "./finalstagepane";
 import { JudgePane } from "./judgepane";
 import { useJudgeWatcher } from "./judgestore";
 import { rosterSeededAtom } from "./liveagents";
+import { useKeyboardSide } from "./panehost";
 import { terminalFullscreenAtom } from "./railstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
 import { RenderedView, useUnflipOnPrompt } from "./renderedview";
@@ -61,7 +62,7 @@ import { isEndedWorkerId } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { handedOff, paneShape } from "./workspacemodel";
-import { WorkspacePane } from "./workspacepane";
+import { markedSide, SideMarker, takeSide, WorkspacePane } from "./workspacepane";
 import { seedConductorRow, seedFinishedRow, workspaceAtom, workspaceWidthAtom } from "./workspacestore";
 
 export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: string }) {
@@ -112,6 +113,9 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const paneMode = centerPane != null;
     const ws = useAtomValue(workspaceAtom(agent?.id ?? ""));
     const shape = paneSide ? paneShape(ws) : "none";
+    // a pane Terminal hides holds no keyboard
+    const heldSide = useKeyboardSide(model, agent?.id ?? "");
+    const side = shape === "none" ? "left" : heldSide;
     // each opening of the pane keys a fresh mount: reopened within its exit, the leaving pane would come back with its
     // tabs' mounted state, and a tab that asks for its data on mount (the Session tab) would not ask again
     const paneOpen = shape !== "none";
@@ -218,6 +222,9 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     // agent's input; the arrival's focus often lands where focus already is, so no focusin recomputes it either
     useLayoutEffect(bumpWhenVersion, [surface, arrival]);
 
+    // the surface stays mounted off-screen, where its marker would double the Cockpit zoom's for the same pane
+    const marked = surface === "agent" ? markedSide(side, shape) : null;
+
     // Agent-surface keys live in the registry (bindings.ts). Stable array — run() reads live atoms.
     const agentBindings = useMemo(() => buildAgentBindings(model), [model]);
     useKeybindings(agentBindings);
@@ -235,7 +242,7 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
             {/* the tree stays in canvas and brainstorm modes: hiding it made reaching another agent a round trip
                 through the terminal */}
             {!fullscreen ? <AgentTree model={model} /> : null}
-            <div ref={rowRef} className="relative flex min-w-0 flex-1">
+            <div ref={rowRef} data-keyboard-side={side} className="relative flex min-w-0 flex-1">
                 {/* expanded, the pane fills the row over the center, which stays laid out so the focused terminal
                     keeps its size (terminalClass) */}
                 <div
@@ -243,9 +250,11 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                     data-agent-center
                     className={cn(
                         "flex min-w-0 flex-col",
-                        shape === "expanded" ? "invisible absolute inset-0" : "flex-1"
+                        shape === "expanded" ? "invisible absolute inset-0" : "relative flex-1"
                     )}
+                    {...takeSide(null)}
                 >
+                    <SideMarker side="left" on={marked === "left"} />
                     {/* the parent's stack stays mounted and laid out (invisible) while a subagent is shown, so
                         returning never remounts/replays the live TUI (frame-stacking) and Rendered keeps its scroll */}
                     <div className={cn("flex min-h-0 flex-1 flex-col", showSub && "invisible absolute inset-0")}>
@@ -332,6 +341,7 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                             ws={ws}
                             availablePx={rowRect?.width ?? null}
                             widthAtom={workspaceWidthAtom}
+                            marked={marked === "pane"}
                         />
                     ) : null}
                 </AnimatePresence>

@@ -60,6 +60,7 @@ import transcriptSubagentsStep from "./scenarios-transcript-subagents-step.mjs";
 import transcriptSubagentsView from "./scenarios-transcript-subagents-view.mjs";
 import transcriptSubagentsNowline from "./scenarios-transcript-subagents-nowline.mjs";
 import { workspacePane, workspacePaneCanvas } from "./scenarios-workspace-pane.mjs";
+import { paneSide } from "./scenarios-pane-side.mjs";
 import { workspaceHeader } from "./scenarios-workspace-header.mjs";
 import { workspaceRing } from "./scenarios-workspace-ring.mjs";
 import { workspaceRun } from "./scenarios-workspace-run.mjs";
@@ -414,6 +415,7 @@ export const SCENARIOS = [
     workspaceBrainstormCards,
     workspaceBrainstormCheck,
     workspaceAutoOpen,
+    paneSide,
     ...RENDERED_BS_SCENARIOS,
     ...JUDGE_SCENARIOS,
     canvasMark,

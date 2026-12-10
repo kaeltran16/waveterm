@@ -38,9 +38,10 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { channelsAtom, loadChannels } from "@/app/view/agents/channelsstore";
 import { conductorsAtom } from "@/app/view/agents/conductorstore";
+import { useKeyboardSide } from "@/app/view/agents/panehost";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
-import { WorkspacePane } from "@/app/view/agents/workspacepane";
+import { markedSide, SideMarker, takeSide, WorkspacePane } from "@/app/view/agents/workspacepane";
 import {
     closeWorkspaceTab,
     hubWorkspaceWidthAtom,
@@ -304,6 +305,8 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         return () => setHubNarrow(null);
     }, [measuredNarrow]);
     const hubShape = narrow && !hubWs.expanded ? "strip" : paneShape(hubWs);
+    const hubSide = useKeyboardSide(model, HUB_PANE, narrow);
+    const hubMarked = markedSide(hubSide, hubShape);
     // narrow, closing a tab returns the pane to its strip
     const hubTabCount = hubWs.tabs.length;
     const lastTabCount = useRef(hubTabCount);
@@ -920,176 +923,184 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             </AnimatePresence>
             {/* @container, not a media query: a width rule here is about how much SURFACE the index has left, and the
                 window is not the surface. The pane measures the same row. */}
-            <div ref={rowRef} className="@container relative flex min-h-0 flex-1">
+            <div ref={rowRef} data-keyboard-side={hubSide} className="@container relative flex min-h-0 flex-1">
+                {/* the index's side: the marker's box, which the index scrolls under. Expanded, the pane covers it,
+                    and it stays laid out so its scroll and cursor hold */}
                 <div
-                    data-jarvis-brief-scroll
-                    // the pet sits over the bottom-right corner: the rows end with its reach of room, so any
-                    // row-end control scrolls clear of it, and "Where we were" closes once the rows are in use
-                    style={{ paddingBottom: AVATAR_SURFACE_REACH_PX + 20 }}
-                    onWheel={dismissResume}
-                    onTouchMove={dismissResume}
-                    onPointerDown={dismissResume}
-                    onKeyDown={dismissResume}
-                    // expanded, the pane covers the index, which stays laid out so its scroll and cursor hold
                     className={cn(
-                        "flex min-h-0 min-w-0 flex-col gap-[22px] overflow-y-auto px-[22px] pt-4",
-                        hubShape === "expanded" ? "invisible absolute inset-0" : "flex-1"
+                        "flex min-h-0 min-w-0 flex-col",
+                        hubShape === "expanded" ? "invisible absolute inset-0" : "relative flex-1"
                     )}
-                    aria-live="polite"
+                    {...takeSide(null)}
                 >
-                    <AnimatePresence initial={false}>
-                        {loadFailed ? (
-                            <motion.div
-                                key="load-error"
-                                variants={paneReveal}
-                                initial="initial"
-                                animate="animate"
-                                exit="exit"
-                                data-jarvis-brief-state="error"
-                                className="flex flex-col gap-2 overflow-hidden rounded-[10px] border border-border bg-surface px-4 py-3"
-                            >
-                                <span className="text-[13px] font-semibold text-ink-hi">
-                                    Couldn't load your work state.
-                                </span>
-                                <span className="text-[12px] text-secondary">{error}</span>
-                                <button
-                                    type="button"
-                                    onClick={refreshBriefing}
-                                    className="mt-1 w-fit cursor-pointer rounded-[7px] border border-border bg-surface-raised px-2.5 py-1 text-[11px] font-semibold text-secondary hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                    <SideMarker side="left" on={hubMarked === "left"} />
+                    <div
+                        data-jarvis-brief-scroll
+                        // the pet sits over the bottom-right corner: the rows end with its reach of room, so any
+                        // row-end control scrolls clear of it, and "Where we were" closes once the rows are in use
+                        style={{ paddingBottom: AVATAR_SURFACE_REACH_PX + 20 }}
+                        onWheel={dismissResume}
+                        onTouchMove={dismissResume}
+                        onPointerDown={dismissResume}
+                        onKeyDown={dismissResume}
+                        className="flex min-h-0 min-w-0 flex-1 flex-col gap-[22px] overflow-y-auto px-[22px] pt-4"
+                        aria-live="polite"
+                    >
+                        <AnimatePresence initial={false}>
+                            {loadFailed ? (
+                                <motion.div
+                                    key="load-error"
+                                    variants={paneReveal}
+                                    initial="initial"
+                                    animate="animate"
+                                    exit="exit"
+                                    data-jarvis-brief-state="error"
+                                    className="flex flex-col gap-2 overflow-hidden rounded-[10px] border border-border bg-surface px-4 py-3"
                                 >
-                                    Retry
-                                </button>
-                            </motion.div>
-                        ) : null}
-                    </AnimatePresence>
-                    {/* mode="wait" so the skeleton is gone before the regions arrive: the two cross-faded in
+                                    <span className="text-[13px] font-semibold text-ink-hi">
+                                        Couldn't load your work state.
+                                    </span>
+                                    <span className="text-[12px] text-secondary">{error}</span>
+                                    <button
+                                        type="button"
+                                        onClick={refreshBriefing}
+                                        className="mt-1 w-fit cursor-pointer rounded-[7px] border border-border bg-surface-raised px-2.5 py-1 text-[11px] font-semibold text-secondary hover:text-ink-hi focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                                    >
+                                        Retry
+                                    </button>
+                                </motion.div>
+                            ) : null}
+                        </AnimatePresence>
+                        {/* mode="wait" so the skeleton is gone before the regions arrive: the two cross-faded in
                     place would read as a double exposure of the same headings. The skeleton blocks'
                     own animate-pulse is unchanged. */}
-                    <AnimatePresence mode="wait" initial={false}>
-                        {firstLoad ? (
-                            <motion.div
-                                key="skeleton"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
-                                data-jarvis-brief-state="loading"
-                                className="flex min-h-0 flex-1 flex-col gap-[22px]"
-                            >
-                                {Object.entries(REGIONS).map(([id, r]) => (
-                                    <div key={id} className="flex min-h-0 flex-1 flex-col gap-2">
-                                        <span className={cn(REGION_LABEL, "text-feed-label")}>{r.label}</span>
-                                        <Skeleton className="min-h-12 flex-1 rounded-[10px]" />
-                                    </div>
-                                ))}
-                            </motion.div>
-                        ) : null}
-                        {model_ != null ? (
-                            <motion.div
-                                key="regions"
-                                initial={{ opacity: 0 }}
-                                animate={{ opacity: 1 }}
-                                exit={{ opacity: 0 }}
-                                transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
-                                className="flex flex-col gap-[22px]"
-                            >
-                                {behind != null && only == null ? (
-                                    <BehindLine
-                                        lineRef={setBehindEl}
-                                        behind={behind}
-                                        runsMissing={missingLegs.includes("Runs")}
-                                        onOpenLatest={openLine}
-                                        historyShown={hubWs.active === "history"}
-                                        onHistory={showHubHistory}
-                                    />
-                                ) : null}
-                                {view.shows("initiatives") ? (
-                                    <InitiativesRegion
-                                        groups={groups}
-                                        lines={lines.initiatives}
-                                        empty={efforts.length === 0 && archivedCards.length === 0}
-                                        missing={missingLegs.includes("Initiatives")}
-                                        only={only === "initiatives"}
-                                        onOnly={() => toggleOnly("initiatives")}
-                                        projects={{
-                                            options: projectOptions,
-                                            labels: projectLabels,
-                                            picked: project,
-                                            onPick: setPickedProject,
-                                        }}
-                                        filtering={filtering}
-                                        entering={entering}
-                                        fresh={freshInitiatives}
-                                        cursor={cursor}
-                                        selected={selectedInitiative}
-                                        resumeOf={resumeOf}
-                                        onWork={(l) => {
-                                            const c = cardOf(l);
-                                            if (c != null) {
-                                                void workOnInitiative(model, c);
-                                            }
-                                        }}
-                                        onRunAutonomously={(l) => {
-                                            const c = cardOf(l);
-                                            if (c != null) {
-                                                fireAndForget(() => startAutonomy(queueDeps, c));
-                                            }
-                                        }}
-                                        onContextMenu={showMenuFor}
-                                        onOpen={(l, e) => {
-                                            setCursor(l.id);
-                                            openLine(l.target, e);
-                                        }}
-                                        onToggleGroup={(p) =>
-                                            setOpenGroups((prev) => {
-                                                const next = new Set(prev);
-                                                if (!next.delete(p)) {
-                                                    next.add(p);
+                        <AnimatePresence mode="wait" initial={false}>
+                            {firstLoad ? (
+                                <motion.div
+                                    key="skeleton"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
+                                    data-jarvis-brief-state="loading"
+                                    className="flex min-h-0 flex-1 flex-col gap-[22px]"
+                                >
+                                    {Object.entries(REGIONS).map(([id, r]) => (
+                                        <div key={id} className="flex min-h-0 flex-1 flex-col gap-2">
+                                            <span className={cn(REGION_LABEL, "text-feed-label")}>{r.label}</span>
+                                            <Skeleton className="min-h-12 flex-1 rounded-[10px]" />
+                                        </div>
+                                    ))}
+                                </motion.div>
+                            ) : null}
+                            {model_ != null ? (
+                                <motion.div
+                                    key="regions"
+                                    initial={{ opacity: 0 }}
+                                    animate={{ opacity: 1 }}
+                                    exit={{ opacity: 0 }}
+                                    transition={{ duration: MOTION.durMicro, ease: MOTION.easeFluid }}
+                                    className="flex flex-col gap-[22px]"
+                                >
+                                    {behind != null && only == null ? (
+                                        <BehindLine
+                                            lineRef={setBehindEl}
+                                            behind={behind}
+                                            runsMissing={missingLegs.includes("Runs")}
+                                            onOpenLatest={openLine}
+                                            historyShown={hubWs.active === "history"}
+                                            onHistory={showHubHistory}
+                                        />
+                                    ) : null}
+                                    {view.shows("initiatives") ? (
+                                        <InitiativesRegion
+                                            groups={groups}
+                                            lines={lines.initiatives}
+                                            empty={efforts.length === 0 && archivedCards.length === 0}
+                                            missing={missingLegs.includes("Initiatives")}
+                                            only={only === "initiatives"}
+                                            onOnly={() => toggleOnly("initiatives")}
+                                            projects={{
+                                                options: projectOptions,
+                                                labels: projectLabels,
+                                                picked: project,
+                                                onPick: setPickedProject,
+                                            }}
+                                            filtering={filtering}
+                                            entering={entering}
+                                            fresh={freshInitiatives}
+                                            cursor={cursor}
+                                            selected={selectedInitiative}
+                                            resumeOf={resumeOf}
+                                            onWork={(l) => {
+                                                const c = cardOf(l);
+                                                if (c != null) {
+                                                    void workOnInitiative(model, c);
                                                 }
-                                                return next;
-                                            })
-                                        }
-                                        foldedOpen={foldedOpen}
-                                        onToggleFolded={() => setFoldedOpen(!foldedOpen)}
-                                        archived={
-                                            initiatives.archived.filter((c) => keepsProject(project, c.project)).length
-                                        }
-                                        showArchived={showArchived}
-                                        onToggleArchived={() => setShowArchived(!showArchived)}
-                                    />
-                                ) : null}
-                                {view.shows("sessions") ? (
-                                    <RunsRegion
-                                        model={model}
-                                        lines={view.sessionLines}
-                                        empty={sessions.rows.length === 0}
-                                        missing={missingLegs.includes("Runs")}
-                                        runKind={runKind}
-                                        onRunKind={setRunKind}
-                                        runCounts={runKinds.labels}
-                                        runTotal={runKinds.total}
-                                        liveN={liveN}
-                                        only={only === "sessions"}
-                                        onOnly={() => toggleOnly("sessions")}
-                                        filtering={filtering}
-                                        entering={entering}
-                                        fresh={freshSessions}
-                                        cursor={cursor}
-                                        sheetOpen={openRunId != null}
-                                        stageRunId={openRunId}
-                                        openLine={openLine}
-                                        onOpenChunk={openChunk}
-                                        staleCount={staleCount}
-                                        staleOpen={staleOpen}
-                                        onToggleStale={() => setStaleOpen(!staleOpen)}
-                                        more={sessions.more}
-                                        expanded={sessionsOpen}
-                                        onToggleMore={() => toggleRegion("sessions")}
-                                    />
-                                ) : null}
-                            </motion.div>
-                        ) : null}
-                    </AnimatePresence>
+                                            }}
+                                            onRunAutonomously={(l) => {
+                                                const c = cardOf(l);
+                                                if (c != null) {
+                                                    fireAndForget(() => startAutonomy(queueDeps, c));
+                                                }
+                                            }}
+                                            onContextMenu={showMenuFor}
+                                            onOpen={(l, e) => {
+                                                setCursor(l.id);
+                                                openLine(l.target, e);
+                                            }}
+                                            onToggleGroup={(p) =>
+                                                setOpenGroups((prev) => {
+                                                    const next = new Set(prev);
+                                                    if (!next.delete(p)) {
+                                                        next.add(p);
+                                                    }
+                                                    return next;
+                                                })
+                                            }
+                                            foldedOpen={foldedOpen}
+                                            onToggleFolded={() => setFoldedOpen(!foldedOpen)}
+                                            archived={
+                                                initiatives.archived.filter((c) => keepsProject(project, c.project))
+                                                    .length
+                                            }
+                                            showArchived={showArchived}
+                                            onToggleArchived={() => setShowArchived(!showArchived)}
+                                        />
+                                    ) : null}
+                                    {view.shows("sessions") ? (
+                                        <RunsRegion
+                                            model={model}
+                                            lines={view.sessionLines}
+                                            empty={sessions.rows.length === 0}
+                                            missing={missingLegs.includes("Runs")}
+                                            runKind={runKind}
+                                            onRunKind={setRunKind}
+                                            runCounts={runKinds.labels}
+                                            runTotal={runKinds.total}
+                                            liveN={liveN}
+                                            only={only === "sessions"}
+                                            onOnly={() => toggleOnly("sessions")}
+                                            filtering={filtering}
+                                            entering={entering}
+                                            fresh={freshSessions}
+                                            cursor={cursor}
+                                            sheetOpen={openRunId != null}
+                                            stageRunId={openRunId}
+                                            openLine={openLine}
+                                            onOpenChunk={openChunk}
+                                            staleCount={staleCount}
+                                            staleOpen={staleOpen}
+                                            onToggleStale={() => setStaleOpen(!staleOpen)}
+                                            more={sessions.more}
+                                            expanded={sessionsOpen}
+                                            onToggleMore={() => toggleRegion("sessions")}
+                                        />
+                                    ) : null}
+                                </motion.div>
+                            ) : null}
+                        </AnimatePresence>
+                    </div>
                 </div>
                 {hubWs.tabs.length > 0 ? (
                     <WorkspacePane
@@ -1100,6 +1111,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         availablePx={rowPx}
                         widthAtom={hubWorkspaceWidthAtom}
                         narrow={narrow}
+                        marked={hubMarked === "pane"}
                     />
                 ) : null}
                 <BriefToastView />

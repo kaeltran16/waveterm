@@ -19,11 +19,12 @@ import { cockpitViewAtomFor, runWaitAtom } from "./cockpitsessionstore";
 import { zoomTabs, type ZoomTabs } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
+import { useKeyboardSide } from "./panehost";
 import { canRender } from "./renderedmode";
 import { RenderedView } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
 import { handedOff, paneShape, tabKey, type WorkspaceTab } from "./workspacemodel";
-import { WorkspacePane } from "./workspacepane";
+import { markedSide, SideMarker, takeSide, WorkspacePane } from "./workspacepane";
 import {
     activateWorkspaceTab,
     openWorkspaceTab,
@@ -107,12 +108,19 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
     const shape = paneShape(ws);
     const [rowRef, , rowRect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const renders = canRender(agent, { ended: isEndedWorkerId(agent.id), stage: false });
+    const side = useKeyboardSide(model, agent.id);
+    const marked = markedSide(side, shape);
     return (
-        <div ref={rowRef} className="relative flex min-w-0 flex-1">
+        <div ref={rowRef} data-keyboard-side={side} className="relative flex min-w-0 flex-1">
             <div
                 data-cockpit-zoom-center
-                className={cn("flex min-w-0 flex-col", shape === "expanded" ? "invisible absolute inset-0" : "flex-1")}
+                className={cn(
+                    "flex min-w-0 flex-col",
+                    shape === "expanded" ? "invisible absolute inset-0" : "relative flex-1"
+                )}
+                {...takeSide(null)}
             >
+                <SideMarker side="left" on={marked === "left"} />
                 {renders ? (
                     <RenderedView key={agent.id} model={model} agent={agent} />
                 ) : (
@@ -131,6 +139,7 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
                         ws={ws}
                         availablePx={rowRect?.width ?? null}
                         widthAtom={workspaceWidthAtom}
+                        marked={marked === "pane"}
                     />
                 ) : null}
             </AnimatePresence>

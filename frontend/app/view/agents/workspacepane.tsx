@@ -10,6 +10,7 @@ import { useLastShown } from "@/app/element/motionhooks";
 import {
     easeFluidCss,
     indicatorSlide,
+    microFade,
     MOTION,
     popoverReveal,
     roomReveal,
@@ -66,6 +67,7 @@ import { conductorsAtom } from "./conductorstore";
 import { ConductorTab } from "./conductortab";
 import { bareEffortId } from "./initiativecards";
 import { JudgePane } from "./judgepane";
+import type { KeyboardSide } from "./panehost";
 import { useRunInfo } from "./runlineagestore";
 import { useRunAsks } from "./runrailsections";
 import { WorkspaceBoardTab } from "./workspaceboardtab";
@@ -75,7 +77,6 @@ import { DocsTab } from "./workspacedocstab";
 import { FileTab } from "./workspacefiletab";
 import { FinalTab } from "./workspacefinaltab";
 import { InitiativeTab } from "./workspaceinitiativetab";
-import { useWaitCardCount } from "./workspaceoverview";
 import {
     DEFAULT_PANE_PX,
     HUB_PANE,
@@ -89,14 +90,17 @@ import {
     tabKey,
     tabLabel,
     tabWaiting,
+    type PaneShape,
     type WaitInput,
     type WorkspaceState,
     type WorkspaceTab,
 } from "./workspacemodel";
+import { useWaitCardCount } from "./workspaceoverview";
 import { RunTab } from "./workspaceruntab";
 import { SessionTab } from "./workspacesessiontab";
 import {
     activateWorkspaceTab,
+    setKeyboardSide,
     setWorkspaceCollapsed,
     setWorkspaceExpanded,
     type workspaceWidthAtom,
@@ -163,6 +167,39 @@ const LEAVE = { duration: MOTION.durExit, ease: MOTION.easeFluid };
 // a drag follows the pointer 1:1, never eased
 const UNEASED = { duration: 0 };
 
+// the side the marker sits on, or none: only a pane open beside the left side, or expanded over it, is marked. shape
+// is the one the host draws (Hub's strip included)
+export function markedSide(side: KeyboardSide, shape: PaneShape): KeyboardSide | null {
+    return shape === "open" || shape === "expanded" ? side : null;
+}
+
+// a pointerdown or a focus inside a side gives it the keyboard (paneKey: the pane; null: the left side). Capture, so a
+// control that stops its event still moves it
+export function takeSide(paneKey: string | null) {
+    const take = () => setKeyboardSide(paneKey);
+    return { onPointerDownCapture: take, onFocusCapture: take };
+}
+
+// the bar along the top edge of the side holding the keyboard; its parent is the positioned side
+export function SideMarker({ side, on }: { side: KeyboardSide; on: boolean }) {
+    return (
+        <AnimatePresence>
+            {on ? (
+                <motion.span
+                    key="marker"
+                    data-side-marker={side}
+                    variants={microFade}
+                    initial="initial"
+                    animate="animate"
+                    exit="exit"
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-accent"
+                />
+            ) : null}
+        </AnimatePresence>
+    );
+}
+
 // ws comes from the surface rather than the atom, so a pane leaving keeps drawing what it held while it animates out.
 // agent is null in Hub's pane, which then draws no tab that needs one
 export function WorkspacePane({
@@ -173,6 +210,7 @@ export function WorkspacePane({
     availablePx,
     widthAtom,
     narrow = false,
+    marked = false,
 }: {
     model: AgentsViewModel;
     paneKey: string;
@@ -183,6 +221,8 @@ export function WorkspacePane({
     widthAtom: typeof workspaceWidthAtom;
     // the host has no room for the pane beside it: the pane is its strip unless expanded over the host
     narrow?: boolean;
+    // the pane holds the keyboard and the host marks it (markedSide)
+    marked?: boolean;
 }) {
     const [stored, setStored] = useAtom(widthAtom);
     const [dragPx, setDragPx] = useState<number | null>(null);
@@ -205,7 +245,9 @@ export function WorkspacePane({
                 "flex h-full shrink-0 flex-col overflow-hidden border-l border-border bg-surface",
                 present ? "relative" : "pointer-events-none absolute inset-y-0 right-0"
             )}
+            {...takeSide(paneKey)}
         >
+            <SideMarker side="pane" on={marked && present} />
             {ws.tabs.map((t) =>
                 t.kind === "run" ? (
                     <RunAsksBinder key={tabKey(t)} runId={t.runId} />
