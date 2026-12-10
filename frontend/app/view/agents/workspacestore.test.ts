@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { globalStore } from "@/app/store/jotaiStore";
+import { openHubTab } from "@/app/view/jarvis/jarvisstore";
 import { atom } from "jotai";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { AgentsViewModel, SurfaceKey } from "./agents";
@@ -18,12 +19,14 @@ import {
     addArrivals,
     closeWorkspaceTab,
     joinWorkspaceBoard,
+    keyboardSideAtom,
     openBeside,
     openWorkspaceTab,
     pushWorkspaceTab,
     rendersNow,
     seedConductorRow,
     seedFinishedRow,
+    setKeyboardSide,
     setWorkspaceCollapsed,
     toggleWorkspaceCollapsed,
     workspaceAtom,
@@ -81,6 +84,29 @@ describe("workspace store", () => {
         openWorkspaceTab(a, RUN);
         expect(toggleWorkspaceCollapsed(a)).toBe(true);
         expect(globalStore.get(workspaceAtom(a)).collapsed).toBe(true);
+    });
+});
+
+describe("the keyboard side", () => {
+    beforeEach(() => {
+        setKeyboardSide(null);
+    });
+
+    it("moves to the pane a user open opens in", () => {
+        const a = freshId("a");
+        openWorkspaceTab(a, RUN);
+        expect(globalStore.get(keyboardSideAtom)).toBe(a);
+    });
+
+    it.each([
+        { name: "a push", add: (id: string) => pushWorkspaceTab(id, RUN) },
+        { name: "an arrival", add: (id: string) => addArrivals(id, [{ kind: "canvas", id: "x", tab: CHANGES }]) },
+        { name: "Hub's open", add: () => openHubTab(RUN) },
+    ])("stays where it was on $name", ({ add }) => {
+        const held = freshId("held");
+        setKeyboardSide(held);
+        add(freshId("a"));
+        expect(globalStore.get(keyboardSideAtom)).toBe(held);
     });
 });
 

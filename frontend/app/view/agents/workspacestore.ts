@@ -83,9 +83,19 @@ function isConductor(paneKey: string): boolean {
     return globalStore.get(conductorsAtom)[paneKey] != null;
 }
 
+// the pane key whose pane has the keyboard, null for the side left of it. Held, not derived: panehost.ts's sideOf
+// decides whether it shows, so a collapse or a last tab closed returns the keyboard left with no write here
+export const keyboardSideAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
+
+export function setKeyboardSide(paneKey: string | null): void {
+    globalStore.set(keyboardSideAtom, paneKey);
+}
+
+// every user open, so the keyboard follows the tab the user asked for; arrivals, pushes and joins leave it
 export function openWorkspaceTab(paneKey: string, tab: WorkspaceTab): void {
     if (!refused(paneKey, tab)) {
         apply(paneKey, (s) => openTab(s, tab));
+        setKeyboardSide(paneKey);
     }
 }
 

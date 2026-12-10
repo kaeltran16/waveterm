@@ -96,6 +96,11 @@ export function setHubNarrow(narrow: boolean | null): void {
     }
 }
 
+// whether the pane draws as its strip unless expanded; false while unmeasured, as the pane then draws beside the index
+export function hubPaneNarrow(): boolean {
+    return hubNarrow === true;
+}
+
 const HISTORY_TAB: WorkspaceTab = { kind: "history" };
 
 function withHistory(s: WorkspaceState): WorkspaceState {
