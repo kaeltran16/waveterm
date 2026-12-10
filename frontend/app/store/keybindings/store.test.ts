@@ -46,7 +46,7 @@ import {
 } from "./bindings";
 import { listNavAtom } from "./listnav";
 import { bindingsAtom, registerBindings, unregisterBindings } from "./store";
-import type { Binding, KeyContext, SurfaceKey } from "./types";
+import type { Binding, KeyContext, Layer, SurfaceKey } from "./types";
 import { PREDICATE_ATOMS } from "./whenstate";
 
 // the tests never render the cockpit surface, and its component tree is most of this file's import time
@@ -75,8 +75,8 @@ function withCanvas(): any {
     return stubModel("a1");
 }
 
-function b(id: string, keys = "j"): Binding {
-    return { id, keys, group: "g", label: id, run: () => {} };
+function b(id: string, keys = "j", layer: Layer = "surface"): Binding {
+    return { id, keys, group: "g", label: id, layer, run: () => {} };
 }
 
 // A representative sample of contexts the dispatcher can be in.
@@ -110,18 +110,20 @@ function contexts(): KeyContext[] {
     return out;
 }
 
+// two claims on one key conflict only within a layer: across layers the higher one wins (matcher.ts)
 function assertNoConflicts(bindings: Binding[]) {
     for (const ctx of contexts()) {
         const active = bindings.filter((b) => (b.when ? b.when(ctx) : true));
         const seen = new Map<string, string>();
         for (const b of active) {
-            const prev = seen.get(b.keys);
+            const slot = `${b.layer} ${b.keys}`;
+            const prev = seen.get(slot);
             if (prev != null) {
                 throw new Error(
-                    `key conflict "${b.keys}" between "${prev}" and "${b.id}" in surface=${ctx.surface} editable=${ctx.editable} modalOpen=${ctx.modalOpen} leader=${ctx.leader}`
+                    `key conflict "${b.keys}" in layer ${b.layer} between "${prev}" and "${b.id}" in surface=${ctx.surface} editable=${ctx.editable} modalOpen=${ctx.modalOpen} leader=${ctx.leader}`
                 );
             }
-            seen.set(b.keys, b.id);
+            seen.set(slot, b.id);
         }
     }
 }
@@ -151,6 +153,16 @@ describe("keybindings store", () => {
 });
 
 describe("keybinding conflict invariant", () => {
+    it("fails on two active claims to one key in one layer", () => {
+        expect(() => assertNoConflicts([b("a", "j", "view"), b("b", "j", "view")])).toThrow(
+            /key conflict "j" in layer view/
+        );
+    });
+
+    it("passes on claims to one key in different layers", () => {
+        expect(() => assertNoConflicts([b("a", "j", "view"), b("b", "j", "surface")])).not.toThrow();
+    });
+
     it("has no two active-in-same-context bindings sharing keys", () => {
         // A stub model is enough: bindings only read atoms at run(), not at build().
         const model = { ...stubModel(), surfaceAtom: {}, paletteOpenAtom: {}, newAgentOpenAtom: {} };

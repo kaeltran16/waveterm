@@ -347,6 +347,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 
     const surfaceChords: Binding[] = SURFACE_ORDER.slice(0, 9).map((surface, i) => ({
         id: `surface:${surface}`,
+        layer: "global",
         keys: `Ctrl:${i + 1}`,
         group: "Global",
         label: `Jump to ${surface}`,
@@ -356,6 +357,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 
     const goBindings: Binding[] = GO_TARGETS.map((t) => ({
         id: `go:${t.surface}`,
+        layer: "global",
         keys: `g ${t.letter}`,
         group: "Go to",
         label: t.label,
@@ -368,6 +370,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         ...goBindings,
         {
             id: "surface:next",
+            layer: "global",
             keys: "]",
             group: "Navigation",
             label: "Next surface",
@@ -378,6 +381,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "surface:prev",
+            layer: "global",
             keys: "[",
             group: "Navigation",
             label: "Previous surface",
@@ -391,6 +395,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             // reachable from inside a text field, and a binding that always matches is also what keeps
             // WebView2's print dialog off this key. `g p` opens it too.
             id: "palette",
+            layer: "global",
             keys: "Ctrl:p",
             group: "Global",
             label: "Search (files on Code)",
@@ -404,6 +409,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             // sheet can advertise the chord. Same shape as the cockpit-grid documentation bindings.
             // The matcher checks LEADER_ALIASES ahead of the singles pass, so this never wins the key.
             id: "leader:enter",
+            layer: "global",
             keys: "Ctrl:g",
             group: "Navigation",
             label: "Go to… (works inside the agent terminal)",
@@ -419,6 +425,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "go:palette",
+            layer: "global",
             keys: "g p",
             group: "Go to",
             label: "Search",
@@ -428,6 +435,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "go:resmon",
+            layer: "global",
             keys: "g m",
             group: "Go to",
             label: "Resource Manager",
@@ -436,6 +444,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "new-agent",
+            layer: "global",
             keys: "Ctrl:n",
             group: "Global",
             label: "New agent",
@@ -446,6 +455,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "launch:pi",
+            layer: "global",
             keys: "Ctrl:Shift:n",
             group: "Global",
             label: "Launch Pi tab",
@@ -453,6 +463,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cycle-agent-next",
+            layer: "surface",
             keys: "Ctrl:Tab",
             group: "Agent",
             label: "Next agent",
@@ -461,6 +472,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cycle-agent-prev",
+            layer: "surface",
             keys: "Ctrl:Shift:Tab",
             group: "Agent",
             label: "Previous agent",
@@ -469,6 +481,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "close-agent",
+            layer: "surface",
             keys: "Ctrl:c",
             group: "Agent",
             label: "Close agent (press twice)",
@@ -514,6 +527,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "help",
+            layer: "global",
             keys: "Shift:?",
             group: "Help",
             label: "Keyboard shortcuts",
@@ -522,6 +536,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "surface:back-home",
+            layer: "global",
             keys: "Escape",
             group: "Navigation",
             label: "Back, else to Cockpit",
@@ -531,6 +546,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "boards:clear",
+            layer: "surface",
             keys: "Escape",
             group: "Boards",
             label: "Clear the board's selection or tool, else go back to the agent the board was opened from",
@@ -544,6 +560,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "usage:back",
+            layer: "surface",
             keys: "Escape",
             group: "Navigation",
             label: "Back to the scope, else All usage",
@@ -582,6 +599,7 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
     return [
         {
             id: "cockpit:zoom-back",
+            layer: "view",
             keys: "Escape",
             group: "Cockpit",
             label: "Back to all sessions",
@@ -590,6 +608,7 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cockpit:zoom-tab-prev",
+            layer: "pane",
             keys: "[",
             group: "Cockpit",
             label: "Previous tab in the session's pane",
@@ -598,6 +617,7 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cockpit:zoom-tab-next",
+            layer: "pane",
             keys: "]",
             group: "Cockpit",
             label: "Next tab in the session's pane",
@@ -606,6 +626,7 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cockpit:zoom-pane",
+            layer: "pane",
             keys: "d",
             group: "Cockpit",
             label: "Collapse or restore the session's pane",
@@ -620,6 +641,7 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cockpit:zoom-open",
+            layer: "view",
             keys: "Enter",
             group: "Cockpit",
             label: "Open the zoomed session on the Agent surface",
@@ -669,6 +691,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
     return [
         {
             id: "list:next-j",
+            layer: "surface",
             keys: "j",
             group: "Navigation",
             label: "Next item",
@@ -678,6 +701,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:prev-k",
+            layer: "surface",
             keys: "k",
             group: "Navigation",
             label: "Previous item",
@@ -687,6 +711,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:next",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Navigation",
             label: "Next item",
@@ -696,6 +721,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:prev",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Navigation",
             label: "Previous item",
@@ -705,6 +731,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:activate",
+            layer: "surface",
             keys: "Enter",
             group: "Navigation",
             label: "Open / activate item",
@@ -714,6 +741,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:peek",
+            layer: "surface",
             keys: "Space",
             group: "Navigation",
             label: "Peek the item in the avatar popup",
@@ -745,6 +773,7 @@ export function buildJarvisGraphBindings(): Binding[] {
     return [
         {
             id: "jarvis:graph-peek",
+            layer: "surface",
             keys: "Shift:g",
             group: "Hub",
             label: "Graph peek (Esc closes)",
@@ -765,6 +794,7 @@ export function buildJarvisBindings(): Binding[] {
     // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else
     const trackerMenuEscape: Binding = {
         id: "jarvis:close-tracker-menu",
+        layer: "overlay",
         keys: "Escape",
         group: "Hub",
         label: "Close the plan menu",
@@ -777,6 +807,7 @@ export function buildJarvisBindings(): Binding[] {
         ...buildJarvisGraphBindings(),
         {
             id: "jarvis:new-run",
+            layer: "surface",
             keys: "r",
             group: "Hub",
             label: "New run",
@@ -785,6 +816,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:new-initiative",
+            layer: "surface",
             keys: "Shift:n",
             group: "Hub",
             label: "New initiative",
@@ -793,6 +825,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:check-jira",
+            layer: "surface",
             keys: "Shift:c",
             group: "Hub",
             label: "Check Jira for my tickets",
@@ -801,6 +834,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:work-on",
+            layer: "surface",
             keys: "w",
             group: "Hub",
             label: "Work on the initiative under the cursor, or go to its open agent",
@@ -809,6 +843,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:chunk-up",
+            layer: "surface",
             keys: "Alt:ArrowUp",
             group: "Hub",
             label: "Move the chunk up within its stage",
@@ -817,6 +852,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:chunk-down",
+            layer: "surface",
             keys: "Alt:ArrowDown",
             group: "Hub",
             label: "Move the chunk down within its stage",
@@ -825,6 +861,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:filter",
+            layer: "surface",
             keys: "/",
             group: "Hub",
             label: "Filter the Brief",
@@ -841,6 +878,7 @@ export function buildJarvisBindings(): Binding[] {
         // to act on. Not while a plan menu is open, which has the keyboard
         {
             id: "jarvis:pane-prev",
+            layer: "pane",
             keys: "[",
             group: "Hub",
             label: "Previous tab in Hub's pane",
@@ -849,6 +887,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-next",
+            layer: "pane",
             keys: "]",
             group: "Hub",
             label: "Next tab in Hub's pane",
@@ -857,6 +896,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-close",
+            layer: "pane",
             keys: "x",
             group: "Hub",
             label: "Close the shown tab in Hub's pane",
@@ -865,6 +905,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-toggle",
+            layer: "pane",
             keys: "d",
             group: "Hub",
             label: "Collapse or restore Hub's pane",
@@ -891,6 +932,7 @@ export function buildCockpitBindings(): Binding[] {
             (globalStore.get(cockpitZoomAtom) != null) === zoomed;
     const doc = (id: string, keys: string, label: string, zoomed = false): Binding => ({
         id,
+        layer: "surface",
         keys,
         group: "Cockpit",
         label,
@@ -1138,6 +1180,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     return [
         {
             id: "subagent:back",
+            layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Back to parent agent",
@@ -1162,6 +1205,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // guarded as subagent:back is, so Esc in an open row rename or modal is theirs
             id: "shelltask:back",
+            layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Close the shell task output peek",
@@ -1179,6 +1223,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // card (codePeekFocusedAtom). It is not gated on editable: the card's Monaco textarea is editable. The
             // Escapes around it stand down for it, so it is the one claim on the key then.
             id: "codepeek:close",
+            layer: "overlay",
             keys: "Escape",
             group: "Agent",
             label: "Close the code peek",
@@ -1187,6 +1232,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "codepeek:open",
+            layer: "overlay",
             keys: "Enter",
             group: "Agent",
             label: "Open the peeked file in Code",
@@ -1197,6 +1243,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:back",
+            layer: "surface",
             keys: "Escape",
             group: "Agent",
             label: "Back, else to Cockpit (or exit fullscreen)",
@@ -1220,6 +1267,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // the Run tab's Graph in Focus: Esc returns to Lanes and stops there, and the next Esc is agent:back's.
             // Guarded as agent:back is, so a focused field keeps its own Esc; agent:back stands down meanwhile
             id: "agent:graph-lanes",
+            layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Run tab Graph: from Focus back to Lanes",
@@ -1246,6 +1294,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // per press. Guarded as agent:back is, so a focused field keeps its own Esc (the answer box, a row's
             // edit or rename, the builder-check answer, the mark note), as do an open modal and an escape menu
             id: "agent:brainstorm-back",
+            layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Back in the brainstorm: from the history or the design to the question",
@@ -1270,6 +1319,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:prev",
+            layer: "surface",
             keys: "ArrowLeft",
             group: "Agent",
             label: "Previous agent",
@@ -1278,6 +1328,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:next",
+            layer: "surface",
             keys: "ArrowRight",
             group: "Agent",
             label: "Next agent",
@@ -1287,6 +1338,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         // in the check's review j and k move its decisions and ↑ ↓ stand down; ← → and Ctrl+Tab still move agents
         {
             id: "agent:prev-k",
+            layer: "surface",
             keys: "k",
             group: "Agent",
             label: "Previous agent",
@@ -1295,6 +1347,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:next-j",
+            layer: "surface",
             keys: "j",
             group: "Agent",
             label: "Next agent",
@@ -1303,6 +1356,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:prev-up",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Agent",
             label: "Previous agent",
@@ -1311,6 +1365,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:next-down",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Agent",
             label: "Next agent",
@@ -1319,6 +1374,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-next",
+            layer: "pane",
             keys: "j",
             group: "Agent",
             label: "Next decision in the check's review",
@@ -1327,6 +1383,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-prev",
+            layer: "pane",
             keys: "k",
             group: "Agent",
             label: "Previous decision in the check's review",
@@ -1335,6 +1392,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-open",
+            layer: "pane",
             keys: "Enter",
             group: "Agent",
             label: "Open or close the decision",
@@ -1350,6 +1408,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-keep",
+            layer: "pane",
             keys: "y",
             group: "Agent",
             label: "Keep the review's change (confirm a guess)",
@@ -1361,6 +1420,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-restore",
+            layer: "pane",
             keys: "u",
             group: "Agent",
             label: "Put mine back in the review",
@@ -1369,6 +1429,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:toggle-rail",
+            layer: "surface",
             keys: "d",
             group: "Agent",
             label: "Toggle agent rail",
@@ -1380,6 +1441,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // with no tab open there is no pane, so the key passes on
             id: "agent:toggle-workspace",
+            layer: "pane",
             keys: "d",
             group: "Agent",
             label: "Collapse or restore the workspace pane",
@@ -1391,6 +1453,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // Shift+N/P/W match the Diff surface's keys for the same actions; the Changes tab walks every file's hunks
             id: "agent:changes-next",
+            layer: "pane",
             keys: "Shift:n",
             group: "Agent",
             label: "Next change",
@@ -1400,6 +1463,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:changes-prev",
+            layer: "pane",
             keys: "Shift:p",
             group: "Agent",
             label: "Previous change",
@@ -1408,6 +1472,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:changes-whitespace",
+            layer: "pane",
             keys: "Shift:w",
             group: "Agent",
             label: "Ignore whitespace",
@@ -1416,6 +1481,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:fullscreen",
+            layer: "view",
             keys: "f",
             group: "Agent",
             label: "Toggle terminal fullscreen",
@@ -1424,6 +1490,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:toggle-view",
+            layer: "view",
             keys: "v",
             group: "Agent",
             label: "Toggle Terminal / Rendered",
@@ -1445,6 +1512,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             { length: 9 },
             (_, i): Binding => ({
                 id: `agent:permission-choice-${i + 1}`,
+                layer: "view",
                 keys: String(i + 1),
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
@@ -1468,6 +1536,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ),
         {
             id: "agent:ask-submit",
+            layer: "view",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
@@ -1492,6 +1561,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:review",
+            layer: "surface",
             keys: "r",
             group: "Agent",
             label: "Review",
@@ -1514,6 +1584,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // editor muscle memory, and is not a key a TUI's text input consumes. Deliberately NOT
             // gated on !editable — same shape as close-agent's Ctrl+C, which stays live in the terminal.
             id: "agent:fullscreen-chord",
+            layer: "view",
             keys: "F11",
             group: "Agent",
             // named apart from agent:fullscreen's "Toggle terminal fullscreen" so the cheat sheet does
@@ -1525,6 +1596,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:return-nav",
+            layer: "view",
             keys: "Shift:Escape",
             group: "Agent",
             label: "Return focus to nav",
@@ -1540,6 +1612,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         // shown, so with both tabs in the Rendered pane b and c switch between them
         {
             id: "agent:canvas-open",
+            layer: "view",
             keys: "c",
             group: "Agent",
             label: "Show the agent's canvas",
@@ -1548,6 +1621,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-close",
+            layer: "view",
             keys: "c",
             group: "Agent",
             label: "Close the canvas",
@@ -1556,6 +1630,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-open",
+            layer: "view",
             keys: "b",
             group: "Agent",
             label: "Show the agent's brainstorm",
@@ -1564,6 +1639,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-close",
+            layer: "view",
             keys: "b",
             group: "Agent",
             label: "Close the brainstorm",
@@ -1578,6 +1654,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas tab. With
             // none it flips Terminal / Rendered, so the composer has the same door back
             id: "agent:view-chord",
+            layer: "view",
             keys: "Ctrl:Shift:b",
             group: "Agent",
             label: "Switch the terminal with the agent's brainstorm, canvas, judge or Rendered view (works inside the terminal)",
@@ -1605,6 +1682,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-window",
+            layer: "pane",
             keys: "o",
             group: "Agent",
             label: "Open the question's or the review part's mockups in the canvas window",
@@ -1621,6 +1699,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ...OPTION_KEYS.map(
             (key, i): Binding => ({
                 id: `agent:brainstorm-option-${key}`,
+                layer: "pane",
                 keys: key,
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the brainstorm's question`,
@@ -1641,6 +1720,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ...OPTION_KEYS.map(
             (key, i): Binding => ({
                 id: `agent:kickoff-option-${key}`,
+                layer: "pane",
                 keys: key,
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the kickoff's question`,
@@ -1657,6 +1737,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ),
         {
             id: "agent:canvas-prev",
+            layer: "pane",
             keys: "[",
             group: "Agent",
             label: "Previous board",
@@ -1665,6 +1746,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-next",
+            layer: "pane",
             keys: "]",
             group: "Agent",
             label: "Next board",
@@ -1673,6 +1755,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:mark-start",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Mark parts of the board",
@@ -1681,6 +1764,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:mark-stop",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Stop marking",
@@ -1689,6 +1773,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-prev",
+            layer: "pane",
             keys: "[",
             group: "Agent",
             label: "Previous board",
@@ -1697,6 +1782,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-next",
+            layer: "pane",
             keys: "]",
             group: "Agent",
             label: "Next board",
@@ -1705,6 +1791,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-mark",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Mark part of the board in the canvas window",
@@ -1719,6 +1806,7 @@ export function buildSessionsBindings(): Binding[] {
     return [
         {
             id: "sessions:search",
+            layer: "surface",
             keys: "/",
             group: "Sessions",
             label: "Search sessions",
@@ -1761,6 +1849,7 @@ export function buildFilesBindings(): Binding[] {
     return [
         {
             id: "files:filter",
+            layer: "surface",
             keys: "/",
             group: "Diff",
             label: "Filter history",
@@ -1777,6 +1866,7 @@ export function buildFilesBindings(): Binding[] {
             // Shift:g, not bare "g": g is the leader key for the surface chords, and a bare letter
             // that shadows a leader can never fire. The footer shows it as "⇧G".
             id: "files:toggle-graph",
+            layer: "surface",
             keys: "Shift:g",
             group: "Diff",
             label: "Toggle graph",
@@ -1787,6 +1877,7 @@ export function buildFilesBindings(): Binding[] {
             // Shift:d, not bare "d" — bare letters on this surface sit next to the g leader and "/"
             // and would shadow future chords.
             id: "files:toggle-split",
+            layer: "surface",
             keys: "Shift:d",
             group: "Diff",
             label: "Split / unified",
@@ -1800,6 +1891,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-whitespace",
+            layer: "surface",
             keys: "Shift:w",
             group: "Diff",
             label: "Ignore whitespace",
@@ -1808,6 +1900,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:swap-refs",
+            layer: "surface",
             keys: "Shift:s",
             group: "Diff",
             label: "Swap compare refs",
@@ -1826,6 +1919,7 @@ export function buildFilesBindings(): Binding[] {
             // claiming either as a leader here would cost that on this surface. Monaco is asked where
             // the next hunk is rather than told — it computed the diff that is on screen.
             id: "files:next-change",
+            layer: "surface",
             keys: "Shift:n",
             group: "Diff",
             label: "Next change",
@@ -1835,6 +1929,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:prev-change",
+            layer: "surface",
             keys: "Shift:p",
             group: "Diff",
             label: "Previous change",
@@ -1843,6 +1938,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-reviewed",
+            layer: "surface",
             keys: "v",
             group: "Diff",
             label: "Mark file reviewed",
@@ -1853,6 +1949,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // n / p open without marking: v is the key that marks and moves on
             id: "files:next-file",
+            layer: "surface",
             keys: "n",
             group: "Diff",
             label: "Next file",
@@ -1861,6 +1958,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:prev-file",
+            layer: "surface",
             keys: "p",
             group: "Diff",
             label: "Previous file",
@@ -1870,6 +1968,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // with focus in the diff editor, `m` is the editor's own action (diffcommentlayer.ts)
             id: "files:comment",
+            layer: "surface",
             keys: "m",
             group: "Diff",
             label: "Comment on lines",
@@ -1879,6 +1978,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:send-comments",
+            layer: "surface",
             keys: "Shift:Enter",
             group: "Diff",
             label: "Send comments",
@@ -1888,6 +1988,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-history",
+            layer: "surface",
             keys: "Shift:h",
             group: "Diff",
             label: "Collapse / expand history",
@@ -1907,6 +2008,7 @@ export function buildFilesBindings(): Binding[] {
             // three guards are mutually exclusive by construction (this one requires filters active
             // and compare off), which is what keeps assertNoConflicts passing.
             id: "files:clear-filters",
+            layer: "surface",
             keys: "Escape",
             group: "Diff",
             label: "Clear filters",
@@ -1917,6 +2019,7 @@ export function buildFilesBindings(): Binding[] {
             // The mockup's footer says "g h" for top-of-history, but g h is already the chord for
             // Cockpit (home) in GO_TARGETS. g g is free and is the vim idiom for "top".
             id: "files:top",
+            layer: "surface",
             keys: "g g",
             group: "Diff",
             label: "Top of history",
@@ -1931,6 +2034,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:compare",
+            layer: "surface",
             keys: "c",
             group: "Diff",
             label: "Compare refs",
@@ -1946,6 +2050,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // same key, second meaning: inside compare, c reopens the ref pair rather than re-entering
             id: "files:change-refs",
+            layer: "surface",
             keys: "c",
             group: "Diff",
             label: "Change compare refs",
@@ -1960,6 +2065,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:refresh",
+            layer: "surface",
             keys: "r",
             group: "Diff",
             // Both columns, which is why this is no longer "Refresh changes": the change list polls
@@ -1979,6 +2085,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:exit-compare",
+            layer: "surface",
             keys: "Escape",
             group: "Diff",
             label: "Back to history",
@@ -1987,6 +2094,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:switch-side",
+            layer: "surface",
             keys: "Tab",
             group: "Diff",
             label: "Switch compare side",
@@ -2039,6 +2147,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         // search on its Files scope whenever this surface is active.
         {
             id: "code:back",
+            layer: "surface",
             keys: "Alt:ArrowLeft",
             group: "Code",
             label: "Back",
@@ -2050,6 +2159,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:forward",
+            layer: "surface",
             keys: "Alt:ArrowRight",
             group: "Code",
             label: "Forward",
@@ -2060,6 +2170,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:refresh",
+            layer: "surface",
             keys: "r",
             group: "Code",
             label: "Refresh the file index",
@@ -2070,6 +2181,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:diff",
+            layer: "surface",
             keys: "d",
             group: "Code",
             label: "Cycle the diff: HEAD, branch base, off (git repo)",
@@ -2084,6 +2196,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:blame",
+            layer: "surface",
             keys: "b",
             group: "Code",
             label: "Toggle the blame column (switches to Source)",
@@ -2097,6 +2210,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:comment",
+            layer: "surface",
             keys: "Alt:m",
             group: "Code",
             label: "Comment on the selection (switches to Source)",
@@ -2106,6 +2220,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:send-review",
+            layer: "surface",
             keys: "Alt:Shift:m",
             group: "Code",
             label: "Send the review",
@@ -2120,6 +2235,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:save",
+            layer: "surface",
             keys: "Ctrl:s",
             group: "Code",
             label: "Save the open file",
@@ -2135,6 +2251,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-next",
+            layer: "surface",
             keys: "j",
             group: "Code",
             label: "Next file or folder",
@@ -2143,6 +2260,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-prev",
+            layer: "surface",
             keys: "k",
             group: "Code",
             label: "Previous file or folder",
@@ -2151,6 +2269,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-next-arrow",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Code",
             label: "Next file or folder",
@@ -2159,6 +2278,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-prev-arrow",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Code",
             label: "Previous file or folder",
@@ -2167,6 +2287,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-collapse",
+            layer: "surface",
             keys: "ArrowLeft",
             group: "Code",
             label: "Collapse folder",
@@ -2175,6 +2296,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-expand",
+            layer: "surface",
             keys: "ArrowRight",
             group: "Code",
             label: "Expand folder",
@@ -2183,6 +2305,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-activate",
+            layer: "surface",
             keys: "Enter",
             group: "Code",
             label: "Open file / toggle folder",
@@ -2191,6 +2314,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:new-file",
+            layer: "surface",
             keys: "n",
             group: "Code",
             label: "New file in the cursor's directory",
@@ -2199,6 +2323,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:new-folder",
+            layer: "surface",
             keys: "Shift:n",
             group: "Code",
             label: "New folder in the cursor's directory",
@@ -2207,6 +2332,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:rename",
+            layer: "surface",
             keys: "F2",
             group: "Code",
             label: "Rename the cursor row",
@@ -2221,6 +2347,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:delete",
+            layer: "surface",
             keys: "Delete",
             group: "Code",
             label: "Delete the cursor row",
@@ -2236,6 +2363,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:search",
+            layer: "surface",
             keys: "Ctrl:Shift:f",
             group: "Code",
             label: "Search file contents",
@@ -2255,6 +2383,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         // where they are pressed — hence the surface gate rather than !editable.
         {
             id: "code:definition",
+            layer: "surface",
             keys: "F12",
             group: "Code",
             label: "Go to the definition of the word at the caret",
@@ -2273,6 +2402,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:references",
+            layer: "surface",
             keys: "Shift:F12",
             group: "Code",
             label: "Find references to the word at the caret",
@@ -2288,6 +2418,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:symbols",
+            layer: "surface",
             keys: "Ctrl:Shift:o",
             group: "Code",
             label: "Go to a symbol in the open file",
@@ -2299,6 +2430,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:focus-tree",
+            layer: "surface",
             keys: "Alt:t",
             group: "Code",
             label: "Focus the file tree",
@@ -2317,6 +2449,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:focus-editor",
+            layer: "surface",
             keys: "Alt:e",
             group: "Code",
             label: "Focus the editor",
@@ -2343,6 +2476,7 @@ export function buildMemoryBindings(): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "setup" && !ctx.editable && !ctx.modalOpen;
     const bind = (id: string, keys: string, label: string, run: () => void | boolean): Binding => ({
         id: `memory:${id}`,
+        layer: "surface",
         keys,
         group: "Setup · Memory",
         label,
@@ -2376,6 +2510,7 @@ export function buildFinalShotsBindings(handlers: {
     const open = () => globalStore.get(finalShotsViewerOpenAtom);
     const bind = (id: string, keys: string, label: string, run: () => void): Binding => ({
         id: `final-shots:${id}`,
+        layer: "overlay",
         keys,
         group: "Final check viewer",
         label,
@@ -2410,6 +2545,7 @@ export function buildCanvasWindowBindings(escape: () => void): Binding[] {
     const markable = (ctx: KeyContext) => ready(ctx) && !getCanvas(id()!)!.all;
     const bind = (name: string, keys: string, label: string, when: Binding["when"], run: () => void): Binding => ({
         id: `canvas-window:${name}`,
+        layer: "overlay",
         keys,
         group: "Canvas window",
         label,
@@ -2450,6 +2586,7 @@ export function buildResMonBindings(model: AgentsViewModel): Binding[] {
     const views = () => globalStore.get(resmonViewsAtom);
     const bind = (id: string, keys: string, label: string, run: () => void): Binding => ({
         id: `resmon:${id}`,
+        layer: "overlay",
         keys,
         group: "Resource Manager",
         label,

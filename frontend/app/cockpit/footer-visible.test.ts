@@ -25,9 +25,9 @@ vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null 
 
 const nav = (c: KeyContext) => !c.editable && !c.modalOpen && c.surface === "agent";
 const bindings: Binding[] = [
-    { id: "agent:move", keys: "j", group: "Agent", label: "", when: nav, run: () => {} },
-    { id: "palette", keys: "Ctrl:p", group: "Global", label: "", run: () => {} },
-    { id: "agent:leave", keys: "Shift:Escape", group: "Agent", label: "", when: (c) => c.surface === "agent" && c.editable, run: () => {} },
+    { id: "agent:move", keys: "j", group: "Agent", label: "", layer: "surface", when: nav, run: () => {} },
+    { id: "palette", keys: "Ctrl:p", group: "Global", label: "", layer: "global", run: () => {} },
+    { id: "agent:leave", keys: "Shift:Escape", group: "Agent", label: "", layer: "surface", when: (c) => c.surface === "agent" && c.editable, run: () => {} },
 ];
 const surfaceHints: FooterHint[] = [
     { ids: ["agent:move"], glyph: "↑↓", label: "move" },
@@ -77,6 +77,24 @@ describe("visibleHints", () => {
         const s: FooterHint[] = [{ ids: ["palette"], glyph: "⌃P", label: "palette" }];
         const g: FooterHint[] = [{ ids: ["palette"], glyph: "⌃P", label: "palette" }];
         expect(visibleHints(rest, bindings, s, g).filter((c) => c.label === "palette").length).toBe(1);
+    });
+
+    // one key, one meaning: the footer never shows a binding a higher layer takes the key from
+    it("hides a hint whose binding is shadowed on its key by a higher layer", () => {
+        const pane: Binding = {
+            id: "pane:move",
+            keys: "j",
+            group: "Agent",
+            label: "",
+            layer: "pane",
+            when: nav,
+            run: () => {},
+        };
+        const s: FooterHint[] = [
+            { ids: ["agent:move"], glyph: "j", label: "tree" },
+            { ids: ["pane:move"], glyph: "j", label: "pane" },
+        ];
+        expect(visibleHints(rest, [...bindings, pane], s, []).map((c) => c.label)).toEqual(["pane"]);
     });
 });
 

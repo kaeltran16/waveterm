@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { LEADER_ALIASES, matchBinding } from "./matcher";
+import { availableBindings, LEADER_ALIASES, matchBinding } from "./matcher";
 import type { Binding, KeyContext } from "./types";
 
 // Build a minimal WaveKeyboardEvent literal (keyutil reads these fields directly).
@@ -27,14 +27,14 @@ const navCtx: KeyContext = { surface: "cockpit", editable: false, modalOpen: fal
 const editCtx: KeyContext = { surface: "cockpit", editable: true, modalOpen: false, leader: null };
 
 function bind(over: Partial<Binding>): Binding {
-    return { id: "x", keys: "j", group: "g", label: "l", run: () => {}, ...over };
+    return { id: "x", keys: "j", group: "g", label: "l", layer: "surface", run: () => {}, ...over };
 }
 
 describe("matchBinding", () => {
     it("matches a global chord even when editable", () => {
         const b = bind({ id: "palette", keys: "Ctrl:p", when: () => true });
         const r = matchBinding(ev("p", { control: true }), editCtx, [b]);
-        expect(r).toEqual({ kind: "run", binding: b });
+        expect(r).toEqual({ kind: "run", candidates: [b] });
     });
 
     it("does not match a navigate single-key when editable", () => {
@@ -44,7 +44,7 @@ describe("matchBinding", () => {
 
     it("matches a navigate single-key when not editable", () => {
         const b = bind({ id: "nav", keys: "j", when: (c) => !c.editable });
-        expect(matchBinding(ev("j"), navCtx, [b])).toEqual({ kind: "run", binding: b });
+        expect(matchBinding(ev("j"), navCtx, [b])).toEqual({ kind: "run", candidates: [b] });
     });
 
     it("enters leader mode when a leader prefix is pressed (navigate posture)", () => {
@@ -60,7 +60,7 @@ describe("matchBinding", () => {
     it("runs the continuation binding when leader is active", () => {
         const b = bind({ id: "go-agent", keys: "g a", when: (c) => !c.editable && !c.modalOpen });
         const ctx: KeyContext = { ...navCtx, leader: "g" };
-        expect(matchBinding(ev("a"), ctx, [b])).toEqual({ kind: "run", binding: b });
+        expect(matchBinding(ev("a"), ctx, [b])).toEqual({ kind: "run", candidates: [b] });
     });
 
     it("resets and consumes on an invalid continuation letter", () => {
@@ -75,7 +75,7 @@ describe("matchBinding", () => {
         const ctx: KeyContext = { ...navCtx, leader: "g" };
         expect(matchBinding(ev("1", { control: true }), ctx, [seq, chord])).toEqual({
             kind: "resetAndProcess",
-            result: { kind: "run", binding: chord },
+            result: { kind: "run", candidates: [chord] },
         });
     });
 
@@ -148,22 +148,29 @@ describe("matchBinding — leader continuations", () => {
     const leaderEdit: KeyContext = { ...editCtx, leader: "g" };
 
     it("runs a sequence continuation while editable", () => {
-        expect(matchBinding(ev("f"), leaderEdit, [seqFiles])).toEqual({ kind: "run", binding: seqFiles });
+        expect(matchBinding(ev("f"), leaderEdit, [seqFiles])).toEqual({ kind: "run", candidates: [seqFiles] });
     });
 
     it("falls back to a single when no sequence claims the key", () => {
         expect(matchBinding(ev("d"), leaderEdit, [seqFiles, singleRail])).toEqual({
             kind: "run",
-            binding: singleRail,
+            candidates: [singleRail],
         });
     });
 
     // spec decision 9: g f is Files everywhere. Asserted so a future reordering cannot silently flip it.
     it("a sequence beats a single on the same letter — f is Files, not fullscreen", () => {
-        expect(matchBinding(ev("f"), leaderEdit, [seqFiles, singleFull])).toEqual({
+        expect(matchBinding(ev("f"), leaderEdit, [singleFull, seqFiles])).toEqual({
             kind: "run",
-            binding: seqFiles,
+            candidates: [seqFiles, singleFull],
         });
+    });
+
+    // layers order candidates only within a pass: a global sequence still comes before a view-layer single
+    it("a global sequence comes before a same-letter single in a higher layer", () => {
+        const seq = bind({ id: "go-files", keys: "g f", layer: "global", when: leaderAware });
+        const full = bind({ id: "agent:fullscreen", keys: "f", layer: "view", when: leaderAware });
+        expect(matchBinding(ev("f"), leaderEdit, [full, seq])).toEqual({ kind: "run", candidates: [seq, full] });
     });
 
     it("resets when neither a sequence nor a single matches", () => {
@@ -180,7 +187,7 @@ describe("matchBinding — leader continuations", () => {
         const chord = bind({ id: "s1", keys: "Ctrl:1", when: () => true });
         expect(matchBinding(ev("1", { control: true }), leaderEdit, [seqFiles, chord])).toEqual({
             kind: "resetAndProcess",
-            result: { kind: "run", binding: chord },
+            result: { kind: "run", candidates: [chord] },
         });
     });
 
@@ -188,7 +195,7 @@ describe("matchBinding — leader continuations", () => {
         const chord = bind({ id: "s1", keys: "Ctrl:1", when: (c) => c.surface === "cockpit" && c.leader == null });
         expect(matchBinding(ev("1", { control: true }), { ...navCtx, leader: "g" }, [seqFiles, chord])).toEqual({
             kind: "resetAndProcess",
-            result: { kind: "run", binding: chord },
+            result: { kind: "run", candidates: [chord] },
         });
     });
 
@@ -201,16 +208,51 @@ describe("matchBinding — leader continuations", () => {
         const bareG = bind({ id: "bare-g", keys: "g", when: leaderAware });
         expect(matchBinding(ev("g"), { ...navCtx, leader: "g" }, [seqFiles, bareG])).toEqual({
             kind: "run",
-            binding: bareG,
+            candidates: [bareG],
         });
+    });
+});
+
+describe("matchBinding — layers", () => {
+    it("orders every active match from the top layer down, whatever the registration order", () => {
+        const global = bind({ id: "global", layer: "global" });
+        const surface = bind({ id: "surface", layer: "surface" });
+        const overlay = bind({ id: "overlay", layer: "overlay" });
+        const view = bind({ id: "view", layer: "view" });
+        const pane = bind({ id: "pane", layer: "pane" });
+        expect(matchBinding(ev("j"), navCtx, [global, surface, overlay, view, pane])).toEqual({
+            kind: "run",
+            candidates: [overlay, pane, view, surface, global],
+        });
+    });
+
+    it("leaves out an inactive match", () => {
+        const off = bind({ id: "off", layer: "overlay", when: () => false });
+        const on = bind({ id: "on", layer: "global" });
+        expect(matchBinding(ev("j"), navCtx, [off, on])).toEqual({ kind: "run", candidates: [on] });
+    });
+});
+
+describe("availableBindings", () => {
+    it("drops an active binding shadowed by an active one on the same key in a higher layer", () => {
+        const low = bind({ id: "low", keys: "j", layer: "surface" });
+        const high = bind({ id: "high", keys: "j", layer: "pane" });
+        const other = bind({ id: "other", keys: "k", layer: "global" });
+        expect(availableBindings([low, high, other], navCtx)).toEqual([high, other]);
+    });
+
+    it("keeps the lower one when the higher one is inactive, and leaves out inactive bindings", () => {
+        const low = bind({ id: "low", keys: "j", layer: "surface" });
+        const high = bind({ id: "high", keys: "j", layer: "pane", when: () => false });
+        expect(availableBindings([low, high], navCtx)).toEqual([low]);
     });
 });
 
 describe("matchBinding — bindings and prefixes outside leader mode", () => {
     it("treats a binding with no guard as always active", () => {
         const b = bind({ id: "plain", keys: "j" });
-        expect(matchBinding(ev("j"), navCtx, [b])).toEqual({ kind: "run", binding: b });
-        expect(matchBinding(ev("j"), editCtx, [b])).toEqual({ kind: "run", binding: b });
+        expect(matchBinding(ev("j"), navCtx, [b])).toEqual({ kind: "run", candidates: [b] });
+        expect(matchBinding(ev("j"), editCtx, [b])).toEqual({ kind: "run", candidates: [b] });
     });
 
     it("an active sequence does not turn every other key into a leader entry", () => {

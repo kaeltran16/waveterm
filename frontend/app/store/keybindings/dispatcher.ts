@@ -18,7 +18,7 @@ import { CHORD_TIMEOUT } from "@/util/sharedconst";
 import { activeLeaderAtom } from "./leaderatom";
 import { matchBinding } from "./matcher";
 import { bindingsAtom } from "./store";
-import type { Binding, KeyContext } from "./types";
+import { TO_PAGE, type Binding, type KeyContext } from "./types";
 
 let boundModel: AgentsViewModel | null = null;
 let leader: string | null = null;
@@ -140,9 +140,19 @@ export function deriveKeyContext(): KeyContext {
     };
 }
 
-// Runs a binding; returns whether the key should be consumed (false only when run() returns false).
-function runBinding(binding: Binding, ctx: KeyContext): boolean {
-    return binding.run(ctx) !== false;
+// Walks the candidates top layer first; returns whether the key should be consumed. `false` declines to the
+// next candidate, TO_PAGE stops the walk unconsumed, anything else consumes.
+function runCandidates(candidates: Binding[], ctx: KeyContext): boolean {
+    for (const binding of candidates) {
+        const result = binding.run(ctx);
+        if (result === TO_PAGE) {
+            return false;
+        }
+        if (result !== false) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The single entry point. Returns true if the app claimed the key (caller should preventDefault).
@@ -172,7 +182,7 @@ export function handleWaveEvent(waveEvent: WaveKeyboardEvent): boolean {
             if (leader != null) {
                 setLeader(null);
             }
-            return runBinding(result.binding, ctx);
+            return runCandidates(result.candidates, ctx);
         }
         default:
             return false;

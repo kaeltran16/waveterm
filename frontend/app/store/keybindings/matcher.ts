@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import * as keyutil from "@/util/keyutil";
-import type { Binding, KeyContext, MatchResult } from "./types";
+import { LAYERS, type Binding, type KeyContext, type MatchResult } from "./types";
 
 export function isSequenceKeys(keys: string): boolean {
     return keys.includes(" ");
@@ -18,9 +18,27 @@ function hasModifier(e: WaveKeyboardEvent): boolean {
 // inside the TUI: deriving the door from that set would make it depend on what it exists to open.
 export const LEADER_ALIASES: Record<string, string> = { "Ctrl:g": "g" };
 
+const isActive = (b: Binding, ctx: KeyContext): boolean => (b.when ? b.when(ctx) : true);
+
+// The active bindings, top layer first; the sort is stable, so registration order breaks a tie in one layer.
+function activeByLayer(bindings: Binding[], ctx: KeyContext): Binding[] {
+    return bindings.filter((b) => isActive(b, ctx)).sort((a, b) => LAYERS.indexOf(a.layer) - LAYERS.indexOf(b.layer));
+}
+
+// The active bindings a key reaches: those not shadowed by an active binding on the same key in a higher
+// layer. The footer, palette and remote callers read this, so one key never shows two meanings.
+export function availableBindings(bindings: Binding[], ctx: KeyContext): Binding[] {
+    const active = bindings.filter((b) => isActive(b, ctx));
+    const top = new Map<string, number>();
+    for (const b of active) {
+        top.set(b.keys, Math.min(top.get(b.keys) ?? LAYERS.length, LAYERS.indexOf(b.layer)));
+    }
+    return active.filter((b) => LAYERS.indexOf(b.layer) === top.get(b.keys));
+}
+
 // Pure. No DOM, no atoms. `ctx.leader` carries the active leader prefix (or null).
 export function matchBinding(waveEvent: WaveKeyboardEvent, ctx: KeyContext, bindings: Binding[]): MatchResult {
-    const active = bindings.filter((b) => (b.when ? b.when(ctx) : true));
+    const active = activeByLayer(bindings, ctx);
     const sequences = active.filter((b) => isSequenceKeys(b.keys));
     const singles = active.filter((b) => !isSequenceKeys(b.keys));
 
@@ -36,21 +54,15 @@ export function matchBinding(waveEvent: WaveKeyboardEvent, ctx: KeyContext, bind
         if (keyutil.checkKeyPressed(waveEvent, "Escape")) {
             return { kind: "reset" };
         }
-        for (const b of sequences) {
+        const seqMatches = sequences.filter((b) => {
             const [lead, next] = b.keys.split(" ");
-            if (lead === ctx.leader && keyutil.checkKeyPressed(waveEvent, next)) {
-                return { kind: "run", binding: b };
-            }
-        }
+            return lead === ctx.leader && keyutil.checkKeyPressed(waveEvent, next);
+        });
         // Fall back to the surface's own single-key vocabulary (d, j, k, [, ], ?) so the leader reuses
-        // it instead of needing a mirrored `g <letter>` for each. Sequences win on a shared letter,
-        // which is why `g f` is Files rather than fullscreen.
-        for (const b of singles) {
-            if (keyutil.checkKeyPressed(waveEvent, b.keys)) {
-                return { kind: "run", binding: b };
-            }
-        }
-        return { kind: "reset" };
+        // it instead of needing a mirrored `g <letter>` for each. Every matching sequence comes before
+        // every matching single, whatever their layers, which is why `g f` is Files rather than fullscreen.
+        const candidates = [...seqMatches, ...singles.filter((b) => keyutil.checkKeyPressed(waveEvent, b.keys))];
+        return candidates.length > 0 ? { kind: "run", candidates } : { kind: "reset" };
     }
 
     // Leader entry by alias chord. Ahead of the singles pass on purpose: an alias chord MEANS "open
@@ -63,11 +75,10 @@ export function matchBinding(waveEvent: WaveKeyboardEvent, ctx: KeyContext, bind
             return { kind: "enterLeader", leader };
         }
     }
-    // Exact single/chord matches take priority over entering a leader by bare prefix.
-    for (const b of singles) {
-        if (keyutil.checkKeyPressed(waveEvent, b.keys)) {
-            return { kind: "run", binding: b };
-        }
+    // Exact single/chord matches take priority over entering a leader by bare prefix, even if they all decline.
+    const candidates = singles.filter((b) => keyutil.checkKeyPressed(waveEvent, b.keys));
+    if (candidates.length > 0) {
+        return { kind: "run", candidates };
     }
     // Leader entry by bare prefix — only where a sequence binding is actually active.
     const prefixes = new Set(sequences.map((b) => b.keys.split(" ")[0]));

@@ -111,6 +111,7 @@ import {
     buildJarvisBindings,
     buildJarvisGraphBindings,
     buildListNavBindings,
+    buildMemoryBindings,
     buildResMonBindings,
     buildSessionsBindings,
     closeTargetForDoubleCtrlC,
@@ -118,7 +119,7 @@ import {
 } from "./bindings";
 import { listNavAtom } from "./listnav";
 import { matchBinding } from "./matcher";
-import type { KeyContext } from "./types";
+import { LAYERS, type KeyContext, type Layer } from "./types";
 
 // the tests never render the cockpit surface, and its component tree is most of this file's import time
 vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
@@ -190,6 +191,77 @@ const ctx = (surface: SurfaceKey = "cockpit"): KeyContext => ({
     editable: false,
     modalOpen: false,
     leader: null,
+});
+
+describe("layer placement", () => {
+    // the plan's placement; an id named nowhere here belongs to one surface
+    const PLACEMENT: [Layer, (string | RegExp)[]][] = [
+        ["overlay", [/^final-shots:/, /^canvas-window:/, /^resmon:/, /^codepeek:/, "jarvis:close-tracker-menu"]],
+        [
+            "pane",
+            [
+                /^jarvis:pane-/,
+                /^cockpit:zoom-tab-/,
+                "cockpit:zoom-pane",
+                "agent:toggle-workspace",
+                /^agent:changes-/,
+                "agent:graph-lanes",
+                /^agent:kickoff-option-/,
+                "agent:brainstorm-back",
+                /^agent:brainstorm-review-/,
+                /^agent:brainstorm-option-/,
+                "agent:brainstorm-window",
+                "agent:canvas-prev",
+                "agent:canvas-next",
+                /^agent:canvas-list-/,
+                /^agent:mark-/,
+            ],
+        ],
+        [
+            "view",
+            [
+                "subagent:back",
+                "shelltask:back",
+                "agent:ask-submit",
+                /^agent:permission-choice-/,
+                "agent:toggle-view",
+                "agent:fullscreen",
+                "agent:fullscreen-chord",
+                "agent:view-chord",
+                "agent:return-nav",
+                "agent:canvas-open",
+                "agent:canvas-close",
+                "agent:brainstorm-open",
+                "agent:brainstorm-close",
+                "cockpit:zoom-back",
+                "cockpit:zoom-open",
+            ],
+        ],
+        ["global", [/^surface:/, /^go:/, "palette", "leader:enter", "new-agent", "launch:pi", "help"]],
+    ];
+    const placed = (id: string): Layer =>
+        PLACEMENT.find(([, ids]) => ids.some((m) => (typeof m === "string" ? m === id : m.test(id))))?.[0] ?? "surface";
+
+    it("puts every builder's binding in the layer the plan assigns", () => {
+        const model = stubModel();
+        const all = [
+            ...buildGlobalBindings(model),
+            ...buildListNavBindings(model),
+            ...buildJarvisBindings(),
+            ...buildCockpitBindings(),
+            ...buildAgentBindings(model),
+            ...buildSessionsBindings(),
+            ...buildFilesBindings(),
+            ...buildCodeBindings(model),
+            ...buildMemoryBindings(),
+            ...buildFinalShotsBindings({ scenario() {}, shot() {}, zoom() {}, steps() {}, close() {} }),
+            ...buildCanvasWindowBindings(() => {}),
+            ...buildResMonBindings(model),
+        ];
+        expect(all.filter((b) => b.layer !== placed(b.id)).map((b) => `${b.id}: ${b.layer}`)).toEqual([]);
+        // the default arm must not be the only one exercised
+        expect(new Set(all.map((b) => b.layer))).toEqual(new Set(LAYERS));
+    });
 });
 
 describe("closeTargetForDoubleCtrlC", () => {
@@ -1608,7 +1680,7 @@ describe("canvas window bindings", () => {
     ];
     const claim = (k: string, c: KeyContext = under) => {
         const r = matchBinding(key(k), c, all());
-        return r.kind === "run" ? r.binding : null;
+        return r.kind === "run" ? r.candidates[0] : null;
     };
     const press = (k: string, c: KeyContext = under) => {
         const b = claim(k, c);
@@ -1818,7 +1890,7 @@ describe("the open avatar popup keeps its keys on every surface", () => {
                     const result = matchBinding(key(k), { surface, editable, modalOpen: true, leader: null }, all);
                     if (result.kind === "run") {
                         claimed.push(
-                            `${surface} ${editable ? "composer" : "panel"} ${JSON.stringify(k)}: ${result.binding.id}`
+                            `${surface} ${editable ? "composer" : "panel"} ${JSON.stringify(k)}: ${result.candidates[0].id}`
                         );
                     }
                 }
@@ -1850,7 +1922,7 @@ describe("Resource Manager popover bindings", () => {
     });
     const picked = (k: string, c: KeyContext, shift = false) => {
         const r = matchBinding(key(k, shift), c, all);
-        return r.kind === "run" ? r.binding.id : r.kind;
+        return r.kind === "run" ? r.candidates[0].id : r.kind;
     };
     const row = (pid: number, depth: number, tag?: string): ProcessInfo =>
         ({ pid, depth, tag, name: `p${pid}.exe`, cpu: 0, mem: 0, mempct: 0, numthreads: 1 }) as ProcessInfo;
@@ -3776,7 +3848,7 @@ describe("the Cockpit's zoomed view", () => {
     // the binding that took the key, or null when none did
     const press = (k: string, c: KeyContext = ctx()): string | null => {
         const r = matchBinding(key(k), c, all());
-        return r.kind === "run" && r.binding.run(c) !== false ? r.binding.id : null;
+        return r.kind === "run" && r.candidates[0].run(c) !== false ? r.candidates[0].id : null;
     };
     const ws = () => globalStore.get(workspaceAtom(ZOOMED));
 
