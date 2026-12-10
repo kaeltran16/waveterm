@@ -183,17 +183,22 @@ func TestStartSwitchesAnExistingInitiativeIntoTheMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleanupEffort(t, e.OID)
-	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: "effort:" + e.OID, Action: effortauto.Action_Start, WorkspaceId: "ws-2"}); err != nil {
+	ws := seedWorkspace(t)
+	if err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: "effort:" + e.OID, Action: effortauto.Action_Start, WorkspaceId: ws}); err != nil {
 		t.Fatal(err)
 	}
 	a := mustEffort(t, e.OID).Autonomy
 	if a == nil || a.State != waveobj.EffortAuto_Kickoff || a.Harness != "claude" || !strings.HasPrefix(a.Conductor, "tab:") {
 		t.Fatalf("autonomy = %+v", a)
 	}
+	// the stub's tab is not in the store, as when a conductor's tab vanishes without a close
+	if conductor.Elsewhere(context.Background(), a) {
+		t.Fatal("a conductor started here reads as another machine's once its tab is gone")
+	}
 	if len(*starts) != 1 || (*starts)[0].runtime != "claude" {
 		t.Fatalf("starts = %+v, want one claude start", *starts)
 	}
-	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Start, WorkspaceId: "ws-2"})
+	err := autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Start, WorkspaceId: ws})
 	if err == nil || !strings.Contains(err.Error(), waveobj.EffortAuto_Kickoff) || len(*starts) != 1 {
 		t.Fatalf("a second start: err %v, starts %d", err, len(*starts))
 	}

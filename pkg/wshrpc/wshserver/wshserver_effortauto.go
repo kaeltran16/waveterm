@@ -116,7 +116,7 @@ func actOnAutonomy(ctx context.Context, oid, action string, workspace func(conte
 		if s.Autonomy.Conductor != e.Autonomy.Conductor {
 			return fmt.Errorf("%w: the initiative got another conductor while this one started (tab %s)", effortauto.ErrState, tabId)
 		}
-		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		s.Autonomy.Conductor, s.Autonomy.Workspace = waveobj.MakeORef(waveobj.OType_Tab, tabId).String(), workspaceId
 		return nil
 	})
 	if err != nil {
@@ -168,7 +168,7 @@ func reopenAutonomy(ctx context.Context, oid, workspaceId string) (*wshrpc.Comma
 		if s.Autonomy.Conductor != e.Autonomy.Conductor {
 			return fmt.Errorf("%w: the initiative got another conductor while this one reopened (tab %s)", effortauto.ErrState, tabId)
 		}
-		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		s.Autonomy.Conductor, s.Autonomy.Workspace = waveobj.MakeORef(waveobj.OType_Tab, tabId).String(), workspaceId
 		updated = s
 		return nil
 	})
@@ -291,7 +291,8 @@ func launchConductor(ctx context.Context, oid, workspaceId string) (*wshrpc.Comm
 		if s.Autonomy == nil {
 			return fmt.Errorf("%w: the initiative left the mode while its conductor started (tab %s)", effortauto.ErrState, tabId)
 		}
-		s.Autonomy.Conductor = waveobj.MakeORef(waveobj.OType_Tab, tabId).String()
+		// recorded now, not only at its close, so a tab that vanishes without one still reads as this Arc's (Elsewhere)
+		s.Autonomy.Conductor, s.Autonomy.Workspace = waveobj.MakeORef(waveobj.OType_Tab, tabId).String(), workspaceId
 		updated = s
 		return nil
 	})

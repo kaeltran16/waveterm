@@ -340,8 +340,8 @@ func hostedHere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
 	return err == nil && ws != nil
 }
 
-// Elsewhere reports a conductor another machine runs: neither its tab nor the workspace its tab last closed in (every
-// close records it, tabClosed) is in this Arc's store. Reopening or replacing it here would resume a session this
+// Elsewhere reports a conductor another machine runs: neither its tab nor the workspace it last started or closed in
+// (both record it) is in this Arc's store. Reopening or replacing it here would resume a session this
 // machine lacks and take the record from the live one.
 func Elsewhere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
 	if hostedHere(ctx, a) {
