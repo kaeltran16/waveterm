@@ -49,7 +49,7 @@ const startupGrace = 30 * time.Second
 // (a plan review round's reviewers), so each is held and admitted on its own.
 type Tag struct{ RunId, TaskId, Role, TabId, Lens string }
 
-// Holder is a claim in the book: Use is its job's last reading, or its estimate while it starts.
+// Holder is a claim in the book: Use is its job's last reading, or its estimate until the loop reads its job.
 type Holder struct {
 	Tag Tag
 	Use uint64
@@ -318,18 +318,19 @@ func tryAdmit(r Request, hold bool) (*Claim, *Shortfall) {
 		if hold {
 			holdLocked(r.Tag, s)
 		}
-		s.Holders = holdersLocked(now())
+		s.Holders = holdersLocked()
 		return nil, &s
 	}
 	return admitLocked(r, need, needMc), nil
 }
 
-// holdersLocked lists the claims in the book by what each holds now, largest first.
-func holdersLocked(t time.Time) []Holder {
+// holdersLocked lists the claims in the book by what each holds now, largest first. A claim the loop never read
+// has no reading, so it reads its estimate even past its startup allowance.
+func holdersLocked() []Holder {
 	hs := make([]Holder, 0, len(book.claims))
 	for c := range book.claims {
 		use := c.use
-		if c.startingLocked(t) {
+		if !c.seen {
 			use = c.need
 		}
 		hs = append(hs, Holder{Tag: c.tag, Use: use})

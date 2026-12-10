@@ -389,9 +389,26 @@ func within(t *testing.T, what string, fn func()) {
 func TestPlanCommandNeverWaits(t *testing.T) {
 	refuseAllMemory(t)
 	ctx := withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "")
+	dir := t.TempDir()
 	var out string
 	var err error
-	within(t, "the Verify", func() { out, err = execPlanCommandEnv(ctx, t.TempDir(), "echo ok", nil, backgroundWorkTimeout, nil) })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		out, err = execPlanCommandEnv(ctx, dir, "echo ok", nil, backgroundWorkTimeout, nil)
+	}()
+	// only the admission is timed: the command is a Git Bash at below-normal priority, which a saturated machine
+	// can starve past gateWait, while its claim enters the book before the process starts
+	within(t, "the Verify", func() {
+		for memgate.LiveClaimsForTest() < 2 {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+	})
+	<-done
 	if err != nil {
 		t.Fatalf("a plan command at a gate that refuses everything failed: %v (%s)", err, out)
 	}

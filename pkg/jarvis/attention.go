@@ -744,7 +744,9 @@ func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
 		}
 		ini := AttentionInitiative{Effort: e}
 		if a.State == waveobj.EffortAuto_Review && (a.Merge == nil || a.Merge.State != landStateHeld) && a.Worktree != "" && a.Branch != "" {
-			ini.Git = initiativeGitFacts(ctx, a)
+			gitCtx, cancel := context.WithTimeout(ctx, initiativeGitTimeout)
+			ini.Git = initiativeGitFacts(gitCtx, a)
+			cancel()
 		}
 		out = append(out, ini)
 	}

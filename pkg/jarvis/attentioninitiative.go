@@ -148,10 +148,9 @@ func ageText(ms int64) string {
 
 // initiativeGitFacts reads the branch's own changes against main (the three-dot diff, so main's progress is not
 // the branch's) and the newest merge of main into it, from the initiative's worktree. A tree that cannot be
-// read yields zero facts: the card still shows, with counts of nothing, rather than hiding a gate.
+// read yields zero facts: the card still shows, with counts of nothing, rather than hiding a gate. The caller
+// owns the time budget: a fixed one here made a test's facts partial whenever process spawns ran slow under load.
 func initiativeGitFacts(ctx context.Context, a *waveobj.EffortAutonomy) InitiativeGit {
-	ctx, cancel := context.WithTimeout(ctx, initiativeGitTimeout)
-	defer cancel()
 	mainRef, err := gitinfo.DefaultBranch(ctx, a.Worktree)
 	if err != nil || mainRef == "" {
 		return InitiativeGit{}
