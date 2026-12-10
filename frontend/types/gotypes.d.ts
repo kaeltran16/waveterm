@@ -2745,6 +2745,7 @@ declare global {
         checkints?: number;
         usageresetts?: number;
         pending?: string[];
+        personheld?: string[];
         merge?: RunLand;
         acked?: boolean;
         startedts?: number;
@@ -3936,6 +3937,7 @@ declare global {
         origintranscript?: string;
         effortref?: RunEffortRef;
         conductoreffort?: string;
+        brakeeffort?: string;
         dagoref?: string;
         title?: string;
         sessionid?: string;

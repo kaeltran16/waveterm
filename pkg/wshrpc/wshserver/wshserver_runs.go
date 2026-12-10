@@ -4,6 +4,7 @@
 package wshserver
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -405,21 +406,26 @@ func specInLandTree(ctx context.Context, run *waveobj.Run, spec string) string {
 	return moved
 }
 
-// gateConductorRunAgent refuses a start by the agent of a run a conductor started while its initiative is out of
-// auto. Only gated, not shaped: the run is the agent's own delegation, not a chunk of the initiative.
-func gateConductorRunAgent(ctx context.Context, originBlockId string) error {
+// gateConductorRunAgent refuses a start by the agent of a run under a conductor (one it started, or below one)
+// while its initiative is out of auto, and returns the initiative it gated on for the new run to carry. Only
+// gated, not shaped: the run is the agent's own delegation, not a chunk of the initiative.
+func gateConductorRunAgent(ctx context.Context, originBlockId string) (string, error) {
 	run, _, ok := ownerRunForBlock(ctx, waveobj.MakeORef(waveobj.OType_Block, originBlockId).String())
-	if !ok || run.ConductorEffort == "" {
-		return nil
+	if !ok {
+		return "", nil
 	}
-	e, err := effortstore.Get(ctx, run.ConductorEffort)
+	effortOID := cmp.Or(run.ConductorEffort, run.BrakeEffort)
+	if effortOID == "" {
+		return "", nil
+	}
+	e, err := effortstore.Get(ctx, effortOID)
 	if errors.Is(err, wstore.ErrNotFound) {
-		return nil
+		return "", nil
 	}
 	if err != nil {
-		return fmt.Errorf("reading the initiative %s of run %s: %w", run.ConductorEffort, run.ID, err)
+		return "", fmt.Errorf("reading the initiative %s of run %s: %w", effortOID, run.ID, err)
 	}
-	return effortauto.GateStart(e.Autonomy)
+	return effortOID, effortauto.GateStart(e.Autonomy)
 }
 
 // readCreatedRun reads a just-created run back for the reply. A var so a test can fail the read.
@@ -434,7 +440,7 @@ func (ws *WshServer) CreateRunCommand(ctx context.Context, data wshrpc.CommandCr
 func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRunData, scan *waveobj.WorkflowScan) (*wshrpc.CommandCreateRunRtnData, error) {
 	// an autonomous initiative's conductor, or its worker: gated on the initiative's state, and shaped to the mode
 	// before anything below reads the effort, mode or worktree
-	var conductorEffort string
+	var conductorEffort, brakeEffort string
 	if data.OriginBlockId != "" {
 		effortOID, autonomy, err := conductorInitiative(ctx, waveobj.MakeORef(waveobj.OType_Block, data.OriginBlockId).String())
 		if err != nil {
@@ -445,7 +451,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if autonomy != nil {
 			conductorEffort = effortOID
-		} else if err := gateConductorRunAgent(ctx, data.OriginBlockId); err != nil {
+		} else if brakeEffort, err = gateConductorRunAgent(ctx, data.OriginBlockId); err != nil {
 			return nil, err
 		}
 	}
@@ -608,6 +614,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 	}
 	run.EffortRef = effortRef
 	run.ConductorEffort = conductorEffort
+	run.BrakeEffort = brakeEffort
 	run.WorkflowScan = scan
 	if data.OriginBlockId != "" {
 		transcript, terr := readBlockTranscriptMeta(ctx, data.OriginBlockId)

@@ -581,6 +581,63 @@ func TestMessageToAConductorALineResumedWaitsForItsPrompt(t *testing.T) {
 	}
 }
 
+// a person's line held while the conductor boots survives an Arc restart in that window: with nothing else owed it
+// resumes the stopped conductor, and with a line owed it waits for the prompt after that line's resume
+func TestPersonLineHeldAcrossAnArcRestartIsDelivered(t *testing.T) {
+	const msg = "try the other parser"
+	for _, tc := range []struct {
+		name           string
+		owed           []string
+		started, keyed []string
+	}{
+		{"nothing else owed", nil, []string{unblockedLine, msg}, nil},
+		{"a line owed too", []string{landedLine}, []string{unblockedLine, landedLine}, []string{msg}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fake(t)
+			c := f.conductor(t, false)
+			ctx := context.Background()
+			Post(ctx, c.oid, unblockedLine)
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now())
+			if taken, err := Message(ctx, c.tabId, msg, true); err != nil || !taken {
+				t.Fatalf("taken %v, %v; want the message held", taken, err)
+			}
+			for _, line := range tc.owed {
+				Post(ctx, c.oid, line)
+			}
+
+			// the restart: no process and no memory survives, only the record on disk
+			mu.Lock()
+			clear(sessions)
+			mu.Unlock()
+			f.setRunning(c.blockId, false)
+			effortstore.UseRootForTest(f.root)
+			settleAtBoot(ctx)
+			sessionTick(ctx)
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now().Add(time.Millisecond))
+			c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now().Add(2*time.Millisecond))
+			c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(3*time.Millisecond))
+
+			if got := f.startPrompts(); !slices.Equal(got, tc.started) {
+				t.Errorf("started %q, want %q", got, tc.started)
+			}
+			if got := f.keyedLines(); !slices.Equal(got, tc.keyed) {
+				t.Errorf("typed %q, want %q", got, tc.keyed)
+			}
+			if got := f.typedLines(); len(got) != 0 {
+				t.Errorf("sent %q, want the person's line never streamed as Arc's", got)
+			}
+			e, err := effortstore.Get(ctx, c.oid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(e.Autonomy.PersonHeld) != 0 || len(e.Autonomy.Pending) != 0 {
+				t.Errorf("held %q, owed %q after delivery, want none", e.Autonomy.PersonHeld, e.Autonomy.Pending)
+			}
+		})
+	}
+}
+
 // a message that resumes a conductor cut off mid-turn does not swallow the restart it is owed
 func TestMessageToAConductorCutOffMidTurnKeepsItsRestartOwed(t *testing.T) {
 	f := fake(t)

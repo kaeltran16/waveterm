@@ -300,7 +300,7 @@ func EffortSummaryOf(e *waveobj.Effort) wshrpc.EffortSummary {
 	s.LastNote = lastNoteOf(e)
 	if e.Autonomy != nil {
 		s.Autonomy = e.Autonomy.Clone()
-		s.Autonomy.Pending = nil
+		s.Autonomy.Pending, s.Autonomy.PersonHeld = nil, nil
 	}
 	if e.Jira != nil {
 		s.TicketSeen = &wshrpc.EffortTicketSeen{Type: e.Jira.Type, Status: e.Jira.Status, SeenTs: e.Jira.SeenTs}

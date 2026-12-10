@@ -268,6 +268,10 @@ type Run struct {
 	// run; empty for a run anyone else starts. Set once at creation, so the Agent tree nests the run under that
 	// conductor whatever its Approvals or effortref later say.
 	ConductorEffort string `json:"conductoreffort,omitempty"`
+	// BrakeEffort is the bare oid of the initiative whose start brake gated the run's creation: set when a run's
+	// agent started it below a conductor's run. Only the start brake reads it, so the run's own agents stay gated
+	// at any depth while the run shows and behaves as anyone else's.
+	BrakeEffort string `json:"brakeeffort,omitempty"`
 	// DagORef links an orchestrator run to its TaskGroup by the dag's bare id (not "dag:<id>"); set by DagSubmitCommand,
 	// copied onto child runs so the engine can resolve the group from any run in the DAG.
 	DagORef string `json:"dagoref,omitempty"`
@@ -961,7 +965,8 @@ type EffortAutonomy struct {
 	Baseline     int      `json:"baseline,omitempty"`
 	CheckInTs    int64    `json:"checkints,omitempty"`
 	UsageResetTs int64    `json:"usageresetts,omitempty"`
-	Pending      []string `json:"pending,omitempty"` // lines owed to the conductor, persisted so a restart loses none
+	Pending      []string `json:"pending,omitempty"`    // lines owed to the conductor, persisted so a restart loses none
+	PersonHeld   []string `json:"personheld,omitempty"` // the person's box lines held while it boots or compacts, typed at its prompt as their own
 	Merge        *RunLand `json:"merge,omitempty"`
 	Acked        bool     `json:"acked,omitempty"`
 	StartedTs    int64    `json:"startedts,omitempty"`
@@ -1080,14 +1085,15 @@ type EffortStandingPoint struct {
 	Text  string `json:"text"`
 }
 
-// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, Merge, Standing or ReportData
-// with a caller.
+// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, PersonHeld, Merge, Standing or
+// ReportData with a caller.
 func (a *EffortAutonomy) Clone() *EffortAutonomy {
 	if a == nil {
 		return nil
 	}
 	c := *a
 	c.Pending = slices.Clone(a.Pending)
+	c.PersonHeld = slices.Clone(a.PersonHeld)
 	if a.Merge != nil {
 		m := *a.Merge
 		m.Notes = slices.Clone(a.Merge.Notes)

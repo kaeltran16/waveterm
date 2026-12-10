@@ -531,7 +531,7 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	useTempRoot(t)
 	e := mustCreate(t, &waveobj.Effort{Title: "Autonomous", Autonomy: &waveobj.EffortAutonomy{
 		State: waveobj.EffortAuto_Auto, Conductor: "tab:t1", Baseline: 6, Pending: []string{"initiative: resumed"},
-		Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
+		PersonHeld: []string{"try the other parser"}, Merge: &waveobj.RunLand{State: "held", Reason: "dirty", Notes: []string{"n"}},
 		Standing: &waveobj.EffortStanding{Headline: "on track", Ts: 5,
 			Points: []waveobj.EffortStandingPoint{{Label: "next", Text: "chunk 3"}}},
 		ReportData: fullReport(),
@@ -551,6 +551,7 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 		t.Fatalf("report data lost in the round trip: %+v", a.ReportData)
 	}
 	a.Pending[0] = "mutated"
+	a.PersonHeld[0] = "mutated"
 	a.Merge.Notes[0] = "mutated"
 	a.Standing.Points[0].Text = "mutated"
 	r := a.ReportData
@@ -568,7 +569,8 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	if again.Autonomy.Standing.Points[0].Text != "chunk 3" {
 		t.Fatalf("a caller's mutation reached the cache through standing: %+v", again.Autonomy.Standing)
 	}
-	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.Merge.Notes[0] != "n" {
+	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.PersonHeld[0] != "try the other parser" ||
+		again.Autonomy.Merge.Notes[0] != "n" {
 		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
 	}
 	if !reflect.DeepEqual(again.Autonomy.ReportData, fullReport()) {
