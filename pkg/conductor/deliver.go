@@ -290,12 +290,14 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 	}
 	s := sessionOf(ctx, a.Conductor)
 	if s == nil {
-		if len(a.Pending) > 0 && replaceable(e) {
+		// the person's held lines stay held: the replacement types them at its first prompt
+		owed := len(a.Pending) + len(a.PersonHeld)
+		if owed > 0 && replaceable(e) {
 			replaceLocked(ctx, e)
 			return false
 		}
-		if len(a.Pending) > 0 {
-			log.Printf("conductor: initiative %s owes %d lines but its conductor %q is gone", effortOID, len(a.Pending), a.Conductor)
+		if owed > 0 {
+			log.Printf("conductor: initiative %s owes %d lines but its conductor %q is gone", effortOID, owed, a.Conductor)
 		}
 		return true
 	}
