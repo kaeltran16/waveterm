@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
 func gitCmd(t *testing.T, dir string, args ...string) string {
@@ -611,4 +613,31 @@ func failGit(t *testing.T, dir, arg string) {
 		return nil
 	}
 	t.Cleanup(func() { gitFault = nil })
+}
+
+// A merged tree's removal can unregister it and leave its directory behind, held by a process. The pass reads the
+// registry once before the removal, when the tree is still registered; its leftover sweep must read it again, or it
+// keeps the directory as the live tree.
+func TestCleanupDeletesTheDirectoryItsOwnRemovalLeftBehind(t *testing.T) {
+	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}})
+	f.finish(t, "t-0")
+	g := f.dag(t)
+	g.Tasks[0].Merged, g.Tasks[0].CleanupPending = true, true
+	wt, err := CreateRunWorktree(f.ctx, f.project, LaneWorktreeKey(g, "t-0"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubStopRunWorkers(t)
+	stubCleanupRemover(t, func(context.Context, string, string) error {
+		gitCmd(t, f.project, "worktree", "remove", "--force", wt)
+		if err := os.MkdirAll(wt, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return errors.New("the directory is held by a process")
+	})
+
+	_ = CleanupTaskWorktree(f.ctx, g, "t-0")
+	if _, err := os.Stat(wt); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the directory the removal left behind is still there: %v", err)
+	}
 }

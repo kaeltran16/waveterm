@@ -218,11 +218,38 @@ func leftBehind(ctx context.Context, projectPath, wt string) bool {
 // a new one is created. A tree whose directory was left behind moves to a fresh path, so every step that reaches an
 // existing tree resolves it here; git's registry is the one record of where it went.
 func laneTree(ctx context.Context, projectPath, key string) string {
-	out, err := gitLocked(ctx, projectPath, "worktree", "list", "--porcelain")
+	return newWorktreeList(projectPath).laneTree(ctx, key)
+}
+
+// worktreeList is one reading of a project's worktree registry, taken at its first use and reused after: each
+// reading is a git launch, and a cleanup pass asked for it once per directory. A reading is stale once a tree is
+// created or removed, so a step after one takes a new list.
+type worktreeList struct {
+	project string
+	lines   []string
+	err     error
+	read    bool
+}
+
+func newWorktreeList(project string) *worktreeList {
+	return &worktreeList{project: project}
+}
+
+func (l *worktreeList) porcelain(ctx context.Context) ([]string, error) {
+	if !l.read {
+		out, err := gitLocked(ctx, l.project, "worktree", "list", "--porcelain")
+		l.lines, l.err, l.read = strings.Split(out, "\n"), err, true
+	}
+	return l.lines, l.err
+}
+
+// laneTree is laneTree read from this list.
+func (l *worktreeList) laneTree(ctx context.Context, key string) string {
+	lines, err := l.porcelain(ctx)
 	if err == nil {
 		branch := "branch refs/heads/wave/" + key
 		var wt string
-		for _, line := range strings.Split(out, "\n") {
+		for _, line := range lines {
 			line = strings.TrimRight(line, "\r")
 			if p, ok := strings.CutPrefix(line, "worktree "); ok {
 				wt = p
@@ -231,7 +258,22 @@ func laneTree(ctx context.Context, projectPath, key string) string {
 			}
 		}
 	}
-	return worktreeDir(projectPath, key)
+	return worktreeDir(l.project, key)
+}
+
+// registered is isWorktreeRegistered read from this list.
+func (l *worktreeList) registered(ctx context.Context, wt string) bool {
+	lines, err := l.porcelain(ctx)
+	if err != nil {
+		return true // can't tell — assume registered so caller surfaces the error
+	}
+	// porcelain lists "worktree <path>" per entry, with forward slashes on Windows
+	for _, line := range lines {
+		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && strings.EqualFold(filepath.Clean(p), filepath.Clean(wt)) {
+			return true
+		}
+	}
+	return false
 }
 
 // treeDirAlt matches the number a tree's fresh path adds to its directory's name: <dir>.1, <dir>.2.
@@ -260,7 +302,12 @@ func claimLaneTreeDir(projectPath, key string) (string, error) {
 // laneLeftovers lists the directories removals of key's tree left behind: <dir> and its fresh paths that are on
 // disk and that git does not list as a tree.
 func laneLeftovers(ctx context.Context, projectPath, key string) []string {
-	dir := worktreeDir(projectPath, key)
+	return newWorktreeList(projectPath).leftovers(ctx, key)
+}
+
+// leftovers is laneLeftovers read from this list.
+func (l *worktreeList) leftovers(ctx context.Context, key string) []string {
+	dir := worktreeDir(l.project, key)
 	entries, err := os.ReadDir(filepath.Dir(dir))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -276,7 +323,7 @@ func laneLeftovers(ctx context.Context, projectPath, key string) []string {
 			continue
 		}
 		path := filepath.Join(filepath.Dir(dir), e.Name())
-		if !isWorktreeRegistered(ctx, projectPath, path) {
+		if !l.registered(ctx, path) {
 			out = append(out, path)
 		}
 	}
@@ -284,7 +331,7 @@ func laneLeftovers(ctx context.Context, projectPath, key string) []string {
 }
 
 // removeLeftovers deletes the directories removals of key's tree left behind. git no longer lists any of them, so
-// nothing in one is kept.
+// nothing in one is kept. It reads the registry afresh: a removal before it can leave a directory behind.
 func removeLeftovers(ctx context.Context, projectPath, key string) error {
 	var errs []error
 	for _, dir := range laneLeftovers(ctx, projectPath, key) {
@@ -301,17 +348,7 @@ func removeLeftovers(ctx context.Context, projectPath, key string) error {
 }
 
 func isWorktreeRegistered(ctx context.Context, projectPath, wt string) bool {
-	out, err := gitLocked(ctx, projectPath, "worktree", "list", "--porcelain")
-	if err != nil {
-		return true // can't tell — assume registered so caller surfaces the error
-	}
-	// porcelain lists "worktree <path>" per entry, with forward slashes on Windows
-	for _, line := range strings.Split(out, "\n") {
-		if p, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "worktree "); ok && strings.EqualFold(filepath.Clean(p), filepath.Clean(wt)) {
-			return true
-		}
-	}
-	return false
+	return newWorktreeList(projectPath).registered(ctx, wt)
 }
 
 // unlinkReparsePoints removes every symlink and junction inside wt without following it. A junction
