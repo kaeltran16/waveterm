@@ -74,14 +74,14 @@ func DagChildRuns(ctx context.Context, channelId, dagId, ownerId string) []*wave
 	if dagId == "" {
 		return nil
 	}
-	runs, err := wstore.GetChannelRuns(ctx, channelId)
+	runs, err := wstore.GetDagRuns(ctx, channelId, dagId)
 	if err != nil {
 		log.Printf("usage: loading runs of dag %s: %v", dagId, err)
 		return nil
 	}
 	var out []*waveobj.Run
 	for _, r := range runs {
-		if r.DagORef == dagId && r.ID != ownerId {
+		if r.ID != ownerId {
 			out = append(out, r)
 		}
 	}

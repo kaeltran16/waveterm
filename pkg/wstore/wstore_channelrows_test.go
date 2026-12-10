@@ -189,6 +189,47 @@ func TestGetChannelRuns(t *testing.T) {
 	}
 }
 
+// GetDagRuns returns one dag's runs of one channel, oldest first, whatever else the channel holds.
+func TestGetDagRuns(t *testing.T) {
+	ctx := context.Background()
+	ch, err := CreateChannel(ctx, "dag-runs", "/p")
+	if err != nil {
+		t.Fatalf("create channel: %v", err)
+	}
+	other, _ := CreateChannel(ctx, "dag-runs-other", "/p")
+	seed := []struct {
+		channel string
+		run     waveobj.Run
+	}{
+		{ch.OID, waveobj.Run{ID: "dr-late", DagORef: "dag-1", CreatedTs: 30}},
+		{ch.OID, waveobj.Run{ID: "dr-early", DagORef: "dag-1", CreatedTs: 10}},
+		{ch.OID, waveobj.Run{ID: "dr-dag2", DagORef: "dag-2", CreatedTs: 20}},
+		{ch.OID, waveobj.Run{ID: "dr-none", CreatedTs: 15}},
+		// the same dag id in another channel must not leak in
+		{other.OID, waveobj.Run{ID: "dr-other", DagORef: "dag-1", CreatedTs: 5}},
+	}
+	for _, s := range seed {
+		s.run.Status = "planning"
+		if err := AppendRun(ctx, s.channel, s.run); err != nil {
+			t.Fatalf("append %s: %v", s.run.ID, err)
+		}
+	}
+	runs, err := GetDagRuns(ctx, ch.OID, "dag-1")
+	if err != nil {
+		t.Fatalf("GetDagRuns: %v", err)
+	}
+	if len(runs) != 2 || runs[0].ID != "dr-early" || runs[1].ID != "dr-late" {
+		ids := []string{}
+		for _, r := range runs {
+			ids = append(ids, r.ID)
+		}
+		t.Fatalf("want [dr-early dr-late], got %v", ids)
+	}
+	if runs, err := GetDagRuns(ctx, ch.OID, "dag-absent"); err != nil || len(runs) != 0 {
+		t.Fatalf("unknown dag: %d runs, err %v; want none", len(runs), err)
+	}
+}
+
 // A caller holding a channel's runs gets back every id, and only the rows it does not hold as they are now.
 func TestGetChannelRunChanges(t *testing.T) {
 	ctx := context.Background()

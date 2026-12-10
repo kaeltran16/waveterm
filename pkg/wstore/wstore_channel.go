@@ -269,6 +269,15 @@ func GetChannelRuns(ctx context.Context, channelId string) ([]*waveobj.Run, erro
 		ORDER BY json_extract(data, '$.createdts') ASC`, channelId)
 }
 
+// GetDagRuns returns the runs of one dag (the owner and every worker, reviewer and stage run that carries its
+// dagoref) in the channel, oldest first. The filter runs in SQL, so only the dag's rows are decoded: on a channel of
+// thousands of runs that is the difference between ~0.2s and ~2s against GetChannelRuns. Pure read (read pool).
+func GetDagRuns(ctx context.Context, channelId, dagId string) ([]*waveobj.Run, error) {
+	return selectRuns(ctx, `SELECT oid, version, data FROM db_run
+		WHERE json_extract(data, '$.channeloid') = ? AND json_extract(data, '$.dagoref') = ?
+		ORDER BY json_extract(data, '$.createdts') ASC`, channelId, dagId)
+}
+
 // RunListFilter names the runs GetNewestChannelRuns leaves out. It carries jarvis's values, which wstore cannot
 // import.
 type RunListFilter struct {

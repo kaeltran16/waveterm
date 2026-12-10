@@ -135,11 +135,11 @@ func reapTreeHolders(ctx context.Context, g *waveobj.TaskGroup, trees []string, 
 	if len(trees) == 0 {
 		return
 	}
-	if runs, err := wstore.GetChannelRuns(ctx, g.ChannelId); err != nil {
+	if runs, err := wstore.GetDagRuns(ctx, g.ChannelId, g.OID); err != nil {
 		log.Printf("dag %s: listing runs to reap %v: %v", g.OID, trees, err)
 	} else {
 		for _, run := range runs {
-			if run.DagORef == g.OID && insideAny(run.ProjectPath, trees) {
+			if insideAny(run.ProjectPath, trees) {
 				stopReapedRun(ctx, g, run, reaped)
 			}
 		}

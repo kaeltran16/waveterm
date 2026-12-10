@@ -16,13 +16,13 @@ import (
 // taskStartBase is the commit a task's first attempt started from, read from its oldest worker run in a tree: the
 // task's RunID moves on at every retry. Empty when no attempt of it ran in one.
 func taskStartBase(ctx context.Context, g *waveobj.TaskGroup, taskID string) (string, error) {
-	runs, err := wstore.GetChannelRuns(ctx, g.ChannelId)
+	runs, err := wstore.GetDagRuns(ctx, g.ChannelId, g.OID)
 	if err != nil {
 		return "", fmt.Errorf("loading task %s's runs: %w", taskID, err)
 	}
 	// oldest first
 	for _, r := range runs {
-		if r.DagORef == g.OID && r.TaskId == taskID && !r.Review && r.StageRole == "" && r.Branch != "" && r.BaseCommit != "" {
+		if r.TaskId == taskID && !r.Review && r.StageRole == "" && r.Branch != "" && r.BaseCommit != "" {
 			return r.BaseCommit, nil
 		}
 	}
