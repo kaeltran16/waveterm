@@ -68,6 +68,8 @@ var (
 				// the tick settles it (endedRunSettles).
 				if status != DagStatus_Running && status != DagStatus_Finalizing && len(busyTaskIDs(g)) == 0 && !planReviewOpen(g) &&
 					!ownerEndedSettles(ctx, g) {
+					// not ticked, but a blocked dag whose lead is gone would otherwise hold its run open for good
+					failRunIfLeadGone(ctx, g.OID)
 					continue
 				}
 				tickDag(ctx, g)

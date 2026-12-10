@@ -79,9 +79,6 @@ type sessionState struct {
 	compactResumed bool
 	// booting marks a session started again whose prompt has not opened its turn yet: typed text would be lost in it
 	booting bool
-	// personHeld is the person's box lines held while it boots or compacts, typed at its prompt so the harness reads
-	// them as the person's own; in memory only, like booting
-	personHeld []string
 	// busy is the busy mark last written to the block, nil before this process wrote one
 	busy *bool
 	// shareCheck is where the check of a finished compaction's share stands
@@ -166,7 +163,9 @@ func Message(ctx context.Context, tabId, text string, person bool) (taken bool, 
 			return false, nil
 		}
 		if person {
-			st.personHeld = append(st.personHeld, text)
+			if err := appendLine(ctx, oid, personHeldOf, text); err != nil {
+				return false, err
+			}
 			return true, nil
 		}
 		if err := owe(ctx, oid, text); err != nil {
@@ -174,35 +173,60 @@ func Message(ctx context.Context, tabId, text string, person bool) (taken bool, 
 		}
 		return true, nil
 	}
-	oweRestart(ctx, oid, blockId)
-	if err := agentworker.ResumeSession(ctx, tabId, text); err != nil {
+	if err := resumeWithLocked(ctx, oid, tabId, blockId, text); err != nil {
 		return false, err
 	}
-	st.compactDone()
-	st.booting, st.idleTold = true, false
 	return true, nil
 }
 
+// resumeWithLocked restarts a stopped conductor's own session with text as its prompt, keeping the restart it is owed
+// when it was cut off mid-turn.
+func resumeWithLocked(ctx context.Context, oid, tabId, blockId, text string) error {
+	oweRestart(ctx, oid, blockId)
+	if err := agentworker.ResumeSession(ctx, tabId, text); err != nil {
+		return err
+	}
+	st := stateOf(blockId)
+	st.compactDone()
+	st.booting, st.idleTold = true, false
+	return nil
+}
+
+func pendingOf(a *waveobj.EffortAutonomy) *[]string    { return &a.Pending }
+func personHeldOf(a *waveobj.EffortAutonomy) *[]string { return &a.PersonHeld }
+
 // owe appends the line to the initiative's Pending, persisted so a restart loses none.
 func owe(ctx context.Context, effortOID, line string) error {
+	return appendLine(ctx, effortOID, pendingOf, line)
+}
+
+func appendLine(ctx context.Context, effortOID string, list func(*waveobj.EffortAutonomy) *[]string, line string) error {
 	return effortstore.Update(ctx, effortOID, func(e *waveobj.Effort) error {
 		if e.Autonomy == nil {
 			return fmt.Errorf("initiative %s is not autonomous", effortOID)
 		}
-		e.Autonomy.Pending = append(e.Autonomy.Pending, line)
+		l := list(e.Autonomy)
+		*l = append(*l, line)
 		return nil
 	})
 }
 
-// drop removes the first n owed lines, the ones just delivered; lines owed meanwhile were appended after them.
+// drop removes the first n owed lines, the ones just delivered.
 func drop(ctx context.Context, effortOID string, n int) {
+	dropLines(ctx, effortOID, pendingOf, n)
+}
+
+// dropLines removes the first n lines of the list, the ones just delivered; lines added meanwhile were appended after
+// them.
+func dropLines(ctx context.Context, effortOID string, list func(*waveobj.EffortAutonomy) *[]string, n int) {
 	err := effortstore.Update(ctx, effortOID, func(e *waveobj.Effort) error {
-		if e.Autonomy == nil || len(e.Autonomy.Pending) < n {
-			return fmt.Errorf("its owed lines changed under the delivery")
+		if e.Autonomy == nil || len(*list(e.Autonomy)) < n {
+			return fmt.Errorf("its lines changed under the delivery")
 		}
-		e.Autonomy.Pending = e.Autonomy.Pending[n:]
-		if len(e.Autonomy.Pending) == 0 {
-			e.Autonomy.Pending = nil
+		l := list(e.Autonomy)
+		*l = (*l)[n:]
+		if len(*l) == 0 {
+			*l = nil
 		}
 		return nil
 	})
@@ -250,7 +274,8 @@ func promptState(state string) bool {
 
 // deliverLocked hands the conductor what it is owed: the lines joined into one message when it is at its prompt, a
 // resume of its own session with them when its process is stopped, nothing while it boots or works. The person's held
-// lines are typed at its prompt before any of that. When freshDue, a fresh session in its tab carries them instead.
+// lines are typed at its prompt before any of that, or resume a stopped one owed nothing else. When freshDue, a fresh
+// session in its tab carries them instead.
 // When compactDue, a compaction goes first, typed or as the resume's message, and the lines wait for it to finish. Lines leave Pending only once handed over. It reports whether it found nothing
 // to do.
 func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
@@ -274,22 +299,27 @@ func deliverLocked(ctx context.Context, effortOID string) (quiet bool) {
 		}
 		return true
 	}
-	lines := a.Pending
+	lines, held := a.Pending, a.PersonHeld
 	if !sessionRunning(s.blockId) {
-		if len(lines) == 0 {
+		switch {
+		case len(lines) > 0:
+			// the person's held lines wait for the prompt after this resume's boot
+			resumeLocked(ctx, e, s, lines)
+		case len(held) > 0:
+			resumeHeldLocked(ctx, effortOID, s, held)
+		default:
 			return true
 		}
-		resumeLocked(ctx, e, s, lines)
 		return false
 	}
 	st := stateOf(s.blockId)
 	if st.booting || st.compactSent != 0 || !s.atPrompt() {
-		return len(lines) == 0 && len(st.personHeld) == 0 && st.compactSent == 0
+		return len(lines) == 0 && len(held) == 0 && st.compactSent == 0
 	}
 	// the person's lines go as typed at this prompt would have; Arc's wait for the next one
-	if len(st.personHeld) > 0 {
-		typeLine(s.blockId, strings.Join(st.personHeld, "\n"))
-		st.personHeld = nil
+	if len(held) > 0 {
+		typeLine(s.blockId, strings.Join(held, "\n"))
+		dropLines(ctx, effortOID, personHeldOf, len(held))
 		return false
 	}
 	// a compaction would free nothing, so none goes before the fresh session
@@ -412,6 +442,16 @@ func resumeLocked(ctx context.Context, e *waveobj.Effort, s *session, lines []st
 	// a compaction its stopped process left unfinished is not coming
 	st.compactDone()
 	delivered(ctx, effortOID, s, lines)
+}
+
+// resumeHeldLocked resumes a stopped conductor owed nothing else with the person's held lines, as their message to a
+// stopped conductor resumes it; they then leave PersonHeld. On a refusal they stay held and the next tick retries.
+func resumeHeldLocked(ctx context.Context, effortOID string, s *session, held []string) {
+	if err := resumeWithLocked(ctx, effortOID, s.tabId, s.blockId, strings.Join(held, "\n")); err != nil {
+		log.Printf("conductor: resuming the conductor of initiative %s with the person's held lines: %v", effortOID, err)
+		return
+	}
+	dropLines(ctx, effortOID, personHeldOf, len(held))
 }
 
 // freshDue reports a fresh session owed to a handed-off claude conductor whose last compaction freed too little.

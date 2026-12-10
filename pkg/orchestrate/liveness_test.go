@@ -5,6 +5,7 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -844,4 +845,157 @@ func TestBlockRunsProgram(t *testing.T) {
 	if BlockRunsProgram("b1") {
 		t.Fatal("a block with no local shell runs no program")
 	}
+}
+
+// A dag run whose lead is gone, with no worker live and nothing for the engine to do, is relaunched while an
+// automatic relaunch is left and failed once none is. Anything that could still move it leaves it running.
+func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
+	cases := []struct {
+		name        string
+		human       bool // Approvals are not autonomous
+		leadAlive   bool
+		task        string
+		workerAlive bool
+		relaunches  int   // automatic relaunches already spent
+		relaunchErr error // what each relaunch returns; with one, the run is checked again after it
+		wantFailed  bool
+		wantCalls   int
+	}{
+		{"relaunches spent", false, false, TaskState_Stalled, false, MaxAutoRelaunches, nil, true, 0},
+		{"a relaunch left", false, false, TaskState_Stalled, false, 0, nil, false, 1},
+		{"the last relaunch failed", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1},
+		{"lead idle at its prompt", false, true, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0},
+		{"a worker live", false, false, TaskState_Running, true, MaxAutoRelaunches, nil, false, 0},
+		{"a review in flight", false, false, TaskState_Reviewing, false, MaxAutoRelaunches, nil, false, 0},
+		{"a task to dispatch", false, false, TaskState_Pending, false, MaxAutoRelaunches, nil, false, 0},
+		{"human-driven", true, false, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx, dag := seedGoneLeadRun(t, !tc.human, tc.task, tc.workerAlive)
+			f.state.Alive = tc.leadAlive
+			calls := stubRelaunch(t, func() error {
+				if tc.relaunchErr != nil {
+					dropLeadTab(t, f, ctx, dag)
+				}
+				return tc.relaunchErr
+			})
+			wakes.runLocked(dag.ChannelId, dag.RunID).autoRelaunches = tc.relaunches
+
+			failRunIfLeadGone(ctx, dag.OID)
+			waitStages(t)
+			if tc.relaunchErr != nil {
+				failRunIfLeadGone(ctx, dag.OID)
+				waitStages(t)
+			}
+
+			got, err := wstore.GetRun(ctx, dag.ChannelId, dag.RunID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			failed := got.Status == jarvis.RunStatus_Blocked && jarvis.RunningPhaseIndex(*got) < 0
+			if failed != tc.wantFailed {
+				t.Fatalf("want failed %v, got status %q phases %+v", tc.wantFailed, got.Status, got.Phases)
+			}
+			exited := 0
+			for _, r := range f.rows {
+				if r["eventkind"] == waveobj.RunEventKindLeadExited && r["reason"] == leadGoneNote {
+					exited++
+				}
+			}
+			if want := map[bool]int{true: 1, false: 0}[tc.wantFailed]; exited != want {
+				t.Fatalf("want %d lead-exited rows with the reason, got %+v", want, f.rows)
+			}
+			if *calls != tc.wantCalls {
+				t.Fatalf("want %d relaunches, got %d", tc.wantCalls, *calls)
+			}
+			if tc.human && len(f.rows) != 0 {
+				t.Fatalf("a human-driven run's dead lead is left to the human, got rows %+v", f.rows)
+			}
+		})
+	}
+}
+
+// a human's relaunch after a failed automatic one gives the run back the automatic relaunches it has left
+func TestLeadGoneAfterAHumanRelaunchIsRelaunchedAgain(t *testing.T) {
+	f, ctx, dag := seedGoneLeadRun(t, true, TaskState_Stalled, false)
+	first := true
+	calls := stubRelaunch(t, func() error {
+		if first {
+			first = false
+			dropLeadTab(t, f, ctx, dag)
+			return errors.New("no route")
+		}
+		return nil
+	})
+	oldHook := LaunchLeadHook
+	LaunchLeadHook = func(ctx context.Context, channelId, runId, _ string) error {
+		// the human's lead comes up, then dies too
+		f.state = leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab}
+		return setLeadTab(ctx, channelId, runId)
+	}
+	restoreAfterStages(t, func() { LaunchLeadHook = oldHook })
+
+	failRunIfLeadGone(ctx, dag.OID)
+	waitStages(t)
+	if err := RelaunchLead(ctx, dag.ChannelId, dag.RunID); err != nil {
+		t.Fatal(err)
+	}
+	failRunIfLeadGone(ctx, dag.OID)
+	waitStages(t)
+
+	got, err := wstore.GetRun(ctx, dag.ChannelId, dag.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != jarvis.RunStatus_Executing || jarvis.RunningPhaseIndex(*got) < 0 {
+		t.Fatalf("the run keeps going, got status %q phases %+v", got.Status, got.Phases)
+	}
+	if *calls != 2 {
+		t.Fatalf("want the dead lead relaunched again automatically, got %d relaunches", *calls)
+	}
+}
+
+// seedGoneLeadRun is seedDeadLeadRun with its lead's tab on the running phase, its one task in state, and the
+// task's worker live or not.
+func seedGoneLeadRun(t *testing.T, autonomous bool, state string, workerAlive bool) (*fakeLead, context.Context, *waveobj.TaskGroup) {
+	t.Helper()
+	f, ctx, dag := seedDeadLeadRun(t, autonomous)
+	if err := setLeadTab(ctx, dag.ChannelId, dag.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.UpdateDag(ctx, dag.OID, func(g *waveobj.TaskGroup) error {
+		g.Tasks[0].State = state
+		if state != TaskState_Pending {
+			g.Tasks[0].RunID = "child-run"
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prevBlock, prevStatus := workerBlockFn, blockShellStatus
+	workerBlockFn = func(context.Context, *waveobj.Run) (string, bool) { return "worker-block", workerAlive }
+	blockShellStatus = func(string) string { return "" }
+	t.Cleanup(func() { workerBlockFn, blockShellStatus = prevBlock, prevStatus })
+	return f, ctx, dag
+}
+
+func setLeadTab(ctx context.Context, channelId, runId string) error {
+	return wstore.UpdateRun(ctx, channelId, runId, func(r *waveobj.Run) error {
+		r.Phases[jarvis.RunningPhaseIndex(*r)].WorkerOrefs = []string{"tab:" + wakeLeadTab}
+		return nil
+	})
+}
+
+// dropLeadTab is a relaunch that fails after clearLeadTab: the run names no lead tab, so the lead reads as never
+// launched.
+func dropLeadTab(t *testing.T, f *fakeLead, ctx context.Context, dag *waveobj.TaskGroup) {
+	t.Helper()
+	if err := wstore.UpdateRun(ctx, dag.ChannelId, dag.RunID, func(r *waveobj.Run) error {
+		r.Phases[jarvis.RunningPhaseIndex(*r)].WorkerOrefs = nil
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	f.state = leadState{NoLead: true}
 }

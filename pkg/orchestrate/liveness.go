@@ -569,6 +569,75 @@ func workerAsking(ctx context.Context, run *waveobj.Run) bool {
 	return asking
 }
 
+// failRunIfLeadGone ends an autonomous dag run that nothing can move any more: its lead's process is gone, no task
+// worker is live, and the engine has nothing of its own to do. The lead is relaunched while an automatic relaunch is
+// left, and the run fails once none is. Run 47ce2841's lead and workers all stopped while Arc stayed up, and the run
+// read executing for 17 hours with nobody told. A run whose Approvals go to the human is left to the human, who can
+// still relaunch its lead. A lead idle at its prompt is alive, so a run waiting on one is never touched.
+func failRunIfLeadGone(ctx context.Context, dagID string) {
+	g, err := wstore.GetDag(ctx, dagID)
+	if err != nil || g.Status == DagStatus_Done || g.Status == DagStatus_Cancelled {
+		return
+	}
+	run, err := wstore.GetRun(ctx, g.ChannelId, g.RunID)
+	if err != nil || run.DagORef != g.OID || jarvis.RunningPhaseIndex(*run) < 0 || !jarvis.EffectiveAutonomous(run, g) {
+		return
+	}
+	if !engineIdle(g) || anyWorkerLive(ctx, g) {
+		return
+	}
+	wakes.leadGone(ctx, g.ChannelId, g.RunID)
+}
+
+// engineIdle reports a dag the engine has nothing to do for by itself: no tree being prepared, no review, merge,
+// Verify, plan review, base Check or final stage under way, and no task it would dispatch next. A live worker is
+// anyWorkerLive's.
+func engineIdle(g *waveobj.TaskGroup) bool {
+	for i := range g.Tasks {
+		state := g.Tasks[i].State
+		if (taskInFlight(state) && !taskActive(state)) || state == TaskState_Verifying {
+			return false
+		}
+	}
+	if len(mergeReadyIDs(g)) > 0 || dagLanding(g.OID) || len(NextToSpawn(g)) > 0 || planReviewOpen(g) {
+		return false
+	}
+	if g.BaseCheck != nil && g.BaseCheck.State == BaseCheckState_Running {
+		return false
+	}
+	return g.Status != DagStatus_Finalizing || (g.Final != nil && finalTerminal(g.Final.State))
+}
+
+// dagLanding reports a merge or Verify of the dag holding its project checkout.
+func dagLanding(dagID string) bool {
+	landings.Lock()
+	defer landings.Unlock()
+	for _, l := range landings.byProject {
+		if l.dagID == dagID {
+			return true
+		}
+	}
+	return false
+}
+
+// anyWorkerLive reports a task whose worker's process runs or is still starting.
+func anyWorkerLive(ctx context.Context, g *waveobj.TaskGroup) bool {
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		if !taskActive(t.State) {
+			continue
+		}
+		run, err := wstore.GetRun(ctx, g.ChannelId, t.RunID)
+		if err != nil {
+			run = nil
+		}
+		if blockId, alive := workerBlockFn(ctx, run); alive || shellStuckStarting(blockId) {
+			return true
+		}
+	}
+	return false
+}
+
 // hungWake is the judgment line for a task that just stalled, or "" when its worker is waiting on an answer,
 // which belongs to the question queue. Every other stalled worker is the lead's: one whose process never
 // started, one whose process is gone while its task still runs (the exit path missed it), one idle at its

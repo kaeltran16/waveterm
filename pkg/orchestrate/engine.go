@@ -485,7 +485,12 @@ func Schedule(ctx context.Context, dagID string) error {
 	if g, err := wstore.GetDag(ctx, dagID); err == nil && g.Status != DagStatus_Cancelled {
 		retryCleanupDebt(ctx, g)
 	}
-	return runTick(ctx, dagID)
+	if err := runTick(ctx, dagID); err != nil {
+		return err
+	}
+	// after the tick, so a stalled task it retried or a task it dispatched counts as work
+	failRunIfLeadGone(ctx, dagID)
+	return nil
 }
 
 // closeLeadAfterSettle closes the lead tab a settled dag kept open, as a cancelled run's does (MaybeCloseOrchestratorLead

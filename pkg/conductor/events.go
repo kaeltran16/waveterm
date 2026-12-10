@@ -65,7 +65,7 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 	}
 	// arc lands a run held only by a busy or dirty checkout by itself, so the conductor's retry would run the chunk
 	// twice; its landed line comes when the checkout frees
-	if data.Event.Kind == waveobj.RunEventKindLandHeld && run.Land != nil && (run.Land.Busy || run.Land.Dirty) {
+	if data.Event.Kind == waveobj.RunEventKindLandHeld && heldByCheckout(data.Event) {
 		return
 	}
 	// a quick run on its own branch lands as any run does, and its land is its outcome
@@ -85,7 +85,8 @@ func noteRunEvent(ctx context.Context, ev wps.WaveEvent) {
 }
 
 // runOutcome is the line's outcome for a run event the conductor is woken for, "" for any other. A quick run with
-// no branch of its own has no land: its worker's complete is its end, and its worker's exit its failure.
+// no branch of its own has no land: its worker's complete is its end, and its worker's exit its failure. A lead that
+// exited ends any run: nothing else lands or fails it.
 func runOutcome(ev waveobj.RunEvent) string {
 	switch {
 	case ev.Kind == waveobj.RunEventKindLanded:
@@ -94,7 +95,7 @@ func runOutcome(ev waveobj.RunEvent) string {
 		return withReason("held", ev)
 	case ev.Kind == waveobj.RunEventKindPhaseComplete:
 		return "done"
-	case ev.Kind == waveobj.RunEventKindWorkerExited:
+	case ev.Kind == waveobj.RunEventKindWorkerExited || ev.Kind == waveobj.RunEventKindLeadExited:
 		return withReason("failed", ev)
 	case isCancel(ev.Kind):
 		return "cancelled"
@@ -102,8 +103,8 @@ func runOutcome(ev waveobj.RunEvent) string {
 	return ""
 }
 
-// quickOnly is an outcome only a quick run is woken for: an orchestrator run completes phases and its lead exits
-// too, and its land is its outcome.
+// quickOnly is an outcome only a quick run is woken for: an orchestrator run completes phases too, and its land is
+// its outcome.
 func quickOnly(kind string) bool {
 	return kind == waveobj.RunEventKindPhaseComplete || kind == waveobj.RunEventKindWorkerExited
 }
@@ -122,6 +123,21 @@ func withReason(outcome string, ev waveobj.RunEvent) string {
 		return outcome
 	}
 	return outcome + ": " + detail.Reason
+}
+
+// heldByCheckout reports a land hold made only by a busy or dirty checkout. It reads the event, not the run's
+// current land: a retry that starts before the event is handled has already cleared the run's flags.
+func heldByCheckout(ev waveobj.RunEvent) bool {
+	var detail struct {
+		Busy  bool `json:"busy"`
+		Dirty bool `json:"dirty"`
+	}
+	if len(ev.Detail) > 0 {
+		if err := json.Unmarshal(ev.Detail, &detail); err != nil {
+			log.Printf("conductor: %s detail of run %s: %v", ev.Kind, ev.RunID, err)
+		}
+	}
+	return detail.Busy || detail.Dirty
 }
 
 func isCancel(kind string) bool {
