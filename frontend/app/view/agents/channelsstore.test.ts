@@ -6,10 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const runChanges = vi.fn();
 const channelMessages = vi.fn();
+const getChannels = vi.fn();
 vi.mock("@/app/store/wshclientapi", () => ({
     RpcApi: {
         GetChannelRunChangesCommand: (...a: any[]) => runChanges(...a),
         GetChannelMessagesCommand: (...a: any[]) => channelMessages(...a),
+        GetChannelsCommand: (...a: any[]) => getChannels(...a),
         SetChannelReadCommand: async () => {},
     },
 }));
@@ -28,7 +30,9 @@ import {
     activeChannelMessagesAtom,
     activeChannelRunsAtom,
     activeChannelRunsForAtom,
+    channelMessagesAtom,
     loadActiveChannelStreams,
+    primeChannels,
     selectChannel,
 } from "./channelsstore";
 
@@ -38,6 +42,7 @@ const msg = (oid: string) => ({ oid }) as unknown as ChannelMessage;
 afterEach(() => {
     runChanges.mockReset();
     channelMessages.mockReset();
+    getChannels.mockReset();
     globalStore.set(activeChannelIdAtom, undefined);
     globalStore.set(activeChannelRunsAtom, []);
     globalStore.set(activeChannelMessagesAtom, []);
@@ -131,5 +136,22 @@ describe("selectChannel", () => {
         arrive({ runids: ["r1"], runs: [run("r1", 1, 10)] });
         await vi.waitFor(() => expect(globalStore.get(activeChannelRunsForAtom)).toBe("c-slow"));
         expect(globalStore.get(activeChannelRunsAtom)).toStrictEqual([run("r1", 1, 10)]);
+    });
+});
+
+describe("primeChannels", () => {
+    it("reads again only the messages of a channel whose version moved", async () => {
+        const ch = (oid: string, version: number) => ({ oid, version, createdts: 0 }) as Channel;
+        channelMessages.mockImplementation(async (_c, { channelid }) => ({ messages: [msg(`${channelid}-m`)] }));
+        getChannels.mockResolvedValue({ channels: [ch("p-a", 1), ch("p-b", 1)] });
+        await primeChannels();
+        channelMessages.mockClear();
+        channelMessages.mockResolvedValue({ messages: [msg("p-b-new")] });
+        getChannels.mockResolvedValue({ channels: [ch("p-a", 1), ch("p-b", 2)] });
+
+        await primeChannels();
+
+        expect(channelMessages.mock.calls.map((c) => c[1].channelid)).toStrictEqual(["p-b"]);
+        expect(globalStore.get(channelMessagesAtom)).toStrictEqual({ "p-a": [msg("p-a-m")], "p-b": [msg("p-b-new")] });
     });
 });

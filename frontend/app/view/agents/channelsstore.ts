@@ -68,22 +68,63 @@ export function runAtom(runId: string) {
 
 let loading = false;
 
-// one fetch per channel, no limit: the server's newest-messages window, the same one the active channel's
-// list has. A channel whose fetch fails keeps its previous list, so one failure does not blank the others.
-async function fetchChannelMessagesInto(list: Channel[]): Promise<void> {
-    const prev = globalStore.get(channelMessagesAtom);
-    const entries = await Promise.all(
-        list.map(async (c): Promise<[string, ChannelMessage[]]> => {
+// A cross-channel cache (each channel's messages here, every channel's runs in the palette) refreshes by channel
+// version: every message and run write bumps its channel's version (wstore bumpChannel), so a channel whose version
+// has not moved since the cache read it holds the same rows and is not read again. readAt maps a channel id to the
+// version it was read at.
+
+// the channels of list to read again, or null when list is exactly the channels readAt holds, each unmoved
+export function staleChannels(list: Channel[], readAt: ReadonlyMap<string, number>): Channel[] | null {
+    const stale = list.filter((c) => readAt.get(c.oid) !== c.version);
+    return stale.length === 0 && list.length === readAt.size ? null : stale;
+}
+
+export interface ChannelReads<T> {
+    fresh: Map<string, T>; // channel id -> what read returned, for each stale channel whose read succeeded
+    readAt: Map<string, number>; // the cache's next readAt: list's channels, less the stale ones whose read failed
+}
+
+// reads each stale channel, one request each. A failed read is logged and left out of both maps, so the cache keeps
+// the channel's previous rows (one bad request must not blank them) and reads it again next time.
+export async function readChannels<T>(
+    list: Channel[],
+    stale: Channel[],
+    what: string,
+    read: (c: Channel) => Promise<T>
+): Promise<ChannelReads<T>> {
+    const fresh = new Map<string, T>();
+    await Promise.all(
+        stale.map(async (c) => {
             try {
-                const rtn = await RpcApi.GetChannelMessagesCommand(TabRpcClient, { channelid: c.oid });
-                return [c.oid, rtn.messages ?? []];
+                fresh.set(c.oid, await read(c));
             } catch (err) {
-                console.error(`loading messages for channel ${c.oid} failed`, err);
-                return [c.oid, prev[c.oid] ?? []];
+                console.error(`loading ${what} for channel ${c.oid} failed`, err);
             }
         })
     );
-    globalStore.set(channelMessagesAtom, Object.fromEntries(entries));
+    const staleIds = new Set(stale.map((c) => c.oid));
+    const readAt = new Map(list.filter((c) => fresh.has(c.oid) || !staleIds.has(c.oid)).map((c) => [c.oid, c.version]));
+    return { fresh, readAt };
+}
+
+let messagesReadAt = new Map<string, number>();
+
+// the server's newest-messages window per channel, no limit: the same one the active channel's list has
+async function fetchChannelMessagesInto(list: Channel[]): Promise<void> {
+    const stale = staleChannels(list, messagesReadAt);
+    if (stale == null) {
+        return;
+    }
+    const reads = await readChannels(list, stale, "messages", async (c) => {
+        const rtn = await RpcApi.GetChannelMessagesCommand(TabRpcClient, { channelid: c.oid });
+        return rtn.messages ?? [];
+    });
+    const prev = globalStore.get(channelMessagesAtom);
+    globalStore.set(
+        channelMessagesAtom,
+        Object.fromEntries(list.map((c) => [c.oid, reads.fresh.get(c.oid) ?? prev[c.oid] ?? []]))
+    );
+    messagesReadAt = reads.readAt;
 }
 
 // fetch the channel list and each channel's messages into the snapshot atoms (channels sorted

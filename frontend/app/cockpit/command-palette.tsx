@@ -9,6 +9,7 @@
 // This is the ONE palette: a new findable kind is a new entry source here, never a second overlay or a
 // second shortcut. The rules live in the pure palette-*.ts modules; this file wires sources to them.
 
+import { popoverReveal } from "@/app/element/motiontokens";
 import { ModalShell } from "@/app/modals/modalshell";
 import { globalStore } from "@/app/store/jotaiStore";
 import { bindingsAtom } from "@/app/store/keybindings/store";
@@ -162,7 +163,9 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         }
     }, [open]);
 
-    // every project's runs: nothing else keeps them, so the palette fans out per open once channels are in
+    // every project's runs: nothing else keeps them. Each open re-primes the channel list above, and that new list
+    // reads the runs of each project whose channel version moved, which is how a run started since the last open
+    // gets listed
     useEffect(() => {
         if (open && channels != null) {
             fireAndForget(() => loadAllRuns(channels));
@@ -505,6 +508,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         <ModalShell
             open={open}
             onClose={editing ? editor.leaveDraft : close}
+            panelVariants={popoverReveal}
             className="flex h-[min(600px,80vh)] w-[min(820px,93vw)] flex-col"
         >
             {open && editor.draft != null ? (
