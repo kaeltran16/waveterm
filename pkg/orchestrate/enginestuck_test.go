@@ -7,6 +7,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -153,6 +154,61 @@ func TestAVerifyPastItsBoundIsReportedOnce(t *testing.T) {
 		t.Fatalf("the report changes no state: the Verify still owns the checkout, got %s", state)
 	}
 	verify.open()
+	await()
+}
+
+// A merge Verify that waited its turn behind another's is measured from when it started, not from its claim.
+func TestAVerifyIsNotOverdueForItsSlotWait(t *testing.T) {
+	clearWatchdogWork(t)
+	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, stillOpen})
+	f.setPlanCommands(t, verifyCmd, "")
+	f.finish(t, "t-0")
+	stubMerge(t, landedSha)
+	var spawned []string
+	stubSpawn(t, &spawned)
+	// the stub takes its turn as a real Verify does, then runs until opened
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	stubPlanCommand(t, func(ctx context.Context, _, _ string) error {
+		defer awaitVerifySlot(ctx, VerifyTimeout)()
+		started <- struct{}{}
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	await := awaitVerify(t)
+	const waited = time.Second
+	setWatchdogBounds(t, 5*time.Second, time.Hour, waited)
+	if !takeVerifySlot(context.Background(), backgroundWorkTimeout) {
+		t.Fatal("the Verify slot stayed held before the test")
+	}
+	held := true
+	var closeRelease sync.Once
+	// registered last, so it runs before the cleanups that wait for the stage: a failed test must not leave it blocked
+	t.Cleanup(func() {
+		if held {
+			releaseVerifySlot()
+		}
+		closeRelease.Do(func() { close(release) })
+	})
+
+	if err := Schedule(f.ctx, f.dagID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(waited + 100*time.Millisecond)
+	held = false
+	releaseVerifySlot()
+	select {
+	case <-started:
+	case <-time.After(backgroundWorkTimeout):
+		t.Fatal("the Verify never took the slot its holder released")
+	}
+	if l := overdueVerifies(); len(l) != 0 {
+		t.Fatalf("a Verify was reported overdue for its wait for the slot: %+v", l)
+	}
+	closeRelease.Do(func() { close(release) })
 	await()
 }
 

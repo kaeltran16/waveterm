@@ -34,10 +34,12 @@ var tickWait = watchdogInterval
 // holder, so a tick older than both is in a wait nothing ends.
 var tickOverdue = scheduleTickTimeout + SetupTimeout
 
-// verifyOverdue is how long a Verify may hold its project claim before it is reported stuck: its command is
-// killed at VerifyTimeout, and its result waits on the dag lock for one tick at most. A failed batch's bisect
-// runs Verify again under the same claim, so a slow one can be reported while it still works; the wake says
-// what was measured and the report changes no state.
+// verifyOverdue is how long a Verify may run in its project claim before it is reported stuck: its command is
+// killed at VerifyTimeout, and its result waits on the dag lock for one tick at most. It is measured from when the
+// command took its turn at the machine's Verify slot (startVerify's start hook), so a wait behind another Verify,
+// bounded by VerifyTimeout, never reads as stuck. A failed batch's bisect runs Verify again under the same claim,
+// each step measured from its own start, so a slow step can be reported while it still works; the wake says what
+// was measured and the report changes no state.
 var verifyOverdue = VerifyTimeout + scheduleTickTimeout
 
 // watchdogStatuses are the dag statuses worth a periodic tick: every nonterminal one. Stall detection

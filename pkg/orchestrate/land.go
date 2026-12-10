@@ -31,7 +31,9 @@ const (
 	LandState_Held    = "held"
 )
 
-// LandTimeout bounds one land: a re-run of Check and then Verify, each under VerifyTimeout, and the merge.
+// LandTimeout bounds one land: a re-run of Check and then Verify, each under VerifyTimeout, and the merge. The
+// Verify's wait for the machine's Verify slot fits inside it by construction: verifySlotBound cuts that wait to the
+// time left before this deadline less the Verify's own timeout.
 const LandTimeout = 2*VerifyTimeout + 5*time.Minute
 
 // landLocks keeps the automatic land after completion and a human's `wsh runs land` from merging one run twice.
@@ -337,9 +339,13 @@ func midMergeHold(run *waveobj.Run) string {
 	return "the landing tree " + run.LandPath + " is stopped mid-merge; finish or abort that merge there, then land again"
 }
 
+// removeLandingTree removes a landed run's tree and branch. A var so a test can hold the tree without timing a real
+// removal of a held directory.
+var removeLandingTree = RemoveRunWorktree
+
 // removeLandedTree drops a landed run's tree and branch; the evidence keeps the branch's tip, so neither is needed.
 func removeLandedTree(ctx context.Context, project, runID string) {
-	if err := RemoveRunWorktree(ctx, project, runID); err != nil {
+	if err := removeLandingTree(ctx, project, runID); err != nil {
 		log.Printf("run %s landed; removing its landing tree: %v; retrying until its lead lets go of it", runID, err)
 		go retryLandTreeRemoval(project, runID)
 	}
@@ -389,7 +395,7 @@ func retryLandTreeRemoval(project, runID string) {
 	var err error
 	for range landTreeRetryAttempts {
 		time.Sleep(landTreeRetryEvery)
-		if err = RemoveRunWorktree(context.Background(), project, runID); err == nil {
+		if err = removeLandingTree(context.Background(), project, runID); err == nil {
 			return
 		}
 	}
