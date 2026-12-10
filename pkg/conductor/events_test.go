@@ -114,8 +114,10 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		{"landed", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, map[string]any{"commit": "abc"}}}, `landed (chunk "Parser")`},
 		{"held", auto, orch, "Parser", &waveobj.RunLand{State: "held", Reason: "final stage failed"}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "final stage failed"}}}, `held: final stage failed (chunk "Parser")`},
 		// arc lands these by itself once the checkout frees, so a retry from the conductor would run the chunk twice
-		{"held on a busy checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Busy: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "project checkout is busy"}}}, ""},
-		{"held on a dirty checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Dirty: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty"}}}, ""},
+		{"held on a busy checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Busy: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "project checkout is busy", "busy": true}}}, ""},
+		{"held on a dirty checkout", auto, orch, "Parser", &waveobj.RunLand{State: "held", Dirty: true}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "checkout is dirty", "dirty": true}}}, ""},
+		// a land retry under way has already cleared the run's flags, so the hold is read from its event
+		{"busy hold read after its retry started", auto, orch, "Parser", &waveobj.RunLand{State: "pending"}, []ev{{waveobj.RunEventKindLandHeld, map[string]any{"reason": "project checkout is busy", "busy": true}}}, ""},
 		{"run without a chunk", auto, orch, "", nil, []ev{{waveobj.RunEventKindLanded, nil}}, `landed`},
 		{"cancelled dag run says it once", auto, orch, "Lexer", nil, []ev{
 			{waveobj.RunEventKindDagCancelled, map[string]any{"source": "cancel"}},
@@ -125,6 +127,7 @@ func TestRunOutcomesPostToTheConductor(t *testing.T) {
 		{"quick worker exited", auto, quick, "Docs", nil, []ev{{waveobj.RunEventKindWorkerExited, map[string]any{"reason": "worker exited before completing its phase"}}}, `failed: worker exited before completing its phase (chunk "Docs")`},
 		{"orchestrator phase completes", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindPhaseComplete, nil}}, ""},
 		{"orchestrator worker exit", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindWorkerExited, nil}}, ""},
+		{"orchestrator lead exited", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindLeadExited, map[string]any{"reason": "lead exited before submitting a plan"}}}, `failed: lead exited before submitting a plan (chunk "Parser")`},
 		{"an event the conductor is not woken for", auto, orch, "Parser", nil, []ev{{waveobj.RunEventKindTaskDone, nil}}, ""},
 		{"ordinary initiative", ordinary, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, nil}}, ""},
 		{"finished initiative", done, orch, "Parser", nil, []ev{{waveobj.RunEventKindLanded, nil}}, ""},

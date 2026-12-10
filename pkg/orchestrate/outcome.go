@@ -284,6 +284,40 @@ func failRunningPhase(ctx context.Context, channelId, runId string, owns func(wo
 	return failed, mode, err
 }
 
+// leadGoneNote is why a dag run whose lead is gone, with no worker live, stopped.
+const leadGoneNote = "lead is gone and no task worker is live"
+
+// failLeadGoneRun fails a dag run's running phase for a lead that is gone (failRunIfLeadGone), which failRunningPhase
+// leaves to the dag. leadTab is the lead tab judged gone. Decided under the update: a completion that lands first,
+// or a relaunch that replaced the lead's tab, wins. The dag is left as it is: nothing runs on it, and the watchdog
+// only re-checks a run that is still going.
+func failLeadGoneRun(ctx context.Context, channelId, runId, leadTab string) error {
+	failed := false
+	err := wstore.UpdateRun(ctx, channelId, runId, func(cur *waveobj.Run) error {
+		failed = false
+		if cur.DagORef == "" || RunTabID(cur) != leadTab {
+			return nil
+		}
+		i := jarvis.RunningPhaseIndex(*cur)
+		if i < 0 || (cur.Status != jarvis.RunStatus_Executing && cur.Status != jarvis.RunStatus_Planning) {
+			return nil
+		}
+		updated, ferr := jarvis.FailPhase(*cur, i, time.Now().UnixMilli())
+		if ferr != nil {
+			return ferr
+		}
+		*cur = updated
+		failed = true
+		return nil
+	})
+	if err != nil || !failed {
+		return err
+	}
+	appendRunEvent(ctx, channelId, runId, waveobj.RunEventKindLeadExited, nil, map[string]any{"reason": leadGoneNote})
+	sendRunUpdates(channelId, runId)
+	return nil
+}
+
 func sendRunUpdates(channelId, runId string) {
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Run, runId))
 	wcore.SendWaveObjUpdate(waveobj.MakeORef(waveobj.OType_Channel, channelId))

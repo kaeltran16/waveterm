@@ -136,6 +136,8 @@ type runWake struct {
 	// autoRelaunches counts the engine's own relaunches of an autonomous run's lead; autoRelaunching is one in flight.
 	autoRelaunches  int
 	autoRelaunching bool
+	// relaunchFailed is the last automatic relaunch's failure; a run whose lead is then still gone is failed.
+	relaunchFailed bool
 	// held is why a wake is held for a lead not at its prompt, as last logged; "" once the lead can take one.
 	held string
 }
@@ -652,13 +654,45 @@ func (w *waker) autoRelaunchLocked(ctx context.Context, runId string, rw *runWak
 func (w *waker) autoRelaunched(ctx context.Context, channelId, runId string, err error) {
 	w.lock.Lock()
 	defer w.lock.Unlock()
-	w.runLocked(channelId, runId).autoRelaunching = false
+	rw := w.runLocked(channelId, runId)
+	rw.autoRelaunching, rw.relaunchFailed = false, err != nil
 	if err == nil {
 		return
 	}
 	log.Printf("run %s: automatic lead relaunch failed: %v", runId, err)
 	for oref, p := range leadAsks(runId) {
 		forwardAskToUser(ctx, oref, p, leadLaunchFailedNote+": "+err.Error())
+	}
+}
+
+// leadGone handles an autonomous run whose lead's process is gone with nothing else left to move the run
+// (failRunIfLeadGone): it relaunches the lead through the same path a failed wake takes, and fails the run once no
+// relaunch is left or the last one failed. A lead being started, or just started and not yet up, is not gone. The
+// waker lock is held through the fail, so no relaunch can start in between.
+func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	rw := w.runLocked(channelId, runId)
+	if rw.launching || rw.autoRelaunching {
+		return
+	}
+	st := leadStateFn(ctx, channelId, runId)
+	if st.Alive || st.NoLead || (st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds()) {
+		return
+	}
+	if !rw.relaunchFailed {
+		if !rw.dead {
+			// noticed here rather than on a wake: marks the lead down and relaunches it when it can
+			w.leadDiedLocked(ctx, runId, rw, leadNotRunningNote)
+		} else {
+			w.autoRelaunchLocked(ctx, runId, rw)
+		}
+		if rw.autoRelaunching {
+			return
+		}
+	}
+	if err := failLeadGoneRun(ctx, channelId, runId, st.TabId); err != nil {
+		log.Printf("run %s: failing the run whose lead is gone: %v", runId, err)
 	}
 }
 

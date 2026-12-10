@@ -130,7 +130,8 @@ const (
 	// resolve-merge, while the automatic path refuses every tick for a reason only the server log holds.
 	RunEventKindMergeHeld = "merge-held"
 
-	// land-held: the merge of a finished run's branch back into its base was held ("reason"). Each attempt
+	// land-held: the merge of a finished run's branch back into its base was held ("reason", and "busy" and
+	// "dirty" as the hold's RunLand flags had them, since a retry clears the run's own). Each attempt
 	// records one, so a retry that is held again shows its new reason.
 	RunEventKindLandHeld = "land-held"
 

@@ -90,7 +90,7 @@ func landRunLocked(ctx context.Context, channelID, runID string, force bool) (*w
 	}
 	switch land.State {
 	case LandState_Held:
-		appendRunEvent(ctx, channelID, runID, waveobj.RunEventKindLandHeld, nil, map[string]any{"reason": land.Reason})
+		appendRunEvent(ctx, channelID, runID, waveobj.RunEventKindLandHeld, nil, map[string]any{"reason": land.Reason, "busy": land.Busy, "dirty": land.Dirty})
 	case LandState_Landed:
 		appendRunEvent(ctx, channelID, runID, waveobj.RunEventKindLanded, nil, map[string]any{"commit": land.Commit, "title": landedTitle(ctx, run, g, land.Commit)})
 	}

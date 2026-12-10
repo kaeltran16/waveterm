@@ -100,6 +100,11 @@ func (f *mergeFixture) assertHeld(t *testing.T, land *waveobj.RunLand, head, wan
 	if n := countEvents(t, f.ctx, f.channel, f.ownerID, waveobj.RunEventKindLandHeld); n != 1 {
 		t.Fatalf("%d land-held events, want 1", n)
 	}
+	// the conductor decides whether to wake from the event, not the run's land a retry may have cleared
+	detail := firstEventDetail(t, f.ctx, f.channel, f.ownerID, waveobj.RunEventKindLandHeld)
+	if detail["busy"] != land.Busy || detail["dirty"] != land.Dirty {
+		t.Fatalf("land-held detail = %v, want busy %v dirty %v", detail, land.Busy, land.Dirty)
+	}
 	if got := gitCmd(t, f.project, "rev-parse", "main"); got != head {
 		t.Fatalf("main moved from %s to %s", head, got)
 	}
