@@ -29,6 +29,12 @@ var fakeGit struct {
 	err  error
 }
 
+// testGitTimeout replaces gitTimeout for this package's tests. Each budgeted call is 2-6 git process starts,
+// about 0.2s apiece here when idle, and the package's parallel tests start them beside other test processes:
+// under that load one call outran 10s. These tests check what git answers, not the budget (the hang tests set
+// their own deadline), and a hung git still fails well inside go test's own timeout.
+const testGitTimeout = time.Minute
+
 func TestMain(m *testing.M) {
 	if hang := os.Getenv(fakeGitHangEnv); hang != "" {
 		runFakeGit(hang, os.Args[1:])
@@ -38,6 +44,7 @@ func TestMain(m *testing.M) {
 	os.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", n), "maintenance.auto")
 	os.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", n), "false")
 	os.Setenv("GIT_CONFIG_COUNT", strconv.Itoa(n+1))
+	gitTimeout = testGitTimeout
 	code := m.Run()
 	for _, dir := range []string{fakeGit.dir, repoTemplates.root} {
 		if dir == "" {

@@ -22,7 +22,8 @@ import (
 	"unicode/utf8"
 )
 
-const gitTimeout = 10 * time.Second
+// a var only so the package's tests can widen it (TestMain); production never changes it
+var gitTimeout = 10 * time.Second
 
 type Changes struct {
 	Branch  string
