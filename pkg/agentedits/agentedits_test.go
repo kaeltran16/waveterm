@@ -4,6 +4,7 @@
 package agentedits
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -522,5 +523,57 @@ func TestSubagentTranscripts(t *testing.T) {
 	want := []string{s.subagent("agent-a.jsonl"), s.subagent("agent-b.jsonl")}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, %v; want %v", got, err, want)
+	}
+}
+
+// a file is the agent's Bash write when it was last modified while one of its Bash calls ran
+func TestShellWritesClaimsFilesModifiedDuringBash(t *testing.T) {
+	s := newSession(t)
+	for p, c := range map[string]string{"a.txt": "a\n", "b.txt": "b\n", "c.txt": "c\n"} {
+		if err := os.WriteFile(s.abs(p), []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitOut(t, s.repo, "init", "-q", "-b", "main")
+	gitOut(t, s.repo, "add", "-A")
+	gitOut(t, s.repo, "commit", "-q", "-m", "init")
+	anchor := gitOut(t, s.repo, "rev-parse", "HEAD")
+	writeLines(t, s.transcript,
+		call(t, 2, s.repo, "w1", "Write", write(s.abs("a.txt"), "a1\n")),
+		[]string{toolUse(t, 10, s.repo, "b1", "Bash", map[string]any{"command": "sed -i ..."}), toolResult(t, 20, s.repo, "b1", false)},
+	)
+	// a.txt rewritten by the Bash call after its Write, b.txt and new.txt written only by it, c.txt by someone after it
+	for p, w := range map[string]struct {
+		content string
+		sec     int
+	}{"a.txt": {"a2\n", 15}, "b.txt": {"b2\n", 12}, "new.txt": {"n\n", 11}, "c.txt": {"c2\n", 30}} {
+		if err := os.WriteFile(s.abs(p), []byte(w.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		mt := t0.Add(time.Duration(w.sec) * time.Second)
+		if err := os.Chtimes(s.abs(p), mt, mt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx := context.Background()
+	base, closeBase := BaseReader(ctx, s.repo, anchor)
+	defer closeBase()
+	worktree := WorktreeReader(s.repo)
+	l, files := replay(t, s, base, worktree)
+	paths, err := ChangedPaths(ctx, s.repo, anchor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ShellWrites(l, s.repo, files, paths, base, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []File{
+		{Path: "a.txt", Pre: []byte("a\n"), PreExists: true, Post: []byte("a2\n"), PostExists: true, Flag: Shell},
+		{Path: "b.txt", Pre: []byte("b\n"), PreExists: true, Post: []byte("b2\n"), PostExists: true, Flag: Shell},
+		{Path: "new.txt", Post: []byte("n\n"), PostExists: true, Flag: Shell},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
 }

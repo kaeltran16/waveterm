@@ -56,6 +56,25 @@ func git(ctx context.Context, dir string, env []string, stdin io.Reader, args ..
 	return string(out), nil
 }
 
+// ChangedPaths lists the repo-relative paths that differ between rev and the working tree, untracked files included.
+func ChangedPaths(ctx context.Context, repoRoot, rev string) ([]string, error) {
+	tracked, err := git(ctx, repoRoot, nil, nil, "diff", "--name-only", "-z", "--no-renames", rev)
+	if err != nil {
+		return nil, err
+	}
+	untracked, err := git(ctx, repoRoot, nil, nil, "ls-files", "--others", "--exclude-standard", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range strings.Split(tracked+untracked, "\x00") {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 // CheckoutOf reads dir's repository: ErrNotRepo outside one, ErrNoCommits on an unborn HEAD.
 func CheckoutOf(ctx context.Context, dir string) (Checkout, error) {
 	out, err := git(ctx, dir, nil, nil, "rev-parse", "--show-toplevel", "--show-prefix", "HEAD")

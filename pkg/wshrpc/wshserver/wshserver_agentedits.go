@@ -226,7 +226,7 @@ func noEdits(l *agentedits.Log) *wshrpc.CommandGitAgentEditsRtnData {
 }
 
 func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l *agentedits.Log) (*wshrpc.CommandGitAgentEditsRtnData, error) {
-	if l.EditCalls == 0 {
+	if l.EditCalls == 0 && l.BashCalls == 0 {
 		return noEdits(l), nil
 	}
 	// CommitBefore answers "" for no anchor; HEAD then stands in for the session start
@@ -239,7 +239,14 @@ func buildAgentEdits(ctx context.Context, cwd string, co agentedits.Checkout, l 
 		return nil, err
 	}
 	base, closeBase := agentedits.BaseReader(ctx, co.Root, anchor)
-	files, err := agentedits.Replay(l, co.Root, spell, base, agentedits.WorktreeReader(co.Root))
+	worktree := agentedits.WorktreeReader(co.Root)
+	files, err := agentedits.Replay(l, co.Root, spell, base, worktree)
+	if err == nil && l.BashCalls > 0 {
+		var paths []string
+		if paths, err = agentedits.ChangedPaths(ctx, co.Root, anchor); err == nil {
+			files, err = agentedits.ShellWrites(l, co.Root, files, paths, base, worktree)
+		}
+	}
 	if cerr := closeBase(); err == nil && cerr != nil {
 		err = cerr
 	}

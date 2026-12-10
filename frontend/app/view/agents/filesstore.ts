@@ -43,7 +43,7 @@ export interface FilesState {
     edits?: EditsFacts;
 }
 
-export type EditFlag = "approximate" | "outside";
+export type EditFlag = "approximate" | "outside" | "shell";
 
 export interface EditsFacts {
     // by cwd-relative path, the form the change list uses; an unflagged file is absent
@@ -133,7 +133,7 @@ async function resolveEdits(
     );
     const flags: Record<string, EditFlag> = {};
     for (const f of r.files ?? []) {
-        if (f.flag === "approximate" || f.flag === "outside") {
+        if (f.flag === "approximate" || f.flag === "outside" || f.flag === "shell") {
             flags[f.path] = f.flag;
         }
     }

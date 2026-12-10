@@ -117,6 +117,11 @@ const EDIT_FLAG_MARK: Record<EditFlag, { label: string; title: string; className
         title: "Changed outside this agent between its edits: shown as the file is now",
         className: "border-warning/25 bg-warning/12 text-warning",
     },
+    shell: {
+        label: "shell",
+        title: "Last changed while one of the agent's Bash commands ran: shown as the file is now, from the session-start commit, so another writer's changes in that time show too",
+        className: "border-edge-mid bg-surface-raised text-muted",
+    },
 };
 
 function EditFlagMark({ flag }: { flag: EditFlag | undefined }) {

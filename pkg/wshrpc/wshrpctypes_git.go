@@ -257,7 +257,7 @@ type CommandGitAgentEditsData struct {
 
 type GitAgentEditFile struct {
 	Path string `json:"path"`           // cwd-relative, forward slashes
-	Flag string `json:"flag,omitempty"` // "" | "approximate" | "outside"
+	Flag string `json:"flag,omitempty"` // "" | "approximate" | "outside" | "shell"
 }
 
 // Base and End are synthetic commits (B and H) rebuilt from the agent's transcript, so the Diff surface

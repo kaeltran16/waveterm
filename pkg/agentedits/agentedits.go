@@ -28,6 +28,7 @@ type Flag string
 const (
 	Approximate Flag = "approximate" // no file-history record: the pre-image is the base content
 	Outside     Flag = "outside"     // an edit could not apply: something else changed the file
+	Shell       Flag = "shell"       // last written during one of the agent's Bash calls: the post-image is the file now
 )
 
 const (
@@ -50,6 +51,7 @@ type Log struct {
 
 	backupDir string            // <file-history>/<sessionId>
 	calls     []editCall        // successful calls, in timestamp order
+	bash      []span            // finished Bash calls, from their tool_use to their tool_result
 	pre       map[string]backup // earliest backup per absolute slash path (pathKey)
 }
 
@@ -70,6 +72,8 @@ type backup struct {
 	name    *string // nil: the file did not exist
 	version int
 }
+
+type span struct{ from, to time.Time }
 
 type editOp struct {
 	OldString  string `json:"old_string"`
@@ -238,12 +242,17 @@ type fileState struct {
 	rawPre     []backup
 	preSeen    map[backupKey]bool
 	uses       []pending
-	seen       map[string]bool // tool_use ids already taken
-	results    map[string]bool // tool_use_id -> is_error
+	seen       map[string]bool    // tool_use ids already taken
+	results    map[string]outcome // tool_use_id -> its result
+}
+
+type outcome struct {
+	isErr bool
+	at    time.Time
 }
 
 func newFileState() *fileState {
-	return &fileState{preSeen: map[backupKey]bool{}, seen: map[string]bool{}, results: map[string]bool{}}
+	return &fileState{preSeen: map[backupKey]bool{}, seen: map[string]bool{}, results: map[string]outcome{}}
 }
 
 func (s *fileState) read(file string, parent bool) error {
@@ -339,7 +348,7 @@ func (s *fileState) take(rec *record, parent bool) {
 				s.seen[b.ID] = true
 				s.uses = append(s.uses, pending{id: b.ID, name: b.Name, in: editInput(b), cwd: s.cwd, ts: s.last})
 			case rec.Type == "user" && b.Type == "tool_result":
-				s.results[b.ToolUseID] = b.IsError
+				s.results[b.ToolUseID] = outcome{isErr: b.IsError, at: s.last}
 			}
 		}
 	}
@@ -408,8 +417,13 @@ func resolve(backupDir string, files []*fileState) *Log {
 	}
 	// a Bash call counts even when it failed or is still running: either may have changed files
 	for _, u := range uses {
-		if u.name == toolBash {
-			l.BashCalls++
+		if u.name != toolBash {
+			continue
+		}
+		l.BashCalls++
+		// a running call's span is known once its result is recorded, which grows the transcript and reparses it
+		if o, done := result(files, u.id); done {
+			l.bash = append(l.bash, span{from: u.ts, to: o.at})
 		}
 	}
 	sort.SliceStable(uses, func(i, j int) bool { return uses[i].ts.Before(uses[j].ts) })
@@ -417,7 +431,7 @@ func resolve(backupDir string, files []*fileState) *Log {
 		if u.in == nil {
 			continue
 		}
-		if isErr, done := result(files, u.id); !done || isErr {
+		if o, done := result(files, u.id); !done || o.isErr {
 			continue
 		}
 		cwd := u.cwd
@@ -440,13 +454,13 @@ func resolve(backupDir string, files []*fileState) *Log {
 }
 
 // result is a tool_use's outcome as the last file to record it says, as one pass over the files in order leaves it.
-func result(files []*fileState, id string) (isErr, done bool) {
+func result(files []*fileState, id string) (outcome, bool) {
 	for i := len(files) - 1; i >= 0; i-- {
-		if isErr, ok := files[i].results[id]; ok {
-			return isErr, true
+		if o, ok := files[i].results[id]; ok {
+			return o, true
 		}
 	}
-	return false, false
+	return outcome{}, false
 }
 
 // absPath makes a recorded path absolute against cwd, with forward slashes.
@@ -578,6 +592,52 @@ func Replay(l *Log, repoRoot string, spell func(string) string, base, worktree R
 		}
 	}
 	return out, nil
+}
+
+// ShellWrites adds what the agent's Bash calls wrote (sed -i, a heredoc, a formatter), which leave no Edit/Write call
+// to replay: each changed path (repo-relative, the files differing from the session start) last modified during one
+// of those calls. Its post-image is the file now, so a file another writer touched in the same span is claimed too,
+// and the flag says so. A file deleted by a Bash call has no modified time and is not found.
+func ShellWrites(l *Log, repoRoot string, files []File, changed []string, base, worktree Reader) ([]File, error) {
+	if len(l.bash) == 0 {
+		return files, nil
+	}
+	at := make(map[string]int, len(files))
+	for i, f := range files {
+		at[pathKey(f.Path)] = i
+	}
+	for _, rel := range changed {
+		fi, err := os.Stat(filepath.Join(repoRoot, filepath.FromSlash(rel)))
+		if err != nil || !l.duringBash(fi.ModTime()) {
+			continue
+		}
+		content, ok, err := worktree(rel)
+		if err != nil {
+			return nil, fmt.Errorf("reading %s from the working tree: %w", rel, err)
+		}
+		i, replayed := at[pathKey(rel)]
+		if !replayed {
+			f := File{Path: rel}
+			if err := l.preImage(&f, pathKey(absPath(rel, repoRoot)), base); err != nil {
+				return nil, err
+			}
+			files = append(files, f)
+			i = len(files) - 1
+			at[pathKey(rel)] = i
+		}
+		files[i].Post, files[i].PostExists, files[i].Flag = content, ok, Shell
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	return files, nil
+}
+
+func (l *Log) duringBash(t time.Time) bool {
+	for _, s := range l.bash {
+		if !t.Before(s.from) && !t.After(s.to) {
+			return true
+		}
+	}
+	return false
 }
 
 func (l *Log) replayFile(rel, key string, calls []editCall, base, worktree Reader) (File, error) {
