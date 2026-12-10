@@ -94,10 +94,10 @@ func RestartSession(ctx context.Context, tabId, prompt string) error {
 		if transcript := block.Meta.GetString(waveobj.MetaKey_AgentTranscriptPath, ""); transcript != "" {
 			replacedTranscripts.Store(block.OID, transcript)
 		}
+		// the stop marks the replaced process's exit to be absorbed
 		if err := stopLocked(ctx, tabId, false); err != nil {
 			return err
 		}
-		absorbExit[block.OID] = true
 	}
 	env := waveobj.MetaMapType{waveobj.MetaKey_CmdEnv: longCacheEnv(block.Meta)}
 	if err := admitAndStart(ctx, tabId, block, args, env); err != nil {

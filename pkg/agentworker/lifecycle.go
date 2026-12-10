@@ -9,8 +9,11 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/agentask"
+	"github.com/wavetermdev/waveterm/pkg/agentctl"
 	"github.com/wavetermdev/waveterm/pkg/agentmsg"
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
@@ -60,8 +63,8 @@ var (
 	// running. The task's finish opens the turn that answers, and that turn may report no working status of its own,
 	// so the worker's next idle ends a turn too.
 	standingBy = map[string]int64{}
-	// absorbExit marks a block whose process RestartSession replaced: the replaced process's exit, heard after the new
-	// session is armed, must not disarm it. Taken by that one exit.
+	// absorbExit marks a block whose running process a stop ended: that process's exit can be heard after a resume or
+	// a restart re-armed the block, and must not disarm the new session. Taken by that one exit.
 	absorbExit = map[string]bool{}
 )
 
@@ -77,10 +80,10 @@ var (
 	goSettle      = func(settle func()) { go settle() }
 )
 
-// StoppedParentNotice, when set (by pkg/conductor, which imports this package), is offered a worker's notice whose
-// parent has no process, before it is held: true means the parent took it as owed and restarts for it. Called under
-// lifeMu, so it must not resume the parent itself.
-var StoppedParentNotice func(ctx context.Context, parentTabId, notice string) bool
+// ConductorNotice, when set (by pkg/conductor, which imports this package), is offered every worker's notice before
+// it is typed or held: true means the parent is a conductor that took it as owed, to restart for it or type it once
+// its session takes text, which a booting one does not. Called under lifeMu, so it must not resume the parent itself.
+var ConductorNotice func(ctx context.Context, parentTabId, notice string) bool
 
 // WorkFinished, when set (by pkg/conductor), reports a worker whose parent has settled the work it was started for,
 // so the stopped sweep closes its tab without waiting out stoppedTabTTL. Called under lifeMu.
@@ -211,9 +214,10 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	notifyParentLocked(ctx, tab, block, false)
 }
 
-// notifyParentLocked clears a worker's owed notice and sends it to its parent, holds it for a parent with no process,
-// or raises it as an orphan when the parent is gone, then stops the worker; a held one stays until its notice goes
-// out, unless its process exited, which exited says. The exited notice tells the parent the turn never ended.
+// notifyParentLocked clears a worker's owed notice and sends it to its parent, a conductor's through ConductorNotice,
+// holds it for a parent with no process or with a prompt open, or raises it as an orphan when the parent is gone, then
+// stops the worker; a held one stays until its notice goes out, unless its process exited, which exited says. The
+// exited notice tells the parent the turn never ended.
 func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, exited bool) {
 	if err := SetNoticeOwed(ctx, block.OID, false); err != nil {
 		logErr("clearing the owed notice of worker %s: %v", tab.OID, err)
@@ -233,18 +237,18 @@ func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 		outcome = jarvis.WorkerEnd_Exited
 	}
 	endedLocked(ctx, tab, block, outcome)
-	if !agentLive(parentTab.OID, parentBlock) {
-		if StoppedParentNotice == nil || !StoppedParentNotice(ctx, parentTab.OID, notice) {
-			held := waveobj.MetaMapType{MetaNoticeHeld: true, metaNoticeExited: exited}
-			if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, block.OID), held, false); err != nil {
-				logErr("holding the notice of worker %s: %v", tab.OID, err)
-			}
-			if !exited {
-				return
-			}
-		}
-	} else {
+	switch {
+	case ConductorNotice != nil && ConductorNotice(ctx, parentTab.OID, notice):
+	case agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock):
 		deliverNotice(parentBlock, notice)
+	default:
+		held := waveobj.MetaMapType{MetaNoticeHeld: true, metaNoticeExited: exited}
+		if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, block.OID), held, false); err != nil {
+			logErr("holding the notice of worker %s: %v", tab.OID, err)
+		}
+		if !exited {
+			return
+		}
 	}
 	// a parent just handed a turn re-checks at that turn's end
 	if err := stopLocked(ctx, tab.OID, false); err != nil {
@@ -267,9 +271,12 @@ func endedLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, ou
 	WorkerEnded(ctx, tab, outcome, turnAnswer(tab, block))
 }
 
-// deliverHeldLocked hands a parent whose agent runs every notice held for it, and stops each of those workers that
-// still runs and is idle.
+// deliverHeldLocked hands a parent whose agent runs every notice held for it, unless a prompt is open in it, and stops
+// each of those workers that still runs and is idle.
 func deliverHeldLocked(ctx context.Context, parentTabId, parentBlock string) {
+	if promptOpen(parentTabId, parentBlock) {
+		return
+	}
 	for _, child := range childTabs(ctx, parentTabId) {
 		blockId := child.BlockIds[0]
 		block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
@@ -280,7 +287,10 @@ func deliverHeldLocked(ctx context.Context, parentTabId, parentBlock string) {
 			logErr("clearing the held notice of worker %s: %v", child.OID, err)
 			continue
 		}
-		deliverNotice(parentBlock, workerNotice(child, block.Meta.GetBool(metaNoticeExited, false)))
+		notice := workerNotice(child, block.Meta.GetBool(metaNoticeExited, false))
+		if ConductorNotice == nil || !ConductorNotice(ctx, parentTabId, notice) {
+			deliverNotice(parentBlock, notice)
+		}
 		if idleAndStoppable(child, block) {
 			if err := stopLocked(ctx, child.OID, false); err != nil {
 				logErr("stopping worker %s after its held notice: %v", child.OID, err)
@@ -298,13 +308,20 @@ func StopWorker(ctx context.Context, tabId string) error {
 }
 
 func stopLocked(ctx context.Context, tabId string, recheckParent bool) error {
+	_, blockId := loadTab(ctx, tabId)
+	running := blockId != "" && shellRunning(blockId)
 	if err := jarvis.StopRunWorker(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
 		return fmt.Errorf("stopping worker %s: %w", tabId, err)
 	}
+	if running {
+		absorbExit[blockId] = true
+	}
 	// a turn cut off here never ends, so a resume's first working report must open a fresh one, or its settle takes
-	// the dead turn's text as its answer; endedTurns stays, so a settle already waiting on an answer still delivers
-	if _, blockId := loadTab(ctx, tabId); blockId != "" {
+	// the dead turn's text as its answer; endedTurns stays, so a settle already waiting on an answer still delivers.
+	// the stop kills its tasks too, and its exit is absorbed before onAgentExit would drop the stand-by
+	if blockId != "" {
 		delete(openTurns, blockId)
+		delete(standingBy, blockId)
 	}
 	if recheckParent {
 		recheckParentLocked(ctx, tabId)
@@ -349,7 +366,8 @@ func BackgroundEndedSilently(ctx context.Context, tabId string) {
 
 // onAgentExit disarms a worker whose process exited on its own, so a terminal remount never replays its first prompt;
 // one that owes its notice (a failed launch, a crash) tells its parent it exited, since no turn end will settle it.
-// A block already disarmed was stopped here, and that stop settled its parent.
+// The exit of a process a stop here ended is absorbed: that stop settled its parent, and a resume may have re-armed
+// the block since.
 func onAgentExit(ctx context.Context, tabId, blockId string) {
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
@@ -357,6 +375,8 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 		delete(absorbExit, blockId)
 		return
 	}
+	// this process has exited, so a stop below has no exit left to absorb
+	defer delete(absorbExit, blockId)
 	// its tasks died with it
 	delete(standingBy, blockId)
 	tab, _ := loadTab(ctx, tabId)
@@ -496,19 +516,24 @@ func closeWorkerBlocker(ctx context.Context, tabId string) string {
 
 var errTabViewed = errors.New("the user is viewing its tab")
 
-// deleteWorkerTab closes a worker's tab, unless the user is looking at it (the boot sweep keeps the active tab too).
+// viewedTab is the tab the Agent surface shows. The cockpit shows agents in place and never moves the workspace's
+// active tab, so it reports its focus here; memory only, since a restarted wavesrv hears it again on the next focus.
+var viewedTab atomic.Value
+
+// SetViewedTab records the tab the Agent surface shows, "" for none.
+func SetViewedTab(tabId string) {
+	viewedTab.Store(tabId)
+}
+
+// deleteWorkerTab closes a worker's tab, unless the user is looking at it.
 // Called under resumeMu and outside lifeMu, which the tab close hook takes.
 func deleteWorkerTab(ctx context.Context, tabId string) error {
+	if viewed, _ := viewedTab.Load().(string); viewed == tabId {
+		return fmt.Errorf("worker %s stays open: %w", tabId, errTabViewed)
+	}
 	workspaceId, err := wstore.DBFindWorkspaceForTabId(ctx, tabId)
 	if err != nil {
 		return fmt.Errorf("finding the workspace of worker %s: %w", tabId, err)
-	}
-	ws, err := wstore.DBGet[*waveobj.Workspace](ctx, workspaceId)
-	if err != nil || ws == nil {
-		return fmt.Errorf("loading workspace %s of worker %s: %v", workspaceId, tabId, err)
-	}
-	if ws.ActiveTabId == tabId {
-		return fmt.Errorf("worker %s stays open: %w", tabId, errTabViewed)
 	}
 	if _, err := wcore.DeleteTab(ctx, workspaceId, tabId, false); err != nil {
 		return fmt.Errorf("closing worker %s: %w", tabId, err)
@@ -612,6 +637,19 @@ func childTabs(ctx context.Context, tabId string) []*waveobj.Tab {
 // to a shell, where a typed notice would run as a command.
 func agentLive(tabId, blockId string) bool {
 	return shellRunning(blockId) && !orchestrate.LatestAgentStatus(blockId, tabId).Ended
+}
+
+// promptOpen reports a permission prompt, dialog or question open in an agent with no mod stream to take text past
+// it: a typed notice's Enter would answer it. The check `wsh agents send` makes (agentsState).
+func promptOpen(tabId, blockId string) bool {
+	if agentctl.Has(blockId) {
+		return false
+	}
+	if _, asking := agentask.GlobalRegistry.Get(waveobj.MakeORef(waveobj.OType_Block, blockId).String()); asking {
+		return true
+	}
+	state := orchestrate.LatestAgentStatus(blockId, tabId).State
+	return state == baseds.AgentState_Asking || state == baseds.AgentState_Waiting
 }
 
 // resolveAgent is the tab and agent block a status names, by block or by tab; a nil tab when either is gone.

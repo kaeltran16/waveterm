@@ -195,6 +195,69 @@ func TestRestartSessionStartsANewSessionInTheSameTab(t *testing.T) {
 	}
 }
 
+// a resume can re-arm a block before the exit of the process that ended it is heard; that late exit is not the resumed
+// session's, and its own exit after it still disarms the block
+func TestResumedSessionOutlivesItsOldProcesssLateExit(t *testing.T) {
+	cases := []struct {
+		name      string
+		conductor bool
+		stopped   bool // stopped by Arc, else its process exited on its own
+	}{
+		{"worker stopped by Arc", false, true},
+		{"conductor stopped by Arc", true, true},
+		{"worker that exited on its own", false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolateGate(t)
+			f := fakeLife(t)
+			stubStart(t, nil)
+			resumeFn := ResumeWorker
+			var tabId, blockId string
+			if c.conductor {
+				resumeFn = ResumeSession
+				tabId, blockId = seedSession(t, f, true)
+			} else {
+				tabId, blockId = seedWorker(t,
+					waveobj.MetaMapType{metaTabHarness: "claude", MetaParentTab: "parent-tab"},
+					waveobj.MetaMapType{
+						waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd,
+						waveobj.MetaKey_CmdCwd:     t.TempDir(),
+						MetaSessionId:              "sess-1",
+						"agent:baseargs":           []string{"--model", "opus"},
+					})
+				f.running[blockId] = true
+			}
+			t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId}) })
+
+			if c.stopped {
+				if err := StopWorker(context.Background(), tabId); err != nil {
+					t.Fatalf("StopWorker: %v", err)
+				}
+			} else {
+				jarvis.AgentExitHook(context.Background(), tabId, blockId)
+			}
+			if armed(t, blockId) {
+				t.Fatal("the ended session is still armed")
+			}
+			if err := resumeFn(context.Background(), tabId, "a line"); err != nil {
+				t.Fatalf("resume: %v", err)
+			}
+			if c.stopped {
+				// the stopped process's exit, heard after the re-arm
+				jarvis.AgentExitHook(context.Background(), tabId, blockId)
+				if !armed(t, blockId) {
+					t.Fatal("the stopped process's late exit disarmed the resumed session")
+				}
+			}
+			jarvis.AgentExitHook(context.Background(), tabId, blockId)
+			if armed(t, blockId) {
+				t.Error("the resumed session's own exit left its block armed")
+			}
+		})
+	}
+}
+
 // each refusal leaves the worker as it was: disarmed, with no process started and no claim held
 func TestResumeWorkerRefusalsLeaveItStopped(t *testing.T) {
 	cases := []struct {
