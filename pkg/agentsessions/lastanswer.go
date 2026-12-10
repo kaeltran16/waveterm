@@ -28,6 +28,23 @@ func LastAnswer(path, runtime string) (text string, ts int64) {
 	return "", 0
 }
 
+// LastAnswerEnded returns the time of a claude or pi session's last answer, as LastAnswer finds it, and whether it
+// ended its turn: no tool call came in or after it. A line said before a tool call is an answer, but the turn's own
+// answer is still to come. A session with no answer gives 0, false.
+func LastAnswerEnded(path, runtime string) (ts int64, ended bool) {
+	switch runtime {
+	case "claude":
+		return claudeLastAnswerEnded(readLines(path))
+	case "pi":
+		file, err := pisession.Read(path)
+		if err != nil {
+			return 0, false
+		}
+		return piLastAnswerEnded(file)
+	}
+	return 0, false
+}
+
 // claudeSyntheticModel is the model claude records on a message it made itself (an API error), not one it ran.
 const claudeSyntheticModel = "<synthetic>"
 
@@ -72,6 +89,64 @@ func claudeReplyText(rec claudeLine) string {
 		return ""
 	}
 	return textBlocks(rec.Message.Content)
+}
+
+// claudeLastAnswerEnded reads claude's records, one per content block, so a tool call is its own record.
+func claudeLastAnswerEnded(lines []string) (int64, bool) {
+	called := false
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.Contains(lines[i], `"type":"assistant"`) {
+			continue
+		}
+		var rec claudeLine
+		if json.Unmarshal([]byte(lines[i]), &rec) != nil || rec.Type != "assistant" || rec.IsSidechain {
+			continue
+		}
+		called = called || hasBlock(rec.Message.Content, "tool_use")
+		if textBlocks(rec.Message.Content) != "" {
+			return parseTs(rec.Timestamp), !called
+		}
+	}
+	return 0, false
+}
+
+func piLastAnswerEnded(file *pisession.File) (int64, bool) {
+	branch, err := file.ActiveBranch()
+	if err != nil {
+		return 0, false
+	}
+	called := false
+	for i := len(branch) - 1; i >= 0; i-- {
+		var m struct {
+			Role       string          `json:"role"`
+			Content    json.RawMessage `json:"content"`
+			StopReason string          `json:"stopReason"`
+		}
+		if len(branch[i].Message) == 0 || json.Unmarshal(branch[i].Message, &m) != nil || m.Role != "assistant" {
+			continue
+		}
+		called = called || m.StopReason == piStopToolUse
+		if textBlocks(m.Content) != "" {
+			return parseTs(branch[i].Timestamp), !called
+		}
+	}
+	return 0, false
+}
+
+// hasBlock reports whether a message's content holds a block of the type.
+func hasBlock(raw json.RawMessage, blockType string) bool {
+	var blocks []struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &blocks) != nil {
+		return false
+	}
+	for _, b := range blocks {
+		if b.Type == blockType {
+			return true
+		}
+	}
+	return false
 }
 
 func piLastAnswer(file *pisession.File) (string, int64) {

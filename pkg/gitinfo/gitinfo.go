@@ -719,6 +719,18 @@ func CreateWorktree(ctx context.Context, repoPath, branch string) (string, error
 	return wt, nil
 }
 
+// RemoveWorktree undoes a CreateWorktree that made a new branch: it removes the worktree, with any work in it, and
+// deletes the branch with its commits.
+func RemoveWorktree(ctx context.Context, repoPath, branch string) error {
+	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
+	defer cancel()
+	if _, err := runErr(ctx, repoPath, "worktree", "remove", "--force", WorktreePath(repoPath, branch)); err != nil {
+		return err
+	}
+	_, err := runErr(ctx, repoPath, "branch", "-D", branch)
+	return err
+}
+
 // Worktree is one checkout of a repository.
 type Worktree struct {
 	Path   string

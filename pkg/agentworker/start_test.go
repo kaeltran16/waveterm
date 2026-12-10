@@ -280,6 +280,7 @@ func TestStartRefusesWithoutATabOrAClaim(t *testing.T) {
 			started := stubStart(t, nil)
 			dir, data := c.setup(t)
 			parent := seedParent(t, baseds.AgentStatusData{Agent: "pi", State: baseds.AgentState_Working, Cwd: dir}, "proj", "")
+			closed := underConductor(t, parent)
 			before, claims := parent.tabIds(t), memgate.LiveClaimsForTest()
 			data.FromORef = parent.blockORef()
 
@@ -293,25 +294,89 @@ func TestStartRefusesWithoutATabOrAClaim(t *testing.T) {
 			if n := memgate.LiveClaimsForTest(); n != claims || len(*started) != 0 {
 				t.Errorf("claims %d -> %d, started %v: a refused start holds nothing and starts nothing", claims, n, *started)
 			}
+			if len(*closed) != 0 {
+				t.Errorf("tabs %v closed stamped with the initiative: a refused worker has no end to record", *closed)
+			}
 		})
 	}
 }
 
-func TestStartThatFailsReleasesItsClaim(t *testing.T) {
-	isolateGate(t)
-	stubStart(t, errors.New("no pty"))
-	parent := seedParent(t, baseds.AgentStatusData{Agent: "pi", State: baseds.AgentState_Working, Cwd: t.TempDir()}, "proj", "")
-	before := parent.tabIds(t)
+// underConductor makes the parent a conductor's agent and returns the tabs that close stamped with its initiative,
+// each of which the conductor records as a worker's end.
+func underConductor(t *testing.T, parent startParent) *[]string {
+	t.Helper()
+	if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Tab, parent.tabId), waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:eff-1"}, false); err != nil {
+		t.Fatal(err)
+	}
+	var stamped []string
+	prev := ConductorTabClosed
+	ConductorTabClosed = func(ctx context.Context, tabId string) {
+		if tab, err := wstore.DBGet[*waveobj.Tab](ctx, tabId); err == nil && tab != nil && tab.Meta.HasKey(MetaWorkerInitiative) {
+			stamped = append(stamped, tabId)
+		}
+	}
+	t.Cleanup(func() { ConductorTabClosed = prev })
+	return &stamped
+}
 
-	_, err := Start(context.Background(), wshrpc.CommandAgentsStartData{FromORef: parent.blockORef(), Prompt: "task"})
-	if err == nil || !strings.Contains(err.Error(), "no pty") {
-		t.Fatalf("err = %v, want the start's failure", err)
+func TestStartThatFailsLeavesNothingBehind(t *testing.T) {
+	cases := []struct {
+		name, harness, worktree string
+		startErr                error
+		setup                   func(t *testing.T)
+		want                    string
+	}{
+		{name: "the agent's start fails", harness: "pi", startErr: errors.New("no pty"), want: "no pty"},
+		{name: "in a new worktree, the agent's start fails", harness: "pi", worktree: "feat-x", startErr: errors.New("no pty"), want: "no pty"},
+		{name: "in a new worktree, claude's folder trust fails", harness: "claude", worktree: "feat-x", want: "folder trust", setup: func(t *testing.T) {
+			// a config dir that is a file cannot hold .claude.json
+			blocker := filepath.Join(t.TempDir(), "blocker")
+			if err := os.WriteFile(blocker, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDE_CONFIG_DIR", blocker)
+		}},
 	}
-	if n := memgate.LiveClaimsForTest(); n != 0 {
-		t.Errorf("%d claims left: a failed start releases its claim", n)
-	}
-	if after := parent.tabIds(t); !reflect.DeepEqual(after, before) {
-		t.Errorf("tabs %v -> %v: a failed start removes its tab", before, after)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			isolateHome(t)
+			isolateGate(t)
+			stubStart(t, c.startErr)
+			if c.setup != nil {
+				c.setup(t)
+			}
+			dir := t.TempDir()
+			if c.worktree != "" {
+				dir = gitRepo(t)
+			}
+			parent := seedParent(t, baseds.AgentStatusData{Agent: c.harness, State: baseds.AgentState_Working, Cwd: dir}, "proj", "")
+			closed := underConductor(t, parent)
+			before := parent.tabIds(t)
+			data := wshrpc.CommandAgentsStartData{FromORef: parent.blockORef(), Prompt: "task", Worktree: c.worktree}
+
+			_, err := Start(context.Background(), data)
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("err = %v, want the failure %q", err, c.want)
+			}
+			if n := memgate.LiveClaimsForTest(); n != 0 {
+				t.Errorf("%d claims left: a failed start releases its claim", n)
+			}
+			if after := parent.tabIds(t); !reflect.DeepEqual(after, before) {
+				t.Errorf("tabs %v -> %v: a failed start removes its tab", before, after)
+			}
+			if len(*closed) != 0 {
+				t.Errorf("tabs %v closed stamped with the initiative: a worker that never started has no end to record", *closed)
+			}
+			if c.worktree == "" {
+				return
+			}
+			if _, err := os.Stat(gitinfo.WorktreePath(dir, c.worktree)); !os.IsNotExist(err) {
+				t.Errorf("the worktree is left behind (stat err %v)", err)
+			}
+			if _, err := gitinfo.ResolveCommit(context.Background(), dir, "refs/heads/"+c.worktree); err == nil {
+				t.Errorf("branch %q is left behind", c.worktree)
+			}
+		})
 	}
 }
 

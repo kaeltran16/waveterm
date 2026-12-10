@@ -90,8 +90,9 @@ func Start(ctx context.Context, data wshrpc.CommandAgentsStartData) (*wshrpc.Com
 		MetaParentTab:                parent.tab.OID,
 	}
 	initiative := parent.tab.Meta.GetString(waveobj.MetaKey_SessionConductor, "")
+	var startedMeta waveobj.MetaMapType
 	if initiative != "" {
-		tabMeta[MetaWorkerInitiative] = initiative
+		startedMeta = waveobj.MetaMapType{MetaWorkerInitiative: initiative}
 	}
 	tabId, err := launchTab(ctx, tabLaunch{
 		spec: jarvis.AgentTabSpec{
@@ -100,7 +101,7 @@ func Start(ctx context.Context, data wshrpc.CommandAgentsStartData) (*wshrpc.Com
 			TabMeta:     tabMeta,
 			BlockMeta:   workerBlockMeta(launch, cwd, sessionId, prompt),
 		},
-		cwd: cwd, parentCwd: parent.cwd, branch: data.Worktree, harness: launch.Harness,
+		cwd: cwd, parentCwd: parent.cwd, branch: data.Worktree, harness: launch.Harness, startedMeta: startedMeta,
 	})
 	if err != nil {
 		return nil, err
@@ -168,10 +169,13 @@ func StartSession(ctx context.Context, s SessionStart) (string, error) {
 	})
 }
 
-// tabLaunch is one agent tab to open and start in cwd; parentCwd and branch ask for a new worktree.
+// tabLaunch is one agent tab to open and start in cwd; parentCwd and branch ask for a new worktree. startedMeta is
+// tab meta set only once the agent started: a tab refused before then closes without it, so its close hooks do not
+// take it for an agent that ran.
 type tabLaunch struct {
 	spec                            jarvis.AgentTabSpec
 	cwd, parentCwd, branch, harness string
+	startedMeta                     waveobj.MetaMapType
 }
 
 // launchTab opens the tab unstarted, asks the memory gate with its id, and starts it; a refusal deletes it before the
@@ -195,9 +199,15 @@ func launchTab(ctx context.Context, l tabLaunch) (string, error) {
 	}
 	if err := startAgentTab(ctx, tabId, blockId); err != nil {
 		abandon(ctx, claim, workspaceId, tabId)
+		dropWorktree(ctx, l.parentCwd, l.branch)
 		return "", fmt.Errorf("starting the agent: %w", err)
 	}
 	Bind(claim, blockId)
+	if len(l.startedMeta) > 0 {
+		if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId), l.startedMeta, false); err != nil {
+			log.Printf("agentworker: stamping started tab %s with %v: %v", tabId, l.startedMeta, err)
+		}
+	}
 	// the agent runs either way; the roster lists it once its own hooks report
 	if err := PublishStatus(ctx, blockId, baseds.AgentState_Working, time.Now()); err != nil {
 		log.Printf("agentworker: publishing the first status of %s: %v", tabId, err)
@@ -299,7 +309,7 @@ func workDir(ctx context.Context, parentCwd, branch string) (string, error) {
 }
 
 // prepareDir creates the worktree when one was asked for, and registers claude's folder trust, whose first-run
-// prompt would otherwise hold an unattended start.
+// prompt would otherwise hold an unattended start. A failure leaves no worktree.
 func prepareDir(ctx context.Context, parentCwd, cwd, branch, harness string) error {
 	if branch != "" {
 		if _, err := gitinfo.CreateWorktree(ctx, parentCwd, branch); err != nil {
@@ -308,10 +318,22 @@ func prepareDir(ctx context.Context, parentCwd, cwd, branch, harness string) err
 	}
 	if harness == "claude" {
 		if err := jarvis.EnsureClaudeDirTrusted(cwd); err != nil {
+			dropWorktree(ctx, parentCwd, branch)
 			return fmt.Errorf("registering claude folder trust for %s: %w", cwd, err)
 		}
 	}
 	return nil
+}
+
+// dropWorktree removes the worktree and new branch prepareDir created for a start that then failed, so a retry with
+// the same branch is not refused (workDir). Uncancelled, like removeTab.
+func dropWorktree(ctx context.Context, parentCwd, branch string) {
+	if branch == "" {
+		return
+	}
+	if err := gitinfo.RemoveWorktree(context.WithoutCancel(ctx), parentCwd, branch); err != nil {
+		log.Printf("agentworker: removing the worktree for %s of a failed start: %v", branch, err)
+	}
 }
 
 // workerBlockMeta is the worker block's launch meta. Unlike a run worker's it has no ARC_RUN_AGENT: a worker is an

@@ -232,8 +232,12 @@ func workFinished(ctx context.Context, tab *waveobj.Tab) bool {
 	return false
 }
 
-// workerEffort names the initiative of a conductor's worker: its parent's, when the parent is a conductor.
+// workerEffort names the initiative of a conductor's worker: the one it is stamped with, which outlives its
+// conductor's tab, else (a worker started before the stamp) its parent's, when the parent is a conductor.
 func workerEffort(ctx context.Context, tab *waveobj.Tab) string {
+	if oid := effortstore.BareOID(tab.Meta.GetString(agentworker.MetaWorkerInitiative, "")); oid != "" {
+		return oid
+	}
 	parent, err := wstore.DBGet[*waveobj.Tab](ctx, agentworker.ParentOf(tab))
 	if err != nil || parent == nil {
 		return ""

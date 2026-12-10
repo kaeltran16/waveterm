@@ -27,7 +27,17 @@ func Envelope(senderName, senderTabId, text string) string {
 // carries the envelope's prefix, so a transcript does not count it as the user's words, and names the worker's tab
 // so the parent reads the answer itself rather than having it pasted into its context.
 func WorkerNotice(workerName, workerTabId string) string {
-	return fmt.Sprintf("%s%s\" (tab %s), your worker from wsh agents start. Not typed by the user.] It finished the turn you gave it; read its answer with wsh agents read %s",
+	return workerLine(workerName, workerTabId, "It finished the turn you gave it; read its answer with wsh agents read %s")
+}
+
+// WorkerExitNotice is the line a parent receives instead when the worker's process exited on its own (a failed
+// launch, a crash) before the turn the parent gave it ended.
+func WorkerExitNotice(workerName, workerTabId string) string {
+	return workerLine(workerName, workerTabId, "Its process exited before the turn you gave it ended; read what it wrote, if anything, with wsh agents read %s")
+}
+
+func workerLine(workerName, workerTabId, body string) string {
+	return fmt.Sprintf("%s%s\" (tab %s), your worker from wsh agents start. Not typed by the user.] "+body,
 		envelopePrefix, workerName, workerTabId, workerTabId)
 }
 

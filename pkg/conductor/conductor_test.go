@@ -363,6 +363,7 @@ func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
 		chunkStatus  string // "" when the worker is attached to no chunk
 		shortRef     bool   // attached by the short id `wsh agents list` prints
 		notConductor bool   // its parent is an ordinary agent
+		parentGone   bool   // its conductor's tab is closed; the worker is stamped with the initiative
 		want         bool
 	}{
 		{name: "its chunk done", state: waveobj.EffortAuto_Auto, chunkStatus: "done", want: true},
@@ -375,6 +376,7 @@ func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
 		{name: "on no chunk once the initiative is in review", state: waveobj.EffortAuto_Review, want: true},
 		{name: "on no chunk once the initiative is done", state: waveobj.EffortAuto_Done, want: true},
 		{name: "a worker of an ordinary agent", state: waveobj.EffortAuto_Done, notConductor: true},
+		{name: "its chunk done after its conductor's tab closed", state: waveobj.EffortAuto_Auto, chunkStatus: "done", parentGone: true, want: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -385,7 +387,11 @@ func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
 				parentMeta = waveobj.MetaMapType{}
 			}
 			parentTab, _ := seedTab(t, parentMeta)
-			workerTab, _ := seedTab(t, waveobj.MetaMapType{agentworker.MetaParentTab: parentTab})
+			workerMeta := waveobj.MetaMapType{agentworker.MetaParentTab: parentTab}
+			if c.parentGone {
+				workerMeta = waveobj.MetaMapType{agentworker.MetaParentTab: uuid.NewString(), agentworker.MetaWorkerInitiative: "effort:" + oid}
+			}
+			workerTab, _ := seedTab(t, workerMeta)
 			e := &waveobj.Effort{OID: oid, Title: "x", Autonomy: &waveobj.EffortAutonomy{State: c.state, Conductor: "tab:" + parentTab}}
 			if c.chunkStatus != "" {
 				ref := workerTab
@@ -414,14 +420,27 @@ func TestWorkFinishedOnceItsChunkOrInitiativeSettles(t *testing.T) {
 // a closed worker works no chunk: `wsh agents close` while its chunk stays open left its workref behind, an orphan
 // the cockpit still read as a worker on the chunk
 func TestClosingAWorkerDetachesItFromItsChunk(t *testing.T) {
-	for _, shortRef := range []bool{false, true} {
-		t.Run(map[bool]string{false: "attached by its id", true: "attached by its short id"}[shortRef], func(t *testing.T) {
+	cases := []struct {
+		name       string
+		shortRef   bool
+		parentGone bool // its conductor's tab closed first; the worker is stamped with the initiative
+	}{
+		{name: "attached by its id"},
+		{name: "attached by its short id", shortRef: true},
+		{name: "after its conductor's tab closed", parentGone: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
 			oid := uuid.NewString()
 			parentTab, _ := seedTab(t, waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + oid})
-			workerTab, _ := seedTab(t, waveobj.MetaMapType{agentworker.MetaParentTab: parentTab})
+			workerMeta := waveobj.MetaMapType{agentworker.MetaParentTab: parentTab}
+			if c.parentGone {
+				workerMeta = waveobj.MetaMapType{agentworker.MetaParentTab: uuid.NewString(), agentworker.MetaWorkerInitiative: "effort:" + oid}
+			}
+			workerTab, _ := seedTab(t, workerMeta)
 			ref := workerTab
-			if shortRef {
+			if c.shortRef {
 				ref = workerTab[:runIdLen]
 			}
 			runRef := waveobj.ChunkWorkRef{Kind: "run", ORef: "run:" + uuid.NewString()}

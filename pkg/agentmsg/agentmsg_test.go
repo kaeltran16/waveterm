@@ -38,17 +38,24 @@ func TestEnvelopeNeverStartsWithASlash(t *testing.T) {
 }
 
 func TestWorkerNoticeIsOneAgentMessageLineNamingTheWorkersTab(t *testing.T) {
-	got := WorkerNotice("refactor helper", "tab-5678")
-	if !IsAgentMessage(got) {
-		t.Fatalf("WorkerNotice output is not an agent message: %q", got)
+	for name, notice := range map[string]func(string, string) string{"finished": WorkerNotice, "exited": WorkerExitNotice} {
+		t.Run(name, func(t *testing.T) {
+			got := notice("refactor helper", "tab-5678")
+			if !IsAgentMessage(got) {
+				t.Fatalf("notice is not an agent message: %q", got)
+			}
+			if strings.ContainsAny(got, "\r\n") {
+				t.Errorf("notice is not one line: %q", got)
+			}
+			for _, want := range []string{`"refactor helper"`, "wsh agents read tab-5678"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("notice %q does not hold %q", got, want)
+				}
+			}
+		})
 	}
-	if strings.ContainsAny(got, "\r\n") {
-		t.Errorf("notice is not one line: %q", got)
-	}
-	for _, want := range []string{`"refactor helper"`, "wsh agents read tab-5678"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("notice %q does not hold %q", got, want)
-		}
+	if WorkerNotice("w", "t") == WorkerExitNotice("w", "t") {
+		t.Error("an exited worker's notice reads as a finished one's")
 	}
 }
 
