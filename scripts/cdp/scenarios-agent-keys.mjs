@@ -50,7 +50,6 @@ const CHIPS = `[...(document.querySelector("[data-footer-chips]")?.children ?? [
         (c.children[0]?.textContent ?? "").trim(),
         (c.textContent ?? "").replace(c.children[0]?.textContent ?? "", "").trim(),
     ])`;
-const chips = (h) => h.ev(CHIPS);
 
 // the chips at rest, focus on the surface wrapper: in a terminal the footer hides the agent keys whatever row is
 // focused, and a terminal row's xterm can take focus once it mounts, so the wrapper takes it back. The footer must
@@ -207,13 +206,15 @@ export default function (_kit) {
 
                 // 2. ↓ / ↑, and the footer's move chip
                 const arrows = await walk({ key: "ArrowDown", code: "ArrowDown" }, { key: "ArrowUp", code: "ArrowUp" });
-                const footer = await chips(h);
+                // the walk ends on a Terminal row, whose arrival lands in its xterm, where the footer hides the agent keys
+                const footer = await restChips(h);
                 await h.shot(SHOT(2, "arrows"));
                 rec(
                     "2. ↓ / ↑ walk the tree like j / k, and the footer shows the ↑↓ move chip",
                     same(arrows.down, rows) &&
                         same(arrows.up, back) &&
-                        footer.some(([g, l]) => g === "↑↓" && l === "move"),
+                        footer.atRest &&
+                        footer.chips.some(([g, l]) => g === "↑↓" && l === "move"),
                     JSON.stringify({ down: arrows.down, up: arrows.up, footer })
                 );
 

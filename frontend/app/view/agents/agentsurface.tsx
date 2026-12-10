@@ -17,10 +17,11 @@ import { CockpitFocusPane } from "@/app/cockpit/focus-pane";
 import { easeFluidCss, MOTION, viewFade } from "@/app/element/motiontokens";
 import { Skeleton, SkeletonLine } from "@/app/element/skeleton";
 import { useDimensionsWithCallbackRef } from "@/app/hook/useDimensions";
+import { anyModalOpen } from "@/app/modals/modalstack";
 import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { buildAgentBindings } from "@/app/store/keybindings/bindings";
-import { focusClaimed, isEditableTarget } from "@/app/store/keybindings/dispatcher";
+import { isEditableTarget } from "@/app/store/keybindings/dispatcher";
 import { useKeybindings } from "@/app/store/keybindings/store";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
@@ -35,6 +36,7 @@ import { usePaneShown } from "./agentpanes";
 import { AgentHeader } from "./agentheader";
 import { AgentLaunchHero } from "./agentlaunchhero";
 import { AgentTree } from "./agenttree";
+import { arrivalKey, arrivalMoves, arrivalTarget, centerView, landArrival, type FocusHolder } from "./arrivalfocus";
 import { compactedSummary } from "./brainstormmodel";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
@@ -101,7 +103,6 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
         agent != null &&
         viewMode === "rendered" &&
         canRender(agent, { ended: isEndedWorkerId(agent.id), stage: stage != null && agent.id === stage.agent.id });
-    const inRendered = rendersUnder && !showSub;
     // the workspace pane in the rail's place: Rendered, or a finished row whatever the view
     const paneSide = agent != null && transcriptLook(agent.id, rendersUnder) && !showSub;
     // in Terminal a brainstorm, canvas or judge takes over the center, hiding the terminal and the rail; Rendered keeps
@@ -159,14 +160,6 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
         }
     }, [stageFocusId, focusId, model]);
 
-    // the parent stays laid out, invisible, under its subagent, where a still-focused xterm or message box would take
-    // the keys typed at the subagent view
-    useEffect(() => {
-        if (showSub) {
-            wrapRef.current?.focus({ preventScroll: true });
-        }
-    }, [showSub]);
-
     // a stale subagent view (its parent is no longer focused) closes so the parent returns
     useEffect(() => {
         if (focusSub != null && focusSub.parentId !== agent?.id) {
@@ -187,77 +180,39 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
         globalStore.set(autoOpenedAskIdsAtom, new Set(opened).add(askId));
     }, [surface, focusId, agent?.id, askId]);
 
-    // only pull focus to the wrapper for the no-terminal fallback (so esc/←→/d work without a click).
-    // when the live terminal is shown it must own focus for immediate typing — stealing it back to the
-    // wrapper would force a click before every keystroke, defeating the real-TUI default. the
-    // surface keys still fire whenever focus isn't inside the terminal (e.g. after a tree-row click).
-    useEffect(() => {
-        if (agent != null && agent.blockId == null) {
-            wrapRef.current?.focus();
-        }
-    }, [agent?.id]);
-
-    // canvas and brainstorm modes hide the terminal, and a hidden xterm can still hold focus and eat b/c/[/]/m,
-    // so entering one pulls focus to the wrapper; returning to the same agent's terminal hands focus back to its xterm
-    const lastPane = useRef<{ id: string; on: boolean } | null>(null);
-    useEffect(() => {
-        const prev = lastPane.current;
-        lastPane.current = agent != null ? { id: agent.id, on: paneMode } : null;
-        if (agent == null || prev == null) {
-            return;
-        }
-        if (paneMode && (!prev.on || prev.id !== agent.id)) {
-            wrapRef.current?.focus();
-        } else if (!paneMode && prev.on && prev.id === agent.id) {
-            wrapRef.current?.querySelector<HTMLElement>(`[data-agent-terminal="${agent.id}"] .xterm-helper-textarea`)?.focus();
-        }
-    }, [agent?.id, paneMode]);
-
-    // toggling the same agent hands focus to the view it shows: the composer in Rendered, the xterm in Terminal.
-    // Arriving at an agent already in Rendered takes the wrapper instead, so j/k keep stepping the tree and the
-    // previous agent's now-hidden xterm cannot keep focus.
-    const lastRendered = useRef<{ id: string; on: boolean } | null>(null);
-    useEffect(() => {
-        const prev = lastRendered.current;
-        lastRendered.current = agent != null ? { id: agent.id, on: inRendered } : null;
-        if (agent == null || prev == null || prev.on === inRendered) {
-            return;
-        }
-        if (prev.id !== agent.id) {
-            if (inRendered) {
-                wrapRef.current?.focus();
-            }
-            return;
-        }
-        const target = inRendered
-            ? "[data-rendered-composer] textarea"
-            : `[data-agent-terminal="${agent.id}"] .xterm-helper-textarea`;
-        wrapRef.current?.querySelector<HTMLElement>(target)?.focus();
-    }, [agent?.id, inRendered]);
-
-    // the surface stays mounted, so the effects above never run on a switch back to it, and arriving left
-    // focus on <body>: typing reached the agent only after a click. Arriving hands focus to the live
-    // terminal or the Rendered composer, or the wrapper when neither is showing (canvas, brainstorm, subagent
-    // view, no terminal).
+    // arrival (arrivalfocus.ts): the surface stays mounted, so a switch back to it is one more route in. A hidden
+    // xterm or box left holding focus would take the keys meant for what the center now shows
+    const view =
+        agent != null
+            ? centerView({
+                  liveTerminal: agent.blockId != null,
+                  ended: isEndedWorkerId(agent.id),
+                  stage: stage != null && agent.id === stage.agent.id,
+                  rendered: rendersUnder,
+                  pane: centerPane,
+                  subagent: showSub,
+              })
+            : null;
+    const arrival = agent != null && view != null ? arrivalKey(agent.id, view) : null;
     useEffect(() => {
         const wrap = wrapRef.current;
-        if (
-            surface !== "agent" ||
-            agent == null ||
-            wrap == null ||
-            wrap.contains(document.activeElement) ||
-            focusClaimed()
-        ) {
+        if (surface !== "agent" || agent == null || view == null || wrap == null) {
             return;
         }
-        const target = [
-            `[data-agent-terminal="${agent.id}"] .xterm-helper-textarea`,
-            "[data-rendered-composer] textarea",
-        ]
-            .map((sel) => wrap.querySelector<HTMLElement>(sel))
-            .find((el) => el?.checkVisibility({ visibilityProperty: true }));
-        (target ?? wrap).focus({ preventScroll: true });
-    }, [surface]);
+        const xterm = `[data-agent-terminal="${agent.id}"] .xterm-helper-textarea`;
+        const find = () => (arrivalTarget(view) === "xterm" ? wrap.querySelector<HTMLElement>(xterm) : wrap);
+        const may = () =>
+            arrivalMoves({
+                onAgentSurface: globalStore.get(model.surfaceAtom) === "agent",
+                modalOpen: anyModalOpen(),
+                holder: focusHolder(wrap),
+            });
+        return landArrival(find, may, (onChange) => {
+            const mo = new MutationObserver(onChange);
+            mo.observe(wrap, { childList: true, subtree: true });
+            return () => mo.disconnect();
+        });
+    }, [surface, arrival]);
 
     // Agent-surface keys live in the registry (bindings.ts). Stable array — run() reads live atoms.
     const agentBindings = useMemo(() => buildAgentBindings(model), [model]);
@@ -383,6 +338,17 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
             <CanvasWindow model={model} />
         </div>
     );
+}
+
+// the surface's own inputs, which an arrival takes focus from even when shown
+const OWN_INPUTS = "[data-rendered-composer] textarea, [data-agent-terminal] .xterm-helper-textarea";
+
+function focusHolder(wrap: HTMLElement): FocusHolder {
+    const active = document.activeElement as HTMLElement | null;
+    if (active != null && wrap.contains(active) && active.matches(OWN_INPUTS)) {
+        return "own-input";
+    }
+    return isEditableTarget(active) && active.checkVisibility() ? "field" : "other";
 }
 
 // the centered columns a pane's arrival or exit moves sideways: Rendered's transcript and its composer
