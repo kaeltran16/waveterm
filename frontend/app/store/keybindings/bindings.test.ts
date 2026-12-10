@@ -245,6 +245,8 @@ describe("layer placement", () => {
                 "agent:canvas-close",
                 "agent:brainstorm-open",
                 "agent:brainstorm-close",
+                "agent:judge-open",
+                "agent:judge-close",
                 "cockpit:zoom-back",
                 "cockpit:zoom-open",
             ],
@@ -1385,16 +1387,25 @@ describe("agent canvas mode keys", () => {
         expect(getCanvas("a1")!.mode).toBe("canvas");
     });
 
-    it("Ctrl+Shift+B toggles the canvas from inside the terminal, and stands down with no canvas", () => {
+    it("Ctrl+Shift+B stands down for an agent that cannot render, though it has a canvas, and under a modal", () => {
         expect(find("agent:view-chord").keys).toBe("Ctrl:Shift:b");
-        expect(active("agent:view-chord", inTerm)).toBe(true);
-        find("agent:view-chord").run(inTerm);
-        expect(getCanvas("a1")!.mode).toBe("canvas");
-        find("agent:view-chord").run(nav);
-        expect(getCanvas("a1")!.mode).toBe("terminal");
-        expect(active("agent:view-chord", { ...inTerm, modalOpen: true })).toBe(false);
-        detachCanvas("a1");
         expect(active("agent:view-chord", inTerm)).toBe(false);
+        expect(active("agent:view-chord")).toBe(false);
+        globalStore.set(model.agentsAtom, [{ id: "a1", name: "Agent", blockId: "b1", agent: "claude", kind: "agent" }]);
+        expect(active("agent:view-chord", inTerm)).toBe(true);
+        expect(active("agent:view-chord", { ...inTerm, modalOpen: true })).toBe(false);
+    });
+
+    it("Ctrl+Shift+B flips a renderable agent under its canvas center, which is still shown on the way back", () => {
+        globalStore.set(model.agentsAtom, [{ id: "a1", name: "Agent", blockId: "b1", agent: "claude", kind: "agent" }]);
+        globalStore.set(viewModeAtom("a1"), "terminal");
+        setCanvasMode("a1", "canvas", 1);
+        find("agent:view-chord").run(inTerm);
+        expect(globalStore.get(viewModeAtom("a1"))).toBe("rendered");
+        expect(globalStore.get(workspaceAtom("a1")).tabs).toEqual([]);
+        find("agent:view-chord").run(inTerm);
+        expect(globalStore.get(viewModeAtom("a1"))).toBe("terminal");
+        expect(getCanvas("a1")!.mode).toBe("canvas");
     });
 
     it("Ctrl+Shift+B flips a renderable agent with no pane between Terminal and Rendered, from either side", () => {
@@ -1408,20 +1419,15 @@ describe("agent canvas mode keys", () => {
         expect(globalStore.get(viewModeAtom("a1"))).toBe("terminal");
     });
 
-    it("Ctrl+Shift+B opens the canvas, not Rendered, when a renderable agent has one", () => {
+    it("v flips the view under the canvas center as the chord does, and stays off in a field", () => {
         globalStore.set(model.agentsAtom, [{ id: "a1", name: "Agent", blockId: "b1", agent: "claude", kind: "agent" }]);
         globalStore.set(viewModeAtom("a1"), "terminal");
-        find("agent:view-chord").run(inTerm);
-        expect(getCanvas("a1")!.mode).toBe("canvas");
-        expect(globalStore.get(viewModeAtom("a1"))).toBe("terminal");
-    });
-
-    it("v stands down while the canvas pane is open", () => {
-        globalStore.set(model.agentsAtom, [{ id: "a1", name: "Agent", blockId: "b1", agent: "claude", kind: "agent" }]);
         setCanvasMode("a1", "canvas", 1);
-        expect(active("agent:toggle-view")).toBe(false);
-        setCanvasMode("a1", "terminal", 2);
+        expect(active("agent:toggle-view", inTerm)).toBe(false);
         expect(active("agent:toggle-view")).toBe(true);
+        find("agent:toggle-view").run(nav);
+        expect(globalStore.get(viewModeAtom("a1"))).toBe("rendered");
+        expect(getCanvas("a1")!.mode).toBe("canvas");
     });
 
     it("in canvas mode: c, [ ], m and the agent switches are live; the surface, rail, fullscreen and back keys stand down", () => {
@@ -1502,12 +1508,14 @@ describe("agent canvas mode keys", () => {
     });
 });
 
-describe("Ctrl+Shift+B with a judge", () => {
+describe("Ctrl+Shift+B and Shift+J with a judge", () => {
     const inTerm: KeyContext = { surface: "agent", editable: true, modalOpen: false, leader: null };
+    const off: KeyContext = { ...inTerm, editable: false };
     let seq = 0;
     let id = "";
     let model: any;
     const chord = () => buildAgentBindings(model).find((b) => b.id === "agent:view-chord")!;
+    const key = (bid: string) => buildAgentBindings(model).find((b) => b.id === bid)!;
     const judged: JudgeRecord = {
         id: "j1",
         session: "s1",
@@ -1542,34 +1550,64 @@ describe("Ctrl+Shift+B with a judge", () => {
         vi.restoreAllMocks();
     });
 
-    it("closes the Judge view while it is on, over a brainstorm", () => {
+    it("flips the Judge view's Terminal to Rendered and back, the Judge view still on and the brainstorm's center off", () => {
         globalStore.set(viewModeAtom(id), "terminal");
         brainstorm();
         setJudgeMode(id, "judge");
         expect(chord().when!(inTerm)).toBe(true);
         chord().run(inTerm);
-        expect(globalStore.get(judgeModeAtom(id))).toBe("terminal");
-        expect(paneShown(model, id)).toBeNull();
+        expect(globalStore.get(viewModeAtom(id))).toBe("rendered");
+        expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([]);
+        chord().run(inTerm);
+        expect(globalStore.get(viewModeAtom(id))).toBe("terminal");
+        expect(globalStore.get(judgeModeAtom(id))).toBe("judge");
+        expect(getBrainstorm(id)!.mode).toBe("terminal");
     });
 
-    it("closes the shown Judge tab in Rendered", () => {
+    it("flips Rendered with the Judge tab shown to Terminal and back, the tab still shown", () => {
         globalStore.set(viewModeAtom(id), "rendered");
+        canvas();
         openWorkspaceTab(id, { kind: "judge" });
         chord().run(inTerm);
+        expect(globalStore.get(viewModeAtom(id))).toBe("terminal");
+        expect(paneShown(model, id)).toBeNull();
+        chord().run(inTerm);
+        expect(paneShown(model, id)).toBe("judge");
+        expect(globalStore.get(workspaceAtom(id)).tabs.map((t) => t.kind)).toEqual(["judge"]);
+    });
+
+    it("Shift+J in Terminal shows the Judge view over a shown brainstorm, then closes it back to the terminal", () => {
+        globalStore.set(viewModeAtom(id), "terminal");
+        brainstorm();
+        setBrainstormMode(id, "brainstorm", 1);
+        expect(paneShown(model, id)).toBe("brainstorm");
+        expect(key("agent:judge-open").keys).toBe("Shift:j");
+        expect(key("agent:judge-open").when!(off)).toBe(true);
+        expect(key("agent:judge-close").when!(off)).toBe(false);
+        key("agent:judge-open").run(off);
+        expect(paneShown(model, id)).toBe("judge");
+        expect(key("agent:judge-open").when!(off)).toBe(false);
+        expect(key("agent:judge-close").when!(off)).toBe(true);
+        key("agent:judge-close").run(off);
+        expect(globalStore.get(judgeModeAtom(id))).toBe("terminal");
+        expect(globalStore.get(viewModeAtom(id))).toBe("terminal");
+    });
+
+    it("Shift+J in Rendered opens the Judge tab active and closes it, the view staying Rendered", () => {
+        globalStore.set(viewModeAtom(id), "rendered");
+        key("agent:judge-open").run(off);
+        expect(globalStore.get(workspaceAtom(id)).active).toBe("judge");
+        expect(paneShown(model, id)).toBe("judge");
+        key("agent:judge-close").run(off);
         expect(globalStore.get(workspaceAtom(id)).tabs).toEqual([]);
         expect(globalStore.get(viewModeAtom(id))).toBe("rendered");
     });
 
-    it.each([
-        { has: "a brainstorm and a canvas", arrange: [brainstorm, canvas], want: "brainstorm" },
-        { has: "a canvas", arrange: [canvas], want: "canvas" },
-        { has: "nothing else", arrange: [], want: "judge" },
-    ])("otherwise opens the agent's panes in order: with $has it opens the $want", ({ arrange, want }) => {
+    it("Shift+J stands down in a field", () => {
         globalStore.set(viewModeAtom(id), "terminal");
-        arrange.forEach((f) => f());
-        chord().run(inTerm);
-        expect(paneShown(model, id)).toBe(want);
-        expect(globalStore.get(viewModeAtom(id))).toBe("terminal");
+        expect(key("agent:judge-open").when!(inTerm)).toBe(false);
+        setJudgeMode(id, "judge");
+        expect(key("agent:judge-close").when!(inTerm)).toBe(false);
     });
 });
 
@@ -2717,15 +2755,17 @@ describe("Agent keys, stepping and toggles", () => {
             expect(tabs().tabs).toEqual([]);
         });
 
-        it("Ctrl+Shift+B opens and closes the tab rather than flipping the view", () => {
-            const { find } = rendered();
+        it("Ctrl+Shift+B from the box flips to Terminal, showing no brainstorm, and back to the tab as it was", () => {
+            const { find, model } = rendered();
             attachBrainstorm("r", { topic: "bs", cwd: "/p" }, 0);
+            openWorkspaceTab("r", { kind: "brainstorm" });
             const chord = find("agent:view-chord");
             chord.run({ ...nav, editable: true });
-            expect(tabs().active).toBe("brainstorm");
+            expect(globalStore.get(viewModeAtom("r"))).toBe("terminal");
+            expect(paneShown(model, "r")).toBeNull();
             chord.run({ ...nav, editable: true });
-            expect(tabs().tabs).toEqual([]);
             expect(globalStore.get(viewModeAtom("r"))).toBe("rendered");
+            expect(tabs()).toMatchObject({ active: "brainstorm", tabs: [{ kind: "brainstorm" }] });
         });
 
         it("the answer digits pick on the shown tab only, and b and d keep closing and collapsing", () => {
@@ -2884,15 +2924,11 @@ describe("Agent keys, stepping and toggles", () => {
                 expect(getCanvas("r")!.marking).toBe(true);
             });
 
-            it("b and Ctrl+Shift+B show the Brainstorm tab from the Canvas tab, both tabs kept", () => {
+            it("b shows the Brainstorm tab from the Canvas tab, both tabs kept", () => {
                 const { claiming, find } = both();
                 expect(claiming("b")).toEqual(["agent:brainstorm-open"]);
                 expect(claiming("c")).toEqual(["agent:canvas-close"]);
                 find("agent:brainstorm-open").run(nav);
-                expect(tabs().active).toBe("brainstorm");
-                expect(kinds()).toEqual(["brainstorm", "canvas"]);
-                openWorkspaceTab("r", { kind: "canvas" });
-                find("agent:view-chord").run({ ...nav, editable: true });
                 expect(tabs().active).toBe("brainstorm");
                 expect(kinds()).toEqual(["brainstorm", "canvas"]);
             });

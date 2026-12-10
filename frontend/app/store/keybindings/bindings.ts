@@ -1646,8 +1646,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Toggle Terminal / Rendered",
             // the focused agent lives in model atoms, which a when() cannot read, so run() lets the key pass for an
-            // agent the header shows no toggle for (another runtime, a plain terminal, an ended worker)
-            when: (ctx) => nav(ctx) && globalStore.get(focusSubagentAtom) == null,
+            // agent the header shows no toggle for (another runtime, a plain terminal, an ended worker). Live under a
+            // Terminal brainstorm, canvas or judge center too, wherever Ctrl+Shift+B flips
+            when: (ctx) => agentNav(ctx) && globalStore.get(focusSubagentAtom) == null,
             run: () => {
                 const id = renderableId();
                 if (id == null) {
@@ -1780,9 +1781,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 shownInput(insertTarget()) != null,
             run: () => enterInput(insertTarget()),
         },
-        // b, c and m change meaning with the brainstorm's or the canvas's state, so each is two bindings with
-        // exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is not the one
-        // shown, so with both tabs in the Rendered pane b and c switch between them
+        // b, c, Shift+J and m change meaning with the brainstorm's, the canvas's or the judge's state, so each is two
+        // bindings with exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is
+        // not the one shown, so with several tabs in the Rendered pane b, c and Shift+J switch between them
         {
             id: "agent:canvas-open",
             layer: "view",
@@ -1820,32 +1821,33 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => showPane(model, focusId()!, "brainstorm", false, Date.now()),
         },
         {
-            // b and c only fire off the terminal, and Ctrl+G b / c are Code / Jarvis, so this is the one door
-            // that works while typing. A terminal sends it as plain ^B, so no TUI can bind it apart from Ctrl+B.
-            // Not gated on editable, like F11. The shown Judge view closes first, its door back. Otherwise the
-            // brainstorm wins over the canvas, and the canvas over the judge: in Terminal an agent with a brainstorm
-            // never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas tab. With
-            // none it flips Terminal / Rendered, so the composer has the same door back
+            id: "agent:judge-open",
+            layer: "view",
+            keys: "Shift:j",
+            group: "Agent",
+            label: "Show the agent's judge",
+            when: (ctx) => agentNav(ctx) && judged() && shown() !== "judge",
+            run: () => showPane(model, focusId()!, "judge", true, Date.now()),
+        },
+        {
+            id: "agent:judge-close",
+            layer: "view",
+            keys: "Shift:j",
+            group: "Agent",
+            label: "Close the judge",
+            when: (ctx) => agentNav(ctx) && shown() === "judge",
+            run: () => showPane(model, focusId()!, "judge", false, Date.now()),
+        },
+        {
+            // v's door from inside the xterm and the message box: a terminal sends it as plain ^B, so no TUI can bind
+            // it apart from Ctrl+B. Not gated on editable, like F11. It only flips, so each view's panes stay as left
             id: "agent:view-chord",
             layer: "view",
             keys: "Ctrl:Shift:b",
             group: "Agent",
-            label: "Switch the terminal with the agent's brainstorm, canvas, judge or Rendered view (works inside the terminal)",
-            when: (ctx) =>
-                ctx.surface === "agent" &&
-                !ctx.modalOpen &&
-                (brainstorm() != null || canvas() != null || judged() || renderableId() != null),
+            label: "Toggle Terminal / Rendered (works inside the terminal and the message box)",
+            when: (ctx) => ctx.surface === "agent" && !ctx.modalOpen && renderableId() != null,
             run: () => {
-                if (shown() === "judge") {
-                    showPane(model, focusId()!, "judge", false, Date.now());
-                    return;
-                }
-                const kind: PaneKind | null =
-                    brainstorm() != null ? "brainstorm" : canvas() != null ? "canvas" : judged() ? "judge" : null;
-                if (kind != null) {
-                    showPane(model, focusId()!, kind, shown() !== kind, Date.now());
-                    return;
-                }
                 const id = renderableId();
                 if (id == null) {
                     return false;
