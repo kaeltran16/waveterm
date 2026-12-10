@@ -264,6 +264,17 @@ export function putChange(held: AgentChanges, blockId: string, key: string, chan
     return { ...held, rows: { ...held.rows, [key]: change } };
 }
 
+// the last snapshot read, tagged with the agent it was read for
+export type HeldSnapshot = { blockId?: string; ts: number; snapshot: SessionSnapshot | null };
+
+const NO_SNAPSHOT: HeldSnapshot = { ts: 0, snapshot: null };
+
+// the tab is reused across an agent switch, and the last agent's read can land after the switch renders: a snapshot
+// read for another agent reads as none yet rather than drawing as the shown one's
+export function shownSnapshot(held: HeldSnapshot, blockId: string | undefined): HeldSnapshot {
+    return blockId != null && held.blockId === blockId ? held : NO_SNAPSHOT;
+}
+
 // a refusal is held only until its server is toggled again or SESSION_ANSWER_MS passes, so an answered change is
 // stored as the row's note rather than re-derived
 export function settleChanges(

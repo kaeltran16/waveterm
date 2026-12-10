@@ -41,9 +41,11 @@ import {
     sessionSections,
     sessionView,
     settleChanges,
+    shownSnapshot,
     skillOn,
     skillSwitchBlock,
     type AgentChanges,
+    type HeldSnapshot,
     type RowChange,
     type SessionMcpServer,
     type SessionSection,
@@ -77,28 +79,26 @@ const BUTTON =
     "inline-flex flex-none cursor-pointer items-center gap-[5px] rounded-[6px] border border-edge-strong px-[9px] py-[3px] text-[12px] text-secondary hover:bg-surface-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
 
 type Request = { at: number; taken: boolean | null };
-type Held = { ts: number; snapshot: SessionSnapshot | null };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function readSnapshot(blockId: string): Promise<Held> {
+async function readSnapshot(blockId: string): Promise<HeldSnapshot> {
     const got = await RpcApi.GetClaudeSessionCommand(TabRpcClient, { blockid: blockId });
-    return { ts: got.ts, snapshot: got.ts > 0 ? parseSessionSnapshot(got.snapshot) : null };
+    return { blockId, ts: got.ts, snapshot: got.ts > 0 ? parseSessionSnapshot(got.snapshot) : null };
 }
 
 // one request per mount and per Refresh, and one a second while polling; the last snapshot wavesrv holds is drawn
 // whatever the answer. a pushed snapshot is only read, on mount, on Refresh and every PUSHED_READ_MS
 function useSessionSnapshot(blockId: string | undefined, polling: boolean, pushed: boolean) {
     const [req, setReq] = useState<Request | null>(null);
-    const [held, setHeld] = useState<Held>({ ts: 0, snapshot: null });
+    const [held, setHeld] = useState<HeldSnapshot>({ ts: 0, snapshot: null });
     const [now, setNow] = useState(() => Date.now());
     const [asks, setAsks] = useState(0);
-    // the tab is reused across an agent switch: the last agent's snapshot must not draw as this one's
+    // the tab is reused across an agent switch: the last agent's request must not stand as this one's
     const [heldFor, setHeldFor] = useState(blockId);
     if (heldFor !== blockId) {
         setHeldFor(blockId);
         setReq(null);
-        setHeld({ ts: 0, snapshot: null });
     }
     useEffect(() => {
         if (!blockId) {
@@ -173,7 +173,7 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean, pushe
                     await sleep(TOGGLE_ASK_MS);
                     const got = await readSnapshot(blockId);
                     if (live && got.ts > 0) {
-                        setHeld((prev) => (prev.ts === got.ts ? prev : got));
+                        setHeld((prev) => (prev.blockId === got.blockId && prev.ts === got.ts ? prev : got));
                     }
                 } catch (e) {
                     console.error(`ask block ${blockId}'s session for a snapshot after a toggle`, e);
@@ -188,15 +188,16 @@ function useSessionSnapshot(blockId: string | undefined, polling: boolean, pushe
             live = false;
         };
     }, [blockId, polling]);
+    const shown = shownSnapshot(held, blockId);
     const view: SessionView =
         req == null
             ? "waiting"
             : pushed
-              ? pushedSessionView(req.at, held.ts, now)
+              ? pushedSessionView(req.at, shown.ts, now)
               : req.taken == null
                 ? "waiting"
-                : sessionView(req.at, req.taken, held.ts, now);
-    return { view, held, taken: req?.taken ?? null, now, refresh: () => setAsks((n) => n + 1) };
+                : sessionView(req.at, req.taken, shown.ts, now);
+    return { view, held: shown, taken: req?.taken ?? null, now, refresh: () => setAsks((n) => n + 1) };
 }
 
 type Toggles = {

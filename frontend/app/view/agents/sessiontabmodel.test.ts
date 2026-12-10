@@ -18,9 +18,11 @@ import {
     sessionSection,
     sessionView,
     settleChanges,
+    shownSnapshot,
     skillSwitchBlock,
     toggleAnswer,
     type AgentChanges,
+    type HeldSnapshot,
     type RowChange,
     type SessionMcpServer,
     type SessionSkill,
@@ -322,5 +324,21 @@ describe("putChange", () => {
     it("drops a late result for another agent, leaving the shown agent's same-named row alone", () => {
         const held: AgentChanges = { blockId: "b", rows: { "mcp:docs": waiting } };
         expect(putChange(held, "a", "mcp:docs", failed)).toBe(held);
+    });
+});
+
+describe("shownSnapshot", () => {
+    const snapshot = parseSessionSnapshot(JSON.stringify({ model: "m", skills: [], mcp: [] }))!;
+    const held: HeldSnapshot = { blockId: "a", ts: 5, snapshot };
+
+    it("draws the snapshot read for the shown agent", () => {
+        expect(shownSnapshot(held, "a")).toBe(held);
+    });
+
+    it.each([
+        ["another agent", "b"],
+        ["no agent", undefined],
+    ])("reads a snapshot read for %s as none yet", (_, blockId) => {
+        expect(shownSnapshot(held, blockId)).toEqual({ ts: 0, snapshot: null });
     });
 });

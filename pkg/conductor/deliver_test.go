@@ -19,6 +19,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -635,6 +636,61 @@ func TestPersonLineHeldAcrossAnArcRestartIsDelivered(t *testing.T) {
 				t.Errorf("held %q, owed %q after delivery, want none", e.Autonomy.PersonHeld, e.Autonomy.Pending)
 			}
 		})
+	}
+}
+
+// a person's line held for a conductor whose tab then closed at rest opens its replacement, which types it at its first
+// prompt after the launch turn; until then it stays held
+func TestPersonLineHeldForAClosedConductorOpensItsReplacement(t *testing.T) {
+	const msg = "try the other parser"
+	f := fake(t)
+	dir := t.TempDir()
+	prev := projectDir
+	projectDir = func(string) string { return dir }
+	t.Cleanup(func() { projectDir = prev })
+	ctx := context.Background()
+	ws, err := wcore.CreateWorkspace(ctx, "", "", "", false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oid := uuid.NewString()
+	if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "parser", Project: "proj", Status: effortActive,
+		Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Workspace: ws.OID, Kickoff: "kickoff.md", PersonHeld: []string{msg}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	sessionTick(ctx)
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := sessionOf(ctx, e.Autonomy.Conductor)
+	if s == nil {
+		t.Fatalf("conductor %q, want a replacement opened for the held line", e.Autonomy.Conductor)
+	}
+	t.Cleanup(func() { memgate.ReleaseOwner(jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: s.blockId}) })
+	if got := f.startPrompts(); len(got) != 1 || strings.Contains(got[0], msg) {
+		t.Fatalf("started %q, want one launch without the person's line", got)
+	}
+	if !slices.Equal(e.Autonomy.PersonHeld, []string{msg}) {
+		t.Fatalf("held %q after the replacement started, want the line kept for its prompt", e.Autonomy.PersonHeld)
+	}
+
+	c := seeded{oid, s.tabId, s.blockId}
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_SessionStart, time.Now())
+	c.status(t, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, time.Now().Add(time.Millisecond))
+	if got := f.keyedLines(); len(got) != 0 {
+		t.Fatalf("typed %q before the launch turn ended", got)
+	}
+	c.status(t, baseds.AgentState_Idle, baseds.AgentHook_Stop, time.Now().Add(2*time.Millisecond))
+	if got := f.keyedLines(); !slices.Equal(got, []string{msg}) {
+		t.Errorf("typed %q, want the person's line at the first prompt", got)
+	}
+	if e, err = effortstore.Get(ctx, oid); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Autonomy.PersonHeld) != 0 {
+		t.Errorf("held %q after delivery, want none", e.Autonomy.PersonHeld)
 	}
 }
 

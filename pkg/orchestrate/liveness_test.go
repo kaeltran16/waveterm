@@ -862,17 +862,19 @@ func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
 		wantCalls   int
 		noLeadTab   bool // the run names no lead tab: never launched, or cleared by a failed relaunch
 		hadLead     bool // the store holds the dead lead's row while the waker knows nothing, as after a restart
+		leadSession bool // the run records a lead session but no lead row, as after pruning or a failed human relaunch
 	}{
-		{"relaunches spent", false, false, TaskState_Stalled, false, MaxAutoRelaunches, nil, true, 0, false, false},
-		{"a relaunch left", false, false, TaskState_Stalled, false, 0, nil, false, 1, false, false},
-		{"the last relaunch failed", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1, false, false},
-		{"lead idle at its prompt", false, true, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0, false, false},
-		{"a worker live", false, false, TaskState_Running, true, MaxAutoRelaunches, nil, false, 0, false, false},
-		{"a review in flight", false, false, TaskState_Reviewing, false, MaxAutoRelaunches, nil, false, 0, false, false},
-		{"a task to dispatch", false, false, TaskState_Pending, false, MaxAutoRelaunches, nil, false, 0, false, false},
-		{"human-driven", true, false, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0, false, false},
-		{"lead tab cleared before a restart", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1, true, true},
-		{"lead not launched yet", false, false, TaskState_Stalled, false, 0, nil, false, 0, true, false},
+		{"relaunches spent", false, false, TaskState_Stalled, false, MaxAutoRelaunches, nil, true, 0, false, false, false},
+		{"a relaunch left", false, false, TaskState_Stalled, false, 0, nil, false, 1, false, false, false},
+		{"the last relaunch failed", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1, false, false, false},
+		{"lead idle at its prompt", false, true, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0, false, false, false},
+		{"a worker live", false, false, TaskState_Running, true, MaxAutoRelaunches, nil, false, 0, false, false, false},
+		{"a review in flight", false, false, TaskState_Reviewing, false, MaxAutoRelaunches, nil, false, 0, false, false, false},
+		{"a task to dispatch", false, false, TaskState_Pending, false, MaxAutoRelaunches, nil, false, 0, false, false, false},
+		{"human-driven", true, false, TaskState_Failed, false, MaxAutoRelaunches, nil, false, 0, false, false, false},
+		{"lead tab cleared before a restart", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1, true, true, false},
+		{"lead not launched yet", false, false, TaskState_Stalled, false, 0, nil, false, 0, true, false, false},
+		{"lead session recorded, no lead rows, before a restart", false, false, TaskState_Stalled, false, 0, errors.New("no route"), true, 1, true, false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -890,6 +892,14 @@ func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
 			}
 			if tc.hadLead {
 				if _, err := wstore.AppendRunEvent(ctx, dag.ChannelId, dag.RunID, waveobj.RunEventKindLeadWakeFailed, nil, map[string]any{"reason": leadNotRunningNote}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.leadSession {
+				if err := wstore.UpdateRun(ctx, dag.ChannelId, dag.RunID, func(r *waveobj.Run) error {
+					r.LeadSessionIds = []string{"lead-1"}
+					return nil
+				}); err != nil {
 					t.Fatal(err)
 				}
 			}
