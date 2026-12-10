@@ -5,7 +5,8 @@
 // Alt+arrows resize the selected tile by a cell, Space zooms a thumbnail or an Idle name, d dismisses a thumbnail,
 // Enter opens a session on the Agent surface. Cockpit-local, handled here rather than by the global keybinding
 // registry. While a session is zoomed only Space stays, returning to the board: the zoom's own bindings (bindings.ts'
-// cockpit:zoom-*) hold the rest. While a tile is dragged every key here stands down.
+// cockpit:zoom-back, -insert and -open) and the pane's (pane:*) hold the rest. While a tile is dragged every key here
+// stands down.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { tabbedControlOwns } from "@/app/store/keybindings/dispatcher";

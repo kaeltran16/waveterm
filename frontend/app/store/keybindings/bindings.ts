@@ -34,6 +34,7 @@ import {
 } from "@/app/view/agents/brainstormmodel";
 import { pickPart, reportSendFailure } from "@/app/view/agents/brainstormsend";
 import {
+    brainstormAtom,
     focusedBrainstorm,
     moveReviewCursor,
     openBrainstormBoard,
@@ -57,7 +58,6 @@ import {
     stepCanvasWindow,
 } from "@/app/view/agents/canvasstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
-import { stepTab } from "@/app/view/agents/cockpitzoommodel";
 import { sendPendingComments } from "@/app/view/agents/commentsend";
 import { sideJumpTarget, type CompareRow } from "@/app/view/agents/comparerows";
 import {
@@ -86,6 +86,17 @@ import {
 import { anyFilterActive } from "@/app/view/agents/historyquery";
 import { judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pressMemoryRow, shownMemoryKey, stepMemorySelection, undoMemoryLine } from "@/app/view/agents/memorystore";
+import {
+    closeShownTab,
+    keyboardSide,
+    moveKeyboard,
+    shownPaneHost,
+    sideOf,
+    stepPaneTab,
+    togglePaneCollapsed,
+    type KeyboardSide,
+    type PaneHost,
+} from "@/app/view/agents/panehost";
 import { railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { canRender, toggleViewMode } from "@/app/view/agents/renderedmode";
 import { activeReviewAtom, toggleOpenFile } from "@/app/view/agents/reviewmarks";
@@ -99,16 +110,9 @@ import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAto
 import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
 import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
-import { tabKey } from "@/app/view/agents/workspacemodel";
+import { tabKey, type WorkspaceState } from "@/app/view/agents/workspacemodel";
 import { graphEscapeKey, toLanes } from "@/app/view/agents/workspacerungraphmodel";
-import {
-    activateWorkspaceTab,
-    rendersNow,
-    setWorkspaceCollapsed,
-    toggleWorkspaceCollapsed,
-    updateWorkspaceTab,
-    workspaceAtom,
-} from "@/app/view/agents/workspacestore";
+import { rendersNow, updateWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, runBoardEscape } from "@/app/view/boards/boardstore";
 import { toggleBlame } from "@/app/view/code/codeblamestore";
 import { closePeek, codePeekFocusedAtom, openPeekInCode } from "@/app/view/code/codepeekstore";
@@ -141,11 +145,9 @@ import { effortDetailAtom } from "@/app/view/jarvis/effortstore";
 import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
 import {
     chunkMoveAtom,
-    closeHubActiveTab,
     graphPeekOpenAtom,
-    stepHubTab,
+    hubPaneNarrow,
     toggleGraphPeek,
-    toggleHubPane,
     trackerMenuAtom,
 } from "@/app/view/jarvis/jarvisstore";
 import { checkJiraOpenAtom } from "@/app/view/jarvis/jiracheck";
@@ -267,7 +269,7 @@ function focusedShown(model: AgentsViewModel): PaneKind | null {
     return id ? paneShown(model, id) : null;
 }
 
-// the Canvas tab's [ and ]: only the selection moves among the boards; the canvas's All or single-board view stays
+// the Canvas tab's j and k: only the selection moves among the boards; the canvas's All or single-board view stays
 function selectListBoard(agentId: string, delta: number): void {
     const s = getCanvas(agentId);
     const next = s != null ? stepListBoard(s, delta) : null;
@@ -275,9 +277,6 @@ function selectListBoard(agentId: string, delta: number): void {
         selectCanvasBoard(agentId, next);
     }
 }
-
-const inAgentCanvas = (model: AgentsViewModel, ctx: KeyContext) =>
-    ctx.surface === "agent" && focusedShown(model) === "canvas";
 
 // the focused agent's canvas can step its boards: loaded, and in Terminal not marking, or in the Rendered list with any
 function canvasSteps(model: AgentsViewModel): boolean {
@@ -313,15 +312,6 @@ function enterInput(selector: string): boolean | void {
     }
     input.focus({ preventScroll: true });
 }
-
-// [ ] belong to a pane on screen that steps tabs or boards: the agent's canvas, the Cockpit zoom's pane, Hub's pane.
-// Where that pane's keys are live they win by layer. Where the pane is on screen but its keys stand down (a canvas
-// marking or loading, a Rendered canvas list with no boards, a leader opened from the zoom's composer or a Hub field,
-// Hub under its graph peek, a plan menu or a dropdown) [ ] have never cycled surfaces, which this keeps
-const paneHoldsBrackets = (model: AgentsViewModel, ctx: KeyContext): boolean =>
-    (inAgentCanvas(model, ctx) && !canvasSteps(model)) ||
-    (zoomedOnCockpit(ctx) != null && !zoomKeys(ctx)) ||
-    (ctx.surface === "jarvis" && !onPane(ctx));
 
 // the second Ctrl+C closes the focused session among `agents`; the caller passes agents only, so a plain terminal
 // (closed from its row menu or the header's x) gets both presses. null lets the press fall through to the PTY.
@@ -362,17 +352,6 @@ function backOrHome(model: AgentsViewModel): void {
 export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
     let lastCtrlC: number | null = null;
 
-    // `[`/`]` cycle the rail order (SURFACE_ORDER). A surface outside the cycle (settings) enters at an end.
-    const cycleSurface = (delta: number) => {
-        const cur = globalStore.get(model.surfaceAtom);
-        const idx = SURFACE_ORDER.indexOf(cur);
-        const next =
-            idx === -1
-                ? SURFACE_ORDER[delta > 0 ? 0 : SURFACE_ORDER.length - 1]
-                : SURFACE_ORDER[(idx + delta + SURFACE_ORDER.length) % SURFACE_ORDER.length];
-        globalStore.set(model.surfaceAtom, next);
-    };
-
     const surfaceChords: Binding[] = SURFACE_ORDER.slice(0, 9).map((surface, i) => ({
         id: `surface:${surface}`,
         layer: "global",
@@ -396,25 +375,6 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
     return [
         ...surfaceChords,
         ...goBindings,
-        {
-            id: "surface:next",
-            layer: "global",
-            keys: "]",
-            group: "Navigation",
-            label: "Next surface",
-            // a pane's own [ ] (the canvas's boards, the zoom's and Hub's tabs) win by layer
-            when: (ctx) => navigate(ctx) && !paneHoldsBrackets(model, ctx),
-            run: () => cycleSurface(1),
-        },
-        {
-            id: "surface:prev",
-            layer: "global",
-            keys: "[",
-            group: "Navigation",
-            label: "Previous surface",
-            when: (ctx) => navigate(ctx) && !paneHoldsBrackets(model, ctx),
-            run: () => cycleSurface(-1),
-        },
         {
             // The one search overlay. On Code it opens on the Files scope (VS Code's Ctrl+P), which is
             // where Code's own file finder folded in. Deliberately unguarded — search has to be
@@ -615,6 +575,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             },
         },
         ...buildCockpitZoomBindings(model),
+        ...buildPaneBindings(model),
     ];
 }
 
@@ -622,18 +583,6 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 // the global set, so they hold whatever the surface mounts. Esc and Enter stay the composer's while it has focus: Esc
 // there stops the agent, as on the Agent surface.
 function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
-    // with no tab to step to the key does nothing, and never cycles surfaces
-    const step =
-        (delta: number) =>
-        (ctx: KeyContext): typeof TO_PAGE | void => {
-            const id = zoomedOnCockpit(ctx);
-            const key = id != null ? stepTab(globalStore.get(workspaceAtom(id)), delta) : null;
-            if (key == null) {
-                return TO_PAGE;
-            }
-            activateWorkspaceTab(id, key);
-            setWorkspaceCollapsed(id, false);
-        };
     return [
         {
             id: "cockpit:zoom-back",
@@ -655,39 +604,6 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             run: () => enterInput("[data-cockpit-zoom-center] [data-rendered-composer] textarea"),
         },
         {
-            id: "cockpit:zoom-tab-prev",
-            layer: "pane",
-            keys: "[",
-            group: "Cockpit",
-            label: "Previous tab in the session's pane",
-            when: zoomKeys,
-            run: step(-1),
-        },
-        {
-            id: "cockpit:zoom-tab-next",
-            layer: "pane",
-            keys: "]",
-            group: "Cockpit",
-            label: "Next tab in the session's pane",
-            when: zoomKeys,
-            run: step(1),
-        },
-        {
-            id: "cockpit:zoom-pane",
-            layer: "pane",
-            keys: "d",
-            group: "Cockpit",
-            label: "Collapse or restore the session's pane",
-            when: zoomKeys,
-            // no pane to collapse: the key passes on
-            run: (ctx) => {
-                const id = zoomedOnCockpit(ctx);
-                if (id == null || !toggleWorkspaceCollapsed(id)) {
-                    return false;
-                }
-            },
-        },
-        {
             id: "cockpit:zoom-open",
             layer: "view",
             keys: "Enter",
@@ -704,6 +620,139 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
                 void openTarget(model, { kind: "agent", tabId: id });
             },
         },
+    ];
+}
+
+// a brainstorm tab's back step, as its back control takes it: from the history or the design to the question
+function tabBrainstormStep(agentId: string, ws: WorkspaceState): "history" | "design" | null {
+    const s = ws.collapsed || ws.active !== "brainstorm" ? null : globalStore.get(brainstormAtom(agentId));
+    return s == null ? null : paneBack(s, shownBrainstormFile(s));
+}
+
+// The shown tab's own back step, which Esc on the pane side takes before pane:return; null with none. A layer cannot
+// order its members, so the three Escapes' whens exclude each other through this one answer
+function tabBackStep(model: AgentsViewModel, ctx: KeyContext): "agent:graph-lanes" | "agent:brainstorm-back" | null {
+    const host = shownPaneHost(model, ctx.surface);
+    if (host == null) {
+        return null;
+    }
+    const ws = globalStore.get(workspaceAtom(host.paneKey));
+    if (graphEscapeKey(ws) != null) {
+        return "agent:graph-lanes";
+    }
+    return host.agentId != null && tabBrainstormStep(host.agentId, ws) != null ? "agent:brainstorm-back" : null;
+}
+
+// the hosts' focusable containers (renderedcomposer.tsx's HOST_SURFACE), whose keys need no focused control
+const PANE_HOST_DOM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]" } as const;
+const PANE_DOM = "[data-workspace-pane]";
+
+// a control focused in the side being left would keep its Enter: focus goes to the host, or on Hub just lets go
+function releaseFocus(host: PaneHost, leaving: KeyboardSide): void {
+    const active = globalThis.document?.activeElement as HTMLElement | null;
+    if (active == null || active === document.body) {
+        return;
+    }
+    if ((active.closest?.(PANE_DOM) != null) !== (leaving === "pane")) {
+        return;
+    }
+    if (host.kind === "hub") {
+        active.blur?.();
+        return;
+    }
+    const target = document.querySelector<HTMLElement>(PANE_HOST_DOM[host.kind]);
+    if (target != null && target !== active) {
+        target.focus({ preventScroll: true });
+    }
+}
+
+// The workspace pane's keys, one set for its three hosts (the Agent surface's Rendered pane, the Cockpit zoom's, Hub's),
+// acting on the pane panehost.ts resolves. Registered with the global set, as the zoom's keys are, so they hold whichever
+// surface draws the pane. Each declines with false when it has nothing to act on
+function buildPaneBindings(model: AgentsViewModel): Binding[] {
+    // a field and a modal keep these keys, and on Hub its graph peek, a plan menu and a dropdown do
+    const hostFor = (ctx: KeyContext): PaneHost | null =>
+        navigateStrict(ctx) && (ctx.surface !== "jarvis" || onPane(ctx)) ? shownPaneHost(model, ctx.surface) : null;
+    const onSide = (ctx: KeyContext, side: KeyboardSide) =>
+        hostFor(ctx) != null && keyboardSide(model, ctx.surface) === side;
+    // l needs the pane open beside the left side: a collapsed pane or Hub's strip cannot take the keyboard
+    const paneTakes = (ctx: KeyContext): boolean => {
+        const host = hostFor(ctx);
+        if (host == null || keyboardSide(model, ctx.surface) !== "left") {
+            return false;
+        }
+        const ws = globalStore.get(workspaceAtom(host.paneKey));
+        return sideOf(host.paneKey, host.paneKey, ws, host.kind === "hub" && hubPaneNarrow()) === "pane";
+    };
+    const act =
+        (action: (host: PaneHost) => boolean) =>
+        (ctx: KeyContext): false | void => {
+            const host = hostFor(ctx);
+            if (host == null || !action(host)) {
+                return false;
+            }
+        };
+    const moveTo =
+        (side: KeyboardSide) =>
+        (ctx: KeyContext): false | void => {
+            const host = hostFor(ctx);
+            if (host == null || !moveKeyboard(model, ctx.surface, side)) {
+                return false;
+            }
+            releaseFocus(host, side === "pane" ? "left" : "pane");
+        };
+    const pane = (id: string, keys: string, label: string, when: Binding["when"], run: Binding["run"]): Binding => ({
+        id,
+        layer: "pane",
+        keys,
+        group: "Pane",
+        label,
+        when,
+        run,
+    });
+    // the side keys are postures, pressed while looking at the screen
+    const posture = (b: Binding): Binding => ({ ...b, paletteHidden: true });
+    const shown = (ctx: KeyContext) => hostFor(ctx) != null;
+    return [
+        pane(
+            "pane:prev",
+            "[",
+            "Previous tab in the pane",
+            shown,
+            act((h) => stepPaneTab(h, -1))
+        ),
+        pane(
+            "pane:next",
+            "]",
+            "Next tab in the pane",
+            shown,
+            act((h) => stepPaneTab(h, 1))
+        ),
+        pane("pane:close", "x", "Close the pane's shown tab", shown, act(closeShownTab)),
+        pane("pane:toggle", "d", "Collapse or restore the pane", shown, act(togglePaneCollapsed)),
+        posture(
+            pane(
+                "pane:to-left",
+                "h",
+                "Keyboard to the left side: the transcript, or Hub's index",
+                (ctx) => onSide(ctx, "pane"),
+                moveTo("left")
+            )
+        ),
+        posture(pane("pane:to-pane", "l", "Keyboard to the pane", paneTakes, moveTo("pane"))),
+        // after the shown tab's own back step; a shell task's peek floats over the pane and keeps its view-layer Esc
+        posture(
+            pane(
+                "pane:return",
+                "Escape",
+                "Keyboard back to the left side (restores an expanded pane)",
+                (ctx) =>
+                    onSide(ctx, "pane") &&
+                    globalStore.get(shellTaskPeekAtom) == null &&
+                    tabBackStep(model, ctx) == null,
+                moveTo("left")
+            )
+        ),
     ];
 }
 
@@ -820,8 +869,9 @@ const onJarvis = (ctx: KeyContext) => ctx.surface === "jarvis" && !ctx.editable 
 // the peek is an overlay over the whole Stage: acting behind it would change a surface the user cannot
 // see. Only its own toggle stays live (the peek also closes on Escape, which it owns while open).
 const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeekOpenAtom);
-// Hub's pane keys. A plan menu or a dropdown open over the Stage has the keyboard, so the pane's keys stand down
-// for it (no binding of either claims these keys, so this is the pane's own domain, not a neighbour's)
+// Hub's stand-downs for the pane keys (buildPaneBindings). A plan menu or a dropdown open over the Stage has the
+// keyboard, so the pane's keys stand down for it (no binding of either claims these keys, so this is the pane's own
+// domain, not a neighbour's)
 const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
 
 export function buildJarvisGraphBindings(): Binding[] {
@@ -839,10 +889,6 @@ export function buildJarvisGraphBindings(): Binding[] {
 }
 
 export function buildJarvisBindings(): Binding[] {
-    // a pane key that acted consumes the key; one with nothing to act on hands it to the page, never to surface:next's
-    // [ ] below
-    const passUnless = (acted: boolean): typeof TO_PAGE | void => (acted ? undefined : TO_PAGE);
-
     // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else. A dropdown over it
     // keeps its own Escape, and shares its layer with overlay:escape-menu, so it stands down for it here
     const trackerMenuEscape: Binding = {
@@ -927,44 +973,6 @@ export function buildJarvisBindings(): Binding[] {
                 el.focus();
             },
         },
-        // Hub's workspace pane, the Cockpit zoom's pane keys plus a close; each passes the key when it has nothing
-        // to act on. Not while a plan menu is open, which has the keyboard
-        {
-            id: "jarvis:pane-prev",
-            layer: "pane",
-            keys: "[",
-            group: "Hub",
-            label: "Previous tab in Hub's pane",
-            when: onPane,
-            run: () => passUnless(stepHubTab(-1)),
-        },
-        {
-            id: "jarvis:pane-next",
-            layer: "pane",
-            keys: "]",
-            group: "Hub",
-            label: "Next tab in Hub's pane",
-            when: onPane,
-            run: () => passUnless(stepHubTab(1)),
-        },
-        {
-            id: "jarvis:pane-close",
-            layer: "pane",
-            keys: "x",
-            group: "Hub",
-            label: "Close the shown tab in Hub's pane",
-            when: onPane,
-            run: () => passUnless(closeHubActiveTab()),
-        },
-        {
-            id: "jarvis:pane-toggle",
-            layer: "pane",
-            keys: "d",
-            group: "Hub",
-            label: "Collapse or restore Hub's pane",
-            when: onPane,
-            run: () => passUnless(toggleHubPane()),
-        },
     ];
 }
 
@@ -973,8 +981,8 @@ export function buildJarvisBindings(): Binding[] {
 // hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns TO_PAGE
 // so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
 // the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
-// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold d and Enter instead, and Space
-// returns to the board.
+// While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold Enter and the pane's (buildPaneBindings)
+// d instead, and Space returns to the board.
 export function buildCockpitBindings(): Binding[] {
     const on =
         (zoomed: boolean) =>
@@ -1127,12 +1135,18 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     const nav = (ctx: KeyContext) => agentNav(ctx) && centerFree();
     const inCanvas = (ctx: KeyContext) => agentNav(ctx) && shown() === "canvas";
     // the Terminal view's canvas center marks in place; the Rendered view's Canvas tab is a list that marks in the
-    // canvas window, so the two get their own [ ] and m
+    // canvas window, so the two get their own walk ([ ] on the board, j k in the list) and m
     const inCanvasCenter = (ctx: KeyContext) => inCanvas(ctx) && !rendered();
     const boardReady = (ctx: KeyContext) => inCanvasCenter(ctx) && canvasSteps(model);
     // agentNav stands down under the open window, whose own keys take over there
     // with no boards listed, m would open the window on a board that is not there
     const listReady = (ctx: KeyContext) => inCanvas(ctx) && rendered() && canvasSteps(model);
+    // the drawn list (probing keeps it) walks with j and k even with no boards in it, where they do nothing rather
+    // than move agents
+    const listShown = (ctx: KeyContext) => {
+        const s = inCanvas(ctx) && rendered() ? focusedCanvas(model) : null;
+        return s != null && (paneState(s) === "board" || paneState(s) === "probing");
+    };
     const focusId = () => globalStore.get(model.focusIdAtom);
     // the input i enters: the Rendered view's box, or the Terminal view's xterm
     const insertTarget = () =>
@@ -1153,10 +1167,6 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     const rendered = () => {
         const id = focusId();
         return id != null && rendersNow(model, id);
-    };
-    const workspaceTabs = () => {
-        const id = focusId();
-        return id == null ? 0 : globalStore.get(workspaceAtom(id)).tabs.length;
     };
     // the Run tab's key while the pane beside the transcript shows its Graph in Focus, where Esc returns to Lanes
     const graphFocusKey = (): string | null => {
@@ -1225,13 +1235,16 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             selectAskQuestion(asker.id, next);
         }
     };
-    // the step the brainstorm pane's back control takes, which Esc takes too
-    const paneStep = () => {
-        const s = brainstorm();
-        if (s == null || shown() !== "brainstorm") {
-            return null;
+    // the step the brainstorm's back control takes, which Esc takes too: the Rendered pane's tab, as tabBackStep names
+    // it, else the Terminal view's center
+    const paneStep = (ctx: KeyContext) => {
+        const host = shownPaneHost(model, ctx.surface);
+        if (host != null) {
+            const ws = globalStore.get(workspaceAtom(host.paneKey));
+            return tabBackStep(model, ctx) === "agent:brainstorm-back" ? tabBrainstormStep(host.paneKey, ws) : null;
         }
-        return paneBack(s, shownBrainstormFile(s));
+        const s = brainstorm();
+        return s == null || shown() !== "brainstorm" ? null : paneBack(s, shownBrainstormFile(s));
     };
     return [
         {
@@ -1326,7 +1339,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 // the one that applies, which this layer cannot be ordered under
                 globalStore.get(focusSubagentAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) == null &&
-                graphFocusKey() != null,
+                tabBackStep(model, ctx) === "agent:graph-lanes",
             run: () => {
                 const key = graphFocusKey();
                 const id = focusId();
@@ -1352,9 +1365,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 // the one that applies, which this layer cannot be ordered under
                 globalStore.get(focusSubagentAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) == null &&
-                paneStep() != null,
-            run: () => {
-                const step = paneStep();
+                paneStep(ctx) != null,
+            run: (ctx) => {
+                const step = paneStep(ctx);
                 if (step == null) {
                     return TO_PAGE; // never past it to agent:back: this press was the pane's
                 }
@@ -1488,18 +1501,6 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) =>
                 nav(ctx) && !globalStore.get(model.terminalsAtom).some((t) => t.id === focusId()) && !rendered(),
             run: () => globalStore.set(railVisibleAtom, !globalStore.get(railVisibleAtom)),
-        },
-        {
-            // with no tab open there is no pane, so the key passes on
-            id: "agent:toggle-workspace",
-            layer: "pane",
-            keys: "d",
-            group: "Agent",
-            label: "Collapse or restore the workspace pane",
-            when: (ctx) => nav(ctx) && workspaceTabs() > 0 && rendered(),
-            run: () => {
-                toggleWorkspaceCollapsed(focusId()!);
-            },
         },
         {
             // Shift+N/P/W match the Diff surface's keys for the same actions; the Changes tab walks every file's hunks
@@ -1844,24 +1845,26 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) => inCanvasCenter(ctx) && canvas()!.marking,
             run: () => setMarking(focusId(), false),
         },
-        {
-            id: "agent:canvas-list-prev",
-            layer: "pane",
-            keys: "[",
-            group: "Agent",
-            label: "Previous board",
-            when: listReady,
-            run: () => selectListBoard(focusId()!, -1),
-        },
-        {
-            id: "agent:canvas-list-next",
-            layer: "pane",
-            keys: "]",
-            group: "Agent",
-            label: "Next board",
-            when: listReady,
-            run: () => selectListBoard(focusId()!, 1),
-        },
+        // the list walks as any list does, so [ and ] stay the pane's tab keys
+        ...(
+            [
+                ["agent:canvas-list-prev", "k", -1],
+                ["agent:canvas-list-next", "j", 1],
+                ["agent:canvas-list-up", "ArrowUp", -1],
+                ["agent:canvas-list-down", "ArrowDown", 1],
+            ] as const
+        ).map(
+            ([id, keys, delta]): Binding => ({
+                id,
+                layer: "pane",
+                keys,
+                group: "Agent",
+                label: delta < 0 ? "Previous board" : "Next board",
+                paletteHidden: keys.startsWith("Arrow"), // duplicates j and k
+                when: listShown,
+                run: () => (canvasSteps(model) ? selectListBoard(focusId()!, delta) : TO_PAGE),
+            })
+        ),
         {
             id: "agent:canvas-list-mark",
             layer: "pane",
@@ -1988,8 +1991,7 @@ export function buildFilesBindings(): Binding[] {
             },
         },
         {
-            // Shift+N/Shift+P, not vim's ]c/[c: "[" and "]" already cycle surfaces globally, and
-            // claiming either as a leader here would cost that on this surface. Monaco is asked where
+            // Shift+N/Shift+P, not vim's ]c/[c, which would make "[" and "]" leaders on this surface. Monaco is asked where
             // the next hunk is rather than told — it computed the diff that is on screen.
             id: "files:next-change",
             layer: "surface",

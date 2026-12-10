@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The workspace pane's Canvas tab (Mockups), its pure half: one text row per mockup, which view the tab shows, and how
-// [ and ] move the selection among the rows.
+// j and k move the selection among the rows.
 
 import { boardLabel, paneState, shownBoard, stepTab, updatedAgo, type CanvasBoard } from "./canvasmodel";
 import type { CanvasState } from "./canvasstore";
@@ -33,7 +33,7 @@ export function tabRows(s: CanvasState, now: number): TabRow[] {
     }));
 }
 
-// the list has no All: [ and ] walk the boards from the one it shows selected
+// the list has no All: j and k walk the boards from the one it shows selected
 export function stepListBoard(s: CanvasState, delta: number): string | null {
     return stepTab(
         s.boards.map((b) => b.name),

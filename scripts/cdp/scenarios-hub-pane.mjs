@@ -247,6 +247,35 @@ async function keysStep(h, ctx) {
     };
 }
 
+// the keyboard side is held in one atom: "hub" while Hub's pane has the keyboard, null while the index has it
+async function sideStep(h) {
+    const got = await lookEval(h, `${PANE_LIB}
+        const { keyboardSideAtom } = await mod("app/view/agents/workspacestore.ts");
+        const side = () => globalStore.get(keyboardSideAtom);
+        await until(() => pane()?.dataset.workspacePane === "open", 5000);
+        document.activeElement?.blur?.();
+        await nap(400);
+        const before = { ...read(), side: side() };
+        await press("l");
+        const onPane = { ...read(), side: side() };
+        await press("h");
+        const onIndex = { ...read(), side: side() };
+        return { before, onPane, onIndex };
+    `);
+    await h.shot("cdp-shots/hub-pane-8-side.png");
+    return {
+        step: "h/l: l puts the keyboard on Hub's pane and h back on the index",
+        ok:
+            got.before.shape === "open" &&
+            got.before.side === null &&
+            got.onPane.side === "hub" &&
+            got.onIndex.side === null &&
+            got.onIndex.shape === "open" &&
+            got.onIndex.surface,
+        detail: JSON.stringify(got),
+    };
+}
+
 const hubPane = {
     name: "hub-pane",
     surface: "jarvis",
@@ -295,6 +324,7 @@ const hubPane = {
         steps.push(await recordStep(h));
         steps.push(await narrowStep(h, ctx));
         steps.push(await keysStep(h, ctx));
+        steps.push(await sideStep(h));
         return steps;
     },
     async teardown(h, ctx) {

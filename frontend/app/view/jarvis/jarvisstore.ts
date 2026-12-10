@@ -9,7 +9,6 @@ import { stepTab } from "@/app/view/agents/cockpitzoommodel";
 import { HUB_PANE, openTab, tabKey, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import {
     activateWorkspaceTab,
-    closeWorkspaceTab,
     setWorkspaceCollapsed,
     setWorkspaceExpanded,
     stepWorkspace,
@@ -152,16 +151,6 @@ export function stepHubTab(delta: number): boolean {
     }
     activateWorkspaceTab(HUB_PANE, key);
     revealHubPane();
-    return true;
-}
-
-// History never closes, so with it shown the key passes on
-export function closeHubActiveTab(): boolean {
-    const active = globalStore.get(workspaceAtom(HUB_PANE)).active;
-    if (active == null || active === HISTORY_TAB.kind) {
-        return false;
-    }
-    closeWorkspaceTab(HUB_PANE, active);
     return true;
 }
 

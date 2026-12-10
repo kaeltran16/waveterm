@@ -1022,19 +1022,33 @@ export const cockpitThumbs = {
         await press(h, ["d"]);
         const strip = await waitZoom(h, `(z) => z?.pane === "strip"`);
         await h.shot(SHOT(10, "zoom-watching-strip"));
+        // the pane restored and back on the run's tab, which closes: nothing later zooms this session
+        await press(h, ["d", "["]);
+        const onRun = await waitZoom(h, `(z) => z?.pane === "open" && z.tabs.find((t) => t.key === ${JSON.stringify(rfKey)})?.active`);
+        const tabsBefore = (await readZoom(h))?.tabs.length ?? 0;
+        await press(h, ["x"]);
+        const closed = await waitZoom(
+            h,
+            `(z) => z != null && z.tabs.length === ${tabsBefore - 1} && !z.tabs.some((t) => t.key === ${JSON.stringify(rfKey)})`
+        );
+        const zc = await readZoom(h);
+        await h.shot(SHOT(10, "zoom-watching-closed"));
         rec(
-            "zoom-watching: a Watching conductor's run tab draws the muted dot and its row the note with minutes left; ] moves the pane tab, d collapses the pane to its strip",
+            "zoom-watching: a Watching conductor's run tab draws the muted dot and its row the note with minutes left; ] moves the pane tab, d collapses the pane to its strip; x closes the zoom pane's shown tab",
             watchShown &&
                 zw.state === "watching" &&
                 rfTab?.held === true &&
                 rfTab.waiting === false &&
                 zw.wait.note === `${S.ws.name} has it: it is Watching. This comes to you in 5 min if it doesn't act.` &&
                 moved &&
-                strip,
-            JSON.stringify({ zw, after: zm?.tabs, strip })
+                strip &&
+                onRun &&
+                tabsBefore > 1 &&
+                closed &&
+                zc?.id === S.ws.id,
+            JSON.stringify({ zw, after: zm?.tabs, strip, onRun, tabsBefore, closed: zc?.tabs })
         );
-        // the pane open again, for whoever zooms it next
-        await press(h, ["d", "Escape"]);
+        await press(h, ["Escape"]);
 
         // zoom-keys: Space morphs the tile to the board while the others fade, Esc plays it back to its rectangle;
         // Space toggles; a double-click in the body keeps the zoom, one on its header ends it; Enter opens it

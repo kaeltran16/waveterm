@@ -45,13 +45,20 @@ import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState } from "@/app/view/agents/workspacemodel";
-import { openWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
+import {
+    keyboardSideAtom,
+    openWorkspaceTab,
+    setKeyboardSide,
+    setWorkspaceCollapsed,
+    setWorkspaceExpanded,
+    workspaceAtom,
+} from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, registerBoardEscape } from "@/app/view/boards/boardstore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { effortDetailAtom } from "@/app/view/jarvis/effortstore";
 import { finalShotsViewerOpenAtom } from "@/app/view/jarvis/finalshotsstore";
-import { graphPeekOpenAtom, openHubTab, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
+import { graphPeekOpenAtom, openHubTab, showHubHistory, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import * as keyutil from "@/util/keyutil";
@@ -396,7 +403,22 @@ function zoom(tabs: boolean): void {
     if (tabs) {
         openWorkspaceTab(zid, { kind: "run", runId: "r1", view: "tasks" });
         openWorkspaceTab(zid, { kind: "docs", selected: null });
+        // the zoom's tabs join without moving the keyboard, which stays on the transcript
+        left();
     }
+}
+
+const zoomKey = () => `zoomed-${id}`;
+
+// which side has the keyboard: the left one (the transcript, Hub's index), or the pane a user open moved it to
+const left = () => setKeyboardSide(null);
+const paneSide = (paneKey: string) => setKeyboardSide(paneKey);
+
+// the focused agent's Rendered pane with two tabs, the second shown
+function renderedTwoTabs(): void {
+    rendered();
+    openWorkspaceTab(id, { kind: "changes", selected: null });
+    openWorkspaceTab(id, { kind: "docs", selected: null });
 }
 
 // Hub with its list published, as the Brief does
@@ -601,12 +623,23 @@ const ROWS: Row[] = [
     ],
 
     // the Cockpit's zoom
-    ["zoom: ] steps the pane's tabs", () => zoom(true), "]", "cockpit:zoom-tab-next"],
-    ["zoom: [ steps the pane's tabs", () => zoom(true), "[", "cockpit:zoom-tab-prev"],
-    ["zoom: d collapses the pane", () => zoom(true), "d", "cockpit:zoom-pane"],
+    ["zoom: ] steps the pane's tabs", () => zoom(true), "]", "pane:next"],
+    ["zoom: [ steps the pane's tabs", () => zoom(true), "[", "pane:prev"],
+    ["zoom: x closes the shown tab", () => zoom(true), "x", "pane:close"],
+    ["zoom: d collapses the pane", () => zoom(true), "d", "pane:toggle"],
     ["zoom without tabs: ] does nothing, and does not cycle surfaces", () => zoom(false), "]", "page"],
     ["zoom without tabs: [ does nothing", () => zoom(false), "[", "page"],
+    ["zoom without tabs: x does nothing", () => zoom(false), "x", "page"],
     ["zoom without tabs: d does nothing", () => zoom(false), "d", "page"],
+    ["zoom, left side: l moves the keyboard to the pane", () => zoom(true), "l", "pane:to-pane"],
+    ["zoom, left side: h does nothing", () => zoom(true), "h", "page"],
+    ["zoom, pane side: h moves the keyboard left", () => (zoom(true), paneSide(zoomKey())), "h", "pane:to-left"],
+    [
+        "zoom, pane side: Escape returns the keyboard to the transcript",
+        () => (zoom(true), paneSide(zoomKey())),
+        "Escape",
+        "pane:return",
+    ],
     ["zoom: Enter opens the session", () => zoom(true), "Enter", "cockpit:zoom-open"],
     ["zoom: a focused button keeps Enter", () => (zoom(true), buttonFocused()), "Enter", "page"],
     ["zoom: Escape returns to the grid", () => zoom(true), "Escape", "cockpit:zoom-back"],
@@ -615,9 +648,10 @@ const ROWS: Row[] = [
     ["zoom: the composer keeps Enter", () => (zoom(true), typing()), "Enter", "page"],
     ["zoom: i enters the zoom's box", () => (zoom(false), present(ZOOM_BOX)), "i", "cockpit:zoom-insert"],
     ["zoom box: Shift+Escape leaves it", () => (zoom(true), typing()), "Shift:Escape", "agent:return-nav"],
-    ["zoom kept on Diff: ] cycles surfaces", () => (zoom(true), surface("files")), "]", "surface:next"],
+    ["zoom kept on Diff: ] does nothing", () => (zoom(true), surface("files")), "]", "page"],
     ["zoom kept on the Agent surface: d is the rail's", () => (zoom(true), agent()), "d", "agent:toggle-rail"],
-    ["Cockpit grid: ] cycles surfaces", () => surface("cockpit"), "]", "surface:next"],
+    ["Cockpit grid: ] does nothing", () => surface("cockpit"), "]", "page"],
+    ["Cockpit grid: [ does nothing", () => surface("cockpit"), "[", "page"],
     ["Cockpit grid: d is the grid's own", () => surface("cockpit"), "d", "page"],
     ["Cockpit grid: Enter is the grid's own", () => surface("cockpit"), "Enter", "page"],
     ["Cockpit grid: Space is the grid's own", () => surface("cockpit"), "Space", "page"],
@@ -628,9 +662,29 @@ const ROWS: Row[] = [
     ["Hub without tabs: [ does nothing", hub, "[", "page"],
     ["Hub without tabs: x does nothing", hub, "x", "page"],
     ["Hub without tabs: d does nothing", hub, "d", "page"],
-    ["Hub with tabs: ] steps the pane", () => (hub(), hubTabs()), "]", "jarvis:pane-next"],
-    ["Hub with tabs: x closes the tab", () => (hub(), hubTabs()), "x", "jarvis:pane-close"],
-    ["Hub with tabs: d collapses the pane", () => (hub(), hubTabs()), "d", "jarvis:pane-toggle"],
+    ["Hub with tabs: ] steps the pane", () => (hub(), hubTabs()), "]", "pane:next"],
+    ["Hub with tabs: [ steps the pane", () => (hub(), hubTabs()), "[", "pane:prev"],
+    ["Hub with tabs: x closes the tab", () => (hub(), hubTabs()), "x", "pane:close"],
+    ["Hub with tabs: d collapses the pane", () => (hub(), hubTabs()), "d", "pane:toggle"],
+    ["Hub, History shown: x does nothing", () => (hub(), showHubHistory()), "x", "page"],
+    ["Hub graph peek: x stands down", () => (hub(), hubTabs(), set(graphPeekOpenAtom, true)), "x", "page"],
+    ["Hub plan menu: d stands down", () => (hub(), hubTabs(), set(trackerMenuAtom, "c1")), "d", "page"],
+    ["Hub: a dropdown keeps x", () => (hub(), hubTabs(), escapeMenu()), "x", "page"],
+    ["Hub: a field keeps d", () => (hub(), hubTabs(), typing()), "d", "page"],
+    ["Hub, left side: l moves the keyboard to the pane", () => (hub(), hubTabs()), "l", "pane:to-pane"],
+    [
+        "Hub, pane side: h moves the keyboard to the index",
+        () => (hub(), hubTabs(), paneSide(HUB_PANE)),
+        "h",
+        "pane:to-left",
+    ],
+    [
+        "Hub, pane side: Escape returns the keyboard to the index",
+        () => (hub(), hubTabs(), paneSide(HUB_PANE)),
+        "Escape",
+        "pane:return",
+    ],
+    ["Hub with tabs, left side: Escape goes home", () => (hub(), hubTabs()), "Escape", "surface:back-home"],
     ["Hub graph peek: ] stands down", () => (hub(), hubTabs(), set(graphPeekOpenAtom, true)), "]", "page"],
     ["Hub graph peek: Escape is the peek's", () => (hub(), set(graphPeekOpenAtom, true)), "Escape", "page"],
     ["Hub graph peek: Shift+G closes it", () => (hub(), set(graphPeekOpenAtom, true)), "Shift:g", "jarvis:graph-peek"],
@@ -696,13 +750,63 @@ const ROWS: Row[] = [
     ["canvas not ready: m does nothing", () => (agent(), canvas(false), setCanvasMode(id, "canvas", 1)), "m", "page"],
 
     // the agent's canvas as the Rendered view's list tab
-    ["canvas list: [", () => renderedCanvasTab(), "[", "agent:canvas-list-prev"],
+    ["canvas list: j walks the list", () => renderedCanvasTab(), "j", "agent:canvas-list-next"],
+    ["canvas list: k walks the list", () => renderedCanvasTab(), "k", "agent:canvas-list-prev"],
+    ["canvas list: ArrowDown walks the list", () => renderedCanvasTab(), "ArrowDown", "agent:canvas-list-down"],
+    ["canvas list: ArrowUp walks the list", () => renderedCanvasTab(), "ArrowUp", "agent:canvas-list-up"],
+    ["canvas list: [ steps the pane's tabs", () => renderedCanvasTab(), "[", "pane:prev"],
     ["canvas list: m marks in the window", () => renderedCanvasTab(), "m", "agent:canvas-list-mark"],
     ["canvas list: c closes", () => renderedCanvasTab(), "c", "agent:canvas-close"],
-    ["canvas list: d collapses the pane", () => renderedCanvasTab(), "d", "agent:toggle-workspace"],
+    ["canvas list: d collapses the pane", () => renderedCanvasTab(), "d", "pane:toggle"],
     ["canvas list: f is fullscreen", () => renderedCanvasTab(), "f", "agent:fullscreen"],
-    ["canvas list: Escape does not leave", () => renderedCanvasTab(), "Escape", "page"],
-    ["canvas list with no boards: [ does not cycle surfaces", () => renderedCanvasTab(0), "[", "page"],
+    ["canvas list, left side: Escape does not leave", () => (renderedCanvasTab(), left()), "Escape", "page"],
+    ["canvas list, pane side: Escape returns the keyboard left", () => renderedCanvasTab(), "Escape", "pane:return"],
+    ["canvas list with no boards: [ steps the pane's tabs", () => renderedCanvasTab(0), "[", "pane:prev"],
+    ["canvas list with no boards: j does nothing, and does not move agents", () => renderedCanvasTab(0), "j", "page"],
+
+    // the Rendered view's pane keys
+    ["Rendered with two tabs: ] steps the tabs", renderedTwoTabs, "]", "pane:next"],
+    ["Rendered with two tabs: [ steps the tabs", renderedTwoTabs, "[", "pane:prev"],
+    ["Rendered with two tabs: x closes the shown tab", renderedTwoTabs, "x", "pane:close"],
+    ["Rendered with two tabs: d collapses the pane", renderedTwoTabs, "d", "pane:toggle"],
+    [
+        "Rendered, pane collapsed: ] opens it on the next tab",
+        () => (renderedTwoTabs(), setWorkspaceCollapsed(id, true)),
+        "]",
+        "pane:next",
+    ],
+    ["Rendered with no pane: ] does nothing", rendered, "]", "page"],
+    ["Rendered with no pane: [ does nothing", rendered, "[", "page"],
+    ["Rendered with no pane: x does nothing", rendered, "x", "page"],
+    ["Rendered, left side: l moves the keyboard to the pane", () => (renderedTwoTabs(), left()), "l", "pane:to-pane"],
+    ["Rendered, left side: h does nothing", () => (renderedTwoTabs(), left()), "h", "page"],
+    ["Rendered, pane side: h moves the keyboard left", renderedTwoTabs, "h", "pane:to-left"],
+    ["Rendered, pane side: l does nothing", renderedTwoTabs, "l", "page"],
+    [
+        "Rendered, pane collapsed: l does nothing",
+        () => (renderedTwoTabs(), setWorkspaceCollapsed(id, true)),
+        "l",
+        "page",
+    ],
+    ["Rendered with no pane: l does nothing", rendered, "l", "page"],
+    ["Rendered, pane side: Escape returns the keyboard left", renderedTwoTabs, "Escape", "pane:return"],
+    ["Rendered, left side: Escape goes back", () => (renderedTwoTabs(), left()), "Escape", "agent:back"],
+    [
+        "Rendered, pane expanded: Escape restores it and returns the keyboard left",
+        () => (renderedTwoTabs(), left(), setWorkspaceExpanded(id, true)),
+        "Escape",
+        "pane:return",
+    ],
+    ["Rendered, a field keeps Escape on the pane side", () => (renderedTwoTabs(), typing()), "Escape", "page"],
+    [
+        "a shell task over the pane: Escape closes the peek",
+        () => (renderedTwoTabs(), shellTask()),
+        "Escape",
+        "shelltask:back",
+    ],
+    ["Agent Terminal: ] does nothing", agent, "]", "page"],
+    ["Agent Terminal: [ does nothing", agent, "[", "page"],
+    ["Agent Terminal: l does nothing", agent, "l", "page"],
 
     // the Rendered view
     ["Rendered with no pane: d does nothing", rendered, "d", "page"],
@@ -719,7 +823,7 @@ const ROWS: Row[] = [
         "Changes tab: d collapses the pane",
         () => (rendered(), openWorkspaceTab(id, { kind: "changes", selected: null })),
         "d",
-        "agent:toggle-workspace",
+        "pane:toggle",
     ],
     [
         "Changes tab: Shift+N with no hunk",
@@ -916,8 +1020,26 @@ const ROWS: Row[] = [
     ["agent at rest: Escape goes back", agent, "Escape", "agent:back"],
 
     // the Run tab's graph
-    ["Run graph in Focus: Escape returns to Lanes", () => runGraph("focus"), "Escape", "agent:graph-lanes"],
-    ["Run graph in Lanes: Escape goes back", () => runGraph("lanes"), "Escape", "agent:back"],
+    ["Run graph in Focus, pane side: Escape returns to Lanes", () => runGraph("focus"), "Escape", "agent:graph-lanes"],
+    ["Run graph in Lanes, left side: Escape goes back", () => (runGraph("lanes"), left()), "Escape", "agent:back"],
+    [
+        "Run graph in Lanes, pane side: Escape returns the keyboard left",
+        () => runGraph("lanes"),
+        "Escape",
+        "pane:return",
+    ],
+    [
+        "brainstorm tab, design open, pane side: Escape returns to the question",
+        () => (renderedBrainstormTab(), openBrainstormDesign(id, true)),
+        "Escape",
+        "agent:brainstorm-back",
+    ],
+    [
+        "brainstorm tab at the question, pane side: Escape returns the keyboard left",
+        renderedBrainstormTab,
+        "Escape",
+        "pane:return",
+    ],
     ["Run graph in Focus: a field keeps Escape", () => (runGraph("focus"), typing()), "Escape", "page"],
 
     // Diff
@@ -1043,22 +1165,28 @@ const ROWS: Row[] = [
         "page",
     ],
 
+    // [ ] never cycle surfaces: where no pane or board shows, they do nothing
+    ...(["files", "sessions", "usage", "code", "boards", "setup", "settings"] as SurfaceKey[]).flatMap((s): Row[] => [
+        [`${s}: ] does nothing`, () => surface(s), "]", "page"],
+        [`${s}: [ does nothing`, () => surface(s), "[", "page"],
+    ]),
+
     // added with the layered letters, brackets, digits and arrows
-    ["Diff: g ] cycles surfaces", () => surface("files"), "g ]", "surface:next"],
-    ["typing on Diff: Ctrl+G ] cycles surfaces", () => (surface("files"), typing()), "Ctrl:g ]", "surface:next"],
-    ["zoom: g ] steps the pane's tabs", () => zoom(true), "g ]", "cockpit:zoom-tab-next"],
-    ["zoom without tabs: g ] does nothing", () => zoom(false), "g ]", "page"],
+    ["Diff: g ] runs nothing", () => surface("files"), "g ]", "reset"],
+    ["typing on Diff: Ctrl+G ] runs nothing", () => (surface("files"), typing()), "Ctrl:g ]", "reset"],
+    ["zoom: g ] steps the pane's tabs", () => zoom(true), "g ]", "pane:next"],
+    ["zoom without tabs: g ] runs nothing", () => zoom(false), "g ]", "reset"],
     ["zoom: the composer keeps ]", () => (zoom(true), typing()), "]", "page"],
     ["zoom: Ctrl+G ] from the composer stays off", () => (zoom(true), typing()), "Ctrl:g ]", "reset"],
-    ["Hub with tabs: g ] steps the pane", () => (hub(), hubTabs()), "g ]", "jarvis:pane-next"],
-    ["Hub without tabs: g ] does nothing", hub, "g ]", "page"],
+    ["Hub with tabs: g ] steps the pane", () => (hub(), hubTabs()), "g ]", "pane:next"],
+    ["Hub without tabs: g ] runs nothing", hub, "g ]", "reset"],
     ["Hub: a field keeps ]", () => (hub(), hubTabs(), typing()), "]", "page"],
     ["Hub: Ctrl+G ] from a field stays off", () => (hub(), hubTabs(), typing()), "Ctrl:g ]", "reset"],
     ["Hub: a dropdown keeps ]", () => (hub(), hubTabs(), escapeMenu()), "]", "page"],
     ["Hub graph peek: g ] stays off", () => (hub(), hubTabs(), set(graphPeekOpenAtom, true)), "g ]", "reset"],
     ["canvas board: g ] steps the boards", canvasShown, "g ]", "agent:canvas-next"],
     ["canvas marking: g [ stays off", () => (canvasShown(), setMarking(id, true)), "g [", "reset"],
-    ["canvas list with no boards: ] does not cycle surfaces", () => renderedCanvasTab(0), "]", "page"],
+    ["canvas list with no boards: ] steps the pane's tabs", () => renderedCanvasTab(0), "]", "pane:next"],
     [
         "review: g j moves the review cursor",
         () => (agent(), brainstorm(CHECKED)),
@@ -1162,6 +1290,7 @@ describe("dispatcher equivalence table", () => {
         set(ignoreWsAtom, false);
         set(effortDetailAtom, new Map());
         set(boardOwnsEscapeAtom, false);
+        set(keyboardSideAtom, null);
         vi.unstubAllGlobals();
     });
 

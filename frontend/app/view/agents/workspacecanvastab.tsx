@@ -34,7 +34,7 @@ export function WorkspaceCanvasTab({ model, agent }: { model: AgentsViewModel; a
     const scrollRef = useRef<HTMLDivElement>(null);
     const view = s != null ? tabView(s) : null;
     const selected = s != null && s.boards.length > 0 ? shownBoard(s).name : null;
-    // [ and ] can pick a row below the fold. Only the list's scroller moves: scrollIntoView would also scroll the
+    // j and k can pick a row below the fold. Only the list's scroller moves: scrollIntoView would also scroll the
     // workspace pane and the surface around it
     useEffect(() => {
         const scroller = scrollRef.current;

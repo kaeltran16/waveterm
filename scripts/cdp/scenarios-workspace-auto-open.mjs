@@ -272,7 +272,7 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
         return [ok, { attached, shown, added, card, ...p }];
     });
 
-    await step("the brainstorm agent's Mockups tab lists every mockup as a text row, and ] moves the selected row (CanvasTab board)", async () => {
+    await step("the brainstorm agent's Mockups tab lists every mockup as a text row, and j moves the selected row (CanvasTab board)", async () => {
         const clicked = await realClick(h, `document.querySelector('${tabSel("canvas")} [role="tab"]')`);
         const active = await waitPane(h, ctx, `s.active === "canvas" && s.unseen.length === 0`);
         const listed = await polishWaitFor(h, `(${C_TAB}?.querySelectorAll("[data-canvas-tab-row]").length ?? 0) === ${BS_BOARDS.length}`, WAIT_MS);
@@ -280,7 +280,7 @@ const base = RBS_KIT.scenario(NAME, { noBrainstorm: true, topic: TOPIC }, async 
         const before = await readList(h);
         // the surface's keys fire only from outside a field; a key that never lands must fail the step, so focus is read
         const focus = await h.ev(`(() => { document.activeElement?.blur?.(); const w = document.querySelector("[data-cockpit-surface-wrap]"); w?.focus(); return { wrap: document.activeElement === w, page: document.hasFocus() }; })()`);
-        await pressKey(h, { key: "]", code: "BracketRight", keyCode: 221 });
+        await pressKey(h, { key: "j", code: "KeyJ", keyCode: 74 });
         const at = before.names.indexOf(before.selected[0]);
         const want = before.names[(at + 1) % before.names.length];
         const moved = await polishWaitFor(h, `${C_TAB}?.querySelector('[data-canvas-tab-row="${want}"]')?.hasAttribute("data-selected") === true`, WAIT_MS);
