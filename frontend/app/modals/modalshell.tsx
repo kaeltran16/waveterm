@@ -10,7 +10,7 @@ import { modalBackdrop, modalPanel, sheetPanel } from "@/app/element/motiontoken
 import { takeModalFocus } from "@/app/modals/modalfocus";
 import { isTopModal, registerModal } from "@/app/modals/modalstack";
 import { cn } from "@/util/util";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, type Variants } from "motion/react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 export type ModalVariant = "dialog" | "sheet";
@@ -38,6 +38,9 @@ interface ModalShellProps {
     topClass?: string; // backdrop top offset when align="top"; default pt-[11vh]
     dismissOnBackdrop?: boolean; // default true
     variant?: ModalVariant; // "dialog" (centered, default) or "sheet" (right-pinned, surface-scoped)
+    // the panel's open/close motion when not the variant's own: the command palette is summoned many times a session,
+    // so it arrives on micro timing where a dialog takes the macro entrance
+    panelVariants?: Variants;
     children: ReactNode;
 }
 
@@ -50,6 +53,7 @@ export function ModalShell({
     topClass = "pt-[11vh]",
     dismissOnBackdrop = true,
     variant = "dialog",
+    panelVariants,
     children,
 }: ModalShellProps) {
     const panelRef = useRef<HTMLDivElement>(null);
@@ -129,7 +133,7 @@ export function ModalShell({
                 >
                     <motion.div
                         ref={panelRef}
-                        variants={variant === "sheet" ? sheetPanel : modalPanel}
+                        variants={panelVariants ?? (variant === "sheet" ? sheetPanel : modalPanel)}
                         role="dialog"
                         aria-modal="true"
                         tabIndex={-1} // focus target for a dialog with no field of its own (alerts, the cheatsheet)
