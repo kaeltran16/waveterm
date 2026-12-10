@@ -16,7 +16,9 @@ import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
     closeWorkspaceTab,
@@ -163,10 +165,12 @@ describe("agent canvas mode chips", () => {
 
     afterEach(() => {
         detachCanvas("a1");
+        globalStore.set(model.agentsAtom, []);
         drawn.clear();
         vi.unstubAllGlobals();
     });
 
+    // the agent cannot render, so Ctrl+Shift+B has nothing to flip and shows no chip
     it("terminal mode with a canvas offers c canvas between full and back", () => {
         expect(chips()).toEqual([
             "↑↓ move",
@@ -176,7 +180,6 @@ describe("agent canvas mode chips", () => {
             "c canvas",
             "esc back",
             "Ctrl:Tab cycle",
-            "Ctrl:Shift:b view",
             ...globals(),
         ]);
     });
@@ -191,12 +194,18 @@ describe("agent canvas mode chips", () => {
         expect(chips()).toEqual([
             "↑↓ move",
             "Ctrl:Tab cycle",
-            "Ctrl:Shift:b view",
             "c terminal",
             "[ ] board",
             "m mark",
             ...globals(),
         ]);
+    });
+
+    it("canvas mode keeps the view chip for an agent that can render, whose chord flips past the canvas", () => {
+        globalStore.set(model.agentsAtom, [{ id: "a1", state: "idle", agent: "claude", blockId: "blk" }]);
+        globalStore.set(viewModeAtom("a1"), "terminal");
+        setCanvasMode("a1", "canvas", 1);
+        expect(chips()).toContain("Ctrl:Shift:b view");
     });
 
     it("marking shows stop marking, then terminal", () => {
@@ -205,7 +214,6 @@ describe("agent canvas mode chips", () => {
         expect(chips()).toEqual([
             "↑↓ move",
             "Ctrl:Tab cycle",
-            "Ctrl:Shift:b view",
             "m stop marking",
             "c terminal",
             ...globals(),
@@ -298,6 +306,45 @@ describe("pane chips", () => {
     });
 });
 
+// in Rendered with stops drawn ↑↓ walk the transcript and ← → step the tree; elsewhere all four step the tree
+describe("move chips", () => {
+    const model = {
+        focusIdAtom: atom<string | undefined>("m1") as PrimitiveAtom<string | undefined>,
+        surfaceAtom: atom<SurfaceKey>("agent"),
+        terminalsAtom: atom([]),
+        agentsAtom: atom([{ id: "m1", state: "idle", agent: "claude", blockId: "blk" }]),
+    } as any;
+    const real = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
+    const moves = () =>
+        visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS)
+            .map((c) => `${c.glyph ?? c.keys} ${c.label}`)
+            .filter((c) => c.startsWith("↑↓") || c.startsWith("←→"));
+    const publish = () =>
+        globalStore.set(transcriptNavAtom, { agentId: "m1", step() {}, newest() {}, open: () => "acted" as const });
+
+    afterEach(() => {
+        globalStore.set(transcriptNavAtom, null);
+        globalStore.set(viewModeAtom("m1"), "rendered");
+    });
+
+    it("Rendered with stops drawn names the transcript walk and ← → for agents", () => {
+        globalStore.set(viewModeAtom("m1"), "rendered");
+        publish();
+        expect(moves()).toEqual(["↑↓ entries", "←→ agents"]);
+    });
+
+    it("Rendered with no stops drawn keeps ↑↓ move", () => {
+        globalStore.set(viewModeAtom("m1"), "rendered");
+        expect(moves()).toEqual(["↑↓ move"]);
+    });
+
+    it("Terminal keeps ↑↓ move", () => {
+        globalStore.set(viewModeAtom("m1"), "terminal");
+        publish();
+        expect(moves()).toEqual(["↑↓ move"]);
+    });
+});
+
 describe("peek chip", () => {
     const model = { surfaceAtom: atom<SurfaceKey>("jarvis") } as any;
     const real = [...buildGlobalBindings(model), ...buildListNavBindings(model), ...buildCockpitBindings()];
@@ -332,5 +379,36 @@ describe("peek chip", () => {
 
     it("hides on the cockpit, where Space zooms a session", () => {
         expect(peekChip({ ...jarvis, surface: "cockpit" })).toBeUndefined();
+    });
+});
+
+describe("judge chips", () => {
+    const model = {
+        focusIdAtom: atom<string | undefined>("jf") as PrimitiveAtom<string | undefined>,
+        surfaceAtom: atom<SurfaceKey>("agent"),
+        terminalsAtom: atom([]),
+        agentsAtom: atom([{ id: "jf", state: "idle", agent: "claude", blockId: "blk" }]),
+    } as any;
+    const real = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
+    const judgeChips = () =>
+        visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS)
+            .filter((c) => c.glyph === "⇧J")
+            .map((c) => `${c.glyph} ${c.label}`);
+    const setRecords = (n: number) =>
+        globalStore.set(judgeRecordsAtom("jf") as PrimitiveAtom<unknown>, Array.from({ length: n }, (_, i) => ({ id: `j${i}` })));
+
+    beforeEach(() => globalStore.set(viewModeAtom("jf"), "terminal"));
+
+    afterEach(() => {
+        setJudgeMode("jf", "terminal");
+        setRecords(0);
+    });
+
+    it("offers Shift+J judge with a judge, Shift+J terminal while it shows, and neither with none", () => {
+        expect(judgeChips()).toEqual([]);
+        setRecords(1);
+        expect(judgeChips()).toEqual(["⇧J judge"]);
+        setJudgeMode("jf", "judge");
+        expect(judgeChips()).toEqual(["⇧J terminal"]);
     });
 });

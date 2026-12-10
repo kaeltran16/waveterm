@@ -118,7 +118,13 @@ describe("isNearBottom", () => {
 describe("stuckAfterScroll", () => {
     // observed: the pin's own scroll event read after a row grew 26px released the tail, so a streaming feed stopped
     // following until the reader clicked Latest
-    const s = (stuck: boolean, near: boolean, wentUp: boolean, resized = false) => ({ stuck, near, wentUp, resized });
+    const s = (stuck: boolean, near: boolean, wentUp: boolean, resized = false, moved = true) => ({
+        stuck,
+        near,
+        wentUp,
+        resized,
+        moved,
+    });
     it("a stuck region scrolled down but left short of the bottom stays stuck", () => {
         expect(stuckAfterScroll(s(true, false, false))).toBe(true);
     });
@@ -133,6 +139,12 @@ describe("stuckAfterScroll", () => {
         expect(stuckAfterScroll(s(false, false, false))).toBe(false);
         expect(stuckAfterScroll(s(false, false, false, true))).toBe(false);
         expect(stuckAfterScroll(s(false, true, false))).toBe(true);
+    });
+    // observed: a remounted transcript revealed its restored cursor row at the end, released, and the mount pin's own
+    // scroll event, which moved nothing, re-stuck it and dropped the cursor back to following
+    it("a scroll event that moved nothing and resized nothing keeps a released region released", () => {
+        expect(stuckAfterScroll(s(false, true, false, false, false))).toBe(false);
+        expect(stuckAfterScroll(s(true, true, false, false, false))).toBe(true);
     });
     it("near the bottom it stays stuck even after a small scroll up", () => {
         expect(stuckAfterScroll(s(true, true, true))).toBe(true);

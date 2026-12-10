@@ -2,8 +2,9 @@
 // docs/superpowers/plans/2026-11-17-workspace-pane.md; the Brainstorm and Canvas boards). One fixture claude agent in
 // the Rendered view (scenarios-rendered-brainstorm.mjs's kit arranges it), first with a brainstorm whose file the steps
 // rewrite, then with only a canvas, and last with a brainstorm asking on that canvas. In Rendered the cards' open links
-// open a tab beside the transcript; in Terminal the tree's chips still take over the center. The viewport and the
-// agent's tabs are put back in teardown.
+// open a tab beside the transcript; in Terminal the tree's chips still take over the center. Ctrl+Shift+B flips the
+// view from the message box and the xterm, leaving each view's panes as they were, and b and c open and close their
+// pane in either view. The viewport and the agent's tabs are put back in teardown.
 
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,6 +38,7 @@ const CENTER = `document.querySelector("[data-agent-center]")`;
 const MOCKUP = `${RV}?.querySelector("[data-rendered-mockup]")`;
 const KEY = {
     b: { key: "b", code: "KeyB", keyCode: 66, text: "b" },
+    c: { key: "c", code: "KeyC", keyCode: 67, text: "c" },
     l: { key: "l", code: "KeyL", keyCode: 76, text: "l" },
     m: { key: "m", code: "KeyM", keyCode: 77, text: "m" },
     next: { key: "]", code: "BracketRight", keyCode: 221, text: "]" },
@@ -48,12 +50,26 @@ const C_WIN = `document.querySelector("[data-canvas-window]")`;
 // the picked board's frame: in marking, the mark layer over its iframe
 const WIN_BOARD = `${C_WIN}?.querySelector("[data-canvas-board]")`;
 const CENTER_BOARD = `${CENTER}?.querySelector("[data-canvas-pane] [data-canvas-board]")`;
+const BOX = `document.querySelector("[data-cockpit-surface-wrap] [data-rendered-composer] textarea")`;
+const XTERM = (id) => `${CENTER}?.querySelector('[data-agent-terminal="${id}"] .xterm-helper-textarea')`;
+// CDP's modifier bits: Ctrl 2, Shift 8
+const CTRL_SHIFT = 2 | 8;
 
 // a real key press; CDP takes Enter's text as a carriage return
 async function press(h, { key, code, keyCode, text }) {
     await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key, code, text, windowsVirtualKeyCode: keyCode });
     await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
 }
+
+// Ctrl+Shift+B, which press() cannot send since it carries no modifiers
+async function pressChord(h) {
+    const k = { key: "B", code: "KeyB", windowsVirtualKeyCode: 66, modifiers: CTRL_SHIFT };
+    await h.cdp("Input.dispatchKeyEvent", { type: "rawKeyDown", ...k });
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...k });
+}
+
+// focuses the field and says whether it holds the focus
+const focusField = (h, el) => h.ev(`(() => { const t = ${el}; t?.focus(); return t != null && document.activeElement === t; })()`);
 
 // keys reach the surface's bindings only from outside a field: the Rendered view hands focus to its composer
 const focusSurface = (h) =>
@@ -233,6 +249,43 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
         return [closed && reopened && p.active === "brainstorm" && p.transcript, { closed, reopened, ...p }];
     });
 
+    // the pane as the flip left it, which the flip back must restore
+    let flipped = null;
+    await step("Ctrl+Shift+B from the message box flips Rendered to Terminal, with no Brainstorm center shown", async () => {
+        flipped = await readPane(h);
+        const inBox = await focusField(h, BOX);
+        await pressChord(h);
+        const terminal = await polishWaitFor(h, `${RV} == null && ${ASIDE} == null && ${XTERM(ctx.agentId)} != null`, WAIT_MS);
+        const noCenter = await h.ev(`${CENTER}?.querySelector("[data-brainstorm-pane]") == null`);
+        await h.shot(SHOT(11, "chord-to-terminal"));
+        return [inBox && terminal && noCenter, { inBox, terminal, noCenter, before: flipped }];
+    });
+
+    await step("Ctrl+Shift+B from the xterm flips back to Rendered, the pane's tabs as they were", async () => {
+        const inXterm = await focusField(h, XTERM(ctx.agentId));
+        await pressChord(h);
+        const rendered = await polishWaitFor(h, `${RV} != null && ${BS_IN_TAB} != null`, WAIT_MS);
+        await polishNap(SETTLE_MS);
+        const p = await readPane(h);
+        const same = JSON.stringify([p.tabs, p.active]) === JSON.stringify([flipped?.tabs, flipped?.active]);
+        await h.shot(SHOT(12, "chord-to-rendered"));
+        return [inXterm && rendered && same, { inXterm, rendered, same, before: flipped, ...p }];
+    });
+
+    await step("in Terminal b shows the brainstorm center and b closes it, the Brainstorm tab kept for Rendered", async () => {
+        const terminal = await setView(h, false);
+        await focusSurface(h);
+        await press(h, KEY.b);
+        const center = await polishWaitFor(h, `${CENTER}?.querySelector("[data-brainstorm-pane]") != null`, WAIT_MS);
+        await h.shot(SHOT(13, "terminal-b"));
+        await focusSurface(h);
+        await press(h, KEY.b);
+        const left = await polishWaitFor(h, `${CENTER}?.querySelector("[data-brainstorm-pane]") == null`, WAIT_MS);
+        const rendered = await setView(h, true);
+        const kept = await polishWaitFor(h, `${BS_IN_TAB} != null`, WAIT_MS);
+        return [terminal && center && left && rendered && kept, { terminal, center, left, rendered, kept }];
+    });
+
     await step("in Terminal the tree's brainstorm chip takes over the center as before, and the tab is still there back in Rendered", async () => {
         const terminal = await setView(h, false);
         // the pane leaves through its exit animation
@@ -323,6 +376,31 @@ const base = scenario(NAME, { file: WORKING }, async (h, ctx, step) => {
         const rendered = await setView(h, true);
         const kept = await polishWaitFor(h, `${CANVAS_IN_TAB} != null`, WAIT_MS);
         return [terminal && clicked && center && left && rendered && kept, { terminal, clicked, center, left, rendered, kept }];
+    });
+
+    await step("in Rendered c closes the Mockups tab and opens it again", async () => {
+        await focusSurface(h);
+        await press(h, KEY.c);
+        const closed = await polishWaitFor(h, `${CANVAS_IN_TAB} == null && ${RV} != null`, WAIT_MS);
+        await focusSurface(h);
+        await press(h, KEY.c);
+        const reopened = await polishWaitFor(h, `${CANVAS_IN_TAB} != null`, WAIT_MS);
+        const p = await readPane(h);
+        return [closed && reopened && p.active === "canvas" && (p.label ?? "").startsWith("Mockups"), { closed, reopened, ...p }];
+    });
+
+    await step("in Terminal c shows the canvas center for the canvas-only agent and c closes it", async () => {
+        const terminal = await setView(h, false);
+        await focusSurface(h);
+        await press(h, KEY.c);
+        const center = await polishWaitFor(h, `${CENTER}?.querySelector("[data-canvas-pane]") != null && ${ASIDE} == null`, WAIT_MS);
+        await h.shot(SHOT(14, "terminal-c"));
+        await focusSurface(h);
+        await press(h, KEY.c);
+        const left = await polishWaitFor(h, `${CENTER}?.querySelector("[data-canvas-pane]") == null`, WAIT_MS);
+        const rendered = await setView(h, true);
+        const kept = await polishWaitFor(h, `${CANVAS_IN_TAB} != null`, WAIT_MS);
+        return [terminal && center && left && rendered && kept, { terminal, center, left, rendered, kept }];
     });
 
     await step("after a click on its board the canvas window still closes on Esc, and in marking Esc still does what it does with no click", async () => {

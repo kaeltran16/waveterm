@@ -72,12 +72,26 @@ const NO_CTX: TranscriptContext = {};
 export const VERB = "min-w-[50px] shrink-0 font-mono text-[10.5px] font-semibold uppercase tracking-[0.06em] text-muted";
 
 // "Worked for N · phrase +a −d ✗ k failed": a finished turn's folded work. TurnFold reveals it when a turn folds after
-// mount.
-function FoldLine({ fold, open, onClick, compact }: { fold: FoldSummary; open: boolean; onClick: () => void; compact: boolean }) {
+// mount. A transcript cursor stop of its own, whose click is the one Enter makes
+function FoldLine({
+    fold,
+    open,
+    onClick,
+    compact,
+    stopKey,
+}: {
+    fold: FoldSummary;
+    open: boolean;
+    onClick: () => void;
+    compact: boolean;
+    stopKey: string;
+}) {
     return (
         <button
             type="button"
             data-fold
+            data-transcript-stop={stopKey}
+            data-stop-action
             aria-expanded={open}
             onClick={onClick}
             className={cn(
@@ -114,6 +128,7 @@ function TurnFold({
     finishing,
     unfold,
     compact,
+    stopKey,
     children,
 }: {
     fold: FoldSummary;
@@ -121,6 +136,7 @@ function TurnFold({
     finishing: boolean;
     unfold: boolean;
     compact: boolean;
+    stopKey: string;
     children: React.ReactNode;
 }) {
     const [toggled, setToggled] = useState(false);
@@ -136,7 +152,13 @@ function TurnFold({
     return (
         <div data-turn-fold={live ? undefined : ""} data-turn-live={live ? "" : undefined}>
             <PaneReveal open={!live} variants={foldLineReveal}>
-                <FoldLine fold={fold} open={open} onClick={() => setToggled((v) => !v)} compact={compact} />
+                <FoldLine
+                    fold={fold}
+                    open={open}
+                    onClick={() => setToggled((v) => !v)}
+                    compact={compact}
+                    stopKey={stopKey}
+                />
             </PaneReveal>
             {unfold ? (
                 <div>{body}</div>
@@ -756,6 +778,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     finishing={mounted.current && item === lastTurn}
                     unfold={!!unfold}
                     compact={isCompact}
+                    stopKey={"f" + (base + item.startIndex)}
                 >
                     {item.items.map((child) => renderItem(child, item.latest || !!item.live))}
                 </TurnFold>
@@ -767,6 +790,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     key={base + item.index}
                     data-find-turn
                     data-entry-index={item.index}
+                    data-transcript-stop={"m" + (base + item.index)}
                     className={cn(
                         "min-w-0",
                         isCompact ? "my-3 text-[13px] leading-[1.55]" : "my-[18px] text-[14px] leading-[1.6]",
@@ -804,6 +828,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     key={(item.kind === "arc" ? "a" : "") + (base + at)}
                     data-entry-row
                     data-entry-index={at}
+                    data-transcript-stop={(item.kind === "arc" ? "a" : "u") + (base + at)}
                     variants={viewFade}
                     initial={shouldFadeEntry("user") ? "initial" : false}
                     animate="animate"
@@ -818,6 +843,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     key={base + item.index}
                     data-user-bubble
                     data-entry-index={item.index}
+                    data-transcript-stop={"u" + (base + item.index)}
                     className={cn("flex justify-end", isCompact ? "my-3.5 ml-7" : "my-6")}
                     onContextMenu={copyMenu(item.text)}
                     variants={viewFade}
@@ -860,8 +886,10 @@ export const NarrationTimeline = memo(function NarrationTimeline({
             const finished = item.toolUseId != null ? subagentSteps?.byToolUseId.get(item.toolUseId) : undefined;
             const onOpen = finished != null ? () => subagentSteps!.open(finished) : undefined;
             return (
+                // a subagent's finish is a transcript cursor stop, opening it; any other notice is not
                 <motion.div
                     key={base + item.index}
+                    data-transcript-stop={onOpen != null ? "n" + (base + item.index) : undefined}
                     variants={viewFade}
                     initial={entering("n" + (base + item.index)) ? "initial" : false}
                     animate="animate"
@@ -907,6 +935,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     data-arc-message="board"
                     data-user-bubble
                     data-entry-index={item.index}
+                    data-transcript-stop={"a" + (base + item.index)}
                     className={cn("flex flex-col items-end gap-1.5", isCompact ? "my-3.5 ml-7" : "my-6")}
                     onContextMenu={copyMenu(item.message.text)}
                     variants={viewFade}
@@ -920,7 +949,13 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         }
         if (item.kind === "arc") {
             return (
-                <motion.div key={"a" + (base + item.index)} variants={cardVariants} initial="initial" animate="animate">
+                <motion.div
+                    key={"a" + (base + item.index)}
+                    data-transcript-stop={"a" + (base + item.index)}
+                    variants={cardVariants}
+                    initial="initial"
+                    animate="animate"
+                >
                     <ArcMessageRow
                         message={item.message}
                         ts={item.ts}
@@ -934,8 +969,10 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         }
         if (item.kind === "card") {
             return (
+                // a stop with no action: its click opens a modal or a family card's own control
                 <motion.div
                     key={"c" + (base + item.index)}
+                    data-transcript-stop={"c" + (base + item.index)}
                     className={isCompact ? "my-2" : "my-2.5"}
                     variants={cardVariants}
                     initial={entering("c" + (base + item.index)) ? "initial" : false}
@@ -947,7 +984,13 @@ export const NarrationTimeline = memo(function NarrationTimeline({
         }
         if (item.kind === "shell") {
             return (
-                <motion.div key={"sh" + (base + item.index)} variants={cardVariants} initial="initial" animate="animate">
+                <motion.div
+                    key={"sh" + (base + item.index)}
+                    data-transcript-stop={"sh" + (base + item.index)}
+                    variants={cardVariants}
+                    initial="initial"
+                    animate="animate"
+                >
                     <ShellRunRow
                         command={item.command}
                         stdout={item.stdout}
@@ -976,6 +1019,7 @@ export const NarrationTimeline = memo(function NarrationTimeline({
                     latest={latest}
                     ctx={cardCtx}
                     compact={isCompact}
+                    base={base}
                 />
             </motion.div>
         );

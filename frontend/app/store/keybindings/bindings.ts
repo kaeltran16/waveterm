@@ -106,6 +106,7 @@ import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { isEndedWorkerId } from "@/app/view/agents/runlineage";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom, type TranscriptNav } from "@/app/view/agents/transcriptcursorstore";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageBackStep } from "@/app/view/agents/usagenav";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -605,14 +606,15 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             run: () => enterInput("[data-cockpit-zoom-center] [data-rendered-composer] textarea"),
         },
         {
+            // Shift+Enter, since Enter acts on the zoomed transcript's cursor (transcript:open, in buildAgentBindings)
             id: "cockpit:zoom-open",
             layer: "view",
-            keys: "Enter",
+            keys: "Shift:Enter",
             group: "Cockpit",
             label: "Open the zoomed session on the Agent surface",
             when: zoomKeys,
-            // a focused button's Enter is its own press (the answer bar's options, a pane tab). Nothing lower claims
-            // Enter under the zoom: the grid's cockpit:open is the board's, which the zoom replaces
+            // a focused button keeps the key (the answer bar's options, a pane tab). Nothing lower claims it under the
+            // zoom
             run: (ctx) => {
                 const id = zoomedOnCockpit(ctx);
                 if (id == null || document.activeElement?.tagName === "BUTTON") {
@@ -1245,6 +1247,30 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             : kickoffPickable(shownBrainstormFile(globalStore.get(brainstormAtom(at!.agentId))), effort);
     };
     const codePeekFocused = () => globalStore.get(codePeekFocusedAtom);
+    // the nav the transcript keys run: published by the on-screen Rendered transcript of the Agent surface's focused
+    // agent (a subagent interior or a shell task's peek over it is not that transcript) or of the Cockpit's zoomed
+    // session, with no field or modal holding the keys. Every transcript key reads this one predicate, so which side
+    // holds the keyboard gates them in one place
+    const transcriptNav = (ctx: KeyContext): TranscriptNav | null => {
+        if (ctx.editable || ctx.modalOpen || !onLeftSide(model, ctx)) {
+            return null;
+        }
+        const t = globalStore.get(transcriptNavAtom);
+        if (t == null) {
+            return null;
+        }
+        if (ctx.surface === "cockpit") {
+            return zoomedOnCockpit(ctx) === t.agentId ? t : null;
+        }
+        const shown =
+            ctx.surface === "agent" &&
+            globalStore.get(shellTaskPeekAtom) == null &&
+            renderableId() === t.agentId &&
+            rendered();
+        return shown ? t : null;
+    };
+    const transcriptKeys = (ctx: KeyContext) => transcriptNav(ctx) != null;
+    const walk = (delta: 1 | -1) => (ctx: KeyContext) => transcriptNav(ctx)?.step(delta);
     // the Rendered view's ask dock draws only for an asking agent, and only the focused agent's view is mounted, so a
     // dock in the DOM is the renderable focused agent's
     const renderedAsker = (): AgentVM | null => {
@@ -1478,6 +1504,80 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx) && !inReview(ctx),
             run: () => step(1),
         },
+        // in Rendered the transcript takes j/k and ↓/↑ from the tree a layer below, which keeps ← → and Ctrl+Tab; the
+        // Cockpit zoom's transcript takes the same keys. A view with no stop drawn publishes no nav, so they step the tree
+        {
+            id: "transcript:next",
+            layer: "view",
+            keys: "j",
+            group: "Transcript",
+            label: "Next entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(1),
+        },
+        {
+            id: "transcript:prev",
+            layer: "view",
+            keys: "k",
+            group: "Transcript",
+            label: "Previous entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(-1),
+        },
+        {
+            id: "transcript:next-down",
+            layer: "view",
+            keys: "ArrowDown",
+            group: "Transcript",
+            label: "Next entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(1),
+        },
+        {
+            id: "transcript:prev-up",
+            layer: "view",
+            keys: "ArrowUp",
+            group: "Transcript",
+            label: "Previous entry in the transcript",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: walk(-1),
+        },
+        {
+            id: "transcript:open",
+            layer: "view",
+            keys: "Enter",
+            group: "Transcript",
+            label: "Act on the cursor entry: expand a tool call, open a subagent or a file link",
+            paletteHidden: true,
+            when: transcriptKeys,
+            // a focused button's Enter is its own press. "pass" (the ask card, or no cursor drawn) goes down to
+            // agent:ask-submit; an entry with no action ends the walk, so a cursor on a message never answers a question
+            run: (ctx) => {
+                const t = transcriptNav(ctx);
+                if (t == null || document.activeElement?.tagName === "BUTTON") {
+                    return false;
+                }
+                const result = t.open();
+                if (result === "pass") {
+                    return false;
+                }
+                return result === "none" ? TO_PAGE : undefined;
+            },
+        },
+        {
+            id: "transcript:newest",
+            layer: "view",
+            keys: "Shift:g",
+            group: "Transcript",
+            label: "Jump to the newest entry and follow again",
+            paletteHidden: true,
+            when: transcriptKeys,
+            run: (ctx) => transcriptNav(ctx)?.newest(),
+        },
         {
             id: "agent:brainstorm-review-next",
             layer: "pane",
@@ -1590,8 +1690,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Toggle Terminal / Rendered",
             // the focused agent lives in model atoms, which a when() cannot read, so run() lets the key pass for an
-            // agent the header shows no toggle for (another runtime, a plain terminal, an ended worker)
-            when: (ctx) => nav(ctx) && globalStore.get(focusSubagentAtom) == null,
+            // agent the header shows no toggle for (another runtime, a plain terminal, an ended worker). Live under a
+            // Terminal brainstorm, canvas or judge center too, wherever Ctrl+Shift+B flips
+            when: (ctx) => agentNav(ctx) && globalStore.get(focusSubagentAtom) == null,
             run: () => {
                 const id = renderableId();
                 if (id == null) {
@@ -1630,8 +1731,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             })
         ),
         {
+            // under transcript:open, which passes Enter down while the cursor is on the ask card or not drawn
             id: "agent:ask-submit",
-            layer: "view",
+            layer: "surface",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
@@ -1725,9 +1827,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 shownInput(insertTarget()) != null,
             run: () => enterInput(insertTarget()),
         },
-        // b, c and m change meaning with the brainstorm's or the canvas's state, so each is two bindings with
-        // exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is not the one
-        // shown, so with both tabs in the Rendered pane b and c switch between them
+        // b, c, Shift+J and m change meaning with the brainstorm's, the canvas's or the judge's state, so each is two
+        // bindings with exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is
+        // not the one shown, so with several tabs in the Rendered pane b, c and Shift+J switch between them
         {
             id: "agent:canvas-open",
             layer: "view",
@@ -1765,32 +1867,33 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => showPane(model, focusId()!, "brainstorm", false, Date.now()),
         },
         {
-            // b and c only fire off the terminal, and Ctrl+G b / c are Code / Jarvis, so this is the one door
-            // that works while typing. A terminal sends it as plain ^B, so no TUI can bind it apart from Ctrl+B.
-            // Not gated on editable, like F11. The shown Judge view closes first, its door back. Otherwise the
-            // brainstorm wins over the canvas, and the canvas over the judge: in Terminal an agent with a brainstorm
-            // never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas tab. With
-            // none it flips Terminal / Rendered, so the composer has the same door back
+            id: "agent:judge-open",
+            layer: "view",
+            keys: "Shift:j",
+            group: "Agent",
+            label: "Show the agent's judge",
+            when: (ctx) => agentNav(ctx) && judged() && shown() !== "judge",
+            run: () => showPane(model, focusId()!, "judge", true, Date.now()),
+        },
+        {
+            id: "agent:judge-close",
+            layer: "view",
+            keys: "Shift:j",
+            group: "Agent",
+            label: "Close the judge",
+            when: (ctx) => agentNav(ctx) && shown() === "judge",
+            run: () => showPane(model, focusId()!, "judge", false, Date.now()),
+        },
+        {
+            // v's door from inside the xterm and the message box: a terminal sends it as plain ^B, so no TUI can bind
+            // it apart from Ctrl+B. Not gated on editable, like F11. It only flips, so each view's panes stay as left
             id: "agent:view-chord",
             layer: "view",
             keys: "Ctrl:Shift:b",
             group: "Agent",
-            label: "Switch the terminal with the agent's brainstorm, canvas, judge or Rendered view (works inside the terminal)",
-            when: (ctx) =>
-                ctx.surface === "agent" &&
-                !ctx.modalOpen &&
-                (brainstorm() != null || canvas() != null || judged() || renderableId() != null),
+            label: "Toggle Terminal / Rendered (works inside the terminal and the message box)",
+            when: (ctx) => ctx.surface === "agent" && !ctx.modalOpen && renderableId() != null,
             run: () => {
-                if (shown() === "judge") {
-                    showPane(model, focusId()!, "judge", false, Date.now());
-                    return;
-                }
-                const kind: PaneKind | null =
-                    brainstorm() != null ? "brainstorm" : canvas() != null ? "canvas" : judged() ? "judge" : null;
-                if (kind != null) {
-                    showPane(model, focusId()!, kind, shown() !== kind, Date.now());
-                    return;
-                }
                 const id = renderableId();
                 if (id == null) {
                     return false;

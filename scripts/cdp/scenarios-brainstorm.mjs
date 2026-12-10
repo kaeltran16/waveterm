@@ -1295,7 +1295,7 @@ export const brainstormMode = {
         if (!delivered) {
             steps.push(skipStep("6d. the b key itself", "CDP key events never reached the page; drove the switcher instead"));
         }
-        // 6e. Ctrl+Shift+B switches while the xterm holds focus, where b and Ctrl+G b cannot
+        // 6e. Ctrl+Shift+B flips the view while the xterm holds focus, where v cannot; it never shows the brainstorm
         if (delivered) {
             const pressChord = async () => {
                 const k = { key: "B", code: "KeyB", windowsVirtualKeyCode: 66, modifiers: BS_CTRL_SHIFT };
@@ -1304,17 +1304,37 @@ export const brainstormMode = {
                 await polishNap(500);
             };
             const inXterm = `document.activeElement?.classList.contains("xterm-helper-textarea") === true`;
+            const rendered = `document.querySelector("[data-cockpit-surface-wrap] [data-rendered-view]") != null`;
+            // the brainstorm as each view shows it: the Terminal center's mode, which the flip leaves off, and the Rendered
+            // pane's tabs, read for the record only: the Rendered view's auto-open (autoopenmodel.ts) puts the asking
+            // brainstorm's tab there on arrival, whatever key brought it
+            const panes = () =>
+                h.ev(`(async () => {
+                    ${APP_MOD}
+                    const [S, B, W] = await Promise.all([
+                        mod("app/store/jotaiStore.ts"),
+                        mod("app/view/agents/brainstormstore.ts"),
+                        mod("app/view/agents/workspacestore.ts"),
+                    ]);
+                    const id = ${JSON.stringify(ctx.tabId)};
+                    const ws = S.globalStore.get(W.workspaceAtom(id));
+                    return { mode: B.getBrainstorm(id)?.mode ?? null, tabs: ws.tabs.map((t) => t.kind), active: ws.active ?? null };
+                })()`);
             await h.ev(`${TERM}?.querySelector(".xterm-helper-textarea")?.focus()`);
             const typing = await h.ev(inXterm);
+            const before = await panes();
             await pressChord();
-            const s6e = await bsUntil(h, ctx, (s) => s.view != null, 3000);
+            const toRendered = await polishWaitFor(h, rendered, 3000);
+            const after = await panes();
             await pressChord();
             const s6f = await bsUntil(h, ctx, (s) => s.view == null && s.terminal === true, 3000);
-            const backInXterm = await h.ev(inXterm);
+            // a flip into Terminal lands in the xterm
+            const backInXterm = await polishWaitFor(h, inXterm, 3000);
+            const untouched = after.mode === "terminal";
             rec(
-                "6e. Ctrl+Shift+B from inside the terminal shows the brainstorm, and again returns to typing in the xterm",
-                typing && s6e.ok && s6f.ok && backInXterm,
-                { typing, shown: s6e.view, back: s6f.ok, backInXterm }
+                "6e. Ctrl+Shift+B from inside the terminal flips to Rendered without turning on the brainstorm center, and again back to typing in the xterm",
+                typing && toRendered && untouched && s6f.ok && backInXterm,
+                { typing, toRendered, before, after, back: s6f.ok, backInXterm }
             );
             await h.ev(`(() => {
                 document.activeElement?.blur?.();

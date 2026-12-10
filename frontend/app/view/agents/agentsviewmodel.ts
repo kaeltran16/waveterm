@@ -217,8 +217,19 @@ export function isNearBottom(
 
 /** Pure: whether a stick-to-bottom region is stuck after a scroll. Its own pins and glides only scroll down, and the
  *  feed can grow past the threshold before their scroll event is read, so only a scroll up releases it; and only
- *  the reader's: a scroll up that came with the feed resizing is scroll anchoring, not them. */
-export function stuckAfterScroll(s: { stuck: boolean; near: boolean; wentUp: boolean; resized: boolean }): boolean {
+ *  the reader's: a scroll up that came with the feed resizing is scroll anchoring, not them. An event that moved and
+ *  resized nothing since the region was last placed is a host's late echo (a pin read after a release), not the reader
+ *  scrolling to the end, so it changes nothing. */
+export function stuckAfterScroll(s: {
+    stuck: boolean;
+    near: boolean;
+    wentUp: boolean;
+    resized: boolean;
+    moved: boolean;
+}): boolean {
+    if (!s.moved && !s.resized) {
+        return s.stuck;
+    }
     return s.near || (s.stuck && (!s.wentUp || s.resized));
 }
 

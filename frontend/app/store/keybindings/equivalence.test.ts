@@ -38,11 +38,13 @@ import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { railStateAtom, railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { changesPatchAtom } from "@/app/view/agents/workspacechangesstore";
@@ -246,6 +248,15 @@ function rendered(): void {
     globalStore.set(viewModeAtom(id), "rendered");
 }
 
+// the same agent showing the Terminal view, which it could flip to Rendered
+function renderableTerminal(): void {
+    rendered();
+    globalStore.set(viewModeAtom(id), "terminal");
+}
+
+// the focused agent's session has a judge to show
+const judged = () => setModel(judgeRecordsAtom(id), [{ id: "j1" }]);
+
 // the Rendered view of an agent asking a question, with its ask dock drawn
 function askingRendered(): void {
     rendered();
@@ -408,6 +419,11 @@ function runGraph(mode: "lanes" | "focus"): void {
     rendered();
     openWorkspaceTab(id, { kind: "run", runId: "r1", view: "graph", graph: { mode, focus: "t-7", trail: ["t-3"] } });
 }
+
+// the on-screen Rendered view's transcript draws stops: its nav is published for `agentId`, and its Enter answers `open`
+const transcript = (agentId = id, open: "acted" | "pass" | "none" = "acted") =>
+    set(transcriptNavAtom, { agentId, step() {}, newest() {}, open: () => open });
+const zoomedTranscript = (open: "acted" | "pass" | "none" = "acted") => transcript(`zoomed-${id}`, open);
 
 const subagent = () => set(focusSubagentAtom, { parentId: id, agentId: "s1" } as any);
 const shellTask = () => set(shellTaskPeekAtom, { parentId: id, taskId: "t1" } as any);
@@ -719,7 +735,8 @@ const ROWS: Row[] = [
         "Escape",
         "pane:return",
     ],
-    ["zoom: Enter opens the session", () => zoom(true), "Enter", "cockpit:zoom-open"],
+    ["zoom: Enter with no transcript drawn does nothing", () => zoom(true), "Enter", "page"],
+    ["zoom: Shift+Enter opens the session", () => zoom(true), "Shift:Enter", "cockpit:zoom-open"],
     ["zoom: a focused button keeps Enter", () => (zoom(true), buttonFocused()), "Enter", "page"],
     ["zoom: Escape returns to the grid", () => zoom(true), "Escape", "cockpit:zoom-back"],
     ["zoom: Space is the grid's own", () => zoom(true), "Space", "page"],
@@ -942,6 +959,97 @@ const ROWS: Row[] = [
         "agent:changes-whitespace",
     ],
     ["Terminal: v on an agent with no Rendered view", agent, "v", "page"],
+    [
+        "Terminal brainstorm center: v flips the view",
+        () => (renderableTerminal(), brainstorm(ASKING)),
+        "v",
+        "agent:toggle-view",
+    ],
+    [
+        "Terminal canvas center: v flips the view",
+        () => (renderableTerminal(), canvas(), setCanvasMode(id, "canvas", 1)),
+        "v",
+        "agent:toggle-view",
+    ],
+    [
+        "Terminal Judge view: v flips the view",
+        () => (renderableTerminal(), judged(), setJudgeMode(id, "judge")),
+        "v",
+        "agent:toggle-view",
+    ],
+
+    // Ctrl+Shift+B only flips Terminal / Rendered, from the xterm and the box too, whatever panes the agent has
+    [
+        "xterm with a brainstorm: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "xterm with a canvas: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), canvas(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "xterm with a judge: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), judged(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a brainstorm: Ctrl+Shift+B flips the view",
+        () => (rendered(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a canvas: Ctrl+Shift+B flips the view",
+        () => (rendered(), canvas(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a judge: Ctrl+Shift+B flips the view",
+        () => (rendered(), judged(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "a terminal with no Rendered view: Ctrl+Shift+B is the page's, though it has a brainstorm",
+        () => (agent(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "page",
+    ],
+
+    // Shift+J opens and closes the judge in the view the agent is in, off a field
+    [
+        "Terminal with a judge: Shift+J opens the Judge view",
+        () => (renderableTerminal(), judged()),
+        "Shift:j",
+        "agent:judge-open",
+    ],
+    [
+        "Terminal brainstorm center with a judge: Shift+J opens the Judge view over it",
+        () => (renderableTerminal(), brainstorm(ASKING), judged()),
+        "Shift:j",
+        "agent:judge-open",
+    ],
+    [
+        "Terminal Judge view: Shift+J closes it",
+        () => (renderableTerminal(), judged(), setJudgeMode(id, "judge")),
+        "Shift:j",
+        "agent:judge-close",
+    ],
+    ["Rendered with a judge: Shift+J opens the Judge tab", () => (rendered(), judged()), "Shift:j", "agent:judge-open"],
+    [
+        "Rendered Judge tab: Shift+J closes it",
+        () => (rendered(), judged(), openWorkspaceTab(id, { kind: "judge" })),
+        "Shift:j",
+        "agent:judge-close",
+    ],
+    ["Shift+J with no judge", renderableTerminal, "Shift:j", "page"],
+    ["box with a judge: Shift+J is text", () => (rendered(), judged(), typing()), "Shift:j", "page"],
     ["Terminal: r with nothing to review", agent, "r", "page"],
     ["a plain terminal: d has no rail", plainTerminal, "d", "page"],
 
@@ -1398,6 +1506,95 @@ const ROWS: Row[] = [
         "g 1",
         "page",
     ],
+
+    // the transcript cursor: in Rendered j/k and the vertical arrows walk the transcript, the tree keeps ← → Ctrl+Tab
+    ["Rendered transcript: j walks it", () => (rendered(), transcript()), "j", "transcript:next"],
+    ["Rendered transcript: k walks it", () => (rendered(), transcript()), "k", "transcript:prev"],
+    ["Rendered transcript: ArrowDown walks it", () => (rendered(), transcript()), "ArrowDown", "transcript:next-down"],
+    ["Rendered transcript: ArrowUp walks it", () => (rendered(), transcript()), "ArrowUp", "transcript:prev-up"],
+    ["Rendered transcript: Enter acts on the cursor", () => (rendered(), transcript()), "Enter", "transcript:open"],
+    [
+        "Rendered transcript: Shift+G resumes following",
+        () => (rendered(), transcript()),
+        "Shift:g",
+        "transcript:newest",
+    ],
+    ["Rendered transcript: ArrowLeft steps the tree", () => (rendered(), transcript()), "ArrowLeft", "agent:prev"],
+    ["Rendered transcript: ArrowRight steps the tree", () => (rendered(), transcript()), "ArrowRight", "agent:next"],
+    ["Rendered transcript: Ctrl+Tab steps the tree", () => (rendered(), transcript()), "Ctrl:Tab", "cycle-agent-next"],
+    [
+        "Rendered transcript: Enter with no cursor drawn answers the docked question",
+        () => (askingRendered(), transcript(id, "pass")),
+        "Enter",
+        "agent:ask-submit",
+    ],
+    [
+        "Rendered transcript: Enter on a message with no action stays off the docked question",
+        () => (askingRendered(), transcript(id, "none")),
+        "Enter",
+        "page",
+    ],
+    [
+        "Rendered transcript: a focused button keeps Enter",
+        () => (rendered(), transcript(), buttonFocused()),
+        "Enter",
+        "page",
+    ],
+    ["Rendered transcript: the box keeps j", () => (rendered(), transcript(), typing()), "j", "page"],
+    ["Rendered with no stops drawn: j steps the tree", rendered, "j", "agent:next-j"],
+    ["Rendered, another agent's nav: j steps the tree", () => (rendered(), transcript("other")), "j", "agent:next-j"],
+    [
+        "Terminal with a nav left published: j steps the tree",
+        () => (rendered(), transcript(), globalStore.set(viewModeAtom(id), "terminal")),
+        "j",
+        "agent:next-j",
+    ],
+    [
+        "Terminal with a nav left published: k steps the tree",
+        () => (rendered(), transcript(), globalStore.set(viewModeAtom(id), "terminal")),
+        "k",
+        "agent:prev-k",
+    ],
+    [
+        "subagent over the transcript: j steps the tree",
+        () => (rendered(), transcript(), subagent()),
+        "j",
+        "agent:next-j",
+    ],
+    [
+        "shell task over the transcript: j steps the tree",
+        () => (rendered(), transcript(), shellTask()),
+        "j",
+        "agent:next-j",
+    ],
+    // the transcript keys are the left side's: with the keyboard on the pane they reach nobody
+    ["Rendered transcript, pane open, left side: j walks it", () => (renderedChanges(), transcript(), left()), "j", "transcript:next"],
+    ["Rendered transcript, pane side: j does nothing", () => (renderedChanges(), transcript()), "j", "page"],
+    ["Rendered transcript, pane side: Enter leaves the cursor alone", () => (renderedChanges(), transcript()), "Enter", "page"],
+    ["Rendered transcript, pane side: Shift+G does nothing", () => (renderedChanges(), transcript()), "Shift:g", "page"],
+    [
+        "zoom transcript, pane side: j does nothing",
+        () => (zoom(true), zoomedTranscript(), paneSide(zoomKey())),
+        "j",
+        "page",
+    ],
+    ["zoom: j walks the transcript", () => (zoom(true), zoomedTranscript()), "j", "transcript:next"],
+    ["zoom: Enter acts on the transcript's cursor", () => (zoom(true), zoomedTranscript()), "Enter", "transcript:open"],
+    ["zoom: Shift+G resumes following", () => (zoom(true), zoomedTranscript()), "Shift:g", "transcript:newest"],
+    [
+        "zoom: Shift+Enter with a transcript opens the session",
+        () => (zoom(true), zoomedTranscript()),
+        "Shift:Enter",
+        "cockpit:zoom-open",
+    ],
+    [
+        "zoom: Enter on an entry with no action does nothing",
+        () => (zoom(true), zoomedTranscript("none")),
+        "Enter",
+        "page",
+    ],
+    ["zoom: another session's nav leaves Enter alone", () => (zoom(true), transcript()), "Enter", "page"],
+    ["zoom: the composer keeps j", () => (zoom(true), zoomedTranscript(), typing()), "j", "page"],
 ];
 
 describe("dispatcher equivalence table", () => {
@@ -1451,6 +1648,7 @@ describe("dispatcher equivalence table", () => {
         set(usageWorkScopeAtom, "all");
         set(usageWorkItemAtom, null);
         set(listNavAtom, null);
+        set(transcriptNavAtom, null);
         set(dagModalStateAtom, null);
         set(docReviewAtom, null);
         set(terminalFullscreenAtom, false);

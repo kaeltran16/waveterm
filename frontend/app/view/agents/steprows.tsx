@@ -68,6 +68,7 @@ export function OpenSubagentButton({ onOpen, compact }: { onOpen: () => void; co
         <button
             type="button"
             data-subagent-open
+            data-stop-action
             title="Open the subagent's transcript"
             onClick={onOpen}
             className={cn(
@@ -516,18 +517,21 @@ const HEAD_GAP_PX = { compact: 8, full: 10 };
 // One step: its title, command in mono, exit chip, time and chevron. Opens to its body inline, cut to whole lines that
 // expand in place; a step with neither a body nor a wsh view is a plain row.
 // latest: the step is in the live or latest turn (or outside any fold)
+// stopKey: its transcript cursor stop; the head is the stop's action, or Open on a subagent's row
 function StepRow({
     step,
     renderers,
     latest,
     ctx,
     compact,
+    stopKey,
 }: {
     step: Step;
     renderers?: boolean;
     latest: boolean;
     ctx: TranscriptContext;
     compact: boolean;
+    stopKey: string;
 }) {
     const { action, wsh } = step;
     const link = useSubagentOf(action.toolUseId);
@@ -599,6 +603,7 @@ function StepRow({
             data-step
             data-step-status={status}
             data-subagent={link?.sub.id}
+            data-transcript-stop={stopKey}
             className={cn("border-t border-edge-faint first:border-t-0", compact ? "px-2.5 py-[7px]" : "px-3.5 py-2.5")}
         >
             {/* the spinner sits outside the head, which turns from div to button when the result lands: inside, the
@@ -621,6 +626,7 @@ function StepRow({
                     <button
                         type="button"
                         data-step-head
+                        data-stop-action={link == null ? "" : undefined}
                         aria-expanded={open}
                         onClick={() => setOpen((v) => !v)}
                         className={cn(head, "cursor-pointer")}
@@ -664,19 +670,27 @@ function ImageReadsRow({
     latest,
     ctx,
     compact,
+    base,
 }: {
     steps: Step[];
     renderers?: boolean;
     latest: boolean;
     ctx: TranscriptContext;
     compact: boolean;
+    base: number;
 }) {
     const [open, setOpen] = useState(false);
     const strip = toolZoomImages(steps.flatMap((s) => s.action.images ?? []));
     return (
-        <div data-step data-step-group="images" data-step-status="ok">
+        <div
+            data-step
+            data-step-group="images"
+            data-step-status="ok"
+            data-transcript-stop={"i" + (base + steps[0].index)}
+        >
             <button
                 type="button"
+                data-stop-action
                 aria-expanded={open}
                 onClick={() => setOpen((v) => !v)}
                 className={cn(
@@ -700,7 +714,15 @@ function ImageReadsRow({
             <PaneReveal open={open}>
                 <div className={cn("border-t border-edge-faint", compact ? "pl-2.5" : "pl-3.5")}>
                     {steps.map((step) => (
-                        <StepRow key={step.index} step={step} renderers={renderers} latest={latest} ctx={ctx} compact={compact} />
+                        <StepRow
+                            key={step.index}
+                            step={step}
+                            renderers={renderers}
+                            latest={latest}
+                            ctx={ctx}
+                            compact={compact}
+                            stopKey={"s" + (base + step.index)}
+                        />
                     ))}
                 </div>
             </PaneReveal>
@@ -721,6 +743,7 @@ export function StepBox({
     latest,
     ctx,
     compact,
+    base = 0,
 }: {
     steps: Step[];
     thoughts?: Thought[];
@@ -729,6 +752,8 @@ export function StepBox({
     latest: boolean;
     ctx: TranscriptContext;
     compact: boolean;
+    // the stream's head trim (entryBase), so a row's transcript cursor stop keeps its key as the timeline's rows do
+    base?: number;
 }) {
     return (
         // a row arriving in the live box grows in as a strip, so the box gains it rather than jumping; the rows it
@@ -754,9 +779,23 @@ export function StepBox({
                                 <ThoughtText text={row.text} compact={compact} />
                             </div>
                         ) : row.kind === "images" ? (
-                            <ImageReadsRow steps={row.steps} renderers={renderers} latest={latest} ctx={ctx} compact={compact} />
+                            <ImageReadsRow
+                                steps={row.steps}
+                                renderers={renderers}
+                                latest={latest}
+                                ctx={ctx}
+                                compact={compact}
+                                base={base}
+                            />
                         ) : (
-                            <StepRow step={row.step} renderers={renderers} latest={latest} ctx={ctx} compact={compact} />
+                            <StepRow
+                                step={row.step}
+                                renderers={renderers}
+                                latest={latest}
+                                ctx={ctx}
+                                compact={compact}
+                                stopKey={"s" + (base + row.step.index)}
+                            />
                         )}
                     </motion.div>
                 ))}

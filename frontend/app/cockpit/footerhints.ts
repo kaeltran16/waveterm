@@ -43,7 +43,29 @@ const CHANGES_HINT: FooterHint = { ids: ["agent:changes-next", "agent:changes-pr
 // GLOBAL_HINTS only.
 export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
     agent: [
-        { ids: ["agent:prev-k", "agent:next-j", "agent:prev", "agent:next"], glyph: "↑↓", label: "move" },
+        // in Rendered with stops drawn ↑↓ walk the transcript and ← → step the tree; elsewhere all four step the tree.
+        // "move" lists the transcript ids only so it is skipped (de-duped) once "entries" shows; skipped, its ids stay
+        // unshown, so "agents" shows. Where "move" shows it claims ← →, which hides "agents"
+        {
+            ids: ["transcript:prev-up", "transcript:next-down", "transcript:prev", "transcript:next"],
+            glyph: "↑↓",
+            label: "entries",
+        },
+        {
+            ids: [
+                "agent:prev-k",
+                "agent:next-j",
+                "agent:prev",
+                "agent:next",
+                "transcript:prev-up",
+                "transcript:next-down",
+                "transcript:prev",
+                "transcript:next",
+            ],
+            glyph: "↑↓",
+            label: "move",
+        },
+        { ids: ["agent:prev", "agent:next"], glyph: "←→", label: "agents" },
         { ids: ["agent:insert"], glyph: "i", label: "type" }, // arrival leaves the box and the xterm unfocused
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
         ...PANE_HINTS, // Rendered, with workspace tabs open
@@ -52,6 +74,7 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:fullscreen-chord"], keys: "F11", label: "full" }, // reachable in the terminal
         { ids: ["agent:canvas-open"], glyph: "c", label: "canvas" }, // terminal mode with a canvas
         { ids: ["agent:brainstorm-open"], glyph: "b", label: "brainstorm" }, // terminal mode with a brainstorm
+        { ids: ["agent:judge-open"], glyph: "⇧J", label: "judge" }, // with a judge not shown
         { ids: ["agent:back", "agent:brainstorm-back"], glyph: "esc", label: "back" },
         { ids: ["cycle-agent-next", "cycle-agent-prev"], keys: "Ctrl:Tab", label: "cycle" },
         { ids: ["agent:return-nav"], keys: "Shift:Escape", label: "leave" }, // editable-only via its binding
@@ -60,6 +83,7 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:mark-stop"], glyph: "m", label: "stop marking" },
         { ids: ["agent:canvas-close"], glyph: "c", label: "terminal" },
         { ids: ["agent:brainstorm-close"], glyph: "b", label: "terminal" },
+        { ids: ["agent:judge-close"], glyph: "⇧J", label: "terminal" },
         { ids: ["agent:canvas-prev", "agent:canvas-next"], glyph: "[ ]", label: "board" },
         { ids: ["agent:mark-start"], glyph: "m", label: "mark" },
     ],

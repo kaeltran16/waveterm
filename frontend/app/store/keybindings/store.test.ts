@@ -27,6 +27,7 @@ import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { EMPTY_WORKSPACE, HUB_PANE } from "@/app/view/agents/workspacemodel";
 import {
     closeWorkspaceTab,
@@ -337,13 +338,6 @@ describe("keybinding conflict invariant", () => {
             expect([1, 2, 3, 4].map((k) => live(`agent:brainstorm-option-${k}`))).toEqual([true, true, true, false]);
             expect(live("agent:brainstorm-close")).toBe(true);
             expect(() => assertNoConflicts(all)).not.toThrow();
-            // the chord leaves too, and from the terminal it comes back
-            const chord = all.find((x) => x.id === "agent:view-chord")!;
-            chord.run(agentCtx);
-            expect(globalStore.get(brainstormAtom("a1"))!.mode).toBe("terminal");
-            expect(chord.when!({ ...agentCtx, editable: true })).toBe(true);
-            chord.run({ ...agentCtx, editable: true });
-            expect(globalStore.get(brainstormAtom("a1"))!.mode).toBe("brainstorm");
             // a typed answer keeps its digits: the dispatcher leaves an editable target alone
             expect(all.find((x) => x.id === "agent:brainstorm-option-1")!.when!({ ...agentCtx, editable: true })).toBe(
                 false
@@ -505,6 +499,31 @@ describe("keybinding conflict invariant", () => {
                 ...buildFilesBindings(),
             ])
         ).not.toThrow();
+    });
+
+    // the transcript's j/k/arrows/Enter/Shift+G sit in the view layer over the tree's and the ask dock's, and in the
+    // zoom beside cockpit:zoom-open, which moved off Enter for them
+    it("the transcript keys do not conflict, on a Rendered agent or in the Cockpit zoom", () => {
+        const model = {
+            ...stubModel("a1"),
+            agentsAtom: atom([{ id: "a1", state: "asking", agent: "claude", blockId: "b1" }]),
+        };
+        globalStore.set(viewModeAtom("a1"), "rendered");
+        globalStore.set(transcriptNavAtom, { agentId: "a1", step() {}, newest() {}, open: () => "acted" as const });
+        globalStore.set(cockpitZoomAtom, "a1");
+        try {
+            expect(() =>
+                assertNoConflicts([
+                    ...buildGlobalBindings(model),
+                    ...buildListNavBindings(model),
+                    ...buildAgentBindings(model),
+                    ...buildCockpitBindings(),
+                ])
+            ).not.toThrow();
+        } finally {
+            globalStore.set(transcriptNavAtom, null);
+            globalStore.set(cockpitZoomAtom, null);
+        }
     });
 
     it("registers agent:return-nav on Shift:Escape, active only in a field", () => {

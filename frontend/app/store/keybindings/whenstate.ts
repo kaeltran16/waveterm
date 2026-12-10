@@ -37,6 +37,7 @@ import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
 import { HUB_PANE } from "@/app/view/agents/workspacemodel";
 import { keyboardSideAtom, workspaceAtom } from "@/app/view/agents/workspacestore";
@@ -75,6 +76,7 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     boardOwnsEscapeAtom, // boards:clear
     cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and the pane keys' host (panehost.ts)
     keyboardSideAtom, // the pane keys: h, l and Esc read which side has the keyboard
+    transcriptNavAtom, // buildAgentBindings: the transcript:* keys
 ];
 
 // also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed
@@ -89,8 +91,8 @@ for (const predicateAtom of PREDICATE_ATOMS) {
 // The canvas and brainstorm predicates (buildAgentBindings, and the surface/agent switches in buildGlobalBindings)
 // read the focused agent's canvasStateAtom and brainstormAtom: one atom per agent, picked by a model-owned focus
 // id, so neither can be a static PREDICATE_ATOMS entry. Whether either shows (agentpanes.ts's paneShown) and the `d`
-// bindings read its workspace, view mode and picker flip the same way, and the Judge view's Ctrl+Shift+B and paneShown
-// read its judge records and judge mode (judgestore). This follows the focus and re-subscribes them, and watches the terminal roster
+// bindings read its workspace, view mode and picker flip the same way, and paneShown and Shift+J read its judge
+// records and judge mode (judgestore). This follows the focus and re-subscribes them, and watches the terminal roster
 // agent:toggle-rail reads; the completeness test counts these atoms and the roster as covered here. The pane keys read
 // the shown pane's workspace the same way: the focused agent's, the zoomed session's (followed like the focus) and
 // Hub's. Returns the unsubscribe.
