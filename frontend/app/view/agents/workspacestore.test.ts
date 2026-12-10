@@ -14,7 +14,7 @@ import { finalStageId } from "./finalstage";
 import { pickerFlipAtom, viewModeAtom } from "./renderedmode";
 import { endedWorkerId, type Lineage } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
-import { EMPTY_WORKSPACE, type WorkspaceTab } from "./workspacemodel";
+import { EMPTY_WORKSPACE, tabKey, type WorkspaceTab } from "./workspacemodel";
 import {
     addArrivals,
     closeWorkspaceTab,
@@ -108,7 +108,50 @@ describe("the keyboard side", () => {
         add(freshId("a"));
         expect(globalStore.get(keyboardSideAtom)).toBe(held);
     });
+
+    // the side must not come back with the pane: a push or arrival reopening it is not a user move
+    it.each([
+        { name: "a push after its last tab closes", lose: closeLast, back: (id: string) => pushWorkspaceTab(id, RUN) },
+        {
+            name: "an arrival after its last tab closes",
+            lose: closeLast,
+            back: (id: string) => addArrivals(id, [{ kind: "canvas", id: "x", tab: CHANGES }]),
+        },
+        {
+            name: "an expand after a collapse",
+            lose: (id: string) => setWorkspaceCollapsed(id, true),
+            back: (id: string) => setWorkspaceCollapsed(id, false),
+        },
+    ])("lets go of a pane that empties or collapses: $name", ({ lose, back }) => {
+        const a = freshId("a");
+        openWorkspaceTab(a, RUN);
+        lose(a);
+        back(a);
+        expect(globalStore.get(keyboardSideAtom)).toBeNull();
+    });
+
+    it.each([
+        {
+            name: "a close that leaves tabs",
+            write: (a: string) => {
+                pushWorkspaceTab(a, CHANGES);
+                closeWorkspaceTab(a, tabKey(CHANGES));
+            },
+        },
+        { name: "another pane emptying", write: () => closeLast(freshId("b")) },
+        { name: "another pane collapsing", write: () => setWorkspaceCollapsed(freshId("b"), true) },
+    ])("keeps the pane it holds on $name", ({ write }) => {
+        const a = freshId("a");
+        openWorkspaceTab(a, RUN);
+        write(a);
+        expect(globalStore.get(keyboardSideAtom)).toBe(a);
+    });
 });
+
+function closeLast(id: string): void {
+    pushWorkspaceTab(id, RUN);
+    closeWorkspaceTab(id, tabKey(RUN));
+}
 
 describe("joinWorkspaceBoard", () => {
     const B1 = { channelId: "c1", boardId: "0a1b2c3d" };
