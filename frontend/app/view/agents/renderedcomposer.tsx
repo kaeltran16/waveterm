@@ -16,6 +16,7 @@ import { pushToast } from "@/app/cockpit/notificationstore";
 import { composerReveal, microFade } from "@/app/element/motiontokens";
 import { PopoverReveal } from "@/app/element/popoverreveal";
 import { useEscapeClose } from "@/app/hook/useEscapeClose";
+import { bumpWhenVersion } from "@/app/store/keybindings/whenstate";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtom, useAtomValue } from "jotai";
 import { ArrowUp, ChevronRight, FileDiff } from "lucide-react";
@@ -24,6 +25,7 @@ import {
     forwardRef,
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -356,6 +358,11 @@ export const RenderedComposer = forwardRef<
               }),
     });
     useComposerHandle(ref, setText, taRef);
+    // the footer's i chip reads whether this box is drawn: the box can mount or leave after its agent's arrival
+    useLayoutEffect(() => {
+        bumpWhenVersion();
+        return bumpWhenVersion;
+    }, []);
     const recall = useBoxRecall(agent.id, text, setText);
     // before the mention hook: its pick moves the caret in a layout effect the mention hook then reads
     const slash = useSlashPanel({ text, setText, taRef, blockId, harness: agent.agent, off: bash });

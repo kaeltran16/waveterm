@@ -23,6 +23,7 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { buildAgentBindings } from "@/app/store/keybindings/bindings";
 import { isEditableTarget } from "@/app/store/keybindings/dispatcher";
 import { useKeybindings } from "@/app/store/keybindings/store";
+import { bumpWhenVersion } from "@/app/store/keybindings/whenstate";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { cn } from "@/util/util";
@@ -213,6 +214,9 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
             return () => mo.disconnect();
         });
     }, [surface, arrival]);
+    // the footer renders with this surface, before the new center commits, so agent:insert's DOM read saw the last
+    // agent's input; the arrival's focus often lands where focus already is, so no focusin recomputes it either
+    useLayoutEffect(bumpWhenVersion, [surface, arrival]);
 
     // Agent-surface keys live in the registry (bindings.ts). Stable array — run() reads live atoms.
     const agentBindings = useMemo(() => buildAgentBindings(model), [model]);

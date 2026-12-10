@@ -3,7 +3,7 @@
 // transcript) for Rendered, the agent's xterm for Terminal. The roster is one claude agent R shown Rendered, backed by
 // a real tab with no controller and a written transcript, and one claude agent T shown Terminal, backed by a real tab
 // with no controller, so both terminals mount and nothing runs. The last step adds a claude agent N shown Terminal with
-// no block, so it has no xterm for i to enter. Keys are dispatched as keydown events on the focused
+// no block, so it has no xterm for i to enter; the step before it adds an ended worker E, whose center draws no box. Keys are dispatched as keydown events on the focused
 // element from page JS: CDP key events need page focus the WebView often lacks. Teardown restores the roster, closes
 // the tabs and removes the temp dir.
 
@@ -184,6 +184,9 @@ export default function (_kit) {
                     // N joins only for the last step, so it never sits between R and T in the walks before it
                     ctx.nId = `arrival-n-${tag}`;
                     ctx.nRow = row({ tabId: ctx.nId }, ctx.nId, {});
+                    // an ended worker's row: its center is the ended transcript, which draws no box
+                    ctx.eId = `ended:fx-arrival-${tag}:t-1`;
+                    ctx.eRow = row({ tabId: ctx.eId }, ctx.eId, { transcriptPath: ctx.path });
                     await setRoster(h, ctx.rows);
                     await setView(h, ctx.rId, "rendered");
                     await setView(h, ctx.tId, "terminal");
@@ -311,6 +314,64 @@ export default function (_kit) {
                     return [ok, { start, toTerminal, toRendered, rendered }];
                 });
 
+                await step("footer i chip follows the committed center: j/k with the wrapper focused", async () => {
+                    // E joins only here, between R and T: the tree keeps the roster's order
+                    await setRoster(h, [ctx.rows[0], ctx.eRow, ctx.rows[1]]);
+                    await polishWaitFor(h, `${TREE_ORDER}.includes(${JSON.stringify(ctx.eId)})`, WAIT_MS);
+                    const order = await h.ev(TREE_ORDER);
+                    const toE = stepKey(order, rId, ctx.eId, [KEY.j, KEY.k], false);
+                    const back = stepKey(order, ctx.eId, rId, [KEY.j, KEY.k], false);
+                    if (toE == null || back == null) {
+                        return [false, { reason: "R and E are not neighbours in the tree", order }];
+                    }
+                    // the bug left the chip stale for good, so the footer is read once after the move settles
+                    const settled = async () => {
+                        await new Promise((r) => setTimeout(r, HOLD_MS));
+                        return (await h.ev(CHIPS)).some(([g]) => g === "i");
+                    };
+                    const start = await arriveAt(h, rId, "wrap");
+                    const chipAtR = await polishWaitFor(h, `${CHIPS}.some(([g]) => g === "i")`, WAIT_MS);
+                    await press(h, toE);
+                    const intoE = await landed(h, "wrap");
+                    const boxAtE = await h.ev(`${BOX} != null`);
+                    const chipAtE = await settled();
+                    await h.shot(SHOT(6, "footer-ended"));
+                    await press(h, back);
+                    const intoR = await landed(h, "wrap");
+                    const chipBackAtR = await settled();
+                    await h.shot(SHOT(7, "footer-rendered"));
+                    await setRoster(h, ctx.rows);
+                    await polishWaitFor(h, `!${TREE_ORDER}.includes(${JSON.stringify(ctx.eId)})`, WAIT_MS);
+                    const tToR = stepKey(await h.ev(TREE_ORDER), tId, rId, [KEY.j, KEY.k], false);
+                    if (tToR == null) {
+                        return [false, { reason: "T and R are not neighbours in the tree", chipAtE, chipBackAtR }];
+                    }
+                    // the wrapper focused from inside T's xterm: Shift+Esc leaves it with no arrival
+                    const atT = await arriveAt(h, tId, inT);
+                    await press(h, { key: "Escape", code: "Escape", shiftKey: true });
+                    const leftT = await landed(h, "wrap");
+                    await press(h, tToR);
+                    const fromT = await landed(h, "wrap");
+                    const chipFromT = await settled();
+                    await h.shot(SHOT(8, "footer-from-terminal"));
+                    const ok =
+                        start.ok &&
+                        chipAtR &&
+                        intoE.ok &&
+                        intoE.focusId === ctx.eId &&
+                        !boxAtE &&
+                        !chipAtE &&
+                        intoR.ok &&
+                        intoR.focusId === rId &&
+                        chipBackAtR &&
+                        atT.ok &&
+                        leftT.ok &&
+                        fromT.ok &&
+                        fromT.focusId === rId &&
+                        chipFromT;
+                    return [ok, { start, chipAtR, intoE, boxAtE, chipAtE, intoR, chipBackAtR, atT, leftT, fromT, chipFromT }];
+                });
+
                 await step("no live terminal: the footer has no i chip, and i leaves the keyboard on the transcript", async () => {
                     // R's box is drawn, so its footer shows the chip: the one N lacks is not a footer that never has it
                     const atR = await arriveAt(h, rId, "wrap");
@@ -324,7 +385,7 @@ export default function (_kit) {
                     await press(h, KEY.i);
                     const after = await landed(h, "wrap");
                     const chips = await h.ev(CHIPS);
-                    await h.shot(SHOT(6, "no-terminal-footer"));
+                    await h.shot(SHOT(9, "no-terminal-footer"));
                     const ok = atR.ok && chipAtR && atN.ok && noChip && after.ok && after.focusId === ctx.nId;
                     return [ok, { atR, chipAtR, atN, noChip, xterm, after, chips }];
                 });

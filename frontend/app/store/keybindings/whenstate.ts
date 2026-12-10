@@ -75,7 +75,8 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and surface:next/prev
 ];
 
-function bumpWhenVersion() {
+// also for a when() that reads the DOM (agent:insert's drawn input): its owner bumps once the DOM it reads has committed
+export function bumpWhenVersion() {
     globalStore.set(whenVersionAtom, (v) => v + 1);
 }
 
