@@ -911,6 +911,8 @@ const ROWS: Row[] = [
     ["Terminal: i enters the xterm", () => (agent(), present(xterm())), "i", "agent:insert"],
     ["subagent interior: i does nothing", () => (rendered(), present(AGENT_BOX), subagent()), "i", "page"],
     ["typing: i is the field's", () => (rendered(), present(AGENT_BOX), typing()), "i", "page"],
+    ["Terminal with no xterm drawn: i does nothing", agent, "i", "page"],
+    ["Rendered with no box drawn: i does nothing", rendered, "i", "page"],
     ["agent at rest: Escape goes back", agent, "Escape", "agent:back"],
 
     // the Run tab's graph

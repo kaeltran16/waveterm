@@ -2,7 +2,8 @@
 // Ctrl+Tab, the router, a view flip), the keyboard lands in one place for the view it shows: the surface wrapper (the
 // transcript) for Rendered, the agent's xterm for Terminal. The roster is one claude agent R shown Rendered, backed by
 // a real tab with no controller and a written transcript, and one claude agent T shown Terminal, backed by a real tab
-// with no controller, so both terminals mount and nothing runs. Keys are dispatched as keydown events on the focused
+// with no controller, so both terminals mount and nothing runs. The last step adds a claude agent N shown Terminal with
+// no block, so it has no xterm for i to enter. Keys are dispatched as keydown events on the focused
 // element from page JS: CDP key events need page focus the WebView often lacks. Teardown restores the roster, closes
 // the tabs and removes the temp dir.
 
@@ -48,7 +49,14 @@ const KEY = {
     ctrlTab: { key: "Tab", code: "Tab", ctrlKey: true },
     ctrlShiftTab: { key: "Tab", code: "Tab", ctrlKey: true, shiftKey: true },
     ctrlShiftB: { key: "B", code: "KeyB", ctrlKey: true, shiftKey: true },
+    i: { key: "i", code: "KeyI" },
 };
+
+// the footer's chips as [glyph, label]
+const CHIPS = `[...(document.querySelector("[data-footer-chips]")?.children ?? [])].map((c) => [
+        (c.children[0]?.textContent ?? "").trim(),
+        (c.textContent ?? "").replace(c.children[0]?.textContent ?? "", "").trim(),
+    ])`;
 
 // where the keyboard is: "wrap", "box", "xterm:<agent id>", or the active element's tag; with the focused agent and
 // the surface shown
@@ -172,7 +180,11 @@ export default function (_kit) {
                         blockId: tab.blockId,
                         ...extra,
                     });
-                    await setRoster(h, [row(r, `arrival-r-${tag}`, { transcriptPath: ctx.path }), row(t, `arrival-t-${tag}`, {})]);
+                    ctx.rows = [row(r, `arrival-r-${tag}`, { transcriptPath: ctx.path }), row(t, `arrival-t-${tag}`, {})];
+                    // N joins only for the last step, so it never sits between R and T in the walks before it
+                    ctx.nId = `arrival-n-${tag}`;
+                    ctx.nRow = row({ tabId: ctx.nId }, ctx.nId, {});
+                    await setRoster(h, ctx.rows);
                     await setView(h, ctx.rId, "rendered");
                     await setView(h, ctx.tId, "terminal");
                     await focusAgent(h, ctx.tId);
@@ -297,6 +309,24 @@ export default function (_kit) {
                     await h.shot(SHOT(5, "flip"));
                     const ok = start.ok && toTerminal.ok && toRendered.ok && rendered && toRendered.focusId === rId;
                     return [ok, { start, toTerminal, toRendered, rendered }];
+                });
+
+                await step("no live terminal: the footer has no i chip, and i leaves the keyboard on the transcript", async () => {
+                    // R's box is drawn, so its footer shows the chip: the one N lacks is not a footer that never has it
+                    const atR = await arriveAt(h, rId, "wrap");
+                    const chipAtR = await polishWaitFor(h, `${CHIPS}.some(([g]) => g === "i")`, WAIT_MS);
+                    await setRoster(h, [...ctx.rows, ctx.nRow]);
+                    await setView(h, ctx.nId, "terminal");
+                    const atN = await arriveAt(h, ctx.nId, "wrap");
+                    // the footer must drop the chip on its own when the focus moves to N
+                    const noChip = await polishWaitFor(h, `${CHIPS}.length > 0 && !${CHIPS}.some(([g]) => g === "i")`, WAIT_MS);
+                    const xterm = await h.ev(`${SURF}?.querySelector(".xterm-helper-textarea") != null`);
+                    await press(h, KEY.i);
+                    const after = await landed(h, "wrap");
+                    const chips = await h.ev(CHIPS);
+                    await h.shot(SHOT(6, "no-terminal-footer"));
+                    const ok = atR.ok && chipAtR && atN.ok && noChip && after.ok && after.focusId === ctx.nId;
+                    return [ok, { atR, chipAtR, atN, noChip, xterm, after, chips }];
                 });
 
                 return steps;

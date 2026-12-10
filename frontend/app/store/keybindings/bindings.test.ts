@@ -826,7 +826,7 @@ describe("code peek Enter and Escape", () => {
             .map((b) => b.id);
 
     beforeEach(() => {
-        vi.stubGlobal("document", { activeElement: null });
+        vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
         model = {
             ...stubModel("a1"),
             surfaceAtom: atom<SurfaceKey>("agent"),
@@ -2997,6 +2997,20 @@ describe("Agent keys, stepping and toggles", () => {
             const els = page(shown);
             expect(insert().run(nav)).toBe(false);
             Object.values(els).forEach((el) => expect(el.focus).not.toHaveBeenCalled());
+        });
+
+        // the footer's i chip reads when(), so it shows exactly where run() has an input to focus
+        it.each<[string, "rendered" | "terminal", Record<string, boolean>, boolean]>([
+            ["the box is shown in Rendered", "rendered", { [BOX]: true }, true],
+            ["only the xterm is drawn in Rendered", "rendered", { [XTERM]: true }, false],
+            ["the box is hidden in Rendered", "rendered", { [BOX]: false }, false],
+            ["the xterm is shown in Terminal", "terminal", { [XTERM]: true }, true],
+            ["the xterm is hidden in Terminal", "terminal", { [XTERM]: false }, false],
+            ["no live terminal in Terminal", "terminal", { [BOX]: true }, false],
+        ])("is live only when %s", (_, mode, shown, want) => {
+            globalStore.set(viewModeAtom("r"), mode);
+            page(shown);
+            expect(insert().when!(nav)).toBe(want);
         });
     });
 

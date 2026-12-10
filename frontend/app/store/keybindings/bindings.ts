@@ -297,11 +297,18 @@ const zoomedOnCockpit = (ctx: KeyContext): string | null =>
 // the zoomed view's keys: Esc and Enter stay the composer's while it has focus
 const zoomKeys = (ctx: KeyContext) => navigateStrict(ctx) && zoomedOnCockpit(ctx) != null;
 
-// i's target: the input the shown view draws. None drawn (no live terminal) or none shown (a hidden xterm) lets the
-// key pass
+// i's target: the input the shown view draws, or null when none is drawn (no live terminal) or shown (a hidden xterm).
+// agent:insert's when() reads it, and store.test.ts evaluates every when() in vitest's node environment, which has no
+// document and so draws no input
+function shownInput(selector: string): HTMLElement | null {
+    const input = globalThis.document?.querySelector<HTMLElement>(selector);
+    return input?.checkVisibility({ visibilityProperty: true }) ? input : null;
+}
+
+// no input lets the key pass
 function enterInput(selector: string): boolean | void {
-    const input = document.querySelector<HTMLElement>(selector);
-    if (input == null || !input.checkVisibility({ visibilityProperty: true })) {
+    const input = shownInput(selector);
+    if (input == null) {
         return false;
     }
     input.focus({ preventScroll: true });
@@ -1127,6 +1134,11 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // with no boards listed, m would open the window on a board that is not there
     const listReady = (ctx: KeyContext) => inCanvas(ctx) && rendered() && canvasSteps(model);
     const focusId = () => globalStore.get(model.focusIdAtom);
+    // the input i enters: the Rendered view's box, or the Terminal view's xterm
+    const insertTarget = () =>
+        rendered()
+            ? "[data-cockpit-surface-wrap] [data-rendered-composer] textarea"
+            : `[data-cockpit-surface-wrap] [data-agent-terminal="${focusId()}"] .xterm-helper-textarea`;
     // the focused agent when the center can show it Rendered; a subagent interior wins over Rendered
     const renderableId = (): string | null => {
         const id = focusId();
@@ -1658,13 +1670,14 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Type: enter the message box (Rendered) or the terminal",
             paletteHidden: true, // a posture key, pressed while looking at the view
-            when: (ctx) => agentNavStrict(ctx) && centerFree() && globalStore.get(focusSubagentAtom) == null,
-            run: () =>
-                enterInput(
-                    rendered()
-                        ? "[data-cockpit-surface-wrap] [data-rendered-composer] textarea"
-                        : `[data-cockpit-surface-wrap] [data-agent-terminal="${focusId()}"] .xterm-helper-textarea`
-                ),
+            // the footer's chip reads when(), so it checks the input run() enters and shows only where i acts; the DOM
+            // read comes last, after the atoms the completeness test sweeps for
+            when: (ctx) =>
+                agentNavStrict(ctx) &&
+                centerFree() &&
+                globalStore.get(focusSubagentAtom) == null &&
+                shownInput(insertTarget()) != null,
+            run: () => enterInput(insertTarget()),
         },
         // b, c and m change meaning with the brainstorm's or the canvas's state, so each is two bindings with
         // exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is not the one
