@@ -32,6 +32,7 @@ export const GLOBAL_HINTS: FooterHint[] = [
 export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
     agent: [
         { ids: ["agent:prev-k", "agent:next-j", "agent:prev", "agent:next"], glyph: "↑↓", label: "move" },
+        { ids: ["agent:insert"], glyph: "i", label: "type" }, // arrival leaves the box and the xterm unfocused
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
         { ids: ["agent:toggle-workspace"], glyph: "d", label: "pane" }, // Rendered, with workspace tabs open
         { ids: ["agent:changes-next", "agent:changes-prev"], glyph: "⇧N/⇧P", label: "change" }, // Changes tab shown

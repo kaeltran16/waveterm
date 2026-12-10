@@ -97,7 +97,6 @@ import { peekTarget } from "@/app/view/jarvis/openref";
 import { itemKeyCommand } from "@/app/view/jarvis/peekitemmodel";
 import { peekKeyCommand } from "@/app/view/jarvis/petpeekmodel";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
-import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { atom, type PrimitiveAtom } from "jotai";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -239,6 +238,8 @@ describe("layer placement", () => {
                 "agent:fullscreen-chord",
                 "agent:view-chord",
                 "agent:return-nav",
+                "agent:insert",
+                "cockpit:zoom-insert",
                 "agent:canvas-open",
                 "agent:canvas-close",
                 "agent:brainstorm-open",
@@ -404,22 +405,6 @@ describe("Escape back to the Cockpit", () => {
         expect(b.when!(ctx("usage"))).toBe(false);
         globalStore.set(petPeekOpenAtom, false);
         expect(b.when!(ctx("usage"))).toBe(true);
-    });
-
-    // The DAG modal takes Escape itself, so one press must not both close it and leave the surface
-    it("yields to the DAG modal", () => {
-        const b = backHome();
-        globalStore.set(graphPeekOpenAtom, false);
-        globalStore.set(autonomyPanelOpenAtom, false);
-        globalStore.set(petPeekOpenAtom, false);
-        globalStore.set(dagModalStateAtom, {
-            kind: "live",
-            dagOref: "dag:run-1",
-            error: "",
-        });
-        expect(b.when!(ctx("jarvis"))).toBe(false);
-        globalStore.set(dagModalStateAtom, null);
-        expect(b.when!(ctx("jarvis"))).toBe(true);
     });
 });
 
@@ -2953,11 +2938,66 @@ describe("Agent keys, stepping and toggles", () => {
         expect(find("agent:fullscreen-chord").paletteHidden).toBe(true);
     });
 
-    it("returning to the nav is live only on the Agent surface, while a field holds focus", () => {
+    it("leaving the box or terminal is live on the Agent surface and in the Cockpit zoom, while a field holds focus", () => {
         const b = build().find("agent:return-nav");
         expect(b.when!({ ...nav, editable: true })).toBe(true);
         expect(b.when!({ ...nav, editable: false })).toBe(false);
         expect(b.when!({ ...nav, surface: "cockpit", editable: true })).toBe(false);
+        globalStore.set(cockpitZoomAtom, "z1");
+        try {
+            expect(b.when!({ ...nav, surface: "cockpit", editable: true })).toBe(true);
+        } finally {
+            globalStore.set(cockpitZoomAtom, null);
+        }
+    });
+
+    describe("i enters the focused view's input", () => {
+        const BOX = "[data-cockpit-surface-wrap] [data-rendered-composer] textarea";
+        const XTERM = '[data-cockpit-surface-wrap] [data-agent-terminal="r"] .xterm-helper-textarea';
+        const insert = () => {
+            const model = {
+                focusOrderAtom: atom(["r"]),
+                focusIdAtom: atom<string | undefined>("r"),
+                focusReplyAtom: atom(false),
+                agentsAtom: atom([{ id: "r", name: "R", state: "idle", agent: "claude", blockId: "b1" }]),
+                terminalsAtom: atom([]),
+            } as any;
+            return buildAgentBindings(model).find((b) => b.id === "agent:insert")!;
+        };
+        // each input the page draws, with whether it is shown
+        const page = (shown: Record<string, boolean>) => {
+            const els = Object.fromEntries(
+                Object.entries(shown).map(([sel, visible]) => [sel, { focus: vi.fn(), checkVisibility: () => visible }])
+            );
+            vi.stubGlobal("document", { querySelector: (sel: string) => els[sel] ?? null });
+            return els;
+        };
+
+        afterEach(() => {
+            globalStore.set(viewModeAtom("r"), "terminal");
+            vi.unstubAllGlobals();
+        });
+
+        it.each<[string, "rendered" | "terminal", string]>([
+            ["the box in Rendered", "rendered", BOX],
+            ["the xterm in Terminal", "terminal", XTERM],
+        ])("focuses %s", (_, mode, target) => {
+            globalStore.set(viewModeAtom("r"), mode);
+            const els = page({ [BOX]: true, [XTERM]: true });
+            expect(insert().run(nav)).not.toBe(false);
+            expect(els[target].focus).toHaveBeenCalledTimes(1);
+            expect(els[target === BOX ? XTERM : BOX].focus).not.toHaveBeenCalled();
+        });
+
+        it.each<[string, Record<string, boolean>]>([
+            ["its xterm is hidden", { [XTERM]: false }],
+            ["it has no live terminal", {}],
+        ])("declines in Terminal when %s", (_, shown) => {
+            globalStore.set(viewModeAtom("r"), "terminal");
+            const els = page(shown);
+            expect(insert().run(nav)).toBe(false);
+            Object.values(els).forEach((el) => expect(el.focus).not.toHaveBeenCalled());
+        });
     });
 
     it("lets the review key pass when the focused agent is not on the roster", () => {

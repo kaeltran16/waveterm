@@ -152,7 +152,6 @@ import { checkJiraOpenAtom } from "@/app/view/jarvis/jiracheck";
 import { openTarget, peekTarget } from "@/app/view/jarvis/openref";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { backToOrigin } from "@/app/view/jarvis/returnsurface";
-import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { listNavAtom } from "./listnav";
 import { TO_PAGE, type Binding, type KeyContext } from "./types";
 
@@ -204,9 +203,8 @@ const GO_TARGETS: { letter: string; surface: SurfaceKey; label: string }[] = [
 const navigate = (ctx: KeyContext) => (!ctx.editable || ctx.leader != null) && !ctx.modalOpen;
 
 // For Escape-keyed bindings only. Escape must never activate while a text field or the terminal holds
-// focus: jarvis:blur-composer claims Escape in exactly that posture, and two active claims on one key
-// is what assertNoConflicts exists to catch. During leader mode the matcher intercepts Escape ahead of
-// any binding (matcher.ts), so nothing is lost by keeping these strict.
+// focus: the field, the message box and the TUI each own their Escape. During leader mode the matcher
+// intercepts Escape ahead of any binding (matcher.ts), so nothing is lost by keeping these strict.
 const navigateStrict = (ctx: KeyContext) => !ctx.editable && !ctx.modalOpen;
 
 // A hand-rolled dropdown (useEscapeClose) is open. The dispatcher runs on window capture and stops propagation when a
@@ -238,11 +236,9 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     // on ANY of these surfaces, not just Jarvis
     !globalStore.get(petPeekOpenAtom) &&
     // on Diff, files:exit-compare takes Escape by layer; a compare left on after leaving Diff has always held
-    // Escape on the other deep surfaces too, which this keeps
-    !(ctx.surface !== "files" && globalStore.get(compareOnAtom)) &&
-    // the DAG modal takes Escape itself too, and the Brief mounts it as well as Channels; its state outlives a switch
-    // away, and it holds Escape on every deep surface, where the surfaces' own Escapes do not yield to it
-    globalStore.get(dagModalStateAtom) == null;
+    // Escape on the other deep surfaces too, which this keeps. The DAG modal is not here: over Hub it counts as a
+    // modal (deriveKeyContext), and only Hub mounts it, so its state left set elsewhere owns nothing
+    !(ctx.surface !== "files" && globalStore.get(compareOnAtom));
 
 // Usage's By work Back step while Usage shows, else null. The three atoms are all read whatever they
 // hold, so the PREDICATE_ATOMS completeness sweep sees each of them.
@@ -300,6 +296,16 @@ const zoomedOnCockpit = (ctx: KeyContext): string | null =>
 
 // the zoomed view's keys: Esc and Enter stay the composer's while it has focus
 const zoomKeys = (ctx: KeyContext) => navigateStrict(ctx) && zoomedOnCockpit(ctx) != null;
+
+// i's target: the input the shown view draws. None drawn (no live terminal) or none shown (a hidden xterm) lets the
+// key pass
+function enterInput(selector: string): boolean | void {
+    const input = document.querySelector<HTMLElement>(selector);
+    if (input == null || !input.checkVisibility({ visibilityProperty: true })) {
+        return false;
+    }
+    input.focus({ preventScroll: true });
+}
 
 // [ ] belong to a pane on screen that steps tabs or boards: the agent's canvas, the Cockpit zoom's pane, Hub's pane.
 // Where that pane's keys are live they win by layer. Where the pane is on screen but its keys stand down (a canvas
@@ -630,6 +636,16 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
             label: "Back to all sessions",
             when: zoomKeys,
             run: () => globalStore.set(cockpitZoomAtom, null),
+        },
+        {
+            id: "cockpit:zoom-insert",
+            layer: "view",
+            keys: "i",
+            group: "Cockpit",
+            label: "Type in the session's message box",
+            paletteHidden: true, // a posture key, pressed while looking at the view
+            when: zoomKeys,
+            run: () => enterInput("[data-cockpit-zoom-center] [data-rendered-composer] textarea"),
         },
         {
             id: "cockpit:zoom-tab-prev",
@@ -1220,11 +1236,14 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // but this one cannot use that gate (the terminal textarea holds focus for most of this
             // surface's life). Unguarded, Escape would exit the subagent while the box stayed open —
             // and the box would then commit on blur the name the user was trying to discard.
+            // A shown shell task peek floats over the subagent interior, so its shelltask:back closes first; it shares
+            // this layer, which cannot order its own members, so this stands down for it.
             when: (ctx) =>
                 ctx.surface === "agent" &&
                 !ctx.modalOpen &&
                 globalStore.get(renamingRowAtom) == null &&
-                globalStore.get(focusSubagentAtom) != null,
+                globalStore.get(focusSubagentAtom) != null &&
+                globalStore.get(shellTaskPeekAtom) == null,
             run: () => globalStore.set(focusSubagentAtom, null),
         },
         {
@@ -1615,17 +1634,37 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => globalStore.set(terminalFullscreenAtom, !globalStore.get(terminalFullscreenAtom)),
         },
         {
+            // the message box's Esc interrupts a live turn, so leaving it mid-turn needs a key of its own; the Cockpit
+            // zoom draws the same box. Registered here, since the Agent surface stays mounted
             id: "agent:return-nav",
             layer: "view",
             keys: "Shift:Escape",
             group: "Agent",
-            label: "Return focus to nav",
-            when: (ctx) => ctx.surface === "agent" && ctx.editable, // only while the TUI owns focus
-            run: () => {
+            label: "Leave the message box or the terminal, without interrupting",
+            when: (ctx) => ctx.editable && (ctx.surface === "agent" || zoomedOnCockpit(ctx) != null),
+            run: (ctx) => {
                 (document.activeElement as HTMLElement | null)?.blur?.();
-                // refocus the surface wrapper (tabIndex=0) so ↑↓/j/k/d/f resume
-                document.querySelector<HTMLElement>("[data-cockpit-surface-wrap]")?.focus();
+                // the host surface (tabIndex=0) takes the keyboard, so its keys resume
+                const host = ctx.surface === "agent" ? "[data-cockpit-surface-wrap]" : "[data-cockpit-surface]";
+                document.querySelector<HTMLElement>(host)?.focus();
             },
+        },
+        {
+            // the Rendered view's box, or the Terminal view's xterm: Shift+Esc leaves either, and i enters it again.
+            // A subagent interior or a canvas or brainstorm center in Terminal has no input of the agent's to enter
+            id: "agent:insert",
+            layer: "view",
+            keys: "i",
+            group: "Agent",
+            label: "Type: enter the message box (Rendered) or the terminal",
+            paletteHidden: true, // a posture key, pressed while looking at the view
+            when: (ctx) => agentNavStrict(ctx) && centerFree() && globalStore.get(focusSubagentAtom) == null,
+            run: () =>
+                enterInput(
+                    rendered()
+                        ? "[data-cockpit-surface-wrap] [data-rendered-composer] textarea"
+                        : `[data-cockpit-surface-wrap] [data-agent-terminal="${focusId()}"] .xterm-helper-textarea`
+                ),
         },
         // b, c and m change meaning with the brainstorm's or the canvas's state, so each is two bindings with
         // exclusive when()s and every footer chip keeps a static label. An open fires while its own kind is not the one

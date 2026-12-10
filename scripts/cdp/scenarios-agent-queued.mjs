@@ -127,12 +127,55 @@ const typeBox = (h, text) =>
     })()`);
 
 // a key in the box, dispatched on it: CDP key events need page focus the WebView often lacks
-const pressBox = (h, key) =>
+const pressBox = (h, key) => pressOn(h, BOX, key);
+
+// a key on an element it focuses first, as the keyboard would reach it there
+const pressOn = (h, el, key, { code = key, shiftKey = false } = {}) =>
     h.ev(`(() => {
-        const ta = ${BOX};
-        if (!ta) return false;
-        ta.focus();
-        ta.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, code: ${JSON.stringify(key)}, bubbles: true, cancelable: true }));
+        const t = ${el};
+        if (!t) return false;
+        t.focus();
+        t.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, code: ${JSON.stringify(code)}, shiftKey: ${shiftKey}, bubbles: true, cancelable: true }));
+        return true;
+    })()`);
+
+const COCKPIT = `document.querySelector("[data-cockpit-surface]")`;
+const ZOOM_BOX = `document.querySelector("[data-cockpit-zoom-center] [data-rendered-composer] textarea")`;
+// which of the box, the surfaces and the zoom's box holds the keyboard
+const FOCUS = `(() => {
+    const a = document.activeElement;
+    if (a == null) return null;
+    if (a === ${BOX}) return "box";
+    if (a === ${ZOOM_BOX}) return "zoom box";
+    if (a.hasAttribute("data-cockpit-surface-wrap")) return "agent surface";
+    if (a.hasAttribute("data-cockpit-surface")) return "cockpit";
+    return a.tagName;
+})()`;
+const ESC = "\x1b";
+// how long a key's send, if it made one, is given to leave before none is taken to mean none was made
+const SEND_SETTLE_MS = 400;
+
+// what reaches Q's block from here on, read off the tab's rpc calls: typed into the pty or sent as a prompt
+const watchSends = (h) =>
+    h.ev(`(() => {
+        const c = window.TabRpcClient;
+        window.__queuedRpc ??= c.wshRpcCall;
+        window.__queuedSent = [];
+        c.wshRpcCall = function (cmd, data, opts) {
+            if (cmd === "controllerinput") window.__queuedSent.push({ cmd, block: data.blockid, text: atob(data.inputdata64) });
+            if (cmd === "agentprompt") window.__queuedSent.push({ cmd, block: data.blockid, text: data.text });
+            return window.__queuedRpc.call(this, cmd, data, opts);
+        };
+        return true;
+    })()`);
+// the terminal reporting a focus change (ESC [I, ESC [O) goes through controllerinput too, and is not a send
+const sentTo = (block) =>
+    `(window.__queuedSent ?? []).filter((s) => s.block === ${JSON.stringify(block)} && !/^\\x1b\\[[IO]$/.test(s.text))`;
+const unwatchSends = (h) =>
+    h.ev(`(() => {
+        if (window.__queuedRpc) window.TabRpcClient.wshRpcCall = window.__queuedRpc;
+        delete window.__queuedRpc;
+        delete window.__queuedSent;
         return true;
     })()`);
 
@@ -283,6 +326,117 @@ export default function (_kit) {
                     return [ok, { foot: cleared.foot, recalled, emptied, box: await h.ev(BOX_VALUE) }];
                 });
 
+                // Q's turn, in the roster and the status the box reads it from; met once the given box shows it
+                const setQ = async (state, box) => {
+                    ctx.roster = ctx.roster.map((r) => ({ ...r, state }));
+                    await setRoster(h, ctx.roster);
+                    const hook = state === "working" ? { hook: "PreToolUse", model: MODEL_ID } : { hook: "Stop" };
+                    await publishStatus(h, ctx, ctx.qBlock, { state, ...hook });
+                    const working = `(${box}?.placeholder === ${JSON.stringify(WORKING_PLACEHOLDER)})`;
+                    return polishWaitFor(h, state === "working" ? working : `${box} != null && !${working}`, WAIT_MS);
+                };
+                const focus = () => h.ev(FOCUS);
+                const settledSends = async () => {
+                    await new Promise((r) => setTimeout(r, SEND_SETTLE_MS));
+                    return h.ev(sentTo(ctx.qBlock));
+                };
+
+                await step("i enters the box from the transcript", async () => {
+                    await h.ev(`${SURF}?.focus()`);
+                    const from = await focus();
+                    await pressOn(h, SURF, "i", { code: "KeyI" });
+                    const to = await focus();
+                    await h.shot(SHOT(6, "i-enters-box"));
+                    return [from === "agent surface" && to === "box" && (await h.ev(BOX_VALUE)) === "", { from, to }];
+                });
+
+                await step("a click in the box enters it", async () => {
+                    await h.ev(`${SURF}?.focus()`);
+                    const from = await focus();
+                    // a real click: the focus it leaves is the point, and a scripted focus() would choose it instead
+                    const at = await h.ev(`(() => {
+                        const b = ${BOX}?.getBoundingClientRect();
+                        return b == null ? null : { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+                    })()`);
+                    if (at == null) return [false, "no box in Q's rendered view"];
+                    for (const type of ["mousePressed", "mouseReleased"]) {
+                        await h.cdp("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", clickCount: 1 });
+                    }
+                    const to = await focus();
+                    await h.shot(SHOT(7, "click-enters-box"));
+                    return [from === "agent surface" && to === "box", { from, to }];
+                });
+
+                await step("Esc in the idle box returns to the transcript", async () => {
+                    const idle = await setQ("idle", BOX);
+                    await watchSends(h);
+                    await pressBox(h, "Escape");
+                    const sent = await settledSends();
+                    const to = await focus();
+                    await h.shot(SHOT(8, "esc-idle-leaves"));
+                    return [idle && to === "agent surface" && sent.length === 0, { idle, to, sent }];
+                });
+
+                await step("Esc in the box while working interrupts", async () => {
+                    const working = await setQ("working", BOX);
+                    await watchSends(h);
+                    await pressBox(h, "Escape");
+                    const interrupted = await polishWaitFor(h, `${sentTo(ctx.qBlock)}.some((s) => s.cmd === "controllerinput" && s.text === ${JSON.stringify(ESC)})`, WAIT_MS);
+                    const to = await focus();
+                    await h.shot(SHOT(9, "esc-working-interrupts"));
+                    return [working && interrupted && to === "box", { working, interrupted, to, sent: await h.ev(sentTo(ctx.qBlock)) }];
+                });
+
+                await step("Shift+Esc leaves the box while working without interrupting", async () => {
+                    await watchSends(h);
+                    await pressOn(h, BOX, "Escape", { shiftKey: true });
+                    const sent = await settledSends();
+                    const to = await focus();
+                    await h.shot(SHOT(10, "shift-esc-leaves"));
+                    return [to === "agent surface" && sent.length === 0, { to, sent }];
+                });
+
+                await step("Cockpit zoom: i enters the zoom's box, Esc idle returns to the Cockpit container, Shift+Esc leaves while working without interrupting", async () => {
+                    await h.goto("cockpit");
+                    await agentPage(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, ${JSON.stringify(ctx.qId)}); return true;`);
+                    const zoomed = await polishWaitFor(h, `${ZOOM_BOX} != null`, WAIT_MS);
+                    const zoomedOn = () => agentPage(h, `return globalStore.get((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom);`);
+
+                    await h.ev(`${COCKPIT}?.focus()`);
+                    await pressOn(h, COCKPIT, "i", { code: "KeyI" });
+                    const entered = await focus();
+                    await h.shot(SHOT(11, "zoom-i-enters-box"));
+
+                    const idle = await setQ("idle", ZOOM_BOX);
+                    await watchSends(h);
+                    await pressOn(h, ZOOM_BOX, "Escape");
+                    const idleSent = await settledSends();
+                    const idleLeft = await focus();
+                    const idleZoom = await zoomedOn();
+                    await h.shot(SHOT(11, "zoom-esc-idle-leaves"));
+
+                    const working = await setQ("working", ZOOM_BOX);
+                    await watchSends(h);
+                    await pressOn(h, ZOOM_BOX, "Escape", { shiftKey: true });
+                    const workingSent = await settledSends();
+                    const workingLeft = await focus();
+                    const workingZoom = await zoomedOn();
+                    await h.shot(SHOT(11, "zoom-shift-esc-leaves"));
+
+                    const ok =
+                        zoomed &&
+                        entered === "zoom box" &&
+                        idle &&
+                        idleLeft === "cockpit" &&
+                        idleSent.length === 0 &&
+                        idleZoom === ctx.qId &&
+                        working &&
+                        workingLeft === "cockpit" &&
+                        workingSent.length === 0 &&
+                        workingZoom === ctx.qId;
+                    return [ok, { zoomed, entered, idle, idleLeft, idleSent, idleZoom, working, workingLeft, workingSent, workingZoom }];
+                });
+
                 return steps;
             },
             async teardown(h, ctx) {
@@ -293,6 +447,10 @@ export default function (_kit) {
                         console.error(`${NAME} teardown: ${what} failed: ${err?.message ?? err}`);
                     }
                 };
+                await step("stop watching sends", () => unwatchSends(h));
+                await step("drop the zoom", () =>
+                    agentPage(h, `globalStore.set((await mod("app/view/agents/cockpitsessionstore.ts")).cockpitZoomAtom, null); return true;`)
+                );
                 if (ctx.qBlock != null) {
                     await step("publish a Stop", () => publishStatus(h, ctx, ctx.qBlock, { state: "idle", hook: "Stop" }));
                 }

@@ -45,7 +45,6 @@ import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
 import { autonomyPanelOpenAtom } from "@/app/view/jarvis/autonomyladder";
 import { chunkMoveAtom, graphPeekOpenAtom, trackerMenuAtom } from "@/app/view/jarvis/jarvisstore";
 import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
-import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
 import { listNavAtom } from "./listnav";
 
@@ -62,7 +61,6 @@ export const PREDICATE_ATOMS: Atom<unknown>[] = [
     trackerMenuAtom, // jarvis:close-tracker-menu, onPane (Hub and surface:next/prev)
     autonomyPanelOpenAtom, // escapeNavigates
     petPeekOpenAtom, // escapeNavigates
-    dagModalStateAtom, // escapeNavigates
     escapeMenusOpenAtom, // overlay:escape-menu, and the overlay Escapes and pane keys that stand down for it
     codeTreeFocusedAtom, // buildCodeBindings: inTree
     listNavAtom, // buildListNavBindings: active

@@ -135,7 +135,9 @@ With a session zoomed:
 
 | Keys | Action |
 |---|---|
-| `Esc` | Back to all sessions, on the same session (in the composer, `Esc` stops the agent, as on the Agent surface) |
+| `Esc` | Back to all sessions, on the same session. In the message box, `Esc` interrupts a working agent, and with the agent idle returns the keyboard to the Cockpit, as on the Agent surface |
+| `i` | Enter the session's message box |
+| `Shift`+`Esc` | Leave the message box without interrupting, whether or not the agent is working |
 | `Space` | Back to all sessions, as `Esc` does (not from the composer or another text field) |
 | `[` / `]` | Previous / next tab in the session's pane (reopens a collapsed pane) |
 | `d` | Collapse the session's pane to its strip, or restore it |
@@ -156,7 +158,9 @@ With a session zoomed:
 | `Enter` | In Rendered, with a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Esc` | Close an open shell task output peek, or an open subagent (back to the parent's Rendered view where it was scrolled, or its terminal when the subagent was opened from the Terminal view), else back to where you jumped from, else to Cockpit; exits fullscreen first |
-| `Shift`+`Esc` | Return focus to the nav (from inside the terminal) |
+| `i` | Enter the focused view's input: the message box in Rendered, the terminal in Terminal. Does nothing in a subagent, under a canvas or brainstorm in Terminal, or with no live terminal |
+| `Esc` | In the message box: interrupt a working agent, focus staying in the box; with the agent idle, return the keyboard to the transcript. An open slash or @ panel and bash mode take `Esc` first |
+| `Shift`+`Esc` | Leave the message box or the terminal without interrupting, whether or not the agent is working |
 | `Enter` | With focus inside an open code peek card: open the peeked file in Code, at the clicked line |
 | `Esc` | With focus inside an open code peek card: close it. With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
 | `Esc` | In Rendered, with the workspace pane's Run tab on Graph in Focus: back to Lanes, and no further; the next `Esc` goes back as above. A focused field keeps its own `Esc` |

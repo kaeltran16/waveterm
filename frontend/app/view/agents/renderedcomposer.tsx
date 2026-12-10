@@ -71,6 +71,8 @@ import { openBeside, openWorkspaceTab } from "./workspacestore";
 const BoxMinH = 22; // one line of 14px text
 const BoxMaxShare = 0.4; // of the window: grows to here, then the textarea scrolls
 const SENDS_BOTH_HINT = "Enter sends both";
+// the surface the box sits on: the Agent surface's wrapper, or the Cockpit's container in its zoom
+const HOST_SURFACE = "[data-cockpit-surface-wrap], [data-cockpit-surface]";
 // the ring's circle (r 5.5 in a 14 box): its circumference sets the dash the percent fills
 const RING_R = 5.5;
 const RING_C = 2 * Math.PI * RING_R;
@@ -335,7 +337,10 @@ export const RenderedComposer = forwardRef<
         blockId,
         minH: BoxMinH,
         maxH: Math.round(window.innerHeight * BoxMaxShare),
-        onEscape: boxEscape(box, onInterrupt),
+        // idle, Esc hands the keyboard to the surface the box sits on, where the surface's keys work
+        onEscape: boxEscape(box, onInterrupt, () =>
+            taRef.current?.closest<HTMLElement>(HOST_SURFACE)?.focus({ preventScroll: true })
+        ),
         ...(bash
             ? { send: sendAgentBash, onSent: () => setBash(false) }
             : {

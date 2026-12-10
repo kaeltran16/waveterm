@@ -151,6 +151,7 @@ describe("agent canvas mode chips", () => {
     it("terminal mode with a canvas offers c canvas between full and back", () => {
         expect(chips()).toEqual([
             "↑↓ move",
+            "i type",
             "d rail",
             "f full",
             "F11 full",
