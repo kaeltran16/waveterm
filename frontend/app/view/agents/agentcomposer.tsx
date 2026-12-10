@@ -143,16 +143,24 @@ export function useAgentComposer({
             })
         );
     };
-    const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-        if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            send();
-        } else if (e.key === "Escape" && onEscape) {
-            e.preventDefault();
-            onEscape();
-        }
-    };
+    const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => composerKeyDown(e, send, onEscape);
     return { text, setText, taRef, send, onKeyDown };
+}
+
+// Enter sends and Esc is the box's own. Shift+Esc is never Esc: it is the registry's leave (agent:return-nav), and
+// mid-turn the box's Esc would interrupt
+export function composerKeyDown(
+    e: Pick<KeyboardEvent, "key" | "shiftKey" | "preventDefault">,
+    send: () => void,
+    onEscape?: () => void
+): void {
+    if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        send();
+    } else if (e.key === "Escape" && !e.shiftKey && onEscape) {
+        e.preventDefault();
+        onEscape();
+    }
 }
 
 // fill/focus for a parent that drives the composer (the row's quick replies, the permission band's refocus)

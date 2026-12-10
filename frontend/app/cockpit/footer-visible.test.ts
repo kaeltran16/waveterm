@@ -139,13 +139,22 @@ describe("agent canvas mode chips", () => {
         visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS).map((c) => `${c.glyph ?? c.keys} ${c.label}`);
     const globals = () => visibleHints(rest, real, [], GLOBAL_HINTS).map((c) => `${c.glyph ?? c.keys} ${c.label}`);
 
+    // the inputs the page draws: i's chip reads the DOM for the one it would enter
+    const drawn = new Set<string>();
+    const XTERM = '[data-cockpit-surface-wrap] [data-agent-terminal="a1"] .xterm-helper-textarea';
+
     beforeEach(() => {
         attachCanvas("a1", { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
         updateCanvas("a1", (s) => ({ ...s, status: "ready", boards: [{ name: "Main.dc.html", x: 0, y: 0, w: 1440, h: 900 }] }));
+        vi.stubGlobal("document", {
+            querySelector: (sel: string) => (drawn.has(sel) ? { checkVisibility: () => true } : null),
+        });
     });
 
     afterEach(() => {
         detachCanvas("a1");
+        drawn.clear();
+        vi.unstubAllGlobals();
     });
 
     it("terminal mode with a canvas offers c canvas between full and back", () => {
@@ -160,6 +169,11 @@ describe("agent canvas mode chips", () => {
             "Ctrl:Shift:b view",
             ...globals(),
         ]);
+    });
+
+    it("offers i type after move once the agent's xterm is drawn", () => {
+        drawn.add(XTERM);
+        expect(chips().slice(0, 3)).toEqual(["↑↓ move", "i type", "d rail"]);
     });
 
     it("canvas mode shows the agent switches, then terminal, board and mark before the globals", () => {

@@ -8,8 +8,10 @@ vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 import { toastsAtom } from "@/app/cockpit/notificationstore";
 import { globalStore } from "@/app/store/jotaiStore";
-import { canSendComposer, submitComposer } from "./agentcomposer";
+import { canSendComposer, composerKeyDown, submitComposer } from "./agentcomposer";
+import type { AgentVM } from "./agentsviewmodel";
 import type { Attachment } from "./composerattachments";
+import { boxEscape, composerBox } from "./renderedmode";
 
 beforeEach(() => {
     agentPrompt.mockReset();
@@ -94,6 +96,21 @@ describe("canSendComposer", () => {
     });
     it("is false with no block, whatever is attached", () => {
         expect(canSendComposer("hi", undefined, [att("ready", "C:/t/a.png")])).toBe(false);
+    });
+});
+
+describe("composerKeyDown", () => {
+    // Shift+Esc is the registry's leave, so mid-turn it must never reach the box's Esc and interrupt
+    it.each<[string, boolean, number]>([
+        ["Escape", false, 1],
+        ["Shift+Escape", true, 0],
+    ])("%s in a working agent's box", (_, shiftKey, calls) => {
+        const working = { id: "t1", name: "Q", task: "", state: "working", agent: "claude", blockId: "b1" } as AgentVM;
+        const interrupt = vi.fn();
+        const onEscape = vi.fn(boxEscape(composerBox(working, true), interrupt, () => {}));
+        composerKeyDown({ key: "Escape", shiftKey, preventDefault() {} }, () => {}, onEscape);
+        expect(onEscape).toHaveBeenCalledTimes(calls);
+        expect(interrupt).toHaveBeenCalledTimes(calls);
     });
 });
 

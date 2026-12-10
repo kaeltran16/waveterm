@@ -220,11 +220,14 @@ export function boxButton(box: ComposerBox, filled: boolean): "send" | "stop" {
 }
 
 // the box's Esc interrupts only a live turn: at an idle prompt it would type Esc into the TUI, where two open Claude's
-// rewind picker and the next send lands in it. The header's Stop still interrupts unconditionally
-export function boxEscape(box: ComposerBox, interrupt: () => void): () => void {
+// rewind picker and the next send lands in it. Idle, it leaves the box instead. The header's Stop still interrupts
+// unconditionally
+export function boxEscape(box: ComposerBox, interrupt: () => void, leave: () => void): () => void {
     return () => {
         if (box.live) {
             interrupt();
+        } else {
+            leave();
         }
     };
 }

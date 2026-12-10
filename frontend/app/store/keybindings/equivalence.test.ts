@@ -3,8 +3,9 @@
 
 // The dispatcher table: key + state -> outcome, over every binding the builders register. It passed on the dispatcher
 // that ran the first active binding for a key, and has to pass unchanged on the layered one, which is how "no key
-// changes meaning" is proven. Rows may be added, never edited. A "page" row whose state also arms a lower binding on
-// the same key pins a decline: that binding would take the key if the upper one's guard or decline were lost.
+// changes meaning" is proven. Rows may be added; a row changes only with a chunk that changes that key's meaning. A
+// "page" row whose state also arms a lower binding on the same key pins a decline: that binding would take the key if
+// the upper one's guard or decline were lost.
 
 import { resmonOpenAtom } from "@/app/cockpit/resmonstore";
 import { escapeMenusOpenAtom } from "@/app/hook/useEscapeClose";
@@ -216,6 +217,10 @@ const buttonFocused = () => (doc.activeElement = el("BUTTON"));
 const present = (...selectors: string[]) => selectors.forEach((s) => dom.set(s, el("BUTTON")));
 const permissionBand = (i: number) => present(`[data-permission-band] [data-permission-choice="${i}"]`);
 const escapeMenu = () => set(escapeMenusOpenAtom, 1);
+// the inputs i enters: the Agent surface's message box or the focused agent's xterm, and the Cockpit zoom's box
+const AGENT_BOX = "[data-cockpit-surface-wrap] [data-rendered-composer] textarea";
+const ZOOM_BOX = "[data-cockpit-zoom-center] [data-rendered-composer] textarea";
+const xterm = () => `[data-cockpit-surface-wrap] [data-agent-terminal="${id}"] .xterm-helper-textarea`;
 
 // the focused agent on the Agent surface: a session that cannot render, so its center is the Terminal
 function agent(): void {
@@ -587,7 +592,13 @@ const ROWS: Row[] = [
     ["a ModalShell over Hub keeps Escape", () => (hub(), modalShell()), "Escape", "page"],
     ["the DAG modal over Hub keeps Escape", () => (hub(), dagModal()), "Escape", "page"],
     ["the DAG modal over Hub keeps Enter", () => (hub(), dagModal()), "Enter", "page"],
-    ["the DAG modal left set on Diff still holds Escape", () => (surface("files"), dagModal()), "Escape", "page"],
+    // only Hub mounts the modal, so its state left set elsewhere owns nothing there
+    [
+        "the DAG modal left set on Diff: Escape goes home",
+        () => (surface("files"), dagModal()),
+        "Escape",
+        "surface:back-home",
+    ],
 
     // the Cockpit's zoom
     ["zoom: ] steps the pane's tabs", () => zoom(true), "]", "cockpit:zoom-tab-next"],
@@ -602,6 +613,8 @@ const ROWS: Row[] = [
     ["zoom: Space is the grid's own", () => zoom(true), "Space", "page"],
     ["zoom: the composer keeps Escape", () => (zoom(true), typing()), "Escape", "page"],
     ["zoom: the composer keeps Enter", () => (zoom(true), typing()), "Enter", "page"],
+    ["zoom: i enters the zoom's box", () => (zoom(false), present(ZOOM_BOX)), "i", "cockpit:zoom-insert"],
+    ["zoom box: Shift+Escape leaves it", () => (zoom(true), typing()), "Shift:Escape", "agent:return-nav"],
     ["zoom kept on Diff: ] cycles surfaces", () => (zoom(true), surface("files")), "]", "surface:next"],
     ["zoom kept on the Agent surface: d is the rail's", () => (zoom(true), agent()), "d", "agent:toggle-rail"],
     ["Cockpit grid: ] cycles surfaces", () => surface("cockpit"), "]", "surface:next"],
@@ -886,6 +899,20 @@ const ROWS: Row[] = [
     ],
     ["subagent over Rendered: v stands down", () => (rendered(), subagent()), "v", "page"],
     ["shell task: Escape closes the peek", () => (agent(), shellTask()), "Escape", "shelltask:back"],
+    [
+        "a shell task over a subagent: Escape closes the peek first",
+        () => (agent(), subagent(), shellTask()),
+        "Escape",
+        "shelltask:back",
+    ],
+
+    // the message box and the xterm, entered with i
+    ["Rendered: i enters the box", () => (rendered(), present(AGENT_BOX)), "i", "agent:insert"],
+    ["Terminal: i enters the xterm", () => (agent(), present(xterm())), "i", "agent:insert"],
+    ["subagent interior: i does nothing", () => (rendered(), present(AGENT_BOX), subagent()), "i", "page"],
+    ["typing: i is the field's", () => (rendered(), present(AGENT_BOX), typing()), "i", "page"],
+    ["Terminal with no xterm drawn: i does nothing", agent, "i", "page"],
+    ["Rendered with no box drawn: i does nothing", rendered, "i", "page"],
     ["agent at rest: Escape goes back", agent, "Escape", "agent:back"],
 
     // the Run tab's graph

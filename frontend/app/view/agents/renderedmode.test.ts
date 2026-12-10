@@ -267,6 +267,7 @@ describe("composerBox", () => {
 });
 
 describe("boxEscape", () => {
+    // a live turn only interrupts; idle, Esc only hands the keyboard back to the host surface
     it.each<[string, Partial<AgentVM>, boolean, boolean]>([
         ["idle", {}, true, false],
         ["new", {}, false, false],
@@ -274,8 +275,10 @@ describe("boxEscape", () => {
         ["held on a question", { state: "asking", ask: ASK }, true, true],
     ])("for an agent %s, interrupts: %s", (_, over, hasTranscript, interrupts) => {
         const interrupt = vi.fn();
-        boxEscape(composerBox(agent(over), hasTranscript), interrupt)();
+        const leave = vi.fn();
+        boxEscape(composerBox(agent(over), hasTranscript), interrupt, leave)();
         expect(interrupt).toHaveBeenCalledTimes(interrupts ? 1 : 0);
+        expect(leave).toHaveBeenCalledTimes(interrupts ? 0 : 1);
     });
 });
 

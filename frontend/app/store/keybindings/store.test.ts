@@ -469,11 +469,11 @@ describe("keybinding conflict invariant", () => {
         ).not.toThrow();
     });
 
-    it("registers agent:return-nav on Shift:Escape, active only in the terminal", () => {
+    it("registers agent:return-nav on Shift:Escape, active only in a field", () => {
         const model = stubModel();
         const b = buildAgentBindings(model).find((x) => x.id === "agent:return-nav");
         expect(b?.keys).toBe("Shift:Escape");
-        // fires only while the TUI owns focus (editable) on the agent surface
+        // fires only while the box or the TUI owns focus (editable) on the agent surface
         expect(b?.when?.({ surface: "agent", editable: true, modalOpen: false, leader: null })).toBe(true);
         expect(b?.when?.({ surface: "agent", editable: false, modalOpen: false, leader: null })).toBe(false);
     });
