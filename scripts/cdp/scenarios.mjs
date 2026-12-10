@@ -56,6 +56,7 @@ import agentTree from "./scenarios-agent-tree.mjs";
 import agentRendered from "./scenarios-agent-rendered.mjs";
 import agentQueued from "./scenarios-agent-queued.mjs";
 import agentArrival from "./scenarios-agent-arrival.mjs";
+import transcriptCursor from "./scenarios-transcript-cursor.mjs";
 import transcriptSubagentsStep from "./scenarios-transcript-subagents-step.mjs";
 import transcriptSubagentsView from "./scenarios-transcript-subagents-view.mjs";
 import transcriptSubagentsNowline from "./scenarios-transcript-subagents-nowline.mjs";
@@ -389,6 +390,7 @@ export const SCENARIOS = [
     ...agentRendered(SESSIONS_KIT),
     ...agentQueued(SESSIONS_KIT),
     ...agentArrival(SESSIONS_KIT),
+    ...transcriptCursor(SESSIONS_KIT),
     ...transcriptSubagentsStep(SESSIONS_KIT),
     ...transcriptSubagentsView(SESSIONS_KIT),
     ...transcriptSubagentsNowline(SESSIONS_KIT),

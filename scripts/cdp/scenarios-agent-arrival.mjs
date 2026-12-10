@@ -41,6 +41,8 @@ const REPLY = "I'll make arrival one rule over every route.";
 const KEY = {
     j: { key: "j", code: "KeyJ" },
     k: { key: "k", code: "KeyK" },
+    right: { key: "ArrowRight", code: "ArrowRight" },
+    left: { key: "ArrowLeft", code: "ArrowLeft" },
     v: { key: "v", code: "KeyV" },
     g: { key: "g", code: "KeyG" },
     a: { key: "a", code: "KeyA" },
@@ -241,10 +243,11 @@ export default function (_kit) {
                     return [start.ok && boxed && left && back.ok && back.surface === "agent" && back.focusId === rId, { start, boxed, left, back }];
                 });
 
-                await step("j/k: into Terminal lands in the xterm, into Rendered on the transcript", async () => {
+                await step("←/→ and j/k: into Terminal lands in the xterm, into Rendered on the transcript", async () => {
                     const start = await arriveAt(h, rId, "wrap");
                     const order = await h.ev(TREE_ORDER);
-                    const toT = stepKey(order, rId, tId, [KEY.j, KEY.k], false);
+                    // R's transcript takes j/k, so the tree is stepped from it with ← →; T's Terminal leaves j/k to the tree
+                    const toT = stepKey(order, rId, tId, [KEY.right, KEY.left], false);
                     const toR = stepKey(order, tId, rId, [KEY.j, KEY.k], false);
                     if (toT == null || toR == null) {
                         return [false, { reason: "R and T are not neighbours in the tree", order }];
@@ -314,12 +317,13 @@ export default function (_kit) {
                     return [ok, { start, toTerminal, toRendered, rendered }];
                 });
 
-                await step("footer i chip follows the committed center: j/k with the wrapper focused", async () => {
+                await step("footer i chip follows the committed center: ←/→ and j/k with the wrapper focused; the Rendered footer names the transcript walk and ←→ agents", async () => {
                     // E joins only here, between R and T: the tree keeps the roster's order
                     await setRoster(h, [ctx.rows[0], ctx.eRow, ctx.rows[1]]);
                     await polishWaitFor(h, `${TREE_ORDER}.includes(${JSON.stringify(ctx.eId)})`, WAIT_MS);
                     const order = await h.ev(TREE_ORDER);
-                    const toE = stepKey(order, rId, ctx.eId, [KEY.j, KEY.k], false);
+                    // R's transcript takes j/k; E's read-back draws no cursor, so j/k step the tree from it
+                    const toE = stepKey(order, rId, ctx.eId, [KEY.right, KEY.left], false);
                     const back = stepKey(order, ctx.eId, rId, [KEY.j, KEY.k], false);
                     if (toE == null || back == null) {
                         return [false, { reason: "R and E are not neighbours in the tree", order }];
@@ -339,6 +343,10 @@ export default function (_kit) {
                     await press(h, back);
                     const intoR = await landed(h, "wrap");
                     const chipBackAtR = await settled();
+                    // in Rendered ↑↓ walk the transcript and ← → the tree, so no chip says ↑↓ moves between agents
+                    const rChips = await h.ev(CHIPS);
+                    const has = (glyph, label) => rChips.some(([g, l]) => g === glyph && l === label);
+                    const walkChips = has("↑↓", "entries") && has("←→", "agents") && !has("↑↓", "move");
                     await h.shot(SHOT(7, "footer-rendered"));
                     await setRoster(h, ctx.rows);
                     await polishWaitFor(h, `!${TREE_ORDER}.includes(${JSON.stringify(ctx.eId)})`, WAIT_MS);
@@ -364,12 +372,13 @@ export default function (_kit) {
                         intoR.ok &&
                         intoR.focusId === rId &&
                         chipBackAtR &&
+                        walkChips &&
                         atT.ok &&
                         leftT.ok &&
                         fromT.ok &&
                         fromT.focusId === rId &&
                         chipFromT;
-                    return [ok, { start, chipAtR, intoE, boxAtE, chipAtE, intoR, chipBackAtR, atT, leftT, fromT, chipFromT }];
+                    return [ok, { start, chipAtR, intoE, boxAtE, chipAtE, intoR, chipBackAtR, rChips, atT, leftT, fromT, chipFromT }];
                 });
 
                 await step("no live terminal: the footer has no i chip, and i leaves the keyboard on the transcript", async () => {

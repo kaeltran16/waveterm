@@ -153,12 +153,13 @@ export function useStickToBottom(entries: unknown[], hold?: HoldPlace) {
         const near = isNearBottom(el);
         const top = el.scrollTop;
         const wentUp = top < lastTopRef.current;
+        const moved = top !== lastTopRef.current;
         const resized = el.scrollHeight !== lastHeightRef.current;
         lastTopRef.current = top;
         lastHeightRef.current = el.scrollHeight;
         const revealed = revealedRef.current;
         revealedRef.current = false;
-        const stuck = !revealed && stuckAfterScroll({ stuck: stickRef.current, near, wentUp, resized });
+        const stuck = !revealed && stuckAfterScroll({ stuck: stickRef.current, near, wentUp, resized, moved });
         stickRef.current = stuck;
         setAtBottom(stuck);
         remember();
