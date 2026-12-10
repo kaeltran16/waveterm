@@ -12,6 +12,7 @@ import {
     NO_TOGGLE_NAME_REASON,
     parseSessionSnapshot,
     pushedSessionView,
+    putChange,
     SCOPE_LOCKED_REASON,
     SESSION_ANSWER_MS,
     sessionSection,
@@ -19,6 +20,7 @@ import {
     settleChanges,
     skillSwitchBlock,
     toggleAnswer,
+    type AgentChanges,
     type RowChange,
     type SessionMcpServer,
     type SessionSkill,
@@ -305,5 +307,20 @@ describe("settleChanges", () => {
     it("returns the same object when no change is answered", () => {
         const changes = { waiting: pending("skills", "never", true) };
         expect(settleChanges(changes, at + 5, snapshot, at + 10)).toBe(changes);
+    });
+});
+
+describe("putChange", () => {
+    const failed: RowChange = { phase: "failed", text: "no such dir" };
+    const waiting: RowChange = { phase: "pending", ask: { section: "mcp", name: "docs", on: false, at: 1 } };
+
+    it("lands a toggle's result in the changes of the agent it was sent for", () => {
+        const held: AgentChanges = { blockId: "a", rows: { "mcp:docs": waiting } };
+        expect(putChange(held, "a", "mcp:docs", failed)).toEqual({ blockId: "a", rows: { "mcp:docs": failed } });
+    });
+
+    it("drops a late result for another agent, leaving the shown agent's same-named row alone", () => {
+        const held: AgentChanges = { blockId: "b", rows: { "mcp:docs": waiting } };
+        expect(putChange(held, "a", "mcp:docs", failed)).toBe(held);
     });
 });
