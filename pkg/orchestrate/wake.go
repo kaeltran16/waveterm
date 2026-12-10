@@ -563,7 +563,7 @@ func (w *waker) endRelaunch(ctx context.Context, channelId, runId, wake string, 
 	if err != nil {
 		return
 	}
-	rw.dead, rw.missed, rw.sentAt, rw.retried, rw.launchedAt = false, nil, 0, false, wakeNow()
+	rw.dead, rw.relaunchFailed, rw.missed, rw.sentAt, rw.retried, rw.launchedAt = false, false, nil, 0, false, wakeNow()
 	appendRunEvent(ctx, channelId, runId, waveobj.RunEventKindLeadLaunched, nil, map[string]any{"text": wake})
 }
 
@@ -677,7 +677,9 @@ func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
 		return
 	}
 	st := leadStateFn(ctx, channelId, runId)
-	if st.Alive || st.NoLead || (st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds()) {
+	// a lead marked dead, or whose relaunch failed, has no tab once clearLeadTab ran: gone, not yet to launch
+	noLeadYet := st.NoLead && !rw.dead && !rw.relaunchFailed
+	if st.Alive || noLeadYet || (st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds()) {
 		return
 	}
 	if !rw.relaunchFailed {

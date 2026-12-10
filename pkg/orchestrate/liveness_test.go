@@ -872,28 +872,14 @@ func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			f, ctx, dag := seedDeadLeadRun(t, !tc.human)
+			f, ctx, dag := seedGoneLeadRun(t, !tc.human, tc.task, tc.workerAlive)
 			f.state.Alive = tc.leadAlive
-			if err := wstore.UpdateRun(ctx, dag.ChannelId, dag.RunID, func(r *waveobj.Run) error {
-				r.Phases[jarvis.RunningPhaseIndex(*r)].WorkerOrefs = []string{"tab:" + wakeLeadTab}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if err := wstore.UpdateDag(ctx, dag.OID, func(g *waveobj.TaskGroup) error {
-				g.Tasks[0].State = tc.task
-				if tc.task != TaskState_Pending {
-					g.Tasks[0].RunID = "child-run"
+			calls := stubRelaunch(t, func() error {
+				if tc.relaunchErr != nil {
+					dropLeadTab(t, f, ctx, dag)
 				}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			prevBlock, prevStatus := workerBlockFn, blockShellStatus
-			workerBlockFn = func(context.Context, *waveobj.Run) (string, bool) { return "worker-block", tc.workerAlive }
-			blockShellStatus = func(string) string { return "" }
-			t.Cleanup(func() { workerBlockFn, blockShellStatus = prevBlock, prevStatus })
-			calls := stubRelaunch(t, func() error { return tc.relaunchErr })
+				return tc.relaunchErr
+			})
 			wakes.runLocked(dag.ChannelId, dag.RunID).autoRelaunches = tc.relaunches
 
 			failRunIfLeadGone(ctx, dag.OID)
@@ -928,4 +914,88 @@ func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
 			}
 		})
 	}
+}
+
+// a human's relaunch after a failed automatic one gives the run back the automatic relaunches it has left
+func TestLeadGoneAfterAHumanRelaunchIsRelaunchedAgain(t *testing.T) {
+	f, ctx, dag := seedGoneLeadRun(t, true, TaskState_Stalled, false)
+	first := true
+	calls := stubRelaunch(t, func() error {
+		if first {
+			first = false
+			dropLeadTab(t, f, ctx, dag)
+			return errors.New("no route")
+		}
+		return nil
+	})
+	oldHook := LaunchLeadHook
+	LaunchLeadHook = func(ctx context.Context, channelId, runId, _ string) error {
+		// the human's lead comes up, then dies too
+		f.state = leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab}
+		return setLeadTab(ctx, channelId, runId)
+	}
+	restoreAfterStages(t, func() { LaunchLeadHook = oldHook })
+
+	failRunIfLeadGone(ctx, dag.OID)
+	waitStages(t)
+	if err := RelaunchLead(ctx, dag.ChannelId, dag.RunID); err != nil {
+		t.Fatal(err)
+	}
+	failRunIfLeadGone(ctx, dag.OID)
+	waitStages(t)
+
+	got, err := wstore.GetRun(ctx, dag.ChannelId, dag.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != jarvis.RunStatus_Executing || jarvis.RunningPhaseIndex(*got) < 0 {
+		t.Fatalf("the run keeps going, got status %q phases %+v", got.Status, got.Phases)
+	}
+	if *calls != 2 {
+		t.Fatalf("want the dead lead relaunched again automatically, got %d relaunches", *calls)
+	}
+}
+
+// seedGoneLeadRun is seedDeadLeadRun with its lead's tab on the running phase, its one task in state, and the
+// task's worker live or not.
+func seedGoneLeadRun(t *testing.T, autonomous bool, state string, workerAlive bool) (*fakeLead, context.Context, *waveobj.TaskGroup) {
+	t.Helper()
+	f, ctx, dag := seedDeadLeadRun(t, autonomous)
+	if err := setLeadTab(ctx, dag.ChannelId, dag.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.UpdateDag(ctx, dag.OID, func(g *waveobj.TaskGroup) error {
+		g.Tasks[0].State = state
+		if state != TaskState_Pending {
+			g.Tasks[0].RunID = "child-run"
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	prevBlock, prevStatus := workerBlockFn, blockShellStatus
+	workerBlockFn = func(context.Context, *waveobj.Run) (string, bool) { return "worker-block", workerAlive }
+	blockShellStatus = func(string) string { return "" }
+	t.Cleanup(func() { workerBlockFn, blockShellStatus = prevBlock, prevStatus })
+	return f, ctx, dag
+}
+
+func setLeadTab(ctx context.Context, channelId, runId string) error {
+	return wstore.UpdateRun(ctx, channelId, runId, func(r *waveobj.Run) error {
+		r.Phases[jarvis.RunningPhaseIndex(*r)].WorkerOrefs = []string{"tab:" + wakeLeadTab}
+		return nil
+	})
+}
+
+// dropLeadTab is a relaunch that fails after clearLeadTab: the run names no lead tab, so the lead reads as never
+// launched.
+func dropLeadTab(t *testing.T, f *fakeLead, ctx context.Context, dag *waveobj.TaskGroup) {
+	t.Helper()
+	if err := wstore.UpdateRun(ctx, dag.ChannelId, dag.RunID, func(r *waveobj.Run) error {
+		r.Phases[jarvis.RunningPhaseIndex(*r)].WorkerOrefs = nil
+		return nil
+	}); err != nil {
+		t.Error(err)
+	}
+	f.state = leadState{NoLead: true}
 }
