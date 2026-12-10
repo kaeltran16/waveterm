@@ -34,6 +34,8 @@ const (
 	// that ended without text never writes one.
 	answerWait = 30 * time.Second
 	answerPoll = 250 * time.Millisecond
+	// metaNoticeExited is block meta written with MetaNoticeHeld: the held notice is for a worker whose process exited.
+	metaNoticeExited = "agent:noticeexited"
 )
 
 func init() {
@@ -85,8 +87,9 @@ var StoppedParentNotice func(ctx context.Context, parentTabId, notice string) bo
 var WorkFinished func(ctx context.Context, tab *waveobj.Tab) bool
 
 // WorkerEnded, when set (by pkg/conductor), hears a conductor's worker (one stamped MetaWorkerInitiative) settle:
-// outcome jarvis.WorkerEnd_Done when its notice was delivered or held, jarvis.WorkerEnd_Orphaned when its parent was
-// gone, and answer its turn's answer, "" when none was readable. Called under lifeMu.
+// outcome jarvis.WorkerEnd_Done when its notice was delivered or held, jarvis.WorkerEnd_Exited when its process exited
+// on its own first, jarvis.WorkerEnd_Orphaned when its parent was gone, and answer its turn's answer, "" when none was
+// readable. Called under lifeMu.
 var WorkerEnded func(ctx context.Context, tab *waveobj.Tab, outcome, answer string)
 
 // NoteStatus applies an agent's status report to the workers: a worker idle after its parent's turn notifies the
@@ -165,13 +168,14 @@ func settleAfterAnswer(tabId, blockId, transcript, harness string, opened int64)
 	settleLocked(ctx, tab, blockId)
 }
 
-// awaitAnswer returns once the transcript holds an answer written at or after opened, or answerWait has passed.
+// awaitAnswer returns once the transcript holds an answer written at or after opened that ended its turn, or
+// answerWait has passed: a line said before a tool call is written long before the turn's answer.
 func awaitAnswer(transcript, harness string, opened int64) {
 	if transcript == "" {
 		return
 	}
 	for deadline := now().Add(answerWait); now().Before(deadline); sleep(answerPoll) {
-		if _, ts := agentsessions.LastAnswer(transcript, harness); ts >= opened {
+		if ts, ended := agentsessions.LastAnswerEnded(transcript, harness); ended && ts >= opened {
 			return
 		}
 	}
@@ -204,7 +208,14 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		standingBy[blockId] = now().UnixMilli()
 		return
 	}
-	if err := SetNoticeOwed(ctx, blockId, false); err != nil {
+	notifyParentLocked(ctx, tab, block, false)
+}
+
+// notifyParentLocked clears a worker's owed notice and sends it to its parent, holds it for a parent with no process,
+// or raises it as an orphan when the parent is gone, then stops the worker; a held one stays until its notice goes
+// out, unless its process exited, which exited says. The exited notice tells the parent the turn never ended.
+func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Block, exited bool) {
+	if err := SetNoticeOwed(ctx, block.OID, false); err != nil {
 		logErr("clearing the owed notice of worker %s: %v", tab.OID, err)
 		return
 	}
@@ -217,25 +228,35 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		}
 		return
 	}
-	endedLocked(ctx, tab, block, jarvis.WorkerEnd_Done)
-	if !agentLive(parentTab.OID, parentBlock) {
-		notice := agentmsg.WorkerNotice(tab.Name, tab.OID)
-		if StoppedParentNotice != nil && StoppedParentNotice(ctx, parentTab.OID, notice) {
-			if err := stopLocked(ctx, tab.OID, false); err != nil {
-				logErr("stopping worker %s after its notice: %v", tab.OID, err)
-			}
-			return
-		}
-		if err := setBlockMeta(ctx, blockId, MetaNoticeHeld, true); err != nil {
-			logErr("holding the notice of worker %s: %v", tab.OID, err)
-		}
-		return
+	outcome, notice := jarvis.WorkerEnd_Done, workerNotice(tab, exited)
+	if exited {
+		outcome = jarvis.WorkerEnd_Exited
 	}
-	deliverNotice(parentBlock, agentmsg.WorkerNotice(tab.Name, tab.OID))
-	// the parent was just handed a turn, so its re-check waits for that turn's end
+	endedLocked(ctx, tab, block, outcome)
+	if !agentLive(parentTab.OID, parentBlock) {
+		if StoppedParentNotice == nil || !StoppedParentNotice(ctx, parentTab.OID, notice) {
+			held := waveobj.MetaMapType{MetaNoticeHeld: true, metaNoticeExited: exited}
+			if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, block.OID), held, false); err != nil {
+				logErr("holding the notice of worker %s: %v", tab.OID, err)
+			}
+			if !exited {
+				return
+			}
+		}
+	} else {
+		deliverNotice(parentBlock, notice)
+	}
+	// a parent just handed a turn re-checks at that turn's end
 	if err := stopLocked(ctx, tab.OID, false); err != nil {
 		logErr("stopping worker %s after its notice: %v", tab.OID, err)
 	}
+}
+
+func workerNotice(tab *waveobj.Tab, exited bool) string {
+	if exited {
+		return agentmsg.WorkerExitNotice(tab.Name, tab.OID)
+	}
+	return agentmsg.WorkerNotice(tab.Name, tab.OID)
 }
 
 // endedLocked tells WorkerEnded that a conductor's worker settled with outcome; its answer is read only for one.
@@ -259,7 +280,7 @@ func deliverHeldLocked(ctx context.Context, parentTabId, parentBlock string) {
 			logErr("clearing the held notice of worker %s: %v", child.OID, err)
 			continue
 		}
-		deliverNotice(parentBlock, agentmsg.WorkerNotice(child.Name, child.OID))
+		deliverNotice(parentBlock, workerNotice(child, block.Meta.GetBool(metaNoticeExited, false)))
 		if idleAndStoppable(child, block) {
 			if err := stopLocked(ctx, child.OID, false); err != nil {
 				logErr("stopping worker %s after its held notice: %v", child.OID, err)
@@ -280,13 +301,19 @@ func stopLocked(ctx context.Context, tabId string, recheckParent bool) error {
 	if err := jarvis.StopRunWorker(ctx, waveobj.MakeORef(waveobj.OType_Tab, tabId).String()); err != nil {
 		return fmt.Errorf("stopping worker %s: %w", tabId, err)
 	}
+	// a turn cut off here never ends, so a resume's first working report must open a fresh one, or its settle takes
+	// the dead turn's text as its answer; endedTurns stays, so a settle already waiting on an answer still delivers
+	if _, blockId := loadTab(ctx, tabId); blockId != "" {
+		delete(openTurns, blockId)
+	}
 	if recheckParent {
 		recheckParentLocked(ctx, tabId)
 	}
 	return nil
 }
 
-// recheckParentLocked settles a stopped worker's parent as if it had just gone idle, when it is an idle worker.
+// recheckParentLocked settles a stopped worker's parent as if it had just gone idle, when it is an idle worker whose
+// turn is settled: one mid-turn behind a SessionStart idle, or waiting on its answer, settles at that turn's end.
 func recheckParentLocked(ctx context.Context, childTabId string) {
 	child, _ := loadTab(ctx, childTabId)
 	if child == nil {
@@ -296,7 +323,7 @@ func recheckParentLocked(ctx context.Context, childTabId string) {
 	if parent == nil || ParentOf(parent) == "" {
 		return
 	}
-	if orchestrate.LatestAgentStatus(parentBlock, parent.OID).State != baseds.AgentState_Idle {
+	if orchestrate.LatestAgentStatus(parentBlock, parent.OID).State != baseds.AgentState_Idle || turnUnsettled(parent.OID, parentBlock) {
 		return
 	}
 	settleLocked(ctx, parent, parentBlock)
@@ -320,7 +347,8 @@ func BackgroundEndedSilently(ctx context.Context, tabId string) {
 	settleLocked(ctx, tab, blockId)
 }
 
-// onAgentExit disarms a worker whose process exited on its own, so a terminal remount never replays its first prompt.
+// onAgentExit disarms a worker whose process exited on its own, so a terminal remount never replays its first prompt;
+// one that owes its notice (a failed launch, a crash) tells its parent it exited, since no turn end will settle it.
 // A block already disarmed was stopped here, and that stop settled its parent.
 func onAgentExit(ctx context.Context, tabId, blockId string) {
 	lifeMu.Lock()
@@ -338,6 +366,10 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
 	if err != nil || block == nil || block.Meta.GetString(waveobj.MetaKey_Controller, "") == "" {
+		return
+	}
+	if block.Meta.GetBool(MetaNoticeOwed, false) {
+		notifyParentLocked(ctx, tab, block, true)
 		return
 	}
 	if err := stopLocked(ctx, tabId, true); err != nil {

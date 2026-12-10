@@ -31,7 +31,7 @@ export type PinnedLine = {
     since: number;
 };
 export type RunEndState = "landed" | "held" | "failed" | "cancelled" | "done";
-export type WorkerEndState = "done" | "orphaned" | "closed";
+export type WorkerEndState = "done" | "exited" | "orphaned" | "closed";
 export type TimelineEntry =
     | { kind: "call"; ts: number; text: string; why: string | null; chunk: number | null }
     // question: the paired worker-ended's reason, null when the conductor wrote with no unanswered turn end before it
@@ -101,7 +101,7 @@ const REASONED_NOTE = /^(?:marked \w+|reopened)(?: · ([\s\S]+))?$/;
 const STATUS_NOTE = /^marked (\w+)\b/;
 const CHECKIN_RAISED = /^(\d+) (\d+)$/;
 const WORKER_STARTED = /^(\S+) (\S[\s\S]*)$/;
-const WORKER_ENDED = /^(\S+) (done|orphaned|closed)(?: · ([\s\S]+))?$/;
+const WORKER_ENDED = /^(\S+) (done|exited|orphaned|closed)(?: · ([\s\S]+))?$/;
 const WORKER_ANSWERED = /^(\S+) (\S[\s\S]*)$/;
 // the arc:conductor skill's call note, "<decision>. Why: <reason>"
 const CALL_WHY = /^([\s\S]*?\S)\s+Why:\s+(\S[\s\S]*)$/;

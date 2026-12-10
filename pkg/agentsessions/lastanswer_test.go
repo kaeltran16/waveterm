@@ -70,6 +70,45 @@ func TestLastAnswerHasNoneBeforeTheFirstAnswerOrForAnotherRuntime(t *testing.T) 
 	}
 }
 
+// claude writes a line said before a tool call as its own record, so text alone does not say the turn is over
+func TestLastAnswerEndedIsTheAnswerNoToolCallFollowed(t *testing.T) {
+	claudeUser := `{"type":"user","timestamp":"2026-09-17T06:02:05.000Z","message":{"role":"user","content":"review the diff"}}`
+	claudeNarration := `{"type":"assistant","timestamp":"2026-09-17T06:02:06.000Z","message":{"content":[{"type":"text","text":"I'll run the tests."}]}}`
+	claudeCall := `{"type":"assistant","timestamp":"2026-09-17T06:02:07.000Z","message":{"content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"go test"}}]}}`
+	claudeResult := `{"type":"user","timestamp":"2026-09-17T06:02:13.000Z","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"ok"}]}}`
+	claudeFinal := `{"type":"assistant","timestamp":"2026-09-17T06:02:14.000Z","message":{"content":[{"type":"text","text":"the tests pass"}]}}`
+	piHead := []string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-09-17T06:00:00Z","cwd":"C:\\repo"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-09-17T06:00:01Z","message":{"role":"user","content":"review the diff"}}`,
+	}
+	piNarration := `{"type":"message","id":"a1","parentId":"u1","timestamp":"2026-09-17T06:00:03Z","message":{"role":"assistant","content":[{"type":"text","text":"I'll run the tests."},{"type":"toolCall","id":"c1","name":"bash"}],"stopReason":"toolUse"}}`
+	piResult := `{"type":"message","id":"r1","parentId":"a1","timestamp":"2026-09-17T06:00:05Z","message":{"role":"toolResult","content":[{"type":"text","text":"ok"}]}}`
+	for _, c := range []struct {
+		name, runtime string
+		lines         []string
+		ts            int64
+		ended         bool
+	}{
+		{"claude narrated before a tool call", "claude", []string{claudeUser, claudeNarration, claudeCall, claudeResult}, 1789624926000, false},
+		{"claude answered after its tool calls", "claude", []string{claudeUser, claudeNarration, claudeCall, claudeResult, claudeFinal}, 1789624934000, true},
+		{"claude text and a tool call in one record", "claude",
+			[]string{claudeUser, `{"type":"assistant","timestamp":"2026-09-17T06:02:06.000Z","message":{"content":[{"type":"text","text":"I'll run the tests."},{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}`},
+			1789624926000, false},
+		{"claude subagent's tool call after the answer", "claude",
+			[]string{claudeUser, claudeFinal, `{"type":"assistant","timestamp":"2026-09-17T06:02:15.000Z","isSidechain":true,"message":{"content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{}}]}}`},
+			1789624934000, true},
+		{"claude has not answered", "claude", []string{claudeUser, claudeCall}, 0, false},
+		{"pi narrated beside a tool call", "pi", append(append([]string{}, piHead...), piNarration, piResult), 1789624803000, false},
+		{"pi answered after its tool calls", "pi", append(append([]string{}, piHead...), piNarration, piResult,
+			`{"type":"message","id":"a2","parentId":"r1","timestamp":"2026-09-17T06:00:06Z","message":{"role":"assistant","content":[{"type":"text","text":"the tests pass"}],"stopReason":"stop"}}`),
+			1789624806000, true},
+	} {
+		if ts, ended := LastAnswerEnded(writeTranscript(t, c.lines), c.runtime); ts != c.ts || ended != c.ended {
+			t.Errorf("%s: LastAnswerEnded = %d, %v; want %d, %v", c.name, ts, ended, c.ts, c.ended)
+		}
+	}
+}
+
 // a dead route leaves the session idle with only its transcript saying why; an error it recovered from is not it
 func TestLastErrorIsTheLastAssistantMessageWhenItFailed(t *testing.T) {
 	piHead := []string{

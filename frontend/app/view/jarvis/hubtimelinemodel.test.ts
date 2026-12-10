@@ -260,6 +260,7 @@ describe("hubTimeline: workers", () => {
     it.each([
         ["orphaned", "w1 orphaned", "orphaned", null],
         ["closed", "w1 closed", "closed", null],
+        ["exited", "w1 exited", "exited", null],
     ])("reads an %s end with no reason", (_, text, state, reason) => {
         const entries = feed(input({ effort: e([ev(5, "worker-ended", text)]) }));
         expect(entries).toEqual([{ kind: "worker", ts: at(5), tabId: "w1", name: "w1", state, reason, chunk: null }]);

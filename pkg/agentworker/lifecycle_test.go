@@ -320,28 +320,57 @@ func TestWorkerStandingByOnBackgroundWorkThatEndsSilentlySettlesAtOnce(t *testin
 
 // claude writes the answer after its Stop hooks run, so the notice and the stop wait until the transcript holds it
 func TestNoticeWaitsForTheTurnsAnswerInTheTranscript(t *testing.T) {
+	stop := func(t *testing.T, tabId, _ string) {
+		if err := StopWorker(context.Background(), tabId); err != nil {
+			t.Fatal(err)
+		}
+	}
+	crash := func(_ *testing.T, tabId, blockId string) { jarvis.AgentExitHook(context.Background(), tabId, blockId) }
 	tests := []struct {
 		name string
 		// earlier: the transcript already holds an answer from before the turn
 		earlier bool
+		// narrated: the turn said a line before a tool call, as claude does, before its answer
+		narrated bool
+		// cutOff, when set, ends the worker's process mid-turn after that turn wrote an answer; it then resumes
+		cutOff func(t *testing.T, tabId, blockId string)
 		// landsAfter: the polls before the turn's answer is written, -1 for never
 		landsAfter int
 	}{
-		{"the answer lands after the stop hook", false, 3},
-		{"an earlier turn's answer is not this turn's", true, 3},
-		{"no answer ever lands", false, -1},
+		{"the answer lands after the stop hook", false, false, nil, 3},
+		{"an earlier turn's answer is not this turn's", true, false, nil, 3},
+		{"no answer ever lands", false, false, nil, -1},
+		{"a line said before a tool call is not the turn's answer", false, true, nil, 3},
+		{"a turn stopped mid-way is not the resumed turn", false, false, stop, 3},
+		{"a turn whose process died mid-way is not the resumed turn", false, false, crash, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			f := fakeLife(t)
 			parentTab, parentBlock := f.agent(t, "", false)
-			_, workerBlock := f.agent(t, parentTab, true)
+			workerTab, workerBlock := f.agent(t, parentTab, true)
 			transcript := filepath.Join(t.TempDir(), "worker.jsonl")
 			if err := setBlockMeta(context.Background(), workerBlock, waveobj.MetaKey_AgentTranscriptPath, transcript); err != nil {
 				t.Fatal(err)
 			}
 			if tt.earlier {
 				appendAnswer(t, transcript, f.now.Add(-time.Minute))
+			}
+			if tt.narrated {
+				appendAnswerText(t, transcript, f.now, "I'll run the tests.")
+				appendLine(t, transcript, fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}]}}`,
+					f.now.UTC().Format(time.RFC3339Nano)))
+			}
+			if tt.cutOff != nil {
+				f.reportAt(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit, f.now.Add(-10*time.Minute))
+				appendAnswer(t, transcript, f.now.Add(-9*time.Minute))
+				tt.cutOff(t, workerTab, workerBlock)
+				f.delivered = nil
+				// the parent's message resumes it and owes its notice again, as wsh agents send does
+				resumed := waveobj.MetaMapType{waveobj.MetaKey_Controller: blockcontroller.BlockController_Cmd, MetaNoticeOwed: true}
+				if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Block, workerBlock), resumed, false); err != nil {
+					t.Fatal(err)
+				}
 			}
 			polls := 0
 			sleep = func(d time.Duration) {
@@ -689,5 +718,98 @@ func TestWorkerExitingOnItsOwnEndsDisarmed(t *testing.T) {
 	}
 	if !armed(t, plainBlock) {
 		t.Error("an agent tab that is not a worker was disarmed")
+	}
+}
+
+// a worker whose process exits on its own with its notice owed (a failed launch, a crash) tells its parent it exited
+func TestWorkerExitingWithItsNoticeOwedEndsExited(t *testing.T) {
+	const running, noProcess, gone = "running", "with no process", "gone"
+	cases := []struct{ name, parent, outcome string }{
+		{"its parent running", running, jarvis.WorkerEnd_Exited},
+		{"its parent with no process", noProcess, jarvis.WorkerEnd_Exited},
+		{"its parent gone", gone, jarvis.WorkerEnd_Orphaned},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeLife(t)
+			var heard []string
+			prev := WorkerEnded
+			WorkerEnded = func(_ context.Context, _ *waveobj.Tab, outcome, _ string) { heard = append(heard, outcome) }
+			t.Cleanup(func() { WorkerEnded = prev })
+			parentTab, parentBlock := uuid.NewString(), ""
+			if c.parent != gone {
+				parentTab, parentBlock = f.agent(t, "", false)
+				f.running[parentBlock] = c.parent == running
+			}
+			workerTab, workerBlock := f.agent(t, parentTab, true)
+			if _, err := wstore.UpdateObjectMeta(context.Background(), waveobj.MakeORef(waveobj.OType_Tab, workerTab), waveobj.MetaMapType{MetaWorkerInitiative: "effort:eff-1"}, false); err != nil {
+				t.Fatal(err)
+			}
+			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+
+			f.running[workerBlock] = false
+			jarvis.AgentExitHook(context.Background(), workerTab, workerBlock)
+
+			if armed(t, workerBlock) || blockMeta(t, workerBlock).GetBool(MetaNoticeOwed, false) {
+				t.Error("the exited worker is still armed or still owes its notice")
+			}
+			if !slices.Equal(heard, []string{c.outcome}) {
+				t.Errorf("heard %q, want %q", heard, c.outcome)
+			}
+			exitNotice := agentmsg.WorkerExitNotice("", workerTab)
+			switch c.parent {
+			case running:
+				if got := f.deliveredTo(parentBlock); !slices.Equal(got, []string{exitNotice}) {
+					t.Errorf("delivered %q, want the exit notice once", got)
+				}
+			case noProcess:
+				if len(f.delivered) != 0 {
+					t.Fatalf("delivered %+v to a parent with no process", f.delivered)
+				}
+				f.running[parentBlock] = true
+				f.report(t, parentBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+				if got := f.deliveredTo(parentBlock); !slices.Equal(got, []string{exitNotice}) {
+					t.Errorf("delivered %q once the parent ran, want the held exit notice", got)
+				}
+			case gone:
+				if _, _, marked := orphanMark(t, workerTab); !marked {
+					t.Error("the exited worker of a gone parent is not raised as an orphan")
+				}
+			}
+		})
+	}
+}
+
+// a parent whose turn is still open when its last worker stops keeps running: its notice waits for that turn's end
+func TestChildsStopLeavesAParentMidTurnRunning(t *testing.T) {
+	type status struct{ state, hook string }
+	cases := []struct {
+		name     string
+		statuses []status
+	}{
+		{"a mid-turn compaction's session start", []status{{baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit}, {baseds.AgentState_Idle, baseds.AgentHook_SessionStart}}},
+		{"a resume's session start before its turn", []status{{baseds.AgentState_Idle, baseds.AgentHook_SessionStart}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fakeLife(t)
+			parentTab, parentBlock := f.agent(t, "", false)
+			midTab, midBlock := f.agent(t, parentTab, true)
+			childTab, _ := f.agent(t, midTab, false)
+			for _, s := range c.statuses {
+				f.report(t, midBlock, s.state, s.hook)
+			}
+
+			if err := StopWorker(context.Background(), childTab); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := f.deliveredTo(parentBlock); len(got) != 0 {
+				t.Errorf("delivered %q for a worker mid-turn", got)
+			}
+			if !armed(t, midBlock) {
+				t.Error("the worker was stopped mid-turn")
+			}
+		})
 	}
 }

@@ -33,6 +33,7 @@ const STATE_TONE: Record<string, CardTone> = {
     landed: "ok",
     held: "held",
     orphaned: "held",
+    exited: "failed",
     failed: "failed",
 };
 const STATE_INK: Record<CardTone, string> = {

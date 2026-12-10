@@ -48,10 +48,11 @@ const (
 	EffortEvent_WorkerAnswered  = "worker-answered"  // text WorkerAnsweredText; label the chunk it is attached to
 )
 
-// a worker-ended event's outcome: its turn settled and its notice was delivered or held, its parent was gone, or its
-// tab closed before either
+// a worker-ended event's outcome: its turn settled and its notice was delivered or held, its process exited on its
+// own before its turn settled, its parent was gone, or its tab closed before any of those
 const (
 	WorkerEnd_Done     = "done"
+	WorkerEnd_Exited   = "exited"
 	WorkerEnd_Orphaned = "orphaned"
 	WorkerEnd_Closed   = "closed"
 )
