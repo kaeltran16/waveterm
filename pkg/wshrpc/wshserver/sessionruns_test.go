@@ -182,3 +182,29 @@ func TestLinkSessionsToRunsBrainstormOneShot(t *testing.T) {
 		t.Fatalf("a builder check's session is a run agent")
 	}
 }
+
+func TestLinkConductorWorkers(t *testing.T) {
+	efforts := []*waveobj.Effort{{OID: "eff-1", Events: []waveobj.EffortEvent{
+		{Kind: "worker-started", Text: "tab-1 bench", Session: "w-1"},
+		{Kind: "worker-started", Text: "tab-0 before Arc recorded sessions"},
+		{Kind: "worker-ended", Text: "tab-1 done", Session: "w-2"},
+	}}}
+	sessions := []wshrpc.SessionActivity{
+		{ID: "w-1"},
+		{ID: "w-2"},
+		{ID: "c-1", ConductorEffort: "eff-9"},
+		{ID: ""},
+	}
+	linkConductorWorkers(sessions, efforts)
+	want := []wshrpc.SessionActivity{
+		{ID: "w-1", ConductorEffort: "eff-1", ConductorWorker: true},
+		{ID: "w-2"},
+		{ID: "c-1", ConductorEffort: "eff-9"},
+		{ID: ""},
+	}
+	for i := range want {
+		if sessions[i].ConductorEffort != want[i].ConductorEffort || sessions[i].ConductorWorker != want[i].ConductorWorker {
+			t.Errorf("session %q: got %q/%v, want %q/%v", want[i].ID, sessions[i].ConductorEffort, sessions[i].ConductorWorker, want[i].ConductorEffort, want[i].ConductorWorker)
+		}
+	}
+}

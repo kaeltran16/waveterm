@@ -35,8 +35,8 @@ const metaTabProject = "session:project"
 const MetaWorkerInitiative = "agent:initiative"
 
 // WorkerStarted, when set (by pkg/conductor, which imports this package), hears a worker started under a conductor:
-// initiative is the conductor's, as MetaWorkerInitiative holds it.
-var WorkerStarted func(ctx context.Context, initiative, tabId, name string)
+// initiative is the conductor's, as MetaWorkerInitiative holds it, and sessionId the worker's own session.
+var WorkerStarted func(ctx context.Context, initiative, tabId, sessionId, name string)
 
 // workerNameMax caps a worker's name in runes, so it fits a tab and a tree row.
 const workerNameMax = 48
@@ -107,7 +107,7 @@ func Start(ctx context.Context, data wshrpc.CommandAgentsStartData) (*wshrpc.Com
 		return nil, err
 	}
 	if initiative != "" && WorkerStarted != nil {
-		WorkerStarted(ctx, initiative, tabId, name)
+		WorkerStarted(ctx, initiative, tabId, sessionId, name)
 	}
 	return &wshrpc.CommandAgentsStartRtnData{TabId: tabId, Harness: launch.Harness, Cwd: cwd}, nil
 }

@@ -6,6 +6,7 @@
 import { useChangeFlash } from "@/app/element/motionhooks";
 import { cardVariants, changeFlashClass, microFade, MOTION } from "@/app/element/motiontokens";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
+import { FoldChip } from "@/app/view/agents/agenttree";
 import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
 import { runAtom } from "@/app/view/agents/channelsstore";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
@@ -30,7 +31,7 @@ import {
     TYPE_BADGE,
 } from "./briefstyle";
 import { briefUndo } from "./briefundo";
-import { briefEffortIndexAtom } from "./jarvisstore";
+import { briefEffortIndexAtom, toggleBriefConductor } from "./jarvisstore";
 
 const ROW_TRANSITION = { duration: MOTION.durMacro, ease: MOTION.easeFluid };
 
@@ -198,12 +199,19 @@ export function RunRowView({
             className={cn(
                 "flex items-center gap-3 py-[7px] hover:bg-surface-hover",
                 ROW_BORDER,
+                line.nested && "pl-[15px]",
                 onOpenSheet != null && "cursor-pointer",
                 selected && "bg-surface-selected",
                 focused && CURSOR_RING,
                 fresh && "fresh-mark"
             )}
         >
+            {line.nested ? (
+                <span
+                    aria-hidden
+                    className="-mt-3.5 -mr-[3px] h-[18px] w-[9px] flex-none rounded-bl-[4px] border-b border-l border-edge-strong"
+                />
+            ) : null}
             <span className={cn("h-[7px] w-[7px] flex-none rounded-full", RUN_DOT[face.dot])} />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <div className="flex min-w-0 items-center gap-2">
@@ -217,15 +225,34 @@ export function RunRowView({
                     </span>
                     <span
                         title={line.detail || line.title}
-                        className={cn("min-w-0 truncate text-[13px]", face.stopped ? "text-ink-mid" : "text-ink-hi")}
+                        className={cn(
+                            "min-w-0 truncate text-[13px]",
+                            face.stopped ? "text-ink-mid" : "text-ink-hi",
+                            face.type === "conductor" && "font-semibold"
+                        )}
                     >
                         {line.title}
                     </span>
                 </div>
                 <div className={cn("flex min-w-0 items-center gap-2", MONO_FAINT)}>
                     <span className="flex-none whitespace-nowrap">
-                        {face.meta} · {face.elapsed}
+                        {[face.meta, face.elapsed].filter(Boolean).join(" · ")}
                     </span>
+                    {line.fold != null ? (
+                        <FoldChip
+                            label={line.fold.label}
+                            open={line.fold.open}
+                            onToggle={() => toggleBriefConductor(line.fold.conductorId)}
+                            ariaShow="Show what the conductor started"
+                            ariaHide="Hide what the conductor started"
+                            turn
+                        />
+                    ) : null}
+                    {line.fold != null && !line.fold.open && line.fold.asking > 0 ? (
+                        <span className="flex-none rounded-[5px] border border-asking/45 bg-askingbg px-1.5 font-semibold text-asking">
+                            {line.fold.asking} asking
+                        </span>
+                    ) : null}
                     {face.chunkLabel !== "" ? (
                         <button
                             type="button"

@@ -37,7 +37,10 @@ liveEffortsAtom.onMount = () => {
     };
 };
 
-// the fixture's efforts short-circuit the live list, so a fixture never mounts (and never loads) it
-export const conductorsAtom: Atom<Record<string, EffortSummary>> = atom((get) =>
-    conductorsByTab((import.meta.env.DEV ? get(devMockEffortsAtom) : null) ?? get(liveEffortsAtom))
+// every initiative the list holds; the fixture's efforts short-circuit the live list, so a fixture never mounts (and
+// never loads) it
+export const effortsAtom: Atom<EffortSummary[]> = atom(
+    (get) => (import.meta.env.DEV ? get(devMockEffortsAtom) : null) ?? get(liveEffortsAtom)
 );
+
+export const conductorsAtom: Atom<Record<string, EffortSummary>> = atom((get) => conductorsByTab(get(effortsAtom)));

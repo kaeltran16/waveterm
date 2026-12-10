@@ -276,10 +276,11 @@ func detachWorker(ctx context.Context, oid, tabId string) {
 }
 
 // workerStarted records a conductor's worker's start on its initiative.
-func workerStarted(ctx context.Context, initiative, tabId, name string) {
+func workerStarted(ctx context.Context, initiative, tabId, sessionId, name string) {
 	oid := effortstore.BareOID(initiative)
 	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
-		jarvis.RecordInitiativeEvent(e, jarvis.EffortEvent_WorkerStarted, "", tabId+" "+name, nowMs())
+		// the session lets History list the worker under this initiative once its tab is gone
+		e.Events = append(e.Events, waveobj.EffortEvent{Ts: nowMs(), Kind: jarvis.EffortEvent_WorkerStarted, Text: tabId + " " + name, Session: sessionId})
 		return nil
 	})
 	if err != nil {

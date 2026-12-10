@@ -82,7 +82,7 @@ func ActiveWork(runs []*waveobj.Run, sessions []agentsessions.SessionInfo, atten
 		out = append(out, wshrpc.ActiveWorkItem{
 			Project: r.ProjectPath, Kind: "run", Title: r.Goal,
 			Detail: "status: " + r.Status, Ts: r.CreatedTs, NavTarget: "run:" + r.OID,
-			WorkerORefs: tabs, Mode: r.Mode, StatusTs: statusTs, ChannelOID: r.ChannelOID,
+			WorkerORefs: tabs, Mode: r.Mode, StatusTs: statusTs, ChannelOID: r.ChannelOID, ConductorEffort: r.ConductorEffort,
 		})
 	}
 	runByID := make(map[string]*waveobj.Run, len(runs))

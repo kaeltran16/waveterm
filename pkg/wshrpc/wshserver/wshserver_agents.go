@@ -13,6 +13,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/agentctl"
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/bgagents"
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/panichandler"
 	"github.com/wavetermdev/waveterm/pkg/usagestats"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -157,8 +158,9 @@ func sessionActivityOf(s agentsessions.SessionInfo, check *agentsessions.DirChec
 		LastActiveTs: s.LastActiveTs, ResumeCommand: s.ResumeCommand, ResumeArgs: s.ResumeArgs,
 		TranscriptPath: s.TranscriptPath,
 		Status:         s.Status, StartedTs: s.StartedTs, DurationMs: s.DurationMs, Events: evs,
-		ResumeBlocker: check.Blocker(s.ProjectPath),
-		RunAgent:      s.RunAgent,
+		ResumeBlocker:   check.Blocker(s.ProjectPath),
+		RunAgent:        s.RunAgent,
+		ConductorEffort: s.ConductorEffort,
 	}
 }
 
@@ -199,6 +201,12 @@ func (ws *WshServer) GetSessionsActivityCommand(ctx context.Context, data wshrpc
 	// unlinked sessions still list, just not under their run
 	if err := linkSessionsToRuns(ctx, out); err != nil {
 		log.Printf("sessions activity: %v", err)
+	}
+	// unlinked workers still list, just not under their initiative
+	if efforts, err := effortstore.GetAll(ctx); err != nil {
+		log.Printf("sessions activity: reading initiatives for conductor workers: %v", err)
+	} else {
+		linkConductorWorkers(out, efforts)
 	}
 	return &wshrpc.CommandGetSessionsActivityRtnData{Sessions: withoutStrayRunAgents(out), Incomplete: !complete}, nil
 }

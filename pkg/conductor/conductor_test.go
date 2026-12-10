@@ -608,10 +608,10 @@ func TestConductorsWorkerStartLandsOnItsInitiative(t *testing.T) {
 	if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "x", Chunks: []waveobj.EffortChunk{{Label: "design"}}}); err != nil {
 		t.Fatal(err)
 	}
-	agentworker.WorkerStarted(ctx, "effort:"+oid, "tab-1", "fix the parser")
+	agentworker.WorkerStarted(ctx, "effort:"+oid, "tab-1", "sess-1", "fix the parser")
 	evs := mustGet(t, oid).Events
-	if n := len(evs); n == 0 || evs[n-1].Kind != "worker-started" || evs[n-1].Text != "tab-1 fix the parser" || evs[n-1].Ts == 0 {
-		t.Fatalf("events %+v, want a stamped worker-started naming the tab and the worker", evs)
+	if n := len(evs); n == 0 || evs[n-1].Kind != "worker-started" || evs[n-1].Text != "tab-1 fix the parser" || evs[n-1].Session != "sess-1" || evs[n-1].Ts == 0 {
+		t.Fatalf("events %+v, want a stamped worker-started naming the tab, the worker and its session", evs)
 	}
 }
 

@@ -62,4 +62,6 @@ export const TYPE_BADGE = {
     orchestrator: "border-accent-soft/35 text-accent-soft",
     agent: "border-edge-mid text-ink-mid",
     "quick run": "border-edge-mid text-secondary",
+    conductor: "border-accent/35 bg-accentbg text-accent-soft",
+    worker: "border-edge-mid text-ink-mid",
 };

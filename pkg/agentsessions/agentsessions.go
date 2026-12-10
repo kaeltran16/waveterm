@@ -171,6 +171,29 @@ var (
 	runGoalLeadLines = []string{RunAutonomousLeadOpening, RunAskingLeadOpening, RunDesignLeadOpening}
 )
 
+// ConductorOpening opens every prompt Arc starts an autonomous initiative's conductor with (pkg/conductor's
+// identityLine), whose first line then names the initiative: `<opening>"<title>" (effort <oid>).`
+const ConductorOpening = "You are the conductor of the autonomous initiative "
+
+const conductorEffortLead = " (effort "
+
+// ConductorEffortOf is the initiative a conductor's first prompt names, by its oid; "" for any other prompt.
+func ConductorEffortOf(raw string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(raw), "\n")
+	if !strings.HasPrefix(line, ConductorOpening) || !strings.HasSuffix(line, ").") {
+		return ""
+	}
+	i := strings.LastIndex(line, conductorEffortLead)
+	if i < 0 {
+		return ""
+	}
+	oid := line[i+len(conductorEffortLead) : len(line)-len(").")]
+	if oid == "" || strings.ContainsAny(oid, " \"") {
+		return ""
+	}
+	return oid
+}
+
 // IsRunPrompt reports whether a session's first prompt is one an orchestrator run starts an agent with: past the
 // principles preamble, a run-agent opening, or a Goal line with a goal lead's opening on a later line.
 func IsRunPrompt(raw string) bool {
@@ -223,12 +246,13 @@ type SessionInfo struct {
 	ResumeCommand string   // runtime resume invocation; empty means not resumable
 	ResumeArgs    []string // exact argv to resume, when a tokenized command would not survive (pi)
 
-	TranscriptPath string // on-disk JSONL path; FE matches this against the live roster
-	Status         string // "done" | "waiting" (FE overlays "running" for live)
-	StartedTs      int64  // first event ts, UnixMilli
-	DurationMs     int64  // last event ts - first event ts
-	Events         []SessionEvent
-	RunAgent       bool // its first prompt is one an orchestrator run starts an agent with (IsRunPrompt)
+	TranscriptPath  string // on-disk JSONL path; FE matches this against the live roster
+	Status          string // "done" | "waiting" (FE overlays "running" for live)
+	StartedTs       int64  // first event ts, UnixMilli
+	DurationMs      int64  // last event ts - first event ts
+	Events          []SessionEvent
+	RunAgent        bool   // its first prompt is one an orchestrator run starts an agent with (IsRunPrompt)
+	ConductorEffort string // the initiative its first prompt starts it as the conductor of (ConductorEffortOf), "" for any other
 }
 
 // claudeLine is the part of a claude transcript line that the session, its events, its prompts
@@ -307,6 +331,7 @@ func claudeSessionFrom(id string, recs []claudeLine) *SessionInfo {
 			} else {
 				s.Task = trimTo(title, maxTaskLen)
 				s.RunAgent = IsRunPrompt(raw)
+				s.ConductorEffort = ConductorEffortOf(raw)
 				hasTask = true
 			}
 		}
@@ -947,6 +972,7 @@ func extractPiSession(file *pisession.File, path string) *SessionInfo {
 	for _, e := range branch {
 		if txt := pisession.UserText(e.Message); txt != "" {
 			s.RunAgent = IsRunPrompt(txt)
+			s.ConductorEffort = ConductorEffortOf(txt)
 			break
 		}
 	}

@@ -151,3 +151,21 @@ func linkSessionsToRuns(ctx context.Context, sessions []wshrpc.SessionActivity) 
 	}
 	return nil
 }
+
+// linkConductorWorkers files each conductor's worker session under its initiative, by the session its worker-started
+// event recorded. A session that conducted an initiative itself keeps that link.
+func linkConductorWorkers(sessions []wshrpc.SessionActivity, efforts []*waveobj.Effort) {
+	byWorker := map[string]string{}
+	for _, e := range efforts {
+		for _, ev := range e.Events {
+			if ev.Kind == jarvis.EffortEvent_WorkerStarted && ev.Session != "" {
+				byWorker[ev.Session] = e.OID
+			}
+		}
+	}
+	for i := range sessions {
+		if oid, ok := byWorker[sessions[i].ID]; ok && sessions[i].ConductorEffort == "" {
+			sessions[i].ConductorEffort, sessions[i].ConductorWorker = oid, true
+		}
+	}
+}

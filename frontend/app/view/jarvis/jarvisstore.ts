@@ -62,6 +62,21 @@ export function toggleGraphPeek(): void {
 // the Brief's effort titles and chunk stages by oid, which History names a run's initiative from
 export const briefEffortIndexAtom = atom<EffortIndex>(new Map()) as PrimitiveAtom<EffortIndex>;
 
+// the conductors whose nested work Runs folds away, by tab id; open by default, as the Agent tree's are
+export const briefCollapsedConductorsAtom = atom<ReadonlySet<string>>(new Set<string>()) as PrimitiveAtom<
+    ReadonlySet<string>
+>;
+
+export function toggleBriefConductor(conductorId: string): void {
+    globalStore.set(briefCollapsedConductorsAtom, (prev) => {
+        const next = new Set(prev);
+        if (!next.delete(conductorId)) {
+            next.add(conductorId);
+        }
+        return next;
+    });
+}
+
 // Hub's workspace pane (HUB_PANE). Every open from Hub or the router goes through openHubTab, so History is always
 // its first tab, the item it opened the only other, and an open while the window holds only the pane's strip expands
 // it over the index.

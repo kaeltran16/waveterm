@@ -52,6 +52,7 @@ export interface RunRow {
     // optional so a RunRow literal built outside projectBriefing still compiles; projectBriefing always fills both
     statusTs?: number; // when the run entered its current status; ts for a run stored before the field
     channelId?: string; // the run's parent channel, which its open asks are loaded under
+    conductorEffort?: string; // the initiative whose conductor or worker started it, by bare oid: Runs nests it there
 }
 export interface BlockerRow {
     oref: string;
@@ -706,6 +707,7 @@ export function projectBriefing(input: BriefingModelInput): BriefingModel {
             ts: a.ts,
             statusTs: a.statusts || a.ts,
             channelId: a.channeloid ?? "",
+            conductorEffort: a.conductoreffort || undefined,
         })),
         (r) => (r.status === "blocked" ? 0 : 1),
         (r) => r.ts,

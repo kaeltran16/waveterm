@@ -355,6 +355,8 @@ type ActiveWorkItem struct {
 	Mode        string   `json:"mode,omitempty"`        // run rows only: the Run's mode (quick | pipeline | orchestrator)
 	StatusTs    int64    `json:"statusts,omitempty"`    // run rows only: when the run entered its current status (ms)
 	ChannelOID  string   `json:"channeloid,omitempty"`  // run rows only: the run's parent channel
+	// run rows only: the autonomous initiative whose conductor or worker started the run (Run.ConductorEffort)
+	ConductorEffort string `json:"conductoreffort,omitempty"`
 }
 
 // ShippedItem is one completed, evidence-sealed run within the window.

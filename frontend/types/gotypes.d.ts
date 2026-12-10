@@ -17,6 +17,7 @@ declare global {
         mode?: string;
         statusts?: number;
         channeloid?: string;
+        conductoreffort?: string;
     };
 
     // baseds.AgentAnswerItem
@@ -2831,6 +2832,7 @@ declare global {
         kind: string;
         label?: string;
         text?: string;
+        session?: string;
     };
 
     // waveobj.EffortJira
@@ -4096,6 +4098,8 @@ declare global {
         role?: string;
         stagerunid?: string;
         resumeblocker?: string;
+        conductoreffort?: string;
+        conductorworker?: boolean;
     };
 
     // wshrpc.SessionEvent

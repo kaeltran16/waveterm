@@ -298,6 +298,10 @@ type SessionActivity struct {
 	// its first prompt is one an orchestrator run starts an agent with, linked here or not; the server's lists
 	// filter on it, so it stays off the wire
 	RunAgent bool `json:"-"`
+	// ConductorEffort is the bare oid of the autonomous initiative this session conducted, or worked for when
+	// ConductorWorker is set: the project History lists it under that initiative
+	ConductorEffort string `json:"conductoreffort,omitempty"`
+	ConductorWorker bool   `json:"conductorworker,omitempty"`
 }
 
 type PathCommandData struct {

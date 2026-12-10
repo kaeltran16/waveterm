@@ -238,7 +238,7 @@ function Guides({ depth }: { depth: number }) {
     );
 }
 
-function FoldChip({
+export function FoldChip({
     label,
     open,
     onToggle,

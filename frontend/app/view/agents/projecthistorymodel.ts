@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The project Overview's History (projecthistory.tsx): the last 30 days of the project's ended sessions, newest
-// first, each with the runs it started nested under it. A run with no listed origin session stands on its own.
+// first, each with the runs it started nested under it. A run with no listed origin session stands on its own. An
+// autonomous initiative's conductor sessions, the workers they started and the runs it stamped list as one conductor
+// entry for that initiative.
 
 import { formatAgeShort, formatTokens, type AgentVM } from "./agentsviewmodel";
 import { samePath } from "./projectoverviewmodel";
@@ -26,9 +28,24 @@ export type HistoryRunItem = {
     ts: number;
 };
 
+export type HistoryChild =
+    | { kind: "session"; key: string; session: LiveSession; worker: boolean; ts: number }
+    | { kind: "run"; key: string; run: HistoryRunItem; ts: number };
+
 export type HistoryEntry =
     | { kind: "session"; key: string; session: LiveSession; runs: HistoryRunItem[]; ts: number }
-    | { kind: "run"; key: string; run: HistoryRunItem; ts: number };
+    | { kind: "run"; key: string; run: HistoryRunItem; ts: number }
+    | {
+          kind: "conductor";
+          key: string;
+          effortOid: string;
+          title: string;
+          chunks: string;
+          children: HistoryChild[];
+          ts: number;
+      };
+
+export type HistoryEffort = Pick<EffortSummary, "title" | "done" | "total">;
 
 export function sessionTitle(s: LiveSession): string {
     return s.task || "(untitled session)";
@@ -113,6 +130,12 @@ function keepEntry(e: HistoryEntry, q: string): boolean {
     if (e.kind === "run") {
         return matches(e.run.title, q);
     }
+    if (e.kind === "conductor") {
+        return (
+            matches(e.title, q) ||
+            e.children.some((c) => matches(c.kind === "run" ? c.run.title : sessionTitle(c.session), q))
+        );
+    }
     return matches(sessionTitle(e.session), q) || e.runs.some((r) => matches(r.title, q));
 }
 
@@ -122,6 +145,8 @@ export function pagedRuns(entries: HistoryEntry[], count: number, runs: Run[]): 
     for (const e of entries.slice(0, count)) {
         if (e.kind === "run") {
             ids.add(e.run.runId);
+        } else if (e.kind === "conductor") {
+            e.children.forEach((c) => c.kind === "run" && ids.add(c.run.runId));
         } else {
             e.runs.forEach((r) => ids.add(r.runId));
         }
@@ -135,28 +160,73 @@ export function historyEntries(
     dags: Record<string, TaskGroup | undefined>,
     path: string,
     now: number,
-    query: string
+    query: string,
+    efforts: Record<string, HistoryEffort> = {}
 ): HistoryEntry[] {
     const since = now - HISTORY_WINDOW_MS;
     const listed = sessions.filter(
         (s) => !s.live && !s.runid && s.lastactivets >= since && samePath(s.projectpath, path)
     );
-    const entries: HistoryEntry[] = listed.map((s) => ({
-        kind: "session",
-        key: sessionKey(s),
-        session: s,
-        runs: [],
-        ts: s.lastactivets,
-    }));
+    const groups = new Map<string, Extract<HistoryEntry, { kind: "conductor" }>>();
+    const groupOf = (oid: string) => {
+        let g = groups.get(oid);
+        if (g == null) {
+            const e = efforts[oid];
+            g = {
+                kind: "conductor",
+                key: `conductor:${oid}`,
+                effortOid: oid,
+                // an initiative the list no longer holds (archived, deleted) still groups, by its id
+                title: e?.title ?? `Initiative ${oid.slice(0, 8)}`,
+                chunks: e != null ? `${e.done}/${e.total} chunks` : "",
+                children: [],
+                ts: 0,
+            };
+            groups.set(oid, g);
+        }
+        return g;
+    };
+    const entries: HistoryEntry[] = [];
+    // a run started from a grouped session joins that session's group even when it carries no initiative stamp
+    const groupByTranscript: { path: string; oid: string }[] = [];
+    for (const s of listed) {
+        const oid = s.conductoreffort;
+        if (oid) {
+            groupOf(oid).children.push({
+                kind: "session",
+                key: sessionKey(s),
+                session: s,
+                worker: !!s.conductorworker,
+                ts: s.lastactivets,
+            });
+            groupByTranscript.push({ path: s.transcriptpath, oid });
+        } else {
+            entries.push({ kind: "session", key: sessionKey(s), session: s, runs: [], ts: s.lastactivets });
+        }
+    }
     for (const r of historyRuns(runs, now)) {
         const item = runItem(r, r.dagoref ? dags[r.dagoref] : undefined);
-        const i = r.origintranscript ? listed.findIndex((s) => samePath(s.transcriptpath, r.origintranscript)) : -1;
-        const origin = entries[i];
+        const fromGroup = r.origintranscript
+            ? groupByTranscript.find((g) => samePath(g.path, r.origintranscript))?.oid
+            : undefined;
+        const oid = r.conductoreffort || fromGroup;
+        if (oid) {
+            groupOf(oid).children.push({ kind: "run", key: item.key, run: item, ts: item.ts });
+            continue;
+        }
+        const origin = r.origintranscript
+            ? entries.find((e) => e.kind === "session" && samePath(e.session.transcriptpath, r.origintranscript))
+            : undefined;
         if (origin?.kind === "session") {
             origin.runs.push(item);
         } else {
             entries.push({ kind: "run", key: item.key, run: item, ts: item.ts });
         }
+    }
+    for (const g of groups.values()) {
+        g.children.sort((a, b) => b.ts - a.ts);
+        g.ts = g.children[0].ts;
+        entries.push(g);
     }
     for (const e of entries) {
         if (e.kind === "session") {

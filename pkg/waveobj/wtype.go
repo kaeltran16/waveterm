@@ -1184,6 +1184,8 @@ type EffortEvent struct {
 	Kind  string `json:"kind"`            // effort-created | chunk-done | chunk-added | chunk-status | effort-status | effort-note
 	Label string `json:"label,omitempty"` // chunk label for chunk-level events, "" for effort-level
 	Text  string `json:"text,omitempty"`
+	// Session is a worker-started event's worker session: the link History groups the ended session by
+	Session string `json:"session,omitempty"`
 }
 
 // JarvisProfile is a resolved (or the global) Jarvis profile: the principles (free-text judgment;

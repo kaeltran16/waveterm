@@ -17,10 +17,13 @@ import { openTarget } from "@/app/view/jarvis/openref";
 import { landOn } from "@/app/view/jarvis/returnsurface";
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
-import { Search } from "lucide-react";
+import { Compass, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatAgeShort } from "./agentsviewmodel";
+import { FoldChip } from "./agenttree";
 import { cockpitViewAtomFor, undismissSession } from "./cockpitsessionstore";
+import { effortsAtom } from "./conductorstore";
+import { bareEffortId } from "./initiativecards";
 import { RegionAlert, RegionHead, RegionNote, type OverviewRegionProps } from "./overviewregion";
 import {
     HISTORY_PAGE,
@@ -31,6 +34,7 @@ import {
     runCardId,
     sessionLine,
     sessionTitle,
+    type HistoryChild,
     type HistoryEntry,
     type HistoryRunItem,
 } from "./projecthistorymodel";
@@ -150,23 +154,44 @@ export function ProjectHistory({ model, project, path, close }: OverviewRegionPr
     const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
     const runs = useMemo(() => historyRuns(runsRead.runs ?? [], minute), [runsRead.runs, minute]);
     const sessions = useMemo(() => (base ? overlayLive(base, roster) : []), [base, roster]);
+    const effortList = useAtomValue(effortsAtom);
+    const efforts = useMemo(() => Object.fromEntries(effortList.map((e) => [bareEffortId(e.oref), e])), [effortList]);
     const all = useMemo(
-        () => historyEntries(sessions, runs, NO_DAGS, path, minute, ""),
-        [sessions, runs, path, minute]
+        () => historyEntries(sessions, runs, NO_DAGS, path, minute, "", efforts),
+        [sessions, runs, path, minute, efforts]
     );
     const filtered = useMemo(
-        () => (query.trim() ? historyEntries(sessions, runs, NO_DAGS, path, minute, query) : all),
-        [all, sessions, runs, path, minute, query]
+        () => (query.trim() ? historyEntries(sessions, runs, NO_DAGS, path, minute, query, efforts) : all),
+        [all, sessions, runs, path, minute, query, efforts]
     );
-    const sessionCount = all.filter((e) => e.kind === "session").length;
+    const sessionCount = all.reduce(
+        (n, e) =>
+            n +
+            (e.kind === "session"
+                ? 1
+                : e.kind === "conductor"
+                  ? e.children.filter((c) => c.kind === "session").length
+                  : 0),
+        0
+    );
+    // a conductor's entry opens on a click and stays folded otherwise: it can hold a month of workers
+    const [openGroups, setOpenGroups] = useState<ReadonlySet<string>>(new Set());
+    const toggleGroup = (key: string) =>
+        setOpenGroups((prev) => {
+            const next = new Set(prev);
+            if (!next.delete(key)) {
+                next.add(key);
+            }
+            return next;
+        });
     const loading = base == null || runsRead.runs == null;
     // the sentinel mounts only once loading ends; a zero total until then makes the pager observe it when it does
     const { count, setCount, sentinelRef } = usePaging(HISTORY_PAGE, loading ? 0 : filtered.length);
     useEffect(() => setCount(HISTORY_PAGE), [query, project, setCount]);
     const dags = useDags(pagedRuns(filtered, count, runs));
     const shown = useMemo(
-        () => historyEntries(sessions, runs, dags, path, minute, query),
-        [sessions, runs, dags, path, minute, query]
+        () => historyEntries(sessions, runs, dags, path, minute, query, efforts),
+        [sessions, runs, dags, path, minute, query, efforts]
     );
 
     const openSession = (s: LiveSession) => {
@@ -232,6 +257,8 @@ export function ProjectHistory({ model, project, path, close }: OverviewRegionPr
                                     key={e.key}
                                     entry={e}
                                     now={minute}
+                                    open={openGroups.has(e.key)}
+                                    onToggle={() => toggleGroup(e.key)}
                                     openSession={openSession}
                                     openRun={openRun}
                                 />
@@ -312,16 +339,33 @@ function HistorySearch({
 function HistoryRow({
     entry,
     now,
+    open,
+    onToggle,
     openSession,
     openRun,
 }: {
     entry: HistoryEntry;
     now: number;
+    // a conductor entry's fold
+    open: boolean;
+    onToggle: () => void;
     openSession: (s: LiveSession) => void;
     openRun: (runId: string) => void;
 }) {
     if (entry.kind === "run") {
         return <RunRow run={entry.run} now={now} nested={false} onOpen={() => openRun(entry.run.runId)} />;
+    }
+    if (entry.kind === "conductor") {
+        return (
+            <ConductorRows
+                entry={entry}
+                now={now}
+                open={open}
+                onToggle={onToggle}
+                openSession={openSession}
+                openRun={openRun}
+            />
+        );
     }
     const s = entry.session;
     const rt = runtimeMeta(s.runtime);
@@ -354,6 +398,136 @@ function HistoryRow({
                 ))}
             </PaneReveal>
         </>
+    );
+}
+
+const counted = (n: number, noun: string) => (n > 0 ? `${n} ${noun}${n === 1 ? "" : "s"}` : "");
+
+// what a conductor entry folds, by kind: "2 sessions · 1 run · 3 workers"
+function foldLabel(children: HistoryChild[]): string {
+    const n = (pick: (c: HistoryChild) => boolean) => children.filter(pick).length;
+    return [
+        counted(
+            n((c) => c.kind === "session" && !c.worker),
+            "session"
+        ),
+        counted(
+            n((c) => c.kind === "run"),
+            "run"
+        ),
+        counted(
+            n((c) => c.kind === "session" && c.worker),
+            "worker"
+        ),
+    ]
+        .filter(Boolean)
+        .join(" · ");
+}
+
+// an autonomous initiative's conductor entry: its title and chunks, then, opened, its conductor sessions, the workers
+// they started and the runs it stamped, newest first
+function ConductorRows({
+    entry,
+    now,
+    open,
+    onToggle,
+    openSession,
+    openRun,
+}: {
+    entry: Extract<HistoryEntry, { kind: "conductor" }>;
+    now: number;
+    open: boolean;
+    onToggle: () => void;
+    openSession: (s: LiveSession) => void;
+    openRun: (runId: string) => void;
+}) {
+    return (
+        <>
+            <div
+                data-history-conductor={entry.effortOid}
+                onClick={onToggle}
+                className={cn(
+                    "flex w-full cursor-pointer items-start gap-2.5 py-[9px] hover:bg-surface-hover",
+                    ROW_BORDER
+                )}
+            >
+                <Compass size={14} aria-hidden className="mt-[2px] flex-none text-accent-soft" />
+                <span className="flex min-w-0 flex-1 flex-col gap-[3px]">
+                    <span className="flex w-full items-baseline gap-2">
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-primary">
+                            {entry.title}
+                        </span>
+                        <span className={MONO_FAINT}>{formatAgeShort(now - entry.ts)}</span>
+                    </span>
+                    <span className={cn("flex items-center gap-1.5", MONO_META)}>
+                        <span>
+                            <span className="text-accent-soft">conductor</span>
+                            {entry.chunks ? ` · ${entry.chunks}` : null}
+                        </span>
+                        <FoldChip
+                            label={foldLabel(entry.children)}
+                            open={open}
+                            onToggle={onToggle}
+                            ariaShow="Show the initiative's sessions, runs and workers"
+                            ariaHide="Hide the initiative's sessions, runs and workers"
+                            turn
+                        />
+                    </span>
+                </span>
+            </div>
+            <PaneReveal open={open} className="flex-none">
+                {entry.children.map((c) =>
+                    c.kind === "run" ? (
+                        <RunRow key={c.key} run={c.run} now={now} nested onOpen={() => openRun(c.run.runId)} />
+                    ) : (
+                        <ChildSessionRow key={c.key} child={c} now={now} onOpen={() => openSession(c.session)} />
+                    )
+                )}
+            </PaneReveal>
+        </>
+    );
+}
+
+// a conductor session or a worker under its initiative's entry; a conductor session's prompt only repeats the entry's
+// title, so it reads as what it is
+function ChildSessionRow({
+    child,
+    now,
+    onOpen,
+}: {
+    child: Extract<HistoryChild, { kind: "session" }>;
+    now: number;
+    onOpen: () => void;
+}) {
+    const s = child.session;
+    const rt = runtimeMeta(s.runtime);
+    return (
+        <button
+            type="button"
+            data-history-session={sessionKey(s)}
+            data-history-nested=""
+            onClick={onOpen}
+            className={cn(
+                "flex w-full cursor-pointer items-center gap-2.5 py-[7px] pl-[15px] text-left hover:bg-surface-hover",
+                ROW_BORDER
+            )}
+        >
+            <span
+                aria-hidden
+                className="-mt-3.5 h-[18px] w-[9px] flex-none rounded-bl-[4px] border-b border-l border-edge-strong"
+            />
+            <span aria-hidden className={cn("h-1.5 w-1.5 flex-none rounded-[2px] bg-current", rt.text)} />
+            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <span className="truncate text-[12.5px] text-secondary">
+                    {child.worker ? sessionTitle(s) : "Conductor session"}
+                </span>
+                <span className={MONO_META}>
+                    {child.worker ? <span className="text-secondary">worker · </span> : null}
+                    {sessionLine(s)}
+                </span>
+            </span>
+            <span className={MONO_FAINT}>{formatAgeShort(now - s.lastactivets)}</span>
+        </button>
     );
 }
 

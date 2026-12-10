@@ -37,6 +37,7 @@ import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { channelsAtom, loadChannels } from "@/app/view/agents/channelsstore";
+import { conductorsAtom } from "@/app/view/agents/conductorstore";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
 import { WorkspacePane } from "@/app/view/agents/workspacepane";
@@ -107,7 +108,7 @@ import {
     type LineTarget,
     type RunKindFilter,
 } from "./briefrows";
-import { liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
+import { groupUnderConductors, liveRunKindCounts, sessionLine, sessionWindow } from "./briefrunrows";
 import { RunsRegion } from "./briefruns";
 import { REGION_LABEL } from "./briefstyle";
 import { BriefToastView } from "./brieftoast";
@@ -139,6 +140,7 @@ import { hubHistoryAtom } from "./hubhistorytab";
 import { initiativeResume, type InitiativeResume } from "./initiativework";
 import { briefLaunchCommand, workOnInitiative } from "./initiativeworkaction";
 import {
+    briefCollapsedConductorsAtom,
     briefEffortIndexAtom,
     briefGraphRecordAtom,
     briefProfileAtom,
@@ -539,16 +541,27 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         () => trayRows({ queue, runs: model_?.activeRuns ?? [], efforts, projects, now: Date.now() }, query),
         [queue, model_, efforts, projects, query]
     );
+    const conductors = useAtomValue(conductorsAtom);
+    const collapsedConductors = useAtomValue(briefCollapsedConductorsAtom);
     const lines = useMemo(() => {
         const now = Date.now();
+        const flat = filterLines(
+            sessions.rows.map((r) => sessionLine(r, now)),
+            query
+        );
         return {
             initiatives: drawnCards.map((c) => initiativeLine(c, now)),
-            sessions: filterLines(
-                sessions.rows.map((r) => sessionLine(r, now)),
-                query
-            ),
+            sessions: groupUnderConductors({
+                lines: flat,
+                agents,
+                conductors,
+                runConductor: Object.fromEntries((model_?.activeRuns ?? []).map((r) => [r.oid, r.conductorEffort])),
+                collapsed: collapsedConductors,
+            }),
+            // the head's "N live" counts runs and agents, folded or not, never a conductor row that only groups them
+            liveN: flat.filter((l) => !l.stale).length,
         };
-    }, [drawnCards, sessions, query]);
+    }, [drawnCards, sessions, query, agents, conductors, model_, collapsedConductors]);
     const staleCount = lines.sessions.filter((l) => l.stale).length;
     const view = useMemo(() => {
         const shows = (id: RegionId) => only == null || only === id;
@@ -746,7 +759,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     const graphOpen = useAtomValue(graphPeekOpenAtom);
     const graphFocus = useMemo<PeekFocus>(() => ({ dossierId: graphRecord ?? null, runORef: null }), [graphRecord]);
     const projectCount = workProjectCount(snapshot?.state.projects?.map((p) => p.project) ?? [], projects ?? {});
-    const liveN = view.sessionLines.filter((l) => !l.stale).length;
+    const liveN = lines.liveN;
 
     // History names a run's initiative from the efforts the Brief has
     useEffect(() => {

@@ -614,3 +614,18 @@ func TestIsRunPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestConductorEffortOf(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw, want string
+	}{
+		{"launch prompt", ConductorOpening + `"Detector target architecture" (effort 61aa4179-9c68).` + "\nLoad the skill now.", "61aa4179-9c68"},
+		{"title holding the effort lead", ConductorOpening + `"Split (effort x) in two" (effort e1).`, "e1"},
+		{"user prompt quoting it", "why did " + ConductorOpening + `"T" (effort e1). stop?`, ""},
+		{"opening without the effort", ConductorOpening + `"T".`, ""},
+	} {
+		if got := ConductorEffortOf(tc.raw); got != tc.want {
+			t.Errorf("%s: ConductorEffortOf = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

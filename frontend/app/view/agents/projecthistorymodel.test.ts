@@ -160,6 +160,49 @@ describe("historyEntries: runs", () => {
     });
 });
 
+describe("historyEntries: conductors", () => {
+    const conductor = (id: string, ago: number) =>
+        session(id, { conductoreffort: "e1", lastactivets: NOW - ago * MIN });
+    const worker = session("w", { conductoreffort: "e1", conductorworker: true, lastactivets: NOW - 20 * MIN });
+    const efforts = { e1: { title: "Detector target architecture", done: 18, total: 33 } };
+    const children = (e: HistoryEntry) =>
+        e.kind === "conductor"
+            ? e.children.map((c) => (c.kind === "run" ? c.key : `${c.key}${c.worker ? " w" : ""}`))
+            : [];
+
+    it("lists an initiative's conductor sessions, workers and runs as one entry, newest first, at its newest", () => {
+        const c1 = conductor("c1", 5);
+        const runs = [
+            run("stamped", { conductoreffort: "e1", createdts: NOW - 30 * MIN }),
+            // started from a conductor session before runs carried the stamp
+            run("unstamped", { origintranscript: c1.transcriptpath, createdts: NOW - 40 * MIN }),
+            run("mine", { createdts: NOW - 8 * MIN }),
+        ];
+        const list = historyEntries(
+            [c1, conductor("c2", 50), worker, session("s", { lastactivets: NOW - MIN })],
+            runs,
+            {},
+            PATH,
+            NOW,
+            "",
+            efforts
+        );
+        expect(keys(list)).toEqual(["claude:s", "conductor:e1", "run:mine"]);
+        expect(list[1]).toMatchObject({
+            title: "Detector target architecture",
+            chunks: "18/33 chunks",
+            ts: NOW - 5 * MIN,
+        });
+        expect(children(list[1])).toEqual(["claude:c1", "claude:w w", "run:stamped", "run:unstamped", "claude:c2"]);
+    });
+
+    it("names an initiative the list no longer holds by its id, and finds it by a child's title", () => {
+        const list = historyEntries([conductor("c1", 5), worker], [], {}, PATH, NOW, "session w");
+        expect(list).toHaveLength(1);
+        expect(list[0]).toMatchObject({ kind: "conductor", title: "Initiative e1", chunks: "" });
+    });
+});
+
 describe("pagedRuns", () => {
     it("reads only the runs the first page of entries draws, nested or top-level", () => {
         const s = session("s");

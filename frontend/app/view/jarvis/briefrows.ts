@@ -60,7 +60,14 @@ export type BriefLine = {
     ticket?: string;
     // an initiative the conductor drives: its mode and the line under its title
     autonomy?: AutonomyFace;
+    // Runs: a conductor's row, and the work nested under it (groupUnderConductors)
+    role?: "conductor" | "worker";
+    nested?: boolean;
+    fold?: ConductorFold;
 };
+
+// a conductor row's fold: what nests under it, and how many of those wait on you
+export type ConductorFold = { conductorId: string; label: string; open: boolean; asking: number };
 
 export type LineGroup = { label: string; lines: BriefLine[] };
 

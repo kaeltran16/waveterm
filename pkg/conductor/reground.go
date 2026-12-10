@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -55,7 +56,8 @@ func handedOffClaude(a *waveobj.EffortAutonomy) bool {
 	return a != nil && a.Kickoff != "" && (a.Harness == "" || a.Harness == defaultHarness)
 }
 
-// identityLine names the initiative a conductor drives.
+// identityLine names the initiative a conductor drives; its session lists under that initiative by it
+// (agentsessions.ConductorEffortOf), so it opens the prompt.
 func identityLine(e *waveobj.Effort) string {
-	return fmt.Sprintf("You are the conductor of the autonomous initiative %q (effort %s).", e.Title, e.OID)
+	return fmt.Sprintf("%s%q (effort %s).", agentsessions.ConductorOpening, e.Title, e.OID)
 }

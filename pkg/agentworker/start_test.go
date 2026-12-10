@@ -393,11 +393,11 @@ func TestStartUnderAConductorTellsItsInitiative(t *testing.T) {
 			isolateHome(t)
 			isolateGate(t)
 			stubStart(t, nil)
-			type heard struct{ initiative, tabId, name string }
+			type heard struct{ initiative, tabId, sessionId, name string }
 			var got []heard
 			prev := WorkerStarted
-			WorkerStarted = func(_ context.Context, initiative, tabId, name string) {
-				got = append(got, heard{initiative, tabId, name})
+			WorkerStarted = func(_ context.Context, initiative, tabId, sessionId, name string) {
+				got = append(got, heard{initiative, tabId, sessionId, name})
 			}
 			t.Cleanup(func() { WorkerStarted = prev })
 			parent := seedParent(t, baseds.AgentStatusData{Agent: "claude", State: baseds.AgentState_Working, Cwd: t.TempDir()}, "proj", "")
@@ -420,9 +420,13 @@ func TestStartUnderAConductorTellsItsInitiative(t *testing.T) {
 			if stamp := tab.Meta.GetString(MetaWorkerInitiative, ""); stamp != c.conductor {
 				t.Errorf("stamped %q, want %q", stamp, c.conductor)
 			}
+			block, err := wstore.DBMustGet[*waveobj.Block](ctx, tab.BlockIds[0])
+			if err != nil {
+				t.Fatal(err)
+			}
 			var want []heard
 			if c.conductor != "" {
-				want = []heard{{c.conductor, rtn.TabId, "fix the parser"}}
+				want = []heard{{c.conductor, rtn.TabId, block.Meta.GetString(MetaSessionId, ""), "fix the parser"}}
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("heard %+v, want %+v", got, want)

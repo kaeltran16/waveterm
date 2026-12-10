@@ -1,10 +1,11 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { describe, expect, it } from "vitest";
 import type { ActiveWorkRow, RunRow } from "./briefingmodel";
 import type { BriefLine } from "./briefrows";
-import { liveRunKindCounts, runRowFace, sessionLine, sessionWindow } from "./briefrunrows";
+import { groupUnderConductors, liveRunKindCounts, runRowFace, sessionLine, sessionWindow } from "./briefrunrows";
 
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
@@ -298,6 +299,15 @@ describe("runRowFace", () => {
             answer: "agent",
         });
     });
+    it("types a conductor's and a worker's row by role, and an idle conductor reads idle, not live", () => {
+        expect(agentFace("idle", false, { role: "conductor" })).toMatchObject({
+            type: "conductor",
+            state: "idle",
+            stateTone: "faint",
+            dot: "idle",
+        });
+        expect(agentFace("working", false, { role: "worker" })).toMatchObject({ type: "worker", dot: "live" });
+    });
     it("a direct agent asks when the roster says so or when its own line does", () => {
         for (const f of [agentFace("working", true), agentFace("asking", false)]) {
             expect(f).toMatchObject({ state: "asking", stateTone: "asking", dot: "asking", asking: true });
@@ -349,5 +359,76 @@ describe("runRowFace", () => {
             effort,
         });
         expect([bare.chunk, bare.effortOref, bare.chunkLabel, bare.chunkTip]).toEqual(["", "", "", ""]);
+    });
+});
+
+describe("groupUnderConductors", () => {
+    const agent = (id: string, parentTabId?: string, state = "working") =>
+        ({ id, name: `tab ${id}`, parentTabId, state, project: "siem", agent: "claude" }) as AgentVM;
+    const agentLine = (id: string, kindTone: BriefLine["kindTone"] = "active") =>
+        ({
+            id: `sessions:agent:${id}`,
+            title: `task ${id}`,
+            meta: "claude · siem",
+            agentId: id,
+            kindTone,
+            stale: false,
+        }) as BriefLine & { stale: boolean };
+    const runLine = (oid: string, stale = false) =>
+        ({ id: `sessions:run:${oid}`, title: `run ${oid}`, runOid: oid, kindTone: "active", stale }) as BriefLine & {
+            stale: boolean;
+        };
+    const conductors = { c1: { oref: "effort:e1", title: "Detector target architecture", done: 18, total: 33 } };
+    const agents = [agent("c1"), agent("w1", "c1"), agent("w2", "w1"), agent("me")];
+    const group = (
+        lines: (BriefLine & { stale: boolean })[],
+        over: { collapsed?: Set<string>; roster?: AgentVM[] } = {}
+    ) =>
+        groupUnderConductors({
+            lines,
+            agents: over.roster ?? agents,
+            conductors,
+            runConductor: { r1: "e1", r2: "e1", r9: "e9" },
+            collapsed: over.collapsed ?? new Set(),
+        });
+    const shape = (ls: BriefLine[]) => ls.map((l) => [l.id, l.role ?? "", !!l.nested]);
+
+    it("nests a conductor's runs and the agents its workers started under its row, where its first line stood", () => {
+        const out = group([agentLine("me"), runLine("r1"), agentLine("c1"), agentLine("w2"), runLine("r9")]);
+        expect(shape(out)).toEqual([
+            ["sessions:agent:me", "", false],
+            ["sessions:agent:c1", "conductor", false],
+            ["sessions:run:r1", "", true],
+            ["sessions:agent:w2", "worker", true],
+            ["sessions:run:r9", "", false],
+        ]);
+        expect(out[1]).toMatchObject({
+            title: "Detector target architecture",
+            meta: "claude · siem · 18/33 chunks",
+            fold: { conductorId: "c1", label: "1 run · 1 worker", open: true, asking: 0 },
+        });
+    });
+
+    it("stands the conductor's row up when it has no line, folds what nests under it, and counts the asks it hides", () => {
+        const roster = [agent("c1", undefined, "idle"), agent("w1", "c1")];
+        const out = group([runLine("r1"), runLine("r2"), agentLine("w1", "asking")], {
+            collapsed: new Set(["c1"]),
+            roster,
+        });
+        expect(shape(out)).toEqual([["sessions:agent:c1", "conductor", false]]);
+        expect(out[0]).toMatchObject({
+            state: "idle",
+            agentId: "c1",
+            fold: { label: "2 runs · 1 worker", open: false, asking: 1 },
+        });
+    });
+
+    it("leaves a stale run, and a run whose conductor is not in the roster, where they are", () => {
+        const out = group([runLine("r1", true)], { roster: [agent("me")] });
+        expect(shape(out)).toEqual([["sessions:run:r1", "", false]]);
+        expect(shape(group([runLine("r1", true), agentLine("c1")]))).toEqual([
+            ["sessions:run:r1", "", false],
+            ["sessions:agent:c1", "conductor", false],
+        ]);
     });
 });

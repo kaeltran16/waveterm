@@ -6,6 +6,7 @@
 //
 // Pure: no React.
 
+import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import {
     ACTIVE_CAP,
     mergeActiveWork,
@@ -63,7 +64,7 @@ export function sessionLine(row: ActiveWorkRow, now: number): BriefLine & { stal
 }
 
 export type RunRowFace = {
-    type: RunType | "agent";
+    type: RunType | "agent" | "conductor" | "worker";
     meta: string;
     elapsed: string;
     state: string;
@@ -94,14 +95,16 @@ export function runRowFace(i: {
         const asking = i.asking || line.state === "asking";
         const waiting = asking || line.stateTone === "asking";
         const isRun = line.runOid != null;
+        // only a conductor's row draws an idle agent: it stands for the live work nested under it
+        const idle = line.state === "idle";
         return {
             // a run whose Run has not loaded yet is still a run: its badge comes from the snapshot's mode
-            type: isRun ? (line.runType ?? "quick run") : "agent",
+            type: isRun ? (line.runType ?? "quick run") : (line.role ?? "agent"),
             meta: line.meta,
             elapsed: line.age,
             state: asking ? "asking" : line.state === "working" ? "running" : line.state,
-            stateTone: waiting ? "asking" : "active",
-            dot: waiting ? "asking" : "live",
+            stateTone: waiting ? "asking" : idle ? "faint" : "active",
+            dot: waiting ? "asking" : idle ? "idle" : "live",
             asking,
             canStop: false,
             stopped: false,
@@ -178,4 +181,130 @@ export function liveRunKindCounts(
         live.filter((r) => r.kind === "run").map((r) => r.mode),
         live.filter((r) => r.kind === "agent").length
     );
+}
+
+type RunsLine = BriefLine & { stale: boolean };
+type GroupAgent = Pick<AgentVM, "id" | "name" | "parentTabId" | "state" | "project" | "agent">;
+type GroupEffort = Pick<EffortSummary, "oref" | "title" | "done" | "total">;
+
+const counted = (n: number, noun: string) => (n > 0 ? `${n} ${noun}${n === 1 ? "" : "s"}` : "");
+
+// Runs nests a conductor's live work under it, as the Agent tree does: the runs its initiative stamped, and the agents
+// whose parent chain reaches it. The conductor's row names the initiative, and stands while the conductor itself idles
+// or a kind filter drops it, for as long as anything under it shows. A week-silent run stays in the stale fold.
+export function groupUnderConductors(i: {
+    lines: RunsLine[];
+    agents: GroupAgent[];
+    // the initiative each conductor drives, by its tab id
+    conductors: Record<string, GroupEffort>;
+    // the initiative that started each run, by run oid
+    runConductor: Record<string, string | undefined>;
+    collapsed: ReadonlySet<string>;
+}): RunsLine[] {
+    const byId = new Map(i.agents.map((a) => [a.id, a]));
+    const conductorOf = new Map<string, string>(); // tab id by the initiative's bare oid
+    for (const [tabId, e] of Object.entries(i.conductors)) {
+        const oid = e.oref.replace(/^effort:/, "");
+        if (byId.has(tabId) && !conductorOf.has(oid)) {
+            conductorOf.set(oid, tabId);
+        }
+    }
+    const isConductor = (id: string) => i.conductors[id] != null && byId.has(id);
+    const ownerOf = (l: RunsLine): string | undefined => {
+        if (l.stale) {
+            return undefined;
+        }
+        if (l.runOid != null) {
+            const oid = i.runConductor[l.runOid];
+            return oid ? conductorOf.get(oid) : undefined;
+        }
+        const seen = new Set<string>();
+        for (let id = l.agentId; id != null && !seen.has(id); id = byId.get(id)?.parentTabId) {
+            if (isConductor(id)) {
+                return id;
+            }
+            seen.add(id);
+        }
+        return undefined;
+    };
+
+    type Group = { id: string; own?: RunsLine; members: RunsLine[] };
+    const groups = new Map<string, Group>();
+    const order: (RunsLine | Group)[] = [];
+    for (const l of i.lines) {
+        const c = ownerOf(l);
+        if (c == null) {
+            order.push(l);
+            continue;
+        }
+        let g = groups.get(c);
+        if (g == null) {
+            g = { id: c, members: [] };
+            groups.set(c, g);
+            order.push(g);
+        }
+        if (l.agentId === c) {
+            g.own = l;
+        } else {
+            g.members.push(l);
+        }
+    }
+    return order.flatMap((o) =>
+        "members" in o ? conductorLines(o, byId.get(o.id), i.conductors[o.id], i.collapsed) : [o]
+    );
+}
+
+function conductorLines(
+    g: { id: string; own?: RunsLine; members: RunsLine[] },
+    agent: GroupAgent,
+    effort: GroupEffort,
+    collapsed: ReadonlySet<string>
+): RunsLine[] {
+    const own = g.own ?? idleConductorLine(agent);
+    const runs = g.members.filter((m) => m.runOid != null).length;
+    const open = !collapsed.has(g.id);
+    const head: RunsLine = {
+        ...own,
+        title: effort.title,
+        meta: [own.meta, `${effort.done}/${effort.total} chunks`].filter(Boolean).join(" · "),
+        role: "conductor",
+        fold:
+            g.members.length > 0
+                ? {
+                      conductorId: g.id,
+                      label: [counted(runs, "run"), counted(g.members.length - runs, "worker")]
+                          .filter(Boolean)
+                          .join(" · "),
+                      open,
+                      asking: g.members.filter((m) => m.kindTone === "asking").length,
+                  }
+                : undefined,
+    };
+    const nested = open
+        ? g.members.map((m): RunsLine => ({ ...m, nested: true, ...(m.runOid == null ? { role: "worker" } : {}) }))
+        : [];
+    return [head, ...nested];
+}
+
+// a conductor with no Runs line of its own (it idles between wakes, or the kind filter left only its runs)
+function idleConductorLine(a: GroupAgent): RunsLine {
+    const asking = a.state === "asking";
+    const working = a.state === "working";
+    return {
+        id: "sessions:agent:" + a.id,
+        kind: (asking ? "!" : working ? "▶" : "·") + " agent",
+        kindTone: asking ? "asking" : working ? "active" : "muted",
+        title: a.name,
+        note: "",
+        meta: [a.agent, a.project].filter(Boolean).join(" · "),
+        state: asking ? "asking" : working ? "working" : "idle",
+        stateTone: asking ? "asking" : working ? "ok" : "faint",
+        progress: null,
+        target: null,
+        why: "",
+        age: "",
+        detail: a.name,
+        agentId: a.id,
+        stale: false,
+    };
 }
