@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,11 +39,14 @@ const (
 	UsageRole_WorkflowScan = "workflow-scan"
 )
 
+// BrainstormSessionRoles are the stage roles of the runs IsBrainstormSession reports.
+var BrainstormSessionRoles = []string{UsageRole_BuilderCheck, UsageRole_BrainstormJudge, UsageRole_MiniJudge}
+
 // IsBrainstormSession reports the run of a one-shot judging session an agent's pane shows: a brainstorm's builder
 // check or approach judge, or a /judge. It is bookkeeping for the session's usage and transcript, so the lists and
 // attention a person reads leave it out.
 func IsBrainstormSession(r *waveobj.Run) bool {
-	return r.StageRole == UsageRole_BuilderCheck || r.StageRole == UsageRole_BrainstormJudge || r.StageRole == UsageRole_MiniJudge
+	return slices.Contains(BrainstormSessionRoles, r.StageRole)
 }
 
 // UsageRole is the part a run played in its dag: a dag-level judging session (its StageRole), the child that

@@ -6,8 +6,10 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -825,17 +827,25 @@ func TestDagReportText(t *testing.T) {
 
 func TestDagReportSummary(t *testing.T) {
 	g := &waveobj.TaskGroup{Tasks: []waveobj.TaskNode{{ID: "t-1", RunID: "r1"}, {ID: "t-2"}, {ID: "t-3", RunID: "r3"}, {ID: "t-4", RunID: "r4"}}}
-	runs := []*waveobj.Run{
-		{ID: "r1", Evidence: &waveobj.RunEvidence{Summary: "x"}},
-		{ID: "r3"},
+	runs := map[string]*waveobj.Run{
+		"r1": {ID: "r1", Evidence: &waveobj.RunEvidence{Summary: "x"}},
+		"r3": {ID: "r3"},
 	}
-	if got, err := dagReportSummary(g, runs, "1"); err != nil || got != "x" {
-		t.Fatalf("a bare number must read as t-N, got %q, %v", got, err)
+	var read []string
+	getRun := func(id string) (*waveobj.Run, error) {
+		read = append(read, id)
+		if r := runs[id]; r != nil {
+			return r, nil
+		}
+		return nil, fmt.Errorf("no run %s", id)
+	}
+	if got, err := dagReportSummary(g, "1", getRun); err != nil || got != "x" || !slices.Equal(read, []string{"r1"}) {
+		t.Fatalf("a bare number must read as t-N and read only its worker run, got %q, %v, read %v", got, err, read)
 	}
 	for arg, want := range map[string]string{
-		"t-9": "no task t-9", "t-2": "no worker run yet", "t-3": "not sealed a report", "t-4": "not in this run's channel",
+		"t-9": "no task t-9", "t-2": "no worker run yet", "t-3": "not sealed a report", "t-4": "no run r4",
 	} {
-		if _, err := dagReportSummary(g, runs, arg); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := dagReportSummary(g, arg, getRun); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: want error containing %q, got %v", arg, want, err)
 		}
 	}

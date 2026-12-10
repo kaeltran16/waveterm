@@ -486,24 +486,39 @@ func TestRunsClip(t *testing.T) {
 	}
 }
 
-func TestRunsIsTask(t *testing.T) {
-	cases := []struct {
-		name string
-		run  waveobj.Run
-		want bool
-	}{
-		{"quick run", waveobj.Run{Mode: jarvis.RunMode_Quick}, false},
-		{"orchestrator owning its dag", waveobj.Run{Mode: jarvis.RunMode_Orchestrator, DagORef: "dag-1"}, false},
-		{"engine task worker", waveobj.Run{Mode: jarvis.RunMode_Quick, DagORef: "dag-1"}, true},
-		{"lead-spawned child", waveobj.Run{Mode: jarvis.RunMode_Quick, ParentLeadORef: "tab:lead"}, true},
-		{"builder check", waveobj.Run{Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_BuilderCheck}, true},
-		{"brainstorm judge", waveobj.Run{Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_BrainstormJudge}, true},
-		{"plan reviewer stage run owning no dag of its own", waveobj.Run{Mode: jarvis.RunMode_Quick, StageRole: jarvis.UsageRole_PlanReviewer}, false},
+// list asks the server for only the runs it prints, so a channel of thousands of runs never crosses the wire
+func TestRunsOfReadsOnlyTheRunsListPrints(t *testing.T) {
+	var rows []runsRow
+	req := fakeRunsRpc(t, func() (err error) {
+		rows, err = runsOf(&waveobj.Channel{OID: "ch-1", Name: "proj"}, 5, true)
+		return err
+	}, wshrpc.CommandGetChannelRunsRtnData{Runs: []*waveobj.Run{{ID: "r-1"}}})
+	var data wshrpc.CommandListChannelRunsData
+	b, _ := json.Marshal(req.Data)
+	json.Unmarshal(b, &data)
+	if req.Command != "listchannelruns" || data != (wshrpc.CommandListChannelRunsData{ChannelId: "ch-1", Limit: 5, Tasks: true}) {
+		t.Fatalf("request = %s %+v, want listchannelruns of ch-1 with limit 5 and tasks", req.Command, data)
 	}
-	for _, tt := range cases {
-		if got := runsIsTask(&tt.run); got != tt.want {
-			t.Errorf("%s: runsIsTask = %v, want %v", tt.name, got, tt.want)
-		}
+	if len(rows) != 1 || rows[0].Channel != "proj" || rows[0].Run.ID != "r-1" {
+		t.Fatalf("rows = %+v, want r-1 under proj", rows)
+	}
+}
+
+// a lookup by id reads that one run, never a channel's run list
+func TestRunsGetRunReadsTheRunById(t *testing.T) {
+	var run *waveobj.Run
+	req := fakeRunsRpc(t, func() (err error) {
+		run, err = runsGetRun("r-1")
+		return err
+	}, waveobj.Run{ID: "r-1", ChannelOID: "ch-1"})
+	var data wshrpc.CommandGetRunData
+	b, _ := json.Marshal(req.Data)
+	json.Unmarshal(b, &data)
+	if req.Command != "getrun" || data.RunId != "r-1" {
+		t.Fatalf("request = %s %+v, want getrun of r-1", req.Command, data)
+	}
+	if run == nil || run.ChannelOID != "ch-1" {
+		t.Fatalf("run = %+v, want the server's reply", run)
 	}
 }
 

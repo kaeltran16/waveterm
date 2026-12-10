@@ -15,6 +15,8 @@ type ChannelCommands interface {
 	GetChannelsCommand(ctx context.Context) (*CommandGetChannelsRtnData, error)
 	GetChannelRunsCommand(ctx context.Context, data CommandGetChannelRunsData) (*CommandGetChannelRunsRtnData, error)                   // row-backed run list for a channel (Phase-2 active-channel surface)
 	GetChannelRunChangesCommand(ctx context.Context, data CommandGetChannelRunChangesData) (*CommandGetChannelRunChangesRtnData, error) // a channel's run ids, and the rows of the runs the caller does not hold at their current version
+	ListChannelRunsCommand(ctx context.Context, data CommandListChannelRunsData) (*CommandGetChannelRunsRtnData, error)                 // a channel's newest runs, reading only the rows it returns (wsh runs list)
+	GetRunCommand(ctx context.Context, data CommandGetRunData) (*waveobj.Run, error)                                                    // one run by id, in whichever channel holds it
 	GetChannelMessagesCommand(ctx context.Context, data CommandGetChannelMessagesData) (*CommandGetChannelMessagesRtnData, error)       // row-backed message window for a channel (before/limit cursor)
 	PostChannelMessageCommand(ctx context.Context, data CommandPostChannelMessageData) (*waveobj.ChannelMessage, error)
 	SetChannelTierCommand(ctx context.Context, data CommandSetChannelTierData) error       // sets a channel's Jarvis autonomy tier (concierge|gatekeeper)
@@ -42,6 +44,16 @@ type CommandGetChannelRunsData struct {
 
 type CommandGetChannelRunsRtnData struct {
 	Runs []*waveobj.Run `json:"runs"`
+}
+
+type CommandListChannelRunsData struct {
+	ChannelId string `json:"channelid"`
+	Limit     int    `json:"limit,omitempty"` // 0 = every run
+	Tasks     bool   `json:"tasks,omitempty"` // include the runs that work one task of another run
+}
+
+type CommandGetRunData struct {
+	RunId string `json:"runid"`
 }
 
 type CommandGetChannelRunChangesData struct {

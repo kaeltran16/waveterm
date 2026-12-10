@@ -94,6 +94,31 @@ func (ws *WshServer) GetChannelRunChangesCommand(ctx context.Context, data wshrp
 	return &wshrpc.CommandGetChannelRunChangesRtnData{RunIds: ids, Runs: runs}, nil
 }
 
+// ListChannelRunsCommand is GetChannelRunsCommand for a caller that prints the newest few: it reads only the
+// runs it returns, which on a channel of thousands of runs is what keeps it from timing out.
+func (ws *WshServer) ListChannelRunsCommand(ctx context.Context, data wshrpc.CommandListChannelRunsData) (*wshrpc.CommandGetChannelRunsRtnData, error) {
+	filter := wstore.RunListFilter{SkipStageRoles: jarvis.BrainstormSessionRoles}
+	if !data.Tasks {
+		filter.DagOwnerMode = jarvis.RunMode_Orchestrator
+	}
+	runs, err := wstore.GetNewestChannelRuns(ctx, data.ChannelId, data.Limit, filter)
+	if err != nil {
+		return nil, fmt.Errorf("listing channel runs: %w", err)
+	}
+	return &wshrpc.CommandGetChannelRunsRtnData{Runs: runs}, nil
+}
+
+func (ws *WshServer) GetRunCommand(ctx context.Context, data wshrpc.CommandGetRunData) (*waveobj.Run, error) {
+	run, err := wstore.DBGet[*waveobj.Run](ctx, data.RunId)
+	if err != nil {
+		return nil, fmt.Errorf("reading run %s: %w", data.RunId, err)
+	}
+	if run == nil {
+		return nil, fmt.Errorf("no run %s", data.RunId)
+	}
+	return run, nil
+}
+
 // withoutBrainstormSessions drops the brainstorm sessions' runs (builder check, approach judge), which no run list
 // shows, and returns the ids it dropped.
 func withoutBrainstormSessions(runs []*waveobj.Run) ([]*waveobj.Run, map[string]bool) {

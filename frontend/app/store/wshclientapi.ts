@@ -774,6 +774,12 @@ export class RpcApiType {
         return client.wshRpcCall("getrtinfo", data, opts);
     }
 
+    // command "getrun" [call]
+    GetRunCommand(client: WshClient, data: CommandGetRunData, opts?: RpcOpts): Promise<Run> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getrun", data, opts);
+        return client.wshRpcCall("getrun", data, opts);
+    }
+
     // command "getsecretsnames" [call]
     GetSecretsNamesCommand(client: WshClient, opts?: RpcOpts): Promise<string[]> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getsecretsnames", null, opts);
@@ -1024,6 +1030,12 @@ export class RpcApiType {
     ListBranchesCommand(client: WshClient, data: CommandListBranchesData, opts?: RpcOpts): Promise<CommandListBranchesRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "listbranches", data, opts);
         return client.wshRpcCall("listbranches", data, opts);
+    }
+
+    // command "listchannelruns" [call]
+    ListChannelRunsCommand(client: WshClient, data: CommandListChannelRunsData, opts?: RpcOpts): Promise<CommandGetChannelRunsRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "listchannelruns", data, opts);
+        return client.wshRpcCall("listchannelruns", data, opts);
     }
 
     // command "listdetachededges" [call]

@@ -768,6 +768,12 @@ func GetRTInfoCommand(w *wshutil.WshRpc, data wshrpc.CommandGetRTInfoData, opts 
 	return resp, err
 }
 
+// command "getrun", wshserver.GetRunCommand
+func GetRunCommand(w *wshutil.WshRpc, data wshrpc.CommandGetRunData, opts *wshrpc.RpcOpts) (*waveobj.Run, error) {
+	resp, err := sendRpcRequestCallHelper[*waveobj.Run](w, "getrun", data, opts)
+	return resp, err
+}
+
 // command "getsecretsnames", wshserver.GetSecretsNamesCommand
 func GetSecretsNamesCommand(w *wshutil.WshRpc, opts *wshrpc.RpcOpts) ([]string, error) {
 	resp, err := sendRpcRequestCallHelper[[]string](w, "getsecretsnames", nil, opts)
@@ -1017,6 +1023,12 @@ func LaunchAgentTabCommand(w *wshutil.WshRpc, data wshrpc.CommandLaunchAgentTabD
 // command "listbranches", wshserver.ListBranchesCommand
 func ListBranchesCommand(w *wshutil.WshRpc, data wshrpc.CommandListBranchesData, opts *wshrpc.RpcOpts) (wshrpc.CommandListBranchesRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[wshrpc.CommandListBranchesRtnData](w, "listbranches", data, opts)
+	return resp, err
+}
+
+// command "listchannelruns", wshserver.ListChannelRunsCommand
+func ListChannelRunsCommand(w *wshutil.WshRpc, data wshrpc.CommandListChannelRunsData, opts *wshrpc.RpcOpts) (*wshrpc.CommandGetChannelRunsRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandGetChannelRunsRtnData](w, "listchannelruns", data, opts)
 	return resp, err
 }
 
