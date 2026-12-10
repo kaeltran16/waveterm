@@ -99,8 +99,10 @@ func skipVerifier(_, _ context.Context, g *waveobj.TaskGroup, owner *waveobj.Run
 
 // backgroundWorkTimeout bounds every wait on background work that runs real git or processes: a stage, a Verify, a
 // continue. A loaded machine slows that work, and a passing wait returns as soon as the work is done, so a long
-// bound costs time only when something hangs.
-const backgroundWorkTimeout = 60 * time.Second
+// bound costs time only when something hangs. One land retry or Verify is 35-60 sequential git launches, and beside
+// other test processes at ~96% CPU one ran past 60 s, which the wait read as a hang. Half of go test's 10-minute
+// timeout still names a hung wait before that timeout's panic does.
+const backgroundWorkTimeout = 5 * time.Minute
 
 // waitStages waits until no background stage is running, and fails the test, naming them, if some still are
 // after backgroundWorkTimeout: a stage that outlives its test lands in the next test's fakes.
