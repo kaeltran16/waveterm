@@ -12,6 +12,9 @@ import {
 import { listNavAtom } from "@/app/store/keybindings/listnav";
 import type { Binding, KeyContext, SurfaceKey } from "@/app/store/keybindings/types";
 import { attachCanvas, detachCanvas, setCanvasMode, setMarking, updateCanvas } from "@/app/view/agents/canvasstore";
+import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
+import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
+import { NO_FILTERS } from "@/app/view/agents/historyquery";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { closeWorkspaceTab, openWorkspaceTab } from "@/app/view/agents/workspacestore";
 import type { OpenTarget } from "@/app/view/jarvis/address";
@@ -25,9 +28,9 @@ vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null 
 
 const nav = (c: KeyContext) => !c.editable && !c.modalOpen && c.surface === "agent";
 const bindings: Binding[] = [
-    { id: "agent:move", keys: "j", group: "Agent", label: "", when: nav, run: () => {} },
-    { id: "palette", keys: "Ctrl:p", group: "Global", label: "", run: () => {} },
-    { id: "agent:leave", keys: "Shift:Escape", group: "Agent", label: "", when: (c) => c.surface === "agent" && c.editable, run: () => {} },
+    { id: "agent:move", keys: "j", group: "Agent", label: "", layer: "surface", when: nav, run: () => {} },
+    { id: "palette", keys: "Ctrl:p", group: "Global", label: "", layer: "global", run: () => {} },
+    { id: "agent:leave", keys: "Shift:Escape", group: "Agent", label: "", layer: "surface", when: (c) => c.surface === "agent" && c.editable, run: () => {} },
 ];
 const surfaceHints: FooterHint[] = [
     { ids: ["agent:move"], glyph: "↑↓", label: "move" },
@@ -77,6 +80,50 @@ describe("visibleHints", () => {
         const s: FooterHint[] = [{ ids: ["palette"], glyph: "⌃P", label: "palette" }];
         const g: FooterHint[] = [{ ids: ["palette"], glyph: "⌃P", label: "palette" }];
         expect(visibleHints(rest, bindings, s, g).filter((c) => c.label === "palette").length).toBe(1);
+    });
+
+    // one key, one meaning: the footer never shows a binding a higher layer takes the key from
+    it("hides a hint whose binding is shadowed on its key by a higher layer", () => {
+        const pane: Binding = {
+            id: "pane:move",
+            keys: "j",
+            group: "Agent",
+            label: "",
+            layer: "pane",
+            when: nav,
+            run: () => {},
+        };
+        const s: FooterHint[] = [
+            { ids: ["agent:move"], glyph: "j", label: "tree" },
+            { ids: ["pane:move"], glyph: "j", label: "pane" },
+        ];
+        expect(visibleHints(rest, [...bindings, pane], s, []).map((c) => c.label)).toEqual(["pane"]);
+    });
+});
+
+// surface:back-home no longer stands down for Diff's own Escapes; they win by layer, and the footer shows only them
+describe("Escape chips on Diff", () => {
+    const files: KeyContext = { surface: "files", editable: false, modalOpen: false, leader: null };
+    const all = () => [...buildGlobalBindings({} as any), ...buildFilesBindings()];
+    const escChips = () =>
+        visibleHints(files, all(), SURFACE_HINTS.files, GLOBAL_HINTS)
+            .filter((c) => c.glyph === "esc")
+            .map((c) => c.label);
+
+    afterEach(() => {
+        globalStore.set(diffScopeAtom, null);
+        globalStore.set(historyFiltersAtom, NO_FILTERS);
+    });
+
+    it("shows one Escape meaning: home, clear filters, or leave compare", () => {
+        expect(escChips()).toEqual(["home"]);
+        globalStore.set(historyFiltersAtom, { ...NO_FILTERS, author: "dana" });
+        expect(escChips()).toEqual(["clear filters"]);
+        globalStore.set(diffScopeAtom, {
+            repo: { origin: { kind: "agent", id: "a1" }, label: "a1" },
+            range: { kind: "compare", base: "main", head: "feat", form: "mergebase", from: { kind: "working" } },
+        } as any);
+        expect(escChips()).toEqual(["leave compare"]);
     });
 });
 

@@ -18,12 +18,14 @@ import {
     controlOwnsKey,
     deriveKeyContext,
     focusClaimed,
+    handleWaveEvent,
     initKeybindingDispatcher,
     isEditableTarget,
 } from "./dispatcher";
 import { listNavAtom } from "./listnav";
 import { matchBinding } from "./matcher";
 import { bindingsAtom } from "./store";
+import { TO_PAGE, type Binding, type Layer } from "./types";
 
 // the tests never render the cockpit surface, and its component tree is most of this file's import time
 vi.mock("@/app/view/agents/cockpitsurface", () => ({ CockpitSurface: () => null }));
@@ -271,7 +273,7 @@ describe("the Final check viewer over the Jarvis surface", () => {
         const unbind = initKeybindingDispatcher(model);
         const picked = (key: string) => {
             const r = matchBinding(ev(key), deriveKeyContext(), bindings);
-            return r.kind === "run" ? r.binding.id : r.kind;
+            return r.kind === "run" ? r.candidates[0].id : r.kind;
         };
         return { picked, unbind };
     }
@@ -293,6 +295,75 @@ describe("the Final check viewer over the Jarvis surface", () => {
         expect(picked("Escape")).toBe("surface:back-home");
         expect(picked("z")).not.toBe("final-shots:zoom");
         unbind();
+    });
+});
+
+describe("the walk down the layers", () => {
+    afterEach(() => globalStore.set(bindingsAtom, []));
+
+    const press = (key: string, mods: Partial<WaveKeyboardEvent> = {}) =>
+        handleWaveEvent({ key, code: "", type: "keydown", ...mods } as WaveKeyboardEvent);
+
+    // each binding records its id when run and returns the given result
+    function register(ran: string[], ...specs: [string, Layer, string, ReturnType<Binding["run"]>][]): void {
+        globalStore.set(
+            bindingsAtom,
+            specs.map(([id, layer, keys, result]) => ({
+                id,
+                layer,
+                keys,
+                group: "g",
+                label: id,
+                run: () => {
+                    ran.push(id);
+                    return result;
+                },
+            }))
+        );
+    }
+
+    it("passes a declined key to the next layer down, which consumes it", () => {
+        const ran: string[] = [];
+        register(ran, ["surface", "surface", "j", undefined], ["pane", "pane", "j", false]);
+        expect(press("j")).toBe(true);
+        expect(ran).toEqual(["pane", "surface"]);
+    });
+
+    it("hands the key to the page once the last match declines", () => {
+        const ran: string[] = [];
+        register(ran, ["view", "view", "j", false], ["global", "global", "j", false]);
+        expect(press("j")).toBe(false);
+        expect(ran).toEqual(["view", "global"]);
+    });
+
+    it("stops at TO_PAGE and leaves the key unconsumed", () => {
+        const ran: string[] = [];
+        register(ran, ["surface", "surface", "j", undefined], ["overlay", "overlay", "j", TO_PAGE]);
+        expect(press("j")).toBe(false);
+        expect(ran).toEqual(["overlay"]);
+    });
+
+    it("stops at the first binding that returns true", () => {
+        const ran: string[] = [];
+        register(ran, ["surface", "surface", "j", undefined], ["view", "view", "j", true]);
+        expect(press("j")).toBe(true);
+        expect(ran).toEqual(["view"]);
+    });
+
+    it("under a leader, a declined sequence passes to the same-letter single", () => {
+        const ran: string[] = [];
+        register(ran, ["view", "view", "f", undefined], ["go", "global", "g f", false]);
+        expect(press("g")).toBe(true);
+        expect(press("f")).toBe(true);
+        expect(ran).toEqual(["go", "view"]);
+    });
+
+    it("a declined single does not open a leader by bare prefix", () => {
+        const ran: string[] = [];
+        register(ran, ["single", "surface", "g", false], ["go", "global", "g f", undefined]);
+        expect(press("g")).toBe(false);
+        expect(press("f")).toBe(false);
+        expect(ran).toEqual(["single"]);
     });
 });
 

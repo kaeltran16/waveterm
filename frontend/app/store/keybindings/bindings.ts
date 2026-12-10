@@ -154,7 +154,7 @@ import { petPeekOpenAtom } from "@/app/view/jarvis/petstore";
 import { backToOrigin } from "@/app/view/jarvis/returnsurface";
 import { dagModalStateAtom } from "@/app/view/orchestrate/dagmodalstate";
 import { listNavAtom } from "./listnav";
-import type { Binding, KeyContext } from "./types";
+import { TO_PAGE, type Binding, type KeyContext } from "./types";
 
 const DOUBLE_CTRL_C_MS = 500;
 
@@ -209,16 +209,18 @@ const navigate = (ctx: KeyContext) => (!ctx.editable || ctx.leader != null) && !
 // any binding (matcher.ts), so nothing is lost by keeping these strict.
 const navigateStrict = (ctx: KeyContext) => !ctx.editable && !ctx.modalOpen;
 
-// Every Escape binding that can be live under a hand-rolled dropdown (useEscapeClose) carries this. The
-// dispatcher runs on window capture and stops propagation when a binding runs, so the dropdown's own bubble
-// listener never sees the key unless the bindings stand down while it is open.
+// A hand-rolled dropdown (useEscapeClose) is open. The dispatcher runs on window capture and stops propagation when a
+// binding runs, so the dropdown's own bubble listener sees Escape only through overlay:escape-menu, which every lower
+// layer yields to. An overlay-layer Escape beside it cannot be ordered under it, so it stands down here instead.
 const noEscapeMenuOpen = () => globalStore.get(escapeMenusOpenAtom) === 0;
 
 // Deep (non-home) surfaces whose Escape returns to the Cockpit. Excludes cockpit (already home), agent
 // (owns Escape via buildAgentBindings: exit fullscreen / back), and settings.
 const ESC_HOME_SURFACES = new Set<SurfaceKey>(["jarvis", "sessions", "files", "usage", "code", "boards"]);
 
-// Escape on a deep surface navigates (back, else home) only when nothing on screen owns it.
+// Escape on a deep surface navigates (back, else home) only when nothing on screen owns it. A surface's own Escape
+// (Diff's compare and filters, a board's selection, Usage's Back step) and Hub's plan menu win by layer; these are
+// the owners that handle Escape themselves, outside the registry, which no layer order can see.
 // the Jarvis graph peek owns Escape while it is open: closing an overlay is what the user means
 // by Escape there, and navigating home instead would leave the peek open behind the Cockpit.
 // The autonomy panel owns it for the same reason — and it cannot claim the key itself, since
@@ -235,19 +237,12 @@ const escapeNavigates = (ctx: KeyContext): boolean =>
     // and the pet's peek, for the same reason again — it is global chrome, so it can be open
     // on ANY of these surfaces, not just Jarvis
     !globalStore.get(petPeekOpenAtom) &&
-    // the Diff surface's compare state owns Escape while it is on: leaving compare is what
-    // Escape means there, and going home instead would strand a two-ref read behind the Cockpit
-    !globalStore.get(compareOnAtom) &&
-    // and with filters active, Escape clears them — the history header says so ("Clear filters", esc)
-    !(ctx.surface === "files" && anyFilterActive(globalStore.get(historyFiltersAtom))) &&
-    // the open board owns Escape while Excalidraw has a selection or a tool to drop, as compare does on Diff
-    !(ctx.surface === "boards" && globalStore.get(boardOwnsEscapeAtom)) &&
-    // the DAG modal takes Escape itself too, and the Brief mounts it as well as Channels
-    globalStore.get(dagModalStateAtom) == null &&
-    // and Hub's plan-editing menu: the atom outlives Hub, so it only counts on Jarvis, where something draws it
-    !(ctx.surface === "jarvis" && globalStore.get(trackerMenuAtom) != null) &&
-    // and any hand-rolled dropdown (useEscapeClose): it closes on Escape and returns focus itself
-    noEscapeMenuOpen();
+    // on Diff, files:exit-compare takes Escape by layer; a compare left on after leaving Diff has always held
+    // Escape on the other deep surfaces too, which this keeps
+    !(ctx.surface !== "files" && globalStore.get(compareOnAtom)) &&
+    // the DAG modal takes Escape itself too, and the Brief mounts it as well as Channels; its state outlives a switch
+    // away, and it holds Escape on every deep surface, where the surfaces' own Escapes do not yield to it
+    globalStore.get(dagModalStateAtom) == null;
 
 // Usage's By work Back step while Usage shows, else null. The three atoms are all read whatever they
 // hold, so the PREDICATE_ATOMS completeness sweep sees each of them.
@@ -285,15 +280,35 @@ function selectListBoard(agentId: string, delta: number): void {
     }
 }
 
-// `[` `]` belong to the boards while the canvas shows, so the surface switch stands down while the focused agent shows
-// it. The agent switches stay live: the tree stays on screen beside it.
 const inAgentCanvas = (model: AgentsViewModel, ctx: KeyContext) =>
     ctx.surface === "agent" && focusedShown(model) === "canvas";
+
+// the focused agent's canvas can step its boards: loaded, and in Terminal not marking, or in the Rendered list with any
+function canvasSteps(model: AgentsViewModel): boolean {
+    const id = globalStore.get(model.focusIdAtom);
+    const s = focusedCanvas(model);
+    if (id == null || s == null || paneState(s) !== "board") {
+        return false;
+    }
+    return rendersNow(model, id) ? s.boards.length > 0 : !s.marking;
+}
 
 // the session the Cockpit has zoomed, while the Cockpit shows: a zoom kept across a switch to another surface owns
 // none of that surface's keys
 const zoomedOnCockpit = (ctx: KeyContext): string | null =>
     ctx.surface === "cockpit" ? globalStore.get(cockpitZoomAtom) : null;
+
+// the zoomed view's keys: Esc and Enter stay the composer's while it has focus
+const zoomKeys = (ctx: KeyContext) => navigateStrict(ctx) && zoomedOnCockpit(ctx) != null;
+
+// [ ] belong to a pane on screen that steps tabs or boards: the agent's canvas, the Cockpit zoom's pane, Hub's pane.
+// Where that pane's keys are live they win by layer. Where the pane is on screen but its keys stand down (a canvas
+// marking or loading, a Rendered canvas list with no boards, a leader opened from the zoom's composer or a Hub field,
+// Hub under its graph peek, a plan menu or a dropdown) [ ] have never cycled surfaces, which this keeps
+const paneHoldsBrackets = (model: AgentsViewModel, ctx: KeyContext): boolean =>
+    (inAgentCanvas(model, ctx) && !canvasSteps(model)) ||
+    (zoomedOnCockpit(ctx) != null && !zoomKeys(ctx)) ||
+    (ctx.surface === "jarvis" && !onPane(ctx));
 
 // the second Ctrl+C closes the focused session among `agents`; the caller passes agents only, so a plain terminal
 // (closed from its row menu or the header's x) gets both presses. null lets the press fall through to the PTY.
@@ -347,6 +362,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 
     const surfaceChords: Binding[] = SURFACE_ORDER.slice(0, 9).map((surface, i) => ({
         id: `surface:${surface}`,
+        layer: "global",
         keys: `Ctrl:${i + 1}`,
         group: "Global",
         label: `Jump to ${surface}`,
@@ -356,6 +372,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 
     const goBindings: Binding[] = GO_TARGETS.map((t) => ({
         id: `go:${t.surface}`,
+        layer: "global",
         keys: `g ${t.letter}`,
         group: "Go to",
         label: t.label,
@@ -368,21 +385,21 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         ...goBindings,
         {
             id: "surface:next",
+            layer: "global",
             keys: "]",
             group: "Navigation",
             label: "Next surface",
-            // a zoomed session's pane takes [ ] (cockpit:zoom-tab-*), and so does Hub's (jarvis:pane-*)
-            when: (ctx) =>
-                navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null && ctx.surface !== "jarvis",
+            // a pane's own [ ] (the canvas's boards, the zoom's and Hub's tabs) win by layer
+            when: (ctx) => navigate(ctx) && !paneHoldsBrackets(model, ctx),
             run: () => cycleSurface(1),
         },
         {
             id: "surface:prev",
+            layer: "global",
             keys: "[",
             group: "Navigation",
             label: "Previous surface",
-            when: (ctx) =>
-                navigate(ctx) && !inAgentCanvas(model, ctx) && zoomedOnCockpit(ctx) == null && ctx.surface !== "jarvis",
+            when: (ctx) => navigate(ctx) && !paneHoldsBrackets(model, ctx),
             run: () => cycleSurface(-1),
         },
         {
@@ -391,6 +408,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             // reachable from inside a text field, and a binding that always matches is also what keeps
             // WebView2's print dialog off this key. `g p` opens it too.
             id: "palette",
+            layer: "global",
             keys: "Ctrl:p",
             group: "Global",
             label: "Search (files on Code)",
@@ -404,6 +422,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             // sheet can advertise the chord. Same shape as the cockpit-grid documentation bindings.
             // The matcher checks LEADER_ALIASES ahead of the singles pass, so this never wins the key.
             id: "leader:enter",
+            layer: "global",
             keys: "Ctrl:g",
             group: "Navigation",
             label: "Go to… (works inside the agent terminal)",
@@ -419,6 +438,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "go:palette",
+            layer: "global",
             keys: "g p",
             group: "Go to",
             label: "Search",
@@ -428,6 +448,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "go:resmon",
+            layer: "global",
             keys: "g m",
             group: "Go to",
             label: "Resource Manager",
@@ -436,6 +457,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "new-agent",
+            layer: "global",
             keys: "Ctrl:n",
             group: "Global",
             label: "New agent",
@@ -446,6 +468,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "launch:pi",
+            layer: "global",
             keys: "Ctrl:Shift:n",
             group: "Global",
             label: "Launch Pi tab",
@@ -453,6 +476,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cycle-agent-next",
+            layer: "surface",
             keys: "Ctrl:Tab",
             group: "Agent",
             label: "Next agent",
@@ -461,6 +485,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cycle-agent-prev",
+            layer: "surface",
             keys: "Ctrl:Shift:Tab",
             group: "Agent",
             label: "Previous agent",
@@ -469,6 +494,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "close-agent",
+            layer: "surface",
             keys: "Ctrl:c",
             group: "Agent",
             label: "Close agent (press twice)",
@@ -514,6 +540,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "help",
+            layer: "global",
             keys: "Shift:?",
             group: "Help",
             label: "Keyboard shortcuts",
@@ -522,28 +549,44 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "surface:back-home",
+            layer: "global",
             keys: "Escape",
             group: "Navigation",
             label: "Back, else to Cockpit",
-            // stands down while Usage's By work is drilled: usage:back takes the press there
-            when: (ctx) => escapeNavigates(ctx) && usageBack(ctx) == null,
+            when: escapeNavigates,
             run: () => backOrHome(model),
         },
         {
+            // a hand-rolled dropdown (useEscapeClose) closes on its own Escape and returns focus itself, so the key
+            // goes to the page past every lower Escape. An overlay counted in modalOpen draws over the dropdown and
+            // keeps its Escape (the Final check viewer, the canvas window, the Resource Manager)
+            id: "overlay:escape-menu",
+            layer: "overlay",
+            keys: "Escape",
+            group: "Navigation",
+            label: "Close the open menu",
+            paletteHidden: true, // the menu closes on its own key; a palette row would close nothing
+            when: (ctx) => !ctx.modalOpen && !noEscapeMenuOpen(),
+            run: () => TO_PAGE,
+        },
+        {
             id: "boards:clear",
+            layer: "surface",
             keys: "Escape",
             group: "Boards",
             label: "Clear the board's selection or tool, else go back to the agent the board was opened from",
+            // a ModalShell closes on its own Escape, which surface:back-home yields to as well
             when: (ctx) =>
                 navigateStrict(ctx) &&
                 ctx.surface === "boards" &&
                 globalStore.get(boardOwnsEscapeAtom) &&
-                !anyModalOpen() &&
-                noEscapeMenuOpen(),
-            run: () => runBoardEscape(),
+                !anyModalOpen(),
+            // with nothing registered to clear, never past it to surface:back-home: the board owns this press
+            run: () => (runBoardEscape() ? undefined : TO_PAGE),
         },
         {
             id: "usage:back",
+            layer: "surface",
             keys: "Escape",
             group: "Navigation",
             label: "Back to the scope, else All usage",
@@ -551,7 +594,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             run: (ctx) => {
                 const step = usageBack(ctx);
                 if (step == null) {
-                    return false;
+                    return TO_PAGE; // never past it to surface:back-home: this press was the Back step's
                 }
                 globalStore.set(usageWorkScopeAtom, step.scope);
                 globalStore.set(usageWorkItemAtom, step.item);
@@ -566,15 +609,14 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
 // the global set, so they hold whatever the surface mounts. Esc and Enter stay the composer's while it has focus: Esc
 // there stops the agent, as on the Agent surface.
 function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
-    const zoomed = (ctx: KeyContext) => navigateStrict(ctx) && zoomedOnCockpit(ctx) != null;
     // with no tab to step to the key does nothing, and never cycles surfaces
     const step =
         (delta: number) =>
-        (ctx: KeyContext): boolean | void => {
+        (ctx: KeyContext): typeof TO_PAGE | void => {
             const id = zoomedOnCockpit(ctx);
             const key = id != null ? stepTab(globalStore.get(workspaceAtom(id)), delta) : null;
             if (key == null) {
-                return false;
+                return TO_PAGE;
             }
             activateWorkspaceTab(id, key);
             setWorkspaceCollapsed(id, false);
@@ -582,34 +624,38 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
     return [
         {
             id: "cockpit:zoom-back",
+            layer: "view",
             keys: "Escape",
             group: "Cockpit",
             label: "Back to all sessions",
-            when: (ctx) => zoomed(ctx) && noEscapeMenuOpen(),
+            when: zoomKeys,
             run: () => globalStore.set(cockpitZoomAtom, null),
         },
         {
             id: "cockpit:zoom-tab-prev",
+            layer: "pane",
             keys: "[",
             group: "Cockpit",
             label: "Previous tab in the session's pane",
-            when: zoomed,
+            when: zoomKeys,
             run: step(-1),
         },
         {
             id: "cockpit:zoom-tab-next",
+            layer: "pane",
             keys: "]",
             group: "Cockpit",
             label: "Next tab in the session's pane",
-            when: zoomed,
+            when: zoomKeys,
             run: step(1),
         },
         {
             id: "cockpit:zoom-pane",
+            layer: "pane",
             keys: "d",
             group: "Cockpit",
             label: "Collapse or restore the session's pane",
-            when: zoomed,
+            when: zoomKeys,
             // no pane to collapse: the key passes on
             run: (ctx) => {
                 const id = zoomedOnCockpit(ctx);
@@ -620,11 +666,13 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "cockpit:zoom-open",
+            layer: "view",
             keys: "Enter",
             group: "Cockpit",
             label: "Open the zoomed session on the Agent surface",
-            when: zoomed,
-            // a focused button's Enter is its own press (the answer bar's options, a pane tab)
+            when: zoomKeys,
+            // a focused button's Enter is its own press (the answer bar's options, a pane tab). Nothing lower claims
+            // Enter under the zoom: the grid's cockpit:open is the board's, which the zoom replaces
             run: (ctx) => {
                 const id = zoomedOnCockpit(ctx);
                 if (id == null || document.activeElement?.tagName === "BUTTON") {
@@ -662,13 +710,14 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
     const activate = (): void | boolean => {
         const c = globalStore.get(listNavAtom);
         if (c?.activate == null) {
-            return false; // no primary action for this surface — let Enter pass through
+            return false; // no primary action for this surface, and no lower layer claims Enter: the page gets it
         }
         c.activate();
     };
     return [
         {
             id: "list:next-j",
+            layer: "surface",
             keys: "j",
             group: "Navigation",
             label: "Next item",
@@ -678,6 +727,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:prev-k",
+            layer: "surface",
             keys: "k",
             group: "Navigation",
             label: "Previous item",
@@ -687,6 +737,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:next",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Navigation",
             label: "Next item",
@@ -696,6 +747,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:prev",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Navigation",
             label: "Previous item",
@@ -705,6 +757,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:activate",
+            layer: "surface",
             keys: "Enter",
             group: "Navigation",
             label: "Open / activate item",
@@ -714,6 +767,7 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "list:peek",
+            layer: "surface",
             keys: "Space",
             group: "Navigation",
             label: "Peek the item in the avatar popup",
@@ -740,11 +794,18 @@ export function buildListNavBindings(model: AgentsViewModel): Binding[] {
 // graph chord and the surface's own keys are registered from different call sites and a second copy of this
 // predicate is how the two become different chords wearing the same keys.
 const onJarvis = (ctx: KeyContext) => ctx.surface === "jarvis" && !ctx.editable && !ctx.modalOpen;
+// the peek is an overlay over the whole Stage: acting behind it would change a surface the user cannot
+// see. Only its own toggle stays live (the peek also closes on Escape, which it owns while open).
+const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeekOpenAtom);
+// Hub's pane keys. A plan menu or a dropdown open over the Stage has the keyboard, so the pane's keys stand down
+// for it (no binding of either claims these keys, so this is the pane's own domain, not a neighbour's)
+const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
 
 export function buildJarvisGraphBindings(): Binding[] {
     return [
         {
             id: "jarvis:graph-peek",
+            layer: "surface",
             keys: "Shift:g",
             group: "Hub",
             label: "Graph peek (Esc closes)",
@@ -755,16 +816,15 @@ export function buildJarvisGraphBindings(): Binding[] {
 }
 
 export function buildJarvisBindings(): Binding[] {
-    // the peek is an overlay over the whole Stage: acting behind it would change a surface the user cannot
-    // see. Only its own toggle stays live (the peek also closes on Escape, which it owns while open).
-    const onStage = (ctx: KeyContext) => onJarvis(ctx) && !globalStore.get(graphPeekOpenAtom);
-    // a pane key that acted consumes the key; one with nothing to act on passes it
-    const passUnless = (acted: boolean): false | void => (acted ? undefined : false);
-    const onPane = (ctx: KeyContext) => onStage(ctx) && globalStore.get(trackerMenuAtom) == null && noEscapeMenuOpen();
+    // a pane key that acted consumes the key; one with nothing to act on hands it to the page, never to surface:next's
+    // [ ] below
+    const passUnless = (acted: boolean): typeof TO_PAGE | void => (acted ? undefined : TO_PAGE);
 
-    // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else
+    // an open status or stage menu sits above the sidebar: Escape closes the menu and nothing else. A dropdown over it
+    // keeps its own Escape, and shares its layer with overlay:escape-menu, so it stands down for it here
     const trackerMenuEscape: Binding = {
         id: "jarvis:close-tracker-menu",
+        layer: "overlay",
         keys: "Escape",
         group: "Hub",
         label: "Close the plan menu",
@@ -777,6 +837,7 @@ export function buildJarvisBindings(): Binding[] {
         ...buildJarvisGraphBindings(),
         {
             id: "jarvis:new-run",
+            layer: "surface",
             keys: "r",
             group: "Hub",
             label: "New run",
@@ -785,6 +846,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:new-initiative",
+            layer: "surface",
             keys: "Shift:n",
             group: "Hub",
             label: "New initiative",
@@ -793,6 +855,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:check-jira",
+            layer: "surface",
             keys: "Shift:c",
             group: "Hub",
             label: "Check Jira for my tickets",
@@ -801,6 +864,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:work-on",
+            layer: "surface",
             keys: "w",
             group: "Hub",
             label: "Work on the initiative under the cursor, or go to its open agent",
@@ -809,6 +873,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:chunk-up",
+            layer: "surface",
             keys: "Alt:ArrowUp",
             group: "Hub",
             label: "Move the chunk up within its stage",
@@ -817,6 +882,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:chunk-down",
+            layer: "surface",
             keys: "Alt:ArrowDown",
             group: "Hub",
             label: "Move the chunk down within its stage",
@@ -825,6 +891,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:filter",
+            layer: "surface",
             keys: "/",
             group: "Hub",
             label: "Filter the Brief",
@@ -841,6 +908,7 @@ export function buildJarvisBindings(): Binding[] {
         // to act on. Not while a plan menu is open, which has the keyboard
         {
             id: "jarvis:pane-prev",
+            layer: "pane",
             keys: "[",
             group: "Hub",
             label: "Previous tab in Hub's pane",
@@ -849,6 +917,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-next",
+            layer: "pane",
             keys: "]",
             group: "Hub",
             label: "Next tab in Hub's pane",
@@ -857,6 +926,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-close",
+            layer: "pane",
             keys: "x",
             group: "Hub",
             label: "Close the shown tab in Hub's pane",
@@ -865,6 +935,7 @@ export function buildJarvisBindings(): Binding[] {
         },
         {
             id: "jarvis:pane-toggle",
+            layer: "pane",
             keys: "d",
             group: "Hub",
             label: "Collapse or restore Hub's pane",
@@ -876,7 +947,7 @@ export function buildJarvisBindings(): Binding[] {
 
 // Cockpit-grid triage keys. The rich cockpit surface handles these itself (usecockpitkeyboard.ts) —
 // they need live cursor + layout state (the board's tiles, the Idle line) that the registry has no clean
-// hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns false
+// hold on. Registered here purely so the ONE cheat sheet (Shift+?) documents them: `run` returns TO_PAGE
 // so the dispatcher never consumes the key — it passes through to the surface's own onKeyDown. This is
 // the single source of truth for these keys' documentation (the old hand-written help overlay is gone).
 // While a session is zoomed the zoom's own keys (buildCockpitZoomBindings) hold d and Enter instead, and Space
@@ -891,6 +962,7 @@ export function buildCockpitBindings(): Binding[] {
             (globalStore.get(cockpitZoomAtom) != null) === zoomed;
     const doc = (id: string, keys: string, label: string, zoomed = false): Binding => ({
         id,
+        layer: "surface",
         keys,
         group: "Cockpit",
         label,
@@ -898,7 +970,7 @@ export function buildCockpitBindings(): Binding[] {
         // documentation-only, so a palette row would be a dead button: run() deliberately performs
         // nothing, and the surface's own onKeyDown never sees a click. The cheat sheet still lists them.
         paletteHidden: true,
-        run: () => false, // never consume — usecockpitkeyboard.ts performs the action
+        run: () => TO_PAGE, // never consume — usecockpitkeyboard.ts performs the action
     });
     return [
         doc(
@@ -1034,12 +1106,10 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // the Terminal view's canvas center marks in place; the Rendered view's Canvas tab is a list that marks in the
     // canvas window, so the two get their own [ ] and m
     const inCanvasCenter = (ctx: KeyContext) => inCanvas(ctx) && !rendered();
-    const boardReady = (ctx: KeyContext) =>
-        inCanvasCenter(ctx) && !canvas()!.marking && paneState(canvas()!) === "board";
+    const boardReady = (ctx: KeyContext) => inCanvasCenter(ctx) && canvasSteps(model);
     // agentNav stands down under the open window, whose own keys take over there
     // with no boards listed, m would open the window on a board that is not there
-    const listReady = (ctx: KeyContext) =>
-        inCanvas(ctx) && rendered() && paneState(canvas()!) === "board" && canvas()!.boards.length > 0;
+    const listReady = (ctx: KeyContext) => inCanvas(ctx) && rendered() && canvasSteps(model);
     const focusId = () => globalStore.get(model.focusIdAtom);
     // the focused agent when the center can show it Rendered; a subagent interior wins over Rendered
     const renderableId = (): string | null => {
@@ -1138,12 +1208,12 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     return [
         {
             id: "subagent:back",
+            layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Back to parent agent",
-            // fires regardless of editable to preserve the old always-on Escape; mutually exclusive
-            // with agent:back below (both guarded on focusSubagentAtom), so no key conflict. Still
-            // yields to an open modal — the dialog owns Escape, and this dispatcher runs on window
+            // fires regardless of editable to preserve the old always-on Escape; it sits a layer over agent:back, which
+            // it wins. Still yields to an open modal — the dialog owns Escape, and this dispatcher runs on window
             // capture, so without the guard it would consume the key and the dialog would never close.
             // A tree row's rename box owns it for the same reason, and needs saying separately: every
             // other Escape here is gated on !editable, which would exclude a focused input on its own,
@@ -1153,32 +1223,31 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) =>
                 ctx.surface === "agent" &&
                 !ctx.modalOpen &&
-                !codePeekFocused() &&
                 globalStore.get(renamingRowAtom) == null &&
-                noEscapeMenuOpen() &&
                 globalStore.get(focusSubagentAtom) != null,
             run: () => globalStore.set(focusSubagentAtom, null),
         },
         {
             // guarded as subagent:back is, so Esc in an open row rename or modal is theirs
             id: "shelltask:back",
+            layer: "view",
             keys: "Escape",
             group: "Agent",
             label: "Close the shell task output peek",
             when: (ctx) =>
                 ctx.surface === "agent" &&
                 !ctx.modalOpen &&
-                !codePeekFocused() &&
                 globalStore.get(renamingRowAtom) == null &&
-                noEscapeMenuOpen() &&
                 globalStore.get(shellTaskPeekAtom) != null,
             run: () => globalStore.set(shellTaskPeekAtom, null),
         },
         {
             // Esc in the terminal interrupts the agent, so the peek takes the key only while focus is inside its
-            // card (codePeekFocusedAtom). It is not gated on editable: the card's Monaco textarea is editable. The
-            // Escapes around it stand down for it, so it is the one claim on the key then.
+            // card (codePeekFocusedAtom). It is not gated on editable: the card's Monaco textarea is editable. Every
+            // other Agent Escape sits in a lower layer. A dropdown over it keeps its own Escape, and shares its layer
+            // with overlay:escape-menu, so it stands down for it here
             id: "codepeek:close",
+            layer: "overlay",
             keys: "Escape",
             group: "Agent",
             label: "Close the code peek",
@@ -1187,6 +1256,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "codepeek:open",
+            layer: "overlay",
             keys: "Enter",
             group: "Agent",
             label: "Open the peeked file in Code",
@@ -1197,17 +1267,12 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:back",
+            layer: "surface",
             keys: "Escape",
             group: "Agent",
             label: "Back, else to Cockpit (or exit fullscreen)",
-            when: (ctx) =>
-                agentNavStrict(ctx) &&
-                noEscapeMenuOpen() &&
-                !codePeekFocused() &&
-                globalStore.get(focusSubagentAtom) == null &&
-                globalStore.get(shellTaskPeekAtom) == null &&
-                shown() == null &&
-                graphFocusKey() == null,
+            // a shown brainstorm, canvas or judge has no back from its top: Esc there stays on the agent
+            when: (ctx) => agentNavStrict(ctx) && shown() == null,
             run: () => {
                 if (globalStore.get(terminalFullscreenAtom)) {
                     globalStore.set(terminalFullscreenAtom, false);
@@ -1218,48 +1283,49 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             // the Run tab's Graph in Focus: Esc returns to Lanes and stops there, and the next Esc is agent:back's.
-            // Guarded as agent:back is, so a focused field keeps its own Esc; agent:back stands down meanwhile
+            // Strict, so a focused field keeps its own Esc; agent:back sits a layer under it
             id: "agent:graph-lanes",
+            layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Run tab Graph: from Focus back to Lanes",
             when: (ctx) =>
                 agentNavStrict(ctx) &&
-                noEscapeMenuOpen() &&
-                !codePeekFocused() &&
+                // a subagent interior or a shell task's peek draws over the pane, and their view-layer Escape is
+                // the one that applies, which this layer cannot be ordered under
                 globalStore.get(focusSubagentAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) == null &&
-                shown() == null &&
                 graphFocusKey() != null,
             run: () => {
                 const key = graphFocusKey();
                 const id = focusId();
                 const tab = globalStore.get(workspaceAtom(id)).tabs.find((t) => tabKey(t) === key);
                 if (key == null || tab?.kind !== "run") {
-                    return false;
+                    return TO_PAGE; // never past it to agent:back: this press was the graph's
                 }
                 updateWorkspaceTab(id, key, { graph: toLanes(tab.graph) });
             },
         },
         {
             // agent:back stands down in brainstorm mode, so this is the pane's Escape: its back control, one level
-            // per press. Guarded as agent:back is, so a focused field keeps its own Esc (the answer box, a row's
-            // edit or rename, the builder-check answer, the mark note), as do an open modal and an escape menu
+            // per press. Strict, so a focused field keeps its own Esc (the answer box, a row's edit or rename, the
+            // builder-check answer, the mark note), as does an open modal
             id: "agent:brainstorm-back",
+            layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Back in the brainstorm: from the history or the design to the question",
             when: (ctx) =>
                 agentNavStrict(ctx) &&
-                noEscapeMenuOpen() &&
-                !codePeekFocused() &&
+                // a subagent interior or a shell task's peek draws over the pane, and their view-layer Escape is
+                // the one that applies, which this layer cannot be ordered under
                 globalStore.get(focusSubagentAtom) == null &&
                 globalStore.get(shellTaskPeekAtom) == null &&
                 paneStep() != null,
             run: () => {
                 const step = paneStep();
                 if (step == null) {
-                    return false;
+                    return TO_PAGE; // never past it to agent:back: this press was the pane's
                 }
                 if (step === "history") {
                     openBrainstormHistory(focusId(), false);
@@ -1270,6 +1336,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:prev",
+            layer: "surface",
             keys: "ArrowLeft",
             group: "Agent",
             label: "Previous agent",
@@ -1278,39 +1345,46 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:next",
+            layer: "surface",
             keys: "ArrowRight",
             group: "Agent",
             label: "Next agent",
             when: agentNav,
             run: () => step(1),
         },
-        // in the check's review j and k move its decisions and ↑ ↓ stand down; ← → and Ctrl+Tab still move agents
+        // in the check's review j and k move its decisions (the pane-layer review keys win them) and ↑ ↓ stand down;
+        // ← → and Ctrl+Tab still move agents
         {
             id: "agent:prev-k",
+            layer: "surface",
             keys: "k",
             group: "Agent",
             label: "Previous agent",
-            when: (ctx) => agentNav(ctx) && !inReview(ctx),
+            when: agentNav,
             run: () => step(-1),
         },
         {
             id: "agent:next-j",
+            layer: "surface",
             keys: "j",
             group: "Agent",
             label: "Next agent",
-            when: (ctx) => agentNav(ctx) && !inReview(ctx),
+            when: agentNav,
             run: () => step(1),
         },
         {
             id: "agent:prev-up",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Agent",
             label: "Previous agent",
+            // own domain, not a neighbour's: the review moves its cursor with j and k only, and nothing claims ↑ ↓ there
             when: (ctx) => agentNav(ctx) && !inReview(ctx),
             run: () => step(-1),
         },
         {
             id: "agent:next-down",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Agent",
             label: "Next agent",
@@ -1319,6 +1393,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-next",
+            layer: "pane",
             keys: "j",
             group: "Agent",
             label: "Next decision in the check's review",
@@ -1327,6 +1402,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-prev",
+            layer: "pane",
             keys: "k",
             group: "Agent",
             label: "Previous decision in the check's review",
@@ -1335,21 +1411,24 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-open",
+            layer: "pane",
             keys: "Enter",
             group: "Agent",
             label: "Open or close the decision",
-            when: (ctx) => !codePeekFocused() && inReview(ctx),
-            // a focused button's Enter is its own press
+            when: inReview,
+            // a focused button's Enter is its own press. Never past it to the Rendered ask dock's agent:ask-submit,
+            // which is live under the Brainstorm tab
             run: () => {
                 const row = reviewRow();
                 if (row == null || document.activeElement?.tagName === "BUTTON") {
-                    return false;
+                    return TO_PAGE;
                 }
                 toggleReviewRow(focusId(), row.id);
             },
         },
         {
             id: "agent:brainstorm-review-keep",
+            layer: "pane",
             keys: "y",
             group: "Agent",
             label: "Keep the review's change (confirm a guess)",
@@ -1361,6 +1440,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-review-restore",
+            layer: "pane",
             keys: "u",
             group: "Agent",
             label: "Put mine back in the review",
@@ -1369,6 +1449,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:toggle-rail",
+            layer: "surface",
             keys: "d",
             group: "Agent",
             label: "Toggle agent rail",
@@ -1380,6 +1461,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // with no tab open there is no pane, so the key passes on
             id: "agent:toggle-workspace",
+            layer: "pane",
             keys: "d",
             group: "Agent",
             label: "Collapse or restore the workspace pane",
@@ -1391,6 +1473,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         {
             // Shift+N/P/W match the Diff surface's keys for the same actions; the Changes tab walks every file's hunks
             id: "agent:changes-next",
+            layer: "pane",
             keys: "Shift:n",
             group: "Agent",
             label: "Next change",
@@ -1400,6 +1483,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:changes-prev",
+            layer: "pane",
             keys: "Shift:p",
             group: "Agent",
             label: "Previous change",
@@ -1408,6 +1492,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:changes-whitespace",
+            layer: "pane",
             keys: "Shift:w",
             group: "Agent",
             label: "Ignore whitespace",
@@ -1416,6 +1501,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:fullscreen",
+            layer: "view",
             keys: "f",
             group: "Agent",
             label: "Toggle terminal fullscreen",
@@ -1424,6 +1510,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:toggle-view",
+            layer: "view",
             keys: "v",
             group: "Agent",
             label: "Toggle Terminal / Rendered",
@@ -1440,18 +1527,18 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         // the band owns the in-flight lock and the error, so a digit presses its button; only the focused agent's
         // rendered view is mounted, so the band in the DOM is that agent's. With no band, the digit answers the ask
-        // dock, since the dispatcher never falls through to a second binding on the same key
+        // dock. A shown Brainstorm tab's or kickoff's answer row claims its digit a layer above. Nothing below claims a
+        // digit on this surface, so a decline reaches the page
         ...Array.from(
             { length: 9 },
             (_, i): Binding => ({
                 id: `agent:permission-choice-${i + 1}`,
+                layer: "view",
                 keys: String(i + 1),
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                // a shown Brainstorm tab's answer row claims its digit, as a shown kickoff's answer does
-                when: (ctx) =>
-                    nav(ctx) && !ctx.editable && !(inBrainstorm(ctx) && pickable() > i) && !(kickoffOptions() > i),
+                when: (ctx) => nav(ctx) && !ctx.editable,
                 run: () => {
                     const button = document.querySelector<HTMLButtonElement>(
                         `[data-permission-band] [data-permission-choice="${i}"]`
@@ -1468,12 +1555,14 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ),
         {
             id: "agent:ask-submit",
+            layer: "view",
             keys: "Enter",
             group: "Agent",
             label: "Send the answer to the agent's question",
             paletteHidden: true,
-            when: (ctx) => nav(ctx) && !ctx.editable && !codePeekFocused(),
-            // Enter on a button outside the dock is that button's own press
+            when: (ctx) => nav(ctx) && !ctx.editable,
+            // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on the Agent
+            // surface, so a decline reaches the page
             run: () => {
                 const asker = renderedAsker();
                 const active = document.activeElement;
@@ -1492,6 +1581,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:review",
+            layer: "surface",
             keys: "r",
             group: "Agent",
             label: "Review",
@@ -1514,6 +1604,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // editor muscle memory, and is not a key a TUI's text input consumes. Deliberately NOT
             // gated on !editable — same shape as close-agent's Ctrl+C, which stays live in the terminal.
             id: "agent:fullscreen-chord",
+            layer: "view",
             keys: "F11",
             group: "Agent",
             // named apart from agent:fullscreen's "Toggle terminal fullscreen" so the cheat sheet does
@@ -1525,6 +1616,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:return-nav",
+            layer: "view",
             keys: "Shift:Escape",
             group: "Agent",
             label: "Return focus to nav",
@@ -1540,6 +1632,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         // shown, so with both tabs in the Rendered pane b and c switch between them
         {
             id: "agent:canvas-open",
+            layer: "view",
             keys: "c",
             group: "Agent",
             label: "Show the agent's canvas",
@@ -1548,6 +1641,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-close",
+            layer: "view",
             keys: "c",
             group: "Agent",
             label: "Close the canvas",
@@ -1556,6 +1650,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-open",
+            layer: "view",
             keys: "b",
             group: "Agent",
             label: "Show the agent's brainstorm",
@@ -1564,6 +1659,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-close",
+            layer: "view",
             keys: "b",
             group: "Agent",
             label: "Close the brainstorm",
@@ -1578,6 +1674,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             // never shows its canvas, and in Rendered the chord shows the Brainstorm tab from the Canvas tab. With
             // none it flips Terminal / Rendered, so the composer has the same door back
             id: "agent:view-chord",
+            layer: "view",
             keys: "Ctrl:Shift:b",
             group: "Agent",
             label: "Switch the terminal with the agent's brainstorm, canvas, judge or Rendered view (works inside the terminal)",
@@ -1605,6 +1702,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:brainstorm-window",
+            layer: "pane",
             keys: "o",
             group: "Agent",
             label: "Open the question's or the review part's mockups in the canvas window",
@@ -1617,10 +1715,12 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 openBrainstormBoard(focusId(), t.canvas, t.board);
             },
         },
-        // a digit focuses its answer row, so Enter, the row's own key, sends it
+        // a digit focuses its answer row, so Enter, the row's own key, sends it. An answer's digit with no row drawn does
+        // nothing, never past it to the permission prompt's digit a layer below
         ...OPTION_KEYS.map(
             (key, i): Binding => ({
                 id: `agent:brainstorm-option-${key}`,
+                layer: "pane",
                 keys: key,
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the brainstorm's question`,
@@ -1631,7 +1731,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                         `[data-brainstorm-pane] [data-brainstorm-option="${i}"]`
                     );
                     if (row == null) {
-                        return false;
+                        return TO_PAGE;
                     }
                     row.focus();
                 },
@@ -1641,6 +1741,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ...OPTION_KEYS.map(
             (key, i): Binding => ({
                 id: `agent:kickoff-option-${key}`,
+                layer: "pane",
                 keys: key,
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the kickoff's question`,
@@ -1649,7 +1750,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 run: () => {
                     const row = document.querySelector<HTMLElement>(`[data-kickoff-tab] [data-kickoff-option="${i}"]`);
                     if (row == null) {
-                        return false;
+                        return TO_PAGE;
                     }
                     row.focus();
                 },
@@ -1657,6 +1758,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         ),
         {
             id: "agent:canvas-prev",
+            layer: "pane",
             keys: "[",
             group: "Agent",
             label: "Previous board",
@@ -1665,6 +1767,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-next",
+            layer: "pane",
             keys: "]",
             group: "Agent",
             label: "Next board",
@@ -1673,6 +1776,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:mark-start",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Mark parts of the board",
@@ -1681,6 +1785,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:mark-stop",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Stop marking",
@@ -1689,6 +1794,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-prev",
+            layer: "pane",
             keys: "[",
             group: "Agent",
             label: "Previous board",
@@ -1697,6 +1803,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-next",
+            layer: "pane",
             keys: "]",
             group: "Agent",
             label: "Next board",
@@ -1705,6 +1812,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "agent:canvas-list-mark",
+            layer: "pane",
             keys: "m",
             group: "Agent",
             label: "Mark part of the board in the canvas window",
@@ -1719,6 +1827,7 @@ export function buildSessionsBindings(): Binding[] {
     return [
         {
             id: "sessions:search",
+            layer: "surface",
             keys: "/",
             group: "Sessions",
             label: "Search sessions",
@@ -1761,6 +1870,7 @@ export function buildFilesBindings(): Binding[] {
     return [
         {
             id: "files:filter",
+            layer: "surface",
             keys: "/",
             group: "Diff",
             label: "Filter history",
@@ -1777,6 +1887,7 @@ export function buildFilesBindings(): Binding[] {
             // Shift:g, not bare "g": g is the leader key for the surface chords, and a bare letter
             // that shadows a leader can never fire. The footer shows it as "⇧G".
             id: "files:toggle-graph",
+            layer: "surface",
             keys: "Shift:g",
             group: "Diff",
             label: "Toggle graph",
@@ -1787,6 +1898,7 @@ export function buildFilesBindings(): Binding[] {
             // Shift:d, not bare "d" — bare letters on this surface sit next to the g leader and "/"
             // and would shadow future chords.
             id: "files:toggle-split",
+            layer: "surface",
             keys: "Shift:d",
             group: "Diff",
             label: "Split / unified",
@@ -1800,6 +1912,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-whitespace",
+            layer: "surface",
             keys: "Shift:w",
             group: "Diff",
             label: "Ignore whitespace",
@@ -1808,6 +1921,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:swap-refs",
+            layer: "surface",
             keys: "Shift:s",
             group: "Diff",
             label: "Swap compare refs",
@@ -1826,6 +1940,7 @@ export function buildFilesBindings(): Binding[] {
             // claiming either as a leader here would cost that on this surface. Monaco is asked where
             // the next hunk is rather than told — it computed the diff that is on screen.
             id: "files:next-change",
+            layer: "surface",
             keys: "Shift:n",
             group: "Diff",
             label: "Next change",
@@ -1835,6 +1950,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:prev-change",
+            layer: "surface",
             keys: "Shift:p",
             group: "Diff",
             label: "Previous change",
@@ -1843,6 +1959,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-reviewed",
+            layer: "surface",
             keys: "v",
             group: "Diff",
             label: "Mark file reviewed",
@@ -1853,6 +1970,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // n / p open without marking: v is the key that marks and moves on
             id: "files:next-file",
+            layer: "surface",
             keys: "n",
             group: "Diff",
             label: "Next file",
@@ -1861,6 +1979,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:prev-file",
+            layer: "surface",
             keys: "p",
             group: "Diff",
             label: "Previous file",
@@ -1870,6 +1989,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // with focus in the diff editor, `m` is the editor's own action (diffcommentlayer.ts)
             id: "files:comment",
+            layer: "surface",
             keys: "m",
             group: "Diff",
             label: "Comment on lines",
@@ -1879,6 +1999,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:send-comments",
+            layer: "surface",
             keys: "Shift:Enter",
             group: "Diff",
             label: "Send comments",
@@ -1888,6 +2009,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:toggle-history",
+            layer: "surface",
             keys: "Shift:h",
             group: "Diff",
             label: "Collapse / expand history",
@@ -1903,20 +2025,22 @@ export function buildFilesBindings(): Binding[] {
             },
         },
         {
-            // Escape's order on this surface: clear filters, else leave compare, else go home. The
-            // three guards are mutually exclusive by construction (this one requires filters active
-            // and compare off), which is what keeps assertNoConflicts passing.
+            // Escape's order on this surface: leave compare, else clear filters, else go home. This one and
+            // files:exit-compare share a layer, so they stay exclusive (filters only show in history); going home
+            // is a layer below both
             id: "files:clear-filters",
+            layer: "surface",
             keys: "Escape",
             group: "Diff",
             label: "Clear filters",
-            when: (ctx) => filtering(ctx) && noEscapeMenuOpen(),
+            when: filtering,
             run: () => clearHistoryFilters(),
         },
         {
             // The mockup's footer says "g h" for top-of-history, but g h is already the chord for
             // Cockpit (home) in GO_TARGETS. g g is free and is the vim idiom for "top".
             id: "files:top",
+            layer: "surface",
             keys: "g g",
             group: "Diff",
             label: "Top of history",
@@ -1931,6 +2055,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:compare",
+            layer: "surface",
             keys: "c",
             group: "Diff",
             label: "Compare refs",
@@ -1946,6 +2071,7 @@ export function buildFilesBindings(): Binding[] {
         {
             // same key, second meaning: inside compare, c reopens the ref pair rather than re-entering
             id: "files:change-refs",
+            layer: "surface",
             keys: "c",
             group: "Diff",
             label: "Change compare refs",
@@ -1960,6 +2086,7 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:refresh",
+            layer: "surface",
             keys: "r",
             group: "Diff",
             // Both columns, which is why this is no longer "Refresh changes": the change list polls
@@ -1979,14 +2106,16 @@ export function buildFilesBindings(): Binding[] {
         },
         {
             id: "files:exit-compare",
+            layer: "surface",
             keys: "Escape",
             group: "Diff",
             label: "Back to history",
-            when: (ctx) => inCompare(ctx) && noEscapeMenuOpen(),
+            when: inCompare,
             run: () => leaveCompare(),
         },
         {
             id: "files:switch-side",
+            layer: "surface",
             keys: "Tab",
             group: "Diff",
             label: "Switch compare side",
@@ -2039,6 +2168,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         // search on its Files scope whenever this surface is active.
         {
             id: "code:back",
+            layer: "surface",
             keys: "Alt:ArrowLeft",
             group: "Code",
             label: "Back",
@@ -2050,6 +2180,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:forward",
+            layer: "surface",
             keys: "Alt:ArrowRight",
             group: "Code",
             label: "Forward",
@@ -2060,6 +2191,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:refresh",
+            layer: "surface",
             keys: "r",
             group: "Code",
             label: "Refresh the file index",
@@ -2070,6 +2202,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:diff",
+            layer: "surface",
             keys: "d",
             group: "Code",
             label: "Cycle the diff: HEAD, branch base, off (git repo)",
@@ -2084,6 +2217,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:blame",
+            layer: "surface",
             keys: "b",
             group: "Code",
             label: "Toggle the blame column (switches to Source)",
@@ -2097,6 +2231,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:comment",
+            layer: "surface",
             keys: "Alt:m",
             group: "Code",
             label: "Comment on the selection (switches to Source)",
@@ -2106,6 +2241,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:send-review",
+            layer: "surface",
             keys: "Alt:Shift:m",
             group: "Code",
             label: "Send the review",
@@ -2120,6 +2256,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:save",
+            layer: "surface",
             keys: "Ctrl:s",
             group: "Code",
             label: "Save the open file",
@@ -2135,6 +2272,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-next",
+            layer: "surface",
             keys: "j",
             group: "Code",
             label: "Next file or folder",
@@ -2143,6 +2281,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-prev",
+            layer: "surface",
             keys: "k",
             group: "Code",
             label: "Previous file or folder",
@@ -2151,6 +2290,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-next-arrow",
+            layer: "surface",
             keys: "ArrowDown",
             group: "Code",
             label: "Next file or folder",
@@ -2159,6 +2299,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-prev-arrow",
+            layer: "surface",
             keys: "ArrowUp",
             group: "Code",
             label: "Previous file or folder",
@@ -2167,6 +2308,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-collapse",
+            layer: "surface",
             keys: "ArrowLeft",
             group: "Code",
             label: "Collapse folder",
@@ -2175,6 +2317,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-expand",
+            layer: "surface",
             keys: "ArrowRight",
             group: "Code",
             label: "Expand folder",
@@ -2183,6 +2326,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:tree-activate",
+            layer: "surface",
             keys: "Enter",
             group: "Code",
             label: "Open file / toggle folder",
@@ -2191,6 +2335,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:new-file",
+            layer: "surface",
             keys: "n",
             group: "Code",
             label: "New file in the cursor's directory",
@@ -2199,6 +2344,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:new-folder",
+            layer: "surface",
             keys: "Shift:n",
             group: "Code",
             label: "New folder in the cursor's directory",
@@ -2207,6 +2353,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:rename",
+            layer: "surface",
             keys: "F2",
             group: "Code",
             label: "Rename the cursor row",
@@ -2221,6 +2368,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:delete",
+            layer: "surface",
             keys: "Delete",
             group: "Code",
             label: "Delete the cursor row",
@@ -2236,6 +2384,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:search",
+            layer: "surface",
             keys: "Ctrl:Shift:f",
             group: "Code",
             label: "Search file contents",
@@ -2255,6 +2404,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         // where they are pressed — hence the surface gate rather than !editable.
         {
             id: "code:definition",
+            layer: "surface",
             keys: "F12",
             group: "Code",
             label: "Go to the definition of the word at the caret",
@@ -2273,6 +2423,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:references",
+            layer: "surface",
             keys: "Shift:F12",
             group: "Code",
             label: "Find references to the word at the caret",
@@ -2288,6 +2439,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:symbols",
+            layer: "surface",
             keys: "Ctrl:Shift:o",
             group: "Code",
             label: "Go to a symbol in the open file",
@@ -2299,6 +2451,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:focus-tree",
+            layer: "surface",
             keys: "Alt:t",
             group: "Code",
             label: "Focus the file tree",
@@ -2317,6 +2470,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
         },
         {
             id: "code:focus-editor",
+            layer: "surface",
             keys: "Alt:e",
             group: "Code",
             label: "Focus the editor",
@@ -2343,6 +2497,7 @@ export function buildMemoryBindings(): Binding[] {
     const on = (ctx: KeyContext) => ctx.surface === "setup" && !ctx.editable && !ctx.modalOpen;
     const bind = (id: string, keys: string, label: string, run: () => void | boolean): Binding => ({
         id: `memory:${id}`,
+        layer: "surface",
         keys,
         group: "Setup · Memory",
         label,
@@ -2376,6 +2531,7 @@ export function buildFinalShotsBindings(handlers: {
     const open = () => globalStore.get(finalShotsViewerOpenAtom);
     const bind = (id: string, keys: string, label: string, run: () => void): Binding => ({
         id: `final-shots:${id}`,
+        layer: "overlay",
         keys,
         group: "Final check viewer",
         label,
@@ -2410,6 +2566,7 @@ export function buildCanvasWindowBindings(escape: () => void): Binding[] {
     const markable = (ctx: KeyContext) => ready(ctx) && !getCanvas(id()!)!.all;
     const bind = (name: string, keys: string, label: string, when: Binding["when"], run: () => void): Binding => ({
         id: `canvas-window:${name}`,
+        layer: "overlay",
         keys,
         group: "Canvas window",
         label,
@@ -2450,6 +2607,7 @@ export function buildResMonBindings(model: AgentsViewModel): Binding[] {
     const views = () => globalStore.get(resmonViewsAtom);
     const bind = (id: string, keys: string, label: string, run: () => void): Binding => ({
         id: `resmon:${id}`,
+        layer: "overlay",
         keys,
         group: "Resource Manager",
         label,

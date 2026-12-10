@@ -116,6 +116,7 @@ describe("commandRows", () => {
     const bind = (over: Partial<Binding> & Pick<Binding, "id" | "label">): Binding => ({
         keys: "",
         group: "Global",
+        layer: "global",
         run: vi.fn(),
         ...over,
     });
@@ -184,7 +185,7 @@ describe("commandRows", () => {
 describe("startRows", () => {
     it("takes a Global binding's chord and opens its window after closing", () => {
         const rows = startRows(
-            [{ id: "new-agent", keys: "Ctrl:n", group: "Global", label: "New agent", run: () => {} }],
+            [{ id: "new-agent", keys: "Ctrl:n", group: "Global", label: "New agent", layer: "global", run: () => {} }],
             null,
             {},
             deps

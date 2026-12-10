@@ -1,7 +1,7 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Binding, KeyContext } from "@/app/store/keybindings/types";
+import { TO_PAGE, type Binding, type KeyContext } from "@/app/store/keybindings/types";
 import { describe, expect, it, vi } from "vitest";
 import { THEMES } from "@/app/view/agents/themes";
 import {
@@ -16,6 +16,7 @@ import {
 
 const bind = (over: Partial<Binding> & Pick<Binding, "id" | "keys" | "label">): Binding => ({
     group: "Global",
+    layer: "global",
     run: () => {},
     ...over,
 });
@@ -109,6 +110,22 @@ describe("buildCommandItems", () => {
     it("returns the binding's own result from run, so a caller can tell it did not act", () => {
         const items = buildCommandItems([bind({ id: "noop", keys: "z", label: "No-op", run: () => false })], ctx);
         expect(items[0].run()).toBe(false);
+    });
+
+    it("reports a binding that hands its key to the page as having done nothing", () => {
+        const items = buildCommandItems([bind({ id: "doc", keys: "z", label: "Doc", run: () => TO_PAGE })], ctx);
+        expect(items[0].run()).toBe(false);
+    });
+
+    it("omits a binding shadowed on its key by a higher layer", () => {
+        const items = buildCommandItems(
+            [
+                bind({ id: "low", keys: "x", label: "Low", layer: "surface" }),
+                bind({ id: "high", keys: "x", label: "High", layer: "view" }),
+            ],
+            ctx
+        );
+        expect(items.map((i) => i.key)).toEqual(["high"]);
     });
 });
 

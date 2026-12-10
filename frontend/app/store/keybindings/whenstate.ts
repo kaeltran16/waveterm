@@ -55,26 +55,26 @@ export const whenVersionAtom = atom(0) as PrimitiveAtom<number>;
 // shared helper (e.g. onStage, inCompare, inTree) — audited against every `globalStore.get(...)` call
 // site in that file and cross-checked by the completeness test described above.
 export const PREDICATE_ATOMS: Atom<unknown>[] = [
-    compareOnAtom, // buildFilesBindings: on/inCompare/inHistory/filtering, surface:back-home
-    historyFiltersAtom, // buildFilesBindings: filtering, surface:back-home
-    graphPeekOpenAtom, // buildJarvisBindings: onStage, surface:back-home
+    compareOnAtom, // buildFilesBindings: on/inCompare/inHistory/filtering, and escapeNavigates off Diff
+    historyFiltersAtom, // buildFilesBindings: filtering
+    graphPeekOpenAtom, // onStage (Hub and surface:next/prev), escapeNavigates
     chunkMoveAtom, // buildJarvisBindings: jarvis:chunk-up / jarvis:chunk-down
-    trackerMenuAtom, // buildJarvisBindings: jarvis:close-tracker-menu, jarvis:pane-*, surface:back-home
-    autonomyPanelOpenAtom, // surface:back-home
-    petPeekOpenAtom, // surface:back-home
-    dagModalStateAtom, // surface:back-home
-    escapeMenusOpenAtom, // surface:back-home
+    trackerMenuAtom, // jarvis:close-tracker-menu, onPane (Hub and surface:next/prev)
+    autonomyPanelOpenAtom, // escapeNavigates
+    petPeekOpenAtom, // escapeNavigates
+    dagModalStateAtom, // escapeNavigates
+    escapeMenusOpenAtom, // overlay:escape-menu, and the overlay Escapes and pane keys that stand down for it
     codeTreeFocusedAtom, // buildCodeBindings: inTree
     listNavAtom, // buildListNavBindings: active
     renamingRowAtom, // buildAgentBindings: subagent:back, shelltask:back
-    focusSubagentAtom, // buildAgentBindings: subagent:back, agent:back, agent:brainstorm-back
-    shellTaskPeekAtom, // buildAgentBindings: shelltask:back, agent:back, agent:brainstorm-back
-    codePeekFocusedAtom, // buildAgentBindings: codepeek:open/close, and the Escapes and Enter they take over from
-    usageLensAtom, // usage:back, and surface:back-home stands down to it
-    usageWorkScopeAtom, // usage:back, surface:back-home
-    usageWorkItemAtom, // usage:back, surface:back-home
-    boardOwnsEscapeAtom, // boards:clear, and surface:back-home stands down to it
-    cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and surface:next/prev stand down to them
+    focusSubagentAtom, // buildAgentBindings: subagent:back, agent:graph-lanes, agent:brainstorm-back
+    shellTaskPeekAtom, // buildAgentBindings: shelltask:back, agent:graph-lanes, agent:brainstorm-back
+    codePeekFocusedAtom, // buildAgentBindings: codepeek:open/close
+    usageLensAtom, // usage:back
+    usageWorkScopeAtom, // usage:back
+    usageWorkItemAtom, // usage:back
+    boardOwnsEscapeAtom, // boards:clear
+    cockpitZoomAtom, // buildCockpitBindings, the cockpit:zoom-* keys, and surface:next/prev
 ];
 
 function bumpWhenVersion() {

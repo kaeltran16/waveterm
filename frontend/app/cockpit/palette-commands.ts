@@ -6,7 +6,8 @@
 // that runs it. Before this module the palette hand-wrote eleven commands, duplicating a slice of the
 // registry's labels and showing no chords at all.
 
-import type { Binding, KeyContext, SurfaceKey } from "@/app/store/keybindings/types";
+import { availableBindings } from "@/app/store/keybindings/matcher";
+import { TO_PAGE, type Binding, type KeyContext, type SurfaceKey } from "@/app/store/keybindings/types";
 import { THEMES } from "@/app/view/agents/themes";
 import type { DrillId } from "./palette-scope";
 
@@ -43,11 +44,8 @@ function chordRank(keys: string): number {
 
 export function buildCommandItems(bindings: Binding[], ctx: KeyContext): CommandItem[] {
     const byLabel = new Map<string, Binding>();
-    for (const b of bindings) {
+    for (const b of availableBindings(bindings, ctx)) {
         if (b.paletteHidden) {
-            continue;
-        }
-        if (b.when != null && !b.when(ctx)) {
             continue;
         }
         const prev = byLabel.get(b.label);
@@ -61,7 +59,10 @@ export function buildCommandItems(bindings: Binding[], ctx: KeyContext): Command
         keys: b.keys,
         group: b.group,
         ...(b.destructive ? { destructive: true } : {}),
-        run: () => b.run(ctx),
+        run: () => {
+            const result = b.run(ctx);
+            return result === TO_PAGE ? false : result;
+        },
     }));
 }
 
