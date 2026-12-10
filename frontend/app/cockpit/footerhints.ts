@@ -40,6 +40,7 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:fullscreen-chord"], keys: "F11", label: "full" }, // reachable in the terminal
         { ids: ["agent:canvas-open"], glyph: "c", label: "canvas" }, // terminal mode with a canvas
         { ids: ["agent:brainstorm-open"], glyph: "b", label: "brainstorm" }, // terminal mode with a brainstorm
+        { ids: ["agent:judge-open"], glyph: "⇧J", label: "judge" }, // with a judge not shown
         { ids: ["agent:back", "agent:brainstorm-back"], glyph: "esc", label: "back" },
         { ids: ["cycle-agent-next", "cycle-agent-prev"], keys: "Ctrl:Tab", label: "cycle" },
         { ids: ["agent:return-nav"], keys: "Shift:Escape", label: "leave" }, // editable-only via its binding
@@ -48,6 +49,7 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
         { ids: ["agent:mark-stop"], glyph: "m", label: "stop marking" },
         { ids: ["agent:canvas-close"], glyph: "c", label: "terminal" },
         { ids: ["agent:brainstorm-close"], glyph: "b", label: "terminal" },
+        { ids: ["agent:judge-close"], glyph: "⇧J", label: "terminal" },
         { ids: ["agent:canvas-prev", "agent:canvas-next"], glyph: "[ ]", label: "board" },
         { ids: ["agent:mark-start"], glyph: "m", label: "mark" },
     ],

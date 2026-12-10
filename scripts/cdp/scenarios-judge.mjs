@@ -1,6 +1,6 @@
 // The /judge views (.superpowers/design/mini-judge, and the verdict as edits in .superpowers/design/judge-verdict):
 // judge-working (the Judging board), judge-verdict (the C3-PlanDiff, C3-Disagrees and C3-NoEdits boards),
-// judge-terminal (the Judge view over the Terminal center) and judge-card (the cards in the Rendered transcript, the
+// judge-terminal (the Judge view over the Terminal center, opened and closed by Shift+J in either view) and judge-card (the cards in the Rendered transcript, the
 // Main and C3-Card boards). One fixture claude agent each (RBS_KIT, no brainstorm). The judge's records come from a judgelist stub on TabRpcClient, as scenarios-brainstorm-judge.mjs stubs
 // brainstormjudgestop; a step changes them and publishes the real judge:update for the agent's block, which is what
 // re-lists them. judgesend, judgestart and agentprompt are recorded and answered in the page, since no judge runs. A verdict landing
@@ -668,6 +668,28 @@ const pressed = (h) =>
     h.ev(`[...(${SWITCH}?.querySelectorAll("button") ?? [])].find((x) => x.getAttribute("aria-pressed") === "true")?.innerText.trim() ?? null`);
 const terminalShown = (h, ctx) =>
     h.ev(`(() => { const t = document.querySelector('[data-agent-terminal="${ctx.agentId}"]'); return !!t && !t.classList.contains("hidden") && !t.classList.contains("invisible"); })()`);
+const judgeMode = (h, ctx) =>
+    agentPage(
+        h,
+        `const J = await mod("app/view/agents/judgestore.ts");
+        return globalStore.get(J.judgeModeAtom(${JSON.stringify(ctx.agentId)}));`
+    );
+
+// CDP's modifier bits: Ctrl 2, Shift 8
+const SHIFT = 8;
+const CTRL_SHIFT = 2 | SHIFT;
+// keys reach the surface's bindings only from outside a field, so each press starts from the surface itself
+async function pressKey(h, { key, code, keyCode, text, modifiers }) {
+    await h.ev(`(() => {
+        document.activeElement?.blur?.();
+        document.querySelector("[data-cockpit-surface-wrap]")?.focus();
+        return true;
+    })()`);
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key, code, text, windowsVirtualKeyCode: keyCode, modifiers });
+    await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
+}
+const SHIFT_J = { key: "J", code: "KeyJ", keyCode: 74, text: "J", modifiers: SHIFT };
+const CHORD = { key: "B", code: "KeyB", keyCode: 66, modifiers: CTRL_SHIFT };
 
 const judgeTerminal = judgeScenario("judge-terminal", async (h, ctx, step) => {
     await step("in Terminal a judge starting opens the Judge view in the center, with the header's Terminal | Judge switch on Judge", async () => {
@@ -726,6 +748,48 @@ const judgeTerminal = judgeScenario("judge-terminal", async (h, ctx, step) => {
         await stage(null);
         const unsent = { send: "Send to agent", note: "The agent has not seen this" };
         return [eq(landed, unsent) && staged === "j1" && eq(after, unsent), { landed, staged, after }];
+    });
+
+    await step("in Terminal Shift+J closes the Judge view back to the terminal, and Shift+J opens it again", async () => {
+        await pressKey(h, SHIFT_J);
+        const gone = await polishWaitFor(h, `${CENTER_JUDGE} == null`, WAIT_MS);
+        const term = await terminalShown(h, ctx);
+        const off = await pressed(h);
+        await pressKey(h, SHIFT_J);
+        const back = await polishWaitFor(h, `${CENTER_JUDGE} != null`, WAIT_MS);
+        const on = await pressed(h);
+        await h.shot(SHOT("judge-terminal", "shift-j"));
+        return [gone && term && off === "Terminal" && back && on === "Judge", { gone, terminal: term, off, back, on }];
+    });
+
+    // the pane as Terminal left it, which the flip must not change
+    let before = null;
+    await step("Ctrl+Shift+B with the Judge view on flips to Rendered without opening or closing the judge", async () => {
+        before = await ws(h, ctx);
+        await pressKey(h, CHORD);
+        const rendered = await polishWaitFor(h, `${RV} != null`, WAIT_MS);
+        await polishNap(LIST_SETTLE_MS);
+        const after = await ws(h, ctx);
+        const mode = await judgeMode(h, ctx);
+        const same = eq([after.tabs, after.active], [before.tabs, before.active]);
+        await h.shot(SHOT("judge-terminal", "chord-rendered"));
+        return [rendered && same && mode === "judge", { rendered, same, mode, before, after }];
+    });
+
+    // the verdict landing in Terminal opened the Judge tab for Rendered, so the flip shows it
+    await step("in Rendered Shift+J closes the Judge tab beside the transcript, and Shift+J opens it again", async () => {
+        const start = await ws(h, ctx);
+        await pressKey(h, SHIFT_J);
+        const closed = await polishWaitFor(h, `${PANE}?.querySelector("[data-judge-pane]") == null && ${RV} != null`, WAIT_MS);
+        const shut = await ws(h, ctx);
+        await pressKey(h, SHIFT_J);
+        const opened = await polishWaitFor(h, `${PANE}?.querySelector("[data-judge-pane]") != null && ${RV} != null`, WAIT_MS);
+        const end = await ws(h, ctx);
+        await h.shot(SHOT("judge-terminal", "shift-j-rendered"));
+        return [
+            start.active === "judge" && closed && !shut.tabs.includes("judge") && opened && end.active === "judge",
+            { start, closed, shut, opened, end },
+        ];
     });
 });
 

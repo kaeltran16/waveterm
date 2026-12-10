@@ -38,6 +38,7 @@ import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
+import { judgeRecordsAtom, setJudgeMode } from "@/app/view/agents/judgestore";
 import { railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
@@ -236,6 +237,15 @@ function rendered(): void {
     setModel(model.agentsAtom, [{ id, name: "Agent", blockId: "b1", state: "idle", agent: "claude" }]);
     globalStore.set(viewModeAtom(id), "rendered");
 }
+
+// the same agent showing the Terminal view, which it could flip to Rendered
+function renderableTerminal(): void {
+    rendered();
+    globalStore.set(viewModeAtom(id), "terminal");
+}
+
+// the focused agent's session has a judge to show
+const judged = () => setModel(judgeRecordsAtom(id), [{ id: "j1" }]);
 
 // the Rendered view of an agent asking a question, with its ask dock drawn
 function askingRendered(): void {
@@ -740,6 +750,97 @@ const ROWS: Row[] = [
         "agent:changes-whitespace",
     ],
     ["Terminal: v on an agent with no Rendered view", agent, "v", "page"],
+    [
+        "Terminal brainstorm center: v flips the view",
+        () => (renderableTerminal(), brainstorm(ASKING)),
+        "v",
+        "agent:toggle-view",
+    ],
+    [
+        "Terminal canvas center: v flips the view",
+        () => (renderableTerminal(), canvas(), setCanvasMode(id, "canvas", 1)),
+        "v",
+        "agent:toggle-view",
+    ],
+    [
+        "Terminal Judge view: v flips the view",
+        () => (renderableTerminal(), judged(), setJudgeMode(id, "judge")),
+        "v",
+        "agent:toggle-view",
+    ],
+
+    // Ctrl+Shift+B only flips Terminal / Rendered, from the xterm and the box too, whatever panes the agent has
+    [
+        "xterm with a brainstorm: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "xterm with a canvas: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), canvas(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "xterm with a judge: Ctrl+Shift+B flips the view",
+        () => (renderableTerminal(), judged(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a brainstorm: Ctrl+Shift+B flips the view",
+        () => (rendered(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a canvas: Ctrl+Shift+B flips the view",
+        () => (rendered(), canvas(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "box with a judge: Ctrl+Shift+B flips the view",
+        () => (rendered(), judged(), typing()),
+        "Ctrl:Shift:b",
+        "agent:view-chord",
+    ],
+    [
+        "a terminal with no Rendered view: Ctrl+Shift+B is the page's, though it has a brainstorm",
+        () => (agent(), brainstorm(ASKING, false), typing()),
+        "Ctrl:Shift:b",
+        "page",
+    ],
+
+    // Shift+J opens and closes the judge in the view the agent is in, off a field
+    [
+        "Terminal with a judge: Shift+J opens the Judge view",
+        () => (renderableTerminal(), judged()),
+        "Shift:j",
+        "agent:judge-open",
+    ],
+    [
+        "Terminal brainstorm center with a judge: Shift+J opens the Judge view over it",
+        () => (renderableTerminal(), brainstorm(ASKING), judged()),
+        "Shift:j",
+        "agent:judge-open",
+    ],
+    [
+        "Terminal Judge view: Shift+J closes it",
+        () => (renderableTerminal(), judged(), setJudgeMode(id, "judge")),
+        "Shift:j",
+        "agent:judge-close",
+    ],
+    ["Rendered with a judge: Shift+J opens the Judge tab", () => (rendered(), judged()), "Shift:j", "agent:judge-open"],
+    [
+        "Rendered Judge tab: Shift+J closes it",
+        () => (rendered(), judged(), openWorkspaceTab(id, { kind: "judge" })),
+        "Shift:j",
+        "agent:judge-close",
+    ],
+    ["Shift+J with no judge", renderableTerminal, "Shift:j", "page"],
+    ["box with a judge: Shift+J is text", () => (rendered(), judged(), typing()), "Shift:j", "page"],
     ["Terminal: r with nothing to review", agent, "r", "page"],
     ["a plain terminal: d has no rail", plainTerminal, "d", "page"],
 

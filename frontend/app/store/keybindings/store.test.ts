@@ -330,13 +330,6 @@ describe("keybinding conflict invariant", () => {
             expect([1, 2, 3, 4].map((k) => live(`agent:brainstorm-option-${k}`))).toEqual([true, true, true, false]);
             expect(live("agent:brainstorm-close")).toBe(true);
             expect(() => assertNoConflicts(all)).not.toThrow();
-            // the chord leaves too, and from the terminal it comes back
-            const chord = all.find((x) => x.id === "agent:view-chord")!;
-            chord.run(agentCtx);
-            expect(globalStore.get(brainstormAtom("a1"))!.mode).toBe("terminal");
-            expect(chord.when!({ ...agentCtx, editable: true })).toBe(true);
-            chord.run({ ...agentCtx, editable: true });
-            expect(globalStore.get(brainstormAtom("a1"))!.mode).toBe("brainstorm");
             // a typed answer keeps its digits: the dispatcher leaves an editable target alone
             expect(all.find((x) => x.id === "agent:brainstorm-option-1")!.when!({ ...agentCtx, editable: true })).toBe(
                 false

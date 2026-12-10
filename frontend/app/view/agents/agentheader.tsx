@@ -78,9 +78,6 @@ const CTX_TEXT: Record<"ok" | "warn" | "hot", string> = {
     hot: "text-error",
 };
 
-// the brainstorm/canvas switch's keys: its letter off the terminal, agent:view-chord from anywhere
-const viewKeys = (letter: string) => `${formatChordString(letter)} or ${formatChordString("Ctrl:Shift:b")}`;
-
 // shared compact icon-button (matches the rail-toggle's resting style)
 export const ICON_BTN =
     "cursor-pointer rounded-[7px] border border-edge-mid bg-surface-raised px-[9px] py-[6px] text-secondary";
@@ -263,9 +260,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
     // header's switch
     const centerTaken = !rendered && shown != null;
     const judged = useAtomValue(judgeRecordsAtom(agent.id)).length > 0;
-    // Ctrl+Shift+B goes to the pane when the agent has one, so then only v flips the view
-    const viewToggleKeys = brainstorm != null || canvas != null || judged ? formatChordString("v") : viewKeys("v");
-    const viewToggleTitle = `${rendered ? "Show the terminal" : "Show rendered"} (${viewToggleKeys})`;
+    const viewToggleTitle = `${rendered ? "Show the terminal" : "Show rendered"} (${formatChordString("v")} or ${formatChordString("Ctrl:Shift:b")})`;
     // in Rendered the rail is gone, so its checkout facts and the run's asks waiting on you read here
     const { facts, yours } = useHeaderFacts(model, agent, rendered);
     const docCount = useAtomValue(agentDocsAtom(agent.id)).length;
@@ -534,7 +529,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                         ariaLabel="Show terminal or brainstorm"
                         value={shown === "brainstorm" ? "brainstorm" : "terminal"}
                         options={[
-                            { key: "terminal", label: "Terminal", title: `Terminal (${viewKeys("b")})` },
+                            { key: "terminal", label: "Terminal", title: `Terminal (${formatChordString("b")})` },
                             {
                                 key: "brainstorm",
                                 label: (
@@ -549,7 +544,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                                         ) : null}
                                     </>
                                 ),
-                                title: `Brainstorm (${viewKeys("b")})`,
+                                title: `Brainstorm (${formatChordString("b")})`,
                             },
                         ]}
                         onChange={(m) => showPane(model, agent.id, "brainstorm", m === "brainstorm", Date.now())}
@@ -560,7 +555,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                         ariaLabel="Show terminal or canvas"
                         value={shown === "canvas" ? "canvas" : "terminal"}
                         options={[
-                            { key: "terminal", label: "Terminal", title: `Terminal (${viewKeys("c")})` },
+                            { key: "terminal", label: "Terminal", title: `Terminal (${formatChordString("c")})` },
                             {
                                 key: "canvas",
                                 label: (
@@ -574,7 +569,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                                         ) : null}
                                     </>
                                 ),
-                                title: `Canvas (${viewKeys("c")})`,
+                                title: `Canvas (${formatChordString("c")})`,
                             },
                         ]}
                         onChange={(m) => showPane(model, agent.id, "canvas", m === "canvas", Date.now())}
@@ -586,8 +581,8 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
                         ariaLabel="Show terminal or judge"
                         value={shown === "judge" ? "judge" : "terminal"}
                         options={[
-                            { key: "terminal", label: "Terminal" },
-                            { key: "judge", label: "Judge" },
+                            { key: "terminal", label: "Terminal", title: `Terminal (${formatChordString("Shift:j")})` },
+                            { key: "judge", label: "Judge", title: `Judge (${formatChordString("Shift:j")})` },
                         ]}
                         onChange={(m) => showPane(model, agent.id, "judge", m === "judge", Date.now())}
                     />
