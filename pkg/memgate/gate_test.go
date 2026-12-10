@@ -173,6 +173,33 @@ func TestTryAdmitOrWhyNamesHoldersLargestFirst(t *testing.T) {
 	}
 }
 
+// a tree the loop never read has no reading, so past its startup allowance a refusal still names it by its estimate,
+// not as holding nothing: on a slow machine a lead's claim outlived startupGrace and was listed at 0 GB
+func TestRefusalNamesAnUnreadHolderByItsEstimate(t *testing.T) {
+	newGate(t, 0)
+	k := Key{"c:\\a", RoleLead}
+	for range 3 {
+		Record(k, 2*gib)
+	}
+	start := time.Unix(1_000_000_000, 0)
+	clock := start
+	oldNow := now
+	now = func() time.Time { return clock }
+	t.Cleanup(func() { now = oldNow })
+	a := Admit(Request{Key: k, Tag: Tag{RunId: "run-a", Role: RoleLead}})
+	defer a.Release()
+	clock = start.Add(startupGrace + time.Second)
+
+	c, why := TryAdmitOrWhy(Request{Key: Key{"c:\\b", RoleWorker}, Tag: Tag{TabId: "tab-b", Role: RoleWorker}})
+	if c != nil || why == nil {
+		t.Fatalf("admitted onto no free memory: claim %v shortfall %v", c, why)
+	}
+	want := []Holder{{Tag: Tag{RunId: "run-a", Role: RoleLead}, Use: 2 * gib}}
+	if !slices.Equal(why.Holders, want) {
+		t.Fatalf("holders %+v, want %+v", why.Holders, want)
+	}
+}
+
 func TestTryAdmitOrWhyAdmitsAsTryAdmitDoes(t *testing.T) {
 	tests := []struct {
 		name    string
