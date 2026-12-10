@@ -105,16 +105,18 @@ Size each chunk and give it the workflow that fits:
 |---|---|
 | A design question to settle | A brainstorm worker: a worker with `arc:brainstorm` (below). Its spec feeds the run that builds it. |
 | A mockup to draw | A design worker: a worker with `arc:design`. Its canvas goes to the building run as `--prototype <canvas>`. |
-| A small change that needs no review: docs, config, a rename, a test-only fix, or a one-file fix whose check you run yourself | A quick run: `wsh runs start "<brief>" --effort <effort> --chunk "<label>"`. One worker does it on a branch of its own, with no review, Verify or Final, and never asks: it stops and says why in its report instead. It lands like any run, so it runs beside the initiative's other runs. |
+| An investigation, a measurement or a one-off job | A worker (`wsh agents start --file <brief>`) attached to the chunk; it reports what it found, and you plan the change from that. |
+| A small change whose proof is a check the worker runs itself (a test, a command, a typecheck), in one area, touching no shared contract and no UI | A quick run: `wsh runs start "<brief>" --effort <effort> --chunk "<label>"`. One worker does it on a branch of its own, with no review, Verify or Final, and never asks: it stops and says why in its report instead. It lands like any run, so it runs beside the initiative's other runs. |
 | A single change | A one-task plan file you write yourself, in the format `wsh jarvis dag submit --help` describes, started with `wsh runs start --plan <file> --autonomous --effort <effort> --chunk "<label>"`. A plan of 4 tasks or fewer takes the fast track: one light review, with task review, Verify and Final kept. Never send a single change as a bounded chunk's brief: its lead plans from scratch and it takes the full review, several times the fast track's time. |
-| Several small changes ready at once, each its own chunk | One plan file with a task per chunk, started under the first chunk's label; it stays on the fast track up to 4 tasks. Note on every other chunk that the run builds it, and tick each `done` when the run lands. |
+| Several small changes ready at once that share files, each its own chunk | One plan file with a task per chunk, started under the first chunk's label; it stays on the fast track up to 4 tasks. Note on every other chunk that the run builds it, and tick each `done` when the run lands. Small changes that share no files go as quick runs side by side instead. |
 | A bounded chunk | `wsh runs start "<brief>" --mode orchestrator --autonomous --effort <effort> --chunk "<label>"`. Its lead reads the code to plan and makes and records the design calls itself. |
 | A cross-cutting chunk | Your harness's own in-process fork (in Claude Code, a forked subagent that inherits your conversation) writes the spec at `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`; then `wsh runs start "<brief>" --mode orchestrator --spec <spec> --autonomous --effort <effort> --chunk "<label>"`. On pi, which has no such fork, it is a bounded chunk whose lead designs. |
 | Too small for a task of its own | Fold it into a neighbouring chunk's run, and note that on both chunks. |
 
-- **Quick runs only for what needs no review.** A change with behaviour risk takes the fast track, which keeps
-  task review, Verify and Final at a small run's cost. A run without `--plan` is quick unless you pass
-  `--mode orchestrator`. When a quick run's report says it stopped short, plan the rest as a fast-track run.
+- **Quick runs when a check proves the change.** A change that touches a shared contract (a wshrpc type, a
+  generated file, a package others import) or UI takes the fast track, for its task review, Verify and Final.
+  A run without `--plan` is quick unless you pass `--mode orchestrator`. When a quick run's report says it
+  stopped short, plan the rest as a fast-track run.
 - **The brief** (a run's goal, a worker's task) says: the chunk's intent; the kickoff file's path, to read
   first and weigh every call against (its done line, non-goals and failure criteria); the runs whose reports
   bear on it, by id, to read with `wsh runs show <id>`; and that the lead decides the design calls itself and
