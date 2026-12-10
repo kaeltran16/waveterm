@@ -38,13 +38,15 @@ import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { docReviewAtom } from "@/app/view/agents/docreview";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
-import { railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
+import { railStateAtom, railVisibleAtom, terminalFullscreenAtom } from "@/app/view/agents/railstore";
 import { viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { usageLensAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
-import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState } from "@/app/view/agents/workspacemodel";
+import { changesPatchAtom } from "@/app/view/agents/workspacechangesstore";
+import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
 import {
     keyboardSideAtom,
     openWorkspaceTab,
@@ -256,10 +258,10 @@ function plainTerminal(): void {
     setModel(model.terminalsAtom, [{ id, state: "idle", kind: "terminal" }]);
 }
 
-function canvas(ready = true, boards = 2): void {
-    attachCanvas(id, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
+function canvas(ready = true, boards = 2, agentId = id): void {
+    attachCanvas(agentId, { topic: "t", dir: "/p/.superpowers/design/t", projectDir: "/p" }, 0);
     if (ready) {
-        updateCanvas(id, (s) => ({
+        updateCanvas(agentId, (s) => ({
             ...s,
             status: "ready",
             boards: [
@@ -303,6 +305,16 @@ const ASKING: BrainstormFile = {
     check: null,
     run: null,
 } as BrainstormFile;
+
+// the same question with a mockup for each answer, which o opens in the canvas window
+const ASKING_MOCKUPS: BrainstormFile = {
+    ...ASKING,
+    canvas: "oncall-canvas",
+    question: {
+        ...ASKING.question!,
+        options: ["Rail.dc.html", "Strip.dc.html"].map((board, i) => ({ label: `a${i}`, detail: "", boards: [board] })),
+    },
+};
 
 // the builder check's review: one change waiting on keep or put back, one new guess, one decision left as it was
 const CHECKED: BrainstormFile = {
@@ -355,9 +367,9 @@ const KICKOFF_FILE: BrainstormFile = {
     },
 } as BrainstormFile;
 
-function brainstorm(file: BrainstormFile, shown = true): void {
-    attachBrainstorm(id, { topic: "bs", cwd: "/p" }, 0);
-    updateBrainstorm(id, (s) => ({ ...s, file }));
+function brainstorm(file: BrainstormFile, shown = true, agentId = id): void {
+    attachBrainstorm(agentId, { topic: "bs", cwd: "/p" }, 0);
+    updateBrainstorm(agentId, (s) => ({ ...s, file }));
     if (shown) {
         setBrainstormMode(id, "brainstorm", 1);
     }
@@ -372,6 +384,12 @@ function renderedBrainstormTab(): void {
 function kickoff(): void {
     rendered();
     brainstorm(KICKOFF_FILE, false);
+    kickoffEffort();
+    openWorkspaceTab(id, { kind: "initiative", effortId: "e1" });
+}
+
+// the initiative whose kickoff is under way
+function kickoffEffort(): void {
     const effort = {
         otype: "effort",
         oid: "e1",
@@ -384,7 +402,6 @@ function kickoff(): void {
         autonomy: { state: "kickoff" },
     } as Effort;
     set(effortDetailAtom, new Map([["effort:e1", effort]]));
-    openWorkspaceTab(id, { kind: "initiative", effortId: "e1" });
 }
 
 function runGraph(mode: "lanes" | "focus"): void {
@@ -409,6 +426,66 @@ function zoom(tabs: boolean): void {
 }
 
 const zoomKey = () => `zoomed-${id}`;
+
+// the rows a tab key presses, inside its host's container: the Agent surface's (its Terminal center too) or the zoom's
+const AGENT_HOST = "[data-cockpit-surface-wrap]";
+const ZOOM_HOST = "[data-cockpit-surface]";
+const answerRow = (host = AGENT_HOST) => present(`${host} [data-brainstorm-pane] [data-brainstorm-option="0"]`);
+const kickoffRow = (host = AGENT_HOST) => present(`${host} [data-kickoff-tab] [data-kickoff-option="0"]`);
+
+// the zoom showing one of its session's tabs, which a user open gives the keyboard
+function zoomTab(tab: WorkspaceTab): void {
+    zoom(false);
+    openWorkspaceTab(zoomKey(), tab);
+}
+
+// the zoom's Brainstorm tab asking a question whose answers each have a mockup on the canvas
+function zoomBrainstorm(): void {
+    brainstorm(ASKING_MOCKUPS, false, zoomKey());
+    updateBrainstorm(zoomKey(), (s) => ({
+        ...s,
+        boards: ["Rail.dc.html", "Strip.dc.html"].map((name) => ({ name, x: 0, y: 0, w: 1440, h: 900 })),
+    }));
+    zoomTab({ kind: "brainstorm" });
+}
+
+function zoomKickoff(): void {
+    kickoffEffort();
+    brainstorm(KICKOFF_FILE, false, zoomKey());
+    zoomTab({ kind: "initiative", effortId: "e1" });
+}
+
+// a Changes tab with one hunk to walk, for the session whose patch is loaded
+function changesWithHunk(agentId: string): void {
+    set(railStateAtom, {
+        cwd: "/p",
+        branch: "main",
+        isRepo: true,
+        changes: { files: [{ path: "a.ts", status: "M", adds: 1, dels: 1 }], adds: 1, dels: 1 },
+        ref: "abc",
+    });
+    const patch = ["diff --git a/a.ts b/a.ts", "--- a/a.ts", "+++ b/a.ts", "@@ -3,1 +3,1 @@", "-old x", "+x"];
+    set(changesPatchAtom, { agentId, files: parseUnifiedDiff(patch.join("\n")), truncated: false, ignoreWs: false });
+}
+
+function zoomChanges(): void {
+    zoomTab({ kind: "changes", selected: null });
+    changesWithHunk(zoomKey());
+}
+
+function renderedChanges(): void {
+    rendered();
+    openWorkspaceTab(id, { kind: "changes", selected: null });
+    changesWithHunk(id);
+}
+
+// the Rendered Brainstorm tab in the builder check's review, its cursor on a decision
+function renderedReview(): void {
+    rendered();
+    brainstorm(CHECKED, false);
+    openWorkspaceTab(id, { kind: "brainstorm" });
+    setReviewCursor(id, "grain");
+}
 
 // which side has the keyboard: the left one (the transcript, Hub's index), or the pane a user open moved it to
 const left = () => setKeyboardSide(null);
@@ -435,6 +512,8 @@ function hub(opts: { peek?: boolean } = {}): void {
 }
 
 const hubTabs = () => openHubTab({ kind: "run", runId: "r1", view: "tasks" });
+const hubGraph = () =>
+    openHubTab({ kind: "run", runId: "r1", view: "graph", graph: { mode: "focus", focus: "t-7", trail: ["t-3"] } });
 
 function compare(): void {
     surface("files");
@@ -714,6 +793,23 @@ const ROWS: Row[] = [
     ],
     ["Hub: Enter opens the row", hub, "Enter", "list:activate"],
     ["Hub: j moves the cursor", hub, "j", "list:next-j"],
+    ["Hub with tabs, left side: j moves the cursor", () => (hub(), hubTabs()), "j", "list:next-j"],
+    ["Hub with tabs, left side: Enter opens the row", () => (hub(), hubTabs()), "Enter", "list:activate"],
+    ["Hub, pane side: j leaves the index alone", () => (hub(), hubTabs(), paneSide(HUB_PANE)), "j", "page"],
+    ["Hub, pane side: Enter leaves the index alone", () => (hub(), hubTabs(), paneSide(HUB_PANE)), "Enter", "page"],
+    [
+        "Hub, pane side: Shift+N is still a new initiative",
+        () => (hub(), hubTabs(), paneSide(HUB_PANE), present("[data-jarvis-new-initiative]")),
+        "Shift:n",
+        "jarvis:new-initiative",
+    ],
+    [
+        "Hub, Run graph in Focus, pane side: Escape returns to Lanes",
+        () => (hub(), hubGraph(), paneSide(HUB_PANE)),
+        "Escape",
+        "agent:graph-lanes",
+    ],
+    ["Hub, Run graph in Focus, left side: Escape goes home", () => (hub(), hubGraph()), "Escape", "surface:back-home"],
     ["Hub: Space with no peek is the page's", hub, "Space", "page"],
     ["Hub: Space peeks the row", () => hub({ peek: true }), "Space", "list:peek"],
     [
@@ -759,7 +855,9 @@ const ROWS: Row[] = [
     ["canvas list: c closes", () => renderedCanvasTab(), "c", "agent:canvas-close"],
     ["canvas list: d collapses the pane", () => renderedCanvasTab(), "d", "pane:toggle"],
     ["canvas list: f is fullscreen", () => renderedCanvasTab(), "f", "agent:fullscreen"],
-    ["canvas list, left side: Escape does not leave", () => (renderedCanvasTab(), left()), "Escape", "page"],
+    ["canvas list, left side: Escape goes back", () => (renderedCanvasTab(), left()), "Escape", "agent:back"],
+    ["canvas list, left side: j moves agents", () => (renderedCanvasTab(), left()), "j", "agent:next-j"],
+    ["canvas list, left side: m does nothing", () => (renderedCanvasTab(), left()), "m", "page"],
     ["canvas list, pane side: Escape returns the keyboard left", () => renderedCanvasTab(), "Escape", "pane:return"],
     ["canvas list with no boards: [ steps the pane's tabs", () => renderedCanvasTab(0), "[", "pane:prev"],
     ["canvas list with no boards: j does nothing, and does not move agents", () => renderedCanvasTab(0), "j", "page"],
@@ -850,7 +948,7 @@ const ROWS: Row[] = [
     // the brainstorm's question in the Terminal view
     [
         "brainstorm question: a digit picks the answer",
-        () => (agent(), brainstorm(ASKING), present('[data-brainstorm-pane] [data-brainstorm-option="0"]')),
+        () => (agent(), brainstorm(ASKING), answerRow()),
         "1",
         "agent:brainstorm-option-1",
     ],
@@ -895,7 +993,7 @@ const ROWS: Row[] = [
     // the brainstorm as the Rendered view's tab
     [
         "brainstorm tab: a digit picks the answer",
-        () => (renderedBrainstormTab(), present('[data-brainstorm-pane] [data-brainstorm-option="0"]')),
+        () => (renderedBrainstormTab(), answerRow()),
         "1",
         "agent:brainstorm-option-1",
     ],
@@ -906,11 +1004,74 @@ const ROWS: Row[] = [
         "page",
     ],
     [
-        "brainstorm tab: a digit past the answers presses the permission choice",
+        "brainstorm tab, pane side: a digit past the answers leaves the permission prompt alone",
         () => (renderedBrainstormTab(), permissionBand(3)),
         "4",
-        "agent:permission-choice-4",
+        "page",
     ],
+    [
+        "brainstorm tab, left side: the docked permission prompt takes the digit",
+        () => (renderedBrainstormTab(), left(), permissionBand(0), answerRow()),
+        "1",
+        "agent:permission-choice-1",
+    ],
+    [
+        "brainstorm tab, design open, left side: Escape goes back",
+        () => (renderedBrainstormTab(), openBrainstormDesign(id, true), left()),
+        "Escape",
+        "agent:back",
+    ],
+    [
+        "brainstorm review tab, pane side: Enter opens the decision",
+        renderedReview,
+        "Enter",
+        "agent:brainstorm-review-open",
+    ],
+    ["brainstorm review tab, pane side: j moves its cursor", renderedReview, "j", "agent:brainstorm-review-next"],
+    [
+        "brainstorm review tab, left side: Enter answers the ask dock",
+        () => (renderedReview(), left(), askingRendered()),
+        "Enter",
+        "agent:ask-submit",
+    ],
+    ["brainstorm review tab, left side: j moves agents", () => (renderedReview(), left()), "j", "agent:next-j"],
+
+    // the tab keys travel with the tab to the Cockpit zoom, on its pane side
+    [
+        "zoom, brainstorm tab: a digit picks the answer",
+        () => (zoomBrainstorm(), answerRow(ZOOM_HOST)),
+        "1",
+        "agent:brainstorm-option-1",
+    ],
+    ["zoom, brainstorm tab: o opens the mockups", zoomBrainstorm, "o", "agent:brainstorm-window"],
+    [
+        "zoom, brainstorm tab, left side: a digit does nothing",
+        () => (zoomBrainstorm(), left(), answerRow(ZOOM_HOST)),
+        "1",
+        "page",
+    ],
+    [
+        "zoom, canvas list: j walks the list",
+        () => (canvas(true, 2, zoomKey()), zoomTab({ kind: "canvas" })),
+        "j",
+        "agent:canvas-list-next",
+    ],
+    [
+        "zoom, canvas list: m marks in the window",
+        () => (canvas(true, 2, zoomKey()), zoomTab({ kind: "canvas" })),
+        "m",
+        "agent:canvas-list-mark",
+    ],
+    ["zoom, Changes tab, pane side: Shift+N steps the hunk", zoomChanges, "Shift:n", "agent:changes-next"],
+    ["zoom, Changes tab, left side: Shift+N does nothing", () => (zoomChanges(), left()), "Shift:n", "page"],
+    [
+        "zoom, kickoff: a digit picks the answer",
+        () => (zoomKickoff(), kickoffRow(ZOOM_HOST)),
+        "1",
+        "agent:kickoff-option-1",
+    ],
+    ["Rendered Changes tab, pane side: Shift+N steps the hunk", renderedChanges, "Shift:n", "agent:changes-next"],
+    ["Rendered Changes tab, left side: Shift+N does nothing", () => (renderedChanges(), left()), "Shift:n", "page"],
 
     // the builder check's review
     ["review: j moves the review cursor", () => (agent(), brainstorm(CHECKED)), "j", "agent:brainstorm-review-next"],
@@ -934,19 +1095,26 @@ const ROWS: Row[] = [
     ["review: u with no cursor row", () => (agent(), brainstorm(CHECKED)), "u", "page"],
 
     // the kickoff on the Initiative tab
-    [
-        "kickoff: a digit picks the answer",
-        () => (kickoff(), present('[data-kickoff-tab] [data-kickoff-option="0"]')),
-        "1",
-        "agent:kickoff-option-1",
-    ],
+    ["kickoff: a digit picks the answer", () => (kickoff(), kickoffRow()), "1", "agent:kickoff-option-1"],
     ["kickoff: an answer's digit with no row drawn", () => (kickoff(), permissionBand(0)), "1", "page"],
     [
-        "kickoff: a digit past the answers presses the permission choice",
+        "kickoff, pane side: a digit past the answers leaves the permission prompt alone",
         () => (kickoff(), permissionBand(3)),
         "4",
-        "agent:permission-choice-4",
+        "page",
     ],
+    [
+        "kickoff, left side: the docked permission prompt takes the digit",
+        () => (kickoff(), left(), permissionBand(0), kickoffRow()),
+        "1",
+        "agent:permission-choice-1",
+    ],
+
+    // the shown tab with no list: j k ↑ ↓ are the tab's on the pane side, and the tree's on the left
+    ...(["j", "k", "ArrowUp", "ArrowDown"] as const).map(
+        (key): Row => [`Rendered, pane side, no list: ${key} does nothing`, renderedTwoTabs, key, "page"]
+    ),
+    ["Rendered, left side: j moves agents", () => (renderedTwoTabs(), left()), "j", "agent:next-j"],
 
     // the code peek with focus in it
     [
@@ -1208,11 +1376,7 @@ const ROWS: Row[] = [
     ["review: ArrowUp stands down", () => (agent(), brainstorm(CHECKED)), "ArrowUp", "page"],
     [
         "brainstorm tab: a digit picks the answer over a permission prompt",
-        () => (
-            renderedBrainstormTab(),
-            permissionBand(0),
-            present('[data-brainstorm-pane] [data-brainstorm-option="0"]')
-        ),
+        () => (renderedBrainstormTab(), permissionBand(0), answerRow()),
         "1",
         "agent:brainstorm-option-1",
     ],
@@ -1224,7 +1388,7 @@ const ROWS: Row[] = [
     ],
     [
         "kickoff: a digit picks the answer over a permission prompt",
-        () => (kickoff(), permissionBand(0), present('[data-kickoff-tab] [data-kickoff-option="0"]')),
+        () => (kickoff(), permissionBand(0), kickoffRow()),
         "1",
         "agent:kickoff-option-1",
     ],
@@ -1261,6 +1425,10 @@ describe("dispatcher equivalence table", () => {
         doc.activeElement = null;
         detachBrainstorm(id);
         detachCanvas(id);
+        detachBrainstorm(zoomKey());
+        detachCanvas(zoomKey());
+        set(railStateAtom, null);
+        set(changesPatchAtom, null);
         globalStore.set(workspaceAtom(HUB_PANE) as PrimitiveAtom<WorkspaceState>, EMPTY_WORKSPACE);
         set(bindingsAtom, []);
         set(cockpitZoomAtom, null);

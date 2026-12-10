@@ -2675,14 +2675,18 @@ describe("Agent keys, stepping and toggles", () => {
             for (const n of [1, 2, 3, 4]) {
                 expect(claiming(String(n))).toEqual([`agent:brainstorm-option-${n}`]);
             }
-            expect(claiming("5")).toEqual(["agent:permission-choice-5"]);
+            // the permission prompt is docked under the transcript, so its digits are the left side's
+            expect(claiming("5")).toEqual([]);
             expect(claiming("d")).toEqual(["pane:toggle"]);
             expect(claiming("b")).toEqual(["agent:brainstorm-close"]);
             for (const key of ["a", "c"]) {
                 expect(claiming(key), key).toEqual([]);
             }
-            // the tab hidden behind another, or the pane collapsed: the digits go back to the permission prompt
+            // the tab hidden behind another, or the pane collapsed: the answer digits stand down, and from the left side
+            // the digits are the permission prompt's
             openWorkspaceTab("r", { kind: "changes", selected: null });
+            expect(claiming("1")).toEqual([]);
+            setKeyboardSide(null);
             expect(claiming("1")).toEqual(["agent:permission-choice-1"]);
             expect(claiming("d")).toEqual(["pane:toggle"]);
             setWorkspaceCollapsed("r", true);
@@ -2712,16 +2716,17 @@ describe("Agent keys, stepping and toggles", () => {
             }
         });
 
-        it("Esc steps back in the shown tab, else returns the keyboard left, where the tab is left alone", () => {
+        it("Esc steps back in the shown tab, else returns the keyboard left, where it is the transcript's back", () => {
             const { claiming } = rendered();
             attachBrainstorm("r", { topic: "bs", cwd: "/p" }, 0);
             updateBrainstorm("r", (s) => ({ ...s, file: asking(["A", "B"]) }));
             openWorkspaceTab("r", { kind: "brainstorm" });
             expect(claiming("Escape")).toEqual(["pane:return"]);
             setKeyboardSide(null);
-            expect(claiming("Escape")).toEqual([]);
-            setKeyboardSide("r");
+            expect(claiming("Escape")).toEqual(["agent:back"]);
             openBrainstormDesign("r", true);
+            expect(claiming("Escape")).toEqual(["agent:back"]);
+            setKeyboardSide("r");
             expect(claiming("Escape")).toEqual(["agent:brainstorm-back"]);
             closeWorkspaceTab("r", "brainstorm");
             expect(claiming("Escape")).toEqual(["agent:back"]);

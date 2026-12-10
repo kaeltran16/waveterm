@@ -114,9 +114,16 @@ const QUESTION_SHOWN = `${BS_IN_TAB}?.querySelector("[data-brainstorm-question]"
 const rowControl = (label, attr) =>
     `[...(${BS_IN_TAB}?.querySelector("[data-brainstorm-history]")?.children ?? [])].find((r) => (r.querySelector(".font-mono")?.innerText ?? "").trim() === ${JSON.stringify(label)})?.querySelector("[${attr}]")`;
 
-// keys reach the surface's bindings only from outside a field
+// keys reach the surface's bindings only from outside a field, and the tab's Esc with the keyboard on the pane: l puts
+// it there first (nothing, once it is there)
 async function pressEscape(h) {
-    await h.ev(`(() => { document.activeElement?.blur?.(); document.querySelector("[data-cockpit-surface-wrap]")?.focus(); return true; })()`);
+    await h.ev(`(() => {
+        document.activeElement?.blur?.();
+        const wrap = document.querySelector("[data-cockpit-surface-wrap]");
+        wrap?.focus();
+        wrap?.dispatchEvent(new KeyboardEvent("keydown", { key: "l", code: "KeyL", bubbles: true, cancelable: true }));
+        return true;
+    })()`);
     await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: ESCAPE.key, code: ESCAPE.code, windowsVirtualKeyCode: ESCAPE.keyCode });
     await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: ESCAPE.key, code: ESCAPE.code, windowsVirtualKeyCode: ESCAPE.keyCode });
 }

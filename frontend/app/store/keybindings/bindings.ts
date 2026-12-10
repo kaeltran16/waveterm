@@ -56,6 +56,7 @@ import {
     setMarking,
     stepCanvasBoard,
     stepCanvasWindow,
+    type CanvasState,
 } from "@/app/view/agents/canvasstore";
 import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { sendPendingComments } from "@/app/view/agents/commentsend";
@@ -90,6 +91,7 @@ import {
     closeShownTab,
     keyboardSide,
     moveKeyboard,
+    onLeftSide,
     shownPaneHost,
     sideOf,
     stepPaneTab,
@@ -278,15 +280,14 @@ function selectListBoard(agentId: string, delta: number): void {
     }
 }
 
-// the focused agent's canvas can step its boards: loaded, and in Terminal not marking, or in the Rendered list with any
+// the focused agent's Terminal canvas center can step its boards: loaded and not marking
 function canvasSteps(model: AgentsViewModel): boolean {
-    const id = globalStore.get(model.focusIdAtom);
     const s = focusedCanvas(model);
-    if (id == null || s == null || paneState(s) !== "board") {
-        return false;
-    }
-    return rendersNow(model, id) ? s.boards.length > 0 : !s.marking;
+    return s != null && paneState(s) === "board" && !s.marking;
 }
+
+// the Canvas tab's Mockups list has boards to walk and mark
+const listSteps = (s: CanvasState): boolean => paneState(s) === "board" && s.boards.length > 0;
 
 // the session the Cockpit has zoomed, while the Cockpit shows: a zoom kept across a switch to another surface owns
 // none of that surface's keys
@@ -623,6 +624,9 @@ function buildCockpitZoomBindings(model: AgentsViewModel): Binding[] {
     ];
 }
 
+// the brainstorm a key acts on, and the container (PANE_HOST_DOM) whose drawn rows it presses
+type ShownBrainstorm = { agentId: string; s: BrainstormState; scope: string };
+
 // a brainstorm tab's back step, as its back control takes it: from the history or the design to the question
 function tabBrainstormStep(agentId: string, ws: WorkspaceState): "history" | "design" | null {
     const s = ws.collapsed || ws.active !== "brainstorm" ? null : globalStore.get(brainstormAtom(agentId));
@@ -647,6 +651,18 @@ function tabBackStep(model: AgentsViewModel, ctx: KeyContext): "agent:graph-lane
 const PANE_HOST_DOM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]" } as const;
 const PANE_DOM = "[data-workspace-pane]";
 
+// the shown pane past the pane keys' guards: a field and a modal keep their keys, and on Hub its graph peek, a plan menu
+// and a dropdown do
+function paneHostFor(model: AgentsViewModel, ctx: KeyContext): PaneHost | null {
+    return navigateStrict(ctx) && (ctx.surface !== "jarvis" || onPane(ctx)) ? shownPaneHost(model, ctx.surface) : null;
+}
+
+// the shown pane while it has the keyboard: a tab's keys act on it from whichever host draws the tab
+function paneSideHost(model: AgentsViewModel, ctx: KeyContext): PaneHost | null {
+    const host = paneHostFor(model, ctx);
+    return host != null && keyboardSide(model, ctx.surface) === "pane" ? host : null;
+}
+
 // a control focused in the side being left would keep its Enter: focus goes to the host, or on Hub just lets go
 function releaseFocus(host: PaneHost, leaving: KeyboardSide): void {
     const active = globalThis.document?.activeElement as HTMLElement | null;
@@ -670,9 +686,7 @@ function releaseFocus(host: PaneHost, leaving: KeyboardSide): void {
 // acting on the pane panehost.ts resolves. Registered with the global set, as the zoom's keys are, so they hold whichever
 // surface draws the pane. Each declines with false when it has nothing to act on
 function buildPaneBindings(model: AgentsViewModel): Binding[] {
-    // a field and a modal keep these keys, and on Hub its graph peek, a plan menu and a dropdown do
-    const hostFor = (ctx: KeyContext): PaneHost | null =>
-        navigateStrict(ctx) && (ctx.surface !== "jarvis" || onPane(ctx)) ? shownPaneHost(model, ctx.surface) : null;
+    const hostFor = (ctx: KeyContext): PaneHost | null => paneHostFor(model, ctx);
     const onSide = (ctx: KeyContext, side: KeyboardSide) =>
         hostFor(ctx) != null && keyboardSide(model, ctx.surface) === side;
     // l needs the pane open beside the left side: a collapsed pane or Hub's strip cannot take the keyboard
@@ -757,14 +771,15 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
 }
 
 // One shared set of list-cursor bindings for the plain master-detail surfaces. Active only when the
-// mounted surface has published a controller (listnav.ts) for itself and focus is not in a field.
+// mounted surface has published a controller (listnav.ts) for itself and focus is not in a field. Hub's list is its left
+// side, so the keys stand down while its pane has the keyboard.
 export function buildListNavBindings(model: AgentsViewModel): Binding[] {
     const active = (ctx: KeyContext): boolean => {
         if (ctx.editable || ctx.modalOpen) {
             return false;
         }
         const c = globalStore.get(listNavAtom);
-        return c != null && c.surface === ctx.surface;
+        return c != null && c.surface === ctx.surface && onLeftSide(model, ctx);
     };
     const rowPeek = () => globalStore.get(listNavAtom)?.peekTarget?.() ?? null;
     const move = (delta: number) => {
@@ -1044,38 +1059,71 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     const brainstorm = () => focusedBrainstorm(model);
     const shown = () => focusedShown(model);
     const inBrainstorm = (ctx: KeyContext) => agentNav(ctx) && shown() === "brainstorm";
+    // the pane's shown tab while the keyboard is on the pane, on whichever host draws it. scope is the host's container,
+    // so a key presses the row that host draws, not the hidden Agent surface's copy of the same tab
+    const agentTab = (ctx: KeyContext): { agentId: string; ws: WorkspaceState; scope: string } | null => {
+        const host = paneSideHost(model, ctx);
+        if (host == null || host.kind === "hub") {
+            return null;
+        }
+        return {
+            agentId: host.paneKey,
+            ws: globalStore.get(workspaceAtom(host.paneKey)),
+            scope: PANE_HOST_DOM[host.kind],
+        };
+    };
+    // the brainstorm the tab keys act on: the pane's Brainstorm tab on the pane side (a kickoff shows on its Initiative
+    // tab instead), or the Terminal view's center, which is not the pane and has no side
+    const brainstormAt = (ctx: KeyContext): ShownBrainstorm | null => {
+        const tab = agentTab(ctx);
+        if (tab != null) {
+            const s = tab.ws.active === "brainstorm" ? globalStore.get(brainstormAtom(tab.agentId)) : null;
+            return s != null && s.file?.kickoff == null ? { agentId: tab.agentId, s, scope: tab.scope } : null;
+        }
+        const s = brainstorm();
+        return s != null && inBrainstorm(ctx) && !rendered()
+            ? { agentId: focusId()!, s, scope: PANE_HOST_DOM.agent }
+            : null;
+    };
     // the check's review fills the main area: j and k move its cursor instead of the agents, and y, u and Enter act
     // on the cursor row
-    const inReview = (ctx: KeyContext) => {
-        if (!inBrainstorm(ctx)) {
-            return false;
-        }
-        const s = brainstorm()!;
-        const f = shownBrainstormFile(s);
-        return f != null && paneView(s) === "check" && checkMain(f, s.designOpen) === "review";
+    const reviewAt = (ctx: KeyContext): ShownBrainstorm | null => {
+        const b = brainstormAt(ctx);
+        const f = shownBrainstormFile(b?.s);
+        return b != null && f != null && paneView(b.s) === "check" && checkMain(f, b.s.designOpen) === "review"
+            ? b
+            : null;
     };
-    const reviewRow = () => {
-        const s = brainstorm();
-        const f = shownBrainstormFile(s);
-        if (s == null || f == null || s.review.cursor == null) {
+    const inReview = (ctx: KeyContext) => reviewAt(ctx) != null;
+    const reviewRow = (b: ShownBrainstorm) => {
+        const f = shownBrainstormFile(b.s);
+        if (f == null || b.s.review.cursor == null) {
             return null;
         }
         const r = checkReview(f);
-        return [...r.changed, ...r.fresh].find((x) => x.id === s.review.cursor) ?? null;
+        return [...r.changed, ...r.fresh].find((x) => x.id === b.s.review.cursor) ?? null;
     };
-    const reviewIds = () => {
-        const f = shownBrainstormFile(brainstorm());
+    const reviewIds = (b: ShownBrainstorm) => {
+        const f = shownBrainstormFile(b.s);
         return f == null ? [] : checkReview(f).cursorIds;
+    };
+    const moveReview = (delta: 1 | -1) => (ctx: KeyContext) => {
+        const b = reviewAt(ctx);
+        if (b == null) {
+            return false;
+        }
+        moveReviewCursor(b.agentId, reviewIds(b), delta);
     };
     // the key picks for the row as its button does; with no row or no pick for it, or while the agent writes (the
     // row's buttons are locked then too), the key passes on
-    const pickReview = (pickFor: (row: ReviewRow) => PartPick | null) => {
-        if (shownBrainstormFile(brainstorm())?.working != null) {
+    const pickReview = (pickFor: (row: ReviewRow) => PartPick | null) => (ctx: KeyContext) => {
+        const b = reviewAt(ctx);
+        if (b == null || shownBrainstormFile(b.s)?.working != null) {
             return false;
         }
-        const row = reviewRow();
+        const row = reviewRow(b);
         const pick = row == null ? null : pickFor(row);
-        const agent = globalStore.get(model.agentsAtom).find((x) => x.id === focusId());
+        const agent = globalStore.get(model.agentsAtom).find((x) => x.id === b.agentId);
         if (row == null || pick == null || agent == null) {
             return false;
         }
@@ -1084,7 +1132,8 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // the board the shown brainstorm opens the canvas window on: the focused answer's, else the asked question's first
     // (the judge's wait included), or the review cursor's part's first. null in the design list, while the agent
     // writes, and under the narrow history. The window decides its tabs itself
-    const windowBoard = (s: BrainstormState, f: BrainstormFile): string | null => {
+    const windowBoard = (b: ShownBrainstorm, f: BrainstormFile): string | null => {
+        const s = b.s;
         const onCanvas = s.boards.map((b) => b.name);
         const pending = s.sent != null;
         const view = paneView(s);
@@ -1095,7 +1144,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                   ? mainView(f, s.designOpen, pending)
                   : null;
         if (main === "review") {
-            const row = reviewRow();
+            const row = reviewRow(b);
             return row == null ? null : partOpenBoard(f, row.id, onCanvas);
         }
         const asked = (main === "question" || main === "judging") && !s.historyOpen;
@@ -1110,17 +1159,13 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         const at = row?.getAttribute("data-brainstorm-option");
         return at == null ? null : Number(at);
     };
-    const windowTarget = (): { canvas: string; board: string } | null => {
-        const s = brainstorm();
-        const f = shownBrainstormFile(s);
-        const board = s != null && f?.canvas != null ? windowBoard(s, f) : null;
+    const windowTarget = (b: ShownBrainstorm | null): { canvas: string; board: string } | null => {
+        const f = shownBrainstormFile(b?.s);
+        const board = b != null && f?.canvas != null ? windowBoard(b, f) : null;
         return board == null ? null : { canvas: f!.canvas!, board };
     };
     // the asked question's options the pane draws, each picked by its digit
-    const pickable = () => {
-        const s = brainstorm();
-        return s == null ? 0 : pickableOptions(shownBrainstormFile(s), s);
-    };
+    const pickable = (b: ShownBrainstorm | null) => (b == null ? 0 : pickableOptions(shownBrainstormFile(b.s), b.s));
     // in Terminal an agent with a brainstorm never shows its canvas, so the canvas keys stand down for it there; in
     // Rendered its canvas is a tab of its own
     const canvas = () => (rendered() || brainstorm() == null ? focusedCanvas(model) : null);
@@ -1138,14 +1183,19 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
     // canvas window, so the two get their own walk ([ ] on the board, j k in the list) and m
     const inCanvasCenter = (ctx: KeyContext) => inCanvas(ctx) && !rendered();
     const boardReady = (ctx: KeyContext) => inCanvasCenter(ctx) && canvasSteps(model);
-    // agentNav stands down under the open window, whose own keys take over there
+    // the pane's Canvas tab, a drawn list (probing keeps it), on the pane side. It walks with j and k even with no boards
+    // in it, where they do nothing rather than reach the tree
+    const listAt = (ctx: KeyContext): { agentId: string; s: CanvasState } | null => {
+        const tab = agentTab(ctx);
+        const s = tab?.ws.active === "canvas" ? getCanvas(tab.agentId) : null;
+        return s != null && (paneState(s) === "board" || paneState(s) === "probing")
+            ? { agentId: tab!.agentId, s }
+            : null;
+    };
     // with no boards listed, m would open the window on a board that is not there
-    const listReady = (ctx: KeyContext) => inCanvas(ctx) && rendered() && canvasSteps(model);
-    // the drawn list (probing keeps it) walks with j and k even with no boards in it, where they do nothing rather
-    // than move agents
-    const listShown = (ctx: KeyContext) => {
-        const s = inCanvas(ctx) && rendered() ? focusedCanvas(model) : null;
-        return s != null && (paneState(s) === "board" || paneState(s) === "probing");
+    const listReady = (ctx: KeyContext) => {
+        const at = listAt(ctx);
+        return at != null && listSteps(at.s);
     };
     const focusId = () => globalStore.get(model.focusIdAtom);
     // the input i enters: the Rendered view's box, or the Terminal view's xterm
@@ -1168,40 +1218,31 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         const id = focusId();
         return id != null && rendersNow(model, id);
     };
-    // the Run tab's key while the pane beside the transcript shows its Graph in Focus, where Esc returns to Lanes
-    const graphFocusKey = (): string | null => {
-        const id = focusId();
-        return id != null && rendered() ? graphEscapeKey(globalStore.get(workspaceAtom(id))) : null;
+    // the session whose Changes tab the pane shows on the pane side. Strict (agentTab): a bare Shift+letter typed in a
+    // field is text
+    const changesAt = (ctx: KeyContext): string | null => {
+        const tab = agentTab(ctx);
+        return tab?.ws.active === "changes" ? tab.agentId : null;
     };
-    // the focused agent's open pane (not the strip) shows the Changes tab
-    const changesShown = (): string | null => {
-        const id = focusId();
-        if (id == null || !rendered()) {
-            return null;
-        }
-        const ws = globalStore.get(workspaceAtom(id));
-        return ws.active === "changes" && !ws.collapsed ? id : null;
-    };
-    // the asked kickoff question's answers a digit picks, while the open pane's shown Initiative tab holds the
-    // focused agent's kickoff
-    const kickoffOptions = (): number => {
-        const id = focusId();
-        if (id == null || !rendered()) {
-            return 0;
-        }
-        const ws = globalStore.get(workspaceAtom(id));
-        const tab = ws.collapsed ? undefined : ws.tabs.find((t) => tabKey(t) === ws.active);
+    const onChanges = (ctx: KeyContext) => changesAt(ctx) != null;
+    const stepChanges =
+        (dir: "next" | "previous") =>
+        (ctx: KeyContext): boolean | void => {
+            const id = changesAt(ctx);
+            if (id == null || !stepChangesHunk(id, dir)) {
+                return false;
+            }
+        };
+    // the asked kickoff question's answers a digit picks, while the pane's shown Initiative tab holds its session's
+    // kickoff, on the pane side
+    const kickoffOptions = (ctx: KeyContext): number => {
+        const at = agentTab(ctx);
+        const tab = at?.ws.tabs.find((t) => tabKey(t) === at.ws.active);
         const effort =
             tab?.kind === "initiative" ? globalStore.get(effortDetailAtom).get(`effort:${tab.effortId}`) : null;
-        return effort == null ? 0 : kickoffPickable(shownBrainstormFile(brainstorm()), effort);
-    };
-    // strict: a bare Shift+letter typed in a field is text, and the Terminal view's xterm is editable
-    const onChanges = (ctx: KeyContext) => agentNavStrict(ctx) && changesShown() != null;
-    const stepChanges = (dir: "next" | "previous") => (): boolean | void => {
-        const id = changesShown();
-        if (id == null || !stepChangesHunk(id, dir)) {
-            return false;
-        }
+        return effort == null
+            ? 0
+            : kickoffPickable(shownBrainstormFile(globalStore.get(brainstormAtom(at!.agentId))), effort);
     };
     const codePeekFocused = () => globalStore.get(codePeekFocusedAtom);
     // the Rendered view's ask dock draws only for an asking agent, and only the focused agent's view is mounted, so a
@@ -1235,16 +1276,23 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             selectAskQuestion(asker.id, next);
         }
     };
-    // the step the brainstorm's back control takes, which Esc takes too: the Rendered pane's tab, as tabBackStep names
-    // it, else the Terminal view's center
-    const paneStep = (ctx: KeyContext) => {
-        const host = shownPaneHost(model, ctx.surface);
-        if (host != null) {
-            const ws = globalStore.get(workspaceAtom(host.paneKey));
-            return tabBackStep(model, ctx) === "agent:brainstorm-back" ? tabBrainstormStep(host.paneKey, ws) : null;
-        }
+    // a subagent interior or a shell task's peek draws over the Agent surface's pane and center, and their view-layer
+    // Escape is the one that applies, which the pane layer cannot be ordered under. No other surface draws them
+    const noAgentOverlay = (ctx: KeyContext) =>
+        ctx.surface !== "agent" ||
+        (globalStore.get(focusSubagentAtom) == null && globalStore.get(shellTaskPeekAtom) == null);
+    // the step the brainstorm's back control takes, which Esc takes too: the pane's tab on the pane side, as tabBackStep
+    // names it, else the Terminal view's center
+    const paneStep = (ctx: KeyContext): { agentId: string; step: "history" | "design" } | null => {
+        const tab = agentTab(ctx);
         const s = brainstorm();
-        return s == null || shown() !== "brainstorm" ? null : paneBack(s, shownBrainstormFile(s));
+        const step =
+            tab != null
+                ? tabBrainstormStep(tab.agentId, tab.ws)
+                : s != null && agentNavStrict(ctx) && !rendered() && shown() === "brainstorm"
+                  ? paneBack(s, shownBrainstormFile(s))
+                  : null;
+        return step == null ? null : { agentId: tab?.agentId ?? focusId()!, step };
     };
     return [
         {
@@ -1315,8 +1363,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "Escape",
             group: "Agent",
             label: "Back, else to Cockpit (or exit fullscreen)",
-            // a shown brainstorm, canvas or judge has no back from its top: Esc there stays on the agent
-            when: (ctx) => agentNavStrict(ctx) && shown() == null,
+            // the Terminal view's brainstorm, canvas or judge center has no back from its top: Esc there stays on the
+            // agent. In Rendered they are tabs, whose Esc is the pane side's
+            when: (ctx) => agentNavStrict(ctx) && centerFree(),
             run: () => {
                 if (globalStore.get(terminalFullscreenAtom)) {
                     globalStore.set(terminalFullscreenAtom, false);
@@ -1326,55 +1375,48 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             },
         },
         {
-            // the Run tab's Graph in Focus: Esc returns to Lanes and stops there, and the next Esc is agent:back's.
-            // Strict, so a focused field keeps its own Esc; agent:back sits a layer under it
+            // the Run tab's Graph in Focus, on the pane side of any host (Hub's included): Esc returns to Lanes and stops
+            // there, and the next Esc is pane:return's. Strict (paneSideHost), so a focused field keeps its own Esc
             id: "agent:graph-lanes",
             layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Run tab Graph: from Focus back to Lanes",
             when: (ctx) =>
-                agentNavStrict(ctx) &&
-                // a subagent interior or a shell task's peek draws over the pane, and their view-layer Escape is
-                // the one that applies, which this layer cannot be ordered under
-                globalStore.get(focusSubagentAtom) == null &&
-                globalStore.get(shellTaskPeekAtom) == null &&
+                noAgentOverlay(ctx) &&
+                paneSideHost(model, ctx) != null &&
                 tabBackStep(model, ctx) === "agent:graph-lanes",
-            run: () => {
-                const key = graphFocusKey();
-                const id = focusId();
-                const tab = globalStore.get(workspaceAtom(id)).tabs.find((t) => tabKey(t) === key);
+            run: (ctx) => {
+                const host = paneSideHost(model, ctx);
+                const ws = host != null ? globalStore.get(workspaceAtom(host.paneKey)) : null;
+                const key = ws != null ? graphEscapeKey(ws) : null;
+                const tab = ws?.tabs.find((t) => tabKey(t) === key);
                 if (key == null || tab?.kind !== "run") {
-                    return TO_PAGE; // never past it to agent:back: this press was the graph's
+                    return TO_PAGE; // never past it to pane:return: this press was the graph's
                 }
-                updateWorkspaceTab(id, key, { graph: toLanes(tab.graph) });
+                updateWorkspaceTab(host!.paneKey, key, { graph: toLanes(tab.graph) });
             },
         },
         {
-            // agent:back stands down in brainstorm mode, so this is the pane's Escape: its back control, one level
-            // per press. Strict, so a focused field keeps its own Esc (the answer box, a row's edit or rename, the
-            // builder-check answer, the mark note), as does an open modal
+            // the brainstorm's back control, one level per press: the Terminal view's center (where agent:back stands
+            // down), or the Brainstorm tab on the pane side of any host, ahead of pane:return. Strict, so a focused field
+            // keeps its own Esc (the answer box, a row's edit or rename, the builder-check answer, the mark note), as
+            // does an open modal
             id: "agent:brainstorm-back",
             layer: "pane",
             keys: "Escape",
             group: "Agent",
             label: "Back in the brainstorm: from the history or the design to the question",
-            when: (ctx) =>
-                agentNavStrict(ctx) &&
-                // a subagent interior or a shell task's peek draws over the pane, and their view-layer Escape is
-                // the one that applies, which this layer cannot be ordered under
-                globalStore.get(focusSubagentAtom) == null &&
-                globalStore.get(shellTaskPeekAtom) == null &&
-                paneStep(ctx) != null,
+            when: (ctx) => noAgentOverlay(ctx) && paneStep(ctx) != null,
             run: (ctx) => {
-                const step = paneStep(ctx);
-                if (step == null) {
+                const back = paneStep(ctx);
+                if (back == null) {
                     return TO_PAGE; // never past it to agent:back: this press was the pane's
                 }
-                if (step === "history") {
-                    openBrainstormHistory(focusId(), false);
+                if (back.step === "history") {
+                    openBrainstormHistory(back.agentId, false);
                 } else {
-                    openBrainstormDesign(focusId(), false);
+                    openBrainstormDesign(back.agentId, false);
                 }
             },
         },
@@ -1396,7 +1438,8 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: agentNav,
             run: () => step(1),
         },
-        // in the check's review j and k move its decisions (the pane-layer review keys win them) and ↑ ↓ stand down;
+        // the tree walks from the left side only; on the pane side j k ↑ ↓ are the shown tab's list's, or nobody's. In
+        // the Terminal view's review j and k move its decisions (the pane-layer review keys win them) and ↑ ↓ stand down;
         // ← → and Ctrl+Tab still move agents
         {
             id: "agent:prev-k",
@@ -1404,7 +1447,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "k",
             group: "Agent",
             label: "Previous agent",
-            when: agentNav,
+            when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx),
             run: () => step(-1),
         },
         {
@@ -1413,7 +1456,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "j",
             group: "Agent",
             label: "Next agent",
-            when: agentNav,
+            when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx),
             run: () => step(1),
         },
         {
@@ -1423,7 +1466,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Previous agent",
             // own domain, not a neighbour's: the review moves its cursor with j and k only, and nothing claims ↑ ↓ there
-            when: (ctx) => agentNav(ctx) && !inReview(ctx),
+            when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx) && !inReview(ctx),
             run: () => step(-1),
         },
         {
@@ -1432,7 +1475,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "ArrowDown",
             group: "Agent",
             label: "Next agent",
-            when: (ctx) => agentNav(ctx) && !inReview(ctx),
+            when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx) && !inReview(ctx),
             run: () => step(1),
         },
         {
@@ -1442,7 +1485,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Next decision in the check's review",
             when: inReview,
-            run: () => moveReviewCursor(focusId(), reviewIds(), 1),
+            run: moveReview(1),
         },
         {
             id: "agent:brainstorm-review-prev",
@@ -1451,7 +1494,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Previous decision in the check's review",
             when: inReview,
-            run: () => moveReviewCursor(focusId(), reviewIds(), -1),
+            run: moveReview(-1),
         },
         {
             id: "agent:brainstorm-review-open",
@@ -1460,14 +1503,14 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Open or close the decision",
             when: inReview,
-            // a focused button's Enter is its own press. Never past it to the Rendered ask dock's agent:ask-submit,
-            // which is live under the Brainstorm tab
-            run: () => {
-                const row = reviewRow();
+            // a focused button's Enter is its own press. Never past it to the zoom's cockpit:zoom-open
+            run: (ctx) => {
+                const b = reviewAt(ctx);
+                const row = b != null ? reviewRow(b) : null;
                 if (row == null || document.activeElement?.tagName === "BUTTON") {
                     return TO_PAGE;
                 }
-                toggleReviewRow(focusId(), row.id);
+                toggleReviewRow(b!.agentId, row.id);
             },
         },
         {
@@ -1477,10 +1520,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Keep the review's change (confirm a guess)",
             when: inReview,
-            run: () =>
-                pickReview((row) =>
-                    row.action === "keep-restore" ? "keep" : row.action === "confirm" ? "confirm" : null
-                ),
+            run: pickReview((row) =>
+                row.action === "keep-restore" ? "keep" : row.action === "confirm" ? "confirm" : null
+            ),
         },
         {
             id: "agent:brainstorm-review-restore",
@@ -1489,7 +1531,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Put mine back in the review",
             when: inReview,
-            run: () => pickReview((row) => (row.action === "keep-restore" ? "restore" : null)),
+            run: pickReview((row) => (row.action === "keep-restore" ? "restore" : null)),
         },
         {
             id: "agent:toggle-rail",
@@ -1503,7 +1545,8 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             run: () => globalStore.set(railVisibleAtom, !globalStore.get(railVisibleAtom)),
         },
         {
-            // Shift+N/P/W match the Diff surface's keys for the same actions; the Changes tab walks every file's hunks
+            // Shift+N/P/W match the Diff surface's keys for the same actions; the Changes tab walks every file's hunks.
+            // They travel with the tab to the Cockpit zoom, on the pane side
             id: "agent:changes-next",
             layer: "pane",
             keys: "Shift:n",
@@ -1559,8 +1602,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
         },
         // the band owns the in-flight lock and the error, so a digit presses its button; only the focused agent's
         // rendered view is mounted, so the band in the DOM is that agent's. With no band, the digit answers the ask
-        // dock. A shown Brainstorm tab's or kickoff's answer row claims its digit a layer above. Nothing below claims a
-        // digit on this surface, so a decline reaches the page
+        // dock. Both are docked under the transcript, so they answer from the left side only; on the pane side a shown
+        // Brainstorm tab's or kickoff's answer row claims the digit. Nothing below claims a digit on this surface, so a
+        // decline reaches the page
         ...Array.from(
             { length: 9 },
             (_, i): Binding => ({
@@ -1570,7 +1614,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Answer the permission prompt with choice ${i + 1}`,
                 paletteHidden: true,
-                when: (ctx) => nav(ctx) && !ctx.editable,
+                when: (ctx) => nav(ctx) && !ctx.editable && onLeftSide(model, ctx),
                 run: () => {
                     const button = document.querySelector<HTMLButtonElement>(
                         `[data-permission-band] [data-permission-choice="${i}"]`
@@ -1592,7 +1636,8 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Send the answer to the agent's question",
             paletteHidden: true,
-            when: (ctx) => nav(ctx) && !ctx.editable,
+            // the dock is under the transcript, so it answers from the left side only
+            when: (ctx) => nav(ctx) && !ctx.editable && onLeftSide(model, ctx),
             // Enter on a button outside the dock is that button's own press. No lower layer claims Enter on the Agent
             // surface, so a decline reaches the page
             run: () => {
@@ -1759,17 +1804,18 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             keys: "o",
             group: "Agent",
             label: "Open the question's or the review part's mockups in the canvas window",
-            when: (ctx) => inBrainstorm(ctx) && windowTarget() != null,
+            when: (ctx) => windowTarget(brainstormAt(ctx)) != null,
             run: (ctx) => {
-                const t = inBrainstorm(ctx) ? windowTarget() : null;
+                const b = brainstormAt(ctx);
+                const t = windowTarget(b);
                 if (t == null) {
                     return false;
                 }
-                openBrainstormBoard(focusId(), t.canvas, t.board);
+                openBrainstormBoard(b!.agentId, t.canvas, t.board);
             },
         },
         // a digit focuses its answer row, so Enter, the row's own key, sends it. An answer's digit with no row drawn does
-        // nothing, never past it to the permission prompt's digit a layer below
+        // nothing, never past it to a digit a layer below
         ...OPTION_KEYS.map(
             (key, i): Binding => ({
                 id: `agent:brainstorm-option-${key}`,
@@ -1778,11 +1824,15 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the brainstorm's question`,
                 paletteHidden: true,
-                when: (ctx) => inBrainstorm(ctx) && pickable() > i,
-                run: () => {
-                    const row = document.querySelector<HTMLElement>(
-                        `[data-brainstorm-pane] [data-brainstorm-option="${i}"]`
-                    );
+                when: (ctx) => pickable(brainstormAt(ctx)) > i,
+                run: (ctx) => {
+                    const b = brainstormAt(ctx);
+                    const row =
+                        b == null
+                            ? null
+                            : document.querySelector<HTMLElement>(
+                                  `${b.scope} [data-brainstorm-pane] [data-brainstorm-option="${i}"]`
+                              );
                     if (row == null) {
                         return TO_PAGE;
                     }
@@ -1799,9 +1849,15 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: `Pick answer ${optionNumber(i)} of the kickoff's question`,
                 paletteHidden: true,
-                when: (ctx) => agentNav(ctx) && !ctx.editable && kickoffOptions() > i,
-                run: () => {
-                    const row = document.querySelector<HTMLElement>(`[data-kickoff-tab] [data-kickoff-option="${i}"]`);
+                when: (ctx) => kickoffOptions(ctx) > i,
+                run: (ctx) => {
+                    const scope = agentTab(ctx)?.scope;
+                    const row =
+                        scope == null
+                            ? null
+                            : document.querySelector<HTMLElement>(
+                                  `${scope} [data-kickoff-tab] [data-kickoff-option="${i}"]`
+                              );
                     if (row == null) {
                         return TO_PAGE;
                     }
@@ -1845,7 +1901,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) => inCanvasCenter(ctx) && canvas()!.marking,
             run: () => setMarking(focusId(), false),
         },
-        // the list walks as any list does, so [ and ] stay the pane's tab keys
+        // the list walks as any list does, so [ and ] stay the pane's tab keys; it travels with the tab to the zoom
         ...(
             [
                 ["agent:canvas-list-prev", "k", -1],
@@ -1861,8 +1917,11 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 group: "Agent",
                 label: delta < 0 ? "Previous board" : "Next board",
                 paletteHidden: keys.startsWith("Arrow"), // duplicates j and k
-                when: listShown,
-                run: () => (canvasSteps(model) ? selectListBoard(focusId()!, delta) : TO_PAGE),
+                when: (ctx) => listAt(ctx) != null,
+                run: (ctx) => {
+                    const at = listAt(ctx);
+                    return at != null && listSteps(at.s) ? selectListBoard(at.agentId, delta) : TO_PAGE;
+                },
             })
         ),
         {
@@ -1872,7 +1931,13 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             group: "Agent",
             label: "Mark part of the board in the canvas window",
             when: listReady,
-            run: () => openCanvasWindow(focusId()!, { board: shownBoard(canvas()!).name, mark: true }),
+            run: (ctx) => {
+                const at = listAt(ctx);
+                if (at == null) {
+                    return false;
+                }
+                openCanvasWindow(at.agentId, { board: shownBoard(at.s).name, mark: true });
+            },
         },
     ];
 }

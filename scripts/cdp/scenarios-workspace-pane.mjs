@@ -796,6 +796,7 @@ const WINDOW_INSET_PX = 40;
 const MARK_HINT = "Click the part of the board that should change";
 const ESC = { key: "Escape", code: "Escape", keyCode: 27 };
 const J = { key: "j", code: "KeyJ", keyCode: 74 };
+const L = { key: "l", code: "KeyL", keyCode: 76 };
 const CANVAS_SHOT = (n, what) => `cdp-shots/${CANVAS_NAME}-${n}-${what}.png`;
 
 const C_TAB = `document.querySelector('aside[aria-label="Workspace"] [data-canvas-tab]')`;
@@ -1065,6 +1066,8 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
             h.ev(`({ pane: ${PANE}?.scrollTop ?? null, body: ${PANE}?.querySelector("[data-canvas-tab]")?.parentElement?.scrollTop ?? null, doc: document.scrollingElement?.scrollTop ?? null })`);
         const outerBefore = await outer();
         await focusSurfaceWrap(h);
+        // the list's keys act with the keyboard on the pane
+        await pressKey(h, L);
         await pressKey(h, J);
         await polishNap(SETTLE_MS);
         const after = await rowFacts(h);
@@ -1312,6 +1315,7 @@ const canvasBase = RBS_KIT.scenario(CANVAS_NAME, { noBrainstorm: true, topic: CA
     await step("canvas.json listing no mockups and no Main board shows No mockups yet, a head with no actions, and m and j stand down (States board, left)", async () => {
         // the control: j reaches the list while boards are listed, so the keys below are not dead
         await focusSurfaceWrap(h);
+        await pressKey(h, L);
         await pressKey(h, J);
         const control = await canvasFacts(h, ctx);
         writeFileSync(join(canvasProject(ctx), "canvas.json"), JSON.stringify({ boards: {} }));

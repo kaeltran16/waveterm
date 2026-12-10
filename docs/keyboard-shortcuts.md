@@ -104,6 +104,13 @@ Hub's index), the keyboard is on one side: opening a tab (a link, `b`, `c`) puts
 | `h` | Keyboard back to the left side: the transcript, or Hub's index; an expanded pane returns to its place |
 | `Esc` | With the keyboard on the pane: the shown tab's own back step first (the Run graph's Focus to Lanes, the Brainstorm tab's history or design to the question), else back to the left side as `h` does |
 
+A tab's own keys (the Changes tab's `Shift`+`N` / `P` / `W`, the Run graph's `Esc`, the Brainstorm tab's and the
+kickoff's digits, `o`, the review's keys, the Mockups list's `j` / `k` and `m`) travel with the tab to every surface
+that shows it, and work only with the keyboard on the pane; there `j` / `k` and `↓` / `↑` walk the shown tab's list,
+or do nothing. The left side's own keys (the Agent tree's `j` / `k` and `↓` / `↑`, the docked permission prompt's and
+question's digits and `Enter`, Hub's index cursor) work only with the keyboard on the left side. The rest (`←` / `→`,
+`Ctrl`+`Tab`, `i`, `f`, `v`, `r`, `b`, `c`, the `g` leader, Hub's `r`, `Shift`+`N`, `/`) work on either side.
+
 ## Resource Manager (the popover opened from the footer's readout or `g` `m`)
 
 | Keys | Action |
@@ -161,15 +168,15 @@ With a session zoomed:
 
 | Keys | Action |
 |---|---|
-| `j` / `k` (or `↓` / `↑`, `→` / `←`) | Next / previous row in the tree: agents, workers and terminals |
+| `j` / `k` (or `↓` / `↑`, `→` / `←`) | Next / previous row in the tree: agents, workers and terminals. `j` / `k` and `↓` / `↑` only with the keyboard on the transcript side |
 | `d` | Toggle the agent rail (Terminal). Where the workspace pane is drawn (Rendered, with tabs open, and on a finished worker, an ended verifier or the Final stage row in either view), `d` and the other pane keys are the pane's (see Workspace pane above) |
-| `Shift`+`N` / `Shift`+`P` | In Rendered, with the workspace pane open on its Changes tab: next / previous change, walking every hunk of every changed file (wraps at both ends). A step opens a collapsed file, and the next step into another file closes it again, unless you opened it yourself |
+| `Shift`+`N` / `Shift`+`P` | With the keyboard on the workspace pane and its Changes tab shown (in Rendered, or the Cockpit's zoomed session): next / previous change, walking every hunk of every changed file (wraps at both ends). A step opens a collapsed file, and the next step into another file closes it again, unless you opened it yourself |
 | `Shift`+`W` | The same scope: hide whitespace in the Changes tab (the Diff surface's setting) |
 | `f` | Toggle terminal fullscreen (in Rendered it hides the tree and keeps the workspace pane) |
 | `v` | Toggle the focused Claude Code or pi agent between Terminal and Rendered |
 | `Ctrl`+`Shift`+`B` | The same toggle, also while typing in the terminal or the composer, when the agent has no brainstorm, canvas or judge. With one, it switches to that instead, in that order: brainstorm, then canvas, then the Judge view (in Rendered, the Judge tab). While the Judge view or tab is shown, it closes it |
-| `1`…`9` | In Rendered, with a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. While the shown Brainstorm tab asks a question, the digits of its answers pick those instead; so do they while the shown Initiative tab holds the agent's kickoff and asks one (the digit focuses that answer, `Enter` sends it) |
-| `Enter` | In Rendered, with a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
+| `1`…`9` | In Rendered, with the keyboard on the transcript side, a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. With the keyboard on the pane, the shown Brainstorm tab's answers take their digits while it asks a question, and so do the shown Initiative tab's while it holds the agent's kickoff and asks one (the digit focuses that answer, `Enter` sends it) |
+| `Enter` | In Rendered, with the keyboard on the transcript side, a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Esc` | Close an open shell task output peek, or an open subagent (back to the parent's Rendered view where it was scrolled, or its terminal when the subagent was opened from the Terminal view), else back to where you jumped from, else to Cockpit; exits fullscreen first |
 | `i` | Enter the focused view's input: the message box in Rendered, the terminal in Terminal. Does nothing in a subagent, under a canvas or brainstorm in Terminal, or with no live terminal |
@@ -177,11 +184,11 @@ With a session zoomed:
 | `Shift`+`Esc` | Leave the message box or the terminal without interrupting, whether or not the agent is working |
 | `Enter` | With focus inside an open code peek card: open the peeked file in Code, at the clicked line |
 | `Esc` | With focus inside an open code peek card: close it. With focus in the terminal, `Esc` still reaches the agent and leaves the card open |
-| `Esc` | In Rendered, with the workspace pane's Run tab on Graph in Focus: back to Lanes, and no further; with the keyboard on the pane the next `Esc` returns it to the transcript, and the one after goes back as above. A focused field keeps its own `Esc` |
+| `Esc` | With the keyboard on the workspace pane and its Run tab on Graph in Focus (here, in the Cockpit's zoom or on Hub): back to Lanes, and no further; with the keyboard on the pane the next `Esc` returns it to the transcript, and the one after goes back as above. A focused field keeps its own `Esc` |
 
 ### Agent: canvas mode
 
-`c` works when the focused agent has a canvas. In Terminal the canvas takes over the center (canvas mode), and there `[` / `]`, `d`, `f`, `F11` and `Esc` do not do their usual jobs; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the canvas. In Rendered the canvas is the workspace pane's Canvas tab (titled "Mockups") beside the transcript, a text list with one row per mockup (name, title, size, when it was updated) and no previews: `c` and `Ctrl`+`Shift`+`B` (for an agent with no brainstorm) open and close the tab, and while it is the shown tab `j` / `k` (or `↓` / `↑`) move the selection among the mockups (no All) and `m` opens the canvas window on the selected mockup with marking on. A row opens the canvas window on its mockup.
+`c` works when the focused agent has a canvas. In Terminal the canvas takes over the center (canvas mode), and there `[` / `]`, `d`, `f`, `F11` and `Esc` do not do their usual jobs; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the canvas. In Rendered the canvas is the workspace pane's Canvas tab (titled "Mockups") beside the transcript, a text list with one row per mockup (name, title, size, when it was updated) and no previews: `c` and `Ctrl`+`Shift`+`B` (for an agent with no brainstorm) open and close the tab, and while it is the shown tab and the keyboard is on the pane `j` / `k` (or `↓` / `↑`) move the selection among the mockups (no All) and `m` opens the canvas window on the selected mockup with marking on. A row opens the canvas window on its mockup.
 
 | Keys | Action |
 |---|---|
@@ -202,7 +209,7 @@ The canvas window opens over the Rendered view on one mockup, however it is open
 
 ### Agent: brainstorm mode
 
-`b` works when the focused agent has a brainstorm. In Terminal such an agent never shows canvas mode, so `c` does nothing for it. In Rendered the brainstorm is the workspace pane's Brainstorm tab beside the transcript: `b` and `Ctrl`+`Shift`+`B` open and close the tab, the keys below work while it is the shown tab, and the transcript's keys stay. An agent with a brainstorm and a canvas has both tabs there: `b` and `c` switch between them and close their own tab while it shows, and `Ctrl`+`Shift`+`B` shows the Brainstorm tab from the Canvas tab. In brainstorm mode (Terminal), `d`, `f` and `F11` do not do their usual jobs, and `Esc` steps back inside the brainstorm instead of leaving the surface; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the brainstorm, except that `j` / `k` move between decisions while the builder check's review fills the main area, and `↓` / `↑` stand down there (`←` / `→` and `Ctrl`+`Tab` still move between agents).
+`b` works when the focused agent has a brainstorm. In Terminal such an agent never shows canvas mode, so `c` does nothing for it. In Rendered the brainstorm is the workspace pane's Brainstorm tab beside the transcript: `b` and `Ctrl`+`Shift`+`B` open and close the tab, the keys below work while it is the shown tab and the keyboard is on the pane (in the Cockpit's zoom too), and the transcript's keys stay on the transcript side. An agent with a brainstorm and a canvas has both tabs there: `b` and `c` switch between them and close their own tab while it shows, and `Ctrl`+`Shift`+`B` shows the Brainstorm tab from the Canvas tab. In brainstorm mode (Terminal), `d`, `f` and `F11` do not do their usual jobs, and `Esc` steps back inside the brainstorm instead of leaving the surface; the agent keys (`j` / `k`, the arrows, `Ctrl`+`Tab`) still move between agents, since the tree stays beside the brainstorm, except that `j` / `k` move between decisions while the builder check's review fills the main area, and `↓` / `↑` stand down there (`←` / `→` and `Ctrl`+`Tab` still move between agents).
 
 | Keys | Action |
 |---|---|
@@ -218,7 +225,7 @@ The canvas window opens over the Rendered view on one mockup, however it is open
 
 ### Hub
 
-The row cursor and its keys stay on the index; opening a row opens its tab in Hub's workspace pane, whose rest tab is History.
+The row cursor and its keys stay on the index; opening a row opens its tab in Hub's workspace pane, whose rest tab is History. The cursor's `j` / `k`, `↓` / `↑`, `Enter` and `Space` work with the keyboard on the index; with it on the pane they do nothing there.
 
 | Keys | Action |
 |---|---|

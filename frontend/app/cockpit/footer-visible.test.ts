@@ -221,12 +221,28 @@ describe("change chip", () => {
         agentsAtom: atom([{ id: "r1", state: "idle", agent: "claude", blockId: "blk" }]),
     } as any;
     const real = [...buildGlobalBindings(model), ...buildAgentBindings(model)];
-    const labels = () => visibleHints(rest, real, SURFACE_HINTS.agent!, GLOBAL_HINTS).map((c) => c.label);
+    const labels = (surface: SurfaceKey = "agent") =>
+        visibleHints({ ...rest, surface }, real, SURFACE_HINTS[surface]!, GLOBAL_HINTS).map((c) => c.label);
 
     afterEach(() => {
         closeWorkspaceTab("r1", "changes");
         closeWorkspaceTab("r1", "canvas");
+        closeWorkspaceTab("z1", "changes");
+        globalStore.set(cockpitZoomAtom, null);
         globalStore.set(viewModeAtom("r1"), "rendered");
+        setKeyboardSide(null);
+    });
+
+    it("shows only with the keyboard on the pane, on the Agent surface and in the Cockpit zoom", () => {
+        globalStore.set(viewModeAtom("r1"), "rendered");
+        openWorkspaceTab("r1", { kind: "changes", selected: null });
+        setKeyboardSide(null);
+        expect(labels()).not.toContain("change");
+        globalStore.set(cockpitZoomAtom, "z1");
+        openWorkspaceTab("z1", { kind: "changes", selected: null });
+        expect(labels("cockpit")).toContain("change");
+        setKeyboardSide(null);
+        expect(labels("cockpit")).not.toContain("change");
     });
 
     it("shows while the Changes tab shows, and not while another workspace tab does", () => {

@@ -7,14 +7,19 @@
 // temp file (a transcript link that opens a File tab), and B working, so it sits on the Cockpit grid for the zoom. A
 // deferred orchestrator run gives Hub's index a row for Enter. Clicks are CDP mouse events, so the sides see a real
 // pointerdown; keys are keydown events dispatched from page JS, since CDP key events often never reach the WebView.
+//
+// Task 4's steps press the keys that read the side: h and l on each host, Esc on the Run graph, the zoom's Changes tab
+// Shift+N (B works in a temp repo whose one edit its transcript makes), and a digit with A's permission prompt docked
+// beside its Brainstorm tab (a brainstorm.json the roster attaches in that step).
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
     agentPage,
     assistantText,
     closeTabs,
+    editCall,
     makeTab,
     pinDefaultView,
     restoreDefaultView,
@@ -23,7 +28,18 @@ import {
     userText,
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
-import { MODELS_VIEWPORT, RUN_SHEET_POLISH_TASKS, polishNap, polishWaitFor, teardownFixtureRun } from "./scenarios-shared.mjs";
+import { bsFastPoll } from "./scenarios-brainstorm.mjs";
+import {
+    BS_Q4,
+    MODELS_VIEWPORT,
+    RUN_SHEET_POLISH_TASKS,
+    bsFile,
+    bsParts,
+    git,
+    polishNap,
+    polishWaitFor,
+    teardownFixtureRun,
+} from "./scenarios-shared.mjs";
 
 const NAME = "pane-side";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -34,6 +50,15 @@ const SETTLE_MS = 700;
 const MAX_J = 40;
 const DOCS_TAB = { kind: "docs", selected: null };
 const CITED = "notes.md";
+// B's repo: one committed file its transcript then edits, so its Changes tab has one hunk to step to
+const EDITED = "lag.txt";
+// the run graph's task the steps open Focus on (RUN_SHEET_POLISH_TASKS)
+const FOCUS_TASK = "t-2";
+const graphTab = (runId) => ({ kind: "run", runId, view: "graph", graph: { mode: "focus", focus: FOCUS_TASK, trail: [] } });
+// A's brainstorm, asking with four answers
+const BS_TOPIC = "pane-side";
+const ASKING = bsFile({ canvas: null, parts: bsParts({ intent: "yours", thresholds: "asked" }), question: BS_Q4 });
+const PERMISSION = { file_path: "pkg/a.go", old_string: "var x = 1", new_string: "var x = 2" };
 
 // each host's row: the element carrying data-keyboard-side, scoped so the off-screen Agent surface never answers
 const HOST = {
@@ -102,14 +127,21 @@ const click = async (h, expr, fx, fy) => clickAt(h, await pointIn(h, expr, fx, f
 const paneBlank = (row) => `${row}?.querySelector('aside[aria-label="Workspace"] [role="tablist"]')`;
 const PANE_BLANK_X = 0.97;
 
-async function press(h, key) {
+// from focus elsewhere: the host's container (the Agent surface's wrap, the Cockpit's surface) or, on Hub, the body
+async function press(h, key, { from, shift = false } = {}) {
     await agentPage(
         h,
-        `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: ${JSON.stringify(key)} }));
+        `const from = ${JSON.stringify(from ?? null)};
+        if (from === "body") document.activeElement?.blur?.();
+        else if (from != null) document.querySelector(from)?.focus({ preventScroll: true });
+        (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: ${JSON.stringify(key)}, shiftKey: ${shift} }));
         return true;`
     );
     await polishNap(SETTLE_MS);
 }
+
+// the hosts' focusable containers, which hold no field: a key pressed from one reaches the keymap
+const FROM = { agent: "[data-cockpit-surface-wrap]", zoom: "[data-cockpit-surface]", hub: "body" };
 
 const store = (h, body) =>
     agentPage(
@@ -119,6 +151,16 @@ const store = (h, body) =>
         const tabKey = (t) => (t.kind === "run" ? "run:" + t.runId : t.kind === "file" ? "file:" + t.path : t.kind);
         const clear = (id) => { for (const t of [...ws(id).tabs]) W.closeWorkspaceTab(id, tabKey(t)); };
         ${body}`
+    );
+
+const zoomOn = (h, id) =>
+    agentPage(
+        h,
+        `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
+        globalStore.set(agentsModel().surfaceAtom, "cockpit");
+        await until(() => document.querySelector("[data-cockpit-stop]") != null, ${WAIT_MS});
+        globalStore.set(cockpitZoomAtom, ${JSON.stringify(id)});
+        return true;`
     );
 
 const focusAgent = (h, id) =>
@@ -168,17 +210,28 @@ async function arrange(h) {
         await h.reload();
         const cited = join(ctx.dir, CITED).replace(/\\/g, "/");
         writeFileSync(cited, "# pane side\n\nThe cited file.\n");
-        const path = (n, reply) => writeTranscript(join(ctx.dir, "transcripts"), `pane-side-${n}-${tag}`, [userText(`Where are the ${n} notes?`), assistantText(reply)]);
+        const path = (n, reply, extra = []) =>
+            writeTranscript(join(ctx.dir, "transcripts"), `pane-side-${n}-${tag}`, [userText(`Where are the ${n} notes?`), assistantText(reply), ...extra]);
+        ctx.repo = join(ctx.dir, "repo");
+        mkdirSync(ctx.repo);
+        git(ctx.repo, "init", "-q", "--initial-branch=main");
+        writeFileSync(join(ctx.repo, EDITED), "lag 5m\n");
+        git(ctx.repo, "add", ".");
+        git(ctx.repo, "commit", "-q", "-m", "seed");
+        writeFileSync(join(ctx.repo, EDITED), "lag 15m\n");
+        const bEdit = editCall("toolu_paneside", join(ctx.repo, EDITED), "lag 5m\n", "lag 15m\n", { cwd: ctx.repo });
         await h.goto("agent");
         await pinDefaultView(h, "rendered");
         const a = await makeTab(h, ctx, { label: `pane-side-a-${tag}`, blockMeta: { view: "term", controller: null } });
-        const b = await makeTab(h, ctx, { label: `pane-side-b-${tag}`, blockMeta: { view: "term", controller: null } });
-        Object.assign(ctx, { aId: a.tabId, bId: b.tabId });
-        await setRoster(h, [
+        // the rail reads the block's cwd before the transcript's
+        const b = await makeTab(h, ctx, { label: `pane-side-b-${tag}`, blockMeta: { view: "term", controller: null, "cmd:cwd": ctx.repo } });
+        Object.assign(ctx, { aId: a.tabId, bId: b.tabId, aBlockId: a.blockId });
+        ctx.roster = [
             rosterAgent(a.tabId, a.blockId, `pane-side-a-${tag}`, path("a", `They live in \`${cited}:1\`.`)),
             // working, so it starts on the Cockpit grid rather than in its Idle line
-            rosterAgent(b.tabId, b.blockId, `pane-side-b-${tag}`, path("b", "Nothing to cite."), { state: "working", activeMs: 60_000 }),
-        ]);
+            rosterAgent(b.tabId, b.blockId, `pane-side-b-${tag}`, path("b", "Raised the lag threshold.", bEdit), { state: "working", activeMs: 60_000 }),
+        ];
+        await setRoster(h, ctx.roster);
         await focusAgent(h, ctx.bId);
         if (!(await waitFor(h, `document.querySelector("[data-cockpit-surface-wrap] [data-rendered-composer]") != null`))) {
             throw new Error("agent B never showed the Rendered view");
@@ -346,6 +399,188 @@ async function assert(h, ctx) {
         return [markedOn(pane, "pane") && markedOn(index, "left") && onRow && opened && markedOn(entered, "left"), { pane, index, onRow, opened, entered }];
     });
 
+    const zoomPane = `${HOST.zoom}?.querySelector('aside[aria-label="Workspace"]')`;
+    const hubPane = `${HOST.hub}?.querySelector('aside[aria-label="Workspace"]')`;
+    // the Run graph's drawn mode in a host's pane
+    const graphMode = (pane) => h.ev(`${pane}?.querySelector("[data-workspace-run-graph]")?.dataset.graphMode ?? null`);
+
+    await step("h/l move the marker on the Agent surface, in the Cockpit zoom and on Hub", async () => {
+        // Hub's pane holds the run's tab from the step before, B's the docs tab; A gets one back
+        await store(h, `W.pushWorkspaceTab(${A}, ${JSON.stringify(DOCS_TAB)}); W.setKeyboardSide(null); return true;`);
+        await focusAgent(h, ctx.aId);
+        await paneShows("open");
+        await press(h, "l", { from: FROM.agent });
+        const agentL = await sidesOf(h, "agent");
+        await h.shot(SHOT(7, "agent-l"));
+        await press(h, "h", { from: FROM.agent });
+        const agentH = await sidesOf(h, "agent");
+        await zoomOn(h, ctx.bId);
+        if (!(await waitFor(h, `${zoomPane}?.dataset.workspacePane === "open"`))) throw new Error("the zoom never drew B's pane");
+        await polishNap(SETTLE_MS);
+        await press(h, "l", { from: FROM.zoom });
+        const zoomL = await sidesOf(h, "zoom");
+        await h.shot(SHOT(7, "zoom-l"));
+        await press(h, "h", { from: FROM.zoom });
+        const zoomH = await sidesOf(h, "zoom");
+        await zoomOn(h, null);
+        await h.goto("jarvis");
+        if (!(await waitFor(h, `${hubPane}?.dataset.workspacePane === "open"`))) throw new Error("Hub never drew its pane");
+        await polishNap(SETTLE_MS);
+        await press(h, "l", { from: FROM.hub });
+        const hubL = await sidesOf(h, "hub");
+        await h.shot(SHOT(7, "hub-l"));
+        await press(h, "h", { from: FROM.hub });
+        const hubH = await sidesOf(h, "hub");
+        const ok =
+            markedOn(agentL, "pane") &&
+            markedOn(agentH, "left") &&
+            markedOn(zoomL, "pane") &&
+            markedOn(zoomH, "left") &&
+            markedOn(hubL, "pane") &&
+            markedOn(hubH, "left");
+        return [ok, { agentL, agentH, zoomL, zoomH, hubL, hubH }];
+    });
+
+    await step("Esc on the pane side: the Run graph goes from Focus to Lanes, the next Esc returns the keyboard to the transcript (Agent) and to the index (Hub)", async () => {
+        const RUN = JSON.stringify(graphTab(ctx.runId));
+        // a user open: the tab shows and the keyboard goes to A's pane
+        await focusAgent(h, ctx.aId);
+        await store(h, `W.openWorkspaceTab(${A}, ${RUN}); return true;`);
+        await paneShows("open");
+        const agentFocus = await graphMode(agentPane);
+        await press(h, "Escape", { from: FROM.agent });
+        const agentLanes = { mode: await graphMode(agentPane), sides: await sidesOf(h, "agent") };
+        await h.shot(SHOT(8, "agent-lanes"));
+        await press(h, "Escape", { from: FROM.agent });
+        const agentBack = { surface: await store(h, `return globalStore.get(agentsModel().surfaceAtom);`), sides: await sidesOf(h, "agent") };
+        await h.shot(SHOT(8, "agent-transcript"));
+        await h.goto("jarvis");
+        // Hub's pane already holds the run's tab, on Tasks: it shows again on the graph in Focus
+        await store(
+            h,
+            `const J = await mod("app/view/jarvis/jarvisstore.ts");
+            const tab = ${RUN};
+            J.openHubTab(tab);
+            W.updateWorkspaceTab("hub", tabKey(tab), { view: tab.view, graph: tab.graph });
+            return true;`
+        );
+        await waitFor(h, `${hubPane}?.querySelector("[data-workspace-run-graph]")?.dataset.graphMode === "focus"`);
+        await polishNap(SETTLE_MS);
+        await press(h, "l", { from: FROM.hub });
+        await press(h, "Escape", { from: FROM.hub });
+        const hubLanes = { mode: await graphMode(hubPane), sides: await sidesOf(h, "hub") };
+        await press(h, "Escape", { from: FROM.hub });
+        const hubBack = { surface: await store(h, `return globalStore.get(agentsModel().surfaceAtom);`), sides: await sidesOf(h, "hub") };
+        await h.shot(SHOT(8, "hub-index"));
+        const ok =
+            agentFocus === "focus" &&
+            agentLanes.mode === "lanes" &&
+            markedOn(agentLanes.sides, "pane") &&
+            agentBack.surface === "agent" &&
+            markedOn(agentBack.sides, "left") &&
+            hubLanes.mode === "lanes" &&
+            markedOn(hubLanes.sides, "pane") &&
+            hubBack.surface === "jarvis" &&
+            markedOn(hubBack.sides, "left");
+        return [ok, { agentFocus, agentLanes, agentBack, hubLanes, hubBack }];
+    });
+
+    await step("Cockpit zoom: Shift+N steps the Changes tab's hunk with the keyboard on the pane, and does nothing on the transcript side", async () => {
+        const at = () => store(h, `const S = await mod("app/view/agents/workspacechangesstore.ts"); return globalStore.get(S.changesAtAtom(${B}));`);
+        await zoomOn(h, ctx.bId);
+        // a user open: the keyboard goes to the zoom's pane
+        await store(h, `W.openWorkspaceTab(${B}, { kind: "changes", selected: null }); return true;`);
+        const counter = `${zoomPane}?.querySelector("[data-workspace-changes] [data-changes-counter]")`;
+        if (!(await polishWaitFor(h, `(${counter}?.textContent ?? "").trim() !== ""`, 30_000))) throw new Error("the zoom's Changes tab never counted B's hunk");
+        await polishNap(SETTLE_MS);
+        const before = await at();
+        const onPane = await sidesOf(h, "zoom");
+        await press(h, "N", { from: FROM.zoom, shift: true });
+        const stepped = await at();
+        await h.shot(SHOT(9, "zoom-changes-pane"));
+        await press(h, "h", { from: FROM.zoom });
+        const onLeft = await sidesOf(h, "zoom");
+        await press(h, "N", { from: FROM.zoom, shift: true });
+        const held = await at();
+        await h.shot(SHOT(9, "zoom-changes-left"));
+        const ok = markedOn(onPane, "pane") && before === 0 && stepped === 1 && markedOn(onLeft, "left") && held === 1;
+        return [ok, { before, stepped, held, onPane, onLeft }];
+    });
+
+    await step("Hub: the Run tab's graph takes Esc back to Lanes on the pane side", async () => {
+        await zoomOn(h, null);
+        await h.goto("jarvis");
+        await store(
+            h,
+            `W.updateWorkspaceTab("hub", ${JSON.stringify(`run:${ctx.runId}`)}, { graph: ${JSON.stringify(graphTab(ctx.runId).graph)} });
+            return true;`
+        );
+        await waitFor(h, `${hubPane}?.querySelector("[data-workspace-run-graph]")?.dataset.graphMode === "focus"`);
+        await polishNap(SETTLE_MS);
+        const focus = await graphMode(hubPane);
+        await press(h, "l", { from: FROM.hub });
+        const onPane = await sidesOf(h, "hub");
+        await press(h, "Escape", { from: FROM.hub });
+        const lanes = await graphMode(hubPane);
+        const after = await sidesOf(h, "hub");
+        await h.shot(SHOT(10, "hub-graph-lanes"));
+        const ok = focus === "focus" && markedOn(onPane, "pane") && lanes === "lanes" && markedOn(after, "pane");
+        return [ok, { focus, onPane, lanes, after }];
+    });
+
+    await step("the docked permission prompt answers a digit only from the transcript side; on the pane side the digit picks the Brainstorm tab's answer", async () => {
+        // A's brainstorm, attached as the roster's poller does, asking with four answers
+        ctx.bsFile = join(ctx.dir, "bs", ".superpowers", "brainstorm", BS_TOPIC, "brainstorm.json");
+        mkdirSync(join(ctx.bsFile, ".."), { recursive: true });
+        writeFileSync(ctx.bsFile, JSON.stringify(ASKING, null, 2));
+        await setRoster(h, ctx.roster.map((r) => (r.id === ctx.aId ? { ...r, brainstormFile: ctx.bsFile } : r)));
+        await bsFastPoll(h, true);
+        ctx.fastPoll = true;
+        const read = await agentPage(
+            h,
+            `const P = await mod("app/view/agents/brainstormpoller.ts");
+            const S = await mod("app/view/agents/brainstormstore.ts");
+            const model = agentsModel();
+            const roster = [...globalStore.get(model.agentsAtom), ...globalStore.get(model.terminalsAtom)];
+            const { attach } = P.reconcileBrainstorms(globalStore.get(S.brainstormsAtom), roster);
+            for (const a of attach) if (a.agentId === ${A}) S.attachBrainstorm(a.agentId, a, Date.now());
+            return until(() => S.getBrainstorm(${A})?.file?.question != null, 15000);`
+        );
+        if (!read) throw new Error("A's brainstorm.json was never read");
+        await focusAgent(h, ctx.aId);
+        await store(h, `W.openWorkspaceTab(${A}, { kind: "brainstorm" }); return true;`);
+        await paneShows("open");
+        await h.rpc("agentpermission", {
+            oref: `block:${ctx.aBlockId}`,
+            toolname: "Edit",
+            toolinput: JSON.stringify(PERMISSION),
+            toolkey: "fx-pane-side-edit",
+            hassuggestions: true,
+        });
+        const band = `document.querySelector("[data-cockpit-surface-wrap] [data-agent-center] [data-permission-band]")`;
+        if (!(await waitFor(h, `${band} != null`))) throw new Error("the permission prompt never docked");
+        const answer = `${agentPane}?.querySelector('[data-brainstorm-pane] [data-brainstorm-option="0"]')`;
+        if (!(await waitFor(h, `${answer} != null`))) throw new Error("the Brainstorm tab never drew its answers");
+        const error = `${band}?.querySelector("[data-permission-error]") != null`;
+        const onPane = await sidesOf(h, "agent");
+        await press(h, "1", { from: FROM.agent });
+        const paneDigit = await h.ev(`({ answer: document.activeElement === ${answer}, error: ${error} })`);
+        await h.shot(SHOT(11, "digit-pane"));
+        await press(h, "h");
+        const onLeft = await sidesOf(h, "agent");
+        await press(h, "1", { from: FROM.agent });
+        const leftDigit = await h.ev(`({ answer: document.activeElement === ${answer}, error: ${error} })`);
+        await h.shot(SHOT(11, "digit-transcript"));
+        const ok =
+            markedOn(onPane, "pane") &&
+            paneDigit.answer &&
+            !paneDigit.error &&
+            markedOn(onLeft, "left") &&
+            !leftDigit.answer &&
+            (await waitFor(h, error));
+        return [ok, { onPane, paneDigit, onLeft, leftDigit }];
+    });
+
     return steps;
 }
 
@@ -367,6 +602,22 @@ async function teardown(h, ctx) {
             return true;`
         )
     );
+    if (ctx.aBlockId != null) {
+        await step("drop A's permission prompt", () =>
+            agentPage(
+                h,
+                `const P = await mod("app/view/agents/permissionstore.ts");
+                globalStore.set(P.getAgentPermissionsAtom(${JSON.stringify(`block:${ctx.aBlockId}`)}), []);
+                return true;`
+            )
+        );
+    }
+    if (ctx.fastPoll) {
+        await step("stop the fast poll and detach A's brainstorm", async () => {
+            await bsFastPoll(h, false);
+            await agentPage(h, `(await mod("app/view/agents/brainstormstore.ts")).detachBrainstorm(${JSON.stringify(ctx.aId)}); return true;`);
+        });
+    }
     await step("restore the roster", () => restoreRoster(h));
     await step("close the tabs", () => closeTabs(h, ctx));
     await step("restore the default view", () => restoreDefaultView(h));

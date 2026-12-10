@@ -279,6 +279,15 @@ const pressEscape = async (h) => {
 
 const surface = (h) => page(h, `return globalStore.get(agentsModel().surfaceAtom);`);
 
+// a plain key as the dispatcher sees it, from whatever holds focus
+const pressKey = async (h, key) => {
+    await h.ev(`(() => { const t = document.activeElement ?? document.body; t.dispatchEvent(new KeyboardEvent("keydown", { key: ${JSON.stringify(key)}, bubbles: true, cancelable: true })); return true; })()`);
+    await settle();
+};
+
+// which side of the Agent surface's row has the keyboard (data-keyboard-side)
+const side = (h) => h.ev(`document.querySelector("[data-cockpit-surface-wrap] [data-keyboard-side]")?.dataset.keyboardSide ?? null`);
+
 // waits for the modal to be drawn, or with expectOpen false to be gone, then reads it
 const dagModal = (h, expectOpen = true) =>
     page(
@@ -580,17 +589,32 @@ export const workspaceRunGraph = {
             return [ok, g && { focus: g.focus, pressed: g.pressed, back: g.back, stages: g.stageNodes }];
         });
 
-        await step("Esc in Focus returns to Lanes; a second Esc leaves the Graph to the app's back", async () => {
+        await step("Esc in Focus returns to Lanes; the next Esc returns the keyboard to the transcript; the one after leaves to the app's back", async () => {
+            // l from the surface, which no field holds, so the Graph's Esc is the pane side's
+            await h.ev(`(() => { document.querySelector("[data-cockpit-surface-wrap]")?.focus(); return true; })()`);
+            await pressKey(h, "l");
+            const onPane = await side(h);
             await pressEscape(h);
             const lanes = await readGraph(h);
             const stayed = await surface(h);
+            await pressEscape(h);
+            const returned = { side: await side(h), surface: await surface(h), mode: (await readGraph(h))?.mode };
             await pressEscape(h);
             const left = await surface(h);
             await focusAgent(h, LEAD);
             const back = await polishWaitFor(h, `${GRAPH} != null`, WAIT_MS);
             await settle();
-            const ok = lanes?.mode === "lanes" && same(lanes.selected, ["t-6"]) && stayed === "agent" && left !== "agent" && back;
-            return [ok, { mode: lanes?.mode, selected: lanes?.selected, stayed, left, back }];
+            const ok =
+                onPane === "pane" &&
+                lanes?.mode === "lanes" &&
+                same(lanes.selected, ["t-6"]) &&
+                stayed === "agent" &&
+                returned.side === "left" &&
+                returned.surface === "agent" &&
+                returned.mode === "lanes" &&
+                left !== "agent" &&
+                back;
+            return [ok, { onPane, mode: lanes?.mode, selected: lanes?.selected, stayed, returned, left, back }];
         });
 
         await step("Open DAG in Lanes opens the run's DAG with no task selected, and in Focus on the focused task", async () => {
