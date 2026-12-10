@@ -677,8 +677,9 @@ func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
 		return
 	}
 	st := leadStateFn(ctx, channelId, runId)
-	// a lead marked dead, or whose relaunch failed, has no tab once clearLeadTab ran: gone, not yet to launch
-	noLeadYet := st.NoLead && !rw.dead && !rw.relaunchFailed
+	// a lead marked dead, or whose relaunch failed, has no tab once clearLeadTab ran: gone, not yet to launch. The
+	// waker forgets both at a restart, so the run's own rows say whether it ever had a lead.
+	noLeadYet := st.NoLead && !rw.dead && !rw.relaunchFailed && !hadLead(ctx, channelId, runId)
 	if st.Alive || noLeadYet || (st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds()) {
 		return
 	}
@@ -696,6 +697,20 @@ func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
 	if err := failLeadGoneRun(ctx, channelId, runId, st.TabId); err != nil {
 		log.Printf("run %s: failing the run whose lead is gone: %v", runId, err)
 	}
+}
+
+// leadHistoryKinds are the rows only a run that has had a lead holds: one started, woken or given up on.
+var leadHistoryKinds = []string{waveobj.RunEventKindLeadLaunched, waveobj.RunEventKindLeadWoken, waveobj.RunEventKindLeadWakeFailed}
+
+// hadLead reports a run whose stored rows show a lead, so a run naming no lead tab lost it rather than awaits
+// its first. A failed read keeps the run waiting: failing it on a read error would end a run that may be fine.
+func hadLead(ctx context.Context, channelId, runId string) bool {
+	rows, err := wstore.QueryRunEventsByKind(ctx, channelId, runId, leadHistoryKinds, 1)
+	if err != nil {
+		log.Printf("run %s: reading its lead rows: %v", runId, err)
+		return false
+	}
+	return len(rows) > 0
 }
 
 // runAutonomousWithDag reports a run whose plan is submitted and whose Approvals are autonomous.
