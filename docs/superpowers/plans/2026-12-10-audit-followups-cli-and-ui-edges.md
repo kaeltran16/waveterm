@@ -14,7 +14,7 @@ them out for these. Decide the design calls yourself and record them in your rep
 ### Task 1: wsh runs list, show, cancel and rerun-final answer on a channel of 4,000+ runs
 **Depends on:** none
 **Chunk:** wsh runs list/show/cancel/rerun-final time out on waveterm: GetChannelRuns returns all 4,000+ runs (82 MB)
-**Files:** `cmd/wsh/cmd/wshcmd-runs.go`, `cmd/wsh/cmd/wshcmd-runs_test.go`, `pkg/wshrpc/wshrpctypes_channels.go`, `pkg/wshrpc/wshserver/wshserver_channels.go`, `pkg/wshrpc/wshserver/wshserver_channels_test.go`, `pkg/wstore/wstore_channel.go`, `pkg/wstore/wstore_channelrows_test.go`, `pkg/wshrpc/wshclient/wshclient.go`, `frontend/app/store/wshclientapi.ts`, `frontend/types/gotypes.d.ts`
+**Files:** `cmd/wsh/cmd/wshcmd-runs.go`, `cmd/wsh/cmd/wshcmd-runs_test.go`, `pkg/wshrpc/wshrpctypes_channels.go`, `pkg/wshrpc/wshserver/wshserver_channels.go`, `pkg/wshrpc/wshserver/wshserver_channels_test.go`, `pkg/wstore/wstore_channel.go`, `pkg/wstore/wstore_channelrows_test.go`, `pkg/wshrpc/wshclient/wshclient.go`, `frontend/app/store/wshclientapi.ts`, `frontend/types/gotypes.d.ts`, `cmd/wsh/cmd/wshcmd-jarvisdag.go`, `cmd/wsh/cmd/wshcmd-jarvisdag_test.go`
 
 Source chunks 137 and 183. Every `wsh runs` lookup goes through `runsFind` (`cmd/wsh/cmd/wshcmd-runs.go`),
 which lists each channel with `GetChannelRunsCommand`, and `wstore.GetChannelRuns` loads every run row:
@@ -22,7 +22,13 @@ which lists each channel with `GetChannelRunsCommand`, and `wstore.GetChannelRun
 and a lead cannot rerun a load-failed final stage. Make a lookup by id read one run (`wstore.GetRun(ctx,
 channelId, runId)` exists; add the RPC it needs, finding the channel without loading every run), and make
 `wsh runs list` read only the runs it prints (newest first, a bounded count, with a flag for more if the
-command lacks one) instead of every row. Leave the other callers of `GetChannelRuns` (engine, cockpit,
+command lacks one) instead of every row. The bounded read must apply list's filters before its limit (in SQL,
+or by paging until it has enough): `runsIsTask` hides engine task workers and reviewers, lead children and
+brainstorm sessions, and the server drops brainstorm sessions (`withoutBrainstormSessions`), so a plain newest-N
+read on waveterm would be mostly worker runs and print too few; prove it with a test that seeds more task runs
+than the limit and still gets the limit's worth of top-level runs. `wsh jarvis dag report`
+(`cmd/wsh/cmd/wshcmd-jarvisdag.go`, ~:1476) also lists every run of the channel only to find the task's
+worker run by `task.RunID`: make it read that one run with the new by-id read. Leave the other callers of `GetChannelRuns` (engine, cockpit,
 jarvis) as they are unless one is on the CLI's path; note in the report any that looked likely to hit the same
 wall. New or changed wshrpc types need `task generate`, whose outputs are in this task's files.
 
@@ -38,7 +44,7 @@ drawing from the file until the next edit re-saves. Make a queued save that runs
 the scene as it stands after the merge (or fold the queued save into the merge), with the ordering logic in the
 model so a unit test drives conflict-then-queued-save.
 
-### Task 3: The tab sweep and cockpit seed use the Agent surface's viewed tab
+### Task 3: The cockpit seed uses the Agent surface's viewed tab; the boot sweep drops the ActiveTabId keep
 **Depends on:** none
 **Chunk:** wshserver_tabsweep.go and wshserver_cockpitseed.go still read the ActiveTabId the cockpit never moves; use agentworker's viewed tab
 **Files:** `pkg/wshrpc/wshserver/wshserver_tabsweep.go`, `pkg/wshrpc/wshserver/wshserver_tabsweep_test.go`, `pkg/wshrpc/wshserver/wshserver_cockpitseed.go`, `pkg/wshrpc/wshserver/wshserver_cockpitseed_test.go`, `pkg/agentworker/lifecycle.go`
@@ -47,7 +53,13 @@ Source chunk 195. `wshserver_tabsweep.go` (~:58, keeps `ws.ActiveTabId`) and `ws
 (~:42, `tabId != workspace.ActiveTabId`) read the workspace's ActiveTabId, which the Tauri cockpit never
 moves, so they protect the wrong tab. `pkg/agentworker/lifecycle.go` holds the Agent surface's viewed tab
 (`viewedTab`, set by `SetViewedTab` / `SetViewedTabCommand`); export a reader if there is none and use it in
-both, as agentworker's own stopped-worker guard already does.
+the cockpit seed, as agentworker's own stopped-worker guard already does. The viewed tab is memory-only and is
+set only once a frontend reports one (`agentsurface.tsx` ~:134), so it is empty on a cold start (the seed is read
+before that report) and set after a frontend reload; with none set the seed keeps no agent tab for being viewed.
+The tab sweep is different: it runs once at boot (`SweepDeadTabsAtBoot`, called synchronously from
+`cmd/server/main-server.go` before any frontend connects), when no tab is viewed, so reading the viewed tab there
+would be a dead read. In the sweep, drop the `ws.ActiveTabId` keep instead (a tab is kept only by its own rules)
+and test that an agent tab that is the workspace's ActiveTabId, with nothing else keeping it, is swept.
 
 ### Task 4: Session tab: a failed toggle for one agent never lands in another's changes
 **Depends on:** none
