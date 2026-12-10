@@ -1560,19 +1560,39 @@ export default function (_kit) {
                     return [menu.picked && relabeled && keys.ok && shiftTabs === 2, { menu, relabeled, label, keys: keys.lines }];
                 });
 
-                await step("rendered: esc interrupt — Esc in P's composer types ESC into the pty", async () => {
+                await step("rendered: esc — Esc in P's idle box returns the keyboard to the transcript and types nothing; in P's working box it types ESC into the pty and stays in the box", async () => {
+                    const TA = `${RV}?.querySelector("[data-rendered-composer] textarea")`;
+                    const pressEsc = () =>
+                        agentPage(
+                            h,
+                            `const ta = ${TA};
+                            if (!ta) return false;
+                            ta.focus();
+                            ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+                            return true;`
+                        );
+                    const where = `(() => {
+                        const a = document.activeElement;
+                        return a != null && a === ${TA} ? "box" : a?.hasAttribute("data-cockpit-surface-wrap") ? "transcript" : (a?.tagName ?? null);
+                    })()`;
                     const from = probeLines(ctx).length;
-                    const sent = await agentPage(
-                        h,
-                        `const ta = ${RV}?.querySelector("[data-rendered-composer] textarea");
-                        if (!ta) return false;
-                        ta.focus();
-                        ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
-                        return true;`
-                    );
-                    const keys = await waitProbe(ctx, from, [ESC]);
-                    await h.shot(SHOT(17, "esc"));
-                    return [sent && keys.ok, { sent, keys: keys.lines }];
+                    const idleSent = await pressEsc();
+                    const idleTo = await h.ev(where);
+                    await h.shot(SHOT(17, "esc-idle"));
+                    await setRoster(h, ctx.roster.map((a) => (a.id === ctx.pId ? { ...a, state: "working" } : a)));
+                    try {
+                        const live = await wait(`${TA}?.placeholder === ${JSON.stringify(STEER_PLACEHOLDER)}`);
+                        const liveSent = await pressEsc();
+                        const keys = await waitProbe(ctx, from, [ESC]);
+                        const liveTo = await h.ev(where);
+                        await h.shot(SHOT(17, "esc-live"));
+                        // the pty writes land in order, so an ESC from the idle press would sit before the live one
+                        const escs = probeLines(ctx).slice(from).filter((l) => l === ESC).length;
+                        const ok = idleSent && idleTo === "transcript" && live && liveSent && keys.ok && liveTo === "box" && escs === 1;
+                        return [ok, { idleSent, idleTo, live, liveSent, keys: keys.lines, liveTo, escs }];
+                    } finally {
+                        await setRoster(h, ctx.roster);
+                    }
                 });
 
                 await step("rendered: ctrl+c — Ctrl+C in P's empty composer types ^C into the pty, and a second press within the double-press window asks to close P", async () => {
@@ -1863,9 +1883,11 @@ export default function (_kit) {
                     return [ok, { listed, others, closed, noInterrupt, reopened, filtered, inserted, clicked, input: decoded.text.slice(-400) }];
                 });
 
-                await focus(ctx.aId);
-                await step("rendered: picker flip — /config from A's composer flips to Terminal; Notification keeps it; UserPromptSubmit flips back", async () => {
+                // on P: the flip waits for the send to land, and only P's block has a terminal that takes it
+                await focus(ctx.pId);
+                await step("rendered: picker flip — /config from P's composer lands in its pty and flips to Terminal; Notification keeps it; UserPromptSubmit flips back", async () => {
                     const ready = await ensureRendered();
+                    const from = probeLines(ctx).length;
                     const sent = await agentPage(
                         h,
                         `const ta = ${RV}?.querySelector("[data-rendered-composer] textarea");
@@ -1877,26 +1899,23 @@ export default function (_kit) {
                         ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }));
                         return true;`
                     );
+                    const typed = await waitDecoded(ctx, from, ["/config"]);
+                    await wait(`!${viewOf(ctx.pId)}.rendered`);
+                    const flipped = await h.ev(viewOf(ctx.pId));
                     // statuses after the flip carry a later ts than the Date.now() the flip took
                     ctx.lastTs = Math.max(ctx.lastTs ?? 0, Date.now());
-                    await wait(`!${viewOf(ctx.aId)}.rendered`);
-                    const flipped = await h.ev(viewOf(ctx.aId));
                     await h.shot(SHOT(18, "picker-flip"));
-                    await publishStatus(h, ctx, ctx.aBlock, { state: "idle", hook: "Notification", notificationtype: "idle_prompt" });
+                    await publishStatus(h, ctx, ctx.pBlock, { state: "idle", hook: "Notification", notificationtype: "idle_prompt" });
                     await new Promise((r) => setTimeout(r, HOLD_MS));
-                    const held = await h.ev(viewOf(ctx.aId));
-                    await publishStatus(h, ctx, ctx.aBlock, { state: "working", hook: "UserPromptSubmit" });
-                    const back = await wait(`${viewOf(ctx.aId)}.rendered`);
+                    const held = await h.ev(viewOf(ctx.pId));
+                    await publishStatus(h, ctx, ctx.pBlock, { state: "working", hook: "UserPromptSubmit" });
+                    const back = await wait(`${viewOf(ctx.pId)}.rendered`);
                     await h.shot(SHOT(18, "picker-back"));
-                    // A has no controller, so the send raised "Message not sent"; it would sit over every later shot.
-                    // Waiting for it to leave the DOM keeps a later shot from catching its exit
-                    const unsentToasts = `[...document.querySelectorAll('[data-notification-toast="error"]')].filter((t) => t.innerText.includes("Message not sent"))`;
-                    await h.ev(`(${unsentToasts}.forEach((t) => t.click()), true)`);
-                    const toastGone = await wait(`${unsentToasts}.length === 0`);
-                    const ok = ready && sent && !flipped.rendered && flipped.termShown && !held.rendered && back && toastGone;
-                    return [ok, { ready, sent, flipped, held, back, toastGone }];
+                    const ok = ready && sent && typed.ok && !flipped.rendered && flipped.termShown && !held.rendered && back;
+                    return [ok, { ready, sent, typed: typed.text.slice(-200), flipped, held, back }];
                 });
 
+                await focus(ctx.aId);
                 await step("rendered: v key — v with focus outside the terminal flips A between Rendered and Terminal", async () => {
                     const ready = await ensureRendered();
                     const first = await pressOnSurface(h, "v");
@@ -1943,8 +1962,8 @@ export default function (_kit) {
                         toolUse("toolu_now_bash", "Bash", { command: NOW_CMD }, { ts: iso(t0 - NOW_CALL_MS) }),
                     ]);
                     await setRoster(h, ctx.roster.map((a) => (a.id === ctx.aId ? { ...a, state: "working" } : a)));
-                    // the picker flip left A's last hook a seconds-old UserPromptSubmit, which reads as a turn the
-                    // transcript has not written yet
+                    // the permission steps left A's last hook a UserPromptSubmit, which reads as a turn the transcript
+                    // has not written yet
                     await publishStatus(h, ctx, ctx.aBlock, { state: "working", hook: "PreToolUse" });
                 } catch (err) {
                     console.error(`${NAME}: appending A's turn failed: ${err?.message ?? err}`);
