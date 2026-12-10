@@ -267,7 +267,59 @@ func markTreeSetUp(ctx context.Context, wt string) {
 	}
 }
 
+type verifyStartKey struct{}
+
+// withVerifyStart has fn called each time a Verify run under ctx is done waiting for the machine's Verify slot and
+// starts, so its watchdog measures the run and not the wait.
+func withVerifyStart(ctx context.Context, fn func()) context.Context {
+	return context.WithValue(ctx, verifyStartKey{}, fn)
+}
+
+// verifySlotBound is how long a Verify run with timeout may wait for the Verify slot: VerifyTimeout, and no longer
+// than leaves the command's own timeout before ctx's deadline, so a caller's ctx never ends mid-Verify for the wait
+// (the land's included). Zero or less is no wait.
+func verifySlotBound(ctx context.Context, timeout time.Duration) time.Duration {
+	bound := VerifyTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		bound = min(bound, time.Until(deadline)-timeout)
+	}
+	return bound
+}
+
+// awaitVerifySlot waits a Verify's turn at the machine's one Verify slot and returns what ends it; any other plan
+// command passes at once. A wait never fails a run: past its bound the Verify runs without the slot, so a holder that
+// never finishes cannot stall a land, and a cancelled ctx ends it at once, leaving the command to fail on that ctx.
+// The wait is logged here only: the gate's held events carry memory and CPU fields a wait for the slot has none of.
+func awaitVerifySlot(ctx context.Context, timeout time.Duration) func() {
+	owner, ok := jobobject.OwnerFrom(ctx)
+	if !ok || owner.Kind != jobobject.OwnerKind_RunCmd || owner.Cmd != PlanCmd_Verify {
+		return func() {}
+	}
+	took := takeVerifySlot(ctx, 0)
+	if !took {
+		start := time.Now()
+		took = takeVerifySlot(ctx, verifySlotBound(ctx, timeout))
+		outcome := "running without the slot past the wait's bound"
+		switch {
+		case took:
+			outcome = "took its turn"
+		case ctx.Err() != nil:
+			outcome = "cancelled"
+		}
+		log.Printf("run %s task %q: Verify waited %s for the machine's Verify slot: %s",
+			owner.Id, owner.Task, time.Since(start).Round(time.Millisecond), outcome)
+	}
+	if started, ok := ctx.Value(verifyStartKey{}).(func()); ok {
+		started()
+	}
+	if !took {
+		return func() {}
+	}
+	return releaseVerifySlot
+}
+
 func execPlanCommandEnv(ctx context.Context, dir, command string, env []string, timeout time.Duration, progress planProgress) (string, error) {
+	defer awaitVerifySlot(ctx, timeout)()
 	claim := admitPlanCommand(ctx, dir)
 	defer claim.Release()
 	ctx, cancel := context.WithTimeout(ctx, timeout)

@@ -64,6 +64,35 @@ func admitPlanCommand(ctx context.Context, dir string) *memgate.Claim {
 	})
 }
 
+// verifySlot is the machine's one Verify at a time: a token in it is a Verify running. One Verify (its shards and their
+// go -p) already fills the cores, and two at once ran past go test's timeout, so a second waits its turn
+// (awaitVerifySlot) rather than share them. In memory, so wavesrv-wide.
+var verifySlot = make(chan struct{}, 1)
+
+// takeVerifySlot takes the Verify slot, waiting for it up to bound or until ctx ends, and reports whether it took it.
+// A release is owed only for a slot taken.
+func takeVerifySlot(ctx context.Context, bound time.Duration) bool {
+	select {
+	case verifySlot <- struct{}{}:
+		return true
+	default:
+	}
+	if bound <= 0 {
+		return false
+	}
+	timer := time.NewTimer(bound)
+	defer timer.Stop()
+	select {
+	case verifySlot <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	return false
+}
+
+func releaseVerifySlot() { <-verifySlot }
+
 // claimWorkers admits the tasks of next that g's dispatch may start, each at the memory gate, in plan order. After
 // the first refusal the rest are held without being tried, so no task jumps ahead of one waiting for memory. It
 // returns the admitted tasks and their claims; the caller releases every claim its dispatch did not bind.

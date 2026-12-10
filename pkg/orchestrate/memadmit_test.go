@@ -388,32 +388,152 @@ func within(t *testing.T, what string, fn func()) {
 
 func TestPlanCommandNeverWaits(t *testing.T) {
 	refuseAllMemory(t)
-	ctx := withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "")
+	// a Check, so the gate is the only thing it could wait on: a Verify also waits its turn at the Verify slot
+	ctx, cancel := context.WithCancel(withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Check, ""))
+	defer cancel()
 	dir := t.TempDir()
-	var out string
-	var err error
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	go func() {
-		defer close(done)
-		out, err = execPlanCommandEnv(ctx, dir, "echo ok", nil, backgroundWorkTimeout, nil)
+		// it runs until cancelled, so its claim is still in the book when the test looks, however slow the machine
+		_, err := execPlanCommandEnv(ctx, dir, "sleep 600", nil, VerifyTimeout, nil)
+		done <- err
 	}()
-	// only the admission is timed: the command is a Git Bash at below-normal priority, which a saturated machine
-	// can starve past gateWait, while its claim enters the book before the process starts
-	within(t, "the Verify", func() {
+	// only the admission is awaited, an in-memory step before the process starts: the Git Bash after it runs at
+	// below-normal priority, which a saturated machine can starve, and is cancelled rather than waited on
+	var early error
+	within(t, "the plan command", func() {
 		for memgate.LiveClaimsForTest() < 2 {
 			select {
-			case <-done:
+			case early = <-done:
 				return
 			case <-time.After(time.Millisecond):
 			}
 		}
 	})
-	<-done
-	if err != nil {
-		t.Fatalf("a plan command at a gate that refuses everything failed: %v (%s)", err, out)
+	if early != nil || memgate.LiveClaimsForTest() < 2 {
+		t.Fatalf("the plan command ended before its claim was seen in the book: %v", early)
 	}
+	cancel()
+	<-done
 	if n := memgate.LiveClaimsForTest(); n != 1 {
 		t.Fatalf("the book holds %d claims after the command, want only the blocker", n)
+	}
+}
+
+// holdVerifySlot takes the machine's Verify slot for the rest of the test, as a Verify that never finishes would.
+func holdVerifySlot(t *testing.T) {
+	t.Helper()
+	if !takeVerifySlot(context.Background(), gateWait) {
+		t.Fatal("the Verify slot stayed held before the test")
+	}
+	t.Cleanup(releaseVerifySlot)
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestSecondVerifyWaitsForTheFirst(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "log")
+	ctx := withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "t-0")
+	goFile := filepath.Join(dir, "go")
+	// a failed test must not leave the first Verify holding the slot until its timeout
+	t.Cleanup(func() { _ = os.WriteFile(goFile, nil, 0o644) })
+	first, second := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := execPlanCommandEnv(ctx, dir, "echo first >> log; while [ ! -e go ]; do sleep 0.1; done; echo first-end >> log", nil, gateWait, nil)
+		first <- err
+	}()
+	deadline := time.Now().Add(gateWait)
+	for readTestFile(t, logPath) == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("the first Verify never started")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	go func() {
+		_, err := execPlanCommandEnv(ctx, dir, "echo second >> log", nil, gateWait, nil)
+		second <- err
+	}()
+	// the window a second Verify that took no turn would have run in
+	time.Sleep(time.Second)
+	if got := readTestFile(t, logPath); got != "first\n" {
+		t.Fatalf("a second Verify ran beside the first: log %q", got)
+	}
+	if err := os.WriteFile(goFile, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	within(t, "the Verifies", func() {
+		if err := <-first; err != nil {
+			t.Errorf("first Verify: %v", err)
+		}
+		if err := <-second; err != nil {
+			t.Errorf("second Verify: %v", err)
+		}
+	})
+	if got := readTestFile(t, logPath); got != "first\nfirst-end\nsecond\n" {
+		t.Fatalf("the second Verify did not run after the first ended: log %q", got)
+	}
+}
+
+func TestCancelledCtxEndsTheVerifySlotWait(t *testing.T) {
+	holdVerifySlot(t)
+	dir := t.TempDir()
+	ctx, cancel := context.WithCancel(withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "t-0"))
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, err = execPlanCommandEnv(ctx, dir, "echo ok > ran", nil, time.Minute, nil)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	within(t, "the cancelled Verify", func() { <-done })
+	if err == nil {
+		t.Fatal("a Verify whose ctx was cancelled while it waited passed")
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "ran")); statErr == nil {
+		t.Fatal("a Verify whose ctx was cancelled while it waited ran")
+	}
+}
+
+// a holder that never finishes cannot stall a Verify past its bound: the time ctx leaves beyond the command's own
+// timeout, none when it leaves less
+func TestVerifySlotWaitIsBounded(t *testing.T) {
+	const timeout = 30 * time.Second
+	for _, slack := range []time.Duration{500 * time.Millisecond, -time.Second} {
+		t.Run(slack.String(), func(t *testing.T) {
+			holdVerifySlot(t)
+			ctx, cancel := context.WithTimeout(withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), PlanCmd_Verify, "t-0"), timeout+slack)
+			defer cancel()
+			var out string
+			var err error
+			within(t, "the Verify past its bound", func() { out, err = execPlanCommandEnv(ctx, t.TempDir(), "echo ok", nil, timeout, nil) })
+			if err != nil {
+				t.Fatalf("a Verify past its wait's bound failed rather than ran: %v (%s)", err, out)
+			}
+		})
+	}
+}
+
+func TestOnlyVerifyWaitsForTheSlot(t *testing.T) {
+	for _, cmd := range []string{PlanCmd_Check, PlanCmd_Setup, PlanCmd_Final} {
+		t.Run(cmd, func(t *testing.T) {
+			holdVerifySlot(t)
+			ctx := withRunCmdOwner(context.Background(), "run-"+uuid.NewString(), cmd, "")
+			var out string
+			var err error
+			within(t, "the "+cmd, func() { out, err = execPlanCommandEnv(ctx, t.TempDir(), "echo ok", nil, time.Minute, nil) })
+			if err != nil {
+				t.Fatalf("%s beside a held Verify slot failed: %v (%s)", cmd, err, out)
+			}
+		})
 	}
 }
 

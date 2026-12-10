@@ -139,7 +139,16 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 	f.taskChunks(t, "t-0", "#8 mine")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
-	stubPlanCommandOutput(t, func(context.Context, string, string) (string, error) {
+	// the Verify fails only once Schedule has returned: a failed Verify ticks the dag itself, and a failure that
+	// raced the test's own tick ran two ticks at once, dispatching and recording in whatever order a loaded
+	// machine gave them
+	fail := make(chan struct{})
+	stubPlanCommandOutput(t, func(ctx context.Context, _, _ string) (string, error) {
+		select {
+		case <-fail:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
 		return "FAIL pkg/orchestrate", &planCommandError{exitCode: 1, output: "FAIL pkg/orchestrate"}
 	})
 	var spawned []string
@@ -147,8 +156,10 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 	await := awaitVerify(t)
 
 	if err := Schedule(f.ctx, f.dagID); err != nil {
+		close(fail)
 		t.Fatal(err)
 	}
+	close(fail)
 	await()
 
 	g := f.dag(t)

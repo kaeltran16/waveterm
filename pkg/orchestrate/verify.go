@@ -480,6 +480,12 @@ func startVerify(channelID, dagID, runID, projectPath, command string, l *landin
 	landings.Lock()
 	l.cancel, l.channelID, l.runID, l.since = cancel, channelID, runID, time.Now()
 	landings.Unlock()
+	// a wait for the machine's Verify slot is not this Verify running: the watchdog measures from its start
+	ctx = withVerifyStart(ctx, func() {
+		landings.Lock()
+		l.since = time.Now()
+		landings.Unlock()
+	})
 	goStage("verify "+dagID, func() {
 		bg := context.Background()
 		var batch []batchTip

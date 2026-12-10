@@ -10,9 +10,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,32 +159,49 @@ func TestLandMergesTheBranchIntoACleanCheckout(t *testing.T) {
 // the land runs while the lead is still finishing in its landing tree, so the first removal fails; four runs left
 // an empty directory under .waveterm/worktrees this way
 func TestLandRemovesALandingTreeItsLeadHeldOnceItLetsGo(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("only Windows refuses to delete a directory holding an open file")
-	}
-	every, attempts := landTreeRetryEvery, landTreeRetryAttempts
-	landTreeRetryEvery, landTreeRetryAttempts = 20*time.Millisecond, 500
-	restoreAfterStages(t, func() { landTreeRetryEvery, landTreeRetryAttempts = every, attempts })
+	every := landTreeRetryEvery
+	landTreeRetryEvery = time.Millisecond
 	f, tree := landFixture(t)
-	held, err := os.Open(filepath.Join(tree, "feature.txt"))
-	if err != nil {
-		t.Fatal(err)
+	// the lead holds the tree through the land's own removal, which fails as Windows fails it; the first retry
+	// waits until the lead lets go, so no retry budget runs out while the test looks
+	letGo, removed := make(chan struct{}), make(chan error, 1)
+	calls := 0
+	orig := removeLandingTree
+	removeLandingTree = func(ctx context.Context, project, runID string) error {
+		calls++
+		if calls == 1 {
+			return fmt.Errorf("removing %s: the lead holds it", tree)
+		}
+		<-letGo
+		err := orig(ctx, project, runID)
+		select {
+		case removed <- err:
+		default: // a failed removal retried again: the test already has the first result
+		}
+		return err
 	}
+	restoreAfterStages(t, func() { removeLandingTree, landTreeRetryEvery = orig, every })
+	letGoOnce := sync.OnceFunc(func() { close(letGo) })
+	t.Cleanup(letGoOnce)
+
 	if land := f.landRun(t, false); land.State != LandState_Landed {
-		held.Close()
 		t.Fatalf("land = %+v, want landed", land)
 	}
 	if _, err := os.Stat(tree); err != nil {
-		held.Close()
 		t.Fatalf("the held tree must survive the land's own removal: %v", err)
 	}
-	held.Close()
-	for deadline := time.Now().Add(backgroundWorkTimeout); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-		if _, err := os.Stat(tree); os.IsNotExist(err) {
-			return
+	letGoOnce()
+	select {
+	case err := <-removed:
+		if err != nil {
+			t.Fatalf("removing the landing tree once its lead let go: %v", err)
 		}
+	case <-time.After(backgroundWorkTimeout):
+		t.Fatal("the landing tree was never removed again after its lead let go")
 	}
-	t.Fatalf("the landing tree %s is still there after its lead let go", tree)
+	if _, err := os.Stat(tree); !os.IsNotExist(err) {
+		t.Fatalf("the landing tree %s is still there after its lead let go: %v", tree, err)
+	}
 }
 
 func TestLandTitleNamesTheChangeOnOneLine(t *testing.T) {
