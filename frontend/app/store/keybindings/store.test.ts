@@ -19,6 +19,7 @@ import {
     setMarking,
     updateCanvas,
 } from "@/app/view/agents/canvasstore";
+import { cockpitZoomAtom } from "@/app/view/agents/cockpitsessionstore";
 import { diffScopeAtom } from "@/app/view/agents/diffscopeatom";
 import { historyFiltersAtom } from "@/app/view/agents/githistorystore";
 import { NO_FILTERS } from "@/app/view/agents/historyquery";
@@ -26,6 +27,7 @@ import { judgeModeAtom, judgeRecordsAtom } from "@/app/view/agents/judgestore";
 import { pickerFlipAtom, viewModeAtom } from "@/app/view/agents/renderedmode";
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { closeWorkspaceTab, openWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { codePeekFocusedAtom } from "@/app/view/code/codepeekstore";
 import { codeTreeFocusedAtom } from "@/app/view/code/codestore";
@@ -467,6 +469,31 @@ describe("keybinding conflict invariant", () => {
                 ...buildFilesBindings(),
             ])
         ).not.toThrow();
+    });
+
+    // the transcript's j/k/arrows/Enter/Shift+G sit in the view layer over the tree's and the ask dock's, and in the
+    // zoom beside cockpit:zoom-open, which moved off Enter for them
+    it("the transcript keys do not conflict, on a Rendered agent or in the Cockpit zoom", () => {
+        const model = {
+            ...stubModel("a1"),
+            agentsAtom: atom([{ id: "a1", state: "asking", agent: "claude", blockId: "b1" }]),
+        };
+        globalStore.set(viewModeAtom("a1"), "rendered");
+        globalStore.set(transcriptNavAtom, { agentId: "a1", step() {}, newest() {}, open: () => "acted" as const });
+        globalStore.set(cockpitZoomAtom, "a1");
+        try {
+            expect(() =>
+                assertNoConflicts([
+                    ...buildGlobalBindings(model),
+                    ...buildListNavBindings(model),
+                    ...buildAgentBindings(model),
+                    ...buildCockpitBindings(),
+                ])
+            ).not.toThrow();
+        } finally {
+            globalStore.set(transcriptNavAtom, null);
+            globalStore.set(cockpitZoomAtom, null);
+        }
     });
 
     it("registers agent:return-nav on Shift:Escape, active only in a field", () => {

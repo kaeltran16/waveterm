@@ -31,7 +31,29 @@ export const GLOBAL_HINTS: FooterHint[] = [
 // GLOBAL_HINTS only.
 export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
     agent: [
-        { ids: ["agent:prev-k", "agent:next-j", "agent:prev", "agent:next"], glyph: "↑↓", label: "move" },
+        // in Rendered with stops drawn ↑↓ walk the transcript and ← → step the tree; elsewhere all four step the tree.
+        // "move" lists the transcript ids only so it is skipped (de-duped) once "entries" shows; skipped, its ids stay
+        // unshown, so "agents" shows. Where "move" shows it claims ← →, which hides "agents"
+        {
+            ids: ["transcript:prev-up", "transcript:next-down", "transcript:prev", "transcript:next"],
+            glyph: "↑↓",
+            label: "entries",
+        },
+        {
+            ids: [
+                "agent:prev-k",
+                "agent:next-j",
+                "agent:prev",
+                "agent:next",
+                "transcript:prev-up",
+                "transcript:next-down",
+                "transcript:prev",
+                "transcript:next",
+            ],
+            glyph: "↑↓",
+            label: "move",
+        },
+        { ids: ["agent:prev", "agent:next"], glyph: "←→", label: "agents" },
         { ids: ["agent:insert"], glyph: "i", label: "type" }, // arrival leaves the box and the xterm unfocused
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
         { ids: ["agent:toggle-workspace"], glyph: "d", label: "pane" }, // Rendered, with workspace tabs open

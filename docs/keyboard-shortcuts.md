@@ -141,13 +141,16 @@ With a session zoomed:
 | `Space` | Back to all sessions, as `Esc` does (not from the composer or another text field) |
 | `[` / `]` | Previous / next tab in the session's pane (reopens a collapsed pane) |
 | `d` | Collapse the session's pane to its strip, or restore it |
-| `Enter` | Open the session on the Agent surface (not from the composer or a focused button) |
+| `j` / `k` (or `↓` / `↑`), `Enter`, `Shift`+`G` | The session's transcript, as on the Agent surface in Rendered: walk its entries, act on the cursor entry, jump to the newest and follow |
+| `Shift`+`Enter` | Open the session on the Agent surface (not from the composer or a focused button) |
 
 ### Agent
 
 | Keys | Action |
 |---|---|
-| `j` / `k` (or `↓` / `↑`, `→` / `←`) | Next / previous row in the tree: agents, workers and terminals |
+| `→` / `←` | Next / previous row in the tree: agents, workers and terminals |
+| `j` / `k` (or `↓` / `↑`) | In Rendered, with the transcript showing entries: move the cursor to the next / previous entry (a message, a tool call, a subagent row) and scroll it into view; moving off the newest entry stops following. Elsewhere (Terminal, a subagent, an empty transcript): next / previous row in the tree, as `→` / `←` |
+| `Shift`+`G` | In Rendered: jump to the newest entry and follow again |
 | `d` | Toggle the agent rail (Terminal), or collapse the workspace pane (Rendered, with tabs open, and on a finished worker, an ended verifier or the Final stage row in either view) |
 | `Shift`+`N` / `Shift`+`P` | In Rendered, with the workspace pane open on its Changes tab: next / previous change, walking every hunk of every changed file (wraps at both ends). A step opens a collapsed file, and the next step into another file closes it again, unless you opened it yourself |
 | `Shift`+`W` | The same scope: hide whitespace in the Changes tab (the Diff surface's setting) |
@@ -155,7 +158,7 @@ With a session zoomed:
 | `v` | Toggle the focused Claude Code or pi agent between Terminal and Rendered |
 | `Ctrl`+`Shift`+`B` | The same toggle, also while typing in the terminal or the composer, when the agent has no brainstorm, canvas or judge. With one, it switches to that instead, in that order: brainstorm, then canvas, then the Judge view (in Rendered, the Judge tab). While the Judge view or tab is shown, it closes it |
 | `1`…`9` | In Rendered, with a permission prompt docked and focus outside the composer: answer it with that choice; with a question docked instead, pick that option. While the shown Brainstorm tab asks a question, the digits of its answers pick those instead; so do they while the shown Initiative tab holds the agent's kickoff and asks one (the digit focuses that answer, `Enter` sends it) |
-| `Enter` | In Rendered, with a question docked and focus outside the composer: send the answer once every question is answered, else move to the next unanswered question |
+| `Enter` | In Rendered, focus outside the composer: do what a click on the cursor entry does (expand or collapse a tool call, open a subagent, open a message's file link); on a message with no link, nothing. With the cursor on a docked question, or none drawn: send the answer once every question is answered, else move to the next unanswered question |
 | `r` | Review: open the focused agent's Plan review or Plan approval dialog |
 | `Esc` | Close an open shell task output peek, or an open subagent (back to the parent's Rendered view where it was scrolled, or its terminal when the subagent was opened from the Terminal view), else back to where you jumped from, else to Cockpit; exits fullscreen first |
 | `i` | Enter the focused view's input: the message box in Rendered, the terminal in Terminal. Does nothing in a subagent, under a canvas or brainstorm in Terminal, or with no live terminal |

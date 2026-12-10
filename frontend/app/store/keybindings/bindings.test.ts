@@ -58,6 +58,7 @@ import { activeReviewAtom, reviewMarksAtom } from "@/app/view/agents/reviewmarks
 import { renamingRowAtom } from "@/app/view/agents/rowrenameatom";
 import { shellTaskPeekAtom } from "@/app/view/agents/shelltasksstore";
 import { focusSubagentAtom } from "@/app/view/agents/subagentsstore";
+import { transcriptNavAtom } from "@/app/view/agents/transcriptcursorstore";
 import { parseUnifiedDiff } from "@/app/view/agents/unifieddiff";
 import { LIST_COLLAPSED_ROWS } from "@/app/view/agents/usageattribution";
 import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAtom } from "@/app/view/agents/usagestore";
@@ -231,7 +232,7 @@ describe("layer placement", () => {
             [
                 "subagent:back",
                 "shelltask:back",
-                "agent:ask-submit",
+                /^transcript:/,
                 /^agent:permission-choice-/,
                 "agent:toggle-view",
                 "agent:fullscreen",
@@ -3913,5 +3914,68 @@ describe("the Cockpit's zoomed view", () => {
         press("]", ctx("agent"));
         expect(globalStore.get(model.surfaceAtom)).not.toBe("agent");
         expect(ws().active).toBe("run:r1");
+    });
+});
+
+describe("transcript keys", () => {
+    const nav: KeyContext = { surface: "agent", editable: false, modalOpen: false, leader: null };
+    const model = {
+        ...stubModel("r"),
+        agentsAtom: atom<any[]>([{ id: "r", state: "idle", agent: "claude", blockId: "blk-r" }]),
+    } as any;
+    const find = (id: string) => buildAgentBindings(model).find((b) => b.id === id)!;
+    let open: "acted" | "pass" | "none" = "acted";
+    const transcript = {
+        agentId: "r",
+        step: vi.fn(),
+        newest: vi.fn(),
+        open: vi.fn(() => open),
+    };
+
+    beforeEach(() => {
+        open = "acted";
+        globalStore.set(viewModeAtom("r"), "rendered");
+        globalStore.set(transcriptNavAtom, transcript);
+        vi.stubGlobal("document", { activeElement: null, querySelector: () => null });
+    });
+
+    afterEach(() => {
+        globalStore.set(transcriptNavAtom, null);
+        vi.clearAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    it.each([
+        ["transcript:next", "j", 1],
+        ["transcript:prev", "k", -1],
+        ["transcript:next-down", "ArrowDown", 1],
+        ["transcript:prev-up", "ArrowUp", -1],
+    ])("%s (%s) steps the cursor by %d", (id, keys, delta) => {
+        const b = find(id);
+        expect(b.keys).toBe(keys);
+        b.run(nav);
+        expect(transcript.step).toHaveBeenCalledWith(delta);
+    });
+
+    it("Shift+G resumes following", () => {
+        const b = find("transcript:newest");
+        expect(b.keys).toBe("Shift:g");
+        b.run(nav);
+        expect(transcript.newest).toHaveBeenCalledOnce();
+    });
+
+    it.each([
+        ["acted", undefined],
+        ["pass", false],
+        ["none", TO_PAGE],
+    ] as const)("Enter's %s reads as %s to the dispatcher", (result, want) => {
+        open = result;
+        expect(find("transcript:open").run(nav)).toBe(want);
+    });
+
+    it("a focused button keeps its own Enter", () => {
+        vi.stubGlobal("document", { activeElement: { tagName: "BUTTON" }, querySelector: () => null });
+        expect(find("transcript:open").run(nav)).toBe(false);
+        expect(transcript.open).not.toHaveBeenCalled();
     });
 });

@@ -1037,7 +1037,7 @@ export const cockpitThumbs = {
         await press(h, ["d", "Escape"]);
 
         // zoom-keys: Space morphs the tile to the board while the others fade, Esc plays it back to its rectangle;
-        // Space toggles; a double-click in the body keeps the zoom, one on its header ends it; Enter opens it
+        // Space toggles; a double-click in the body keeps the zoom, one on its header ends it; Shift+Enter opens it
         const kafkaId = JSON.stringify(S.kafka.id);
         // the keys step dismissed one: all six on the board, settled
         await agentPage(
@@ -1092,14 +1092,15 @@ export const cockpitThumbs = {
         );
         await press(h, [" "]);
         await waitZoom(h, `(z) => z?.id === ${kafkaId}`);
-        await press(h, ["Enter"]);
+        // Enter acts on the zoomed transcript's cursor; Shift+Enter opens the session
+        await press(h, ["Enter"], { shiftKey: true });
         await h.ev("new Promise((r) => setTimeout(r, 500))");
         const enterSurface = await h.activeSurfaceLabel();
         const enterFocus = await agentPage(h, `return globalStore.get(agentsModel().focusIdAtom);`);
         await h.shot(SHOT(12, "zoom-enter"));
         const board = { w: cellBoard.board?.w ?? 0, h: cellBoard.board?.h ?? 0 };
         rec(
-            "zoom-keys: Space morphs the selected tile toward the board (its first moved frame between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Enter (composer unfocused) lands on the Agent surface",
+            "zoom-keys: Space morphs the selected tile toward the board (its first moved frame between its cell and the board, the others part faded), filling it with the others at 0, no selection ring, and the header reading 'Esc returns to all N' with Esc a key chip; Esc plays it back to the same rectangle, still selected; Space zooms and Space unzooms; a double-click in the transcript stays zoomed, one on the header unzooms; Shift+Enter (composer unfocused) lands on the Agent surface",
             cell != null &&
                 keysIn.mid != null &&
                 between(keysIn.mid.box, cell.box, board) &&
