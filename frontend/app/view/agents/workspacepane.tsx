@@ -6,6 +6,7 @@
 // collapses to a 44px strip. The surface renders it only while the pane has tabs (workspacestore.ts holds them, by
 // pane key: an agent's id, or HUB_PANE for Hub's pane, which has no agent).
 
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import { useLastShown } from "@/app/element/motionhooks";
 import {
     easeFluidCss,
@@ -35,6 +36,7 @@ import {
     LocateFixed,
     Maximize2,
     Minimize2,
+    NotebookText,
     PanelRight,
     Rocket,
     Scale,
@@ -95,6 +97,8 @@ import {
     type WorkspaceState,
     type WorkspaceTab,
 } from "./workspacemodel";
+import { noteTabAtom, noteTabCloses, type NoteTabState } from "./workspacenotestore";
+import { NoteTab } from "./workspacenotetab";
 import { useWaitCardCount } from "./workspaceoverview";
 import { RunTab } from "./workspaceruntab";
 import { SessionTab } from "./workspacesessiontab";
@@ -124,6 +128,7 @@ const TAB_ICON: Record<WorkspaceTab["kind"], LucideIcon> = {
     history: History,
     record: ScrollText,
     launcher: Rocket,
+    note: NotebookText,
 };
 
 const MIDDLE_BUTTON = 1;
@@ -575,7 +580,14 @@ function TabButton({
     const key = tabKey(tab);
     const label = tabLabel(tab, useTabName(paneKey, tab));
     const Icon = TAB_ICON[tab.kind];
-    const close = () => dismissWorkspaceTab(paneKey, tab);
+    // a note tab with unsaved edits asks for a second press, as x does, shown so its footer says why
+    const close = () => {
+        if (tab.kind !== "note" || noteTabCloses(paneKey, tab.ref, "click")) {
+            dismissWorkspaceTab(paneKey, tab);
+        } else {
+            activateWorkspaceTab(paneKey, key);
+        }
+    };
     const dotMark = dot
         ? {
               role: "img",
@@ -700,13 +712,19 @@ function TabButton({
     );
 }
 
-// what a tab's label names beyond its kind: the run's title, the brainstorm's or canvas's topic, or the initiative's
-// title. The brainstorm and canvas are an agent's, so their tabs are only ever in an agent's pane
+// a tab that is not a note reads no note state
+const NO_NOTE_TAB: Atom<NoteTabState | null> = atom(null);
+
+// what a tab's label names beyond its kind: the run's title, the brainstorm's or canvas's topic, the initiative's
+// title, or a note's (a new one's draft title until it is saved). The brainstorm and canvas are an agent's, so their
+// tabs are only ever in an agent's pane
 function useTabName(paneKey: string, tab: WorkspaceTab): string | undefined {
     const run = useRunInfo(tab.kind === "run" ? tab.runId : null).run;
     const brainstorm = useAtomValue(brainstormAtom(paneKey));
     const canvas = useAtomValue(canvasStateAtom(paneKey));
     const effort = useAtomValue(effortDetailAtom).get(tab.kind === "initiative" ? `effort:${tab.effortId}` : "");
+    const notes = useAtomValue(paletteNotesAtom);
+    const noteTab = useAtomValue(tab.kind === "note" ? noteTabAtom(paneKey, tab.ref) : NO_NOTE_TAB);
     switch (tab.kind) {
         case "initiative":
             return effort?.title;
@@ -716,6 +734,8 @@ function useTabName(paneKey: string, tab: WorkspaceTab): string | undefined {
             return brainstorm?.topic;
         case "canvas":
             return canvas?.topic;
+        case "note":
+            return notes?.find((n) => n.id === tab.ref)?.title ?? noteTab?.draft?.title;
         default:
             return undefined;
     }
@@ -770,6 +790,8 @@ function TabBody({
                 <SessionTab model={model} agent={agent} tab={tab} />
             ) : tab.kind === "judge" ? (
                 <JudgePane agent={agent} inTab />
+            ) : tab.kind === "note" ? (
+                <NoteTab paneKey={paneKey} tab={tab} />
             ) : (
                 <WorkspaceCanvasTab model={model} agent={agent} />
             )}

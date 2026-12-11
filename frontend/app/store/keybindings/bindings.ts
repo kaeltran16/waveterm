@@ -113,7 +113,8 @@ import { usageLensAtom, usageListShownAtom, usageWorkItemAtom, usageWorkScopeAto
 import { stepListBoard } from "@/app/view/agents/workspacecanvastabmodel";
 import { stepChangesHunk } from "@/app/view/agents/workspacechangesstore";
 import { kickoffPickable } from "@/app/view/agents/workspaceinitiativemodel";
-import { tabKey, type WorkspaceState } from "@/app/view/agents/workspacemodel";
+import { tabKey, type WorkspaceState, type WorkspaceTab } from "@/app/view/agents/workspacemodel";
+import { editNoteTab, noteTabAtom, noteTabBack } from "@/app/view/agents/workspacenotestore";
 import { graphEscapeKey, toLanes } from "@/app/view/agents/workspacerungraphmodel";
 import { rendersNow, updateWorkspaceTab, workspaceAtom } from "@/app/view/agents/workspacestore";
 import { boardOwnsEscapeAtom, runBoardEscape } from "@/app/view/boards/boardstore";
@@ -635,9 +636,20 @@ function tabBrainstormStep(agentId: string, ws: WorkspaceState): "history" | "de
     return s == null ? null : paneBack(s, shownBrainstormFile(s));
 }
 
+type NoteTab = Extract<WorkspaceTab, { kind: "note" }>;
+
+// the pane's shown tab when it is a note, in the mode asked for
+function shownNoteTab(ws: WorkspaceState, mode: "read" | "edit", paneKey: string): NoteTab | null {
+    const tab = ws.collapsed ? null : ws.tabs.find((t) => tabKey(t) === ws.active);
+    return tab?.kind === "note" && globalStore.get(noteTabAtom(paneKey, tab.ref)).mode === mode ? tab : null;
+}
+
 // The shown tab's own back step, which Esc on the pane side takes before pane:return; null with none. A layer cannot
-// order its members, so the three Escapes' whens exclude each other through this one answer
-function tabBackStep(model: AgentsViewModel, ctx: KeyContext): "agent:graph-lanes" | "agent:brainstorm-back" | null {
+// order its members, so the Escapes' whens exclude each other through this one answer
+function tabBackStep(
+    model: AgentsViewModel,
+    ctx: KeyContext
+): "agent:graph-lanes" | "agent:brainstorm-back" | "pane:note-back" | null {
     const host = shownPaneHost(model, ctx.surface);
     if (host == null) {
         return null;
@@ -645,6 +657,9 @@ function tabBackStep(model: AgentsViewModel, ctx: KeyContext): "agent:graph-lane
     const ws = globalStore.get(workspaceAtom(host.paneKey));
     if (graphEscapeKey(ws) != null) {
         return "agent:graph-lanes";
+    }
+    if (shownNoteTab(ws, "edit", host.paneKey) != null) {
+        return "pane:note-back";
     }
     return host.agentId != null && tabBrainstormStep(host.agentId, ws) != null ? "agent:brainstorm-back" : null;
 }
@@ -734,6 +749,12 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
     // the side keys are postures, pressed while looking at the screen
     const posture = (b: Binding): Binding => ({ ...b, paletteHidden: true });
     const shown = (ctx: KeyContext) => hostFor(ctx) != null;
+    const shownNote = (ctx: KeyContext, mode: "read" | "edit"): { host: PaneHost; tab: NoteTab } | null => {
+        const host = hostFor(ctx);
+        const tab =
+            host != null ? shownNoteTab(globalStore.get(workspaceAtom(host.paneKey)), mode, host.paneKey) : null;
+        return tab != null ? { host: host!, tab } : null;
+    };
     return [
         pane(
             "pane:prev",
@@ -750,6 +771,31 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             act((h) => stepPaneTab(h, 1))
         ),
         pane("pane:close", "x", "Close the pane's shown tab", shown, act(closeShownTab)),
+        pane(
+            "pane:edit-note",
+            "e",
+            "Edit the note in the pane's shown tab",
+            (ctx) => shownNote(ctx, "read") != null,
+            (ctx) => {
+                const note = shownNote(ctx, "read");
+                return note != null && editNoteTab(note.host.paneKey, note.tab.ref);
+            }
+        ),
+        // the note editor's back step, with the keyboard on the pane but not in its fields, which take their own Esc
+        posture(
+            pane(
+                "pane:note-back",
+                "Escape",
+                "Note tab editor: back to reading (twice with unsaved changes)",
+                (ctx) => onSide(ctx, "pane") && tabBackStep(model, ctx) === "pane:note-back",
+                (ctx) => {
+                    const note = shownNote(ctx, "edit");
+                    if (note == null || !noteTabBack(note.host.paneKey, note.tab.ref, "key")) {
+                        return TO_PAGE; // never past it to pane:return: this press was the editor's
+                    }
+                }
+            )
+        ),
         pane("pane:toggle", "d", "Collapse or restore the pane", shown, act(togglePaneCollapsed)),
         posture(
             pane(

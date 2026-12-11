@@ -1,5 +1,6 @@
 import { AGENT_KIND } from "./agent";
 import { INITIATIVE_KIND } from "./initiative";
+import { NOTE_KIND } from "./note";
 import { PROJECT_KIND } from "./project";
 import { RECORD_KIND } from "./record";
 import { RUN_KIND } from "./run";
@@ -13,4 +14,5 @@ export const THING_KINDS: ThingKindDef<any>[] = [
     RECORD_KIND,
     INITIATIVE_KIND,
     PROJECT_KIND,
+    NOTE_KIND,
 ];

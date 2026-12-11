@@ -22,7 +22,8 @@ import {
 } from "./panehost";
 import { viewModeAtom } from "./renderedmode";
 import { focusSubagentAtom } from "./subagentsstore";
-import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
+import { EMPTY_WORKSPACE, HUB_PANE, tabKey, type WorkspaceState, type WorkspaceTab } from "./workspacemodel";
+import { editNoteDraft, noteKeyUp, openNoteTab } from "./workspacenotestore";
 import {
     keyboardSideAtom,
     openWorkspaceTab,
@@ -335,6 +336,18 @@ describe("closeShownTab", () => {
 
     it("declines with no tabs", () => {
         expect(closeShownTab(agentHost(freshId("a")))).toBe(false);
+    });
+
+    it("takes a second press to close a note tab with unsaved edits", () => {
+        const a = freshId("a");
+        withTabs(a, CHANGES);
+        openNoteTab(a, { id: "n1", title: "Restart", body: "", day: "2026-10-08", rev: "r1" }, true);
+        editNoteDraft(a, "n1", { body: "edited" });
+        expect(closeShownTab(agentHost(a))).toBe(true);
+        expect(ws(a).tabs.map(tabKey)).toEqual(["changes", "note:n1"]);
+        noteKeyUp(a, "n1", "x");
+        expect(closeShownTab(agentHost(a))).toBe(true);
+        expect(ws(a).tabs).toEqual([CHANGES]);
     });
 });
 

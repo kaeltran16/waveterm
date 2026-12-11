@@ -2,6 +2,19 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+    agentPage,
+    assistantText,
+    closeTabs,
+    focusAgent,
+    makeTab,
+    pinDefaultView,
+    restoreDefaultView,
+    restoreRoster,
+    setRoster,
+    userText,
+    writeTranscript,
+} from "./agent-page-fixtures.mjs";
 import { vaultRemote, vaultRoot } from "./notes-wsh.mjs";
 import {
     MIN_FONT_PX,
@@ -554,14 +567,8 @@ export const newRunWindow = {
 };
 
 const NEW_RUN_START = `${NEW_RUN}?.querySelector('[data-new-run-start]')`;
-// a key sent to the note editor's title or body; true when the editor took it (prevented its default)
 // --- palette-actions, palette-goal: Ctrl+P acting on things (docs/superpowers/specs/2026-09-30-palette-actions-design.md)
 // Every query is scoped to the palette's own dialog: the app bar's search button and the Brief also render rows.
-const noteKeyIn = (field, key, mods = {}) => `(() => {
-    const el = ${PALETTE}?.querySelector(${JSON.stringify(field === "body" ? "[data-note-body]" : "input[data-palette-input]")});
-    if (!el) return null;
-    return !el.dispatchEvent(new KeyboardEvent('keydown', { ...${JSON.stringify(mods)}, key: ${JSON.stringify(key)}, code: ${JSON.stringify(key)}, bubbles: true, cancelable: true }));
-})()`;
 
 // A run held in planning by deferstart is only a record: no worker spawns, so no lead joins the roster and of
 // Steer's actions only Go autonomous applies, the run's settings being editable. The rest (message, focus, workers,
@@ -1344,7 +1351,8 @@ export const newRunDesign = {
 
 // --- palette-notes: the Notes scope of Ctrl+P (docs/superpowers/plans/2026-10-08-user-notes-palette.md)
 // The vault may already hold notes, some of today's: rows are found by the run's stamp, and arrange adds its own
-// last so they lead the list.
+// last so they lead the list. A note opens as a tab in the selected agent's pane, so arrange also selects a fixture
+// claude agent in the Rendered view (as note-tab does); the last step flips it to Terminal, where New note is refused.
 const NOTES_STATE = `(() => {
     const d = ${PALETTE};
     if (!d) return null;
@@ -1359,25 +1367,12 @@ const NOTES_STATE = `(() => {
     const arm = d.querySelector('[data-palette-arm]');
     const alert = d.querySelector('[role="alert"]');
     const fresh = d.querySelector('[data-note-new]');
-    const body = d.querySelector('[data-note-body]');
-    const title = d.querySelector('input[data-palette-input]');
     return {
         newRow: fresh
             ? {
                   text: flat(fresh),
                   selected: fresh.getAttribute('aria-selected') === 'true',
                   last: [...d.querySelectorAll('[role="option"]')].pop() === fresh,
-              }
-            : null,
-        editor: body
-            ? {
-                  chip: flat(d.querySelector('[data-palette-drill]')),
-                  title: title?.value ?? null,
-                  titleLabel: title?.getAttribute('aria-label') ?? null,
-                  body: body.value,
-                  focus: document.activeElement === body ? 'body' : document.activeElement === title ? 'title' : null,
-                  scopeRow: !!d.querySelector('[role="group"][aria-label="Scope"]'),
-                  results: !!d.querySelector('[role="listbox"]'),
               }
             : null,
         token: d.querySelector('[data-palette-token]') ? flat(d.querySelector('[data-palette-token]')) : null,
@@ -1423,23 +1418,26 @@ const notesCaretExpr = (at) => `(() => {
     el.setSelectionRange(pos, pos);
     return el.selectionStart;
 })()`;
-// setInputExpr's setter is the input's; the editor's body is a textarea
-const noteBodyExpr = (value) => `(() => {
-    const el = ${PALETTE}?.querySelector('[data-note-body]');
-    if (!el) return false;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    return true;
-})()`;
-// the scrim is the dialog's parent, and it leaves only on a press that lands on itself
-const NOTES_BACKDROP_PRESS = `(() => {
-    const scrim = ${PALETTE}?.parentElement;
-    if (!scrim) return false;
-    scrim.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    return true;
-})()`;
-
 const NOTES_LONG_PARAGRAPHS = 120;
+// the fixture agent's pane: its note tabs, and the one it shows
+const notesPane = (h, aId) =>
+    agentPage(
+        h,
+        `const W = await mod("app/view/agents/workspacestore.ts");
+        const model = agentsModel();
+        const ws = globalStore.get(W.workspaceAtom(${JSON.stringify(aId)}));
+        const ref = ws.active?.startsWith("note:") ? ws.active.slice(5) : null;
+        const body = ref == null ? null : document.querySelector('[data-note-tab="' + ref + '"]');
+        return {
+            surface: globalStore.get(model.surfaceAtom),
+            focus: globalStore.get(model.focusIdAtom),
+            notes: ws.tabs.filter((t) => t.kind === "note").map((t) => t.ref),
+            active: ws.active,
+            label: document.querySelector('[data-workspace-tab="' + ws.active + '"] [role="tab"]')?.getAttribute("aria-label") ?? null,
+            mode: body?.getAttribute("data-note-mode") ?? null,
+            palette: !!${PALETTE_INPUT},
+        };`
+    );
 
 export const paletteNotes = {
     name: "palette-notes",
@@ -1459,7 +1457,7 @@ export const paletteNotes = {
                 body: Array.from({ length: NOTES_LONG_PARAGRAPHS }, (_, i) => `paragraph ${i + 1} of the long note`).join("\n\n"),
             },
         };
-        const ctx = { stamp, fixtures, ids: {} };
+        const ctx = { stamp, fixtures, ids: {}, tabIds: [], dir: mkdtempSync(join(tmpdir(), "verify-palette-notes-")) };
         // a throw past this point still returns ctx, so teardown removes whatever was already made
         try {
             ctx.vault = await vaultRoot(h);
@@ -1471,6 +1469,32 @@ export const paletteNotes = {
                 await polishNap(50);
             }
             await polishReload(h);
+            // the selected agent a note opens beside: a claude agent with a transcript, in the Rendered view
+            const transcript = writeTranscript(join(ctx.dir, "transcripts"), `palette-notes-${stamp}`, [
+                userText("open the checklist beside me"),
+                assistantText("It is in the notes."),
+            ]);
+            await h.goto("agent");
+            await pinDefaultView(h, "rendered");
+            const a = await makeTab(h, ctx, { label: `palette-notes-${stamp}`, blockMeta: { view: "term", controller: null } });
+            ctx.aId = a.tabId;
+            await setRoster(h, [
+                {
+                    id: a.tabId,
+                    name: "claude",
+                    project: "waveterm",
+                    task: "palette notes fixture",
+                    state: "idle",
+                    agent: "claude",
+                    model: "claude-opus-5-5",
+                    blockId: a.blockId,
+                    transcriptPath: transcript,
+                },
+            ]);
+            await focusAgent(h, ctx.aId);
+            if (!(await polishWaitFor(h, `document.querySelector("[data-rendered-view]") != null`, 10000))) {
+                throw new Error("the fixture agent's Rendered view never drew");
+            }
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
@@ -1489,12 +1513,6 @@ export const paletteNotes = {
         const key = (k, mods) => h.ev(paletteKey(k, mods));
         const type = (text) => h.ev(setInputExpr(PALETTE_INPUT, text));
         const CTRL = { ctrlKey: true };
-        const editorKey = (field, k, mods) => h.ev(noteKeyIn(field, k, mods));
-        const typeBody = (text) => h.ev(noteBodyExpr(text));
-        const inEditor = (s) => s.editor != null;
-        const inList = (s) => s.editor == null && s.split;
-        const noteOf = async (id) => ((await h.rpc("notelist", null)) ?? []).find((n) => n.id === id) ?? null;
-        const editorBrief = (s) => JSON.stringify({ editor: s?.editor, arm: s?.arm, error: s?.error, split: s?.split, selected: s?.selected });
         const selectedIs = (id) => (s) => s.split && s.selected === id;
         const brief = (s) => JSON.stringify({ token: s?.token, query: s?.query, split: s?.split, selected: s?.selected, rows: stamped(s), arm: s?.arm, error: s?.error });
 
@@ -1658,223 +1676,43 @@ export const paletteNotes = {
                 list.newRow?.last === true &&
                 list.newRow.text.includes("New note") &&
                 !list.newRow.selected &&
-                list.text.includes("ctrl ⏎ Edits it"),
+                list.text.includes("ctrl ⏎ Opens it to edit"),
             JSON.stringify({ selected: list?.selected, newRow: list?.newRow, text: list?.text.slice(-260) })
         );
 
-        // a fresh open: the markdown note leads and is selected
-        await openPalette(h);
-        await h.ev(`${PALETTE}?.querySelector('[data-palette-scope="notes"]')?.click()`);
-        await notesStateWhen(h, (s) => selectedIs(ids.markdown)(s) && stamped(s).length === 2, 5000);
-        await key("Enter", CTRL);
-        const opened = await notesStateWhen(h, (s) => inEditor(s) && s.editor.focus === "body", 3000);
-        await h.shot("cdp-shots/palette-notes-editor.png");
-        rec(
-            "13. ctrl ⏎ opens the note in the editor",
-            opened?.editor != null &&
-                /^Notes\s*›\s*Edit$/.test(opened.editor.chip) &&
-                opened.editor.titleLabel === "Title" &&
-                opened.editor.title === fixtures.markdown.title &&
-                opened.editor.body.includes("```sh") &&
-                opened.editor.body.includes(`echo fenced-${stamp}`) &&
-                opened.editor.focus === "body" &&
-                !opened.editor.scopeRow &&
-                !opened.editor.results &&
-                opened.text.includes(`Saves “${fixtures.markdown.title}”`),
-            editorBrief(opened)
-        );
-
-        const focusAfter = async (field, k, mods) => {
-            const taken = await editorKey(field, k, mods);
-            const s = await h.ev(NOTES_STATE);
-            return { taken, focus: s?.editor?.focus ?? null, title: s?.editor?.title, body: s?.editor?.body };
+        // a fresh open on the Notes scope, narrowed by the query
+        const toNotes = async (query, ok) => {
+            await openPalette(h);
+            await h.ev(`${PALETTE}?.querySelector('[data-palette-scope="notes"]')?.click()`);
+            await type(query);
+            return notesStateWhen(h, ok, 5000);
         };
-        const toTitle = await focusAfter("body", "Tab");
-        const toBody = await focusAfter("title", "Tab");
-        const backToTitle = await focusAfter("body", "Tab", { shiftKey: true });
-        const enterInTitle = await focusAfter("title", "Enter");
+        const A = JSON.stringify(ctx.aId);
+        const paneBrief = (p) => JSON.stringify(p);
+
+        const onMarkdown = await toNotes(`${stamp} markdown`, selectedIs(ids.markdown));
+        await key("ArrowRight");
+        const acts = await paletteStateWhen(h, (s) => s.drill != null && s.groups.length > 0, 3000);
+        const actRows = acts?.groups.flatMap((g) => g.rows) ?? [];
         rec(
-            "14. Tab moves between title and body, and Enter in the title moves to the body",
-            toTitle.focus === "title" &&
-                toBody.focus === "body" &&
-                backToTitle.focus === "title" &&
-                enterInTitle.taken === true &&
-                enterInTitle.focus === "body" &&
-                enterInTitle.title === opened?.editor?.title &&
-                enterInTitle.body === opened?.editor?.body,
-            JSON.stringify({ focus: [toTitle.focus, toBody.focus, backToTitle.focus, enterInTitle.focus], enterTaken: enterInTitle.taken })
+            "13. → on a note lists Open, Edit and Copy as markdown",
+            onMarkdown?.selected === ids.markdown &&
+                (acts?.drill ?? "").startsWith("Note") &&
+                actRows.length === 3 &&
+                ["Open", "Edit", "Copy as markdown"].every((label, i) => (actRows[i] ?? "").startsWith(label)),
+            JSON.stringify({ selected: onMarkdown?.selected, drill: acts?.drill, groups: acts?.groups })
         );
 
-        await h.ev(PEEKS_ESC);
-        const escBack = await notesStateWhen(h, inList, 3000);
-        await key("Enter", CTRL);
-        const reopened = await notesStateWhen(h, inEditor, 3000);
-        await h.ev(`${PALETTE}?.querySelector('[data-palette-drill]')?.click()`);
-        const chipBack = await notesStateWhen(h, inList, 3000);
-        rec(
-            "15. esc on an unchanged draft goes straight back, and so does the chip",
-            // Tab never cycled the scope: both leaves land on Notes
-            escBack?.editor == null &&
-                escBack?.token === "Notes" &&
-                escBack.selected === ids.markdown &&
-                reopened?.editor != null &&
-                chipBack?.editor == null &&
-                chipBack?.token === "Notes" &&
-                chipBack.selected === ids.markdown,
-            `after esc: ${editorBrief(escBack)} reopened: ${editorBrief(reopened)} after the chip: ${editorBrief(chipBack)}`
-        );
-
-        // the list wraps: ↑ from the first note is the New note row
-        await key("ArrowUp");
-        const onNew = await notesStateWhen(h, (s) => s.newRow?.selected === true, 3000);
-        await key("Enter");
-        const blank = await notesStateWhen(h, (s) => inEditor(s) && s.editor.focus === "title", 3000);
-        await h.ev(PEEKS_ESC);
-        const blankLeft = await notesStateWhen(h, inList, 3000);
-        rec(
-            "16. New note from an empty query opens on an empty title, and leaves without asking",
-            onNew?.newRow?.selected === true &&
-                onNew.preview?.text === "" &&
-                onNew.text.includes("Writes a new note") &&
-                blank?.editor != null &&
-                /^Notes\s*›\s*New$/.test(blank.editor.chip) &&
-                blank.editor.title === "" &&
-                blank.editor.body === "" &&
-                blank.editor.focus === "title" &&
-                blank.text.includes("Saves the note") &&
-                blankLeft?.editor == null &&
-                blankLeft?.token === "Notes" &&
-                stamped(blankLeft).length === 2,
-            `row: ${JSON.stringify({ newRow: onNew?.newRow, preview: onNew?.preview?.text })} editor: ${editorBrief(blank)} left: ${editorBrief(blankLeft)}`
-        );
-
-        const edited = { title: `verify ${stamp} edited walrus`, body: `the edited body of ${stamp}` };
-        await key("ArrowUp");
-        await notesStateWhen(h, selectedIs(ids.long), 3000);
-        await key("Enter", CTRL);
-        await notesStateWhen(h, inEditor, 3000);
-        await type(edited.title);
-        await typeBody(edited.body);
-        await editorKey("body", "Enter", CTRL);
-        const saved = await notesStateWhen(h, (s) => inList(s) && s.preview?.text === edited.body, 5000);
-        const savedNote = await noteOf(ids.long);
-        rec(
-            "17. ctrl ⏎ saves the edit",
-            savedNote?.title === edited.title &&
-                (savedNote.body ?? "").trim() === edited.body &&
-                saved?.editor == null &&
-                saved?.token === "Notes" &&
-                saved.query === "" &&
-                saved.selected === ids.long &&
-                saved.preview?.text === edited.body,
-            `by RPC: ${JSON.stringify(savedNote)} ${editorBrief(saved)} preview=${JSON.stringify(saved?.preview?.text)}`
-        );
-
-        await key("Enter", CTRL);
-        await notesStateWhen(h, inEditor, 3000);
-        const armedBy = async (text, leave) => {
-            await typeBody(text);
-            await notesStateWhen(h, (s) => s.arm == null && s.editor?.body === text, 3000);
-            await h.ev(leave);
-            const s = await notesStateWhen(h, (st) => st.arm != null || st.editor == null, 3000);
-            return { open: await h.ev(`!!${PALETTE_INPUT}`), body: s?.editor?.body ?? null, arm: s?.arm ?? null };
-        };
-        const byEsc = await armedBy("typed, then esc", PEEKS_ESC);
-        const byToggle = await armedBy("typed, then ctrl p", PALETTE_TOGGLE);
-        const byBackdrop = await armedBy("typed, then a click outside", NOTES_BACKDROP_PRESS);
-        await h.ev(PEEKS_ESC);
-        const discarded = await notesStateWhen(h, inList, 3000);
-        const keptNote = await noteOf(ids.long);
-        const armedOk = (r, text) =>
-            r.open === true && r.body === text && r.arm?.key === "esc" && r.arm.text.includes("esc again discards your changes");
-        rec(
-            "18. esc on a changed draft asks once, and so do Ctrl+P and a click outside",
-            armedOk(byEsc, "typed, then esc") &&
-                armedOk(byToggle, "typed, then ctrl p") &&
-                armedOk(byBackdrop, "typed, then a click outside") &&
-                discarded?.editor == null &&
-                discarded?.token === "Notes" &&
-                (keptNote?.body ?? "").trim() === edited.body,
-            `${JSON.stringify({ byEsc, byToggle, byBackdrop })} then ${editorBrief(discarded)} by RPC: ${JSON.stringify(keptNote?.body)}`
-        );
-
-        await notesStateWhen(h, selectedIs(ids.long), 3000);
-        await key("Enter", CTRL);
-        await notesStateWhen(h, inEditor, 3000);
-        const orphan = `typed for a note that is gone ${stamp}`;
-        await typeBody(orphan);
-        await h.rpc("notedelete", { id: ids.long });
-        await editorKey("body", "Enter", CTRL);
-        const saveFailed = await notesStateWhen(h, (s) => s.error != null, 5000);
-        await h.ev(PEEKS_ESC);
-        await notesStateWhen(h, (s) => s.arm != null, 3000);
-        await h.ev(PEEKS_ESC);
-        const afterGone = await notesStateWhen(h, inList, 3000);
-        rec(
-            "19. saving a note that is already gone says so and keeps the text",
-            (saveFailed?.error ?? "").startsWith("Save failed") &&
-                saveFailed.editor?.body === orphan &&
-                afterGone?.editor == null &&
-                stamped(afterGone).join() === ids.markdown,
-            `${editorBrief(saveFailed)} then rows=${stamped(afterGone).join()}`
-        );
-
-        const freshTitle = `zzqx ${stamp} fresh`;
-        const freshBody = `the body of a note written here, ${stamp}`;
-        await type(freshTitle);
-        const noMatch = await notesStateWhen(h, (s) => s.split && s.rows.length === 0 && s.newRow?.selected === true, 3000);
-        await key("Enter");
-        const fresh = await notesStateWhen(h, (s) => inEditor(s) && s.editor.focus === "body", 3000);
-        await typeBody(freshBody);
-        await notesStateWhen(h, (s) => s.editor?.body === freshBody, 3000);
-        await h.shot("cdp-shots/palette-notes-new.png");
-        await editorKey("body", "Enter", CTRL);
-        const created = await notesStateWhen(h, (s) => inList(s) && s.preview?.text === freshBody, 5000);
-        const createdNote = ((await h.rpc("notelist", null)) ?? []).find((n) => n.title === freshTitle) ?? null;
-        rec(
-            "20. New note takes the typed text as its title",
-            noMatch?.rows.length === 0 &&
-                noMatch.newRow?.selected === true &&
-                noMatch.text.includes(`Writes a new note titled “${freshTitle}”`) &&
-                fresh?.editor != null &&
-                /^Notes\s*›\s*New$/.test(fresh.editor.chip) &&
-                fresh.editor.title === freshTitle &&
-                createdNote != null &&
-                (createdNote.body ?? "").trim() === freshBody &&
-                created?.selected === createdNote.id &&
-                created.query === "",
-            `no match: ${JSON.stringify({ rows: noMatch?.rows, newRow: noMatch?.newRow })} editor: ${editorBrief(fresh)} by RPC: ${JSON.stringify(createdNote)} ${editorBrief(created)}`
-        );
-
-        await key("Enter", CTRL);
-        await notesStateWhen(h, inEditor, 3000);
-        const keptText = `text kept through a refused title, ${stamp}`;
-        await typeBody(keptText);
-        await type("");
-        await editorKey("title", "Enter", CTRL);
-        const refusedTitle = await notesStateWhen(h, (s) => s.error != null, 3000);
-        const untitled = createdNote != null ? await noteOf(createdNote.id) : null;
-        await h.ev(PEEKS_ESC);
-        await notesStateWhen(h, (s) => s.arm != null, 3000);
-        await h.ev(PEEKS_ESC);
-        await notesStateWhen(h, inList, 3000);
-        rec(
-            "21. a title the store refuses is named and the text kept",
-            refusedTitle?.error === "A note needs a title." &&
-                refusedTitle.editor?.title === "" &&
-                refusedTitle.editor.body === keptText &&
-                untitled?.title === freshTitle,
-            `${editorBrief(refusedTitle)} by RPC: ${JSON.stringify(untitled)}`
-        );
-
-        await type(`${stamp} markdown`);
-        const onCopy = await notesStateWhen(h, selectedIs(ids.markdown), 3000);
         await h.ev(notesClipStub(true));
+        await type("copy");
+        const onCopy = await paletteStateWhen(h, (s) => (s.selected ?? "").startsWith("Copy as markdown"), 3000);
         await key("Enter");
-        const refused = await notesStateWhen(h, (s) => (s.error ?? "").startsWith("Copy failed"), 3000);
+        const refused = await notesStateWhen(h, (s) => s.error != null, 3000);
         rec(
-            "22. a copy the clipboard refuses says so and keeps the palette open",
-            onCopy?.selected === ids.markdown && (refused?.error ?? "").startsWith("Copy failed") && refused.selected === ids.markdown,
+            "14. Copy as markdown that the clipboard refuses says so and keeps the palette open",
+            (onCopy?.selected ?? "").startsWith("Copy as markdown") &&
+                (refused?.error ?? "").startsWith("Copy as markdown failed") &&
+                (await h.ev(`!!${PALETTE_INPUT}`)),
             brief(refused)
         );
 
@@ -1886,40 +1724,74 @@ export const paletteNotes = {
         await h.ev(NOTES_CLIP_RESTORE);
         const want = `# ${fixtures.markdown.title}\n\n${fixtures.markdown.body}\n`;
         rec(
-            "23. Enter copies the note and closes the palette",
+            "15. Copy as markdown copies the note as its file reads and closes the palette",
             closed && copied?.length === 1 && copied[0] === want && !lingering.includes("failed"),
             JSON.stringify({ closed, copied, want, lingering })
         );
 
-        // F21: the note is rewritten behind the open editor, as an agent's or another machine's write would
-        const outside = `written behind the editor, ${stamp}`;
-        const mine = `typed in the editor, ${stamp}`;
-        await openPalette(h);
-        await h.ev(`${PALETTE}?.querySelector('[data-palette-scope="notes"]')?.click()`);
-        await type(`${stamp} markdown`);
-        await notesStateWhen(h, selectedIs(ids.markdown), 3000);
-        await key("Enter", CTRL);
-        await notesStateWhen(h, inEditor, 3000);
-        await h.rpc("noteupdate", { id: ids.markdown, title: fixtures.markdown.title, body: outside });
-        await typeBody(mine);
-        await notesStateWhen(h, (s) => s.editor?.body === mine, 3000);
-        await editorKey("body", "Enter", CTRL);
-        const conflict = await notesStateWhen(h, (s) => s.arm != null || s.error != null || !inEditor(s), 5000);
-        await h.shot("cdp-shots/palette-notes-conflict.png");
-        const kept = await noteOf(ids.markdown);
-        await editorKey("body", "Enter", CTRL);
-        const overwrote = await notesStateWhen(h, inList, 5000);
-        const overwritten = await noteOf(ids.markdown);
+        // from Hub, with the fixture agent selected and in the Rendered view
+        const tabIn = (mode) => `document.querySelector('[data-note-tab="${ids.markdown}"][data-note-mode="${mode}"]') != null`;
+        await toNotes(`${stamp} markdown`, selectedIs(ids.markdown));
+        await key("Enter");
+        const opened = await polishWaitFor(h, `!${PALETTE_INPUT} && ${tabIn("read")}`, 10000);
+        await polishNap(700);
+        const read = await notesPane(h, ctx.aId);
+        await h.shot("cdp-shots/palette-notes-open.png");
         rec(
-            "24. a save over a note changed since it was opened asks once, then overwrites",
-            conflict?.arm?.key === "ctrl ⏎" &&
-                conflict.arm.text.includes("Changed elsewhere since you opened it · Ctrl+Enter again to overwrite") &&
-                conflict.error == null &&
-                conflict.editor?.body === mine &&
-                (kept?.body ?? "").trim() === outside &&
-                overwrote?.editor == null &&
-                (overwritten?.body ?? "").trim() === mine,
-            `${editorBrief(conflict)} by RPC then: ${JSON.stringify(kept?.body)} after the second ctrl ⏎: ${editorBrief(overwrote)} by RPC: ${JSON.stringify(overwritten?.body)}`
+            "16. Enter opens the note's tab beside the selected agent and closes the palette",
+            opened &&
+                !read.palette &&
+                read.surface === "agent" &&
+                read.focus === ctx.aId &&
+                read.active === `note:${ids.markdown}` &&
+                read.mode === "read" &&
+                read.label === `Note · ${fixtures.markdown.title}`,
+            paneBrief(read)
+        );
+
+        await agentPage(h, `const W = await mod("app/view/agents/workspacestore.ts"); W.closeWorkspaceTab(${A}, "note:${ids.markdown}"); return true;`);
+        await toNotes(`${stamp} markdown`, selectedIs(ids.markdown));
+        await key("Enter", CTRL);
+        const editing = await polishWaitFor(h, `!${PALETTE_INPUT} && ${tabIn("edit")}`, 10000);
+        const edit = await notesPane(h, ctx.aId);
+        rec(
+            "17. Ctrl+Enter opens the note's tab in edit mode",
+            editing && !edit.palette && edit.active === `note:${ids.markdown}` && edit.mode === "edit" && edit.notes.join() === ids.markdown,
+            paneBrief(edit)
+        );
+
+        const freshTitle = `zzqx ${stamp} fresh`;
+        const noMatch = await toNotes(freshTitle, (s) => s.split && s.rows.length === 0 && s.newRow?.selected === true);
+        await key("Enter");
+        const fresh = await polishWaitFor(h, `!${PALETTE_INPUT} && document.querySelector('[data-note-tab^="new:"][data-note-mode="edit"]') != null`, 10000);
+        await polishNap(700);
+        const made = await notesPane(h, ctx.aId);
+        await h.shot("cdp-shots/palette-notes-new-tab.png");
+        rec(
+            "18. Enter on New note with a query opens a Note · <query> tab in edit mode",
+            noMatch?.newRow?.selected === true &&
+                noMatch.text.includes(`Writes a new note titled “${freshTitle}”`) &&
+                fresh &&
+                (made.active ?? "").startsWith("note:new:") &&
+                made.mode === "edit" &&
+                made.label === `Note · ${freshTitle}`,
+            `row: ${JSON.stringify(noMatch?.newRow)} pane: ${paneBrief(made)}`
+        );
+
+        await agentPage(h, `const R = await mod("app/view/agents/renderedmode.ts"); globalStore.set(R.viewModeAtom(${A}), "terminal"); return true;`);
+        const before = (await notesPane(h, ctx.aId)).notes;
+        const onNew = await toNotes(`zzqx ${stamp} refused`, (s) => s.split && s.rows.length === 0 && s.newRow?.selected === true);
+        await key("Enter");
+        const refusedNew = await notesStateWhen(h, (s) => s.error != null, 3000);
+        await h.shot("cdp-shots/palette-notes-new-refused.png");
+        const after = await notesPane(h, ctx.aId);
+        rec(
+            "19. in the Terminal view, Enter on New note keeps the palette open and says why in its error line",
+            onNew?.newRow?.selected === true &&
+                (refusedNew?.error ?? "").includes("Rendered pane") &&
+                after.palette &&
+                after.notes.join() === before.join(),
+            `${brief(refusedNew)} notes before ${before.join()} after ${after.notes.join()}`
         );
         return steps;
     },
@@ -1934,11 +1806,27 @@ export const paletteNotes = {
         };
         await step("restore the clipboard", () => h.ev(NOTES_CLIP_RESTORE));
         await step("close the palette", () => h.ev(PEEKS_ESC));
+        if (ctx.aId) {
+            const A = JSON.stringify(ctx.aId);
+            await step("close the fixture agent's workspace tabs", () =>
+                agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    const M = await mod("app/view/agents/workspacemodel.ts");
+                    for (const t of [...globalStore.get(W.workspaceAtom(${A})).tabs]) W.closeWorkspaceTab(${A}, M.tabKey(t));
+                    return true;`
+                )
+            );
+        }
         await step("delete the notes this run left", async () => {
             for (const n of (await h.rpc("notelist", null)) ?? []) {
                 if (n.title.includes(ctx.stamp)) await h.rpc("notedelete", { id: n.id });
             }
         });
+        await step("restore the roster", () => restoreRoster(h));
+        await step("restore the default view", () => restoreDefaultView(h));
+        await step("close the tabs", () => closeTabs(h, ctx));
+        await step("remove the temp dir", () => rmSync(ctx.dir, { recursive: true, force: true }));
         if (failed.length > 0) throw new Error(failed.join("; "));
     },
 };

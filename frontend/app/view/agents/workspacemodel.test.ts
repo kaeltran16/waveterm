@@ -15,6 +15,7 @@ import {
     openTab,
     paneShape,
     paneWidth,
+    rekeyTab,
     seedConductor,
     setCollapsed,
     setExpanded,
@@ -74,6 +75,11 @@ describe("tabKey", () => {
         expect(tabKey(history)).toBe("history");
         expect(tabKey({ kind: "record", dossierId: "d1" })).toBe("record:d1");
         expect(tabKey({ kind: "launcher", channelId: "c1" })).toBe("launcher:c1");
+    });
+
+    it("keys one Note tab per note, and one per unsaved new note", () => {
+        expect(tabKey({ kind: "note", ref: "2026-10-08-restart" })).toBe("note:2026-10-08-restart");
+        expect(tabKey({ kind: "note", ref: "new:1" })).toBe("note:new:1");
     });
 });
 
@@ -204,6 +210,28 @@ describe("updateTab", () => {
     });
 });
 
+describe("rekeyTab", () => {
+    const note = (ref: string): WorkspaceTab => ({ kind: "note", ref });
+
+    it("gives a tab its new key in place, still active", () => {
+        const s = rekeyTab(withTabs(changes, note("new:1"), run("r1"), note("new:1")), "note:new:1", note("n1"));
+        expect(s.tabs.map(tabKey)).toEqual(["changes", "note:n1", "run:r1"]);
+        expect(s.active).toBe("note:n1");
+    });
+
+    it("keeps another tab active, and an unseen mark follows the tab", () => {
+        const s = rekeyTab(addTab(withTabs(changes), note("new:1")), "note:new:1", note("n1"));
+        expect(s.active).toBe("changes");
+        expect(s.unseen).toEqual(["note:n1"]);
+    });
+
+    it("leaves the pane as it is when the tab is gone or the new key is taken", () => {
+        const s = withTabs(note("new:1"), note("n1"));
+        expect(rekeyTab(s, "note:new:2", note("n2"))).toBe(s);
+        expect(rekeyTab(s, "note:new:1", note("n1"))).toBe(s);
+    });
+});
+
 describe("collapse and expand", () => {
     it("collapsing clears expanded", () => {
         const s = setCollapsed(setExpanded(withTabs(run("r1")), true), true);
@@ -295,6 +323,13 @@ describe("tabLabel", () => {
         expect(tabLabel({ kind: "task", runId: "r1", taskId: "t-4" }, undefined)).toBe("Task · t-4");
         expect(tabLabel({ kind: "final", runId: "r1", round: 2 }, undefined)).toBe("Final");
         expect(tabLabel({ kind: "judge" }, undefined)).toBe("Judge");
+    });
+
+    it("names a Note tab by its title, a new one New note while untitled", () => {
+        expect(tabLabel({ kind: "note", ref: "n1" }, "Restart checklist")).toBe("Note · Restart checklist");
+        expect(tabLabel({ kind: "note", ref: "new:1" }, "Restart checklist")).toBe("Note · Restart checklist");
+        expect(tabLabel({ kind: "note", ref: "new:1" }, "")).toBe("Note · New note");
+        expect(tabLabel({ kind: "note", ref: "n1" }, undefined)).toBe("Note");
     });
 });
 

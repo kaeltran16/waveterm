@@ -7,7 +7,7 @@
 import { getApi } from "@/app/store/global";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
-import { openTarget } from "@/app/view/jarvis/openref";
+import { openOrPeek } from "@/app/view/jarvis/openref";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { ArrowUpRight, Check, File, FileText, Image, LoaderCircle, MessageSquare, Scale, Ticket } from "lucide-react";
@@ -71,7 +71,12 @@ function OpenNote({ noteId, props }: { noteId?: string; props: WshRendererProps 
         <button
             type="button"
             aria-label="Open note"
-            onClick={() => fireAndForget(() => openTarget(model, { kind: "note", noteId }))}
+            // from: the note lands in this transcript's agent's pane
+            onClick={(e) =>
+                fireAndForget(() =>
+                    openOrPeek(model, { kind: "note", noteId, from: props.ctx.agentId || undefined }, e)
+                )
+            }
             className={LINK}
         >
             {props.compact ? null : "Open note"}

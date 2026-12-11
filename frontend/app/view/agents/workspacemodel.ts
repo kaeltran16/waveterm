@@ -51,7 +51,11 @@ export type WorkspaceTab =
     | { kind: "history" }
     | { kind: "record"; dossierId: string }
     // a channel's new-run launcher, while it has no run
-    | { kind: "launcher"; channelId: string };
+    | { kind: "launcher"; channelId: string }
+    // a user note (workspacenotetab.tsx). ref: the note's id, or NEW_NOTE_REF + n for one not saved yet
+    | { kind: "note"; ref: string };
+
+export const NEW_NOTE_REF = "new:";
 
 // unseen: the keys of tabs that joined behind the active one and have not been shown since
 export type WorkspaceState = {
@@ -98,6 +102,8 @@ export function tabKey(tab: WorkspaceTab): string {
             return `record:${tab.dossierId}`;
         case "launcher":
             return `launcher:${tab.channelId}`;
+        case "note":
+            return `note:${tab.ref}`;
         default:
             return tab.kind;
     }
@@ -196,6 +202,22 @@ export function updateTab(state: WorkspaceState, key: string, patch: Partial<Wor
     return { ...state, tabs: state.tabs.map((t, i) => (i === at ? next : t)) };
 }
 
+// a tab that becomes another in place (a new note's first save gives it the note's id): its position, and whether it is
+// active or unseen, carry over. Refused when the new key is already in the pane, which would make two tabs of one key
+export function rekeyTab(state: WorkspaceState, key: string, tab: WorkspaceTab): WorkspaceState {
+    const at = state.tabs.findIndex((t) => tabKey(t) === key);
+    const next = tabKey(tab);
+    if (at < 0 || state.tabs.some((t) => tabKey(t) === next)) {
+        return state;
+    }
+    return {
+        ...state,
+        tabs: state.tabs.map((t, i) => (i === at ? tab : t)),
+        active: state.active === key ? next : state.active,
+        unseen: state.unseen.map((k) => (k === key ? next : k)),
+    };
+}
+
 // collapsed and expanded never hold together: collapsing clears expanded, expanding restores the pane
 export function setCollapsed(state: WorkspaceState, collapsed: boolean): WorkspaceState {
     if (state.tabs.length === 0 || state.collapsed === collapsed) {
@@ -261,6 +283,8 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return name ? `Record · ${name}` : "Record";
         case "launcher":
             return name ? `New run · ${name}` : "New run";
+        case "note":
+            return name ? `Note · ${name}` : tab.ref.startsWith(NEW_NOTE_REF) ? "Note · New note" : "Note";
     }
 }
 

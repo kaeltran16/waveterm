@@ -120,6 +120,11 @@ it to the left side.
 | Initiative (holding the agent's kickoff) | `1`…`9` | While the kickoff asks a question: focus the answer with that number; `Enter` sends it |
 | Mockups (the Canvas tab) | `j` / `k` (or `↓` / `↑`) | Move the selection among the mockups |
 | Mockups (the Canvas tab) | `m` | Open the canvas window on the selected mockup with marking on |
+| Note | `e` | Edit the open note (the reading view's Edit button does the same) |
+| Note, editing | `Ctrl`+`Enter` | Save and stay in the editor. After a save refused because the note changed elsewhere, a second `Ctrl`+`Enter` overwrites it |
+| Note, editing | `Esc` | Back to reading, pressed twice over unsaved changes. On a new note not saved yet, close the tab (twice once anything is typed) |
+| Note, editing | `Tab` | Move between title and body (`Enter` in the title moves to the body) |
+| Note | `x`, or the tab's close button | Close the tab; over unsaved edits it takes two presses |
 
 ## Agent
 
@@ -384,12 +389,12 @@ One overlay with scopes: All, Needs you, Go to, Agents, Runs, Sessions, Records,
 | `→` with the caret at the end of the query | Open the selected row's actions (a run, agent, session, record, initiative or project). Mid-query, `→` moves the caret |
 | `←` or `Backspace` on an empty action filter | Leave an action's input, then the action list, back to the results with the query and selection as they were |
 | `1`…`9` in Needs you | Answer the selected ask with that option, in place |
-| `Enter` in Notes | Copy the selected note as markdown and close |
+| `Enter` in Notes | Open the selected note in its tab beside the agent, in the workspace pane. Where no Rendered pane can take it (no agent selected, the Terminal view), it opens read-only in the avatar popup instead |
+| `Ctrl`+`Enter` on a note in Notes | Open it to edit, in its tab |
+| `→` on a note in Notes | List its actions: Open, Edit and Copy as markdown |
 | `PgUp` / `PgDn` in Notes | Scroll the selected note's preview |
 | `Del` twice in Notes, caret at the end of the query | Delete the selected note. Any other key after the first `Del` cancels |
-| `Ctrl`+`Enter` on a note in Notes | Edit it: the palette becomes the editor |
-| `Enter` on "New note", the last row in Notes | Write a note; the query becomes its title |
-| In the note editor: `Ctrl`+`Enter` / `Tab` / `Esc` | Save / move between title and body (`Enter` in the title moves to the body) / back to the Notes list, pressed twice when there are unsaved changes. `Ctrl`+`P` and a click outside go back the same way |
+| `Enter` on "New note", the last row in Notes | Open a new note tab beside the agent, in edit mode, titled with the query. Refused where no Rendered pane can take it: the palette stays open and its error line says why. The tab's keys are under [The workspace pane](#the-workspace-pane-agent-cockpit-zoom-hub) |
 | `Ctrl`+`Enter` | The selected row's alternate action, named in the footer. On the goal block, open an orchestrator run instead of a Quick one |
 | `Backspace` on an empty query | Leave a picker, then drop back to All |
 | `path:123` in Files | Open the file at that line; a bare `:123` on Code moves the open file |
