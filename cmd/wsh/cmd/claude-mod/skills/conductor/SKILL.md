@@ -146,17 +146,34 @@ Start one with `wsh agents start --file <brief>`; read it with `wsh agents read 
 - that a report leaving a long job running (a bench, a training, a deploy) ends with what a fresh worker needs
   to pick it up: where it runs, how to check on it, and what to do with its result.
 
+**A long job is a chunk job.** For work that runs longer than a worker should wait on (a bench, a training, a
+batch of model calls, a deploy), run it as `wsh job start --chunk <effort> "<label>" [--total <n> --count <text>] -- <cmd>`.
+Arc runs the command outside every session, shows it on the chunk with its newest output line and progress (with
+`--total` and `--count`, each output line containing the text counts one done), and survives the worker and you
+closing. Its end line wakes you as `initiative: job <id8> on <label> ...` (the table below), restarting your
+session if Arc stopped it. A worker you told to start one may close once the job is started
+(`wsh agents close <tab>`, below); a worker's brief for such a task says to start the job with `--chunk` and
+end its turn. Arc refuses `--chunk` unless the initiative is autonomous, not done, holds that chunk and has its
+conductor on this machine; without `--chunk` the job is plain and its end line goes to the agent that started it.
+
+**Remote work is watched by a local job that follows it.** For a detached container on another host:
+`wsh job start --chunk <effort> "<label>" -- 'ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=3 <host> "docker logs -f <c>; exit \$(docker wait <c>)"'`.
+The row shows the remote output live, `--count` works on it, and the job ends with the container's own exit
+code. ssh reserves **exit 255** for its own failures: a 255 is a dropped connection, not the work ending, so
+check the container is still running and start the follow again.
+
 **After a long wait, start a fresh worker; never wake the old one.** A worker's prompt cache lives 5 minutes,
 so a message to a worker idle longer than that re-reads its whole context at full price, mostly stale tool
-output. When a worker hands you a job that runs for longer, set the chunk's wake, then close the worker
-(`wsh agents close <tab>`, below). At the wake, start a new worker on the chunk whose brief carries the old
-worker's pick-up lines; it re-reads the files it needs.
+output. A job that is Arc's (above) needs no worker waiting on it. When a worker hands you work that waits on
+something a job cannot watch, set the chunk's wake, then close the worker (`wsh agents close <tab>`, below). At
+the wake, start a new worker on the chunk whose brief carries the old worker's pick-up lines; it re-reads the
+files it needs.
 
 A worker that ends its turn on a background task it started (a shell polling the job) stays running, and its
 usual notice waits for that task. After 5 minutes Arc tells you instead that its turn ended and the task still
-runs. When the task only waits on a job that runs elsewhere, read its pick-up lines, set the wake and close it;
-the close stops the task too. When the task is the work itself (a local build or test), leave it: its usual
-notice comes when the task ends.
+runs. When the task only waits on a job that runs elsewhere, start that wait as a chunk job (above) and close
+the worker; the close stops the task too. When the task is the work itself (a local build or test), leave it:
+its usual notice comes when the task ends.
 
 A brainstorm or design worker ends each turn on its question and goes idle, which pushes you a notice. Answer
 as the user would, from the kickoff and what has landed, sending the line Arc's pane would send: the answer's
@@ -222,7 +239,8 @@ including the empty result: `"Idle sweep: nothing startable. <chunk>: waits on <
 <fact>; ..."`. A sweep that changes nothing still says why, so the user can check your reading of each gate.
 
 Arc backs this up: when you reach your prompt in `auto` with nothing of yours live, it sends
-`initiative: idle: nothing of yours is live` once. Answer it with the sweep. It does not come again until you
+`initiative: idle: nothing of yours is live` once (a running job of the initiative's chunks, or one started by you or
+a worker, counts as live). Answer it with the sweep. It does not come again until you
 start a run or worker or another line reaches you, so ending the sweep idle is fine: Arc stops your session
 and restarts it for the next line you are owed.
 
@@ -272,6 +290,7 @@ one message, and each is handled. A line about a run ends with its chunk's label
 | `initiative: run <id8> cancelled` | A run you cancelled yourself needs nothing. Otherwise the user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
 | `initiative: chunk due: <label>` | The wake you set on the chunk came (Arc has cleared it): check its gate and start it, or its now-part; if the gate still holds, set a new wake and note why. |
+| `initiative: job <id8> on <label> exited <code> after <dur>: <command>` | A chunk job ended; the output's last 20 lines follow. Exit 0: read the tail, check the result against the chunk's gate, and carry the chunk on. Non-zero: a failed worker's rule (retry once, park on a second failure), except 255 from an ssh follow, which is a dropped connection: start the follow again. In place of `exited <code>` it can say `killed from its row` (the user stopped it: note it on the chunk and do not restart it on your own) or `cut off by an Arc restart` (decide from the tail whether to start it again). |
 | `initiative: idle: nothing of yours is live` | You are at your prompt with no run or worker live: run the idle sweep (above), start what it finds, and log it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
 | `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |

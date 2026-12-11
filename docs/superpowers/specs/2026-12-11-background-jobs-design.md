@@ -57,6 +57,9 @@ cause), and building nothing to re-measure first.
   the one interface both have.
 - Arc gives the job wsh's auth and identity environment when it launches it, as it does for terminal blocks. Why: a
   job's own scripts can then use wsh, which the outside-Arc launches today cannot.
+- A job does not get `WAVETERM_BLOCKID`: the agent hook gates on it, and a headless `claude -p` inside a job is not a
+  child of the agent's claude, so its reports would take over the starting agent's row. wsh still reaches Arc through
+  the job's token, and a command needing the calling block, `wsh job start` among them, is refused inside a job.
 - `--chunk <effort> <chunk>` makes the job belong to that initiative chunk instead of to the session that started it.
   Why: a conductor is stopped between wakes and its workers get closed, so a session is the wrong owner for work
   that outlives it.
@@ -119,6 +122,7 @@ cause), and building nothing to re-measure first.
   it falls within those 5 minutes. Why: the compaction reads the context at the cached price, so a resume past the
   cache writes only the summary and never pays a full cache write on a large cold context; a job that ends while the
   cache is warm resumes the agent with no compaction at all.
+- Like the conductor rule it reuses, compaction applies to Claude agents only; pi agents get the rest of the feature.
 - An agent the user killed is neither compacted nor resumed: its line is held, shown unread on the job row, and an
   Arc notification tells the user. Why: Arc never revives an agent the user stopped.
 
@@ -148,6 +152,7 @@ cause), and building nothing to re-measure first.
 
 - The session-start context names `wsh job` neutrally among the other wsh capabilities, with no nudge to prefer it
   over a background shell.
+- The session-start context is Claude's hook; pi has no primer today and learns of `wsh job` from `wsh --help`.
 - The conductor skill says how a chunk job wakes the conductor, that a worker can close once its job is started, and
   how to watch remote work with the ssh follow above, including starting it again on exit 255.
 
