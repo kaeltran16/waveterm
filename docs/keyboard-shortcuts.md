@@ -385,6 +385,7 @@ One overlay with scopes: All, Needs you, Go to, Agents, Runs, Sessions, Records,
 | `←` or `Backspace` on an empty action filter | Leave an action's input, then the action list, back to the results with the query and selection as they were |
 | `1`…`9` in Needs you | Answer the selected ask with that option, in place |
 | `Enter` in Notes | Copy the selected note as markdown and close |
+| `PgUp` / `PgDn` in Notes | Scroll the selected note's preview |
 | `Del` twice in Notes, caret at the end of the query | Delete the selected note. Any other key after the first `Del` cancels |
 | `Ctrl`+`Enter` on a note in Notes | Edit it: the palette becomes the editor |
 | `Enter` on "New note", the last row in Notes | Write a note; the query becomes its title |
@@ -412,7 +413,7 @@ peeked, and `Ctrl`+click on one peeks it instead of opening it. A link inside an
 |---|---|
 | `Enter` | Open the item on its own surface (absent for a memory note, which opens nowhere else) |
 | `Backspace` | Back to the avatar popup's hub |
-| `Esc` | Close the popup, or return to the hub if the item was opened from it |
+| `Esc` | Close the popup, from anywhere in the item |
 
 ### Forms and fields on the surfaces
 
@@ -427,7 +428,7 @@ peeked, and `Ctrl`+click on one peeks it instead of opening it. A link inside an
 | Sessions, the find bar | `Esc` | Close the find bar |
 | Sessions, the list's search field | `Esc` | Clear the query |
 | Boards, the ask box | `Enter` | Ask the drawer (`Shift`+`Enter` is a new line) |
-| Boards, an ask form (Ask something new, New board from this) | `Ctrl`+`Enter` / `Esc` | Ask / cancel the form |
+| Boards, an ask form (Ask something new, Ask a board about this, New board from this, New board) | `Ctrl`+`Enter` / `Esc` | Ask / cancel the form |
 | Setup, the Instructions tab's editor | `Ctrl`+`S` | Save the shared doc to every harness |
 
 ### Route DAG (the orchestrator run's graph)
