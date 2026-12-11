@@ -37,7 +37,7 @@ const (
 	// ticks of slack, since the cache's clock starts at the last request, a little before the idle status.
 	expiryCompactLead = 5 * time.Minute
 	// expiryCompactMinTokens is the context under which that compaction frees too little to pay for itself: a
-	// compacted conductor starts again at ~40-60k tokens
+	// compacted conductor starts again at ~80k tokens (~20k of it a cached shared prefix), so it breaks even near 92k
 	expiryCompactMinTokens = 100_000
 )
 
