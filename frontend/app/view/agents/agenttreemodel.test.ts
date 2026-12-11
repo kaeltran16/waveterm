@@ -1762,6 +1762,22 @@ describe("buildAgentTree with a conductor", () => {
         expect(shape(rows)).toEqual(["group:waveterm:2:0", "conductor:cond:0r:0a:0:idle:open", "lead:run-4@0"]);
     });
 
+    it("nests the agent of a quick run it started beside the agents it started", () => {
+        const rows = buildAgentTree(
+            [agent("cond", "idle"), agent("s1", "working", { parentTabId: "cond" }), agent("q1", "working")],
+            { ...lineage([], {}), conducted: { q1: "e-1" } },
+            folds(),
+            undefined,
+            CONDUCTORS
+        );
+        expect(shape(rows)).toEqual([
+            "group:waveterm:3:0",
+            "conductor:cond:0r:2a:0:idle:open",
+            "parent:s1@1",
+            "parent:q1@1",
+        ]);
+    });
+
     it("leaves its runs at the top while the conductor's tab is not in the roster", () => {
         const rows = buildAgentTree([agent("lead1"), agent("w1")], LINEAGE, folds(), undefined, CONDUCTORS);
         expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1@0", "worker:t-1@0", "worker:t-2@0"]);

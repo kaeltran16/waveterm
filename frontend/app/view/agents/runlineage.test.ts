@@ -110,6 +110,19 @@ describe("lineageOf", () => {
         expect(lineageOf([worker], reads([])).roles.w).toBeUndefined();
         expect(lineageOf([lead, { id: "x", runId: "other-run" }], reads([leadRun])).roles.x).toBeUndefined();
     });
+
+    it("names the initiative of a conductor's quick run on its plain agent, and of no run tree's tab", () => {
+        const quick = { oid: "quick-run", mode: "quick", conductoreffort: "e-1" } as Run;
+        const stale = { oid: "old-attempt", dagoref: "dag-1", mode: "quick", conductoreffort: "e-1" } as Run;
+        const got = lineageOf(
+            [
+                { id: "q", runId: "quick-run" },
+                { id: "s", runId: "old-attempt" },
+            ],
+            reads([quick, stale])
+        );
+        expect(got.conducted).toEqual({ q: "e-1" });
+    });
 });
 
 const EFFORT = "89d8c1f2-3a4b-4c5d-8e9f-0a1b2c3d4e5f";

@@ -52,6 +52,8 @@ export interface Lineage {
     roles: Record<string, RunRole>; // by agent id
     runs: Record<string, RunInfo>; // by lead run id
     judges?: Record<string, JudgeLink>; // by the judge's run id
+    // by agent id: the initiative, by bare oid, whose conductor started the quick run a plain agent works
+    conducted?: Record<string, string>;
 }
 
 // a /judge's session and the agent it judges, which its run names by that agent's Claude session
@@ -149,7 +151,7 @@ export function lineageOf(
 ): Lineage {
     const roles: Record<string, RunRole> = {};
     const runs: Record<string, RunInfo> = {};
-    const unplaced: { id: string; runId: string }[] = [];
+    const unplaced: { id: string; runId: string; run?: Run }[] = [];
     for (const a of agents) {
         if (!a.runId) {
             continue;
@@ -159,7 +161,7 @@ export function lineageOf(
         const block = a.blockId ? reads.block(a.blockId) : undefined;
         const role = runRoleOf(run, dag, block?.meta?.["agent:taskid"]);
         if (role == null) {
-            unplaced.push({ id: a.id, runId: a.runId });
+            unplaced.push({ id: a.id, runId: a.runId, run });
             continue;
         }
         roles[a.id] = role;
@@ -172,16 +174,20 @@ export function lineageOf(
         runs[leadRunId] = { ...info, channelId: info.channelId || run.channeloid || "" };
     }
     // after the loop, so a tab is placed whichever side of its lead it sits in the roster
+    const conducted: Record<string, string> = {};
     for (const a of unplaced) {
         const role = dagTaskRoleOf(a.runId, runs);
         if (role != null) {
             roles[a.id] = role;
+        } else if (a.run?.conductoreffort && !a.run.dagoref) {
+            conducted[a.id] = a.run.conductoreffort;
         }
     }
     return {
         roles: { ...roles, ...endedRoles(runs), ...finalStageRoles(runs) },
         runs,
         judges: judgesOf(agents, reads),
+        conducted,
     };
 }
 

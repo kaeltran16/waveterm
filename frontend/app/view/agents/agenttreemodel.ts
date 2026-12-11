@@ -516,13 +516,6 @@ export function buildAgentTree(
             nestsUnder.set(a.id, p);
         }
     }
-    const workersOf = new Map<string, AgentVM[]>(); // by the parent's id, in roster order
-    for (const a of agents) {
-        const p = nestsUnder.get(a.id);
-        if (p != null) {
-            workersOf.set(p.id, [...(workersOf.get(p.id) ?? []), a]);
-        }
-    }
 
     // the runs a conductor (or its worker) started nest under it, by the initiative they were stamped with at
     // creation, so a run a human starts on the same initiative stays at the top
@@ -535,6 +528,20 @@ export function buildAgentTree(
         }
     }
     const conductorIds = new Set([...conductorOf.values()].map((a) => a.id));
+    // a quick run is a plain agent with no run tree, so one its conductor started nests as an agent it started
+    for (const a of agents) {
+        const c = conductorOf.get(lineage.conducted?.[a.id] ?? "");
+        if (c != null && !conductorIds.has(a.id) && !nestsUnder.has(a.id) && isPlain(a)) {
+            nestsUnder.set(a.id, c);
+        }
+    }
+    const workersOf = new Map<string, AgentVM[]>(); // by the parent's id, in roster order
+    for (const a of agents) {
+        const p = nestsUnder.get(a.id);
+        if (p != null) {
+            workersOf.set(p.id, [...(workersOf.get(p.id) ?? []), a]);
+        }
+    }
     const nestedRuns = new Map<string, RunItem[]>(); // by the conductor's id, in roster order
     const placeRun = (item: RunItem) => {
         const c = item.run.conductorEffort ? conductorOf.get(item.run.conductorEffort) : null;
