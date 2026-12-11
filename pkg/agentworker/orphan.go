@@ -28,21 +28,23 @@ var goneParents = map[string]bool{}
 var ConductorTabClosed func(ctx context.Context, tabId string)
 
 // onTabClose orphans the workers of a closing tab: each one idle with its notice owed or held raises its answer and
-// stops; one mid-turn raises when its turn settles.
+// stops; one mid-turn raises when its turn settles. A job line waiting on the tab's prompt is routed again, past it.
 func onTabClose(ctx context.Context, tabId string) {
-	orphanChildren(ctx, tabId)
+	rerouteWaitingLines(ctx, orphanChildren(ctx, tabId))
 	if ConductorTabClosed != nil {
 		ConductorTabClosed(ctx, tabId)
 	}
 }
 
-func orphanChildren(ctx context.Context, tabId string) {
+// orphanChildren marks the tab gone, orphans its workers, and returns the job lines that waited on its prompt.
+func orphanChildren(ctx context.Context, tabId string) (waiting []string) {
 	lifeMu.Lock()
 	defer lifeMu.Unlock()
 	goneParents[tabId] = true
 	for _, child := range childTabs(ctx, tabId) {
 		orphanLocked(ctx, child)
 	}
+	return takeWaitingLinesLocked(tabId)
 }
 
 func orphanLocked(ctx context.Context, tab *waveobj.Tab) {

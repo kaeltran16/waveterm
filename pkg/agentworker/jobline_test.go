@@ -192,6 +192,74 @@ func TestJobLineWaitsOutAnOpenQuestion(t *testing.T) {
 	}
 }
 
+func TestTabCloseReroutesALineWaitingOnItsPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		parentOpen bool
+		wantState  string
+	}{
+		{"parent open", true, jobs.LineDelivered},
+		{"no open parent", false, jobs.LineNotified},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := fakeLife(t)
+			rec := recordNotifies(t)
+			parentTab, parentBlock := uuid.NewString(), ""
+			if tc.parentOpen {
+				parentTab, parentBlock = f.agent(t, "", false)
+				f.report(t, parentBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+			}
+			workerTab, workerBlock := f.agent(t, parentTab, false)
+			f.report(t, workerBlock, baseds.AgentState_Asking, "")
+			job := endedJob(t, workerTab, parentTab)
+			jobs.Ended(context.Background(), job)
+			if got := lineState(t, job.OID); got != jobs.LineOwed {
+				t.Fatalf("line state %q before the close, want owed", got)
+			}
+
+			f.closeTab(t, workerTab)
+
+			if got := lineState(t, job.OID); got != tc.wantState {
+				t.Errorf("line state %q, want %q", got, tc.wantState)
+			}
+			if tc.parentOpen {
+				if got := f.deliveredTo(parentBlock); !slices.Equal(got, []string{job.Line}) {
+					t.Errorf("the parent got %q, want the line once", got)
+				}
+				if rec.count() != 0 {
+					t.Errorf("published %d notifications for a line the parent heard", rec.count())
+				}
+				return
+			}
+			if len(f.delivered) != 0 {
+				t.Errorf("delivered %+v with no agent to hear it", f.delivered)
+			}
+			if rec.count() != 1 {
+				t.Errorf("published %d notifications, want 1", rec.count())
+			}
+		})
+	}
+}
+
+func TestTabCloseLeavesLinesWaitingOnOtherTabs(t *testing.T) {
+	f := fakeLife(t)
+	tabId, blockId := f.agent(t, "", false)
+	f.report(t, blockId, baseds.AgentState_Asking, "")
+	job := endedJob(t, tabId, "")
+	jobs.Ended(context.Background(), job)
+	otherTab, _ := f.agent(t, "", false)
+
+	f.closeTab(t, otherTab)
+
+	if got := lineState(t, job.OID); got != jobs.LineOwed {
+		t.Errorf("line state %q, want still owed", got)
+	}
+	f.report(t, blockId, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+	if got := f.deliveredTo(blockId); !slices.Equal(got, []string{job.Line}) {
+		t.Errorf("delivered %q at its idle, want the line once", got)
+	}
+}
+
 func TestUserKilledAgentHoldsItsLineUntilItRunsAgain(t *testing.T) {
 	f := fakeLife(t)
 	isolateGate(t)

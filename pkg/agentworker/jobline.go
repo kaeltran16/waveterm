@@ -34,8 +34,8 @@ var (
 	// userKills holds, under lifeMu, per block, when a Resource Manager kill of its processes began.
 	userKills = map[string]time.Time{}
 	// waitingLines holds, under lifeMu, the oid of each owed line whose agent had a prompt open, with its tab: the
-	// line goes out at that agent's next status that can take it. Lost at a restart, whose boot routes every owed
-	// line again.
+	// line goes out at that agent's next status that can take it, or is routed again when its tab closes. Lost at a
+	// restart, whose boot routes every owed line again.
 	waitingLines = map[string]string{}
 )
 
@@ -176,6 +176,31 @@ func jobLinesOnRunLocked(ctx context.Context, tab *waveobj.Tab, blockId string) 
 		if moveLine(ctx, job.OID, jobs.LineHeld, jobs.LineDelivered) {
 			sendJobLineLocked(ctx, tab.OID, blockId, job.Line)
 		}
+	}
+}
+
+// takeWaitingLinesLocked removes and returns the job lines waiting on the tab's prompt.
+func takeWaitingLinesLocked(tabId string) []string {
+	var oids []string
+	for oid, waitTab := range waitingLines {
+		if waitTab == tabId {
+			oids = append(oids, oid)
+			delete(waitingLines, oid)
+		}
+	}
+	return oids
+}
+
+// rerouteWaitingLines routes again each line that waited on a closing tab's prompt, outside lifeMu, which
+// deliverJobLine takes: with the tab gone it reaches the parent's tab or becomes a notification.
+func rerouteWaitingLines(ctx context.Context, oids []string) {
+	for _, oid := range oids {
+		job, err := jobs.Get(ctx, oid)
+		if err != nil {
+			logErr("loading job %s to route its line past a closed tab: %v", oid, err)
+			continue
+		}
+		deliverJobLine(ctx, job)
 	}
 }
 
