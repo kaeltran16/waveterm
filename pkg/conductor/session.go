@@ -162,22 +162,28 @@ func oweRestart(ctx context.Context, oid, blockId string) bool {
 	return true
 }
 
-// sessionTick owes the chunk wakes that fell due, retries refused restarts, restarts conductors owed lines after an
-// Arc start, owes an idle conductor its sweep, and stops idle ones.
+// sessionTick owes the chunk wakes that fell due and the chunk job lines held for auto, retries refused restarts,
+// restarts conductors owed lines after an Arc start, owes an idle conductor its sweep, and stops idle ones. A held
+// job line whose initiative settled goes down the plain chain.
 func sessionTick(ctx context.Context) {
 	efforts, err := effortstore.GetAll(ctx)
 	if err != nil {
 		log.Printf("conductor: session tick: loading initiatives: %v", err)
 		return
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	for _, e := range efforts {
-		if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done && hostedHere(ctx, a) {
-			oweDueWakes(ctx, e)
-			tickSession(ctx, e)
+	owedJobs := owedChunkJobs(ctx)
+	func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, e := range efforts {
+			if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done && hostedHere(ctx, a) {
+				oweDueWakes(ctx, e)
+				oweJobLines(ctx, e, owedJobs)
+				tickSession(ctx, e)
+			}
 		}
-	}
+	}()
+	declineSettledJobs(ctx, efforts, owedJobs)
 }
 
 // oweDueWakes owes the conductor a line for each chunk whose wake fell due and clears the wake, in one write. e's
@@ -250,13 +256,13 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 	}
 }
 
-// oweIdle owes a conductor at its prompt with no run and no worker of its own live the idle line, once per idle
+// oweIdle owes a conductor at its prompt with no run, no worker and no job of its own live the idle line, once per idle
 // stretch: something of its own seen live, or another line delivered, arms it again.
 func oweIdle(ctx context.Context, oid string, s *session, st *sessionState) {
 	if st.compactSent != 0 || !s.atPrompt() {
 		return
 	}
-	if workerRunning(ctx, s.tabId) || runLive(ctx, oid) {
+	if workerRunning(ctx, s.tabId) || runLive(ctx, oid) || jobRunning(ctx, oid, s.tabId) {
 		st.idleTold = false
 		return
 	}

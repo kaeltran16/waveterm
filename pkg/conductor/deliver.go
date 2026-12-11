@@ -17,6 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -57,6 +58,7 @@ func init() {
 	agentworker.WorkFinished = workFinished
 	agentworker.WorkerStarted = workerStarted
 	agentworker.WorkerEnded = workerEnded
+	jobs.ToConductor = jobToConductor
 }
 
 var (
