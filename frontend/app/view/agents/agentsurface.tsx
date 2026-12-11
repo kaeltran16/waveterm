@@ -62,7 +62,7 @@ import { isEndedWorkerId } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { handedOff, paneShape } from "./workspacemodel";
-import { markedSide, SideMarker, takeSide, WorkspacePane } from "./workspacepane";
+import { paneHoldsKeys, takeSide, WorkspacePane } from "./workspacepane";
 import { seedConductorRow, seedFinishedRow, workspaceAtom, workspaceWidthAtom } from "./workspacestore";
 
 export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: string }) {
@@ -222,8 +222,8 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     // agent's input; the arrival's focus often lands where focus already is, so no focusin recomputes it either
     useLayoutEffect(bumpWhenVersion, [surface, arrival]);
 
-    // the surface stays mounted off-screen, where its marker would double the Cockpit zoom's for the same pane
-    const marked = surface === "agent" ? markedSide(side, shape) : null;
+    // the surface stays mounted off-screen, where its lit tab would double the Cockpit zoom's for the same pane
+    const marked = surface === "agent" && paneHoldsKeys(side, shape);
 
     // Agent-surface keys live in the registry (bindings.ts). Stable array — run() reads live atoms.
     const agentBindings = useMemo(() => buildAgentBindings(model), [model]);
@@ -254,7 +254,6 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                     )}
                     {...takeSide(null)}
                 >
-                    <SideMarker side="left" on={marked === "left"} />
                     {/* the parent's stack stays mounted and laid out (invisible) while a subagent is shown, so
                         returning never remounts/replays the live TUI (frame-stacking) and Rendered keeps its scroll */}
                     <div className={cn("flex min-h-0 flex-1 flex-col", showSub && "invisible absolute inset-0")}>
@@ -341,7 +340,7 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
                             ws={ws}
                             availablePx={rowRect?.width ?? null}
                             widthAtom={workspaceWidthAtom}
-                            marked={marked === "pane"}
+                            marked={marked}
                         />
                     ) : null}
                 </AnimatePresence>

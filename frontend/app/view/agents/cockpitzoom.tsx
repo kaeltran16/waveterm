@@ -25,7 +25,7 @@ import { canRender } from "./renderedmode";
 import { RenderedView } from "./renderedview";
 import { isEndedWorkerId } from "./runlineage";
 import { handedOff, paneShape, tabKey, type WorkspaceTab } from "./workspacemodel";
-import { markedSide, SideMarker, takeSide, WorkspacePane } from "./workspacepane";
+import { paneHoldsKeys, takeSide, WorkspacePane } from "./workspacepane";
 import {
     activateWorkspaceTab,
     openWorkspaceTab,
@@ -110,7 +110,7 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
     const [rowRef, , rowRect] = useDimensionsWithCallbackRef<HTMLDivElement>();
     const renders = canRender(agent, { ended: isEndedWorkerId(agent.id), stage: false });
     const side = useKeyboardSide(model, agent.id);
-    const marked = markedSide(side, shape);
+    const marked = paneHoldsKeys(side, shape);
     return (
         <div ref={rowRef} data-keyboard-side={side} className="relative flex min-w-0 flex-1">
             <div
@@ -121,7 +121,6 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
                 )}
                 {...takeSide(null)}
             >
-                <SideMarker side="left" on={marked === "left"} />
                 {renders ? (
                     <RenderedView key={agent.id} model={model} agent={agent} />
                 ) : (
@@ -140,7 +139,7 @@ function ZoomBody({ model, agent }: { model: AgentsViewModel; agent: AgentVM }) 
                         ws={ws}
                         availablePx={rowRect?.width ?? null}
                         widthAtom={workspaceWidthAtom}
-                        marked={marked === "pane"}
+                        marked={marked}
                     />
                 ) : null}
             </AnimatePresence>

@@ -41,7 +41,7 @@ import { conductorsAtom } from "@/app/view/agents/conductorstore";
 import { useKeyboardSide } from "@/app/view/agents/panehost";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
-import { markedSide, SideMarker, takeSide, WorkspacePane } from "@/app/view/agents/workspacepane";
+import { paneHoldsKeys, takeSide, WorkspacePane } from "@/app/view/agents/workspacepane";
 import {
     closeWorkspaceTab,
     hubWorkspaceWidthAtom,
@@ -306,7 +306,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     }, [measuredNarrow]);
     const hubShape = narrow && !hubWs.expanded ? "strip" : paneShape(hubWs);
     const hubSide = useKeyboardSide(model, HUB_PANE, narrow);
-    const hubMarked = markedSide(hubSide, hubShape);
+    const hubMarked = paneHoldsKeys(hubSide, hubShape);
     // narrow, closing a tab returns the pane to its strip
     const hubTabCount = hubWs.tabs.length;
     const lastTabCount = useRef(hubTabCount);
@@ -924,8 +924,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             {/* @container, not a media query: a width rule here is about how much SURFACE the index has left, and the
                 window is not the surface. The pane measures the same row. */}
             <div ref={rowRef} data-keyboard-side={hubSide} className="@container relative flex min-h-0 flex-1">
-                {/* the index's side: the marker's box, which the index scrolls under. Expanded, the pane covers it,
-                    and it stays laid out so its scroll and cursor hold */}
+                {/* the index's side. Expanded, the pane covers it, and it stays laid out so its scroll and cursor hold */}
                 <div
                     className={cn(
                         "flex min-h-0 min-w-0 flex-col",
@@ -933,7 +932,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                     )}
                     {...takeSide(null)}
                 >
-                    <SideMarker side="left" on={hubMarked === "left"} />
                     <div
                         data-jarvis-brief-scroll
                         // the pet sits over the bottom-right corner: the rows end with its reach of room, so any
@@ -1111,7 +1109,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                         availablePx={rowPx}
                         widthAtom={hubWorkspaceWidthAtom}
                         narrow={narrow}
-                        marked={hubMarked === "pane"}
+                        marked={hubMarked}
                     />
                 ) : null}
                 <BriefToastView />

@@ -33,7 +33,7 @@ const PANE_HINTS: FooterHint[] = [
     { ids: ["pane:prev", "pane:next"], glyph: "[ ]", label: "tab" },
     { ids: ["pane:close"], glyph: "x", label: "close" },
     { ids: ["pane:toggle"], glyph: "d", label: "pane" },
-    { ids: ["pane:to-left", "pane:to-pane"], glyph: "h l", label: "side" }, // only while the pane is open beside the left
+    { ids: ["pane:to-left", "pane:to-pane", "pane:to-left-arrow", "pane:to-pane-arrow"], glyph: "h l", label: "side" }, // only while the pane is open beside the left
 ];
 
 // a tab's keys travel with the tab, so its chip shows on each host that draws it, with the keyboard on the pane
@@ -43,9 +43,8 @@ const CHANGES_HINT: FooterHint = { ids: ["agent:changes-next", "agent:changes-pr
 // GLOBAL_HINTS only.
 export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
     agent: [
-        // in Rendered with stops drawn ↑↓ walk the transcript and ← → step the tree; elsewhere all four step the tree.
-        // "move" lists the transcript ids only so it is skipped (de-duped) once "entries" shows; skipped, its ids stay
-        // unshown, so "agents" shows. Where "move" shows it claims ← →, which hides "agents"
+        // in Rendered with stops drawn ↑↓ walk the transcript; elsewhere they step the tree. "move" lists the transcript
+        // ids only so it is skipped (de-duped) once "entries" shows
         {
             ids: ["transcript:prev-up", "transcript:next-down", "transcript:prev", "transcript:next"],
             glyph: "↑↓",
@@ -55,8 +54,6 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
             ids: [
                 "agent:prev-k",
                 "agent:next-j",
-                "agent:prev",
-                "agent:next",
                 "transcript:prev-up",
                 "transcript:next-down",
                 "transcript:prev",
@@ -65,7 +62,6 @@ export const SURFACE_HINTS: Partial<Record<SurfaceKey, FooterHint[]>> = {
             glyph: "↑↓",
             label: "move",
         },
-        { ids: ["agent:prev", "agent:next"], glyph: "←→", label: "agents" },
         { ids: ["agent:insert"], glyph: "i", label: "type" }, // arrival leaves the box and the xterm unfocused
         { ids: ["agent:toggle-rail"], glyph: "d", label: "rail" },
         ...PANE_HINTS, // Rendered, with workspace tabs open

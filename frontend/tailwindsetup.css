@@ -724,3 +724,9 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
     left: auto;
     right: -16px;
 }
+/* the tick marks the transcript side as holding the keyboard, so it goes while the pane holds it (the pane lights its
+   shown tab instead). the cursor stays put underneath and comes back where it was */
+[data-keyboard-side="pane"] .transcript-cursor [data-transcript-cursor]::before,
+[data-keyboard-side="pane"] .transcript-cursor [data-step][data-transcript-cursor] > :first-child::before {
+    content: none;
+}

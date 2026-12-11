@@ -455,7 +455,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             layer: "surface",
             keys: "Ctrl:Tab",
             group: "Agent",
-            label: "Next agent",
+            label: "Next agent or terminal",
             when: (ctx) => ctx.surface === "agent",
             run: () => model.cycleFocus(1),
         },
@@ -464,7 +464,7 @@ export function buildGlobalBindings(model: AgentsViewModel): Binding[] {
             layer: "surface",
             keys: "Ctrl:Shift:Tab",
             group: "Agent",
-            label: "Previous agent",
+            label: "Previous agent or terminal",
             when: (ctx) => ctx.surface === "agent",
             run: () => model.cycleFocus(-1),
         },
@@ -807,6 +807,17 @@ function buildPaneBindings(model: AgentsViewModel): Binding[] {
             )
         ),
         posture(pane("pane:to-pane", "l", "Keyboard to the pane", paneTakes, moveTo("pane"))),
+        // the arrows twin h and l as ↓ ↑ twin j and k, so the cursor moves across the sides as it moves down them
+        posture(
+            pane(
+                "pane:to-left-arrow",
+                "ArrowLeft",
+                "Keyboard to the left side: the transcript, or Hub's index",
+                (ctx) => onSide(ctx, "pane"),
+                moveTo("left")
+            )
+        ),
+        posture(pane("pane:to-pane-arrow", "ArrowRight", "Keyboard to the pane", paneTakes, moveTo("pane"))),
         // after the shown tab's own back step; a shell task's peek floats over the pane and keeps its view-layer Esc
         posture(
             pane(
@@ -1505,27 +1516,9 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
                 }
             },
         },
-        {
-            id: "agent:prev",
-            layer: "surface",
-            keys: "ArrowLeft",
-            group: "Agent",
-            label: "Previous agent",
-            when: agentNav,
-            run: () => step(-1),
-        },
-        {
-            id: "agent:next",
-            layer: "surface",
-            keys: "ArrowRight",
-            group: "Agent",
-            label: "Next agent",
-            when: agentNav,
-            run: () => step(1),
-        },
         // the tree walks from the left side only; on the pane side j k ↑ ↓ are the shown tab's list's, or nobody's. In
         // the Terminal view's review j and k move its decisions (the pane-layer review keys win them) and ↑ ↓ stand down;
-        // ← → and Ctrl+Tab still move agents
+        // Ctrl+Tab still moves agents
         {
             id: "agent:prev-k",
             layer: "surface",
@@ -1563,7 +1556,7 @@ export function buildAgentBindings(model: AgentsViewModel): Binding[] {
             when: (ctx) => agentNav(ctx) && onLeftSide(model, ctx) && !inReview(ctx),
             run: () => step(1),
         },
-        // in Rendered the transcript takes j/k and ↓/↑ from the tree a layer below, which keeps ← → and Ctrl+Tab; the
+        // in Rendered the transcript takes j/k and ↓/↑ from the tree a layer below, which keeps Ctrl+Tab; the
         // Cockpit zoom's transcript takes the same keys. A view with no stop drawn publishes no nav, so they step the tree
         {
             id: "transcript:next",

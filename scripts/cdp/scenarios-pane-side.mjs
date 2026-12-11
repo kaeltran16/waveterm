@@ -1,7 +1,9 @@
 // Scenario `pane-side`: the marked keyboard side on the three hosts of the workspace pane (Task 3 of
 // docs/superpowers/plans/2026-12-10-hotkey-pane-keymap.md; spec 2026-12-10-hotkey-rethink-design.md, "Which side has
-// the keys"). A 2px accent bar (data-side-marker) tops the side holding the keyboard, and each host's row names it
-// (data-keyboard-side): the Agent surface's Rendered row, the Cockpit zoom's body and Hub's index-and-pane row.
+// the keys"). The side holding the keyboard is marked by what it draws: on the pane, its shown tab's highlight takes the
+// accent (data-workspace-tab-indicator="keyed"); on the transcript, its cursor tick, which the pane side hides. Each
+// host's row names the side (data-keyboard-side): the Agent surface's Rendered row, the Cockpit zoom's body and Hub's
+// index-and-pane row. ← and → move the side as h and l do.
 //
 // The roster is a fixture of two claude agents backed by real tabs with no controller: A idle, whose reply cites a
 // temp file (a transcript link that opens a File tab), and B working, so it sits on the Cockpit grid for the zoom. A
@@ -44,7 +46,7 @@ import {
 const NAME = "pane-side";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 const WAIT_MS = 10_000;
-// past the pane's macro reveal and the marker's micro fade, so a read after it sees the settled sides
+// past the pane's macro reveal and the tab highlight's colour change, so a read after it sees the settled sides
 const SETTLE_MS = 700;
 // Hub's index rows j walks before giving up on reaching the fixture run's
 const MAX_J = 40;
@@ -67,44 +69,32 @@ const HOST = {
     hub: `document.querySelector('[data-jarvis-region="brief"] [data-keyboard-side]')`,
 };
 
-// the row's side and every marker drawn in it, with where each sits: the side it tops and its painted opacity
+// the row's side and its marks: whether the pane's shown tab is lit, and the transcript's cursor tick ("shown",
+// "hidden", or "none" with no cursor drawn, as on Hub)
 const sidesOf = (h, host) =>
     agentPage(
         h,
         `const row = ${HOST[host]};
         if (row == null) return null;
         const pane = row.querySelector('aside[aria-label="Workspace"]');
+        const cursor = [...row.querySelectorAll("[data-transcript-cursor]")].find((c) => !pane?.contains(c));
+        const tickOf = (el) => (el == null ? "none" : getComputedStyle(el, "::before").content !== "none" ? "shown" : "hidden");
+        // a step row draws its tick on its head line, its first child
+        const tick = cursor?.matches("[data-step]") ? tickOf(cursor.firstElementChild) : tickOf(cursor);
         return {
             side: row.dataset.keyboardSide ?? null,
             shape: pane?.dataset.workspacePane ?? null,
-            markers: [...row.querySelectorAll("[data-side-marker]")].map((m) => {
-                const r = m.getBoundingClientRect();
-                const top = m.parentElement.getBoundingClientRect().top;
-                return {
-                    side: m.dataset.sideMarker,
-                    inPane: pane?.contains(m) ?? false,
-                    height: Math.round(r.height),
-                    width: Math.round(r.width),
-                    atTop: Math.abs(r.top - top) < 1,
-                    opacity: Number(getComputedStyle(m).opacity),
-                };
-            }),
+            keyed: pane?.querySelector("[data-workspace-tab-indicator]")?.dataset.workspaceTabIndicator === "keyed",
+            tick,
         };`
     );
 
-// exactly one marker, settled, along the top of the side named
+// the side named holds the keyboard and only it is marked: the pane lit and no tick, or the tick (when drawn) and the
+// pane unlit
 const markedOn = (s, side) =>
-    s != null &&
-    s.side === side &&
-    s.markers.length === 1 &&
-    s.markers[0].side === side &&
-    s.markers[0].inPane === (side === "pane") &&
-    s.markers[0].height === 2 &&
-    s.markers[0].width > 0 &&
-    s.markers[0].atTop &&
-    s.markers[0].opacity === 1;
+    s != null && s.side === side && (side === "pane" ? s.keyed && s.tick !== "shown" : !s.keyed && s.tick !== "hidden");
 
-const unmarked = (s, side) => s != null && s.side === side && s.markers.length === 0;
+const unmarked = (s, side) => s != null && s.side === side && !s.keyed;
 
 // the centre of the box the page expression names, or a point in it at fractions of its width and height
 const pointIn = (h, expr, fx = 0.5, fy = 0.5) =>
@@ -269,7 +259,7 @@ async function assert(h, ctx) {
         return shown;
     };
 
-    await step("Agent: the marker sits on the transcript on arrival; a click in the pane moves it to the pane, a click in the transcript moves it back", async () => {
+    await step("Agent: the transcript is marked on arrival; a click in the pane moves it to the pane, a click in the transcript moves it back", async () => {
         // the tab joins while B is shown, so nothing has given A's pane the keyboard
         await store(h, `W.pushWorkspaceTab(${A}, ${JSON.stringify(DOCS_TAB)}); return true;`);
         await focusAgent(h, ctx.aId);
@@ -285,7 +275,7 @@ async function assert(h, ctx) {
         return [markedOn(arrival, "left") && markedOn(pane, "pane") && markedOn(back, "left"), { arrival, pane, back }];
     });
 
-    await step("Agent: a transcript link that opens a tab moves the marker to the pane; collapsing the pane, then closing its last tab, return it to the transcript", async () => {
+    await step("Agent: a transcript link that opens a tab moves the mark to the pane; collapsing the pane, then closing its last tab, return it to the transcript", async () => {
         await store(h, `clear(${A}); return true;`);
         await waitFor(h, `${agentPane} == null`);
         const link = `document.querySelector("[data-cockpit-surface-wrap] [data-rendered-view] [data-file-link]")`;
@@ -315,7 +305,7 @@ async function assert(h, ctx) {
         return [ok, { opened, linked, collapsed, restored, closed }];
     });
 
-    await step("Agent: no marker with the pane collapsed or absent; an expanded pane is marked", async () => {
+    await step("Agent: no lit tab with the pane collapsed or absent; an expanded pane is marked", async () => {
         const absent = await sidesOf(h, "agent");
         await store(h, `W.pushWorkspaceTab(${A}, ${JSON.stringify(DOCS_TAB)}); W.setWorkspaceCollapsed(${A}, true); return true;`);
         await paneShows("strip");
@@ -332,7 +322,7 @@ async function assert(h, ctx) {
         return [ok, { absent, collapsed, expanded }];
     });
 
-    await step("Agent: i from the pane side puts the caret in the box and the marker on the transcript", async () => {
+    await step("Agent: i from the pane side puts the caret in the box and the mark on the transcript", async () => {
         await click(h, paneBlank(HOST.agent), PANE_BLANK_X);
         const pane = await sidesOf(h, "agent");
         await press(h, "i");
@@ -344,7 +334,7 @@ async function assert(h, ctx) {
         return [markedOn(pane, "pane") && caret && markedOn(after, "left"), { pane, caret, after }];
     });
 
-    await step("Cockpit zoom: a click in the pane moves the marker there and a click in the transcript moves it back", async () => {
+    await step("Cockpit zoom: a click in the pane moves the mark there and a click in the transcript moves it back", async () => {
         await store(
             h,
             `W.pushWorkspaceTab(${B}, ${JSON.stringify(DOCS_TAB)});
@@ -367,7 +357,7 @@ async function assert(h, ctx) {
         return [markedOn(zoomed, "left") && markedOn(pane, "pane") && markedOn(back, "left"), { zoomed, pane, back }];
     });
 
-    await step("Hub: a click in the pane marks the pane; Enter on an index row opens its tab and the marker stays on the index", async () => {
+    await step("Hub: a click in the pane marks the pane; Enter on an index row opens its tab and the mark stays on the index", async () => {
         await store(
             h,
             `const { cockpitZoomAtom } = await mod("app/view/agents/cockpitsessionstore.ts");
@@ -404,7 +394,7 @@ async function assert(h, ctx) {
     // the Run graph's drawn mode in a host's pane
     const graphMode = (pane) => h.ev(`${pane}?.querySelector("[data-workspace-run-graph]")?.dataset.graphMode ?? null`);
 
-    await step("h/l move the marker on the Agent surface, in the Cockpit zoom and on Hub", async () => {
+    await step("h/l move the marked side on the Agent surface, in the Cockpit zoom and on Hub; ← → do on the Agent surface", async () => {
         // Hub's pane holds the run's tab from the step before, B's the docs tab; A gets one back
         await store(h, `W.pushWorkspaceTab(${A}, ${JSON.stringify(DOCS_TAB)}); W.setKeyboardSide(null); return true;`);
         await focusAgent(h, ctx.aId);
@@ -414,6 +404,10 @@ async function assert(h, ctx) {
         await h.shot(SHOT(7, "agent-l"));
         await press(h, "h", { from: FROM.agent });
         const agentH = await sidesOf(h, "agent");
+        await press(h, "ArrowRight", { from: FROM.agent });
+        const agentRight = await sidesOf(h, "agent");
+        await press(h, "ArrowLeft", { from: FROM.agent });
+        const agentLeft = await sidesOf(h, "agent");
         await zoomOn(h, ctx.bId);
         if (!(await waitFor(h, `${zoomPane}?.dataset.workspacePane === "open"`))) throw new Error("the zoom never drew B's pane");
         await polishNap(SETTLE_MS);
@@ -434,11 +428,13 @@ async function assert(h, ctx) {
         const ok =
             markedOn(agentL, "pane") &&
             markedOn(agentH, "left") &&
+            markedOn(agentRight, "pane") &&
+            markedOn(agentLeft, "left") &&
             markedOn(zoomL, "pane") &&
             markedOn(zoomH, "left") &&
             markedOn(hubL, "pane") &&
             markedOn(hubH, "left");
-        return [ok, { agentL, agentH, zoomL, zoomH, hubL, hubH }];
+        return [ok, { agentL, agentH, agentRight, agentLeft, zoomL, zoomH, hubL, hubH }];
     });
 
     await step("Esc on the pane side: the Run graph goes from Focus to Lanes, the next Esc returns the keyboard to the transcript (Agent) and to the index (Hub)", async () => {

@@ -791,6 +791,7 @@ const ROWS: Row[] = [
     ["Hub plan menu: d stands down", () => (hub(), hubTabs(), set(trackerMenuAtom, "c1")), "d", "page"],
     ["Hub: a dropdown keeps x", () => (hub(), hubTabs(), escapeMenu()), "x", "page"],
     ["Hub: a field keeps d", () => (hub(), hubTabs(), typing()), "d", "page"],
+    ["Hub: a field keeps ArrowLeft", () => (hub(), hubTabs(), paneSide(HUB_PANE), typing()), "ArrowLeft", "page"],
     ["Hub, left side: l moves the keyboard to the pane", () => (hub(), hubTabs()), "l", "pane:to-pane"],
     [
         "Hub, pane side: h moves the keyboard to the index",
@@ -921,6 +922,13 @@ const ROWS: Row[] = [
     ["Rendered, left side: h does nothing", () => (renderedTwoTabs(), left()), "h", "page"],
     ["Rendered, pane side: h moves the keyboard left", renderedTwoTabs, "h", "pane:to-left"],
     ["Rendered, pane side: l does nothing", renderedTwoTabs, "l", "page"],
+    [
+        "Rendered, left side: ArrowRight moves the keyboard to the pane",
+        () => (renderedTwoTabs(), left()),
+        "ArrowRight",
+        "pane:to-pane-arrow",
+    ],
+    ["Rendered, pane side: ArrowLeft moves the keyboard left", renderedTwoTabs, "ArrowLeft", "pane:to-left-arrow"],
     [
         "Rendered, pane collapsed: l does nothing",
         () => (renderedTwoTabs(), setWorkspaceCollapsed(id, true)),
@@ -1209,7 +1217,7 @@ const ROWS: Row[] = [
     ["review: j moves the review cursor", () => (agent(), brainstorm(CHECKED)), "j", "agent:brainstorm-review-next"],
     ["review: k moves the review cursor", () => (agent(), brainstorm(CHECKED)), "k", "agent:brainstorm-review-prev"],
     ["review: ArrowDown stands down", () => (agent(), brainstorm(CHECKED)), "ArrowDown", "page"],
-    ["review: ArrowRight still moves agents", () => (agent(), brainstorm(CHECKED)), "ArrowRight", "agent:next"],
+    ["review: Ctrl+Tab still moves agents", () => (agent(), brainstorm(CHECKED)), "Ctrl:Tab", "cycle-agent-next"],
     ["review: Enter with no cursor row", () => (agent(), brainstorm(CHECKED)), "Enter", "page"],
     [
         "review: Enter opens the cursor row",
@@ -1543,8 +1551,8 @@ const ROWS: Row[] = [
         "Shift:g",
         "transcript:newest",
     ],
-    ["Rendered transcript: ArrowLeft steps the tree", () => (rendered(), transcript()), "ArrowLeft", "agent:prev"],
-    ["Rendered transcript: ArrowRight steps the tree", () => (rendered(), transcript()), "ArrowRight", "agent:next"],
+    ["Rendered transcript with no pane: ArrowLeft passes on", () => (rendered(), transcript()), "ArrowLeft", "page"],
+    ["Rendered transcript with no pane: ArrowRight passes on", () => (rendered(), transcript()), "ArrowRight", "page"],
     ["Rendered transcript: Ctrl+Tab steps the tree", () => (rendered(), transcript()), "Ctrl:Tab", "cycle-agent-next"],
     [
         "Rendered transcript: Enter with no cursor drawn answers the docked question",

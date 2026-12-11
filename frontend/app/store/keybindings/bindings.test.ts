@@ -1397,8 +1397,6 @@ describe("agent canvas mode keys", () => {
             "agent:canvas-prev",
             "agent:canvas-next",
             "agent:mark-start",
-            "agent:prev",
-            "agent:next",
             "agent:prev-k",
             "agent:next-j",
             "cycle-agent-next",
@@ -2047,7 +2045,7 @@ describe("global bindings", () => {
 
         it("Ctrl+Shift+Tab cycles backward", () => {
             const { model, find } = cycling("b");
-            expect(find("cycle-agent-prev").label).toBe("Previous agent");
+            expect(find("cycle-agent-prev").label).toBe("Previous agent or terminal");
             find("cycle-agent-prev").run(ctx("agent"));
             expect(globalStore.get(model.focusIdAtom)).toBe("a");
             find("cycle-agent-prev").run(ctx("agent"));
@@ -2333,10 +2331,8 @@ describe("Agent keys, stepping and toggles", () => {
     });
 
     it.each([
-        ["agent:prev", "a"],
         ["agent:prev-k", "a"],
         ["agent:prev-up", "a"],
-        ["agent:next", "c"],
         ["agent:next-j", "c"],
         ["agent:next-down", "c"],
     ])("%s moves the focus to %s and drops any open reply box", (id, expected) => {
@@ -3472,12 +3468,12 @@ describe("brainstorm check review keys", () => {
         vi.unstubAllGlobals();
     });
 
-    it("in the review, j k Enter y u are the review's; the arrows still move agents", () => {
+    it("in the review, j k Enter y u are the review's; Ctrl+Tab still moves agents", () => {
         for (const id of REVIEW_KEYS) {
             expect(active(id), id).toBe(true);
         }
-        expect(active("agent:next")).toBe(true);
-        expect(active("agent:prev")).toBe(true);
+        expect(active("cycle-agent-next")).toBe(true);
+        expect(active("cycle-agent-prev")).toBe(true);
         for (const key of ["j", "k", "Enter", "y", "u"]) {
             expect(claiming(key), key).toHaveLength(1);
         }
@@ -3903,6 +3899,18 @@ describe("the Cockpit's zoomed view", () => {
         expect(globalStore.get(keyboardSideAtom)).toBeNull();
         expect(focus).toHaveBeenCalledOnce();
         expect(press("Escape")).toBe("cockpit:zoom-back");
+    });
+
+    it("→ and ← move the keyboard as l and h do, and pass on with no pane beside the transcript", () => {
+        vi.stubGlobal("document", { activeElement: null, body: {}, querySelector: () => null });
+        expect(press("ArrowLeft")).toBeNull();
+        expect(press("ArrowRight")).toBe("pane:to-pane-arrow");
+        expect(globalStore.get(keyboardSideAtom)).toBe(ZOOMED);
+        expect(press("ArrowRight")).toBeNull();
+        expect(press("ArrowLeft")).toBe("pane:to-left-arrow");
+        expect(globalStore.get(keyboardSideAtom)).toBeNull();
+        setWorkspaceCollapsed(ZOOMED, true);
+        expect(press("ArrowRight")).toBeNull();
     });
 
     it("Esc from an expanded pane restores it and returns the keyboard to the transcript", () => {

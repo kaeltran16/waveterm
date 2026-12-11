@@ -11,7 +11,6 @@ import { useLastShown } from "@/app/element/motionhooks";
 import {
     easeFluidCss,
     indicatorSlide,
-    microFade,
     MOTION,
     popoverReveal,
     roomReveal,
@@ -172,10 +171,10 @@ const LEAVE = { duration: MOTION.durExit, ease: MOTION.easeFluid };
 // a drag follows the pointer 1:1, never eased
 const UNEASED = { duration: 0 };
 
-// the side the marker sits on, or none: only a pane open beside the left side, or expanded over it, is marked. shape
-// is the one the host draws (Hub's strip included)
-export function markedSide(side: KeyboardSide, shape: PaneShape): KeyboardSide | null {
-    return shape === "open" || shape === "expanded" ? side : null;
+// the pane lights its shown tab while it holds the keyboard; the left side's mark is its own cursor. Only a pane open
+// beside the left side, or expanded over it, can hold it. shape is the one the host draws (Hub's strip included)
+export function paneHoldsKeys(side: KeyboardSide, shape: PaneShape): boolean {
+    return side === "pane" && (shape === "open" || shape === "expanded");
 }
 
 // a pointerdown or a focus inside a side gives it the keyboard (paneKey: the pane; null: the left side). Capture, so a
@@ -183,26 +182,6 @@ export function markedSide(side: KeyboardSide, shape: PaneShape): KeyboardSide |
 export function takeSide(paneKey: string | null) {
     const take = () => setKeyboardSide(paneKey);
     return { onPointerDownCapture: take, onFocusCapture: take };
-}
-
-// the bar along the top edge of the side holding the keyboard; its parent is the positioned side
-export function SideMarker({ side, on }: { side: KeyboardSide; on: boolean }) {
-    return (
-        <AnimatePresence>
-            {on ? (
-                <motion.span
-                    key="marker"
-                    data-side-marker={side}
-                    variants={microFade}
-                    initial="initial"
-                    animate="animate"
-                    exit="exit"
-                    aria-hidden
-                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-accent"
-                />
-            ) : null}
-        </AnimatePresence>
-    );
 }
 
 // ws comes from the surface rather than the atom, so a pane leaving keeps drawing what it held while it animates out.
@@ -226,7 +205,7 @@ export function WorkspacePane({
     widthAtom: typeof workspaceWidthAtom;
     // the host has no room for the pane beside it: the pane is its strip unless expanded over the host
     narrow?: boolean;
-    // the pane holds the keyboard and the host marks it (markedSide)
+    // the pane holds the keyboard (paneHoldsKeys)
     marked?: boolean;
 }) {
     const [stored, setStored] = useAtom(widthAtom);
@@ -252,7 +231,6 @@ export function WorkspacePane({
             )}
             {...takeSide(paneKey)}
         >
-            <SideMarker side="pane" on={marked && present} />
             {ws.tabs.map((t) =>
                 t.kind === "run" ? (
                     <RunAsksBinder key={tabKey(t)} runId={t.runId} />
@@ -298,7 +276,7 @@ export function WorkspacePane({
                                 onReset={() => setStored(DEFAULT_PANE_PX)}
                             />
                         ) : null}
-                        <TabStrip paneKey={paneKey} ws={ws} waits={waits} runWaits={runWaits} />
+                        <TabStrip paneKey={paneKey} ws={ws} waits={waits} runWaits={runWaits} keyed={marked} />
                         <TabBody model={model} paneKey={paneKey} agent={agent} ws={ws} />
                     </motion.div>
                 )}
@@ -461,11 +439,14 @@ function TabStrip({
     ws,
     waits,
     runWaits,
+    keyed,
 }: {
     paneKey: string;
     ws: WorkspaceState;
     waits: WaitInput;
     runWaits: Record<string, RunWait | null>;
+    // the pane holds the keyboard: the shown tab takes the accent, the pane's side mark
+    keyed: boolean;
 }) {
     const expanded = ws.expanded;
     const expandLabel = expanded ? "Restore the transcript beside it" : "Expand to full width";
@@ -510,12 +491,15 @@ function TabStrip({
                 {/* one highlight for the strip, sliding to where the shown tab settles (moment 9) */}
                 {shown >= 0 && box != null ? (
                     <motion.span
-                        data-workspace-tab-indicator
+                        data-workspace-tab-indicator={keyed ? "keyed" : ""}
                         aria-hidden
                         initial={false}
                         animate={{ x: box.x, width: box.w }}
                         transition={indicatorSlide}
-                        className="absolute left-0 top-0 h-full rounded-[7px] bg-surface-selected"
+                        className={cn(
+                            "absolute left-0 top-0 h-full rounded-[7px] transition-colors motion-reduce:transition-none",
+                            keyed ? "bg-accentbg" : "bg-surface-selected"
+                        )}
                     />
                 ) : null}
                 {/* tabs take and give back their room (moment 19), so the neighbours follow without a layout pass */}
@@ -526,6 +510,7 @@ function TabStrip({
                             paneKey={paneKey}
                             tab={t}
                             active={ws.active === tabKey(t)}
+                            keyed={keyed}
                             dot={runTabDot(runWaitOf(runWaits, t), tabWaiting(t, waits), ws.unseen.includes(tabKey(t)))}
                             iconOnly={iconOnly[i]}
                             fixed={tabFixed(t, conductorEffortId)}
@@ -563,6 +548,7 @@ function TabButton({
     paneKey,
     tab,
     active,
+    keyed,
     dot,
     iconOnly,
     fixed,
@@ -571,6 +557,7 @@ function TabButton({
     paneKey: string;
     tab: WorkspaceTab;
     active: boolean;
+    keyed: boolean;
     dot: TabDot | null;
     iconOnly: boolean;
     // a tab with no close (tabFixed)
@@ -656,7 +643,7 @@ function TabButton({
                     "relative h-full min-w-0 cursor-pointer transition-colors focus-visible:-outline-offset-2 motion-reduce:transition-none",
                     TAB_FACE,
                     fixed && TAB_FACE_FIXED,
-                    active ? "text-primary" : "text-muted hover:text-secondary"
+                    active ? (keyed ? "text-accent-soft" : "text-primary") : "text-muted hover:text-secondary"
                 )}
             >
                 <Icon size={13} className="flex-none" aria-hidden />

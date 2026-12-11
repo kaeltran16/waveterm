@@ -17,7 +17,7 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   the next, and the page gets it after the last. So a key on an open overlay beats the shown pane tab's, which beats
   the view's (the transcript), which beats the surface's (the agent tree), which beats the global one. The cheat
   sheet's sections are these layers.
-- **Arrival.** However you reach an agent (a surface switch, `←` / `→`, `Ctrl`+`Tab`, a link, the router), the
+- **Arrival.** However you reach an agent (a surface switch, `Ctrl`+`Tab`, a link, the router), the
   keyboard lands where its view wants it. Shown **Rendered**, it lands on the surface, not in the message box, so the
   transcript and pane keys work at once. Shown **Terminal**, it lands in the terminal, so the agent's TUI takes typing
   at once.
@@ -29,7 +29,8 @@ Design spec: [`docs/superpowers/specs/2026-12-10-hotkey-rethink-design.md`](supe
   `Ctrl`+`1`…`8`, `Ctrl`+`P`, `Ctrl`+`N`, `Ctrl`+`Shift`+`N`, `Ctrl`+`G`, `Ctrl`+`Tab`, `Ctrl`+`Shift`+`B`, `F11`,
   the double `Ctrl`+`C` and `Shift`+`Esc`.
 - **The keyboard side.** Where the workspace pane is open beside the transcript (or Hub's index), the keyboard is on
-  one side, and that side is marked. `h` and `l` move it; see [The workspace pane](#the-workspace-pane-agent-cockpit-zoom-hub).
+  one side. The transcript side shows its cursor tick; the pane side lights its shown tab in the accent and hides the
+  transcript's tick. `h` / `l` (or `←` / `→`) move it; see [The workspace pane](#the-workspace-pane-agent-cockpit-zoom-hub).
 - **Leader (`g`, "go").** Press `g` outside a field, then a letter, to go to a surface. `Ctrl`+`G` opens the leader
   from inside a field or the terminal. The which-key bar at the bottom lists only the next keys that work here.
 - **Cheat sheet.** `?` outside a field opens a searchable list of every registered binding, by layer. While typing,
@@ -97,8 +98,8 @@ Final stage row, in either view), the Cockpit's zoomed session and Hub, whenever
 | `[` / `]` | Previous / next tab (wraps; opens a collapsed pane; on Hub in a narrow window, expands it over the index) |
 | `x` | Close the shown tab. History, and a conductor's own Initiative and Conductor tabs, never close |
 | `d` | Collapse the pane to its strip, or restore it; on Hub in a narrow window, expand it over the index or return it to the strip |
-| `l` | Keyboard to the pane (it must be open beside the left side) |
-| `h` | Keyboard to the left side: the transcript, or Hub's index; an expanded pane returns to its place |
+| `l` / `→` | Keyboard to the pane (it must be open beside the left side) |
+| `h` / `←` | Keyboard to the left side: the transcript, or Hub's index; an expanded pane returns to its place |
 | `Esc` | With the keyboard on the pane: the shown tab's own back step first (see below), else back to the left side as `h` does |
 
 **Which side has the keys.** The pane keys above work from either side. Shared keys (`j` / `k`, `↓` / `↑`, `Enter`,
@@ -130,8 +131,7 @@ it to the left side.
 
 | Keys | Action |
 |---|---|
-| `←` / `→` | Previous / next row in the tree: agents, workers and terminals (either side) |
-| `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` | Next / previous agent (works inside the terminal) |
+| `Ctrl`+`Tab` / `Ctrl`+`Shift`+`Tab` | Next / previous row in the tree: agents, workers, then terminals; wraps (works inside the terminal) |
 | `j` / `k` (or `↓` / `↑`) | Previous / next row in the tree, where the transcript does not take them (Terminal, a subagent, an empty transcript), with the keyboard on the left side. In Rendered they walk the transcript (see above) |
 | `i` | Enter the message box (Rendered) or the terminal (Terminal). Does nothing in a subagent, under a canvas, brainstorm or judge center in Terminal, or with no live terminal |
 | `Shift`+`Esc` | Leave the message box or the terminal without interrupting |
@@ -155,7 +155,7 @@ there. Reach its boards with `b`, then the brainstorm's `o`, which opens them in
 
 ### Canvas center (Terminal)
 
-The canvas takes over the center. The tree stays beside it, so `←` / `→`, `j` / `k` and `Ctrl`+`Tab` still move
+The canvas takes over the center. The tree stays beside it, so `j` / `k` and `Ctrl`+`Tab` still move
 between agents; `d`, `f`, `F11` and `Esc` do not do their usual jobs.
 
 | Keys | Action |
@@ -180,8 +180,8 @@ and surface keys stand down under it.
 ### Brainstorm
 
 The brainstorm's keys work in its pane tab with the keyboard on the pane (on the Agent surface and in the Cockpit
-zoom), or in Terminal's brainstorm center. In the center the tree stays beside it, so `←` / `→`, `j` / `k` and
-`Ctrl`+`Tab` still move between agents, except that `j` / `k` move between decisions while the builder check's
+zoom), or in Terminal's brainstorm center. In the center the tree stays beside it, so `j` / `k` and `Ctrl`+`Tab`
+still move between agents, except that `j` / `k` move between decisions while the builder check's
 review fills it and `↓` / `↑` stand down there; `d`, `f` and `F11` do not do their usual jobs.
 
 | Keys | Action |
@@ -361,11 +361,12 @@ While the viewer is open these are the only cockpit keys: the surface underneath
 | `Shift`+`Esc` | Left the terminal only | Leaves the message box or the terminal without interrupting |
 | `i` | Nothing | Enters the message box (Rendered) or the terminal (Terminal), on the Agent surface and in the Cockpit zoom |
 | Arrival at an agent | Depended on the route | Rendered lands on the transcript; Terminal lands in the terminal |
-| `j` / `k`, `↓` / `↑` in Rendered | Stepped the agent tree | Walk the transcript's cursor; `←` / `→` and `Ctrl`+`Tab` step agents |
+| `j` / `k`, `↓` / `↑` in Rendered | Stepped the agent tree | Walk the transcript's cursor; `Ctrl`+`Tab` steps agents |
 | `Enter` in Rendered | Answered the docked question only | Acts on the cursor entry; on the docked question or with no cursor, answers it |
 | `Shift`+`G` in Rendered | Nothing | Jumps to the newest entry and follows |
 | `[` / `]` | Cycled surfaces, except in the Cockpit zoom and on Hub | Step the pane's tabs (or a Terminal canvas's boards) only |
 | `x`, `d`, `h`, `l` | `x` on Hub only, `d` per host, no `h` / `l` | One pane keymap on Agent, the Cockpit zoom and Hub, with the keyboard side marked |
+| `←` / `→` | Stepped the agent tree | Move the keyboard between the transcript and the pane, as `h` / `l` do; `Ctrl`+`Tab` steps agents |
 | A tab's own keys | Agent surface only | Every host that shows the tab, with the keyboard on the pane |
 | Mockups tab list | Stepped with `[` / `]` | Walked with `j` / `k` |
 | Digits and `Enter` on the docked prompt | Agent surface only, focus outside the message box | Transcript side only, on the Agent surface and in the Cockpit zoom |

@@ -327,10 +327,10 @@ describe("move chips", () => {
         globalStore.set(viewModeAtom("m1"), "rendered");
     });
 
-    it("Rendered with stops drawn names the transcript walk and ← → for agents", () => {
+    it("Rendered with stops drawn names the transcript walk", () => {
         globalStore.set(viewModeAtom("m1"), "rendered");
         publish();
-        expect(moves()).toEqual(["↑↓ entries", "←→ agents"]);
+        expect(moves()).toEqual(["↑↓ entries"]);
     });
 
     it("Rendered with no stops drawn keeps ↑↓ move", () => {
