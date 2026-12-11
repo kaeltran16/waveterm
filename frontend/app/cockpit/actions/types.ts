@@ -2,7 +2,7 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import type { Getter } from "jotai";
 import type { StatusTone } from "../palette-rows";
 
-export type ThingKind = "run" | "agent" | "session" | "record" | "effort" | "channel"; // matches GroupKind names
+export type ThingKind = "run" | "agent" | "session" | "record" | "effort" | "channel" | "note"; // matches GroupKind names
 export type ActionGroup = "open" | "steer" | "stop"; // the action list's sections, in this order
 
 export const ACTION_GROUPS: ActionGroup[] = ["open", "steer", "stop"];
@@ -31,7 +31,7 @@ export interface ThingAction<T> {
 }
 
 // one listable thing; key MUST equal the palette row key command-palette.tsx gives the same thing today
-// (run:<id>, agent:<id>, session:<runtime>:<id>, record:<id>, effort:<oref>, channel:<oid>)
+// (run:<id>, agent:<id>, session:<runtime>:<id>, record:<id>, effort:<oref>, channel:<oid>, note:<id>)
 export interface ThingEntry<T> {
     key: string;
     title: string;

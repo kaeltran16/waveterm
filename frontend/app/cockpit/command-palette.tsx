@@ -64,9 +64,8 @@ import {
 } from "./palette-items";
 import { nextMru, paletteMruAtom } from "./palette-mru";
 import { needsGroups, needsRows } from "./palette-needs";
-import { PaletteNoteEditor } from "./palette-noteeditor";
-import { noteKey, pressArm } from "./palette-notes";
-import { loadPaletteNotes, paletteNotesAtom } from "./palette-notesstore";
+import { noteKey, pressArm, selectionAfterDelete, type Armed } from "./palette-notes";
+import { deletePaletteNote, loadPaletteNotes, paletteNotesAtom } from "./palette-notesstore";
 import { PaletteNotesView } from "./palette-notesview";
 import { PaletteGroupView, type PaletteItem } from "./palette-rows";
 import {
@@ -84,7 +83,6 @@ import {
     type NavState,
 } from "./palette-scope";
 import { scopeGroups } from "./palette-scopegroups";
-import { useNoteEditor } from "./use-note-editor";
 import { usePaletteBrainstorms } from "./use-palette-brainstorms";
 import { usePaletteFiles } from "./use-palette-files";
 import { usePaletteSessions } from "./use-palette-sessions";
@@ -137,7 +135,19 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         setPaletteError(undefined);
     };
     const deps: PaletteDeps = { model, close, setNav, setSel, setPaletteError };
-    const editor = useNoteEditor(open, inputRef, deps);
+    // the first del on a note row, which a second del on the same row confirms
+    const [armed, setArmed] = useState<Armed | null>(null);
+    // at: the deleted row's index; count: the note rows listed with it
+    const deleteNote = (note: UserNote, at: number, count: number) => {
+        setPaletteError(undefined);
+        void runPaletteAction(() => deletePaletteNote(note.id)).then((result) => {
+            if ("error" in result) {
+                setPaletteError(`Delete failed: ${errorText(result.error)}`);
+                return;
+            }
+            setSel(selectionAfterDelete(at, count));
+        });
+    };
     const q = nav.query.trim();
     const atTop = nav.drill == null && nav.actions == null;
 
@@ -184,6 +194,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         const seed = globalStore.get(model.paletteSeedAtom);
         globalStore.set(model.paletteSeedAtom, null);
         setNav({ ...initialNav(globalStore.get(model.surfaceAtom)), query: seed ?? "" });
+        setArmed(null);
         setOpenGen((g) => g + 1);
         const raf = requestAnimationFrame(() => inputRef.current?.focus());
         return () => cancelAnimationFrame(raf);
@@ -232,7 +243,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         [briefIndex, nav.query, model, efforts]
     );
     const noteByKey = useMemo(() => new Map((notes ?? []).map((n) => [noteKey(n.id), n])), [notes]);
-    const noteItems = useMemo(() => noteRows(notes, editor.openDraft, deps), [notes]);
+    const noteItems = useMemo(() => noteRows(notes, deps), [notes]);
     const noteItemsInAll = notesInAll(noteItems, nav, deps);
 
     const launch = launchTarget(nav, channels, projects, homeChannel);
@@ -326,7 +337,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     };
     // the Notes scope: the list beside a preview, instead of the one column
     const notesSplit = nav.scope === "notes" && atTop;
-    const newNoteItem = newNoteRow(nav.query, editor.openDraft);
+    const newNoteItem = newNoteRow(nav.query, deps);
     // "New note" joins after the cap, so a long list cannot push it out
     const capped = capGroups(groups, cap).map((g) => ({
         ...g,
@@ -337,10 +348,10 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     const indexOf = new Map(flat.map((it, i) => [it.key, i]));
     const selected = flat[selClamped];
     const selectedNote = notesSplit ? noteByKey.get(selected?.key) : undefined;
-    const armedDelete = editor.armed?.key === "del" && editor.armed.target === selected?.key;
+    const armedDelete = armed?.key === "del" && armed.target === selected?.key;
 
     // an armed delete is for the row it was pressed on, with the text as it then was
-    useEffect(() => editor.setArmed(null), [selected?.key, nav.query]);
+    useEffect(() => setArmed(null), [selected?.key, nav.query]);
 
     // The selected Needs you ask shows its options under it. They join the rows only after the selection is
     // resolved and never the selection order, so showing them cannot move what ↑↓ lands on.
@@ -419,7 +430,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
             selectedNote != null &&
             caretAtEnd(nav.query, inputRef.current?.selectionStart ?? null);
         if (!del) {
-            editor.setArmed(null);
+            setArmed(null);
         }
         if (del) {
             e.preventDefault();
@@ -427,10 +438,10 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
             if (e.repeat) {
                 return;
             }
-            const press = pressArm(editor.armed, "del", selected.key);
-            editor.setArmed(press.armed);
+            const press = pressArm(armed, "del", selected.key);
+            setArmed(press.armed);
             if (press.fire) {
-                editor.deleteNote(selectedNote, selClamped, flat.length - 1); // less the "New note" row
+                deleteNote(selectedNote, selClamped, flat.length - 1); // less the "New note" row
             }
         } else if ((e.key === "PageDown" || e.key === "PageUp") && selectedNote != null) {
             e.preventDefault();
@@ -487,7 +498,6 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
         atTop && nav.scope === "files" && fileTarget != null
             ? `Open a file in #${fileTarget.name}, path:line jumps${surface === "code" ? ", @ lists symbols" : ""}…`
             : placeholderFor(nav);
-    const editing = editor.draft != null;
     const groupView = (g: (typeof shown)[number]) => (
         <PaletteGroupView
             key={g.key}
@@ -507,23 +517,11 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     return (
         <ModalShell
             open={open}
-            onClose={editing ? editor.leaveDraft : close}
+            onClose={close}
             panelVariants={popoverReveal}
             className="flex h-[min(600px,80vh)] w-[min(820px,93vw)] flex-col"
         >
-            {open && editor.draft != null ? (
-                <PaletteNoteEditor
-                    draft={editor.draft}
-                    error={paletteError}
-                    discardArmed={editor.armed?.key === "esc"}
-                    overwriteArmed={editor.armed?.key === "save"}
-                    titleRef={inputRef}
-                    bodyRef={editor.bodyRef}
-                    onChange={editor.editDraft}
-                    onKeyDown={editor.onEditorKeyDown}
-                    onLeave={editor.leaveDraft}
-                />
-            ) : open ? (
+            {open ? (
                 <>
                     <PaletteSearchBar
                         nav={nav}

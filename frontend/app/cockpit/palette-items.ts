@@ -28,7 +28,7 @@ import { startWorkflowScan } from "@/app/view/agents/workflowscanstart";
 import { rankBriefRows, type BriefRow } from "@/app/view/jarvis/briefpalette";
 import { workOnInitiative } from "@/app/view/jarvis/initiativeworkaction";
 import { newRunPrefillAtom } from "@/app/view/jarvis/newruncontrol";
-import { openAddress, openTarget } from "@/app/view/jarvis/openref";
+import { openAddress, openNewNote, openTarget } from "@/app/view/jarvis/openref";
 import { fireAndForget } from "@/util/util";
 import type { PrimitiveAtom } from "jotai";
 import { Eye, Flag, GitFork, Plus, ScanSearch, SlidersHorizontal, SquareTerminal, type LucideIcon } from "lucide-react";
@@ -47,7 +47,7 @@ import type { ProjectRun } from "./palette-data";
 import { buildLaunchItems, type LaunchDeps } from "./palette-launch";
 import { rankPaletteItems } from "./palette-match";
 import { inlineSelections, needsTarget, type NeedsGroup, type NeedsRow, type NeedsTarget } from "./palette-needs";
-import { draftOf, NEW_NOTE_KEY, newDraft, noteDayLabel, noteKey, noteMarkdown, type NoteDraft } from "./palette-notes";
+import { NEW_NOTE_KEY, noteDayLabel, noteKey } from "./palette-notes";
 import type { PaletteItem, StatusTone } from "./palette-rows";
 import {
     DRILL_LABELS,
@@ -578,32 +578,24 @@ export function notesFor(rows: PaletteItem[], query: string): PaletteItem[] {
     return query.trim() === "" ? rows : rankPaletteItems(rows, query);
 }
 
-export function noteRows(
-    notes: UserNote[] | null,
-    openDraft: (d: NoteDraft) => void,
-    { close, setPaletteError }: PaletteDeps
-): PaletteItem[] {
+// a note opens as a tab in the agent's pane (openref.ts decides which, or peeks it where none shows)
+export function noteRows(notes: UserNote[] | null, { model, close }: PaletteDeps): PaletteItem[] {
     // the server names a note's day in local time, and en-CA writes a local date the same way
     const today = new Date().toLocaleDateString("en-CA");
+    const open = (noteId: string, edit: boolean) => {
+        close();
+        fireAndForget(() => openTarget(model, edit ? { kind: "note", noteId, edit } : { kind: "note", noteId }));
+    };
     return (notes ?? []).map((n) => ({
         key: noteKey(n.id),
         kind: "note" as const,
         search: n.title,
         title: n.title,
         meta: noteDayLabel(n.day, today),
-        verb: "Copy",
-        echo: `Copies “${n.title}”`,
-        alt: { echo: "Edits it", run: () => openDraft(draftOf(n)) },
-        run: () => {
-            setPaletteError(undefined);
-            void runPaletteAction(() => navigator.clipboard.writeText(noteMarkdown(n))).then((result) => {
-                if ("error" in result) {
-                    setPaletteError(`Copy failed: ${errorText(result.error)}`);
-                    return;
-                }
-                close();
-            });
-        },
+        verb: "Open",
+        echo: `Opens “${n.title}” beside the agent`,
+        alt: { echo: "Opens it to edit", run: () => open(n.id, true) },
+        run: () => open(n.id, false),
     }));
 }
 
@@ -614,7 +606,7 @@ export function notesInAll(noteItems: PaletteItem[], nav: NavState, { setNav, se
             ...it,
             verb: "Show",
             echo: "Shows the note in Notes",
-            alt: undefined, // the editor leaves to the Notes list, so it opens from there
+            alt: undefined, // All keeps one key for a note: Show, and Notes opens it from there
             run: () => {
                 // the scope ranks the same rows by the same text, so this is the note's index there
                 const at = notesFor(noteItems, nav.query).findIndex((row) => row.key === it.key);
@@ -625,8 +617,9 @@ export function notesInAll(noteItems: PaletteItem[], nav: NavState, { setNav, se
     );
 }
 
-// "New note" closes the Notes list; typed text becomes its title
-export function newNoteRow(query: string, openDraft: (d: NoteDraft) => void): PaletteItem {
+// "New note" opens a new note tab in the agent's pane, titled with the typed text; where no pane can take it, the
+// palette stays open and says why
+export function newNoteRow(query: string, { model, close, setPaletteError }: PaletteDeps): PaletteItem {
     const q = query.trim();
     return {
         key: NEW_NOTE_KEY,
@@ -635,8 +628,15 @@ export function newNoteRow(query: string, openDraft: (d: NoteDraft) => void): Pa
         title: "New note",
         icon: Plus,
         verb: "Write",
-        echo: q === "" ? "Writes a new note" : `Writes a new note titled “${q}”`,
-        run: () => openDraft(newDraft(query)),
+        echo: q === "" ? "Writes a new note beside the agent" : `Writes a new note titled “${q}” beside the agent`,
+        run: () => {
+            const result = openNewNote(model, query);
+            if ("reason" in result) {
+                setPaletteError(result.message);
+                return;
+            }
+            close();
+        },
     };
 }
 

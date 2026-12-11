@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/app/view/jarvis/openref", () => ({ openAddress: vi.fn(), openTarget: vi.fn() }));
+vi.mock("@/app/view/jarvis/openref", () => ({ openAddress: vi.fn(), openNewNote: vi.fn(), openTarget: vi.fn() }));
 vi.mock("@/app/cockpit/cockpit-actions", () => ({ launchAgentOrToast: vi.fn() }));
 vi.mock("@/app/view/agents/askanswer", () => ({ answerAgentAsk: vi.fn() }));
 vi.mock("@/app/view/agents/channelactions", () => ({ sendChannelMessage: vi.fn() }));
@@ -27,7 +27,7 @@ import { startWorkflowScan } from "@/app/view/agents/workflowscanstart";
 import { buildBriefIndex } from "@/app/view/jarvis/briefpalette";
 import { workOnInitiative } from "@/app/view/jarvis/initiativeworkaction";
 import { newRunPrefillAtom } from "@/app/view/jarvis/newruncontrol";
-import { openAddress, openTarget } from "@/app/view/jarvis/openref";
+import { openAddress, openNewNote, openTarget } from "@/app/view/jarvis/openref";
 import { atom } from "jotai";
 import {
     agentRows,
@@ -707,39 +707,28 @@ describe("briefRows", () => {
 
 describe("notes", () => {
     const note = (id: string, title: string) => ({ id, title, day: "2026-10-08" }) as UserNote;
-    const openDraft = vi.fn();
 
-    it("copies a note on Enter and edits it on Ctrl+Enter", async () => {
-        const writeText = vi.fn().mockResolvedValue(undefined);
-        vi.stubGlobal("navigator", { clipboard: { writeText } });
-        const [row] = noteRows([note("n1", "Build steps")], openDraft, deps);
+    it("opens a note in the agent's pane on Enter, and to edit on Ctrl+Enter, closing the palette", () => {
+        const [row] = noteRows([note("n1", "Build steps")], deps);
         expect(row).toMatchObject({
             key: "note:n1",
             kind: "note",
             title: "Build steps",
-            verb: "Copy",
-            echo: "Copies “Build steps”",
-            alt: { echo: "Edits it" },
+            verb: "Open",
+            echo: "Opens “Build steps” beside the agent",
+            alt: { echo: "Opens it to edit" },
         });
         expect(row.meta).toBeTruthy();
         row.run();
-        await vi.waitFor(() => expect(deps.close).toHaveBeenCalled());
-        expect(writeText).toHaveBeenCalled();
+        expect(deps.close).toHaveBeenCalledTimes(1);
+        expect(openTarget).toHaveBeenLastCalledWith(deps.model, { kind: "note", noteId: "n1" });
         row.alt!.run();
-        expect(openDraft).toHaveBeenCalledWith(expect.objectContaining({ id: "n1", title: "Build steps" }));
-        vi.unstubAllGlobals();
-    });
-
-    it("keeps the palette open on a failed copy and says why", async () => {
-        vi.stubGlobal("navigator", { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } });
-        noteRows([note("n1", "x")], openDraft, deps)[0].run();
-        await vi.waitFor(() => expect(setPaletteError).toHaveBeenCalledWith("Copy failed: denied"));
-        expect(deps.close).not.toHaveBeenCalled();
-        vi.unstubAllGlobals();
+        expect(deps.close).toHaveBeenCalledTimes(2);
+        expect(openTarget).toHaveBeenLastCalledWith(deps.model, { kind: "note", noteId: "n1", edit: true });
     });
 
     it("in All, shows the note in the Notes scope at its index there", () => {
-        const rows = noteRows([note("n1", "alpha"), note("n2", "beta")], openDraft, deps);
+        const rows = noteRows([note("n1", "alpha"), note("n2", "beta")], deps);
         const start = nav({ query: "beta" });
         const inAll = notesInAll(rows, start, deps);
         expect(inAll[1]).toMatchObject({
@@ -754,20 +743,29 @@ describe("notes", () => {
     });
 
     it("keeps the server order until text is typed", () => {
-        const rows = noteRows([note("n1", "zeta"), note("n2", "alpha")], openDraft, deps);
+        const rows = noteRows([note("n1", "zeta"), note("n2", "alpha")], deps);
         expect(notesFor(rows, " ").map((r) => r.key)).toEqual(["note:n1", "note:n2"]);
     });
 
-    it("titles a new note with the typed text", () => {
-        expect(newNoteRow("", openDraft)).toMatchObject({
+    it("opens a new note titled with the typed text, and closes", () => {
+        expect(newNoteRow("", deps)).toMatchObject({
             key: NEW_NOTE_KEY,
             verb: "Write",
-            echo: "Writes a new note",
+            echo: "Writes a new note beside the agent",
         });
-        const row = newNoteRow(" todo ", openDraft);
-        expect(row.echo).toBe("Writes a new note titled “todo”");
+        vi.mocked(openNewNote).mockReturnValue({ ok: true });
+        const row = newNoteRow(" todo ", deps);
+        expect(row.echo).toBe("Writes a new note titled “todo” beside the agent");
         row.run();
-        expect(openDraft).toHaveBeenCalledWith(expect.objectContaining({ title: "todo" }));
+        expect(openNewNote).toHaveBeenCalledWith(deps.model, " todo ");
+        expect(deps.close).toHaveBeenCalled();
+    });
+
+    it("keeps the palette open on a refused new note and says why", () => {
+        vi.mocked(openNewNote).mockReturnValue({ ok: false, reason: "unavailable", message: "no pane here" });
+        newNoteRow("todo", deps).run();
+        expect(setPaletteError).toHaveBeenLastCalledWith("no pane here");
+        expect(deps.close).not.toHaveBeenCalled();
     });
 });
 
