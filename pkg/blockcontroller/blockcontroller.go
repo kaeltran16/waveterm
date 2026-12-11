@@ -47,6 +47,12 @@ const (
 )
 
 const DefaultTimeout = 2 * time.Second
+
+// AppendStoreTimeout bounds a terminal chunk's store append, which queues behind the filestore's single sqlite
+// connection and behind a flush of the same file. It must outlast what those can hold it for: a flush commit
+// (filestore.DefaultFlushTime, 5 s) and sqlite's 5 s busy_timeout. A chunk that misses it is lost from the scrollback.
+const AppendStoreTimeout = 30 * time.Second
+
 const DefaultGracefulKillWait = 400 * time.Millisecond
 
 // AgentStatusEvent builds the retained agent:status event the roster keys off. Shared by the
@@ -473,11 +479,11 @@ func getTermSize(bdata *waveobj.Block) waveobj.TermSize {
 }
 
 // HandleAppendBlockFile stores data and publishes it to the block's live subscribers. The publish happens even
-// when the store append fails (a slow sqlite reload can outlast DefaultTimeout under load): the chunk is then
+// when the store append fails (the file is gone, or the store stalled past AppendStoreTimeout): the chunk is then
 // missing from the scrollback, but dropping it from the live terminal too would lose it everywhere. The store
 // error is still returned, so a non-nil error does not mean nothing was published.
 func HandleAppendBlockFile(blockId string, blockFile string, data []byte) error {
-	ctx, cancelFn := context.WithTimeout(context.Background(), DefaultTimeout)
+	ctx, cancelFn := context.WithTimeout(context.Background(), AppendStoreTimeout)
 	defer cancelFn()
 	var rtnErr error
 	if err := filestore.WFS.AppendData(ctx, blockId, blockFile, data); err != nil {

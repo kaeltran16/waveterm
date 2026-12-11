@@ -20,6 +20,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -480,8 +481,8 @@ func (c *captureClient) SendEvent(_ string, event wps.WaveEvent) {
 	c.events = append(c.events, event)
 }
 
-// A store append can fail under load (the filestore's reload from sqlite outlasts DefaultTimeout). The chunk must
-// still reach the live terminal, and the store error must still reach the caller.
+// A store append can fail (here the file is missing). The chunk must still reach the live terminal, and the
+// store error must still reach the caller.
 func TestFailedAppendStillPublishesChunk(t *testing.T) {
 	cc := &captureClient{}
 	prevClient := wps.Broker.GetClient()
@@ -517,5 +518,36 @@ func TestFailedAppendStillPublishesChunk(t *testing.T) {
 	}
 	if data.Data64 != base64.StdEncoding.EncodeToString(chunk) {
 		t.Errorf("published data64 = %q, want the chunk", data.Data64)
+	}
+}
+
+// The store append queues behind the filestore's single sqlite connection. A holder that keeps it past
+// DefaultTimeout (a slow flush commit) used to cost the chunk its place in the scrollback.
+func TestAppendBehindASlowStoreIsStored(t *testing.T) {
+	ctx := context.Background()
+	blockId := uuid.NewString()
+	if err := filestore.WFS.MakeFile(ctx, blockId, wavebase.BlockFile_Term, nil, wshrpc.FileOpts{MaxSize: DefaultTermMaxFileSize, Circular: true}); err != nil {
+		t.Fatalf("make file: %v", err)
+	}
+	t.Cleanup(func() { filestore.WFS.DeleteZone(ctx, blockId) })
+
+	held := make(chan struct{})
+	go filestore.WithTx(ctx, func(tx *filestore.TxWrap) error {
+		close(held)
+		time.Sleep(DefaultTimeout + 500*time.Millisecond)
+		return nil
+	})
+	<-held
+
+	chunk := []byte("output written while the store was busy\r\n")
+	if err := HandleAppendBlockFile(blockId, wavebase.BlockFile_Term, chunk); err != nil {
+		t.Fatalf("append behind a slow store: %v", err)
+	}
+	_, stored, err := filestore.WFS.ReadFile(ctx, blockId, wavebase.BlockFile_Term)
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if string(stored) != string(chunk) {
+		t.Errorf("stored = %q, want the chunk", stored)
 	}
 }
