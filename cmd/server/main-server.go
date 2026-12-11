@@ -25,6 +25,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/filestore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/jarvisvolunteer"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/memhygiene"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
@@ -430,6 +431,7 @@ func main() {
 		memgate.StartLoop(context.Background())
 		orchestrate.StartWatchdog(context.Background()) // dag advance + stall detection tick
 		conductor.StartLoops(context.Background())      // an autonomous initiative's conductor: wakes, restarts, usage limits
+		jobs.StartAtBoot(context.Background())          // after the conductor's loops: a cut-off chunk job's line goes to them
 	}
 	agentask.AnswerHook = wshserver.RecordAskAnswered // one ask lifecycle row per delivered answer, whichever surface delivered it
 	blocklogger.InitBlockLogger()

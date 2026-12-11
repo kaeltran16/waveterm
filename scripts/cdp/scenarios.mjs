@@ -202,6 +202,7 @@ import {
     uiDrift,
 } from "./scenarios-cockpit.mjs";
 import { monitorTasksScenario, shellTasksScenario } from "./scenarios-shell-tasks.mjs";
+import { jobsInitiativeScenario, jobsScenario } from "./scenarios-jobs.mjs";
 import { docReview, docReviewNotes } from "./scenarios-doc-review.mjs";
 import { codeSession } from "./scenarios-code-session.mjs";
 import { codeJumps } from "./scenarios-code-jumps.mjs";
@@ -347,6 +348,8 @@ export const SCENARIOS = [
     dagMotionScenario,
     shellTasksScenario,
     monitorTasksScenario,
+    jobsScenario,
+    jobsInitiativeScenario,
     finalShotsScenario,
     finalStageScenario,
     briefInitiativesPolish,

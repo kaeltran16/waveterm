@@ -9,6 +9,7 @@ import (
 	"log"
 	"strings"
 
+	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -40,13 +41,22 @@ func (ws *WshServer) ResMonSnapshotCommand(ctx context.Context, data wshrpc.Comm
 }
 
 func (ws *WshServer) ResMonKillCommand(ctx context.Context, data wshrpc.CommandResMonKillData) (*wshrpc.ResMonKillRtnData, error) {
-	rtn := resmon.Kill(ctx, resolveResMonOwner, data)
-	return &rtn, nil
+	return userKill(data.OwnerId, func() wshrpc.ResMonKillRtnData { return resmon.Kill(ctx, resolveResMonOwner, data) }), nil
 }
 
 func (ws *WshServer) ResMonKillChildrenCommand(ctx context.Context, data wshrpc.CommandResMonKillChildrenData) (*wshrpc.ResMonKillRtnData, error) {
-	rtn := resmon.KillChildren(ctx, resolveResMonOwner, data)
-	return &rtn, nil
+	return userKill(data.OwnerId, func() wshrpc.ResMonKillRtnData { return resmon.KillChildren(ctx, resolveResMonOwner, data) }), nil
+}
+
+// userKill runs a Resource Manager kill in the owner block, noted to agentworker so an agent whose own process it
+// ends is marked killed by the user, and never resumed for a job's line.
+func userKill(blockId string, kill func() wshrpc.ResMonKillRtnData) *wshrpc.ResMonKillRtnData {
+	forget := agentworker.NoteUserKill(blockId)
+	rtn := kill()
+	if rtn.Killed == 0 {
+		forget()
+	}
+	return &rtn
 }
 
 func (ws *WshServer) ResMonKillShellTaskCommand(ctx context.Context, data wshrpc.CommandResMonKillShellTaskData) (*wshrpc.ResMonKillRtnData, error) {

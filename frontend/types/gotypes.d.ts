@@ -1924,6 +1924,33 @@ declare global {
         seents: number;
     };
 
+    // wshrpc.CommandJobDismissData
+    type CommandJobDismissData = {
+        jobid: string;
+    };
+
+    // wshrpc.CommandJobKillData
+    type CommandJobKillData = {
+        jobid: string;
+    };
+
+    // wshrpc.CommandJobStartData
+    type CommandJobStartData = {
+        blockid: string;
+        cwd: string;
+        command: string;
+        effortoid?: string;
+        chunk?: string;
+        total?: number;
+        count?: string;
+    };
+
+    // wshrpc.CommandJobStartRtnData
+    type CommandJobStartRtnData = {
+        jobid: string;
+        outputpath: string;
+    };
+
     // wshrpc.CommandJudgeListData
     type CommandJudgeListData = {
         blockid: string;
@@ -3343,6 +3370,27 @@ declare global {
         id: string;
         name: string;
         to: string;
+    };
+
+    // waveobj.Job
+    type Job = WaveObj & {
+        command: string;
+        cwd: string;
+        outputpath: string;
+        tabid: string;
+        parenttabid?: string;
+        effortoid?: string;
+        chunk?: string;
+        total?: number;
+        count?: string;
+        done?: number;
+        lastline?: string;
+        startedts: number;
+        endedts?: number;
+        end?: string;
+        exitcode?: number;
+        line?: string;
+        linestate?: string;
     };
 
     // wshrpc.JudgeAlternative

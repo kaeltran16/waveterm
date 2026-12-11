@@ -35,6 +35,7 @@ const (
 	OType_ChannelMessage = "channelmessage"
 	OType_Effort         = "effort"
 	OType_Dag            = "dag"
+	OType_Job            = "job"
 )
 
 var ValidOTypes = map[string]bool{
@@ -50,6 +51,7 @@ var ValidOTypes = map[string]bool{
 	OType_ChannelMessage: true,
 	OType_Effort:         true,
 	OType_Dag:            true,
+	OType_Job:            true,
 }
 
 type WaveObjUpdate struct {
@@ -929,6 +931,33 @@ type Effort struct {
 
 func (*Effort) GetOType() string { return OType_Effort }
 
+// Job is a long command an agent started with `wsh job start`, run by wavesrv outside the agent's process tree.
+// pkg/jobs owns every write to it and the values of End and LineState.
+type Job struct {
+	OID         string      `json:"oid"`
+	Version     int         `json:"version"`
+	Meta        MetaMapType `json:"meta"`
+	Command     string      `json:"command"`
+	Cwd         string      `json:"cwd"`
+	OutputPath  string      `json:"outputpath"`
+	TabId       string      `json:"tabid"`                 // the starting agent's tab
+	ParentTabId string      `json:"parenttabid,omitempty"` // its parent agent's tab at start, "" for none
+	EffortOID   string      `json:"effortoid,omitempty"`   // a chunk job's initiative
+	Chunk       string      `json:"chunk,omitempty"`
+	Total       int         `json:"total,omitempty"`
+	Count       string      `json:"count,omitempty"`
+	Done        int         `json:"done,omitempty"`
+	LastLine    string      `json:"lastline,omitempty"`
+	StartedTs   int64       `json:"startedts"`
+	EndedTs     int64       `json:"endedts,omitempty"`
+	End         string      `json:"end,omitempty"` // "" running | "exited" | "killed" | "cutoff"
+	ExitCode    int         `json:"exitcode,omitempty"`
+	Line        string      `json:"line,omitempty"`      // the line owed at its end, without any initiative prefix
+	LineState   string      `json:"linestate,omitempty"` // "" running | "owed" | "delivered" | "held" | "notified"
+}
+
+func (*Job) GetOType() string { return OType_Job }
+
 // EffortAutonomy.State values. Kept apart from Effort.Status, whose "paused" means something else.
 const (
 	EffortAuto_Kickoff = "kickoff"
@@ -1320,6 +1349,7 @@ func AllWaveObjTypes() []reflect.Type {
 		reflect.TypeOf(&ChannelMessage{}),
 		reflect.TypeOf(&Effort{}),
 		reflect.TypeOf(&TaskGroup{}),
+		reflect.TypeOf(&Job{}),
 	}
 }
 

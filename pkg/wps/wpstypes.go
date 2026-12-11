@@ -42,6 +42,7 @@ const (
 	Event_EffortUpdate     = "effort:update"     // type: none (the cockpit re-reads its initiatives on it)
 	Event_BoardUpdate      = "board:update"      // type: wshrpc.BoardUpdateData
 	Event_JudgeUpdate      = "judge:update"      // type: none (scoped to block:<blockid>; the agent's judge cards re-list on it)
+	Event_JobUpdate        = "job:update"        // type: *waveobj.Job (the whole record, so progress needs no re-read)
 )
 
 var AllEvents []string = []string{
@@ -70,6 +71,7 @@ var AllEvents []string = []string{
 	Event_EffortUpdate,
 	Event_BoardUpdate,
 	Event_JudgeUpdate,
+	Event_JobUpdate,
 }
 
 type WaveEvent struct {

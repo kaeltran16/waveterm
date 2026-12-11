@@ -1,0 +1,317 @@
+// Copyright 2026, Command Line Inc.
+// SPDX-License-Identifier: Apache-2.0
+
+package jobs
+
+import (
+	"context"
+	"os"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
+	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wps"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
+)
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "jobs-test-*")
+	if err != nil {
+		panic(err)
+	}
+	wavebase.DataHome_VarCache = dir
+	if err := wavebase.EnsureWaveDBDir(); err != nil {
+		panic(err)
+	}
+	if err := wstore.InitWStore(); err != nil {
+		panic(err)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+type jobEvents struct {
+	mu   sync.Mutex
+	jobs []*waveobj.Job
+}
+
+func (r *jobEvents) SendEvent(_ string, event wps.WaveEvent) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.jobs = append(r.jobs, event.Data.(*waveobj.Job))
+}
+
+func (r *jobEvents) take() []*waveobj.Job {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.jobs
+	r.jobs = nil
+	return out
+}
+
+func recordJobEvents(t *testing.T) *jobEvents {
+	t.Helper()
+	const route = "jobs-test"
+	rec := &jobEvents{}
+	prev := wps.Broker.GetClient()
+	wps.Broker.SetClient(rec)
+	wps.Broker.Subscribe(route, wps.SubscriptionRequest{Event: wps.Event_JobUpdate, AllScopes: true})
+	t.Cleanup(func() {
+		wps.Broker.UnsubscribeAll(route)
+		wps.Broker.SetClient(prev)
+	})
+	return rec
+}
+
+// seed stores a job with the given line state and end, and returns it.
+func seed(t *testing.T, mutate func(*waveobj.Job)) *waveobj.Job {
+	t.Helper()
+	job := &waveobj.Job{Command: "sleep 1", Cwd: "/w", TabId: "tab-a", StartedTs: 1000}
+	if mutate != nil {
+		mutate(job)
+	}
+	if err := Insert(context.Background(), job); err != nil {
+		t.Fatal(err)
+	}
+	return job
+}
+
+func TestInsertUpdateRoundTripAndPublish(t *testing.T) {
+	ctx := context.Background()
+	rec := recordJobEvents(t)
+	job := seed(t, func(j *waveobj.Job) {
+		j.OutputPath = "/data/jobs/x.log"
+		j.ParentTabId = "tab-parent"
+		j.EffortOID = "eff-1"
+		j.Chunk = "c1"
+		j.Total = 400
+		j.Count = "done:"
+	})
+	if got := rec.take(); len(got) != 1 || got[0].OID != job.OID {
+		t.Fatalf("insert published %d events, want one for %s", len(got), job.OID)
+	}
+
+	updated, err := Update(ctx, job.OID, func(j *waveobj.Job) error {
+		j.Done = 120
+		j.LastLine = "item 120"
+		j.EndedTs = 2000
+		j.End = EndExited
+		j.ExitCode = 3
+		j.Line = "job exited 3"
+		j.LineState = LineOwed
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := rec.take()
+	if len(events) != 1 || !reflect.DeepEqual(events[0], updated) {
+		t.Fatalf("update published %+v, want exactly the updated record %+v", events, updated)
+	}
+
+	want := &waveobj.Job{
+		OID: job.OID, Version: 2, Meta: waveobj.MetaMapType{},
+		Command: "sleep 1", Cwd: "/w", OutputPath: "/data/jobs/x.log",
+		TabId: "tab-a", ParentTabId: "tab-parent", EffortOID: "eff-1", Chunk: "c1", Total: 400, Count: "done:",
+		Done: 120, LastLine: "item 120", StartedTs: 1000, EndedTs: 2000,
+		End: "exited", ExitCode: 3, Line: "job exited 3", LineState: "owed",
+	}
+	got, err := Get(ctx, job.OID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("read back %+v, want %+v", got, want)
+	}
+}
+
+func TestUpdateErrorLeavesJobAndPublishesNothing(t *testing.T) {
+	ctx := context.Background()
+	job := seed(t, nil)
+	rec := recordJobEvents(t)
+	_, err := Update(ctx, job.OID, func(j *waveobj.Job) error {
+		j.Done = 9
+		return os.ErrInvalid
+	})
+	if err == nil {
+		t.Fatal("update returned no error")
+	}
+	got, _ := Get(ctx, job.OID)
+	if got.Done != 0 || len(rec.take()) != 0 {
+		t.Fatalf("a failed update changed the job (done %d) or published", got.Done)
+	}
+}
+
+func TestTakeLine(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name      string
+		state     string
+		to        string
+		wantTook  bool
+		wantState string
+		wantErr   bool
+	}{
+		{"owed to delivered", LineOwed, LineDelivered, true, LineDelivered, false},
+		{"owed to held", LineOwed, LineHeld, true, LineHeld, false},
+		{"owed to notified", LineOwed, LineNotified, true, LineNotified, false},
+		{"already delivered", LineDelivered, LineHeld, false, LineDelivered, false},
+		{"held is not owed", LineHeld, LineDelivered, false, LineHeld, false},
+		{"still running", "", LineDelivered, false, "", false},
+		{"not a taking state", LineOwed, LineOwed, false, LineOwed, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := seed(t, func(j *waveobj.Job) { j.LineState = tc.state })
+			rec := recordJobEvents(t)
+			took, err := TakeLine(ctx, job.OID, tc.to)
+			if (err != nil) != tc.wantErr || took != tc.wantTook {
+				t.Fatalf("took %v, err %v; want took %v, err %v", took, err, tc.wantTook, tc.wantErr)
+			}
+			got, _ := Get(ctx, job.OID)
+			if got.LineState != tc.wantState {
+				t.Fatalf("line state %q, want %q", got.LineState, tc.wantState)
+			}
+			if wantEvents := map[bool]int{true: 1, false: 0}[tc.wantTook]; len(rec.take()) != wantEvents {
+				t.Fatalf("published a different number of events than %d", wantEvents)
+			}
+		})
+	}
+}
+
+func TestTakeLineGoesToOneCaller(t *testing.T) {
+	job := seed(t, func(j *waveobj.Job) { j.LineState = LineOwed })
+	var won atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if took, err := TakeLine(context.Background(), job.OID, LineDelivered); err == nil && took {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Fatalf("%d callers took the line, want exactly 1", won.Load())
+	}
+}
+
+func TestEndedRouting(t *testing.T) {
+	ctx := context.Background()
+	prevC, prevA := ToConductor, ToAgent
+	t.Cleanup(func() { ToConductor, ToAgent = prevC, prevA })
+
+	for _, tc := range []struct {
+		name          string
+		chunk         bool
+		conductorTook bool
+		wantOffered   bool
+		wantAgent     bool
+	}{
+		{"chunk job the conductor takes", true, true, true, false},
+		{"chunk job the conductor declines", true, false, true, true},
+		{"plain job", false, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var offered, agent bool
+			ToConductor = func(context.Context, *waveobj.Job) bool { offered = true; return tc.conductorTook }
+			ToAgent = func(context.Context, *waveobj.Job) { agent = true }
+			job := &waveobj.Job{}
+			if tc.chunk {
+				job.EffortOID = "eff-1"
+			}
+			Ended(ctx, job)
+			if offered != tc.wantOffered || agent != tc.wantAgent {
+				t.Fatalf("conductor offered %v, agent called %v; want %v, %v", offered, agent, tc.wantOffered, tc.wantAgent)
+			}
+		})
+	}
+
+	t.Run("unset seams leave the line owed", func(t *testing.T) {
+		ToConductor, ToAgent = nil, nil
+		chunk := seed(t, func(j *waveobj.Job) { j.EffortOID = "eff-1"; j.End = EndExited; j.LineState = LineOwed })
+		plain := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineOwed })
+		Ended(ctx, chunk)
+		Ended(ctx, plain)
+		for _, j := range []*waveobj.Job{chunk, plain} {
+			if got, _ := Get(ctx, j.OID); got.LineState != LineOwed {
+				t.Fatalf("line state %q, want owed", got.LineState)
+			}
+		}
+	})
+}
+
+func TestRowsAndDismiss(t *testing.T) {
+	ctx := context.Background()
+	running := seed(t, nil)
+	held := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineHeld })
+	notified := seed(t, func(j *waveobj.Job) { j.End = EndKilled; j.LineState = LineNotified })
+	owed := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineOwed })
+	delivered := seed(t, func(j *waveobj.Job) { j.End = EndExited; j.LineState = LineDelivered })
+
+	oids := func() map[string]bool {
+		rows, err := Rows(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]bool{}
+		for _, r := range rows {
+			out[r.OID] = true
+		}
+		return out
+	}
+	got := oids()
+	for _, j := range []*waveobj.Job{running, held, notified} {
+		if !got[j.OID] {
+			t.Errorf("job %s (state %q) is not listed", j.OID, j.LineState)
+		}
+	}
+	for _, j := range []*waveobj.Job{owed, delivered} {
+		if got[j.OID] {
+			t.Errorf("job %s (state %q) is listed", j.OID, j.LineState)
+		}
+	}
+
+	rec := recordJobEvents(t)
+	for _, j := range []*waveobj.Job{held, notified} {
+		if err := Dismiss(ctx, j.OID); err != nil {
+			t.Fatal(err)
+		}
+		if after, _ := Get(ctx, j.OID); after.LineState != LineDelivered {
+			t.Fatalf("dismissed line state %q, want delivered", after.LineState)
+		}
+	}
+	if n := len(rec.take()); n != 2 {
+		t.Fatalf("two dismissals published %d events", n)
+	}
+	got = oids()
+	if got[held.OID] || got[notified.OID] || !got[running.OID] {
+		t.Fatalf("after dismissing, listed %v", got)
+	}
+
+	// a running job's dismissal is a no-op: it is not an unread line
+	if err := Dismiss(ctx, running.OID); err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := Get(ctx, running.OID); after.LineState != "" || len(rec.take()) != 0 {
+		t.Fatal("dismissing a running job changed it or published")
+	}
+}
+
+func TestRunningStartedBy(t *testing.T) {
+	ctx := context.Background()
+	mine := seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo" })
+	seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo"; j.End = EndExited; j.LineState = LineDelivered })
+	seed(t, func(j *waveobj.Job) { j.TabId = "tab-solo"; j.EffortOID = "eff-1"; j.Chunk = "c1" })
+	seed(t, func(j *waveobj.Job) { j.TabId = "tab-other" })
+
+	got := RunningStartedBy(ctx, "tab-solo")
+	if len(got) != 1 || got[0].OID != mine.OID {
+		t.Fatalf("running plain jobs of tab-solo: %+v, want only %s", got, mine.OID)
+	}
+}

@@ -109,8 +109,10 @@ func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
 		return
 	}
 	lifeMu.Lock()
+	noteJobWaitLocked(blockId, data)
 	if !data.Ended && shellRunning(blockId) {
 		deliverHeldLocked(ctx, tab.OID, blockId)
+		jobLinesOnRunLocked(ctx, tab, blockId)
 	}
 	opened, ended := int64(0), false
 	if ParentOf(tab) != "" {
@@ -201,7 +203,8 @@ func blockTranscript(blockId string) string {
 
 // settleLocked sends an idle worker's owed notice, or raises it as an orphan when its parent's tab is gone, and stops
 // it, once no worker of its own and no background task it started still runs: a stopped worker would have no process
-// to receive their notices, and a stop kills its tasks.
+// to receive their notices, and a stop kills its tasks. A worker with a plain job of its own running is parked: its
+// notice stays owed for the turn the job's line opens.
 func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	delete(standingBy, blockId)
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
@@ -209,7 +212,7 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		logErr("loading worker block %s: %v", blockId, err)
 		return
 	}
-	if !block.Meta.GetBool(MetaNoticeOwed, false) || hasRunningChild(ctx, tab.OID) {
+	if !block.Meta.GetBool(MetaNoticeOwed, false) || hasRunningChild(ctx, tab.OID) || jobRunning(ctx, tab.OID) {
 		return
 	}
 	if backgroundTasksRunning(tab, block) {
@@ -383,6 +386,7 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	}
 	// this process has exited, so a stop below has no exit left to absorb
 	defer delete(absorbExit, blockId)
+	markUserKilledLocked(ctx, blockId)
 	// its tasks died with it
 	delete(standingBy, blockId)
 	delete(standByTold, blockId)
@@ -405,7 +409,8 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 }
 
 // StartIdleSweep stops, each minute, every running worker idle for its prompt cache's lifetime with no notice owed
-// and no worker of its own running: past that a resume costs no more than staying alive.
+// (unless it is parked on its job) and no worker of its own running: past that a resume costs no more than staying
+// alive. Before that, an agent waiting on its job is compacted (compactWaitingLocked).
 func StartIdleSweep(ctx context.Context) {
 	go func() {
 		ticker := time.NewTicker(idleSweepEvery)
@@ -431,7 +436,11 @@ func sweepIdle(ctx context.Context) {
 		return
 	}
 	for _, tab := range tabs {
-		if ParentOf(tab) == "" || len(tab.BlockIds) == 0 {
+		if len(tab.BlockIds) == 0 {
+			continue
+		}
+		compactWaitingLocked(ctx, tab)
+		if ParentOf(tab) == "" {
 			continue
 		}
 		tellStandingByLocked(ctx, tab)
@@ -484,10 +493,11 @@ func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {
 		return false
 	}
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
-	if err != nil || block == nil || block.Meta.GetBool(MetaNoticeOwed, false) || backgroundTasksRunning(tab, block) {
+	if err != nil || block == nil || backgroundTasksRunning(tab, block) || hasRunningChild(ctx, tab.OID) {
 		return false
 	}
-	return !hasRunningChild(ctx, tab.OID)
+	// a parked worker's notice stays owed while its process stops
+	return !block.Meta.GetBool(MetaNoticeOwed, false) || jobRunning(ctx, tab.OID)
 }
 
 // sweepStopped closes the tab of each stopped worker whose work is finished, or that stopped stoppedTabTTL ago, with
@@ -581,6 +591,9 @@ func closeWorkerBlocker(ctx context.Context, tabId string) string {
 	if why := closeBlocker(tab, block); why != "" {
 		return why
 	}
+	if jobRunning(ctx, tabId) {
+		return jobKeepsTab
+	}
 	if len(childTabs(ctx, tabId)) > 0 {
 		return "it has worker tabs of its own; close those first"
 	}
@@ -588,6 +601,9 @@ func closeWorkerBlocker(ctx context.Context, tabId string) string {
 }
 
 var errTabViewed = errors.New("the user is viewing its tab")
+
+// jobKeepsTab is why a worker parked on a plain job of its own keeps its tab: the job's line resumes it there.
+const jobKeepsTab = "a job it started still runs; its line resumes the worker in this tab"
 
 // viewedTab is the tab the Agent surface shows. The cockpit shows agents in place and never moves the workspace's
 // active tab, so it reports its focus here; memory only, since a restarted wavesrv hears it again on the next focus.
@@ -620,11 +636,11 @@ func deleteWorkerTab(ctx context.Context, tabId string) error {
 	return nil
 }
 
-// closable reports whether nothing keeps a worker's tab (closeBlocker), no worker tab of its own needs it, and
-// either its work is finished or it last wrote its transcript stoppedTabTTL ago.
+// closable reports whether nothing keeps a worker's tab (closeBlocker), no job it started runs, no worker tab of its
+// own needs it, and either its work is finished or it last wrote its transcript stoppedTabTTL ago.
 func closable(ctx context.Context, tab *waveobj.Tab, blockId string) bool {
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
-	if err != nil || block == nil || closeBlocker(tab, block) != "" {
+	if err != nil || block == nil || closeBlocker(tab, block) != "" || jobRunning(ctx, tab.OID) {
 		return false
 	}
 	if WorkFinished == nil || !WorkFinished(ctx, tab) {

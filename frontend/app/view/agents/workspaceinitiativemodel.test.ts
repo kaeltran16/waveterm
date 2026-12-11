@@ -6,6 +6,7 @@ import type { BrainstormFile, Kickoff } from "./brainstormmodel";
 import { kickoffView } from "./kickoffmodel";
 import {
     chunkAside,
+    chunkJobs,
     goneChunks,
     heldTo,
     initiativeChunkRows,
@@ -288,5 +289,36 @@ describe("heldTo", () => {
         { name: "with no autonomy record", e: effort([]) },
     ])("is null $name", ({ e }) => {
         expect(heldTo(e)).toBeNull();
+    });
+});
+
+describe("chunkJobs", () => {
+    const job = (oid: string, over: Partial<Job>): Job => ({
+        otype: "job",
+        oid,
+        version: 1,
+        meta: {},
+        command: "make bench",
+        cwd: "/w",
+        outputpath: `/data/jobs/${oid}.log`,
+        tabid: "start",
+        startedts: 1_000,
+        ...over,
+    });
+    const jobs = [
+        job("bare", { effortoid: "e1", chunk: "Bench" }),
+        job("oref", { effortoid: "effort:e1", chunk: "Bench" }),
+        job("other-chunk", { effortoid: "e1", chunk: "Wire" }),
+        job("other-effort", { effortoid: "e2", chunk: "Bench" }),
+        job("plain", {}),
+        job("ended", { effortoid: "e1", chunk: "Bench", end: "exited", linestate: "held" }),
+    ];
+
+    it.each([
+        { name: "a chunk's running jobs, its initiative named either way", chunk: "Bench", want: ["bare", "oref"] },
+        { name: "none for a chunk no job works", chunk: "Tidy", want: [] },
+        { name: "another chunk's own", chunk: "Wire", want: ["other-chunk"] },
+    ])("lists $name", ({ chunk, want }) => {
+        expect(chunkJobs(jobs, "e1", chunk).map((j) => j.oid)).toEqual(want);
     });
 });

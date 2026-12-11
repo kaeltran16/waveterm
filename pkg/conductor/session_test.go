@@ -19,6 +19,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/consult"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
@@ -136,12 +137,36 @@ func TestIdleLineIsOwedOncePerIdleStretch(t *testing.T) {
 			}
 		}
 	}
+	// liveJob seeds a running job as edit shapes it, and ends it in between
+	liveJob := func(edit func(*testing.T, seeded, *waveobj.Job)) (setup, between func(*testing.T, *fakes, seeded)) {
+		var oid string
+		setup = func(t *testing.T, _ *fakes, c seeded) {
+			oid = seedJob(t, func(j *waveobj.Job) { edit(t, c, j) }).OID
+		}
+		between = func(t *testing.T, _ *fakes, _ seeded) {
+			if _, err := jobs.Update(context.Background(), oid, func(j *waveobj.Job) error {
+				j.End, j.LineState = jobs.EndKilled, jobs.LineDelivered
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return setup, between
+	}
+	chunkJob, chunkJobEnds := liveJob(func(_ *testing.T, c seeded, j *waveobj.Job) { j.EffortOID, j.Chunk = c.oid, testJobChunk })
+	// a parked worker: its tab stays, its process stopped
+	parkedWorkersJob, _ := liveJob(func(t *testing.T, c seeded, j *waveobj.Job) {
+		j.TabId, _ = seedTab(t, waveobj.MetaMapType{agentworker.MetaParentTab: c.tabId})
+	})
 	cases := []struct {
 		name string
 		// setup runs before the first tick, between after the second and before the last
 		setup, between func(*testing.T, *fakes, seeded)
 		want           []string
 	}{
+		{name: "a chunk job running", setup: chunkJob},
+		{name: "a parked worker's job running", setup: parkedWorkersJob},
+		{name: "a chunk job that ended arms it again", setup: chunkJob, between: chunkJobEnds, want: []string{lineIdle}},
 		{name: "nothing live", want: []string{lineIdle}},
 		{name: "a run executing", setup: seedRunAs(jarvis.RunStatus_Executing)},
 		{name: "a run in plan review", setup: seedRunAs(jarvis.RunStatus_AwaitingReview)},
