@@ -117,7 +117,6 @@ func FileStream(ctx context.Context, data wshrpc.CommandFileStreamData) (*wshrpc
 }
 
 func Stat(ctx context.Context, path string) (*wshrpc.FileInfo, error) {
-	log.Printf("Stat: %v", path)
 	conn, err := parseConnection(ctx, path)
 	if err != nil {
 		return nil, err

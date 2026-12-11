@@ -7,13 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -245,10 +245,8 @@ func TestGitAgentEditsFollowsTheCheckoutTheAgentEdited(t *testing.T) {
 	}
 }
 
-var editsLogLine = regexp.MustCompile(`^agentedits: transcript="[^"]*" calls=(\d+) files=(\d+) cache=(hit|miss) ms=\d+( err=".*")?$`)
-
 func TestGitAgentEditsCachesUntilATranscriptGrows(t *testing.T) {
-	buf := captureLog(t)
+	t.Parallel()
 	repo := editsRepo(t, map[string]string{"a.txt": "a\n"})
 	transcript := editsTranscript(t)
 	appendTranscript(t, transcript, transcriptLines(t, repo, []transcriptCall{
@@ -257,31 +255,50 @@ func TestGitAgentEditsCachesUntilATranscriptGrows(t *testing.T) {
 	subagent := filepath.Join(strings.TrimSuffix(transcript, ".jsonl"), "subagents", "agent-1.jsonl")
 	appendTranscript(t, subagent, transcriptLines(t, repo, nil, map[string]any{"type": "user", "cwd": repo}))
 
-	first := agentEdits(t, repo, transcript)
-	second := agentEdits(t, repo, transcript)
-	if first.Base == "" || second.Base != first.Base || second.End != first.End {
-		t.Errorf("second call = %s..%s, want the first's %s..%s", second.Base, second.End, first.Base, first.End)
+	var caches []string
+	var ranges []string
+	read := func() {
+		rtn, calls, hit, err := readAgentEdits(context.Background(), wshrpc.CommandGitAgentEditsData{Cwd: repo, TranscriptPath: transcript})
+		if err != nil {
+			t.Fatalf("readAgentEdits: %v", err)
+		}
+		if calls != 1 || len(rtn.Files) != 1 {
+			t.Errorf("calls=%d files=%d, want 1 and 1", calls, len(rtn.Files))
+		}
+		caches = append(caches, map[bool]string{true: "hit", false: "miss"}[hit])
+		ranges = append(ranges, rtn.Base+".."+rtn.End)
+	}
+	read()
+	read()
+	if ranges[0] == ".." || ranges[1] != ranges[0] {
+		t.Errorf("second call = %s, want the first's %s", ranges[1], ranges[0])
 	}
 	appendTranscript(t, transcript, []byte(`{"type":"system"}`+"\n"))
-	agentEdits(t, repo, transcript)
-	agentEdits(t, repo, transcript)
+	read()
+	read()
 	appendTranscript(t, subagent, []byte(`{"type":"system"}`+"\n"))
-	agentEdits(t, repo, transcript)
+	read()
 
-	got := editsLogLines(buf, transcript)
-	var caches []string
-	for _, ln := range got {
-		m := editsLogLine.FindStringSubmatch(ln)
-		if m == nil {
-			t.Fatalf("log line %q does not match the format", ln)
-		}
-		if m[1] != "1" || m[2] != "1" {
-			t.Errorf("log line %q: want calls=1 files=1", ln)
-		}
-		caches = append(caches, m[3])
-	}
 	if want := []string{"miss", "hit", "miss", "hit", "miss"}; !reflect.DeepEqual(caches, want) {
 		t.Errorf("cache per call = %v, want %v", caches, want)
+	}
+}
+
+func TestAgentEditsWorthLogging(t *testing.T) {
+	t.Parallel()
+	cases := map[string]struct {
+		elapsed time.Duration
+		err     error
+		want    bool
+	}{
+		"fast call":   {slowAgentEdits - time.Millisecond, nil, false},
+		"slow call":   {slowAgentEdits, nil, true},
+		"failed call": {0, errors.New("boom"), true},
+	}
+	for name, c := range cases {
+		if got := agentEditsWorthLogging(c.elapsed, c.err); got != c.want {
+			t.Errorf("%s: worth logging = %v, want %v", name, got, c.want)
+		}
 	}
 }
 

@@ -89,9 +89,21 @@ var commitsCache = struct {
 	m map[string]builtCommits
 }{m: map[string]builtCommits{}}
 
+// slowAgentEdits sits under the 0.6-3 s calls the perf audit measured right after an agent edits, so they stay
+// in waveapp.log while the Diff surface's routine polls, which filled its rotation in about two days, do not
+const slowAgentEdits = 500 * time.Millisecond
+
+func agentEditsWorthLogging(elapsed time.Duration, err error) bool {
+	return err != nil || elapsed >= slowAgentEdits
+}
+
 func (ws *WshServer) GitAgentEditsCommand(ctx context.Context, data wshrpc.CommandGitAgentEditsData) (*wshrpc.CommandGitAgentEditsRtnData, error) {
 	start := time.Now()
 	rtn, calls, hit, err := readAgentEdits(ctx, data)
+	elapsed := time.Since(start)
+	if !agentEditsWorthLogging(elapsed, err) {
+		return rtn, err
+	}
 	files, cache := 0, "miss"
 	if rtn != nil {
 		files = len(rtn.Files)
@@ -99,7 +111,7 @@ func (ws *WshServer) GitAgentEditsCommand(ctx context.Context, data wshrpc.Comma
 	if hit {
 		cache = "hit"
 	}
-	line := fmt.Sprintf("agentedits: transcript=%q calls=%d files=%d cache=%s ms=%d", data.TranscriptPath, calls, files, cache, time.Since(start).Milliseconds())
+	line := fmt.Sprintf("agentedits: transcript=%q calls=%d files=%d cache=%s ms=%d", data.TranscriptPath, calls, files, cache, elapsed.Milliseconds())
 	if err != nil {
 		line += fmt.Sprintf(" err=%q", err.Error())
 	}
