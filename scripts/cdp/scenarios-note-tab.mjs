@@ -5,8 +5,10 @@
 // agent's reveal does: with no caller a note lands as a tab, with a caller it peeks. The steps draw the reading view,
 // reopen it, peek it, open it from Hub, delete one under its open tab and close a tab with x. Task 2's steps (boards
 // Editing and SaveRefused) edit and save in the tab: e and the Edit button, Ctrl+Enter, the title rule, a save over a
-// note deleted or changed through the RPCs, Esc from a field and from the pane, and x and × on unsaved edits. Teardown
-// deletes the notes and puts the roster, default view and viewport back.
+// note deleted or changed through the RPCs, Esc from a field and from the pane, and x and × on unsaved edits. The
+// new-note steps (board NewNote) open a note from Ctrl+P's "New note" row, close it with Esc untyped and typed, and
+// save one, which rekeys its tab in place. Teardown deletes the notes and puts the roster, default view and viewport
+// back.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +27,7 @@ import {
     writeTranscript,
 } from "./agent-page-fixtures.mjs";
 import { vaultRemote, vaultRoot } from "./notes-wsh.mjs";
-import { polishNap, polishWaitFor, UI_ROUTE } from "./scenarios-shared.mjs";
+import { openPalette, PALETTE, PALETTE_INPUT, paletteKey, PEEKS_ESC, polishNap, polishWaitFor, setInputExpr, UI_ROUTE } from "./scenarios-shared.mjs";
 
 const NAME = "note-tab";
 const VIEWPORT = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false };
@@ -472,6 +474,90 @@ export const noteTab = {
             return [asked && still.notes.includes(`note:${raced}`) && closed, { asked, stillOpen: still.notes, closed }];
         });
 
+        // --- a new note (board NewNote): Ctrl+P Notes, a query no note matches, Enter on "New note"
+        // the stamp keeps the query off every other note, and lets teardown delete the one saved
+        const newTitle = `Follow-ups ${ctx.stamp}`;
+        const NEW_ROW_SELECTED = `${PALETTE}?.querySelector('[data-note-new]')?.getAttribute('aria-selected') === 'true'`;
+        const NEW_EDITING = `document.querySelector('[data-note-tab^="new:"][data-note-mode="edit"]') != null`;
+        const shownNewRef = () => page(h, `const a = ws(${A}).active; return a?.startsWith("note:new:") ? a.slice(5) : null;`);
+        const newNote = async () => {
+            const opened = await openPalette(h);
+            await h.ev(`${PALETTE}?.querySelector('[data-palette-scope="notes"]')?.click()`);
+            await h.ev(setInputExpr(PALETTE_INPUT, newTitle));
+            const onRow = await polishWaitFor(h, NEW_ROW_SELECTED, WAIT_MS);
+            await h.ev(paletteKey("Enter"));
+            const editing = await polishWaitFor(h, `!${PALETTE_INPUT} && ${NEW_EDITING}`, WAIT_MS);
+            return { opened, onRow, editing, ref: await shownNewRef() };
+        };
+
+        await step("16. Enter on New note opens a blank editing tab titled with the query", async () => {
+            const o = await newNote();
+            await polishNap(SETTLE_MS);
+            const f = o.ref == null ? null : await editor(o.ref);
+            const label = o.ref == null ? null : await h.ev(`document.querySelector('${tabSel(o.ref)} [role="tab"]')?.getAttribute("aria-label") ?? null`);
+            await h.shot("cdp-shots/note-tab-new.png");
+            const ok =
+                o.opened &&
+                o.onRow &&
+                o.editing &&
+                f?.mode === "edit" &&
+                f.title === newTitle &&
+                f.body === "" &&
+                f.status === "New note · not saved yet" &&
+                f.inField &&
+                label === `Note · ${newTitle}`;
+            return [ok, { ...o, label, ...f }];
+        });
+
+        await step("17. Esc on the untyped new note closes its tab on one press", async () => {
+            const ref = await shownNewRef();
+            if (ref == null) return [false, "no new note tab is shown"];
+            await h.ev(keyAt(field(ref, "body"), "Escape"));
+            const closed = await polishWaitFor(h, `document.querySelector('${tabSel(ref)}') == null`, WAIT_MS);
+            const notes = await page(h, `return noteKeys(${A});`);
+            return [closed && !notes.includes(`note:${ref}`), { ref, closed, notes }];
+        });
+
+        await step("18. typed in, the new note's first Esc asks and keeps the tab, the second closes it", async () => {
+            const o = await newNote();
+            if (o.ref == null) return [false, o];
+            await h.ev(typeInto(field(o.ref, "body"), "Ask about the backup window."));
+            await h.ev(keyAt(field(o.ref, "body"), "Escape"));
+            const armed = await waitEditor(o.ref, ESC_ARM);
+            const asked = await editor(o.ref);
+            await h.ev(keyAt(field(o.ref, "body"), "Escape"));
+            const closed = await polishWaitFor(h, `document.querySelector('${tabSel(o.ref)}') == null`, WAIT_MS);
+            const ok = o.editing && armed && asked.notes.includes(`note:${o.ref}`) && asked.footer.includes("esc again discards your changes") && closed;
+            return [ok, { ...o, armed, stillOpen: asked.notes, footer: asked.footer, closed }];
+        });
+
+        await step("19. Ctrl+Enter saves the new note: its tab becomes note:<id> in place, still editing", async () => {
+            const o = await newNote();
+            if (o.ref == null) return [false, o];
+            const at = await page(h, `return ws(${A}).tabs.findIndex((t) => M.tabKey(t) === "note:${o.ref}");`);
+            const body = "- Ask about the backup window.\n- Re-measure after the restart.";
+            await h.ev(typeInto(field(o.ref, "body"), body));
+            await h.ev(keyAt(field(o.ref, "body"), "Enter", CTRL));
+            const rekeyed = await polishWaitFor(h, `document.querySelector('${tabSel(o.ref)}') == null`, WAIT_MS);
+            const p = await page(h, `const w = ws(${A}); return { keys: w.tabs.map(M.tabKey), active: w.active };`);
+            const id = p.active?.startsWith("note:") && !p.active.startsWith("note:new:") ? p.active.slice(5) : null;
+            const editing = id != null && (await waitMode(id, "edit"));
+            const f = id == null ? null : await editor(id);
+            const stored = id == null ? null : await listed(id);
+            const ok =
+                o.editing &&
+                rekeyed &&
+                id != null &&
+                p.keys.indexOf(`note:${id}`) === at &&
+                !p.keys.includes(`note:${o.ref}`) &&
+                editing &&
+                f?.status === "Editing" &&
+                f.body === body &&
+                stored?.title === newTitle &&
+                stored?.body === body;
+            return [ok, { ...o, at, rekeyed, ...p, id, editing, status: f?.status, storedTitle: stored?.title }];
+        });
+
         return steps;
     },
     async teardown(h, ctx) {
@@ -483,6 +569,7 @@ export const noteTab = {
                 failed.push(`${what}: ${e?.message ?? e}`);
             }
         };
+        await step("close the palette", () => h.ev(`!!${PALETTE_INPUT} && ${PEEKS_ESC}`));
         await step("close the peek", () => h.ev(`document.querySelector('[data-pet-peek] button[aria-label="Close Jarvis panel"]')?.click()`));
         if (ctx.aId) {
             const A = JSON.stringify(ctx.aId);
