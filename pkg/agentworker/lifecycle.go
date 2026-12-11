@@ -63,6 +63,9 @@ var (
 	// running. The task's finish opens the turn that answers, and that turn may report no working status of its own,
 	// so the worker's next idle ends a turn too.
 	standingBy = map[string]int64{}
+	// standByTold marks a worker block standing by whose parent was sent its stand-by notice for the current turn, so
+	// it is sent once, and the parent may close the worker while its task runs.
+	standByTold = map[string]bool{}
 	// absorbExit marks a block whose running process a stop ended: that process's exit can be heard after a resume or
 	// a restart re-armed the block, and must not disarm the new session. Taken by that one exit.
 	absorbExit = map[string]bool{}
@@ -126,6 +129,7 @@ func turnEnded(blockId string, data *baseds.AgentStatusData) (opened int64, ende
 	case baseds.AgentState_Working:
 		if _, open := openTurns[blockId]; !open {
 			openTurns[blockId] = data.Ts
+			delete(standByTold, blockId)
 		}
 	case baseds.AgentState_Idle:
 		// a mid-turn compaction's SessionStart does not end the turn
@@ -139,6 +143,7 @@ func turnEnded(blockId string, data *baseds.AgentStatusData) (opened int64, ende
 				return 0, false
 			}
 			delete(standingBy, blockId)
+			delete(standByTold, blockId)
 			opened = since
 		}
 		delete(openTurns, blockId)
@@ -322,6 +327,7 @@ func stopLocked(ctx context.Context, tabId string, recheckParent bool) error {
 	if blockId != "" {
 		delete(openTurns, blockId)
 		delete(standingBy, blockId)
+		delete(standByTold, blockId)
 	}
 	if recheckParent {
 		recheckParentLocked(ctx, tabId)
@@ -379,6 +385,7 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	defer delete(absorbExit, blockId)
 	// its tasks died with it
 	delete(standingBy, blockId)
+	delete(standByTold, blockId)
 	tab, _ := loadTab(ctx, tabId)
 	// a conductor, the one session no agent starts, resumes like a worker and replays like one
 	if tab == nil || (ParentOf(tab) == "" && !tab.Meta.HasKey(waveobj.MetaKey_SessionConductor)) {
@@ -424,13 +431,47 @@ func sweepIdle(ctx context.Context) {
 		return
 	}
 	for _, tab := range tabs {
-		if ParentOf(tab) == "" || len(tab.BlockIds) == 0 || !idleTooLong(ctx, tab) {
+		if ParentOf(tab) == "" || len(tab.BlockIds) == 0 {
+			continue
+		}
+		tellStandingByLocked(ctx, tab)
+		if !idleTooLong(ctx, tab) {
 			continue
 		}
 		if err := stopLocked(ctx, tab.OID, true); err != nil {
 			logErr("idle sweep: %v", err)
 		}
 	}
+}
+
+// tellStandingByLocked sends the parent of a worker standing by past its prompt cache's lifetime its stand-by notice,
+// once per turn: the task may only poll a job that runs elsewhere for hours, which the parent judges, not Arc. The
+// notice stays owed, so the task's finish still sends the usual one. A parent that cannot take it now is retried at
+// the next sweep.
+func tellStandingByLocked(ctx context.Context, tab *waveobj.Tab) {
+	blockId := tab.BlockIds[0]
+	since, standing := standingBy[blockId]
+	if !standing || standByTold[blockId] || now().Sub(time.UnixMilli(since)) < orchestrate.WorkerCacheTTL {
+		return
+	}
+	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
+	if err != nil || block == nil || !backgroundTasksRunning(tab, block) {
+		return
+	}
+	parentId := ParentOf(tab)
+	parentTab, parentBlock := loadTab(ctx, parentId)
+	if parentGone(parentTab, parentId) {
+		return
+	}
+	notice := agentmsg.WorkerStandingByNotice(tab.Name, tab.OID)
+	switch {
+	case ConductorNotice != nil && ConductorNotice(ctx, parentTab.OID, notice):
+	case agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock):
+		deliverNotice(parentBlock, notice)
+	default:
+		return
+	}
+	standByTold[blockId] = true
 }
 
 func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {
@@ -488,12 +529,44 @@ func CloseWorker(ctx context.Context, tabId string) error {
 	resumeMu.Lock()
 	defer resumeMu.Unlock()
 	lifeMu.Lock()
-	why := closeWorkerBlocker(ctx, tabId)
+	err := stopToldStandByLocked(ctx, tabId)
+	why := ""
+	if err == nil {
+		why = closeWorkerBlocker(ctx, tabId)
+	}
 	lifeMu.Unlock()
+	if err != nil {
+		return err
+	}
 	if why != "" {
 		return fmt.Errorf("worker %s stays open: %s", tabId, why)
 	}
 	return deleteWorkerTab(ctx, tabId)
+}
+
+// stopToldStandByLocked ends a worker standing by whose parent had its stand-by notice, so its close goes ahead: its
+// turn is recorded ended, its owed notice dropped, and the stop kills its background task. Any other worker is left
+// to closeWorkerBlocker. A tab the user views is refused before the stop, which the close would refuse after it.
+func stopToldStandByLocked(ctx context.Context, tabId string) error {
+	tab, blockId := loadTab(ctx, tabId)
+	if tab == nil || !standByTold[blockId] {
+		return nil
+	}
+	if _, standing := standingBy[blockId]; !standing || len(childTabs(ctx, tabId)) > 0 {
+		return nil
+	}
+	if ViewedTab() == tabId {
+		return fmt.Errorf("worker %s stays open: %w", tabId, errTabViewed)
+	}
+	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
+	if err != nil || block == nil {
+		return fmt.Errorf("worker %s stays open: its block %s cannot be read: %v", tabId, blockId, err)
+	}
+	endedLocked(ctx, tab, block, jarvis.WorkerEnd_Done)
+	if err := SetNoticeOwed(ctx, blockId, false); err != nil {
+		return fmt.Errorf("clearing the owed notice of worker %s: %w", tabId, err)
+	}
+	return stopLocked(ctx, tabId, true)
 }
 
 func closeWorkerBlocker(ctx context.Context, tabId string) string {

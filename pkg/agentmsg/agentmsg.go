@@ -36,6 +36,12 @@ func WorkerExitNotice(workerName, workerTabId string) string {
 	return workerLine(workerName, workerTabId, "Its process exited before the turn you gave it ended; read what it wrote, if anything, with wsh agents read %s")
 }
 
+// WorkerStandingByNotice is the line a parent receives when a worker ended the turn it was given but stays running past
+// its prompt cache's lifetime on a background task it started. Its usual notice still follows when that task ends.
+func WorkerStandingByNotice(workerName, workerTabId string) string {
+	return workerLine(workerName, workerTabId, "It ended the turn you gave it, but a background task it started still runs, so it stays running and its usual notice follows when that task ends; read its answer with wsh agents read %s. If that task only waits on a job that runs elsewhere, close it with wsh agents close %[4]s, which stops the task too")
+}
+
 func workerLine(workerName, workerTabId, body string) string {
 	return fmt.Sprintf("%s%s\" (tab %s), your worker from wsh agents start. Not typed by the user.] "+body,
 		envelopePrefix, workerName, workerTabId, workerTabId)

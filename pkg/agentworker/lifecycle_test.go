@@ -21,6 +21,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -316,6 +317,74 @@ func TestWorkerStandingByOnBackgroundWorkThatEndsSilentlySettlesAtOnce(t *testin
 	BackgroundEndedSilently(ctx, workerTab)
 	if got := f.deliveredTo(parentBlock); len(got) != 1 || armed(t, workerBlock) {
 		t.Fatalf("delivered %+v, armed %v: want the notice once and the worker stopped", f.delivered, armed(t, workerBlock))
+	}
+}
+
+// a worker that ends its turn polling a job that runs elsewhere for hours stands by on that poll: past its prompt
+// cache's lifetime its parent hears so once and may close it, which stops the poll (live 2026-12-11: a conductor's
+// worker stood by 1h45 on a remote bench and its close was refused)
+func TestWorkerStandingByPastItsCacheTellsItsParentOnceAndMayBeClosed(t *testing.T) {
+	f := fakeLife(t)
+	ctx := context.Background()
+	parentTab, parentBlock := f.agent(t, "", false)
+	workerTab, workerBlock := f.agent(t, parentTab, true)
+	if err := wstore.DBInsert(ctx, &waveobj.Workspace{OID: uuid.NewString(), TabIds: []string{parentTab, workerTab}}); err != nil {
+		t.Fatal(err)
+	}
+	transcript := workerTranscript(t, workerBlock)
+	appendShellTask(t, transcript, "b1")
+	appendAnswer(t, transcript, f.now)
+	f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+	f.now = f.now.Add(orchestrate.WorkerCacheTTL - time.Second)
+	sweepIdle(ctx)
+	if len(f.delivered) != 0 {
+		t.Fatalf("delivered %+v within the cache's lifetime", f.delivered)
+	}
+	if err := CloseWorker(ctx, workerTab); err == nil {
+		t.Fatal("closed a standing-by worker its parent was not told of")
+	}
+
+	f.now = f.now.Add(time.Second)
+	sweepIdle(ctx)
+	sweepIdle(ctx)
+	want := []string{agentmsg.WorkerStandingByNotice("", workerTab)}
+	if got := f.deliveredTo(parentBlock); !slices.Equal(got, want) {
+		t.Fatalf("delivered %q, want the stand-by notice once", got)
+	}
+	if !armed(t, workerBlock) || !blockMeta(t, workerBlock).GetBool(MetaNoticeOwed, false) {
+		t.Fatal("the stand-by notice stopped the worker or dropped its owed notice")
+	}
+
+	if err := CloseWorker(ctx, workerTab); err != nil {
+		t.Fatalf("CloseWorker: %v", err)
+	}
+	if tabExists(t, workerTab) {
+		t.Error("the closed worker's tab is kept")
+	}
+}
+
+// the stand-by notice leaves the usual one owed: a parent that keeps the worker hears when its task ends
+func TestWorkerToldStandingByStillNotifiesWhenItsTaskEnds(t *testing.T) {
+	f := fakeLife(t)
+	parentTab, parentBlock := f.agent(t, "", false)
+	workerTab, workerBlock := f.agent(t, parentTab, true)
+	transcript := workerTranscript(t, workerBlock)
+	appendShellTask(t, transcript, "b1")
+	appendAnswer(t, transcript, f.now)
+	f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
+	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+	f.now = f.now.Add(orchestrate.WorkerCacheTTL)
+	sweepIdle(context.Background())
+
+	appendShellTaskEnd(t, transcript, "b1")
+	appendAnswer(t, transcript, f.now)
+	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
+
+	want := []string{agentmsg.WorkerStandingByNotice("", workerTab), agentmsg.WorkerNotice("", workerTab)}
+	if got := f.deliveredTo(parentBlock); !slices.Equal(got, want) || armed(t, workerBlock) {
+		t.Fatalf("delivered %q, armed %v: want the stand-by notice, then the usual one and the worker stopped", got, armed(t, workerBlock))
 	}
 }
 

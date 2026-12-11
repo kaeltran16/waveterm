@@ -38,7 +38,7 @@ func TestEnvelopeNeverStartsWithASlash(t *testing.T) {
 }
 
 func TestWorkerNoticeIsOneAgentMessageLineNamingTheWorkersTab(t *testing.T) {
-	for name, notice := range map[string]func(string, string) string{"finished": WorkerNotice, "exited": WorkerExitNotice} {
+	for name, notice := range map[string]func(string, string) string{"finished": WorkerNotice, "exited": WorkerExitNotice, "standing by": WorkerStandingByNotice} {
 		t.Run(name, func(t *testing.T) {
 			got := notice("refactor helper", "tab-5678")
 			if !IsAgentMessage(got) {

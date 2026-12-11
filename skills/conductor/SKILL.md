@@ -152,6 +152,12 @@ output. When a worker hands you a job that runs for longer, set the chunk's wake
 (`wsh agents close <tab>`, below). At the wake, start a new worker on the chunk whose brief carries the old
 worker's pick-up lines; it re-reads the files it needs.
 
+A worker that ends its turn on a background task it started (a shell polling the job) stays running, and its
+usual notice waits for that task. After 5 minutes Arc tells you instead that its turn ended and the task still
+runs. When the task only waits on a job that runs elsewhere, read its pick-up lines, set the wake and close it;
+the close stops the task too. When the task is the work itself (a local build or test), leave it: its usual
+notice comes when the task ends.
+
 A brainstorm or design worker ends each turn on its question and goes idle, which pushes you a notice. Answer
 as the user would, from the kickoff and what has landed, sending the line Arc's pane would send: the answer's
 text or a picked option's label, or a `brainstorm:` line (`arc:brainstorm`, "The lines Arc sends").
