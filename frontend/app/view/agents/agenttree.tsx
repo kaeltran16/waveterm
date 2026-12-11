@@ -10,6 +10,7 @@ import {
     composerReveal,
     computeEntrances,
     initialEntranceState,
+    morphTransition,
     turnTransition,
 } from "@/app/element/motiontokens";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -41,7 +42,7 @@ import {
     X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { agentBranchesAtom, loadAgentBranch } from "./agentbranchstore";
 import { resumeRecentSession } from "./agentlaunchhero";
 import { confirmCloseRun, confirmCloseSession } from "./agentactions";
@@ -54,6 +55,7 @@ import {
     stageSubline,
     stageVerdictText,
     treeAgentCount,
+    withJobRows,
     workerRowTone,
     type StageOutcome,
 } from "./agenttreemodel";
@@ -67,6 +69,9 @@ import { CommitTick, useCommitMark } from "./committick";
 import { conductorFoldLabel, ConductorLine, ConductorWord } from "./conductorrow";
 import { conductorRow } from "./conductorrowmodel";
 import { conductorsAtom } from "./conductorstore";
+import { JobRow } from "./jobrow";
+import { conductorTabsByEffort, parkedOn } from "./jobsmodel";
+import { jobsAtom } from "./jobsstore";
 import { loadRecentSessions, recentSessionsAtom } from "./recentsessionsstore";
 import { renamingRowAtom } from "./rowrenameatom";
 import { RuntimeMark } from "./runtimemark";
@@ -209,7 +214,7 @@ function RenameBox({ tabId }: { tabId: string }) {
 const PULSE = "pulse-dot";
 
 // Every row's leading mark sits in one column, so dots, icons and fold marks line up down the tree.
-function Slot({ children }: { children: React.ReactNode }) {
+export function Slot({ children }: { children: React.ReactNode }) {
     return <span className="flex w-[14px] shrink-0 items-center justify-center">{children}</span>;
 }
 
@@ -220,11 +225,11 @@ const LEVEL_PX = 17;
 const GUIDE_PX = 18;
 
 // the left padding that puts a row's leading column `depth` levels in
-function levelPad(depth: number): number {
+export function levelPad(depth: number): number {
     return ROW_PAD_PX + LEVEL_PX * depth;
 }
 
-function Guides({ depth }: { depth: number }) {
+export function Guides({ depth }: { depth: number }) {
     return (
         <>
             {Array.from({ length: depth }, (_, i) => (
@@ -679,6 +684,7 @@ function ParentRow({
     const autonomy = useAtomValue(conductorsAtom)[agent.id]?.autonomy?.state;
     const brainstormWait = asking ? brainstormWaitOf(brainstorm, agent, autonomy) : null;
     const tasks = useAtomValue(shellTasksByIdAtom)[agent.id] ?? [];
+    const parked = parkedOn(agent, useAtomValue(jobsAtom));
     const standing = isStandingBy(agent.state, tasks, allSubs);
     const cview =
         conductor != null
@@ -876,6 +882,15 @@ function ParentRow({
                             <span className="flex-none font-mono text-[10.5px] font-semibold text-warning">asking</span>
                         ) : cview?.word ? (
                             <ConductorWord word={cview.word} />
+                        ) : parked != null ? (
+                            // its process stopped while its job runs; the job's line resumes it
+                            <span
+                                data-tree-parked={parked.oid}
+                                title={`Parked on its job: ${parked.command}`}
+                                className="flex-none font-mono text-[10.5px] font-semibold text-muted"
+                            >
+                                parked
+                            </span>
                         ) : agent.stopped ? (
                             <span
                                 data-tree-stopped
@@ -1565,6 +1580,10 @@ function EmptyAgents({ model }: { model: AgentsViewModel }) {
     );
 }
 
+// a job's row key, the same wherever its row moves, so the move animates instead of remounting
+const jobRowKey = (job: Job) => `job-${job.oid}`;
+const JOB_MOVE = { layout: morphTransition };
+
 // memo: a surface switch re-renders AgentSurface in the same commit that flips it to display:none, and a
 // render there has motion measure every layout="position" row at (0,0) and start sliding it there, so
 // returning within the ~400ms tween shows the whole list shrinking back into place.
@@ -1572,7 +1591,13 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
     const agents = useAtomValue(model.agentsAtom);
     const terminals = useAtomValue(model.terminalsAtom);
     const lineage = useAtomValue(model.lineageAtom);
-    const rows = useAtomValue(model.treeRowsAtom);
+    const treeRows = useAtomValue(model.treeRowsAtom);
+    const jobs = useAtomValue(jobsAtom);
+    const conductors = useAtomValue(conductorsAtom);
+    const rows = useMemo(
+        () => withJobRows(treeRows, jobs, new Set(agents.map((a) => a.id)), conductorTabsByEffort(conductors)),
+        [treeRows, jobs, agents, conductors]
+    );
     // the avatar at bottom-left sits over the tree's foot: the list ends with its reach of room
     const avatarOverTree = useAtomValue(petCornerAtom) === "bottom-left";
     // the project group only earns a row when several projects are live: with one, its name and count
@@ -1595,7 +1620,7 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
 
     // no-cascade guard (single constant key — the surface has one roster): mounting or switching to the
     // surface seeds silently, so only agents/terminals that arrive after mount fade in. See motiontokens.ts.
-    const rowIds = [...agents.map((a) => a.id), ...terminals.map((t) => t.id)];
+    const rowIds = [...agents.map((a) => a.id), ...terminals.map((t) => t.id), ...jobs.map(jobRowKey)];
     const entranceRef = useRef(initialEntranceState());
     const { animate: entranceIds } = computeEntrances(entranceRef.current, "agents", rowIds);
     const idsKey = rowIds.join(",");
@@ -1763,6 +1788,10 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                                     />
                                 );
                                 break;
+                            case "job":
+                                key = jobRowKey(r.job);
+                                body = <JobRow model={model} job={r.job} depth={r.depth} />;
+                                break;
                             case "queued":
                                 key = `queued-${r.run.runId}`;
                                 body = (
@@ -1785,7 +1814,10 @@ export const AgentTree = memo(function AgentTree({ model }: { model: AgentsViewM
                             <motion.div
                                 key={key}
                                 data-tree-row={r.kind}
+                                data-job-under={r.kind === "job" ? r.under : undefined}
                                 layout="position"
+                                // a job's row moving to the agent that will hear its line reads as the same row
+                                transition={r.kind === "job" ? JOB_MOVE : undefined}
                                 variants={cardVariants}
                                 initial={entranceIds.has(key) ? "initial" : false}
                                 animate="animate"

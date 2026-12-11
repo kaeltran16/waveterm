@@ -11,6 +11,7 @@ import {
     treeAgentCount,
     treeFocusOrder,
     UNGROUPED_PROJECT,
+    withJobRows,
     workerRowTone,
     type AgentTreeRow,
     type TreeFolds,
@@ -1765,5 +1766,50 @@ describe("buildAgentTree with a conductor", () => {
     it("leaves its runs at the top while the conductor's tab is not in the roster", () => {
         const rows = buildAgentTree([agent("lead1"), agent("w1")], LINEAGE, folds(), undefined, CONDUCTORS);
         expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1@0", "worker:t-1@0", "worker:t-2@0"]);
+    });
+});
+
+describe("withJobRows", () => {
+    const worker = (id: string, parentTabId: string): AgentVM => ({ ...vm(id, "idle", WAVE), parentTabId });
+    const job = (oid: string, over: Partial<Job> = {}): Job => ({
+        otype: "job",
+        oid,
+        version: 1,
+        meta: {},
+        command: `run ${oid}`,
+        cwd: "/w",
+        outputpath: `/jobs/${oid}.log`,
+        tabid: "w1",
+        parenttabid: "p",
+        startedts: 1_000,
+        ...over,
+    });
+    const shape = (rows: AgentTreeRow[]) =>
+        rows.map((r: any) =>
+            r.kind === "group"
+                ? `${r.project}`
+                : r.kind === "job"
+                  ? `job:${r.job.oid}@${r.depth}`
+                  : `${r.agent.id}@${r.depth ?? 0}`
+        );
+    const place = (agents: AgentVM[], jobs: Job[], folds?: TreeFolds) =>
+        shape(withJobRows(buildAgentTree(agents, undefined, folds), jobs, new Set(agents.map((a) => a.id)), {}));
+
+    it("puts a job right under the agent that started it, a level deeper and above that agent's workers", () => {
+        const agents = [vm("p", "idle", WAVE), worker("w1", "p"), worker("w2", "w1")];
+        expect(place(agents, [job("j1")])).toEqual(["waveterm", "p@0", "w1@1", "job:j1@2", "w2@2"]);
+    });
+
+    it("moves a job whose starting tab closed under its parent", () => {
+        expect(place([vm("p", "idle", WAVE)], [job("j1")])).toEqual(["waveterm", "p@0", "job:j1@1"]);
+    });
+
+    it("puts a job with neither tab open at the top level, ahead of every group", () => {
+        expect(place([vm("other", "idle", WAVE)], [job("j1")])).toEqual(["job:j1@0", "waveterm", "other@0"]);
+    });
+
+    it("leaves a chunk job with no open tab of its own to its chunk", () => {
+        const chunk = job("j1", { effortoid: "e1", chunk: "c" });
+        expect(place([vm("other", "idle", WAVE)], [chunk])).toEqual(["waveterm", "other@0"]);
     });
 });

@@ -15,6 +15,7 @@ import {
     type BrainstormFile,
     type KickoffLanding,
 } from "./brainstormmodel";
+import { bareEffortId } from "./initiativecards";
 import { AUTONOMY_KICKOFF, checkInAt, kickoffView, removedChunks, whatsLeft, type KickoffView } from "./kickoffmodel";
 
 // an open chunk shows this many of its newest notes; the rest stay in Hub
@@ -48,6 +49,12 @@ export function initiativeChunkRows(effort: Effort): InitiativeChunkRow[] {
             openable: newest.length > 0,
         };
     });
+}
+
+// a chunk's running jobs: an ended one's line went to its conductor or down the plain chain, so it leaves the chunk
+export function chunkJobs(jobs: readonly Job[], effortOid: string, chunk: string): Job[] {
+    const oid = bareEffortId(effortOid);
+    return jobs.filter((j) => !j.end && j.chunk === chunk && !!j.effortoid && bareEffortId(j.effortoid) === oid);
 }
 
 // the chunk whose notes show: the tab's choice, or the first active chunk while the tab has made none (undefined)

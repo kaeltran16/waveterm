@@ -293,10 +293,12 @@ export function ShellTaskPeek({
     model,
     task,
     anchor,
+    state,
 }: {
     model: AgentsViewModel;
     task: ShellTask;
     anchor: HTMLElement;
+    state?: string; // the header's state word, for a peek whose task is not a live one (an ended job)
 }) {
     const now = useAtomValue(model.nowAtom);
     const monitor = task.kind === "monitor";
@@ -343,7 +345,7 @@ export function ShellTaskPeek({
                         {task.description}
                     </span>
                     <span data-shell-task-state className="flex-none font-mono text-[10.5px] font-semibold text-accent">
-                        {monitor ? "watching" : "running"}
+                        {state ?? (monitor ? "watching" : "running")}
                     </span>
                     <button
                         type="button"

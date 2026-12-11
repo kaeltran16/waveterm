@@ -162,12 +162,14 @@ export function InitiativeOverviewView({
     effort,
     open,
     onToggle,
+    jobsOf,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
     effort: Effort;
     open: number | null;
     onToggle: (n: number) => void;
+    jobsOf: (chunk: string) => ReactNode;
 }) {
     const o = useOverview(model, effort);
     const now = useAtomValue(model.structuralNowAtom);
@@ -220,6 +222,7 @@ export function InitiativeOverviewView({
                     now={now}
                     onToggle={onToggle}
                     onOpen={(ref) => openWorkRef(model, ref)}
+                    jobsOf={(r) => jobsOf(r.label)}
                 />
             </div>
             <div className="flex flex-none items-center gap-2 border-t border-edge-faint px-[18px] py-[10px]">
@@ -513,6 +516,8 @@ type GroupsProps = {
     onToggle: (n: number) => void;
     onOpen: (ref: ChunkWorkRef) => void;
     extrasOf?: (row: OverviewRow) => ChunkRowExtras;
+    // the chunk's running jobs, under its work lines: the overview passes these, Hub's Plan none
+    jobsOf?: (row: OverviewRow) => ReactNode;
 };
 
 // the chunks in their groups, one row design for the overview and Hub's Plan
@@ -533,6 +538,7 @@ function Group({
     onToggle,
     onOpen,
     extrasOf,
+    jobsOf,
 }: Omit<GroupsProps, "groups"> & { group: OverviewGroup }) {
     const [expanded, setExpanded] = useState(false);
     // with extras a row keys by its label, so a moved chunk keeps its element and slides to its place
@@ -545,6 +551,7 @@ function Group({
             onToggle={() => onToggle(r.n)}
             onOpen={onOpen}
             extras={extrasOf?.(r)}
+            jobs={jobsOf?.(r)}
         />
     );
     if (group.folded) {
@@ -604,6 +611,7 @@ function ChunkRow({
     onToggle,
     onOpen,
     extras,
+    jobs,
 }: {
     row: OverviewRow;
     open: boolean;
@@ -611,6 +619,7 @@ function ChunkRow({
     onToggle: () => void;
     onOpen: (ref: ChunkWorkRef) => void;
     extras?: ChunkRowExtras;
+    jobs?: ReactNode;
 }) {
     const cells = (
         <>
@@ -685,6 +694,7 @@ function ChunkRow({
             {row.work.map((w) => (
                 <WorkLineRow key={w.ref.oref} line={w} now={now} onOpen={onOpen} />
             ))}
+            {jobs}
             <PaneReveal open={open} variants={composerReveal}>
                 {extras != null ? (
                     extras.notes

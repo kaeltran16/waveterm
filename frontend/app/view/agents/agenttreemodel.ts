@@ -11,6 +11,7 @@ import { displayAgeMs, formatAgeShort, projectOf, type AgentVM } from "./agentsv
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalRowFocusId, finalStageView } from "./finalstage";
 import { bareEffortId } from "./initiativecards";
+import { jobPlacement } from "./jobsmodel";
 import {
     allEndedPlanReviewers,
     BRAINSTORM_JUDGE_ROLE,
@@ -115,7 +116,10 @@ export type AgentTreeRow =
           open: boolean;
           depth?: number;
       }
-    | { kind: "queued"; project: string; run: RunInfo; count: number; open: boolean; depth?: number };
+    | { kind: "queued"; project: string; run: RunInfo; count: number; open: boolean; depth?: number }
+    // a job an agent started (`wsh job start`), under the agent jobPlacement picks; `depth` is its own level, and
+    // `under` that agent's id, "" at the top level
+    | { kind: "job"; job: Job; project: string; depth: number; under: string };
 
 // TreeFolds is what the human folded: runs whose workers are hidden, runs whose done or queued tasks are listed,
 // and tasks (by taskFoldKey) whose other tabs are listed. A done fold is keyed to how many tasks were done when it
@@ -668,6 +672,64 @@ export function buildAgentTree(
         );
     }
     return rows;
+}
+
+// the level an agent's row draws its leading column at, as its component pads it
+function agentRowLevel(r: AgentTreeRow): number | undefined {
+    switch (r.kind) {
+        case "parent":
+        case "lead":
+            return r.depth ?? 0;
+        case "conductor":
+            return 0;
+        case "check":
+        case "stage":
+            return 1 + (r.depth ?? 0);
+        case "worker":
+            return (r.nested ? 2 : 1) + (r.depth ?? 0);
+        default:
+            return undefined;
+    }
+}
+
+/** Pure: the tree's rows with each shown job's row placed by jobPlacement: right under its agent's row, a level
+ *  deeper (beside that agent's background tasks, above its workers), in start order. A job at the top level, or
+ *  whose agent has no row here (a fold hides it), leads the tree, so a running job is never out of sight; a chunk
+ *  job with no open tab of its own shows only on its chunk. */
+export function withJobRows(
+    rows: AgentTreeRow[],
+    jobs: readonly Job[],
+    open: ReadonlySet<string>,
+    conductorTabs: Readonly<Record<string, string>>
+): AgentTreeRow[] {
+    if (jobs.length === 0) {
+        return rows;
+    }
+    const byAgent = new Map<string, Job[]>();
+    const top: Job[] = [];
+    for (const job of [...jobs].sort((a, b) => a.startedts - b.startedts)) {
+        const place = jobPlacement(job, open, conductorTabs);
+        if (place.kind === "agent") {
+            byAgent.set(place.tabId, [...(byAgent.get(place.tabId) ?? []), job]);
+        } else if (place.kind === "top") {
+            top.push(job);
+        }
+    }
+    const out: AgentTreeRow[] = [];
+    for (const r of rows) {
+        out.push(r);
+        const level = agentRowLevel(r);
+        const id = "agent" in r ? r.agent?.id : undefined;
+        if (level == null || id == null || !byAgent.has(id)) {
+            continue;
+        }
+        for (const job of byAgent.get(id)) {
+            out.push({ kind: "job", job, project: r.project, depth: level + 1, under: id });
+        }
+        byAgent.delete(id);
+    }
+    const lead = [...top, ...[...byAgent.values()].flat()].sort((a, b) => a.startedts - b.startedts);
+    return [...lead.map((job): AgentTreeRow => ({ kind: "job", job, project: "", depth: 0, under: "" })), ...out];
 }
 
 const ERROR_STATES = new Set(["failed", "verify-failed", "blocked-merge", "review-failed"]);

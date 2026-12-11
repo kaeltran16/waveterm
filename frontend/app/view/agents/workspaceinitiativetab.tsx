@@ -12,16 +12,19 @@ import { SEGMENT_FILL } from "@/app/view/jarvis/peek/chunksegments";
 import { ALWAYS_REFETCH } from "@/app/view/jarvis/peek/peekeffort";
 import { cn } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "./agents";
 import { projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BrainstormFile } from "./brainstormmodel";
 import { brainstormAtom, shownBrainstormFile, type BrainstormState } from "./brainstormstore";
 import { useAction } from "./brainstormui";
+import { JobRow } from "./jobrow";
+import { jobsAtom } from "./jobsstore";
 import { kickoffChunkHead, kickoffView, tabBadge } from "./kickoffmodel";
 import {
     chunkAside,
+    chunkJobs,
     goneChunks,
     initiativeChunkRows,
     initiativeGone,
@@ -44,6 +47,9 @@ const STATUS_INK: Partial<Record<ChunkTone, string>> = {
     blocked: "text-warning-soft",
     deferred: "text-warning-soft",
 };
+
+// a chunk job's peek opens from its chunk row alone, never also from its tree row
+const CHUNK_JOB_SCOPE = "chunk-job";
 
 const JUST_ADDED = "just added";
 const REMOVED = "removed";
@@ -110,6 +116,7 @@ export function InitiativeTab({
     }
     const open = openChunk(rows, tab.open);
     const toggle = (n: number) => updateWorkspaceTab(agent.id, key, { open: open === n ? null : n });
+    const jobsOf = (chunk: string) => <ChunkJobs model={model} effortOid={effort.oid} chunk={chunk} />;
     const shownFile = shownBrainstormFile(brainstorm);
     if (brainstorm != null && shownFile != null && showsKickoff(shownFile, effort)) {
         return (
@@ -122,10 +129,38 @@ export function InitiativeTab({
                 rows={rows}
                 open={open}
                 onToggle={toggle}
+                jobsOf={jobsOf}
             />
         );
     }
-    return <InitiativeOverviewView model={model} agent={agent} effort={effort} open={open} onToggle={toggle} />;
+    return (
+        <InitiativeOverviewView
+            model={model}
+            agent={agent}
+            effort={effort}
+            open={open}
+            onToggle={toggle}
+            jobsOf={jobsOf}
+        />
+    );
+}
+
+// the chunk's running jobs as the tree draws them, whether or not their starting agent's tab is open: one arrives as an
+// item does (moment 1) and leaves when it ends (moment 2); its bar fills as the tree's does (moment 11)
+function ChunkJobs({ model, effortOid, chunk }: { model: AgentsViewModel; effortOid: string; chunk: string }) {
+    const all = useAtomValue(jobsAtom);
+    const jobs = useMemo(() => chunkJobs(all, effortOid, chunk), [all, effortOid, chunk]);
+    return (
+        <div data-chunk-jobs className="ml-[44px] flex flex-col">
+            <AnimatePresence initial={false}>
+                {jobs.map((j) => (
+                    <motion.div key={j.oid} variants={cardVariants} initial="initial" animate="animate" exit="exit">
+                        <JobRow model={model} job={j} depth={0} scope={CHUNK_JOB_SCOPE} />
+                    </motion.div>
+                ))}
+            </AnimatePresence>
+        </div>
+    );
 }
 
 // the chunk labels that joined after the list first drew, each held for one wash (moment 14)
@@ -161,6 +196,7 @@ function KickoffBody({
     rows,
     open,
     onToggle,
+    jobsOf,
 }: {
     model: AgentsViewModel;
     agent: AgentVM;
@@ -170,6 +206,7 @@ function KickoffBody({
     rows: InitiativeChunkRow[];
     open: number | null;
     onToggle: (n: number) => void;
+    jobsOf: (chunk: string) => ReactNode;
 }) {
     const act = useAction();
     const fresh = useJustAdded(rows.map((r) => r.label));
@@ -227,6 +264,7 @@ function KickoffBody({
                             open={open === r.n}
                             onToggle={() => onToggle(r.n)}
                             fresh={fresh.has(r.label)}
+                            jobs={jobsOf(r.label)}
                         />
                     ))}
                     {gone.map((label, i) => (
@@ -249,12 +287,14 @@ function ChunkRow({
     onToggle,
     fresh = false,
     gone = false,
+    jobs,
 }: {
     row: InitiativeChunkRow;
     open: boolean;
     onToggle?: () => void;
     fresh?: boolean;
     gone?: boolean;
+    jobs?: ReactNode;
 }) {
     // a status moved by the agent mid-session washes the word that changed
     const flashing = useChangeFlash(row.status);
@@ -305,6 +345,7 @@ function ChunkRow({
             ) : (
                 <div className={grid}>{cells}</div>
             )}
+            {jobs}
             <PaneReveal open={open} variants={composerReveal}>
                 <div data-workspace-initiative-notes className="flex flex-col gap-2 pb-3 pl-[58px] pr-3 pt-1">
                     {row.notes.map((n, i) => (

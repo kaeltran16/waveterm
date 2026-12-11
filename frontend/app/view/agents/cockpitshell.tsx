@@ -21,6 +21,7 @@ import { DocReviewDialog } from "./docreviewdialog";
 import { docNotesAtom, pruneNotes } from "./docreviewnotes";
 import { FilesSurface } from "./filessurface";
 import { initHarnessPreference, loadHarnesses } from "./harnessstore";
+import { subscribeJobs } from "./jobsstore";
 import { setupRosterSeededLatch } from "./liveagents";
 import { NavRail } from "./navrail";
 import { OnScreenContext } from "./railgit";
@@ -145,6 +146,8 @@ export function CockpitShell({ model, tabId }: { model: AgentsViewModel; tabId: 
     useEffect(() => {
         fireAndForget(primeChannels);
     }, []);
+    // here, not in the tree: a job ending while another surface shows still moves or marks its row
+    useEffect(() => subscribeJobs(), []);
     // the roster's first-load gate; here rather than at boot, because boot subscribes before the workspace loads
     useEffect(() => setupRosterSeededLatch(), []);
     // a tab the app opens loads, whichever view set the focus
