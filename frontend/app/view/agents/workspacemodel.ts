@@ -202,6 +202,22 @@ export function updateTab(state: WorkspaceState, key: string, patch: Partial<Wor
     return { ...state, tabs: state.tabs.map((t, i) => (i === at ? next : t)) };
 }
 
+// a tab that becomes another in place (a new note's first save gives it the note's id): its position, and whether it is
+// active or unseen, carry over. Refused when the new key is already in the pane, which would make two tabs of one key
+export function rekeyTab(state: WorkspaceState, key: string, tab: WorkspaceTab): WorkspaceState {
+    const at = state.tabs.findIndex((t) => tabKey(t) === key);
+    const next = tabKey(tab);
+    if (at < 0 || state.tabs.some((t) => tabKey(t) === next)) {
+        return state;
+    }
+    return {
+        ...state,
+        tabs: state.tabs.map((t, i) => (i === at ? tab : t)),
+        active: state.active === key ? next : state.active,
+        unseen: state.unseen.map((k) => (k === key ? next : k)),
+    };
+}
+
 // collapsed and expanded never hold together: collapsing clears expanded, expanding restores the pane
 export function setCollapsed(state: WorkspaceState, collapsed: boolean): WorkspaceState {
     if (state.tabs.length === 0 || state.collapsed === collapsed) {

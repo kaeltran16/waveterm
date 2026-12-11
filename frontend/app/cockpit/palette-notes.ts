@@ -4,6 +4,8 @@
 // Pure model for the palette's Notes scope: labels, the copied markdown, the title rule the editor checks
 // before it asks the server, the editor draft, and the arm-then-confirm presses. No React, no RPC.
 
+import { errorText } from "./palette-action";
+
 export const NEW_NOTE_KEY = "note:new";
 export const NOTE_TITLE_MAX_BYTES = 200; // notestore.maxTitleLen
 
@@ -55,8 +57,10 @@ export function draftOf(note: UserNote): NoteDraft {
     return { id: note.id, title: note.title, body, saved: { title: note.title, body }, rev: note.rev };
 }
 
+// opened with the query as its title, so only what is typed after makes it dirty
 export function newDraft(query: string): NoteDraft {
-    return { id: null, title: query.trim(), body: "", saved: { title: "", body: "" } };
+    const title = query.trim();
+    return { id: null, title, body: "", saved: { title, body: "" } };
 }
 
 export function draftDirty(d: NoteDraft): boolean {
@@ -65,7 +69,7 @@ export function draftDirty(d: NoteDraft): boolean {
 
 // one armed confirmation at a time: a second press of the same key on the same target fires it,
 // anything else disarms
-export type ArmKey = "del" | "esc" | "save";
+export type ArmKey = "del" | "esc" | "save" | "close";
 export interface Armed {
     key: ArmKey;
     target: string; // a note key, or "" for esc
@@ -91,6 +95,15 @@ export const OVERWRITE_ARM: Armed = { key: "save", target: "" };
 // what a failed save arms: a conflict on a plain save arms the overwrite; a failed overwrite is only an error
 export function armAfterSave(error: string, overwrite: boolean): Armed | null {
     return !overwrite && isNoteConflict(error) ? OVERWRITE_ARM : null;
+}
+
+// wstore.ErrNotFound's text, which an update of a note deleted since it was opened rejects with
+const NOTE_NOT_FOUND_TEXT = "not found";
+
+export const NOTE_GONE_ON_SAVE = "This note was deleted elsewhere, so it can't be saved. Your text is kept.";
+
+export function saveFailureText(error: string): string {
+    return error.includes(NOTE_NOT_FOUND_TEXT) ? NOTE_GONE_ON_SAVE : `Save failed: ${errorText(error)}`;
 }
 
 // where the selection lands after the note at index i leaves a list of n notes

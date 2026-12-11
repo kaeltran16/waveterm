@@ -3,8 +3,10 @@
 // the brainstorm-notes canvas). The roster is a fixture claude agent backed by a real tab with no controller, in the
 // Rendered view; two fixture notes are added through the note RPCs. Notes open through `uireveal`, as a link or an
 // agent's reveal does: with no caller a note lands as a tab, with a caller it peeks. The steps draw the reading view,
-// reopen it, peek it, open it from Hub, delete one under its open tab and close a tab with x. Teardown deletes the
-// notes and puts the roster, default view and viewport back.
+// reopen it, peek it, open it from Hub, delete one under its open tab and close a tab with x. Task 2's steps (boards
+// Editing and SaveRefused) edit and save in the tab: e and the Edit button, Ctrl+Enter, the title rule, a save over a
+// note deleted or changed through the RPCs, Esc from a field and from the pane, and x and × on unsaved edits. Teardown
+// deletes the notes and puts the roster, default view and viewport back.
 
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,8 +74,34 @@ function fixtureNotes(stamp) {
             ].join("\n"),
         },
         doomed: { title: `Doomed note ${stamp}`, body: "This note is deleted while its tab is open." },
+        lost: { title: `Lost note ${stamp}`, body: "This note is deleted while its editor is open." },
+        raced: { title: `Raced note ${stamp}`, body: "This note is changed elsewhere while its editor is open." },
     };
 }
+
+// a key as the keyboard sends it, down then up, to the element the expression names, focused first: the keymap reads
+// the focused element, the editor its own keydown, and an arm waits for its key to come up
+const keyAt = (elExpr, key, mods = {}) => `(() => {
+    const el = ${elExpr};
+    if (!el) return false;
+    el.focus({ preventScroll: true });
+    const init = { ...${JSON.stringify(mods)}, key: ${JSON.stringify(key)}, code: ${JSON.stringify(key.length === 1 ? `Key${key.toUpperCase()}` : key)}, bubbles: true, cancelable: true };
+    el.dispatchEvent(new KeyboardEvent("keydown", init));
+    el.dispatchEvent(new KeyboardEvent("keyup", init));
+    return true;
+})()`;
+// React reads a field's value through its own setter, so the native one is called and an input event follows
+const typeInto = (elExpr, value) => `(() => {
+    const el = ${elExpr};
+    if (!el) return false;
+    const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    return true;
+})()`;
+const CTRL = { ctrlKey: true };
+// the pane's host on the Agent surface: focused, it has no field, so the keymap's pane keys act
+const HOST = `document.querySelector("[data-cockpit-surface-wrap]")`;
 
 export const noteTab = {
     name: NAME,
@@ -87,7 +115,7 @@ export const noteTab = {
             const vault = await vaultRoot(h);
             const remote = vaultRemote(vault);
             if (remote) throw new Error(`the vault ${vault} has a git remote (${remote}): not writing fixture notes into it`);
-            for (const name of ["doomed", "main"]) {
+            for (const name of ["raced", "lost", "doomed", "main"]) {
                 ctx.ids[name] = (await h.rpc("noteadd", ctx.notes[name])).id;
             }
             const transcript = writeTranscript(join(ctx.dir, "transcripts"), `note-tab-${stamp}`, [
@@ -254,6 +282,194 @@ export const noteTab = {
             await polishNap(SETTLE_MS);
             const f = await facts(main);
             return [closed && f.notes.join() === `note:${main}` && f.active === `note:${main}`, { closed, ...f }];
+        });
+
+        // --- the editor (Task 2): boards Editing and SaveRefused
+        const { lost, raced } = ctx.ids;
+        const field = (ref, which) => `document.querySelector('[data-note-tab="${ref}"] [data-note-input="${which}"]')`;
+        const editor = (ref) =>
+            page(
+                h,
+                `const S = await mod("app/view/agents/workspacestore.ts");
+                const ed = document.querySelector('[data-note-tab="${ref}"] [data-note-editor]');
+                const text = (sel) => (ed?.querySelector(sel)?.textContent ?? "").replace(/\\s+/g, " ").trim();
+                const save = ed?.querySelector("[data-note-save]");
+                const active = document.activeElement;
+                return {
+                    mode: document.querySelector('[data-note-tab="${ref}"]')?.getAttribute("data-note-mode") ?? null,
+                    editing: ed != null,
+                    status: text("[data-note-status]"),
+                    save: save?.textContent?.trim() ?? null,
+                    saveTitle: save?.getAttribute("title") ?? null,
+                    title: ed?.querySelector('[data-note-input="title"]')?.value ?? null,
+                    body: ed?.querySelector('[data-note-input="body"]')?.value ?? null,
+                    error: text("[data-note-error]"),
+                    arm: ed?.querySelector("[data-palette-arm]")?.getAttribute("data-palette-arm") ?? null,
+                    footer: text("[data-note-footer]"),
+                    notes: noteKeys(${A}),
+                    active: ws(${A}).active,
+                    side: globalStore.get(S.keyboardSideAtom),
+                    inField: active?.matches?.("input, textarea") ?? false,
+                    readText: (document.querySelector('[data-note-tab="${ref}"] [data-note-body]')?.textContent ?? "").replace(/\\s+/g, " ").trim(),
+                };`
+            );
+        const listed = async (id) => ((await h.rpc("notelist", null)) ?? []).find((n) => n.id === id) ?? null;
+        const waitMode = (ref, mode) => polishWaitFor(h, `document.querySelector('${bodySel(ref, mode)}') != null`, WAIT_MS);
+        const waitEditor = (ref, test) => polishWaitFor(h, `(() => { const ed = document.querySelector('[data-note-tab="${ref}"] [data-note-editor]'); return ed != null && (${test}); })()`, WAIT_MS);
+        const ESC_ARM = `ed.querySelector('[data-palette-arm="esc"]') != null`;
+        const editedBody = `${ctx.notes.main.body}\n\n## Done today\n\n- Vacuumed both stores.`;
+
+        await step("7. e opens the editor on the shown note, and an edit shows Editing · unsaved changes", async () => {
+            await h.ev(keyAt(HOST, "e"));
+            const opened = await waitEditor(main, `ed.querySelector('[data-note-input="body"]') != null`);
+            const before = await editor(main);
+            await h.ev(typeInto(field(main, "body"), editedBody));
+            await waitEditor(main, `ed.querySelector("[data-note-status]")?.textContent.includes("unsaved")`);
+            await polishNap(SETTLE_MS);
+            const f = await editor(main);
+            await h.shot("cdp-shots/note-tab-editing.png");
+            const ok =
+                opened &&
+                before.status === "Editing" &&
+                before.title === ctx.notes.main.title &&
+                before.body === ctx.notes.main.body &&
+                before.inField &&
+                f.status === "Editing · unsaved changes" &&
+                f.save === "Save" &&
+                f.saveTitle === "Save (Ctrl+Enter)" &&
+                f.footer.includes(`Saves “${ctx.notes.main.title}”`) &&
+                f.footer.includes("esc back");
+            return [ok, { opened, before, ...f }];
+        });
+
+        await step("8. Esc on the changed draft asks once, then discards it back to the reading view", async () => {
+            await h.ev(keyAt(field(main, "body"), "Escape"));
+            const armed = await waitEditor(main, ESC_ARM);
+            const asked = await editor(main);
+            await h.ev(keyAt(field(main, "body"), "Escape"));
+            const read = await waitMode(main, "read");
+            const f = await facts(main);
+            const kept = await listed(main);
+            const ok = armed && asked.footer.includes("esc again discards your changes") && read && f.read && kept?.body === ctx.notes.main.body;
+            return [ok, { armed, asked, read, keptBody: kept?.body?.slice(0, 40), ...f }];
+        });
+
+        await step("9. the reading view's Edit button opens the editor too", async () => {
+            const edit = await h.ev(`(() => { const b = document.querySelector('[data-note-tab="${main}"] [data-note-edit]'); if (!b) return null; const t = { title: b.getAttribute("title"), text: b.textContent.trim() }; b.click(); return t; })()`);
+            const opened = await waitEditor(main, "true");
+            return [opened && edit?.title === "Edit (e)" && edit?.text === "Edit", { edit, opened }];
+        });
+
+        await step("10. Ctrl+Enter saves and stays in the editor; the reading view then shows the saved text", async () => {
+            await h.ev(typeInto(field(main, "body"), editedBody));
+            await h.ev(keyAt(field(main, "body"), "Enter", CTRL));
+            const saved = await waitEditor(main, `ed.querySelector("[data-note-status]")?.textContent.trim() === "Editing"`);
+            const f = await editor(main);
+            const stored = await listed(main);
+            await h.ev(keyAt(field(main, "body"), "Escape"));
+            const read = await waitMode(main, "read");
+            await polishWaitFor(h, `document.querySelector('${bodySel(main, "read")} [data-note-body]')?.textContent.includes("Vacuumed both stores.")`, WAIT_MS);
+            const r = await editor(main);
+            const ok = saved && f.mode === "edit" && !f.error && stored?.body === editedBody && read && r.readText.includes("Done today") && r.readText.includes("Vacuumed both stores.");
+            return [ok, { saved, f, storedBody: stored?.body?.slice(-30), read, readText: r.readText.slice(-60) }];
+        });
+
+        await step("11. an emptied title is refused with the title rule's message, and the text is kept", async () => {
+            await h.ev(keyAt(HOST, "e"));
+            await waitEditor(main, "true");
+            await h.ev(typeInto(field(main, "title"), "   "));
+            await h.ev(keyAt(field(main, "title"), "Enter", CTRL));
+            const refused = await waitEditor(main, `ed.querySelector("[data-note-error]") != null`);
+            const f = await editor(main);
+            const stored = await listed(main);
+            // back to reading, discarding the emptied title
+            await h.ev(keyAt(field(main, "title"), "Escape"));
+            await h.ev(keyAt(field(main, "title"), "Escape"));
+            const back = await waitMode(main, "read");
+            const ok = refused && f.error === "A note needs a title." && f.title === "   " && f.body === editedBody && stored?.title === ctx.notes.main.title && back;
+            return [ok, { refused, back, error: f.error, title: f.title, storedTitle: stored?.title }];
+        });
+
+        await step("12. with the keyboard on the pane, not a field, Esc takes the same back step and the keyboard stays", async () => {
+            await h.ev(keyAt(HOST, "e"));
+            await waitEditor(main, "true");
+            await h.ev(typeInto(field(main, "body"), `${editedBody}\n- one more line`));
+            await page(h, `W.setKeyboardSide(${A}); return true;`);
+            await h.ev(keyAt(HOST, "Escape"));
+            const armed = await waitEditor(main, ESC_ARM);
+            const asked = await editor(main);
+            await h.ev(keyAt(HOST, "Escape"));
+            const read = await waitMode(main, "read");
+            const f = await editor(main);
+            const ok = armed && asked.mode === "edit" && !asked.inField && read && f.side === ctx.aId && !f.inField;
+            return [ok, { armed, asked: { mode: asked.mode, arm: asked.arm, inField: asked.inField }, read, side: f.side, inField: f.inField }];
+        });
+
+        await step("13. a save of a note deleted after it opened says so and keeps the text; x on it then asks once", async () => {
+            await reveal(lost, false);
+            await waitMode(lost, "read");
+            await h.ev(keyAt(HOST, "e"));
+            await waitEditor(lost, "true");
+            await h.ev(typeInto(field(lost, "body"), "Text that must survive the delete."));
+            await h.rpc("notedelete", { id: lost });
+            await h.ev(keyAt(field(lost, "body"), "Enter", CTRL));
+            const said = await waitEditor(lost, `ed.querySelector("[data-note-error]") != null`);
+            const f = await editor(lost);
+            await h.ev(keyAt(HOST, "x"));
+            const asked = await waitEditor(lost, `ed.querySelector('[data-palette-arm="x"]') != null`);
+            const still = await editor(lost);
+            await h.ev(keyAt(HOST, "x"));
+            const closed = await polishWaitFor(h, `document.querySelector('${tabSel(lost)}') == null`, WAIT_MS);
+            const ok =
+                said &&
+                f.error.includes("deleted elsewhere") &&
+                f.body === "Text that must survive the delete." &&
+                f.mode === "edit" &&
+                asked &&
+                still.notes.includes(`note:${lost}`) &&
+                still.footer.includes("discard your changes") &&
+                closed;
+            return [ok, { said, error: f.error, body: f.body, asked, stillOpen: still.notes, closed }];
+        });
+
+        await step("14. a note changed elsewhere refuses the save and offers Overwrite; a second Ctrl+Enter overwrites", async () => {
+            await reveal(raced, false);
+            await waitMode(raced, "read");
+            await h.ev(keyAt(HOST, "e"));
+            await waitEditor(raced, "true");
+            const mine = `${ctx.notes.raced.body}\n\nMine: keep this.`;
+            await h.ev(typeInto(field(raced, "body"), mine));
+            await h.rpc("noteupdate", { id: raced, title: ctx.notes.raced.title, body: "Theirs: written elsewhere." });
+            await h.ev(keyAt(field(raced, "body"), "Enter", CTRL));
+            const refused = await waitEditor(raced, `ed.querySelector("[data-note-save]")?.textContent.trim() === "Overwrite"`);
+            await polishNap(SETTLE_MS);
+            const f = await editor(raced);
+            await h.shot("cdp-shots/note-tab-save-refused.png");
+            const unchanged = await listed(raced);
+            await h.ev(keyAt(field(raced, "body"), "Enter", CTRL));
+            const saved = await waitEditor(raced, `ed.querySelector("[data-note-save]")?.textContent.trim() === "Save"`);
+            const stored = await listed(raced);
+            const ok =
+                refused &&
+                f.saveTitle === "Overwrite (Ctrl+Enter)" &&
+                f.arm === "ctrl ⏎" &&
+                f.footer.includes("Changed elsewhere since you opened it") &&
+                f.body === mine &&
+                unchanged?.body === "Theirs: written elsewhere." &&
+                saved &&
+                stored?.body === mine;
+            return [ok, { refused, save: f.save, arm: f.arm, footer: f.footer, unchangedBody: unchanged?.body, saved, storedBody: stored?.body }];
+        });
+
+        await step("15. on a changed draft, a click on the tab's × asks once, and a second click closes it", async () => {
+            await h.ev(typeInto(field(raced, "body"), "Changed again, not saved."));
+            const closeBtn = `document.querySelector('${tabSel(raced)} [data-workspace-tab-close]')`;
+            await h.ev(`${closeBtn}?.click()`);
+            const asked = await waitEditor(raced, `ed.querySelector('[data-palette-arm="x"]') != null`);
+            const still = await editor(raced);
+            await h.ev(`${closeBtn}?.click()`);
+            const closed = await polishWaitFor(h, `document.querySelector('${tabSel(raced)}') == null`, WAIT_MS);
+            return [asked && still.notes.includes(`note:${raced}`) && closed, { asked, stillOpen: still.notes, closed }];
         });
 
         return steps;

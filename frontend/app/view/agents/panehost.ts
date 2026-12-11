@@ -15,6 +15,7 @@ import { stepTab } from "./cockpitzoommodel";
 import { conductorsAtom } from "./conductorstore";
 import { bareEffortId } from "./initiativecards";
 import { HUB_PANE, paneShape, tabFixed, tabKey, type WorkspaceState } from "./workspacemodel";
+import { noteTabCloses } from "./workspacenotestore";
 import {
     activateWorkspaceTab,
     closeWorkspaceTab,
@@ -133,12 +134,15 @@ function conductorEffortId(paneKey: string): string | null {
     return conducted != null ? bareEffortId(conducted) : null;
 }
 
-// a fixed tab (tabFixed) has no close, so neither has the key
+// a fixed tab (tabFixed) has no close, so neither has the key. A note tab with unsaved edits asks for a second press
 export function closeShownTab(host: PaneHost): boolean {
     const ws = paneOf(host);
     const shown = ws.tabs.find((t) => tabKey(t) === ws.active);
     if (shown == null || tabFixed(shown, conductorEffortId(host.paneKey))) {
         return false;
+    }
+    if (shown.kind === "note" && !noteTabCloses(host.paneKey, shown.ref, "key")) {
+        return true;
     }
     closeWorkspaceTab(host.paneKey, ws.active!);
     return true;

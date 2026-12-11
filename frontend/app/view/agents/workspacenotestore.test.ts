@@ -1,10 +1,33 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@/app/store/wshclientapi", () => ({
+    RpcApi: {
+        NoteListCommand: vi.fn(),
+        NoteAddCommand: vi.fn(),
+        NoteUpdateCommand: vi.fn(),
+    },
+}));
+vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
+
+import { NOTE_GONE_ON_SAVE, noteTitleError, OVERWRITE_ARM } from "@/app/cockpit/palette-notes";
+import { paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import { globalStore } from "@/app/store/jotaiStore";
-import { describe, expect, it } from "vitest";
+import { RpcApi } from "@/app/store/wshclientapi";
 import { tabKey } from "./workspacemodel";
-import { noteTabAtom, openNewNoteTab, openNoteTab } from "./workspacenotestore";
+import {
+    editNoteDraft,
+    editNoteTab,
+    noteKeyUp,
+    noteTabAtom,
+    noteTabBack,
+    noteTabCloses,
+    openNewNoteTab,
+    openNoteTab,
+    saveNoteTab,
+} from "./workspacenotestore";
 import { closeWorkspaceTab, workspaceAtom } from "./workspacestore";
 
 let seq = 0;
@@ -96,9 +119,207 @@ describe("openNewNoteTab", () => {
         expect(globalStore.get(workspaceAtom(p)).active).toBe(`note:${refs[1]}`);
         expect(stateOf(p, refs[0])).toEqual({
             mode: "edit",
-            draft: { id: null, title: "shelf tags", body: "", saved: { title: "", body: "" } },
+            draft: { id: null, title: "shelf tags", body: "", saved: { title: "shelf tags", body: "" } },
             armed: null,
         });
         expect(stateOf(p, refs[1]).draft?.title).toBe("");
+    });
+});
+
+// a note tab in the editor with its body changed to "edited"
+function changed(p: string, id = "n1"): void {
+    openNoteTab(p, note(id), true);
+    editNoteDraft(p, id, { body: "edited" });
+}
+
+const newRef = (p: string): string => {
+    const t = globalStore.get(workspaceAtom(p)).tabs.at(-1)!;
+    return t.kind === "note" ? t.ref : "";
+};
+
+describe("editNoteTab", () => {
+    beforeEach(() => globalStore.set(paletteNotesAtom, [note("n1", "Restart checklist", "as listed now")]));
+
+    it("switches a reading tab to the editor on the note as the list now holds it", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), false);
+        expect(editNoteTab(p, "n1")).toBe(true);
+        expect(stateOf(p, "n1")).toMatchObject({ mode: "edit", draft: { id: "n1", body: "as listed now" } });
+    });
+
+    it("declines a note no longer in the list, leaving the tab reading", () => {
+        const p = pane();
+        openNoteTab(p, note("gone"), false);
+        expect(editNoteTab(p, "gone")).toBe(false);
+        expect(stateOf(p, "gone").mode).toBe("read");
+    });
+});
+
+describe("noteTabBack", () => {
+    it("returns an unchanged draft to the reading view at once", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), true);
+        expect(noteTabBack(p, "n1", "key")).toBe(true);
+        expect(stateOf(p, "n1")).toEqual({ mode: "read", draft: null, armed: null });
+    });
+
+    it("asks once over unsaved changes, then discards them on the second press", () => {
+        const p = pane();
+        changed(p);
+        noteTabBack(p, "n1", "key");
+        expect(stateOf(p, "n1")).toMatchObject({ mode: "edit", draft: { body: "edited" }, armed: { key: "esc" } });
+        noteKeyUp(p, "n1", "Escape");
+        noteTabBack(p, "n1", "key");
+        expect(stateOf(p, "n1")).toEqual({ mode: "read", draft: null, armed: null });
+    });
+
+    it("never takes a held key's repeat for the second press", () => {
+        const p = pane();
+        changed(p);
+        noteTabBack(p, "n1", "key");
+        noteTabBack(p, "n1", "key");
+        noteTabBack(p, "n1", "key");
+        expect(stateOf(p, "n1")).toMatchObject({ mode: "edit", armed: { key: "esc" } });
+    });
+
+    it("lets a click's arm be confirmed by the next press", () => {
+        const p = pane();
+        changed(p);
+        noteTabBack(p, "n1", "click");
+        noteTabBack(p, "n1", "click");
+        expect(stateOf(p, "n1").mode).toBe("read");
+    });
+
+    it("declines in the reading view, so Esc goes on to the pane's own", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), false);
+        expect(noteTabBack(p, "n1", "key")).toBe(false);
+    });
+
+    it("closes a new note's tab, at once untyped and on the second press once typed", () => {
+        const p = pane();
+        openNewNoteTab(p, "shelf tags");
+        noteTabBack(p, newRef(p), "key");
+        expect(keys(p)).toEqual([]);
+        openNewNoteTab(p, "shelf tags");
+        const ref = newRef(p);
+        editNoteDraft(p, ref, { body: "x" });
+        noteTabBack(p, ref, "key");
+        expect(keys(p)).toEqual([`note:${ref}`]);
+        noteKeyUp(p, ref, "Escape");
+        noteTabBack(p, ref, "key");
+        expect(keys(p)).toEqual([]);
+    });
+});
+
+describe("noteKeyUp", () => {
+    it("disarms on any other key coming up, but not on a modifier", () => {
+        const p = pane();
+        changed(p);
+        noteTabBack(p, "n1", "key");
+        noteKeyUp(p, "n1", "Control");
+        expect(stateOf(p, "n1").armed).toEqual({ key: "esc", target: "" });
+        noteKeyUp(p, "n1", "j");
+        expect(stateOf(p, "n1").armed).toBeNull();
+    });
+});
+
+describe("noteTabCloses", () => {
+    it("lets an unchanged tab close at once", () => {
+        const p = pane();
+        openNoteTab(p, note("n1"), true);
+        expect(noteTabCloses(p, "n1", "key")).toBe(true);
+    });
+
+    it("asks once over unsaved changes, by x or by its close button", () => {
+        const p = pane();
+        changed(p);
+        expect(noteTabCloses(p, "n1", "key")).toBe(false);
+        expect(noteTabCloses(p, "n1", "key")).toBe(false);
+        noteKeyUp(p, "n1", "x");
+        expect(noteTabCloses(p, "n1", "key")).toBe(true);
+        changed(p, "n2");
+        expect(noteTabCloses(p, "n2", "click")).toBe(false);
+        expect(noteTabCloses(p, "n2", "click")).toBe(true);
+    });
+
+    it("lets a click confirm its own arm though a key armed another one just before", () => {
+        const p = pane();
+        changed(p);
+        noteTabBack(p, "n1", "key");
+        expect(noteTabCloses(p, "n1", "click")).toBe(false);
+        expect(noteTabCloses(p, "n1", "click")).toBe(true);
+    });
+});
+
+describe("saveNoteTab", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        vi.mocked(RpcApi.NoteListCommand).mockResolvedValue([]);
+    });
+
+    it("saves against the rev it was opened at and stays in the editor, nothing left unsaved", async () => {
+        const p = pane();
+        changed(p);
+        vi.mocked(RpcApi.NoteUpdateCommand).mockResolvedValue({ rev: "r2" });
+        await saveNoteTab(p, "n1");
+        expect(RpcApi.NoteUpdateCommand).toHaveBeenCalledWith(
+            {},
+            { id: "n1", title: "Restart checklist", body: "edited", baserev: "r1" }
+        );
+        expect(stateOf(p, "n1")).toEqual({
+            mode: "edit",
+            draft: {
+                id: "n1",
+                title: "Restart checklist",
+                body: "edited",
+                saved: { title: "Restart checklist", body: "edited" },
+                rev: "r2",
+            },
+            armed: null,
+        });
+    });
+
+    it("refuses a title the title rule refuses, naming it and keeping the text", async () => {
+        const p = pane();
+        changed(p);
+        editNoteDraft(p, "n1", { title: "  " });
+        await saveNoteTab(p, "n1");
+        expect(RpcApi.NoteUpdateCommand).not.toHaveBeenCalled();
+        expect(stateOf(p, "n1")).toMatchObject({ error: noteTitleError("  "), draft: { body: "edited" } });
+    });
+
+    it("says a note deleted elsewhere is gone, and keeps the text", async () => {
+        const p = pane();
+        changed(p);
+        vi.mocked(RpcApi.NoteUpdateCommand).mockRejectedValue(new Error("note n1: not found"));
+        await saveNoteTab(p, "n1");
+        expect(stateOf(p, "n1")).toMatchObject({ mode: "edit", error: NOTE_GONE_ON_SAVE, draft: { body: "edited" } });
+    });
+
+    it("arms the overwrite on a conflict, and the next save sends no base rev", async () => {
+        const p = pane();
+        changed(p);
+        vi.mocked(RpcApi.NoteUpdateCommand).mockRejectedValueOnce(new Error("note n1 changed since it was opened"));
+        await saveNoteTab(p, "n1");
+        expect(stateOf(p, "n1")).toMatchObject({ armed: OVERWRITE_ARM, draft: { body: "edited" } });
+        expect(stateOf(p, "n1").error).toBeUndefined();
+        vi.mocked(RpcApi.NoteUpdateCommand).mockResolvedValueOnce({ rev: "r3" });
+        await saveNoteTab(p, "n1");
+        expect(vi.mocked(RpcApi.NoteUpdateCommand).mock.calls[1][1]).toMatchObject({ baserev: undefined });
+        expect(stateOf(p, "n1")).toMatchObject({ armed: null, draft: { rev: "r3" } });
+    });
+
+    it("gives a new note's tab the saved note's key in place, still shown and editing", async () => {
+        const p = pane();
+        openNoteTab(p, note("n0"), false);
+        openNewNoteTab(p, "shelf tags");
+        const ref = newRef(p);
+        editNoteDraft(p, ref, { body: "b" });
+        vi.mocked(RpcApi.NoteAddCommand).mockResolvedValue({ ...note("n5", "shelf tags", "b"), rev: "r5" });
+        await saveNoteTab(p, ref);
+        expect(keys(p)).toEqual(["note:n0", "note:n5"]);
+        expect(globalStore.get(workspaceAtom(p)).active).toBe("note:n5");
+        expect(stateOf(p, "n5")).toMatchObject({ mode: "edit", draft: { id: "n5", rev: "r5", body: "b" } });
     });
 });

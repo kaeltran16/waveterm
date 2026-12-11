@@ -15,6 +15,7 @@ import {
     openTab,
     paneShape,
     paneWidth,
+    rekeyTab,
     seedConductor,
     setCollapsed,
     setExpanded,
@@ -206,6 +207,28 @@ describe("updateTab", () => {
         expect(updateTab(s, "initiative:e1", { open: 3 }).tabs[0]).toEqual(initiative("e1", 3));
         expect(updateTab(s, "initiative:e1", { open: null }).tabs[0]).toEqual(initiative("e1", null));
         expect(updateTab(s, "initiative:e1", { effortId: "e2" })).toBe(s);
+    });
+});
+
+describe("rekeyTab", () => {
+    const note = (ref: string): WorkspaceTab => ({ kind: "note", ref });
+
+    it("gives a tab its new key in place, still active", () => {
+        const s = rekeyTab(withTabs(changes, note("new:1"), run("r1"), note("new:1")), "note:new:1", note("n1"));
+        expect(s.tabs.map(tabKey)).toEqual(["changes", "note:n1", "run:r1"]);
+        expect(s.active).toBe("note:n1");
+    });
+
+    it("keeps another tab active, and an unseen mark follows the tab", () => {
+        const s = rekeyTab(addTab(withTabs(changes), note("new:1")), "note:new:1", note("n1"));
+        expect(s.active).toBe("changes");
+        expect(s.unseen).toEqual(["note:n1"]);
+    });
+
+    it("leaves the pane as it is when the tab is gone or the new key is taken", () => {
+        const s = withTabs(note("new:1"), note("n1"));
+        expect(rekeyTab(s, "note:new:2", note("n2"))).toBe(s);
+        expect(rekeyTab(s, "note:new:1", note("n1"))).toBe(s);
     });
 });
 

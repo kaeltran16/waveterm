@@ -97,7 +97,7 @@ import {
     type WorkspaceState,
     type WorkspaceTab,
 } from "./workspacemodel";
-import { noteTabAtom, type NoteTabState } from "./workspacenotestore";
+import { noteTabAtom, noteTabCloses, type NoteTabState } from "./workspacenotestore";
 import { NoteTab } from "./workspacenotetab";
 import { useWaitCardCount } from "./workspaceoverview";
 import { RunTab } from "./workspaceruntab";
@@ -580,7 +580,14 @@ function TabButton({
     const key = tabKey(tab);
     const label = tabLabel(tab, useTabName(paneKey, tab));
     const Icon = TAB_ICON[tab.kind];
-    const close = () => dismissWorkspaceTab(paneKey, tab);
+    // a note tab with unsaved edits asks for a second press, as x does, shown so its footer says why
+    const close = () => {
+        if (tab.kind !== "note" || noteTabCloses(paneKey, tab.ref, "click")) {
+            dismissWorkspaceTab(paneKey, tab);
+        } else {
+            activateWorkspaceTab(paneKey, key);
+        }
+    };
     const dotMark = dot
         ? {
               role: "img",

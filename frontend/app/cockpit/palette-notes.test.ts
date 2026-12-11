@@ -8,12 +8,14 @@ import {
     draftOf,
     isNoteConflict,
     newDraft,
+    NOTE_GONE_ON_SAVE,
     noteDayLabel,
     noteKey,
     noteMarkdown,
     noteTitleError,
     OVERWRITE_ARM,
     pressArm,
+    saveFailureText,
     selectionAfterDelete,
 } from "./palette-notes";
 
@@ -69,10 +71,12 @@ describe("draftDirty", () => {
         expect(draftDirty({ ...d, body: "c" })).toBe(true);
         expect(draftDirty({ ...{ ...d, body: "c" }, body: "b" })).toBe(false);
     });
-    it("a new draft is dirty only with a title from the query", () => {
-        expect(draftDirty(newDraft("  fix  "))).toBe(true);
-        expect(newDraft("  fix  ").title).toBe("fix");
-        expect(draftDirty(newDraft("  "))).toBe(false);
+    it("a new draft opens titled with the trimmed query, and is dirty only once typed in", () => {
+        const d = newDraft("  fix  ");
+        expect(d.title).toBe("fix");
+        expect(draftDirty(d)).toBe(false);
+        expect(draftDirty({ ...d, body: "x" })).toBe(true);
+        expect(draftDirty({ ...d, title: "fi" })).toBe(true);
     });
 });
 
@@ -126,6 +130,15 @@ describe("armAfterSave", () => {
     });
     it("another key disarms the overwrite, as with del and esc", () => {
         expect(pressArm(OVERWRITE_ARM, "esc", "")).toEqual({ armed: { key: "esc", target: "" }, fire: false });
+    });
+});
+
+describe("saveFailureText", () => {
+    it("says a note deleted elsewhere is gone, rather than a bare not found", () => {
+        expect(saveFailureText("Error: note 2026-10-08-a: not found")).toBe(NOTE_GONE_ON_SAVE);
+    });
+    it("names any other failure as the save's", () => {
+        expect(saveFailureText("Error: disk full")).toBe("Save failed: disk full");
     });
 });
 
