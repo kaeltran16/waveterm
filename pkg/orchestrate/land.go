@@ -300,8 +300,12 @@ func mergeShipped(ctx context.Context, project, branch, title string, plans []st
 }
 
 // shippedPlans are the repo-relative paths of g's plan and its fix rounds' plans, each committed on the run's
-// branch at submit. An absolute path is a plan the run never committed, which the land leaves alone.
+// branch at submit. An absolute path is a plan the run never committed, which the land leaves alone. A run with
+// no dag shipped none.
 func shippedPlans(g *waveobj.TaskGroup) []string {
+	if g == nil {
+		return nil
+	}
 	var plans []string
 	add := func(p string) {
 		if p != "" && !filepath.IsAbs(p) && !slices.Contains(plans, p) {

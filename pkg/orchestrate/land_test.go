@@ -156,6 +156,20 @@ func TestLandMergesTheBranchIntoACleanCheckout(t *testing.T) {
 	}
 }
 
+// a bounded run with no dag panicked in its land (run 4c3271f6), leaving the land pending
+func TestLandMergesARunWithNoDag(t *testing.T) {
+	f, _ := landFixture(t)
+	if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+		r.DagORef = ""
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if land := f.landRun(t, false); land == nil || land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+}
+
 // the land runs while the lead is still finishing in its landing tree, so the first removal fails; four runs left
 // an empty directory under .waveterm/worktrees this way
 func TestLandRemovesALandingTreeItsLeadHeldOnceItLetsGo(t *testing.T) {
