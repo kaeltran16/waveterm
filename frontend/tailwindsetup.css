@@ -690,3 +690,37 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
     margin-right: 6px;
     accent-color: var(--color-accent);
 }
+
+/* the Rendered transcript's cursor (usetranscriptcursor.ts): a tick in the gutter at the stop's first line, so it
+   marks the entry without running down a long one. a pseudo-element takes no layout, so a step of the cursor never
+   reflows the transcript */
+.transcript-cursor [data-transcript-cursor],
+.transcript-cursor [data-step][data-transcript-cursor] > :first-child {
+    position: relative;
+}
+.transcript-cursor [data-transcript-cursor]::before,
+.transcript-cursor [data-step][data-transcript-cursor] > :first-child::before {
+    content: "";
+    position: absolute;
+    top: calc(0.5lh - 7.5px);
+    left: -16px;
+    width: 2px;
+    height: 15px;
+    border-radius: 1px;
+    background: var(--color-accent);
+    pointer-events: none;
+}
+/* a step row's box clips the gutter, so the tick moves onto the row's head line, in the row's left padding */
+.transcript-cursor [data-step][data-transcript-cursor]::before {
+    content: none;
+}
+.transcript-cursor [data-step][data-transcript-cursor] > :first-child::before {
+    left: -9px;
+}
+/* a bubble sits on the right, so its tick is in the right gutter, at its first line under the bubble's top padding
+   (11px, 8px compact) */
+.transcript-cursor [data-user-bubble][data-transcript-cursor]::before {
+    top: calc(0.5lh + 2.5px);
+    left: auto;
+    right: -16px;
+}

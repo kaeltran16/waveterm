@@ -118,6 +118,10 @@ function FoldLine({
     );
 }
 
+// a fold's pane clips only vertically, so the transcript cursor's tick shows in the gutter beside its rows; clip makes
+// no block formatting context as hidden does, so flow-root keeps holding the rows' margins
+const GUTTER_VISIBLE = "overflow-x-visible overflow-y-clip flow-root";
+
 // A finished turn's work behind its Worked-for line, which opens to the items in order. live: the working turn, drawn
 // open with no line and unclipped, so its rows sit as they would flat; when it finishes the same rows fold. finishing:
 // the turn just finished under a mounted feed, so it mounts open and folds its work away under the new line. unfold:
@@ -151,7 +155,7 @@ function TurnFold({
     const body = <AnimatePresence initial={live}>{children}</AnimatePresence>;
     return (
         <div data-turn-fold={live ? undefined : ""} data-turn-live={live ? "" : undefined}>
-            <PaneReveal open={!live} variants={foldLineReveal}>
+            <PaneReveal open={!live} variants={foldLineReveal} className={GUTTER_VISIBLE}>
                 <FoldLine
                     fold={fold}
                     open={open}
@@ -165,7 +169,7 @@ function TurnFold({
             ) : (
                 // flow-root: unclipped yet holding its rows' margins as the clipped pane does, so finishing does not
                 // grow the pane by them
-                <PaneReveal open={open} className={live ? "overflow-visible flow-root" : undefined}>
+                <PaneReveal open={open} className={live ? "overflow-visible flow-root" : GUTTER_VISIBLE}>
                     {body}
                 </PaneReveal>
             )}

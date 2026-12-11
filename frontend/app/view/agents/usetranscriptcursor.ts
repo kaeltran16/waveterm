@@ -19,10 +19,9 @@ export const CURSOR_ATTR = "data-transcript-cursor";
 const STOP_SEL = `[${STOP_ATTR}]`;
 const ACTION_SEL = "[data-stop-action]";
 
-// the drawn cursor, in existing tokens. An outline, since a card's own fill would hide a tint alone; inset, since a
-// fold's pane and a step box clip anything drawn outside a row
-export const CURSOR_CLASS =
-    "[&_[data-transcript-cursor]]:rounded-[8px] [&_[data-transcript-cursor]]:bg-accentbg [&_[data-transcript-cursor]]:outline [&_[data-transcript-cursor]]:outline-1 [&_[data-transcript-cursor]]:-outline-offset-1 [&_[data-transcript-cursor]]:outline-accent-800";
+// the drawn cursor: a tick beside the stop's first line (.transcript-cursor in tailwindsetup.css), so it marks the
+// row without covering the text a box over the whole entry did
+export const CURSOR_CLASS = "transcript-cursor";
 
 function stopsIn(scroller: HTMLElement): HTMLElement[] {
     return Array.from(scroller.querySelectorAll<HTMLElement>(STOP_SEL));
