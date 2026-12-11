@@ -11,6 +11,7 @@
 
 import { pushToast } from "@/app/cockpit/notificationstore";
 import { isEngineChild } from "@/app/cockpit/palette-data";
+import { loadPaletteNotes, paletteNotesAtom } from "@/app/cockpit/palette-notesstore";
 import { globalStore } from "@/app/store/global";
 import * as WOS from "@/app/store/wos";
 import { RpcApi } from "@/app/store/wshclientapi";
@@ -26,13 +27,15 @@ import { canvasDir, canvasProjectDir } from "../agents/canvasmodel";
 import { attachCanvas, canvasOwner, getCanvas, selectCanvasBoard } from "../agents/canvasstore";
 import { jumpToAgent } from "../agents/channelsprimitives";
 import { selectChannel } from "../agents/channelsstore";
+import { cockpitZoomAtom } from "../agents/cockpitsessionstore";
 import { landMemoryProject } from "../agents/memorystore";
 import { runRoleOf } from "../agents/runlineage";
 import { setupTabAtom } from "../agents/setupstore";
 import { usageLensAtom } from "../agents/usagestore";
 import { workflowScanRunAtom } from "../agents/workflowscanstart";
 import { HUB_PANE, tabKey, type WorkspaceTab } from "../agents/workspacemodel";
-import { updateWorkspaceTab } from "../agents/workspacestore";
+import { openNewNoteTab, openNoteTab } from "../agents/workspacenotestore";
+import { rendersNow, updateWorkspaceTab } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
 import { boardsChannelAtom, followBoard, loadBoardList, selectBoard, setBoardsBack } from "../boards/boardstore";
 import { openInCode } from "../code/codestore";
@@ -137,9 +140,9 @@ export async function openTarget(
     report: ReportOpen = toast,
     caller?: Caller
 ): Promise<OpenResult> {
-    // a note has no surface to land on: opening one is peeking it
+    // an agent's reveal never moves the user, so it peeks; openNote routes any other open (a tab or a peek)
     if (target.kind === "note") {
-        return peekTarget(model, target, report);
+        return caller == null ? openNote(model, target, report) : peekTarget(model, target, report);
     }
     const current = nextOpen();
     // the peek still loading is superseded, so its spinner goes back to whatever it replaced
@@ -868,6 +871,67 @@ async function loadNote(noteId: string, current: () => boolean): Promise<Loaded>
         return current() ? unavailable(NOTE_GONE) : SUPERSEDED;
     }
     return current() ? loaded() : SUPERSEDED;
+}
+
+// A user note lands as a tab in its agent's pane: the open's from, else the selected agent. The pane can take it on the
+// Cockpit zoom on that agent, which draws its pane in either view, so the user stays; else where the agent renders now,
+// landing on the Agent surface there. Anywhere else, and for an id not in the user note list (a vault memory note), the
+// open peeks, read-only, and moves nothing.
+type NotePane = { agentId: string; land: () => void } | { why: string };
+
+const NEW_NOTE_NO_AGENT = "Select an agent first: a new note opens in an agent's Rendered pane";
+const NEW_NOTE_NO_PANE = "A new note opens in an agent's Rendered pane, and this agent shows none";
+
+function notePane(model: AgentsViewModel, from: string | undefined): NotePane {
+    const agentId = from ?? globalStore.get(model.focusIdAtom);
+    if (agentId == null) {
+        return { why: NEW_NOTE_NO_AGENT };
+    }
+    const surface = globalStore.get(model.surfaceAtom);
+    if (surface === "cockpit" && globalStore.get(cockpitZoomAtom) === agentId) {
+        return { agentId, land: () => {} };
+    }
+    if (!rendersNow(model, agentId)) {
+        return { why: NEW_NOTE_NO_PANE };
+    }
+    const there = surface === "agent" && globalStore.get(model.focusIdAtom) === agentId;
+    return { agentId, land: there ? () => {} : () => jumpToAgent(model, agentId) };
+}
+
+// the list read also refreshes what the tab renders. A failed read cannot tell a user note from a vault one, so it
+// peeks, which shows either
+async function openNote(model: AgentsViewModel, target: NoteTarget, report: ReportOpen): Promise<OpenResult> {
+    const current = nextOpen();
+    clearLoadingPeek();
+    try {
+        await loadPaletteNotes();
+    } catch (e) {
+        console.warn("open note: reading the note list failed, peeking instead", target.noteId, e);
+    }
+    if (!current()) {
+        return SUPERSEDED;
+    }
+    const note = globalStore.get(paletteNotesAtom)?.find((n) => n.id === target.noteId);
+    const pane = note != null ? notePane(model, target.from) : null;
+    if (pane == null || "why" in pane) {
+        return peekTarget(model, target, report);
+    }
+    openNoteTab(pane.agentId, note, target.edit === true);
+    pane.land();
+    return OK;
+}
+
+// a new note has no peek, so where no pane can take it the open is refused, saying why
+export function openNewNote(model: AgentsViewModel, title: string): OpenResult {
+    nextOpen();
+    clearLoadingPeek();
+    const pane = notePane(model, undefined);
+    if ("why" in pane) {
+        return unavailable(pane.why);
+    }
+    openNewNoteTab(pane.agentId, title);
+    pane.land();
+    return OK;
 }
 
 // The Memory tab shows only registered projects, so an unregistered one has nothing to land on; a registered one

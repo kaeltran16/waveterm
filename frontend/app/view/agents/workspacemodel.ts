@@ -51,7 +51,11 @@ export type WorkspaceTab =
     | { kind: "history" }
     | { kind: "record"; dossierId: string }
     // a channel's new-run launcher, while it has no run
-    | { kind: "launcher"; channelId: string };
+    | { kind: "launcher"; channelId: string }
+    // a user note (workspacenotetab.tsx). ref: the note's id, or NEW_NOTE_REF + n for one not saved yet
+    | { kind: "note"; ref: string };
+
+export const NEW_NOTE_REF = "new:";
 
 // unseen: the keys of tabs that joined behind the active one and have not been shown since
 export type WorkspaceState = {
@@ -98,6 +102,8 @@ export function tabKey(tab: WorkspaceTab): string {
             return `record:${tab.dossierId}`;
         case "launcher":
             return `launcher:${tab.channelId}`;
+        case "note":
+            return `note:${tab.ref}`;
         default:
             return tab.kind;
     }
@@ -261,6 +267,8 @@ export function tabLabel(tab: WorkspaceTab, name: string | undefined): string {
             return name ? `Record · ${name}` : "Record";
         case "launcher":
             return name ? `New run · ${name}` : "New run";
+        case "note":
+            return name ? `Note · ${name}` : tab.ref.startsWith(NEW_NOTE_REF) ? "Note · New note" : "Note";
     }
 }
 

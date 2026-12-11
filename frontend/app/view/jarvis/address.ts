@@ -13,7 +13,9 @@ export type OpenTarget =
     | { kind: "record"; dossierId: string; anchor?: string }
     // chunk: built in code only (a run row's chunk line, a parked chunk's waiting row); it lands on Plan, open there
     | { kind: "effort"; effortId: string; chunk?: string }
-    | { kind: "note"; noteId: string }
+    // from and edit: built in code only. from: the agent whose pane a user note opens in (else the selected agent's);
+    // edit: open it in the editor
+    | { kind: "note"; noteId: string; from?: string; edit?: boolean }
     | { kind: "canvas"; topic: string; board?: string }
     | { kind: "brainstorm"; topic: string }
     | { kind: "memhygiene"; project: string }

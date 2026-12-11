@@ -142,7 +142,8 @@ function autoOpenKind(tab: WorkspaceTab): AutoOpenKind | null {
         tab.kind === "history" ||
         tab.kind === "record" ||
         tab.kind === "launcher" ||
-        tab.kind === "conductor"
+        tab.kind === "conductor" ||
+        tab.kind === "note"
         ? null
         : tab.kind;
 }

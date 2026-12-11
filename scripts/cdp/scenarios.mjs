@@ -73,6 +73,7 @@ import { workspaceFinishedChanges } from "./scenarios-workspace-finished-changes
 import { workspaceChanges } from "./scenarios-workspace-changes.mjs";
 import { workspaceFile } from "./scenarios-workspace-file.mjs";
 import { workspaceDocs } from "./scenarios-workspace-docs.mjs";
+import { noteTab } from "./scenarios-note-tab.mjs";
 import { workspaceInitiative } from "./scenarios-workspace-initiative.mjs";
 import { kickoffTab } from "./scenarios-kickoff-tab.mjs";
 import { workspaceBrainstormCanvas } from "./scenarios-workspace-brainstorm-canvas.mjs";
@@ -409,6 +410,7 @@ export const SCENARIOS = [
     workspaceChanges,
     workspaceFile,
     workspaceDocs,
+    noteTab,
     workspaceInitiative,
     kickoffTab,
     workspaceBrainstormCanvas,

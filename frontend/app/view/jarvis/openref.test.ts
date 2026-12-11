@@ -15,6 +15,7 @@ const rpc = vi.hoisted(() => ({
     FileReadCommand: vi.fn(),
     SetMetaCommand: vi.fn(),
     ReadVaultNoteCommand: vi.fn(),
+    NoteListCommand: vi.fn(),
     ListMemoryHygieneCommand: vi.fn(),
     BoardListCommand: vi.fn(),
 }));
@@ -44,10 +45,12 @@ import type { AgentVM } from "../agents/agentsviewmodel";
 import { attachBrainstorm, detachBrainstorm, getBrainstorm, setBrainstormMode } from "../agents/brainstormstore";
 import { attachCanvas, detachCanvas, getCanvas, setCanvasMode, setMark } from "../agents/canvasstore";
 import { activeChannelIdAtom } from "../agents/channelsstore";
+import { cockpitZoomAtom } from "../agents/cockpitsessionstore";
 import { memorySelectedAtom } from "../agents/memorystore";
 import { viewModeAtom } from "../agents/renderedmode";
 import { setupTabAtom } from "../agents/setupstore";
-import { EMPTY_WORKSPACE, HUB_PANE, type WorkspaceTab } from "../agents/workspacemodel";
+import { EMPTY_WORKSPACE, HUB_PANE, tabKey, type WorkspaceTab } from "../agents/workspacemodel";
+import { noteTabAtom } from "../agents/workspacenotestore";
 import { closeWorkspaceTab, stepWorkspace, workspaceAtom } from "../agents/workspacestore";
 import { boardFormAtom } from "../boards/boardformrequest";
 import {
@@ -71,6 +74,7 @@ import {
     openAddress,
     openAfter,
     openBoardAsk,
+    openNewNote,
     openOrPeek,
     openOrPeekAddress,
     openTarget,
@@ -127,6 +131,7 @@ beforeEach(() => {
     rpc.GetChannelMessagesCommand.mockResolvedValue({ messages: [] });
     rpc.SetChannelReadCommand.mockResolvedValue(undefined);
     rpc.EffortGetCommand.mockResolvedValue({ effort: null });
+    rpc.NoteListCommand.mockResolvedValue([]);
     globalStore.set(taskListAtom, null);
     globalStore.set(tasksErrorAtom, null);
     stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
@@ -475,7 +480,7 @@ describe("record landing", () => {
     });
 });
 
-// a note has no surface, so opening one peeks it: a plain click and wsh ui reveal both show the popup
+// a vault memory note has no surface, so opening one peeks it: a plain click and wsh ui reveal both show the popup
 describe("memory note landing", () => {
     it("opens a note as a ready peek, writing no selection", async () => {
         for (const open of [
@@ -513,6 +518,185 @@ describe("memory note landing", () => {
         expect(globalStore.get(peekItemAtom)).toBeNull();
         expect(globalStore.get(petPeekOpenAtom)).toBe(false);
         expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+    });
+});
+
+// a user note lands as a tab in its agent's pane where that pane can show; everywhere else it peeks as before
+describe("user note landing", () => {
+    const NOTE: UserNote = { id: "n1", title: "Restart checklist", body: "1. Close Arc", day: "2026-10-08", rev: "r1" };
+    const AGENTS = ["na1", "na2"];
+    const PEEK_NOTE = { target: { kind: "note", noteId: "n1" }, status: "ready" };
+
+    // claude agents, which render; view: each one's view mode
+    function noteModel(view: Record<string, "rendered" | "terminal">, surface: SurfaceKey, focus?: string) {
+        const vm = (id: string) => ({ id, name: id, task: "", state: "idle", agent: "claude", blockId: `block-${id}` });
+        const model = {
+            ...makeModel(AGENTS),
+            agentsAtom: atom(AGENTS.map(vm) as AgentVM[]),
+        } as unknown as AgentsViewModel;
+        for (const id of AGENTS) {
+            globalStore.set(viewModeAtom(id), view[id] ?? "terminal");
+        }
+        globalStore.set(model.surfaceAtom, surface);
+        globalStore.set(model.focusIdAtom, focus);
+        return model;
+    }
+    const tabsOf = (paneKey: string) => globalStore.get(workspaceAtom(paneKey)).tabs.map(tabKey);
+    const activeOf = (paneKey: string) => globalStore.get(workspaceAtom(paneKey)).active;
+    const noTabs = () => [HUB_PANE, ...AGENTS].every((p) => tabsOf(p).length === 0);
+
+    beforeEach(() => {
+        for (const id of AGENTS) {
+            stepWorkspace(id, () => EMPTY_WORKSPACE);
+        }
+        globalStore.set(cockpitZoomAtom, null);
+        rpc.NoteListCommand.mockResolvedValue([NOTE]);
+        rpc.ReadVaultNoteCommand.mockResolvedValue({ id: "n1", title: NOTE.title, body: NOTE.body, updated: 1 });
+    });
+
+    afterEach(() => {
+        for (const id of AGENTS) {
+            globalStore.set(viewModeAtom(id), "terminal");
+        }
+        globalStore.set(cockpitZoomAtom, null);
+    });
+
+    it.each([
+        { name: "from Hub, the selected agent's", surface: "jarvis" as SurfaceKey, focus: "na1", from: undefined },
+        { name: "from Code, the agent it came from", surface: "code" as SurfaceKey, focus: "na2", from: "na1" },
+        {
+            name: "on the Agent surface, the agent shown",
+            surface: "agent" as SurfaceKey,
+            focus: "na1",
+            from: undefined,
+        },
+    ])("opens a user note as a reading tab in $name pane and lands on the Agent surface there", async (c) => {
+        const model = noteModel({ na1: "rendered", na2: "rendered" }, c.surface, c.focus);
+        expect(await openTarget(model, { kind: "note", noteId: "n1", from: c.from })).toEqual({ ok: true });
+        expect(tabsOf("na1")).toEqual(["note:n1"]);
+        expect(activeOf("na1")).toBe("note:n1");
+        expect(globalStore.get(noteTabAtom("na1", "n1")).mode).toBe("read");
+        expect(tabsOf("na2")).toEqual([]);
+        expect(tabsOf(HUB_PANE)).toEqual([]);
+        expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+        expect(globalStore.get(model.focusIdAtom)).toBe("na1");
+        expect(globalStore.get(peekItemAtom)).toBeNull();
+    });
+
+    it("shows the note's open tab on a second open rather than adding one", async () => {
+        const model = noteModel({ na1: "rendered" }, "agent", "na1");
+        await openTarget(model, { kind: "note", noteId: "n1" });
+        stepWorkspace("na1", (s) => ({
+            ...s,
+            tabs: [...s.tabs, { kind: "changes", selected: null }],
+            active: "changes",
+        }));
+        await openTarget(model, { kind: "note", noteId: "n1" });
+        expect(tabsOf("na1")).toEqual(["note:n1", "changes"]);
+        expect(activeOf("na1")).toBe("note:n1");
+    });
+
+    it("opens it in the editor when the open asks to edit", async () => {
+        const model = noteModel({ na1: "rendered" }, "agent", "na1");
+        await openTarget(model, { kind: "note", noteId: "n1", edit: true });
+        expect(globalStore.get(noteTabAtom("na1", "n1"))).toMatchObject({ mode: "edit", draft: { id: "n1" } });
+    });
+
+    it("opens it in the Cockpit zoom's pane on that agent, whatever its view, and keeps the user on Cockpit", async () => {
+        const model = noteModel({}, "cockpit", "na1");
+        globalStore.set(cockpitZoomAtom, "na1");
+        expect(await openTarget(model, { kind: "note", noteId: "n1" })).toEqual({ ok: true });
+        expect(tabsOf("na1")).toEqual(["note:n1"]);
+        expect(globalStore.get(model.surfaceAtom)).toBe("cockpit");
+    });
+
+    it.each([
+        {
+            name: "a vault memory note",
+            arrange: () => rpc.NoteListCommand.mockResolvedValue([]),
+            open: (m: AgentsViewModel) => openTarget(m, { kind: "note", noteId: "n1" }),
+        },
+        {
+            name: "an agent's reveal",
+            arrange: () => {},
+            open: (m: AgentsViewModel) =>
+                openAddress(m, "memnote:n1", { caller: { blockId: "block-na1", cwd: "C:\\p" } }),
+        },
+        {
+            name: "a Ctrl+click",
+            arrange: () => {},
+            open: (m: AgentsViewModel) =>
+                openOrPeek(
+                    m,
+                    { kind: "note", noteId: "n1" },
+                    { ctrlKey: true, preventDefault: () => {}, stopPropagation: () => {} }
+                ),
+        },
+        {
+            name: "an agent in its Terminal view",
+            arrange: () => globalStore.set(viewModeAtom("na1"), "terminal"),
+            open: (m: AgentsViewModel) => openTarget(m, { kind: "note", noteId: "n1" }),
+        },
+        {
+            name: "no selected agent",
+            arrange: (m: AgentsViewModel) => globalStore.set(m.focusIdAtom, undefined),
+            open: (m: AgentsViewModel) => openTarget(m, { kind: "note", noteId: "n1" }),
+        },
+        {
+            name: "a Cockpit zoom on another agent",
+            arrange: (m: AgentsViewModel) => {
+                globalStore.set(viewModeAtom("na1"), "terminal");
+                globalStore.set(m.surfaceAtom, "cockpit");
+                globalStore.set(cockpitZoomAtom, "na2");
+            },
+            open: (m: AgentsViewModel) => openTarget(m, { kind: "note", noteId: "n1" }),
+        },
+    ])("peeks the note for $name, opening no tab and moving nothing", async (c) => {
+        const model = noteModel({ na1: "rendered" }, "code", "na1");
+        c.arrange(model);
+        const surface = globalStore.get(model.surfaceAtom);
+        expect(await c.open(model)).toEqual({ ok: true });
+        expect(globalStore.get(peekItemAtom)).toEqual(PEEK_NOTE);
+        expect(noTabs()).toBe(true);
+        expect(globalStore.get(model.surfaceAtom)).toBe(surface);
+    });
+
+    it("says a note gone from both the list and the vault no longer exists", async () => {
+        const model = noteModel({ na1: "rendered" }, "agent", "na1");
+        rpc.NoteListCommand.mockResolvedValue([]);
+        rpc.ReadVaultNoteCommand.mockRejectedValue(new Error("not in scope"));
+        expect(await openTarget(model, { kind: "note", noteId: "n1" }, () => {})).toEqual({
+            ok: false,
+            reason: "unavailable",
+            message: "That note no longer exists",
+        });
+        expect(noTabs()).toBe(true);
+    });
+
+    it("opens a new note in the selected agent's pane, in the editor, titled with the trimmed query", () => {
+        const model = noteModel({ na1: "rendered" }, "jarvis", "na1");
+        expect(openNewNote(model, "  shelf tags ")).toEqual({ ok: true });
+        const [ref] = tabsOf("na1");
+        expect(ref).toMatch(/^note:new:/);
+        expect(activeOf("na1")).toBe(ref);
+        expect(globalStore.get(noteTabAtom("na1", ref.slice("note:".length)))).toMatchObject({
+            mode: "edit",
+            draft: { id: null, title: "shelf tags" },
+        });
+        expect(globalStore.get(model.surfaceAtom)).toBe("agent");
+        expect(tabsOf(HUB_PANE)).toEqual([]);
+    });
+
+    it.each([
+        { name: "no agent is selected", view: "rendered" as const, focus: undefined },
+        { name: "the agent shows its terminal", view: "terminal" as const, focus: "na1" },
+    ])("refuses a new note when $name, naming why and opening nothing", (c) => {
+        const model = noteModel({ na1: c.view }, "jarvis", c.focus);
+        const result = openNewNote(model, "shelf tags");
+        expect(result).toMatchObject({ ok: false, reason: "unavailable" });
+        expect("reason" in result ? result.message : "").not.toBe("");
+        expect(noTabs()).toBe(true);
+        expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
     });
 });
 

@@ -75,6 +75,11 @@ describe("tabKey", () => {
         expect(tabKey({ kind: "record", dossierId: "d1" })).toBe("record:d1");
         expect(tabKey({ kind: "launcher", channelId: "c1" })).toBe("launcher:c1");
     });
+
+    it("keys one Note tab per note, and one per unsaved new note", () => {
+        expect(tabKey({ kind: "note", ref: "2026-10-08-restart" })).toBe("note:2026-10-08-restart");
+        expect(tabKey({ kind: "note", ref: "new:1" })).toBe("note:new:1");
+    });
 });
 
 describe("openTab", () => {
@@ -295,6 +300,13 @@ describe("tabLabel", () => {
         expect(tabLabel({ kind: "task", runId: "r1", taskId: "t-4" }, undefined)).toBe("Task · t-4");
         expect(tabLabel({ kind: "final", runId: "r1", round: 2 }, undefined)).toBe("Final");
         expect(tabLabel({ kind: "judge" }, undefined)).toBe("Judge");
+    });
+
+    it("names a Note tab by its title, a new one New note while untitled", () => {
+        expect(tabLabel({ kind: "note", ref: "n1" }, "Restart checklist")).toBe("Note · Restart checklist");
+        expect(tabLabel({ kind: "note", ref: "new:1" }, "Restart checklist")).toBe("Note · Restart checklist");
+        expect(tabLabel({ kind: "note", ref: "new:1" }, "")).toBe("Note · New note");
+        expect(tabLabel({ kind: "note", ref: "n1" }, undefined)).toBe("Note");
     });
 });
 
