@@ -111,6 +111,7 @@ func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
 	lifeMu.Lock()
 	if !data.Ended && shellRunning(blockId) {
 		deliverHeldLocked(ctx, tab.OID, blockId)
+		jobLinesOnRunLocked(ctx, tab, blockId)
 	}
 	opened, ended := int64(0), false
 	if ParentOf(tab) != "" {
@@ -383,6 +384,7 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	}
 	// this process has exited, so a stop below has no exit left to absorb
 	defer delete(absorbExit, blockId)
+	markUserKilledLocked(ctx, blockId)
 	// its tasks died with it
 	delete(standingBy, blockId)
 	delete(standByTold, blockId)
