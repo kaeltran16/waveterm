@@ -747,9 +747,10 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		blockMeta waveobj.MetaMapType
 		tabMeta   waveobj.MetaMapType
 		child     bool
-		viewed    bool // the tab the Agent surface shows
-		finished  bool // its parent settled the work it was started for
-		byParent  bool // its parent closes it with CloseWorker instead of waiting for the sweep
+		viewed    bool   // the tab the Agent surface shows
+		finished  bool   // its parent settled the work it was started for
+		byParent  bool   // its parent closes it with CloseWorker instead of waiting for the sweep
+		job       string // "running" or "ended": a plain job it started
 		closed    bool
 	}{
 		{name: "stopped an hour", age: stoppedTabTTL, closed: true},
@@ -769,6 +770,10 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 		{name: "closed by its parent, orphan answer unread", age: time.Minute, byParent: true, tabMeta: waveobj.MetaMapType{jarvis.MetaWorkerOrphaned: 1}},
 		{name: "closed by its parent, has a worker of its own", age: time.Minute, byParent: true, child: true},
 		{name: "closed by its parent, the viewed tab", age: time.Minute, byParent: true, viewed: true},
+		{name: "a job it started runs", age: stoppedTabTTL, job: "running"},
+		{name: "work finished, a job it started runs", age: time.Minute, finished: true, job: "running"},
+		{name: "closed by its parent, a job it started runs", age: time.Minute, byParent: true, job: "running"},
+		{name: "a job it started ended", age: stoppedTabTTL, job: "ended", closed: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -790,6 +795,12 @@ func TestStoppedSweepClosesOnlyAWorkerStoppedAnHourWithNothingLeft(t *testing.T)
 			written := f.now.Add(-tc.age)
 			if err := os.Chtimes(transcript, written, written); err != nil {
 				t.Fatal(err)
+			}
+			switch tc.job {
+			case "running":
+				runningJob(t, tabId)
+			case "ended":
+				endedJob(t, tabId, parentTab)
 			}
 			tabIds := []string{parentTab, tabId}
 			if tc.child {
