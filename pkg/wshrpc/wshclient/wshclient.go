@@ -990,6 +990,30 @@ func JiraShowCommand(w *wshutil.WshRpc, data wshrpc.CommandJiraShowData, opts *w
 	return resp, err
 }
 
+// command "jobdismiss", wshserver.JobDismissCommand
+func JobDismissCommand(w *wshutil.WshRpc, data wshrpc.CommandJobDismissData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "jobdismiss", data, opts)
+	return err
+}
+
+// command "jobkill", wshserver.JobKillCommand
+func JobKillCommand(w *wshutil.WshRpc, data wshrpc.CommandJobKillData, opts *wshrpc.RpcOpts) error {
+	_, err := sendRpcRequestCallHelper[any](w, "jobkill", data, opts)
+	return err
+}
+
+// command "joblist", wshserver.JobListCommand
+func JobListCommand(w *wshutil.WshRpc, opts *wshrpc.RpcOpts) ([]*waveobj.Job, error) {
+	resp, err := sendRpcRequestCallHelper[[]*waveobj.Job](w, "joblist", nil, opts)
+	return resp, err
+}
+
+// command "jobstart", wshserver.JobStartCommand
+func JobStartCommand(w *wshutil.WshRpc, data wshrpc.CommandJobStartData, opts *wshrpc.RpcOpts) (*wshrpc.CommandJobStartRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandJobStartRtnData](w, "jobstart", data, opts)
+	return resp, err
+}
+
 // command "judgelist", wshserver.JudgeListCommand
 func JudgeListCommand(w *wshutil.WshRpc, data wshrpc.CommandJudgeListData, opts *wshrpc.RpcOpts) ([]*wshrpc.JudgeRecord, error) {
 	resp, err := sendRpcRequestCallHelper[[]*wshrpc.JudgeRecord](w, "judgelist", data, opts)

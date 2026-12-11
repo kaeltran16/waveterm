@@ -58,6 +58,7 @@ type WshRpcInterface interface {
 	ResMonCommands
 	MemHygieneCommands
 	JudgeCommands
+	JobCommands
 	WorkflowScanCommands
 	StorageCommands
 	WshRpcRemoteFileInterface

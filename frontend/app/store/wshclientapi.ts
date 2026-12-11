@@ -996,6 +996,30 @@ export class RpcApiType {
         return client.wshRpcCall("jirashow", data, opts);
     }
 
+    // command "jobdismiss" [call]
+    JobDismissCommand(client: WshClient, data: CommandJobDismissData, opts?: RpcOpts): Promise<void> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "jobdismiss", data, opts);
+        return client.wshRpcCall("jobdismiss", data, opts);
+    }
+
+    // command "jobkill" [call]
+    JobKillCommand(client: WshClient, data: CommandJobKillData, opts?: RpcOpts): Promise<void> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "jobkill", data, opts);
+        return client.wshRpcCall("jobkill", data, opts);
+    }
+
+    // command "joblist" [call]
+    JobListCommand(client: WshClient, opts?: RpcOpts): Promise<Job[]> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "joblist", null, opts);
+        return client.wshRpcCall("joblist", null, opts);
+    }
+
+    // command "jobstart" [call]
+    JobStartCommand(client: WshClient, data: CommandJobStartData, opts?: RpcOpts): Promise<CommandJobStartRtnData> {
+        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "jobstart", data, opts);
+        return client.wshRpcCall("jobstart", data, opts);
+    }
+
     // command "judgelist" [call]
     JudgeListCommand(client: WshClient, data: CommandJudgeListData, opts?: RpcOpts): Promise<JudgeRecord[]> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "judgelist", data, opts);

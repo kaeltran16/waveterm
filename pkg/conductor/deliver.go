@@ -13,7 +13,6 @@ import (
 	"sync"
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
-	"github.com/wavetermdev/waveterm/pkg/agentctl"
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/blockcontroller"
@@ -504,10 +503,7 @@ func hasBoundary(lines []string) bool {
 // compactSession asks the session to compact the way a lead's hand-off does: over its mod's stream when it holds one,
 // typed as /compact otherwise.
 func compactSession(blockId string) {
-	if agentctl.Send(blockId, agentctl.Msg{Text: compactCommand, Compact: compactInstructions}) {
-		return
-	}
-	orchestrate.TypeToSession(blockId, compactCommand)
+	agentworker.Compact(blockId, compactInstructions)
 }
 
 // takeNotice owes a worker's notice to the conductor it is for, which a stopped one restarts for and a running one

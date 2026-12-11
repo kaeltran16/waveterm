@@ -36,9 +36,6 @@ const (
 	// expiry re-writes its whole context at the cache-write rate, while the compaction still reads it cached. Five
 	// ticks of slack, since the cache's clock starts at the last request, a little before the idle status.
 	expiryCompactLead = 5 * time.Minute
-	// expiryCompactMinTokens is the context under which that compaction frees too little to pay for itself: a
-	// compacted conductor starts again at ~80k tokens (~20k of it a cached shared prefix), so it breaks even near 92k
-	expiryCompactMinTokens = 100_000
 )
 
 func nowMs() int64 { return time.Now().UnixMilli() }
@@ -313,7 +310,7 @@ func expiryCompactDue(a *waveobj.EffortAutonomy, s *session, st *sessionState) b
 	if !handedOffClaude(a) || a.State != waveobj.EffortAuto_Auto || st.compactSent != 0 || st.booting {
 		return false
 	}
-	if st.ctxPct/100*float64(st.ctxMax) < expiryCompactMinTokens {
+	if st.ctxPct/100*float64(st.ctxMax) < agentworker.CompactMinTokens {
 		return false
 	}
 	idleFor := time.Since(time.UnixMilli(orchestrate.LatestAgentStatus(s.blockId, s.tabId).Ts))
