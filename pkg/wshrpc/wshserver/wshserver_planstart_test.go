@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -113,6 +114,11 @@ func TestCreateRunFromPlanPath(t *testing.T) {
 
 	t.Run("a plan that cannot run is refused before a run exists", func(t *testing.T) {
 		ch := newChannel(t)
+		effort := &waveobj.Effort{Title: "tracker", Chunks: []waveobj.EffortChunk{{Label: "#8 first", Status: "pending"}}}
+		if err := effortstore.Create(ctx, effort); err != nil {
+			t.Fatal(err)
+		}
+		unknownChunk := "**Effort:** effort:" + effort.OID + "\n\n### Task 1: input\n**Chunk:** #9 nope\nadd the field\n"
 		cases := []struct {
 			name    string
 			data    wshrpc.CommandCreateRunData
@@ -121,6 +127,7 @@ func TestCreateRunFromPlanPath(t *testing.T) {
 			{"unparseable plan", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, PlanPath: writePlan(t, "just prose\n")}, "no tasks"},
 			{"relative path missing from the project", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, PlanPath: "missing.md"}, "missing.md"},
 			{"quick shape", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Quick, PlanPath: writePlan(t, plan)}, "orchestrator"},
+			{"a chunk its effort does not hold", wshrpc.CommandCreateRunData{Mode: jarvis.RunMode_Orchestrator, PlanPath: writePlan(t, unknownChunk)}, "#9 nope"},
 		}
 		for _, c := range cases {
 			if _, err := start(ch, c.data); err == nil || !strings.Contains(err.Error(), c.errPart) {
@@ -169,6 +176,9 @@ func TestCreateRunFromPlanPath(t *testing.T) {
 		}
 		if runs[0].DagORef != "" {
 			t.Fatalf("a refused submission links no dag, got %q", runs[0].DagORef)
+		}
+		if !strings.Contains(runs[0].Report, "cannot run workers here") {
+			t.Fatalf("report = %q, want the refusal that cancelled the run", runs[0].Report)
 		}
 	})
 }

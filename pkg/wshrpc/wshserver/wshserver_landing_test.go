@@ -610,7 +610,7 @@ func newSetupPlanRun(t *testing.T, setup string) (ch *waveobj.Channel, projectDi
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan = filepath.Join(t.TempDir(), "plan.md")
+	plan = filepath.Join(projectDir, "plan.md")
 	if err := os.WriteFile(plan, []byte("**Setup:** `"+setup+"`\n\n### Task 1: input\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -677,6 +677,46 @@ func TestCreateRunRemovesTheLandingTreeOfARefusedPlan(t *testing.T) {
 		t.Fatalf("the refused plan must be reported, got %v", err)
 	}
 	assertRunTornDown(t, ch, projectDir, execGit)
+}
+
+// a plan its submit could not commit to the run's branch is refused before the run exists, rather than leaving a
+// run cancelled at submit
+func TestCreateRunRefusesAPlanItsBranchCannotCommit(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name, errPart string
+		place         func(t *testing.T, projectDir string) string
+	}{
+		{"ignored by git", "ignored by git", func(t *testing.T, projectDir string) string {
+			if err := os.WriteFile(filepath.Join(projectDir, ".gitignore"), []byte(".superpowers\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// committed, so the landing tree cut from HEAD ignores it too
+			gitIn(t, projectDir, "add", ".gitignore")
+			gitIn(t, projectDir, "commit", "-m", "ignore")
+			return filepath.Join(projectDir, ".superpowers", "plan.md")
+		}},
+		{"outside the repository", "cannot be placed", func(t *testing.T, _ string) string {
+			return filepath.Join(t.TempDir(), "plan.md")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ch, projectDir, _, _ := newSetupPlanRun(t, "echo ok")
+			plan := c.place(t, projectDir)
+			if err := os.MkdirAll(filepath.Dir(plan), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(plan, []byte("### Task 1: input\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := startPlanRun(ctx, ch, plan); err == nil || !strings.Contains(err.Error(), c.errPart) {
+				t.Fatalf("error %v should name %q", err, c.errPart)
+			}
+			if runs, err := wstore.GetChannelRuns(ctx, ch.OID); err != nil || len(runs) != 0 {
+				t.Fatalf("runs = %d, %v; a refused plan leaves no run", len(runs), err)
+			}
+		})
+	}
 }
 
 // A Setup that fails in the landing tree is a judgment, not a refusal: a new project's Setup line is often

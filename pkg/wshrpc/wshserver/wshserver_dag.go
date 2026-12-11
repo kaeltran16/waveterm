@@ -66,6 +66,30 @@ func readPlanFile(path string) (jarvis.Plan, error) {
 	return plan, nil
 }
 
+// checkPlanDocs refuses a branch-landed plan start whose spec or plan its submit could not commit to the run's
+// branch: one outside the project's repository, or one git ignores. The landing tree is a worktree of the
+// project at its HEAD, so the project answers for it before the run exists.
+func checkPlanDocs(ctx context.Context, projectPath string, docs ...string) error {
+	for _, doc := range docs {
+		if doc == "" {
+			continue
+		}
+		if _, err := orchestrate.DocPaths(ctx, projectPath, doc); err != nil {
+			return err
+		}
+		ignored, err := orchestrate.SpecIgnored(ctx, doc)
+		if err != nil {
+			// the submit names a failure git cannot answer here
+			log.Printf("plan start: %v", err)
+			continue
+		}
+		if ignored {
+			return fmt.Errorf("%s is ignored by git, so the run cannot commit it to its branch: move it to a tracked folder such as docs/superpowers/plans/ and try again", doc)
+		}
+	}
+	return nil
+}
+
 // planTitle names a plan by its heading, else by its file.
 func planTitle(plan jarvis.Plan, path string) string {
 	if plan.Title != "" {

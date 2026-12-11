@@ -455,8 +455,9 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 			return nil, err
 		}
 	}
-	// a plan start is refused before anything persists: a plan that will not parse, or a shape that cannot
-	// run one, must not leave a run behind
+	// a plan start is refused before anything persists: a plan that will not parse, names chunks its effort does
+	// not hold, or a shape that cannot run one, must not leave a run behind
+	var plan jarvis.Plan
 	if data.PlanPath != "" {
 		if data.Mode != jarvis.RunMode_Orchestrator {
 			return nil, fmt.Errorf("planpath needs an orchestrator run: only the engine runs a plan")
@@ -466,8 +467,10 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 			return nil, fmt.Errorf("loading channel: %w", err)
 		}
 		data.PlanPath = resolvePlanPath(ch.ProjectPath, data.PlanPath)
-		plan, err := readPlanFile(data.PlanPath)
-		if err != nil {
+		if plan, err = readPlanFile(data.PlanPath); err != nil {
+			return nil, err
+		}
+		if err := checkDagEffort(ctx, plan.EffortOID, plan.Tasks); err != nil {
 			return nil, err
 		}
 		if data.Goal == "" {
@@ -612,6 +615,18 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		// the branch the run merges back into; a detached head has none, so its run is never merged back
 		run.BaseBranch, _ = gitinfo.CurrentBranch(ctx, projectPath)
 	}
+	// a plan start on a branch commits its spec and plan there at submit, after the run exists
+	if data.PlanPath != "" && run.BaseCommit != "" {
+		spec := data.Spec
+		if spec == "" && plan.Spec != "" {
+			if s, ok := resolvePlanSpec(data.PlanPath, plan.Spec); ok {
+				spec = s
+			}
+		}
+		if err := checkPlanDocs(ctx, projectPath, spec, data.PlanPath); err != nil {
+			return nil, err
+		}
+	}
 	run.EffortRef = effortRef
 	run.ConductorEffort = conductorEffort
 	run.BrakeEffort = brakeEffort
@@ -659,15 +674,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if err != nil {
 			// a run must not fall back to landing in the checkout
-			if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: data.ChannelId, RunId: run.ID}); cerr != nil {
-				log.Printf("CreateRun: cancelling run %s after its landing tree failed: %v", run.ID, cerr)
-			}
-			if run.LandPath != "" {
-				if rerr := orchestrate.RemoveRunWorktree(ctx, run.ProjectPath, run.ID); rerr != nil {
-					log.Printf("CreateRun: removing run %s's landing tree after its setup failed: %v", run.ID, rerr)
-				}
-			}
-			return nil, fmt.Errorf("creating landing tree: %w", err)
+			return nil, ws.refuseCreatedRun(ctx, data.ChannelId, run, fmt.Errorf("creating landing tree: %w", err))
 		}
 	}
 	if effortRef != nil {
@@ -696,16 +703,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 				break
 			}
 			// a run with no dag and no lead would wait in planning forever
-			if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: data.ChannelId, RunId: run.ID}); cerr != nil {
-				log.Printf("CreateRun: cancelling run %s after its plan was refused: %v", run.ID, cerr)
-			}
-			// no dag means no lane ever landed there, so the tree holds nothing but Setup's output
-			if run.LandPath != "" {
-				if rerr := orchestrate.RemoveRunWorktree(ctx, run.ProjectPath, run.ID); rerr != nil {
-					log.Printf("CreateRun: removing run %s's landing tree after its plan was refused: %v", run.ID, rerr)
-				}
-			}
-			return nil, fmt.Errorf("submitting plan: %w", err)
+			return nil, ws.refuseCreatedRun(ctx, data.ChannelId, run, fmt.Errorf("submitting plan: %w", err))
 		}
 	case data.DesignFirst != "":
 		// the session takes the lead's place until its design attaches, so phase 0 starts with it
@@ -713,10 +711,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		appendRunEvent(ctx, data.ChannelId, run.ID, waveobj.RunEventKindPhaseStarted, &phaseZero, map[string]any{})
 		blockId, err := startDesignSession(ctx, data.ChannelId, &run, data.DesignFirst)
 		if err != nil {
-			if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: data.ChannelId, RunId: run.ID}); cerr != nil {
-				log.Printf("CreateRun: cancelling run %s after its design session failed to start: %v", run.ID, cerr)
-			}
-			return nil, err
+			return nil, ws.refuseCreatedRun(ctx, data.ChannelId, run, err)
 		}
 		agentworker.Bind(claim, blockId)
 	case !data.DeferStart:
@@ -746,6 +741,30 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		out = &run
 	}
 	return &wshrpc.CommandCreateRunRtnData{Run: out}, nil
+}
+
+// refuseCreatedRun takes down a run whose start failed after it was persisted, and returns err. The caller gets
+// err, but the cancelled run is all anyone else sees of the start, so its report keeps the refusal. Nothing ran
+// in its landing tree but Setup, so the tree and its branch go with it.
+func (ws *WshServer) refuseCreatedRun(ctx context.Context, channelId string, run waveobj.Run, err error) error {
+	// a submit's Setup can outlast the caller's deadline, and a run left uncancelled waits in planning forever
+	ctx = context.WithoutCancel(ctx)
+	log.Printf("CreateRun: run %s refused after it was created: %v", run.ID, err)
+	if uerr := wstore.UpdateRun(ctx, channelId, run.ID, func(r *waveobj.Run) error {
+		r.Report = "The run's start was refused: " + err.Error()
+		return nil
+	}); uerr != nil {
+		log.Printf("CreateRun: recording run %s's refusal: %v", run.ID, uerr)
+	}
+	if cerr := ws.CancelRunCommand(ctx, wshrpc.CommandCancelRunData{ChannelId: channelId, RunId: run.ID}); cerr != nil {
+		log.Printf("CreateRun: cancelling run %s after its start was refused: %v", run.ID, cerr)
+	}
+	if run.LandPath != "" {
+		if rerr := orchestrate.RemoveRunWorktree(ctx, run.ProjectPath, run.ID); rerr != nil {
+			log.Printf("CreateRun: removing run %s's landing tree after its start was refused: %v", run.ID, rerr)
+		}
+	}
+	return err
 }
 
 // bindFirstWorker binds a run's gate claim to its first worker's block: phase 0's first worker, which the spawn
