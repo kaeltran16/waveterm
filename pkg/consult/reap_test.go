@@ -33,7 +33,9 @@ import (
 func main() {
 	switch os.Args[1] {
 	case "parent":
-		// spawn a grandchild that inherits our std handles, then exit.
+		// boot like a real CLI before spawning: a child started before runPipe attaches its job escapes it.
+		// then spawn a grandchild that inherits our std handles, and exit.
+		time.Sleep(500 * time.Millisecond)
 		child := exec.Command(os.Args[0], "hold", os.Args[2])
 		child.Stdout = os.Stdout
 		child.Stderr = os.Stderr

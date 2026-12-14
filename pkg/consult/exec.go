@@ -109,10 +109,13 @@ func runPipe(ctx context.Context, spec RuntimeSpec, cwd, prompt string, emit fun
 	defer jobobject.Close(job)
 	// Grandchildren (e.g. codex hook subprocesses) can inherit and hold the stdout pipe open after the
 	// CLI itself exits, so an EOF-driven read loop would block forever; and a ctx-killed process's pipe
-	// may never EOF either. Closing stdout when ctx fires guarantees the read loop ends.
+	// may never EOF either. So when ctx fires, end the tree, then close stdout. On windows the pipe is
+	// synchronous and Close cancels only a ReadFile already pending: one the loop issues just after Close
+	// waits for every writer to exit, which ending the tree makes immediate.
 	go func() {
 		select {
 		case <-ctx.Done():
+			jobobject.KillTree(job)
 			stdout.Close()
 		case <-stop:
 		}
