@@ -635,6 +635,8 @@ design canvas), the plan and the files they name. The full checklist is that:
 - each reason a Depends line gives holds: the dependent task really uses what it names;
 - types, functions and flags have the same names in every task that mentions them;
 - each claim the plan makes about existing code (what calls what, what a test asserts) holds in the tree;
+- each state model or interface a task defines covers its whole lifecycle: what it does when what it depends on
+  is absent, closed, replaced, re-ordered or owned elsewhere, and which side wins a concurrent change;
 - no task waits for another's long implementation when it needs only its interface: the interface lands first
   as its own small task;
 - each task states its acceptance criteria and names the tests that prove them;

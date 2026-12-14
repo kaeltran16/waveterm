@@ -130,6 +130,10 @@ const planReviewSameFileItem = "no two tasks that can run at the same time edit 
 // false plan claims about callers and tests reached workers, who stopped to ask the lead (workflow scan p7, 2026-11-03)
 const planReviewCallersItem = "each claim the plan makes about existing code (what a function calls, who calls it, what a test asserts) holds in the tree: grep the callers of what a task changes or removes; a claim that does not hold is a finding;"
 
+// reviews checked that plans run, and 8 of 30 escaped defects were states the plan's own interfaces left out
+// (escaped-defect classification, 2026-12-14: a closed tab, another machine's record, a re-based index, a race)
+const planReviewStatesItem = "each state model or interface a task defines covers its whole lifecycle, not only the path the spec walks: what it does when what it depends on is absent, closed, replaced, re-ordered or owned elsewhere, and which side wins when two actors change the same state at once. A case the plan leaves undefined is a finding naming the task and the case;"
+
 const planReviewScenarioItem = "the Final command checks the running app: every task that adds or changes a rendered view, a visual state (loading, empty, error, gone) or an interaction names in its acceptance the scenario step that shows that view or performs that interaction, and Final runs that scenario. A scenario that only opens the surface or panel the view sits in does not count. A check left to a person has no owner in a run, so a plan that leaves one is a finding."
 
 // planReviewFilesCoverageItem is the light checklist's own: with no per-task review, a file missing from a Files
@@ -152,6 +156,7 @@ var planReviewChecklist = []string{
 	planReviewSameFileItem,
 	"types, functions and flags have the same names in every task that mentions them;",
 	planReviewCallersItem,
+	planReviewStatesItem,
 	"no task waits for another's long implementation when it needs only that task's interface (a type, a wire field, a table, a function's signature): the interface can land first as its own small task, so the implementation and the tasks that use it run beside each other;",
 	planReviewDependsReasonItem,
 	planReviewCriteriaWritingPlans,
@@ -172,13 +177,15 @@ func writeChecklist(b *strings.Builder, g *waveobj.TaskGroup, tree string) {
 }
 
 // planLightChecklist is the light review's checklist: the four checks small-run plan reviews find most (scenario
-// steps, order and Depends, spec contradictions in the spec-gap sentence, Files coverage), from the full one's items.
+// steps, order and Depends, spec contradictions in the spec-gap sentence, Files coverage) and lifecycle states, from
+// the full one's items.
 var planLightChecklist = []string{
 	planReviewScenarioItem,
 	planReviewBoardItem,
 	planReviewSameFileItem,
 	planReviewDependsReasonItem,
 	planReviewCallersItem,
+	planReviewStatesItem,
 	planReviewFilesCoverageItem,
 }
 
