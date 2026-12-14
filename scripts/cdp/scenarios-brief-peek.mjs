@@ -280,8 +280,8 @@ export const briefPeek = {
         } else {
             const recordId = await h.ev(`document.querySelector('${BAND}')?.dataset.jarvisPeekRecord ?? null`);
             await h.ev(`document.querySelector('${BAND} [data-jarvis-peek-run]').click()`);
-            // the run opens as its own tab beside the record's, and its body is the run's or says it is gone: never a
-            // tab stuck with nothing in it
+            // Hub's pane holds one item, so the run's tab replaces the record's, and its body is the run's or says it is
+            // gone: never a tab stuck with nothing in it
             const runKey = `run:${runRowId}`;
             const readRun = () =>
                 h.ev(`(() => {
@@ -308,12 +308,12 @@ export const briefPeek = {
                 detail: JSON.stringify({ runRowId, run }),
             });
             steps.push({
-                step: "3b. the record keeps its tab beside the run's, out of sight while the run shows",
-                ok: run?.recordTab === true && run?.recordShown === false,
-                detail: JSON.stringify({ recordId, recordTab: run?.recordTab ?? null, recordShown: run?.recordShown ?? null }),
+                step: "3b. the run's tab replaces the record's in Hub's pane",
+                ok: run?.shown === runKey && run?.recordTab === false && run?.recordShown === false,
+                detail: JSON.stringify({ recordId, shown: run?.shown ?? null, recordTab: run?.recordTab ?? null, recordShown: run?.recordShown ?? null }),
             });
-            // back to the record's tab for the status steps
-            await h.ev(`document.querySelector('${HUB_PANE_SEL} [data-workspace-tab="record:' + ${JSON.stringify(recordId)} + '"] [role="tab"]')?.click()`);
+            // reopen the record by its address, through the router a user's click takes, for the status steps
+            await h.ev(`window.__openAddress?.(${JSON.stringify("task:" + recordId)})`);
             await h.ev(`(async () => {
                 for (let i = 0; i < 40 && !document.querySelector('${BAND} [data-jarvis-peek-status-toggle]'); i++) {
                     await new Promise((r) => setTimeout(r, 250));
@@ -364,7 +364,7 @@ export const briefPeek = {
             detail: JSON.stringify(rows),
         });
 
-        // the reopen above went through the palette, whose exit still fades over the modal's entrance
+        // without an attributed run the record was last opened through the palette, whose exit still fades over it
         await settle(600);
         await h.shot("cdp-shots/brief-peek.png");
 
@@ -468,7 +468,7 @@ export const briefPeek = {
             ok: closedKey === `record:${openRecord}` && afterClose.bodyGone && afterClose.tabGone && afterClose.onHub,
             detail: JSON.stringify(afterClose),
         });
-        // the walk and step 3 left other tabs open: from History alone, each record below closes back to History
+        // the pane holds one item, but return it to History so each record below closes back to History
         await hubRest(h);
 
         // the avatar popup's record item mounts the same body, without a close of its own
