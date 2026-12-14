@@ -107,6 +107,15 @@ Orchestrator:
   finished` without completing (same spec). Measured 2026-10-21 on the packaged store: of 82 `dag-done`
   runs, 80 completed within 30 min; the one 13 h gap (`3425249d`) was a lead adding a task after `run
   finished`, not idling.
+- **Keep or revert the lead's batched-exploration line** (2026-12-14; spec
+  `docs/superpowers/specs/2026-12-14-midtask-checkin-design.md`) — `planBatchStep` in `pkg/jarvis/leadprompt.go`.
+  Trigger: ~10 lead-written runs on an installed build containing the line. First extend the main checkout's
+  `.superpowers/dag-measure/planphase.mjs` with a split date argument (the install of the first build with the
+  line; runs started after it count as "after") printing both halves: the share of turns with 2+ tool calls,
+  exploration turns per task, and plan-review findings per task about files or callers no task lists. Keep the
+  line only if the share reaches at least 14% (baseline 7%) and exploration turns per task fall against the
+  baseline; any other result, including only one of the two moving, reverts it. A clear rise in those
+  plan-review findings per task reverts it whatever the turn counts say.
 
 Memory hygiene:
 

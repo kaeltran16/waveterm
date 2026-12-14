@@ -175,11 +175,22 @@ func TestEveryPlanningPromptListsCallersOfChangedSignatures(t *testing.T) {
 			}
 			for name, run := range runs {
 				p := BuildOrchestratePrompt(&run)
-				for step, text := range map[string]string{"the caller grep": planCallersStep, "the short plan": planShortStep} {
+				for step, text := range map[string]string{"the caller grep": planCallersStep, "the short plan": planShortStep, "the batched exploration": planBatchStep} {
 					if !strings.Contains(p, text) {
 						t.Errorf("%s %s autonomous=%v: plan step missing %s:\n%s", runtime, name, autonomous, step, p)
 					}
 				}
+			}
+		}
+	}
+	// the batching line is for the planning phase only: the rules a compaction restores and the fix-plan lead skip it
+	for _, autonomous := range []bool{false, true} {
+		for name, p := range map[string]string{
+			"orchestration rules": OrchestrationRules("r1", "C:/p/spec.md", "C:/p/plan.md", "", autonomous),
+			"plan lead":           PlanLeadPrompt(nil, "r1", "", "/repo/plan.md", "", autonomous, "wake"),
+		} {
+			if strings.Contains(p, planBatchStep) {
+				t.Errorf("%s autonomous=%v carries the batched exploration step:\n%s", name, autonomous, p)
 			}
 		}
 	}
