@@ -381,7 +381,69 @@ export const jarvisAvatarActivity = {
     },
 };
 
-const JARVIS_PEEK_PROJECT = "verify-jarvis-peek";
+// two, so the destination menu has a row to move to, and one long enough to pass the trigger's 150px cut in
+// mono 10.5px: Final's fresh store has no other project
+const JARVIS_PEEK_LONG_PROJECT = "verify-jarvis-peek-git-compare-parity-81920";
+const JARVIS_PEEK_PROJECTS = [JARVIS_PEEK_LONG_PROJECT, "verify-jarvis-peek-b"];
+// the popup's composer as an expression. The caption's text is its text nodes joined by spaces: its pieces are flex
+// items, so neither textContent nor innerText spaces them as they read.
+const READ_COMPOSER = `(() => {
+    const composer = document.querySelector('[data-pet-peek] [data-pet-composer]');
+    const line = composer?.querySelector('[data-pet-errand-line]');
+    if (!line) return null;
+    const words = [];
+    const walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+        const t = walk.currentNode.textContent.trim();
+        if (t) words.push(t);
+    }
+    const box = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, width: r.width, mid: (r.top + r.bottom) / 2 };
+    };
+    const picker = line.querySelector('[data-testid="harness-picker"]');
+    const label = picker?.querySelector('.truncate');
+    const dest = line.querySelector('[data-pet-errand-dest]');
+    const input = composer.querySelector('[data-pet-errand-input]');
+    const ask = [...composer.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Ask');
+    const reply = line.previousElementSibling;
+    const first = line.firstElementChild;
+    const lineStyle = getComputedStyle(line);
+    const inputStyle = input ? getComputedStyle(input) : null;
+    return {
+        lineText: words.join(' '),
+        line: box(line),
+        lineFontSize: lineStyle.fontSize,
+        // the caption's first glyph against the field's: padding included, so both are where text starts
+        captionTextLeft: box(first).left + parseFloat(getComputedStyle(first).paddingLeft),
+        fieldTextLeft: input ? box(input).left + parseFloat(inputStyle.borderLeftWidth) + parseFloat(inputStyle.paddingLeft) : null,
+        answeredBy: box(first),
+        face: picker == null ? null : {
+            label: label?.textContent?.trim() ?? null,
+            amber: picker.querySelector('.bg-warning') != null && (label?.classList.contains('text-warning-soft') ?? false),
+            saving: (picker.textContent ?? '').includes('saving'),
+            chevron: picker.querySelector('svg') != null,
+            runtime: picker.dataset.harnessRuntime ?? '',
+        },
+        dest: dest == null ? null : {
+            text: dest.textContent.trim(),
+            title: dest.getAttribute('title'),
+            ariaLabel: dest.getAttribute('aria-label'),
+            haspopup: dest.getAttribute('aria-haspopup'),
+            box: box(dest),
+            group: box(dest.parentElement),
+            groupRects: dest.parentElement.getClientRects().length,
+            nameCut: (() => { const n = dest.querySelector('span'); return n != null && n.scrollWidth > n.clientWidth; })(),
+        },
+        input: input == null ? null : { disabled: input.disabled, placeholder: input.placeholder, value: input.value, box: box(input) },
+        askDisabled: ask?.disabled ?? null,
+        reply: reply == null ? null : {
+            head: (reply.querySelector('.font-mono')?.textContent ?? '').replace(/\\s+/g, ' ').trim(),
+            dismiss: reply.querySelector('[data-pet-errand-dismiss]') != null,
+            box: box(reply),
+        },
+    };
+})()`;
 // DEV_ATTENTION_ITEMS_KEY in frontend/app/view/agents/attentionstore.ts
 const JARVIS_PEEK_DEV_ITEMS_KEY = "wave:dev-attention-items";
 
@@ -392,10 +454,13 @@ const JARVIS_PEEK_DEV_ITEMS_KEY = "wave:dev-attention-items";
 // not a destination.
 async function arrangeJarvisPeekDest(h, ctx) {
     try {
-        ctx.destDir = mkdtempSync(join(tmpdir(), "verify-jarvis-peek-"));
-        await h.rpc("createproject", { name: JARVIS_PEEK_PROJECT, path: ctx.destDir });
-        ctx.destProject = JARVIS_PEEK_PROJECT;
-        await waitForProjectInConfig(h, JARVIS_PEEK_PROJECT);
+        ctx.destProjects = [];
+        for (const name of JARVIS_PEEK_PROJECTS) {
+            const path = mkdtempSync(join(tmpdir(), "verify-jarvis-peek-"));
+            ctx.destProjects.push({ name, path });
+            await h.rpc("createproject", { name, path });
+            await waitForProjectInConfig(h, name);
+        }
         // not polishReload: it lands on the Jarvis surface, whose mount selects a channel
         try {
             await h.ev("location.reload()");
@@ -419,7 +484,7 @@ async function arrangeJarvisPeekDest(h, ctx) {
             10000
         );
         const destLabel = await h.ev(
-            `document.querySelector('[data-pet-peek] [data-pet-errand-dest]')?.selectedOptions?.[0]?.textContent?.trim() ?? null`
+            `document.querySelector('[data-pet-peek] [data-pet-errand-dest]')?.textContent?.trim() ?? null`
         );
         return { composerEnabled, destLabel };
     } catch (e) {
@@ -436,16 +501,16 @@ async function teardownJarvisPeekDest(h, ctx) {
             console.error(`jarvis-peek teardown: ${what} failed: ${e?.message ?? e}`);
         }
     };
-    if (ctx?.destProject) await step("delete the project", () => h.rpc("deleteproject", { name: ctx.destProject }));
-    if (ctx?.destDir) {
-        await step("delete the project's channel", async () => {
-            const norm = (p) => (p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    const norm = (p) => (p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+    for (const { name, path } of ctx?.destProjects ?? []) {
+        await step(`delete the project ${name}`, () => h.rpc("deleteproject", { name }));
+        await step(`delete the channel at ${path}`, async () => {
             const channels = (await h.rpc("getchannels", null))?.channels ?? [];
-            for (const c of channels.filter((c) => norm(c.projectpath) === norm(ctx.destDir))) {
+            for (const c of channels.filter((c) => norm(c.projectpath) === norm(path))) {
                 await h.rpc("deletechannel", { channelid: c.oid });
             }
         });
-        await step("remove the temp dir", () => rmSync(ctx.destDir, { recursive: true, force: true }));
+        await step(`remove ${path}`, () => rmSync(path, { recursive: true, force: true }));
     }
 }
 
@@ -519,9 +584,10 @@ export const jarvisPeek = {
                 text: (panel.innerText || '').trim(),
                 height: Math.round(rect.height),
                 destPresent: dest != null,
-                destLabel: dest?.selectedOptions?.[0]?.textContent?.trim() ?? null,
+                destLabel: dest?.textContent?.trim() ?? null,
                 inputDisabled: input?.disabled ?? null,
                 inputPlaceholder: input?.getAttribute('placeholder') ?? null,
+                composerRead: ${READ_COMPOSER},
             };
         })()`);
         rec(
@@ -566,6 +632,10 @@ export const jarvisPeek = {
                 // the fix: dead only when there is genuinely nowhere to send. The composer used to read the
                 // Jarvis surface's selection, which nothing sets at boot, so it was dead on every surface.
                 structure?.inputDisabled === !structure?.destPresent &&
+                // board ComposerC's no-project frame: the caption keeps only the harness
+                (structure?.destPresent === true ||
+                    (structure?.composerRead?.lineText === `Answered by ${structure?.composerRead?.face?.label}` &&
+                        structure?.inputPlaceholder === "No project to send to yet")) &&
                 // resting height, against the 693px the three-card panel cost. Only asserted with an empty
                 // queue: rows are real content and are allowed to make the panel taller.
                 (structure?.rows > 0 || (structure?.height > 0 && structure?.height < 320)),
@@ -681,7 +751,7 @@ export const jarvisPeek = {
         // the current selection when it can be picked, so the pick leaves the preference as it was
         const option = await h.ev(`(() => {
             const options = [...document.querySelectorAll('[data-testid^="harness-option-"]')].filter((o) => !o.disabled);
-            const o = options.find((x) => x.getAttribute('aria-pressed') === 'true') ?? options[0];
+            const o = options.find((x) => x.getAttribute('aria-checked') === 'true') ?? options[0];
             if (!o) return null;
             const r = o.getBoundingClientRect();
             return {
@@ -717,7 +787,7 @@ export const jarvisPeek = {
         );
 
         // the Final's fresh profile has no project, so the composer is disabled and `/` cannot focus it. Step 3
-        // covered that branch above; register one now so step 6 exercises a live composer.
+        // covered that branch above; register two now so steps 6-8 exercise a live composer.
         const dest = await arrangeJarvisPeekDest(h, ctx);
         const busyArranged = await h.ev(`(() => {
             const store = globalThis.__wavePetStore;
@@ -760,6 +830,195 @@ export const jarvisPeek = {
             JSON.stringify({ dest, busyArranged, busyBefore, movedCursor, composerFocused })
         );
 
+        // 7-8 draw boards ComposerC and ComposerC-Edges on the live composer: step 5's pick saved a valid harness
+        // and step 6 arranged the destinations. Step 6's reload reloads the harness catalog too, and until it
+        // lands the face reads "Unknown", so the valid face is waited for.
+        const readComposer = () => h.ev(READ_COMPOSER);
+        const waitValidFace = () =>
+            polishWaitFor(
+                h,
+                `(() => { const c = ${READ_COMPOSER}; return c?.face != null && !c.face.amber && c.face.label !== 'Choose harness'; })()`,
+                20000
+            );
+        // a button activates on the key's text, so Enter carries "\r"; a separate char event would activate it twice
+        const pressEnterText = async () => {
+            await h.cdp("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+            await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+            await settle(350);
+        };
+        const setErrand = async (errand) => {
+            await h.ev(`globalThis.__wavePetStore.setErrand(${JSON.stringify(errand)})`);
+            await settle(450);
+        };
+        const setPreference = async (state) => {
+            await h.ev(`globalThis.__wavePetStore.setHarnessPreference(${JSON.stringify(state)})`);
+            await settle(250);
+        };
+        const near = (a, b, tol = 1) => a != null && b != null && Math.abs(a - b) <= tol;
+
+        const composerValid = await waitValidFace();
+        const idle = await readComposer();
+        await h.ev(`document.querySelector('[data-pet-peek] [data-pet-errand-input]')?.focus()`);
+        const DRAFT = "Why is the land held?";
+        await h.cdp("Input.insertText", { text: DRAFT });
+        await settle(250);
+        const drafted = await readComposer();
+        const errand = { prompt: DRAFT, runtime: "claude", text: "The land was held because main moved 3 commits past the run's base." };
+        await setErrand({ ...errand, status: "streaming" });
+        const streaming = await readComposer();
+        await setErrand({ ...errand, status: "done" });
+        const replied = await readComposer();
+        await h.shot("cdp-shots/jarvis-peek-composer.png");
+        await setErrand({ ...errand, text: "claude exited with status 1", status: "error" });
+        const failed = await readComposer();
+        await setErrand(null);
+        const route = idle?.face?.runtime ? { runtime: idle.face.runtime } : null;
+        await setPreference({ route, persistedRoute: route, saving: true });
+        const saving = await readComposer();
+        await setPreference({ route, persistedRoute: route, saving: false });
+        const replyAbove = (c) => c?.reply != null && c.reply.box.bottom <= c.line.top && c.lineText === idle?.lineText;
+        rec(
+            "7. board ComposerC: the caption names the harness and project above the field, a draft enables Ask, a reply sits above the caption in each status, and saving replaces the chevron",
+            composerValid === true &&
+                JARVIS_PEEK_PROJECTS.includes(idle?.dest?.text) &&
+                idle?.lineText === `Answered by ${idle?.face?.label} · reply lands in ${idle?.dest?.text}` &&
+                idle?.lineFontSize === "11px" &&
+                near(idle?.captionTextLeft, idle?.fieldTextLeft) &&
+                idle?.line.bottom <= idle?.input?.box.top &&
+                idle?.dest?.title === `Reply lands in ${idle?.dest?.text}` &&
+                idle?.dest?.ariaLabel === `Where the reply lands: ${idle?.dest?.text}` &&
+                idle?.dest?.haspopup === "menu" &&
+                idle?.askDisabled === true &&
+                drafted?.input?.value === DRAFT &&
+                drafted?.askDisabled === false &&
+                replyAbove(streaming) &&
+                streaming.reply.head.includes("thinking") &&
+                streaming.reply.dismiss === false &&
+                streaming.input?.disabled === true &&
+                streaming.input?.placeholder === "Jarvis is thinking" &&
+                replyAbove(replied) &&
+                replied.reply.head.includes("replied") &&
+                replied.reply.dismiss === true &&
+                replied.input?.disabled === false &&
+                replyAbove(failed) &&
+                failed.reply.head.includes("failed") &&
+                failed.reply.dismiss === true &&
+                saving?.face?.saving === true &&
+                saving?.face?.chevron === false,
+            JSON.stringify({ composerValid, idle, drafted, streaming, replied, failed, saving })
+        );
+
+        const DEST = "[data-pet-peek] [data-pet-errand-dest]";
+        const DEST_MENU = '[role="menu"][aria-label="Reply lands in"]';
+        const readDestMenu = () =>
+            h.ev(`(() => {
+                const menu = document.querySelector(${JSON.stringify(DEST_MENU)});
+                if (!menu) return null;
+                const panel = menu.firstElementChild?.getBoundingClientRect();
+                const active = document.activeElement;
+                return {
+                    width: panel == null ? null : Math.round(panel.width),
+                    rows: [...menu.querySelectorAll('[role="menuitemradio"]')].map((row) => {
+                        const r = row.getBoundingClientRect();
+                        const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                        return {
+                            title: row.title,
+                            checked: row.getAttribute('aria-checked') === 'true',
+                            visible: r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+                                (hit === row || row.contains(hit)),
+                        };
+                    }),
+                    focused: active?.getAttribute('role') === 'menuitemradio' ? active.title : null,
+                };
+            })()`);
+        const focusState = () =>
+            h.ev(`(() => ({
+                popupOpen: document.querySelector('[data-pet-peek]') != null,
+                menuOpen: document.querySelector(${JSON.stringify(DEST_MENU)}) != null,
+                onTrigger: document.activeElement?.hasAttribute('data-pet-errand-dest') ?? false,
+                trigger: document.querySelector(${JSON.stringify(DEST)})?.textContent?.trim() ?? null,
+            }))()`);
+
+        const edgesValid = await waitValidFace();
+        const before = await readComposer();
+        const trigger = await centerOf(DEST);
+        if (trigger != null) await clickAt(trigger);
+        await settle(400);
+        const opened = await readDestMenu();
+        await h.shot("cdp-shots/jarvis-peek-dest-menu.png");
+        await press("Escape", "Escape", 27);
+        const afterEscape = await focusState();
+        await h.ev(`document.querySelector(${JSON.stringify(DEST)})?.focus()`);
+        await pressEnterText();
+        const reopened = await readDestMenu();
+        await press("ArrowDown", "ArrowDown", 40);
+        const movedTo = (await readDestMenu())?.focused ?? null;
+        await pressEnterText();
+        const afterDestPick = await focusState();
+
+        // the long name is the one the 150px cut and the one-row line are about
+        if (afterDestPick.trigger !== JARVIS_PEEK_LONG_PROJECT) {
+            const reTrigger = await centerOf(DEST);
+            if (reTrigger != null) await clickAt(reTrigger);
+            await settle(400);
+            const longRow = await centerOf(`${DEST_MENU} [role="menuitemradio"][title="${JARVIS_PEEK_LONG_PROJECT}"]`);
+            if (longRow != null) await clickAt(longRow);
+            await settle(400);
+        }
+        const wide = await readComposer();
+        // the popup is the bordered box around [data-pet-peek], which measures 2px less
+        const wideWidth = await h.ev(`Math.round(document.querySelector('[data-pet-peek]')?.parentElement?.getBoundingClientRect().width ?? 0)`);
+        await h.shot("cdp-shots/jarvis-peek-dest-long.png");
+
+        await h.cdp("Emulation.setDeviceMetricsOverride", { width: 336, height: 420, deviceScaleFactor: 1, mobile: false });
+        await settle(450);
+        const narrowComposer = await readComposer();
+        const narrowPanel = await h.ev(`(() => {
+            const panel = document.querySelector('[data-pet-peek]');
+            return panel == null ? null : { width: Math.round(panel.parentElement.getBoundingClientRect().width), overflow: panel.scrollWidth - panel.clientWidth };
+        })()`);
+        await h.shot("cdp-shots/jarvis-peek-dest-narrow.png");
+        await h.cdp("Emulation.setDeviceMetricsOverride", { width: 440, height: 420, deviceScaleFactor: 1, mobile: false });
+        await settle(450);
+
+        await setPreference({ route: null, persistedRoute: null, saving: false });
+        const noHarness = await readComposer();
+        await h.shot("cdp-shots/jarvis-peek-no-harness.png");
+        const checkedRow = (menu) => menu?.rows.find((r) => r.checked)?.title ?? null;
+        rec(
+            "8. board ComposerC-Edges: the destination menu opens unclipped with the project checked, Escape closes only it, arrows and Enter pick, the long name cuts at 150px on one line, a 320px popup wraps the destination whole, and no harness reads amber",
+            edgesValid === true &&
+                trigger != null &&
+                opened?.width === 240 &&
+                opened.rows.length >= 2 &&
+                opened.rows.every((r) => r.visible) &&
+                checkedRow(opened) === before?.dest?.text &&
+                afterEscape.menuOpen === false &&
+                afterEscape.popupOpen === true &&
+                reopened?.focused === checkedRow(reopened) &&
+                movedTo != null &&
+                movedTo !== reopened?.focused &&
+                afterDestPick.menuOpen === false &&
+                afterDestPick.onTrigger === true &&
+                afterDestPick.trigger === movedTo &&
+                wideWidth === 420 &&
+                wide?.dest?.text === JARVIS_PEEK_LONG_PROJECT &&
+                wide.dest.box.width <= 150 &&
+                wide.dest.nameCut === true &&
+                near(wide.dest.group.mid, wide.answeredBy.mid, 2) &&
+                narrowPanel?.width <= 320 &&
+                narrowPanel?.overflow <= 0 &&
+                narrowComposer?.dest?.groupRects === 1 &&
+                narrowComposer.dest.group.top >= narrowComposer.answeredBy.bottom &&
+                noHarness?.face?.label === "Choose harness" &&
+                noHarness.face.amber === true &&
+                noHarness.input?.value === DRAFT &&
+                noHarness.askDisabled === true,
+            JSON.stringify({ edgesValid, before, trigger, opened, afterEscape, reopened, movedTo, afterDestPick, wideWidth, wide, narrowPanel, narrowComposer, noHarness })
+        );
+        // step 9 starts from the field, as step 6 left it
+        await h.ev(`document.querySelector('[data-pet-peek] [data-pet-errand-input]')?.focus()`);
+
         await press("Escape", "Escape", 27);
         const escapeDismissed = await h.ev(`(() => ({
             panelGone: document.querySelector('[data-pet-peek]') == null,
@@ -792,7 +1051,7 @@ export const jarvisPeek = {
             focusReturned: document.activeElement?.getAttribute('aria-label') === 'Jarvis condition',
         }))()`);
         rec(
-            "7. Escape, close, and backdrop dismiss only the peek and return focus to the creature",
+            "9. Escape, close, and backdrop dismiss only the peek and return focus to the creature",
             escapeDismissed.panelGone === true &&
                 escapeDismissed.focusReturned === true &&
                 closeClicked === true &&
@@ -804,10 +1063,10 @@ export const jarvisPeek = {
             JSON.stringify({ escapeDismissed, closeClicked, closeDismissed, backdropClicked, backdropDismissed })
         );
         const stayed = (await h.activeSurfaceLabel()) === SURFACE_LABEL.cockpit;
-        rec("8. dismissing the global peek stays on the current surface", stayed, String(stayed));
-        rec(`9. no visible text in the busy peek is under ${MIN_FONT_PX}px`, floorOk(busyFloor), floorDetail(busyFloor));
+        rec("10. dismissing the global peek stays on the current surface", stayed, String(stayed));
+        rec(`11. no visible text in the busy peek is under ${MIN_FONT_PX}px`, floorOk(busyFloor), floorDetail(busyFloor));
 
-        // 10-11 run at the harness width. The items ride the DEV localStorage seam (attentionstore.ts) because
+        // 12-13 run at the harness width. The items ride the DEV localStorage seam (attentionstore.ts) because
         // setAttention is overwritten by the next 10s poll; teardown removes the key.
         await h.cdp("Emulation.setDeviceMetricsOverride", { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false });
         await settle(450);
@@ -841,7 +1100,7 @@ export const jarvisPeek = {
         const toned = (row, tone) => row != null && row.dot.includes(tone) && !row.dot.includes("bg-edge-strong");
         await h.shot("cdp-shots/jarvis-peek-kinds.png");
         rec(
-            "10. a workflow scan and an unverified run read by name with a toned dot, under a title that counts runs or questions",
+            "12. a workflow scan and an unverified run read by name with a toned dot, under a title that counts runs or questions",
             rowsShown === true &&
                 kindRows.scan?.text.startsWith("Workflow scan · ") === true &&
                 kindRows.unverified?.text.startsWith("Unverified · ") === true &&
@@ -866,7 +1125,7 @@ export const jarvisPeek = {
         }))()`);
         const landedSurface = await h.activeSurfaceLabel();
         rec(
-            "11. Decide on the workflow scan lands on Usage > Workflow, not a run sheet",
+            "13. Decide on the workflow scan lands on Usage > Workflow, not a run sheet",
             decideClicked === true && onUsage === true && landedSurface === SURFACE_LABEL.usage && landed.peekGone && !landed.runSheet,
             JSON.stringify({ decideClicked, onUsage, landedSurface, landed })
         );
@@ -896,6 +1155,13 @@ export const jarvisPeek = {
             }
         }
         await teardownJarvisPeekDest(h, ctx);
+        // steps 7-8 set the harness preference through the DEV seam and picked a destination, both session state
+        // the page reseeds from config and the channel list at boot
+        try {
+            await h.reload();
+        } catch (e) {
+            console.error(`jarvis-peek teardown: reload failed: ${e?.message ?? e}`);
+        }
         await h.goto("cockpit");
     },
 };
