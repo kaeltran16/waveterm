@@ -18,7 +18,6 @@ declare global {
         | "openfile"
         | "agent:ask"
         | "agent:permission"
-        | "jarvis:volunteer"
         | "dag:child-done"
         | "dag:dag-blocked"
         | "dag:dag-complete"
@@ -53,7 +52,6 @@ declare global {
         { event: "openfile"; data?: OpenFileData; } | 
         { event: "agent:ask"; data?: AgentAskData; } | 
         { event: "agent:permission"; data?: AgentPermissionData; } | 
-        { event: "jarvis:volunteer"; data?: VolunteerData; } | 
         { event: "dag:child-done"; data?: string; } | 
         { event: "dag:dag-blocked"; data?: string; } | 
         { event: "dag:dag-complete"; data?: string; } | 

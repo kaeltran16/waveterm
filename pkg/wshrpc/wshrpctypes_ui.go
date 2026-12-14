@@ -31,7 +31,6 @@ type UiAction struct {
 
 type CommandUiRevealData struct {
 	Address       string `json:"address"`
-	Anchor        string `json:"anchor,omitempty"`
 	CallerBlockId string `json:"callerblockid,omitempty"`
 	CallerCwd     string `json:"callercwd,omitempty"` // the wsh caller's working dir; a canvas address resolves against it
 	// a caller's canvas or brainstorm reveal only attaches; Show also takes the user to it, for when they asked to see it
