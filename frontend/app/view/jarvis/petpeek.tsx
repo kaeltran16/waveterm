@@ -591,7 +591,7 @@ export function PetPeek({
         leave: leavePeek,
     };
     const peekAt = (target: PetTarget) => {
-        fireAndForget(() => peekAddress(model, target.ref, { anchor: target.anchor }));
+        fireAndForget(() => peekAddress(model, target.ref));
     };
 
     const { refs, floatingStyles, context } = useFloating({

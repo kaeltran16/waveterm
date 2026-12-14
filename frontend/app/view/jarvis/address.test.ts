@@ -19,13 +19,7 @@ describe("parseAddress", () => {
         // effort WorkRefs persist the older agent: spelling
         ["agent:t-1", undefined, { kind: "agent", tabId: "t-1" }],
         ["task:d-1", undefined, { kind: "record", dossierId: "d-1" }],
-        [
-            "task:d-1",
-            { sourceType: "decision", anchor: "dec-1" },
-            { kind: "record", dossierId: "d-1", anchor: "dec-1" },
-        ],
-        // an empty anchor is no anchor, not a highlight of nothing
-        ["task:d-1", { anchor: "" }, { kind: "record", dossierId: "d-1" }],
+        ["task:d-1", { sourceType: "decision" }, { kind: "record", dossierId: "d-1" }],
         ["effort:e-1", undefined, { kind: "effort", effortId: "e-1" }],
         ["dag:abc", undefined, { kind: "dag", dagId: "abc" }],
         ["dag:abc#t-2", undefined, { kind: "dag", dagId: "abc", taskId: "t-2" }],

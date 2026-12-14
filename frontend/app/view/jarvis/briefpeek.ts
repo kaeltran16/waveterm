@@ -138,12 +138,6 @@ export function statusConfirmCopy(status: string): { title: string; body: string
     };
 }
 
-// a volunteered utterance that named one of this record's decisions opens the peek with the log shown, so the
-// card it points at is in sight to flash
-export function decisionsOpenOnMount(anchor: string | null, decisions: DecisionCard[]): boolean {
-    return anchor != null && (decisions ?? []).some((d) => d.id === anchor);
-}
-
 // A record captured from a run carries that run's goal as its objective (jarviscapture), so the run's report
 // names the record better than any cut of the objective. runs is undefined while the scope read is in flight.
 export function recordTitle(

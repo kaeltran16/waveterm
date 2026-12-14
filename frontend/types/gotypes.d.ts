@@ -2440,7 +2440,6 @@ declare global {
     // wshrpc.CommandUiRevealData
     type CommandUiRevealData = {
         address: string;
-        anchor?: string;
         callerblockid?: string;
         callercwd?: string;
         show?: boolean;
@@ -4617,18 +4616,6 @@ declare global {
         running?: boolean;
         conflicts?: string[];
         malformedefforts?: string[];
-    };
-
-    // baseds.VolunteerData
-    type VolunteerData = {
-        class: string;
-        id: string;
-        at: number;
-        title: string;
-        text: string;
-        sourcetype?: string;
-        ref?: string;
-        anchor?: string;
     };
 
     type WSCommandType = {

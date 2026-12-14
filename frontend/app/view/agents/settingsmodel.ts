@@ -374,7 +374,7 @@ export function settingsSections(): SettingSectionDef[] {
         {
             id: "headless",
             name: "Headless AI",
-            blurb: "The runtime behind session classify, continuity, the volunteer judge and pi titles.",
+            blurb: "The runtime behind session classify, continuity and pi titles.",
             group: "Data",
             rows: [
                 {
@@ -395,7 +395,7 @@ export function settingsSections(): SettingSectionDef[] {
                 {
                     id: "headless.cheap",
                     title: "Cheap model",
-                    desc: "The OpenRouter model for session classify, continuity, the volunteer judge and pi titles. Used only when the runtime is OpenRouter.",
+                    desc: "The OpenRouter model for session classify, continuity and pi titles. Used only when the runtime is OpenRouter.",
                     key: "headless:openroutercheapmodel",
                     scope: "synced",
                     config: true,

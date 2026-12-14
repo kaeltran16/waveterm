@@ -5,14 +5,9 @@
 // condition. Renders nothing. The adapters it feeds are pure and live in petjoin.ts; this file is only the
 // plumbing — when to read, and what to subscribe to.
 //
-// Three sources, three different cadences, each for a stated reason:
-//
-//   Launch narrative  — read ONCE. It is written at a run's rest boundary and read from the DB, so it is
-//                       durable; re-reading it on a timer would find the same row.
-//   jarvis:volunteer  — subscribed, plus a history backlog at mount. The backlog is what makes "while you
-//                       were out" work when it fired before this window opened. Note the broker's persist
-//                       buffer is in-memory, so a wavesrv restart replays nothing — the durable half of
-//                       Voice is the launch narrative above, which is why that one reads the DB.
+// The launch narrative is read ONCE: it is written at a run's rest boundary and read from the DB, so it is
+// durable; re-reading it on a timer would find the same row. Notifies, asks and landed runs are live
+// subscriptions only.
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { waveEventSubscribeSingle } from "@/app/store/wps";
@@ -28,18 +23,15 @@ import {
     eventFromNotify,
     eventFromResume,
     eventFromRunLanded,
-    eventFromVolunteer,
     shouldSpeakAsk,
     type AskGateCtx,
 } from "./petjoin";
 import { pushPetEvent, removePetEvent } from "./petstore";
 
-const ACTIVITY_BACKLOG = 20;
-
 // session-unique sequence for notify event ids (the events themselves are session-scoped)
 let notifySeq = 0;
 
-// Each loader returns whether the read landed, never whether it found anything: "the vault has no narrative"
+// The loader returns whether the read landed, never whether it found anything: "the vault has no narrative"
 // is a successful read, "the backend did not answer" is not, and only the second is worth retrying.
 async function loadLaunchNarrative(): Promise<boolean> {
     try {
@@ -53,44 +45,13 @@ async function loadLaunchNarrative(): Promise<boolean> {
     }
 }
 
-// scope "" because the event is published scope-less, as a fact about your work rather than about one
-// object, which the history read expresses as an empty scope rather than an omitted field.
-async function loadVolunteerBacklog(): Promise<boolean> {
-    try {
-        const events = await RpcApi.EventReadHistoryCommand(TabRpcClient, {
-            event: "jarvis:volunteer",
-            scope: "",
-            maxitems: ACTIVITY_BACKLOG,
-        });
-        for (const e of events ?? []) {
-            const mapped = eventFromVolunteer(e?.data as VolunteerData | undefined);
-            if (mapped != null) {
-                pushPetEvent(mapped);
-            }
-        }
-        return true;
-    } catch {
-        return false; // the live subscription still covers anything from here on
-    }
-}
-
 export function PetSources({ model }: { model: AgentsViewModel }) {
     useEffect(() => {
-        // Retried until each lands: both are one-shot, so a read lost to a backend that was not ready at
-        // mount would otherwise stay lost for the session. See petboot.ts.
+        // Retried until it lands: it is one-shot, so a read lost to a backend that was not ready at mount
+        // would otherwise stay lost for the session. See petboot.ts.
         let mounted = true;
         const live = () => mounted;
         void readUntilLanded({ read: loadLaunchNarrative, live });
-        void readUntilLanded({ read: loadVolunteerBacklog, live });
-        const unsubVolunteer = waveEventSubscribeSingle({
-            eventType: "jarvis:volunteer",
-            handler: (event) => {
-                const mapped = eventFromVolunteer(event?.data);
-                if (mapped != null) {
-                    pushPetEvent(mapped);
-                }
-            },
-        });
         const unsubNotify = waveEventSubscribeSingle({
             eventType: "notify",
             handler: (event) => {
@@ -123,8 +84,7 @@ export function PetSources({ model }: { model: AgentsViewModel }) {
                     return;
                 }
                 // `agent:<tabId>` is an address openAddress lands on the agent (address.ts reads it as an
-                // alias of tab:). A roster-less ask still speaks, just with no open affordance — the same rule
-                // as a volunteer with no ref.
+                // alias of tab:). A roster-less ask still speaks, just with no open affordance.
                 pushPetEvent(
                     agent != null
                         ? {
@@ -148,7 +108,6 @@ export function PetSources({ model }: { model: AgentsViewModel }) {
         return () => {
             mounted = false;
             unsubLanded();
-            unsubVolunteer();
             unsubNotify();
             unsubAsk();
         };

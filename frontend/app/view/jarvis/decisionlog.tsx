@@ -5,47 +5,21 @@ import { CrossFade } from "@/app/element/crossfade";
 import { cardVariants, composerReveal, computeEntrances, initialEntranceState } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { DialogButton } from "@/app/modals/dialogbutton";
-import { globalStore } from "@/app/store/jotaiStore";
 import { cn } from "@/util/util";
-import { useAtomValue } from "jotai";
 import { motion } from "motion/react";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { pendingDecisionAnchorAtom } from "./petstore";
+import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ageLabel } from "./recallderive";
 import { appendDecision } from "./recordactions";
 import { decisionHeading, validateDecisionDraft } from "./tasksderive";
-
-// how long the anchored card stays lit after a volunteered utterance navigated here
-const FLASH_MS = 2_000;
 
 const FIELD_LABEL = "mb-1 block font-mono text-[10.5px] font-semibold uppercase tracking-[.1em] text-muted";
 const FIELD =
     "w-full rounded border border-edge-mid bg-background px-2.5 py-1.5 text-[13px] text-primary outline-none placeholder:text-muted focus:border-accent-700";
 
 function DecisionCardRow({ card }: { card: DecisionCard }) {
-    const anchor = useAtomValue(pendingDecisionAnchorAtom);
-    const ref = useRef<HTMLDivElement | null>(null);
-    const highlighted = anchor != null && anchor === card.id;
     const { title, body } = decisionHeading(card);
-    useEffect(() => {
-        if (!highlighted) {
-            return;
-        }
-        ref.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
-        // clear once honoured so re-selecting this record later does not re-flash
-        const t = setTimeout(() => globalStore.set(pendingDecisionAnchorAtom, null), FLASH_MS);
-        return () => clearTimeout(t);
-    }, [highlighted]);
     return (
-        <div
-            ref={ref}
-            data-jarvis-decision={card.id}
-            data-jarvis-decision-highlighted={highlighted ? true : undefined}
-            className={cn(
-                "rounded-lg border px-3.5 py-3 transition-colors",
-                highlighted ? "border-accent bg-accent/8" : "border-border bg-surface"
-            )}
-        >
+        <div data-jarvis-decision={card.id} className="rounded-lg border border-border bg-surface px-3.5 py-3">
             <div className="flex items-baseline gap-2">
                 <h4 className="m-0 min-w-0 flex-1 text-[13px] font-semibold text-primary">{title}</h4>
                 {/* the age is what the app says everywhere; the exact date stays on hover */}

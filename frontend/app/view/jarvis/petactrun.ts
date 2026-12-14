@@ -45,10 +45,10 @@ async function escort(
 ): Promise<void> {
     const target = act.target;
     if (ctrlPeeks(act, gesture)) {
-        await openOrPeekAddress(model, target.ref, gesture, { anchor: target.anchor });
+        await openOrPeekAddress(model, target.ref, gesture);
         return;
     }
-    const result = await openAddress(model, target.ref, { anchor: target.anchor }, (r) => {
+    const result = await openAddress(model, target.ref, undefined, (r) => {
         if ("reason" in r) {
             setActState(act.id, { status: "error", text: r.message });
         }
@@ -106,7 +106,7 @@ export function actNavigates(act: PetAct, gesture?: { ctrlKey: boolean }): boole
 }
 
 function ctrlPeeks(act: Extract<PetAct, { verb: "open" }>, gesture?: { ctrlKey: boolean }): boolean {
-    return gesture?.ctrlKey === true && isPeekableAddress(act.target.ref, { anchor: act.target.anchor });
+    return gesture?.ctrlKey === true && isPeekableAddress(act.target.ref);
 }
 
 // The errand reuses the Channels surface's consult path exactly (channelactions.ts): post the question as a

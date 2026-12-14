@@ -904,7 +904,7 @@ export const jarvisMotion = {
     name: "jarvis-motion",
     surface: "jarvis",
     async arrange() {
-        return { id: `loose-end:cdp-motion:${Date.now()}` };
+        return { id: `notify:cdp-motion:${Date.now()}` };
     },
     async assert(h, ctx) {
         const steps = [];
@@ -1052,8 +1052,9 @@ export const jarvisMotion = {
                 mod.pushPetEvent({
                     id: ${JSON.stringify(ctx.id)} + ":" + n,
                     at: Date.now() + n,
-                    kind: "loose-end",
-                    text: "CDP motion probe " + n + " - untouched for 21 days",
+                    kind: "notify",
+                    level: "info",
+                    text: "CDP motion probe " + n,
                     sources: [{ ref: "task:cdp-motion-" + n, title: "CDP motion probe " + n, sourceType: "dossier" }],
                 });
             }
@@ -1107,7 +1108,7 @@ export const jarvisMotion = {
     async teardown(h) {
         await h.ev(`(() => {
             // the injected utterance advanced a PERSISTED watermark, so leaving it moved is a side
-            // effect on the user's own creature rather than a test (jarvis-volunteer's rule)
+            // effect on the user's own creature rather than a test
             document.querySelector('button[aria-label="Close Jarvis panel"]')?.click();
             // the injected gate is what put the peek in its busy shape; left behind it would follow the
             // user out of the run as a waiting item that nothing can answer

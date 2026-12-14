@@ -32,7 +32,7 @@ export type PeekFacts = { gone: boolean };
 
 export const peekFactsAtom = atom<PeekFacts | null>(null) as PrimitiveAtom<PeekFacts | null>;
 
-// Every field, so two peeks at one record with different anchors are different items.
+// Every field, so two peeks at one initiative with different chunks are different items.
 export function peekTargetKey(target: PeekTarget | null | undefined): string {
     if (target == null) {
         return "";

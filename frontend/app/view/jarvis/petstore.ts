@@ -85,8 +85,9 @@ export function setPetWatermark(mark: PetWatermark): void {
 }
 
 // Everything the creature could say, newest or oldest in any order — petvoice.ts orders them. This is
-// the seam every Voice source writes into: the launch resume narrative, volunteered utterances, notifies
-// and asks. A source with nothing to report pushes nothing, so silence is by construction, not a flag.
+// the seam every Voice source writes into: the launch resume narrative, notifies, asks, landed runs and
+// finished background agents. A source with nothing to report pushes nothing, so silence is by
+// construction, not a flag.
 export const PET_EVENTS_MAX = 50;
 export const petEventsAtom = atom<PetEvent[]>([]) as PrimitiveAtom<PetEvent[]>;
 
@@ -158,11 +159,6 @@ export function markPetSpoke(at: number): void {
     globalStore.set(petSpokeAtAtom, at);
 }
 
-// The decision a volunteered utterance pointed at, for decisionlog.tsx to scroll to and flash. A
-// decision has no surface of its own — decisionlog renders it inside its parent record's thread — so
-// navigation lands on the record and this names the card. Cleared by the consumer once honoured.
-export const pendingDecisionAnchorAtom = atom<string | null>(null) as PrimitiveAtom<string | null>;
-
 // What each act is doing right now, keyed by PetAct.id. Module-level because the peek unmounts and
 // remounts while the creature does not, so an outcome has to outlive the panel that showed it.
 //
@@ -207,8 +203,8 @@ export const petPeekDestAtom = atom<string | null>(null) as PrimitiveAtom<string
 // photographed at a chosen load without starting that many agents. Only the DEV hook below writes it.
 export const petWorkingOverrideAtom = atom<number | null>(null) as PrimitiveAtom<number | null>;
 
-// cdp drives inputs that are either too expensive to arrange through production (a volunteer judge) or
-// must be deterministic (the empty peek). This is compiled out of production builds.
+// cdp drives inputs that are either too expensive to arrange through production (a landed run) or must be
+// deterministic (the empty peek). This is compiled out of production builds.
 if (import.meta.env.DEV) {
     (globalThis as Record<string, unknown>).__wavePetStore = {
         pushPetEvent,

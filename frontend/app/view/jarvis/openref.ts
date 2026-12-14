@@ -17,7 +17,6 @@ import * as WOS from "@/app/store/wos";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import { joinRepoPath } from "@/util/paths";
-import { fireAndForget } from "@/util/util";
 import { showPane } from "../agents/agentpanes";
 import type { AgentsViewModel } from "../agents/agents";
 import { brainstormFilePath } from "../agents/brainstormmodel";
@@ -44,9 +43,8 @@ import { isCanvasSegment, parseAddress, type AddressHint, type OpenTarget } from
 import { chunkKey, pendingDeleteKeysAtom } from "./briefundo";
 import { effortDetailAtom, loadEffortDetail } from "./effortstore";
 import { openHubTab } from "./jarvisstore";
-import { loadRecordDetail, reloadRecordDetail } from "./jarvissubjectstore";
+import { loadRecordDetail } from "./jarvissubjectstore";
 import { clearLoadingPeek, settlePeek, startPeek, type PeekTarget } from "./peekstore";
-import { pendingDecisionAnchorAtom } from "./petstore";
 import { landOn, returnWhenClosed } from "./returnsurface";
 import { refreshTaskList, taskListAtom, tasksErrorAtom } from "./tasksstore";
 
@@ -811,15 +809,9 @@ async function loadRecord(target: RecordTarget, current: () => boolean): Promise
 }
 
 // A record's home is its tab in Hub's pane: it is the only place that writes a record's status. Detail is loaded
-// before the surface flips so the tab mounts on the record rather than on its own empty frame. An anchored open reads
-// fresh: the anchor can name a decision appended since the record was cached, which the cached detail would not hold.
+// before the surface flips so the tab mounts on the record rather than on its own empty frame.
 function selectRecord(model: AgentsViewModel, target: RecordTarget): OpenResult {
-    globalStore.set(pendingDecisionAnchorAtom, target.anchor ?? null);
-    if (target.anchor != null) {
-        fireAndForget(() => reloadRecordDetail(target.dossierId));
-    } else {
-        loadRecordDetail(target.dossierId);
-    }
+    loadRecordDetail(target.dossierId);
     return selectHubTab(model, { kind: "record", dossierId: target.dossierId });
 }
 

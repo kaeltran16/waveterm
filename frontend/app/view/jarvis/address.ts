@@ -10,7 +10,7 @@ export type OpenTarget =
     | { kind: "channel"; channelId: string; runId?: string }
     | { kind: "run"; runId: string }
     | { kind: "agent"; tabId: string }
-    | { kind: "record"; dossierId: string; anchor?: string }
+    | { kind: "record"; dossierId: string }
     // chunk: built in code only (a run row's chunk line, a parked chunk's waiting row); it lands on Plan, open there
     | { kind: "effort"; effortId: string; chunk?: string }
     // from and edit: built in code only. from: the agent whose pane a user note opens in (else the selected agent's);
@@ -29,11 +29,10 @@ export type OpenTarget =
 
 export type Unsupported = { kind: "unsupported"; message: string };
 
-// what a citation knows beyond its address: the source type, and the sub-object to land on within it. A
-// reveal from an agent's terminal also knows which agent asked, and where it was standing.
+// what a citation knows beyond its address: the source type. A reveal from an agent's terminal also knows
+// which agent asked, and where it was standing.
 export type AddressHint = {
     sourceType?: string;
-    anchor?: string;
     // show: the user asked to see the caller's canvas or brainstorm, so the reveal takes them to it
     caller?: { blockId: string; cwd: string; show?: boolean };
 };
@@ -54,7 +53,6 @@ export function parseAddress(address: string, hint?: AddressHint): OpenTarget | 
         return { kind: "unsupported", message: CANNOT_OPEN };
     }
     const [kind, id] = parts;
-    const anchor = hint?.anchor || undefined;
     switch (kind) {
         case "run":
             return { kind: "run", runId: id };
@@ -64,7 +62,7 @@ export function parseAddress(address: string, hint?: AddressHint): OpenTarget | 
         case "agent":
             return { kind: "agent", tabId: id };
         case "task":
-            return { kind: "record", dossierId: id, anchor };
+            return { kind: "record", dossierId: id };
         // memory: and vault:+memory still arrive from persisted turns and effort WorkRefs
         case "memnote":
         case "memory":

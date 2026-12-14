@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { eventFromResume, eventFromVolunteer } from "./petjoin";
+import { eventFromResume } from "./petjoin";
 
 describe("eventFromResume", () => {
     const card: ResumeCardData = {
@@ -39,99 +39,6 @@ describe("eventFromResume", () => {
         expect(eventFromResume(null)).toBeNull();
         expect(eventFromResume({ card: { ...card, summary: "   " } })).toBeNull();
         expect(eventFromResume({ card: { ...card, updated: 0 } })).toBeNull();
-    });
-});
-
-describe("eventFromVolunteer", () => {
-    const base: VolunteerData = {
-        class: "loose-end",
-        id: "loose-end:task-a:900",
-        at: 900,
-        title: "Finish the migration",
-        text: "untouched for 21 days",
-        sourcetype: "dossier",
-        ref: "task:task-a",
-    };
-
-    // volunteered knowledge points at exactly one thing, so its `sources` list has exactly one entry
-    it("maps a payload to an utterance carrying its one source", () => {
-        const ev = eventFromVolunteer(base);
-        expect(ev).not.toBeNull();
-        expect(ev!.kind).toBe("loose-end");
-        expect(ev!.at).toBe(900);
-        expect(ev!.text).toContain("Finish the migration");
-        expect(ev!.sources).toEqual([
-            {
-                ref: "task:task-a",
-                anchor: undefined,
-                title: "Finish the migration",
-                sourceType: "dossier",
-            },
-        ]);
-    });
-
-    it("carries an anchor through so a decision can name its card", () => {
-        const ev = eventFromVolunteer({ ...base, class: "connection", ref: "task:task-p", anchor: "dec-abc123" });
-        expect(ev!.sources?.[0].anchor).toBe("dec-abc123");
-    });
-
-    // a payload the backend could not address is still worth saying; it just grows no Open button
-    it("keeps an utterance with no ref but leaves it sourceless", () => {
-        const ev = eventFromVolunteer({ ...base, ref: "" });
-        expect(ev).not.toBeNull();
-        expect(ev!.sources).toBeUndefined();
-    });
-
-    it("rejects an unknown class rather than inventing a label", () => {
-        expect(eventFromVolunteer({ ...base, class: "made-up" })).toBeNull();
-    });
-
-    it("rejects a payload with no stable id or no timestamp", () => {
-        expect(eventFromVolunteer({ ...base, id: "" })).toBeNull();
-        expect(eventFromVolunteer({ ...base, at: 0 })).toBeNull();
-    });
-
-    it("rejects an empty payload rather than speaking a blank bubble", () => {
-        expect(eventFromVolunteer({ ...base, title: "  ", text: "  " })).toBeNull();
-        expect(eventFromVolunteer(null)).toBeNull();
-        expect(eventFromVolunteer(undefined)).toBeNull();
-    });
-
-    // the ledger register reports the state of your work, so its payload carries a run source
-    it("maps the ledger class to an utterance with a run source", () => {
-        const ev = eventFromVolunteer({
-            class: "ledger",
-            id: "shipped:run-1",
-            at: 900,
-            title: "shipped: ask bridge",
-            text: "landed, changed 12 files",
-            sourcetype: "run",
-            ref: "run:run-1",
-        });
-        expect(ev?.kind).toBe("ledger");
-        expect(ev?.text).toBe("shipped: ask bridge - landed, changed 12 files");
-        expect(ev?.sources?.[0].ref).toBe("run:run-1");
-    });
-
-    // the memory hygiene producer sends a title and no body; its ref lands on the Setup surface's Memory tab
-    it("maps the memory-hygiene class to an utterance with a memhygiene source", () => {
-        const ev = eventFromVolunteer({
-            class: "memory-hygiene",
-            id: "memory-hygiene:waveterm:900",
-            at: 900,
-            title: "waveterm's memory has 3 changes to review",
-            text: "",
-            sourcetype: "memhygiene",
-            ref: "memhygiene:waveterm",
-        });
-        expect(ev?.kind).toBe("memory-hygiene");
-        expect(ev?.text).toBe("waveterm's memory has 3 changes to review");
-        expect(ev?.sources?.[0]).toEqual({
-            ref: "memhygiene:waveterm",
-            anchor: undefined,
-            title: "waveterm's memory has 3 changes to review",
-            sourceType: "memhygiene",
-        });
     });
 });
 

@@ -14,6 +14,29 @@ where it would plug in, and how to pick it back up. Append new entries at the to
 > with no trigger moved to "Declined 2026-10-16" below, and history paragraphs were cut to their recovery
 > lines. The full pre-prune text of every entry: `git show db067efe:docs/deferred.md`.
 
+## Jarvis volunteer voice: retired (2026-12-14)
+
+The creature no longer speaks unprompted. Removed: the `pkg/jarvisvolunteer` package (gate, judge, ledger and
+the connection, loose-end and memory-hygiene candidates), its run-created, run-rest and hourly triggers, the
+`jarvis:volunteer` event with `baseds.VolunteerData`, the pet's volunteer source, the decision-anchor path
+(`wsh ui reveal --anchor`, the record tab's forced-open log and flash) and the "Relevant past decisions" view.
+The `memhygiene:<project>` reveal address stays: it opens the Setup memory row.
+
+**Revive when** the owner wants the creature to volunteer again. Everything is at `031f44586`:
+
+- Package: `git show 031f44586:pkg/jarvisvolunteer/volunteer.go` (the other files sit beside it; list them with
+  `git ls-tree -r --name-only 031f44586 pkg/jarvisvolunteer`).
+- Triggers: `git show 4d7c1870c` (the diff that removed them from `cmd/server/main-server.go`,
+  `pkg/agentobserve/entrypoint.go` and `pkg/wshrpc/wshserver/wshserver_runs.go`).
+- Event and payload: `git show 031f44586:pkg/baseds/baseds.go` (`VolunteerData`), `pkg/wps/wpstypes.go`
+  (`Event_JarvisVolunteer`), `pkg/tsgen/tsgenevent.go` (its mapping).
+- Pet source: `git show 031f44586:frontend/app/view/jarvis/petjoin.ts` (`eventFromVolunteer`) and
+  `petsources.tsx` beside it (the subscription and history backlog).
+- Decision anchor: `git show 031f44586:cmd/wsh/cmd/wshcmd-ui.go` (`--anchor`), `pkg/wshrpc/wshrpctypes_ui.go`
+  (`CommandUiRevealData.Anchor`), `frontend/app/view/jarvis/openref.ts` and `decisionlog.tsx`.
+- Relevant decisions view: `git show 031f44586:frontend/app/view/agents/ambientviews.tsx`
+  (`RelevantDecisions`) and `ambient.ts` (`decisionsFor`).
+
 ## Performance audit leftovers: measured, not fixed (deferred 2026-12-01)
 
 `effort:b1f06124-6a3c-4c80-90dc-bf78866d4dd6` measured each of these in the packaged app and left them alone:

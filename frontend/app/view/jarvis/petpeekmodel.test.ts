@@ -144,7 +144,7 @@ describe("dedupeUpdates — report each thing once", () => {
     });
 
     it("keeps a non-ask update that carries the ref of a queued ask", () => {
-        const sameRef: PetEvent = { id: "connection:2", at: 3, kind: "connection", text: "A link.", ref: "block:b1" };
+        const sameRef: PetEvent = { id: "notify:2", at: 3, kind: "notify", text: "A link.", ref: "block:b1" };
         expect(dedupeUpdates([sameRef], [ASK])).toEqual([sameRef]);
     });
 
@@ -157,7 +157,7 @@ describe("dedupeUpdates — report each thing once", () => {
     it("leaves every other kind of update alone", () => {
         const events: PetEvent[] = [
             sweep,
-            { id: "connection:1", at: 3, kind: "connection", text: "This ties to the parser work." },
+            { id: "notify:1", at: 3, kind: "notify", text: "This ties to the parser work." },
         ];
         expect(dedupeUpdates(events, [ASK, GATE])).toEqual(events);
     });
@@ -330,11 +330,11 @@ describe("what the hub peeks", () => {
     it("an update peeks its first source", () => {
         const event = {
             sources: [
-                { ref: "task:d1", anchor: "dec-2", title: "the record", sourceType: "dossier" },
+                { ref: "task:d1", title: "the record", sourceType: "dossier" },
                 { ref: "run:r1", title: "the run", sourceType: "run" },
             ],
         };
-        expect(eventPeekTarget(event)).toEqual({ kind: "oref", ref: "task:d1", anchor: "dec-2" });
+        expect(eventPeekTarget(event)).toEqual({ kind: "oref", ref: "task:d1" });
     });
 
     it("an update with no source is not peekable", () => {

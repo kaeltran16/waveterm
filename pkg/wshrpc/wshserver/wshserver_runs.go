@@ -21,7 +21,6 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/jarviscapture"
 	"github.com/wavetermdev/waveterm/pkg/jarviscontinuity"
 	"github.com/wavetermdev/waveterm/pkg/jarvisstate"
-	"github.com/wavetermdev/waveterm/pkg/jarvisvolunteer"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/runroute"
@@ -188,12 +187,6 @@ func sealDoneRunEvidence(channelId, runId string) {
 			"files": len(run.Evidence.Files), "addtotal": run.Evidence.AddTotal, "deltotal": run.Evidence.DelTotal,
 		})
 	}
-	// the connection producer stamps its candidate from the run's CompletedTs, which the UpdateRun above
-	// is what makes durable. Triggering at the rest transition instead would race this seal and always
-	// read an unstamped run. Detached: the judge is a headless CLI process.
-	jarvisvolunteer.EvaluateAsync(jarvisvolunteer.Trigger{
-		Kind: jarvisvolunteer.TriggerRunRest, ChannelID: channelId, RunID: runId,
-	})
 }
 
 // refuseBusyChunk refuses a run on a chunk another run is still working: two would build the chunk twice and land
@@ -691,10 +684,6 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 	if err := jarviscapture.CaptureRunDispatch(ctx, &run); err != nil {
 		log.Printf("CreateRun: capturing dossier failed (non-fatal): %v", err)
 	}
-	// detached: the volunteer judge is a headless CLI process
-	jarvisvolunteer.EvaluateAsync(jarvisvolunteer.Trigger{
-		Kind: jarvisvolunteer.TriggerRunCreated, ChannelID: data.ChannelId, RunID: run.ID,
-	})
 	switch {
 	case data.PlanPath != "":
 		// the engine starts on the plan now; the lead comes at the first judgment event (spec §1, G5)

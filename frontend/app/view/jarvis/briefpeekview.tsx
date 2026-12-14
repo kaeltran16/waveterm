@@ -13,7 +13,6 @@ import { changeFlashClass, MOTION } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { Skeleton, SkeletonLine } from "@/app/element/skeleton";
 import { ViewSwap } from "@/app/element/viewswap";
-import { globalStore } from "@/app/store/jotaiStore";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { channelMessagesAtom, channelsAtom } from "@/app/view/agents/channelsstore";
 import { harnessesAtom } from "@/app/view/agents/harnessstore";
@@ -23,13 +22,7 @@ import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { Check, ChevronDown, ChevronUp, Waypoints } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import {
-    buildRecordPeek,
-    decisionsOpenOnMount,
-    statusConfirmCopy,
-    type PeekRunRow,
-    type PeekStatusRow,
-} from "./briefpeek";
+import { buildRecordPeek, statusConfirmCopy, type PeekRunRow, type PeekStatusRow } from "./briefpeek";
 import { BODY_LINK, MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { DecisionLog } from "./decisionlog";
 import { fleetForRecord } from "./fleetscope";
@@ -42,7 +35,6 @@ import {
 } from "./jarvissubjectstore";
 import { openAddress } from "./openref";
 import { closePeek } from "./peekstore";
-import { pendingDecisionAnchorAtom } from "./petstore";
 import { setDossierStatus } from "./recordactions";
 
 // Same vocabulary and same tones as taskdetail.tsx's chip, on purpose: the status is the one field scanned
@@ -262,7 +254,6 @@ export function RecordPeekBody({
     const messagesByChannel = useAtomValue(channelMessagesAtom);
     const agents = useAtomValue(model.agentsAtom);
     const harnesses = useAtomValue(harnessesAtom);
-    const anchor = useAtomValue(pendingDecisionAnchorAtom);
     const [asking, setAsking] = useState<string | null>(null);
     const [objectiveOpen, setObjectiveOpen] = useState(false);
     const [decisionsOpen, setDecisionsOpen] = useState(false);
@@ -286,28 +277,12 @@ export function RecordPeekBody({
         setAsking(null);
         setObjectiveOpen(false);
         setDecisionsOpen(false);
-        // leaving the record drops an anchor on one of its decisions, so it does not flash on the next opening.
-        // Only its own: openref sets the next record's anchor before switching to it.
-        return () => {
-            const leaving = globalStore.get(recordDetailAtom)[recordId]?.decisions ?? [];
-            if (decisionsOpenOnMount(globalStore.get(pendingDecisionAnchorAtom), leaving)) {
-                globalStore.set(pendingDecisionAnchorAtom, null);
-            }
-        };
     }, [recordId]);
 
     const detail = details[recordId];
     const decisions = detail?.decisions;
-    // declared after the reset above, so a record opened onto an anchor resets and then opens its log
-    useEffect(() => {
-        if (decisionsOpenOnMount(anchor, decisions ?? [])) {
-            setDecisionsOpen(true);
-        }
-    }, [anchor, decisions]);
-
-    // the log opens below the runs, so opening it from the footer brings it into sight. Not done for an anchored
-    // open: the anchored card scrolls itself into view. Once the reveal has grown it: scrolled to mid-reveal, only
-    // the log's first rows would come into sight.
+    // the log opens below the runs, so opening it from the footer brings it into sight. Once the reveal has grown
+    // it: scrolled to mid-reveal, only the log's first rows would come into sight.
     const toggleDecisions = () => {
         const opening = !decisionsOpen;
         setDecisionsOpen(opening);
