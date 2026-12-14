@@ -110,6 +110,9 @@ func encodeSingleQuestion(q baseds.AgentAskQuestion, a baseds.AgentAnswerItem) [
 		if previewLayout(q) {
 			return chatThenPromptKeys(len(q.Options), a.Text)
 		}
+		if q.MultiSelect {
+			return multiFreeTextKeys(len(q.Options), a.Text)
+		}
 		return freeTextKeys(len(q.Options), a.Text)
 	}
 	if q.MultiSelect {
@@ -157,6 +160,13 @@ func freeTextKeys(nOpts int, text string) [][]byte {
 	keys = append(keys, typeBytes(text)...)
 	keys = append(keys, []byte{enter}) // type-then-Enter submits directly
 	return keys
+}
+
+// multiFreeTextKeys types into a multi-select's "Type something" row, where enter only checks the row and moves the
+// highlight to the row under the list (Submit alone, Next in a batch), so a second enter is what submits or advances.
+// Verified live against CC v2.1.346 (2026-12-14): one enter left the picker open.
+func multiFreeTextKeys(nOpts int, text string) [][]byte {
+	return append(freeTextKeys(nOpts, text), []byte{enter})
 }
 
 // proseTextKeys types a prose answer verbatim into the block terminal: no picker exists
@@ -260,19 +270,20 @@ func encodeMultiSelect(q baseds.AgentAskQuestion, sel []int) [][]byte {
 // "Ready to submit your answers?" review defaulting to "Submit answers" -> the final enter confirms
 // it. Verified live against CC v2.1.205 (2026-07-09) with a PTY harness driving both trailing types.
 //
-// A free-text tab types into its "Type something" row, then Enter — which, like a single-select,
-// confirms the text AND auto-advances to the next tab (not Tab). Verified live against CC v2.1.206
-// (2026-07-10) for [select][free-text] and [free-text][select] batches.
+// A single-select free-text tab types into its "Type something" row, then Enter — which, like a
+// single-select, confirms the text AND auto-advances to the next tab (not Tab). Verified live against CC
+// v2.1.206 (2026-07-10) for [select][free-text] and [free-text][select] batches. A multi-select's typed
+// row takes a second Enter on Next (multiFreeTextKeys).
 func encodeMultiQuestion(questions []baseds.AgentAskQuestion, answers []baseds.AgentAnswerItem) [][]byte {
 	var keys [][]byte
 	for i, q := range questions {
 		a := answers[i]
+		if a.Text != "" && q.MultiSelect {
+			keys = append(keys, multiFreeTextKeys(len(q.Options), a.Text)...)
+			continue
+		}
 		if a.Text != "" {
-			for d := 0; d < len(q.Options); d++ {
-				keys = append(keys, downArrow) // -> "Type something" (index len(options))
-			}
-			keys = append(keys, typeBytes(a.Text)...)
-			keys = append(keys, []byte{enter}) // Enter confirms the text AND auto-advances (like single-select)
+			keys = append(keys, freeTextKeys(len(q.Options), a.Text)...) // Enter confirms the text AND auto-advances
 			continue
 		}
 		if q.MultiSelect {

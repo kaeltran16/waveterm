@@ -365,7 +365,8 @@ func TestEncodeFreeTextToPreviewQuestionChatsThenTypesAPrompt(t *testing.T) {
 	}
 }
 
-// a multi-select question never takes the preview layout, so its free text keeps the "Type something" row
+// a multi-select question never takes the preview layout, so its free text keeps the "Type something" row. Enter on that
+// row only checks it and moves to Submit, so a second Enter submits (CC v2.1.346: one Enter left the picker open).
 func TestEncodeFreeTextToMultiSelectWithPreviewKeepsTheTextRow(t *testing.T) {
 	qs := withPreview(singleSelect(2))
 	qs[0].MultiSelect = true
@@ -373,8 +374,34 @@ func TestEncodeFreeTextToMultiSelectWithPreviewKeepsTheTextRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !keysEqual(got, freeTextKeys(2, "hi")) {
-		t.Fatalf("got %v, want the Type-something keys", got)
+	down := []byte{0x1b, '[', 'B'}
+	want := [][]byte{down, down, {'h'}, {'i'}, {'\r'}, {'\r'}}
+	if !keysEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// [multi free-text][select] (CC v2.1.346): in a multi-select tab Enter on the typed row only checks it and moves to Next,
+// and a second Enter advances; one Enter left Q2's keys typing into Q1's row
+func TestEncodeMultiQuestionMultiSelectFreeTextThenSelect(t *testing.T) {
+	got, err := EncodeAnswer(
+		[]baseds.AgentAskQuestion{qn(2, true), qn(2, false)},
+		[]baseds.AgentAnswerItem{{Text: "hi"}, item(1)},
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	down := []byte{0x1b, '[', 'B'}
+	want := [][]byte{
+		down, down, // Q1: -> "Type something" (idx 2)
+		{'h'}, {'i'},
+		{'\r'},       // check the typed row, cursor to Next
+		{'\r'},       // Next: advance to Q2
+		down, {'\r'}, // Q2 idx1
+		{'\r'}, // Submit confirm
+	}
+	if !keysEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
