@@ -24,7 +24,6 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/filestore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
-	"github.com/wavetermdev/waveterm/pkg/jarvisvolunteer"
 	"github.com/wavetermdev/waveterm/pkg/jobs"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/memhygiene"
@@ -438,7 +437,6 @@ func main() {
 	blockcontroller.InitBlockController()
 	agentworker.StartIdleSweep(context.Background()) // a snapshot app's workers in its scratch dir stop the same way
 	if !snapshot {
-		jarvisvolunteer.StartLooseEndSweep(context.Background())
 		memhygiene.StartSweep(context.Background())
 		go usageKeepLoop()
 	}
