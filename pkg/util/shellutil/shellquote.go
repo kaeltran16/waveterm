@@ -6,6 +6,7 @@ package shellutil
 import (
 	"log"
 	"regexp"
+	"strings"
 )
 
 const (
@@ -89,24 +90,26 @@ func HardQuotePowerShell(s string) string {
 		return ""
 	}
 
-	buf := make([]byte, 0, len(s)+5)
-	buf = append(buf, '"')
+	var buf strings.Builder
+	buf.Grow(len(s) + 5)
+	buf.WriteByte('"')
 
-	for i := 0; i < len(s); i++ {
-		c := s[i]
+	for _, c := range s {
 		// In PowerShell, backtick (`) is the escape character
 		switch c {
-		case '"', '`', '$':
-			buf = append(buf, '`', c)
+		// powershell also ends a double-quoted string on the typographic double quotes
+		case '"', '`', '$', '“', '”', '„':
+			buf.WriteByte('`')
+			buf.WriteRune(c)
 		case '\n':
-			buf = append(buf, '`', 'n') // PowerShell uses `n for newline
+			buf.WriteString("`n") // PowerShell uses `n for newline
 		default:
-			buf = append(buf, c)
+			buf.WriteRune(c)
 		}
 	}
 
-	buf = append(buf, '"')
-	return string(buf)
+	buf.WriteByte('"')
+	return buf.String()
 }
 
 func checkQuoteSize(s string) bool {

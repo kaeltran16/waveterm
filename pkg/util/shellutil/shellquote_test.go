@@ -105,6 +105,8 @@ func TestHardQuotePowerShell(t *testing.T) {
 		{name: "dollar escaped", input: "$HOME", want: "\"`$HOME\""},
 		{name: "double quote escaped", input: `say "hi"`, want: "\"say `\"hi`\"\""},
 		{name: "backtick escaped", input: "a`b", want: "\"a``b\""},
+		// a typographic quote in an upstream report ended the string early and killed every worker launch
+		{name: "typographic double quotes escaped", input: "“<t>” „", want: "\"`“<t>`” `„\""},
 		{name: "empty", input: "", want: `""`},
 	}
 	for _, tt := range tests {
