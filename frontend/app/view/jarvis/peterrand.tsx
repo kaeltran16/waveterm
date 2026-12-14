@@ -11,8 +11,9 @@
 // petPeekDestAtom. It states where the reply lands exactly once: the old footer said it three times ("No
 // channel selected", "Select a channel to ask Jarvis", "No destination") inside a 90px band.
 
+import { AnchoredMenuPanel, MenuRadioRow, useAnchoredMenu } from "@/app/element/anchoredmenu";
 import { useSettle } from "@/app/element/motionhooks";
-import { composerReveal, viewFade } from "@/app/element/motiontokens";
+import { composerReveal, turnTransition, viewFade } from "@/app/element/motiontokens";
 import { globalStore } from "@/app/store/jotaiStore";
 import { HarnessPicker } from "@/app/view/agents/harnesspicker";
 import { harnessPreferenceAtom, harnessesAtom } from "@/app/view/agents/harnessstore";
@@ -21,7 +22,7 @@ import { channelProjectLabel } from "@/app/view/agents/projectlabel";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { cn, fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
-import { X } from "lucide-react";
+import { ChevronDown, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useState } from "react";
 import { sendErrand } from "./petactrun";
@@ -47,7 +48,7 @@ function ErrandReply({ errand }: { errand: PetErrandState }) {
             animate="animate"
             exit="exit"
             className={cn(
-                "relative overflow-hidden rounded-[8px] border border-border bg-surface px-[9px] py-[7px]",
+                "relative mb-2 overflow-hidden rounded-[8px] border border-border bg-surface px-[9px] py-[7px]",
                 settling && "animate-[settle_0.5s_ease-out] motion-reduce:animate-none"
             )}
         >
@@ -104,7 +105,6 @@ export function PetErrand({
     const errand = useAtomValue(petErrandAtom);
     const pref = useAtomValue(harnessPreferenceAtom);
     const harnesses = useAtomValue(harnessesAtom);
-    const projects = useAtomValue(projectsAtom);
     const [draft, setDraft] = useState("");
 
     const busy = errand?.status === "streaming";
@@ -119,14 +119,6 @@ export function PetErrand({
     const options = channels ?? [];
     const placeholder =
         dest == null ? "No project to send to yet" : busy ? "Jarvis is thinking" : "Ask Jarvis anything";
-    // only a reason that BLOCKS a ready draft earns a line. An empty draft and a missing destination are
-    // both already visible — the field is empty, the picker says where — and the harness chip already
-    // reads "saving", so they render nothing.
-    const blocker =
-        state.reason != null &&
-        !["empty draft", "no channel active", "busy", "saving harness preference…"].includes(state.reason)
-            ? state.reason
-            : null;
 
     const send = () => {
         const prompt = draft.trim();
@@ -138,17 +130,27 @@ export function PetErrand({
     };
 
     return (
-        <div data-pet-composer className="flex flex-none flex-col gap-1.5 border-t border-border p-2.5">
+        <div data-pet-composer className="flex flex-none flex-col border-t border-border p-2.5">
             {/* initial={false}: opening the peek on a standing reply shows it, only a new ask reveals one */}
             <AnimatePresence initial={false}>
                 {errand != null ? <ErrandReply key="reply" errand={errand} /> : null}
             </AnimatePresence>
 
-            {/* Two rows, by frequency rather than by symmetry. Typing happens constantly; the harness and
-                the destination are picked once and then left alone. Sharing one row made the three compete
-                for a 420px panel, and the field you use every time lost — it kept ~130px while a channel
-                name like "git-compare-parity-81920" truncated to "#git-compa" anyway. The design drew them
-                on one row against a 10-character "#wave-core", which real per-task names do not resemble. */}
+            {/* One sentence above the field rather than a row of controls below it: who answers and where the
+                reply lands are picked once and left alone, so they read as a caption of the field, not as
+                controls competing with it for the row. pl-[6px] plus the first span's pl-[5px] puts the
+                caption's text on the field's text (10px padding + 1px border). */}
+            <div
+                data-pet-errand-line
+                className="mb-[5px] flex min-h-5 flex-wrap items-center gap-[2px] pl-[6px] text-[11px] text-muted"
+            >
+                <span className="pl-[5px]">Answered by</span>
+                <HarnessPicker operation="consult" placement="top-start" />
+                {options.length > 0 && dest != null ? (
+                    <DestinationMenu dest={dest} channels={options} onPick={onPick} />
+                ) : null}
+            </div>
+
             <div className="flex items-center gap-1.5">
                 <input
                     data-pet-errand-input
@@ -174,35 +176,83 @@ export function PetErrand({
                     Ask
                 </button>
             </div>
-
-            <div className="flex min-w-0 items-center gap-1.5">
-                <HarnessPicker operation="consult" placement="top-start" />
-                {options.length > 0 ? (
-                    <select
-                        data-pet-errand-dest
-                        aria-label="Where the reply lands"
-                        // still titled: the longest per-task names outrun even a full row
-                        title={dest != null ? `Reply lands in ${channelProjectLabel(dest, projects)}` : undefined}
-                        value={dest?.oid ?? ""}
-                        onChange={(event) => onPick(event.target.value)}
-                        className="h-6 min-w-0 max-w-[240px] flex-none truncate rounded-[7px] border border-border bg-surface px-2 font-mono text-[10.5px] text-ink-mid hover:border-edge-mid hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-                    >
-                        {/* no "→" glyph: the project name already reads as a destination and the arrow
-                            only costs width */}
-                        {options.map((channel) => (
-                            <option key={channel.oid} value={channel.oid}>
-                                {channelProjectLabel(channel, projects)}
-                            </option>
-                        ))}
-                    </select>
-                ) : null}
-                {blocker != null ? (
-                    <span className="flex min-w-0 flex-1 items-center gap-[5px] text-[10.5px] text-warning-soft">
-                        <span className="h-[5px] w-[5px] flex-none rounded-full bg-warning" />
-                        <span className="truncate">{blocker}</span>
-                    </span>
-                ) : null}
-            </div>
         </div>
+    );
+}
+
+// The caption's destination half. One nowrap piece, so a narrow popup wraps "· reply lands in <project>"
+// to its own line whole instead of stranding the project name; the name cuts at 150px and the title and
+// the menu rows hold it in full, since per-task names run long.
+function DestinationMenu({
+    dest,
+    channels,
+    onPick,
+}: {
+    dest: Channel;
+    channels: Channel[];
+    onPick: (oid: string) => void;
+}) {
+    const projects = useAtomValue(projectsAtom);
+    const checked = channels.findIndex((channel) => channel.oid === dest.oid);
+    const menu = useAnchoredMenu("top-end", checked < 0 ? null : checked);
+    const name = channelProjectLabel(dest, projects);
+
+    return (
+        <span className="inline-flex min-w-0 items-center gap-[2px] whitespace-nowrap">
+            <span>· reply lands in</span>
+            <button
+                ref={menu.setTrigger}
+                {...menu.getTriggerProps()}
+                type="button"
+                data-pet-errand-dest
+                title={`Reply lands in ${name}`}
+                aria-label={`Where the reply lands: ${name}`}
+                className={cn(
+                    "inline-flex h-5 min-w-0 max-w-[150px] cursor-pointer items-center gap-1 rounded-[5px] px-[5px] font-mono text-[10.5px] font-semibold",
+                    "hover:bg-surface-hover hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+                    menu.open ? "bg-surface-hover text-primary" : "text-secondary"
+                )}
+            >
+                <span className="min-w-0 truncate">{name}</span>
+                <ChevronDown
+                    aria-hidden="true"
+                    size={10}
+                    strokeWidth={2.4}
+                    style={turnTransition}
+                    className={cn(
+                        "flex-none text-muted transition-transform motion-reduce:transition-none",
+                        menu.open && "rotate-180"
+                    )}
+                />
+            </button>
+            <AnchoredMenuPanel menu={menu} label="Reply lands in" className="w-[240px]">
+                <div className="max-h-[168px] overflow-y-auto">
+                    {channels.map((channel, index) => {
+                        const label = channelProjectLabel(channel, projects);
+                        const selected = index === checked;
+                        return (
+                            <MenuRadioRow
+                                key={channel.oid}
+                                menu={menu}
+                                index={index}
+                                checked={selected}
+                                onPick={() => onPick(channel.oid)}
+                                title={label}
+                                className="items-center gap-2 py-[7px]"
+                            >
+                                <span
+                                    className={cn(
+                                        "min-w-0 flex-1 truncate font-mono text-[11.5px] font-semibold",
+                                        selected ? "text-accent" : "text-primary"
+                                    )}
+                                >
+                                    {label}
+                                </span>
+                            </MenuRadioRow>
+                        );
+                    })}
+                </div>
+            </AnchoredMenuPanel>
+        </span>
     );
 }

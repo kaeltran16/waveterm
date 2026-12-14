@@ -11,6 +11,7 @@
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { attentionAtom } from "@/app/view/agents/attentionstore";
+import { harnessPreferenceAtom, type HarnessPreferenceState } from "@/app/view/agents/harnessstore";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { PetActState } from "./petacts";
 import { unreadAfterLeaving, type PetEvent, type PetWatermark } from "./petvoice";
@@ -226,5 +227,8 @@ if (import.meta.env.DEV) {
         // a reply in each status without a live consult behind it
         setErrand: (errand: PetErrand | null) => globalStore.set(petErrandAtom, errand),
         setWorking: (n: number | null) => globalStore.set(petWorkingOverrideAtom, n ?? null),
+        // the composer's "no harness" and "saving" faces without a config write; nothing re-reads the setting
+        // until the next boot, so the scenario restores by reload
+        setHarnessPreference: (state: HarnessPreferenceState) => globalStore.set(harnessPreferenceAtom, state),
     };
 }
