@@ -62,9 +62,14 @@ line and draw. Never re-ask what an answer or the chat settled.
 4. On feedback, read the files you will change, edit them in place, and go back to step 2. Small
    requested changes stay small.
    - When the user picks an option, delete the boards they passed over (their files and
-     `canvas.json` entries) and name them in one line, so the canvas shows only the pick. Then add
-     a row that develops it: its states and hard cases (empty, the largest real data, a narrow
-     window) and, where it helps, a clickable prototype.
+     `canvas.json` entries) and name them in one line, so the canvas shows only the pick. Then
+     polish the pick in the same turn, from the files, without rendering: one filled primary
+     action and quieter secondary ones; alignment and spacing matched to the neighbouring UI and
+     the app's existing components of the same kind; drop marks that carry nothing, merge
+     repeated entries and fold long lists; the longest real text and largest real counts. List
+     what the pass changed under "Polish". Then add a row that develops it: its states and hard
+     cases (empty, the largest real data, a narrow window) and, where it helps, a clickable
+     prototype.
    - On a vague rejection ("boring", "generic", "not it"), say in one line which axis the redraw
      changes: content, layout, treatment or density. Unsure which, ask that one question, with
      those axes as its options.
