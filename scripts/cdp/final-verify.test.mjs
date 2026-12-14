@@ -63,6 +63,9 @@ const NO_OUT_CHILD_MS = 60_000;
 // a stage that waits for a build slot waits out the whole other stage, so it needs two stages' time, which ran past
 // 30 s under a full vitest run on a loaded machine. a passing child exits as soon as its stage ends
 const TWO_STAGE_CHILD_MS = 60_000;
+// boot budget for a fake dev app that exits on its own: the wait ends at the fake's exit, so this only bounds a start
+// slowed by a loaded machine (3 s once ran out under a full vitest run). stays under run's 30 s default kill
+const EXITING_FAKE_BOOT_MS = "20000";
 
 // spawn the real CLI: the engine only sees the exit code and the last stdout line. Never in this process's cwd: the
 // CLI unlinks the build junctions in its cwd, which in a run tree are the ones Setup made for the merged result's build
@@ -199,7 +202,7 @@ fs.writeFileSync(path.join(data, "waveapp.log"), "boot log");
                     ...process.env,
                     LOCALAPPDATA: join(dir, "localappdata"),
                     ARC_FINAL_OUT: out,
-                    ARC_FINAL_BOOT_MS: "3000",
+                    ARC_FINAL_BOOT_MS: EXITING_FAKE_BOOT_MS,
                     ARC_FINAL_DEV_CMD: `node "${fakeDev}"`,
                     ARC_FINAL_VITE_PORT: String(heldPort),
                 },
@@ -255,7 +258,7 @@ fs.writeFileSync(${JSON.stringify(envFile)}, JSON.stringify({ dir: c ?? null, st
                 ...callerEnv,
                 LOCALAPPDATA: join(dir, "localappdata"),
                 ARC_FINAL_OUT: join(dir, "out"),
-                ARC_FINAL_BOOT_MS: "3000",
+                ARC_FINAL_BOOT_MS: EXITING_FAKE_BOOT_MS,
                 ARC_FINAL_DEV_CMD: `node "${fakeDev}"`,
                 ARC_FINAL_VITE_PORT: String(await freePort()),
             },
@@ -329,8 +332,7 @@ setTimeout(() => fs.appendFileSync(${JSON.stringify(logFile)}, "end\\n"), ${hold
             ...process.env,
             LOCALAPPDATA: join(dir, "localappdata"),
             ARC_FINAL_OUT: join(dir, name),
-            // the fake exits on its own after holdMs, so this only bounds a start slowed by a loaded machine
-            ARC_FINAL_BOOT_MS: "20000",
+            ARC_FINAL_BOOT_MS: EXITING_FAKE_BOOT_MS,
             ARC_FINAL_DEV_CMD: `node "${fakeDev}"`,
         };
     }

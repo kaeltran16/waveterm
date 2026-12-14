@@ -66,6 +66,10 @@ const AutonomousOnWake = "wake: approvals for this run are now autonomous and th
 // AutonomousOffWake tells a running lead its run is back to asking the human.
 const AutonomousOffWake = "wake: approvals for this run are back to Ask me: from your next decision, put the decisions these rules give the human to the human again; calls you already made stand."
 
+// planBatchStep targets the planning phase's cost, mostly exploration turns at ~1.09 tool calls each; held for a
+// keep/revert measure (spec docs/superpowers/specs/2026-12-14-midtask-checkin-design.md, docs/open-issues.md).
+const planBatchStep = "Explore in batches: put the reads and searches that don't depend on each other in one turn, since every turn re-reads the whole context; read everything the plan touches all the same. "
+
 // planCallersStep is the plan step round-1 plan reviews most often fail without: a task changed a signature and a
 // caller or test it breaks was on no task's Files line, so Check failed (runs 9eb0edaa, cad1a593, 5638249e and more).
 const planCallersStep = "Before you submit, for every symbol whose signature, type shape or name a task changes, grep its references across the repo, tests and `scripts/` included, and put each file that must change on that task's Files line. "
@@ -93,7 +97,7 @@ func writePlan(planSkill string) string {
 	if EffectivePlanSkill(planSkill) == PlanSkill_Plan {
 		step = writePlanPlan
 	}
-	return step + planWidthStep + planCallersStep + planShortStep + planNoCommitStep
+	return step + planWidthStep + planBatchStep + planCallersStep + planShortStep + planNoCommitStep
 }
 
 // writePlanAndSubmit is the plan step and its submit. spec is the `--spec` argument, a placeholder or the run's
