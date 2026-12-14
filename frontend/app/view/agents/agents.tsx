@@ -13,6 +13,7 @@ import {
     liveWindowAgents,
     mergePendingLaunches,
     nextAskAfterAnswer,
+    nextUnansweredQuestion,
     providerPlanUsage,
     rateLimitHarness,
     toggleSelection,
@@ -269,6 +270,24 @@ export class AgentsViewModel implements ViewModel {
         const prev = globalStore.get(this.answerSelAtom);
         globalStore.set(this.answerSelAtom, { ...prev, [agentId]: toggleSelection(prev[agentId] ?? {}, qi, oi, multi) });
         this.setAnswerText(agentId, qi, ""); // selecting an option clears this question's free text (exclusive)
+    }
+
+    // A typed answer to question qi from outside the ask card (the Rendered message box): it fills the question's field,
+    // then moves to the next unanswered question or sends, as Enter in the card's own field does
+    answerAskText(agentId: string, qi: number, text: string) {
+        this.setAnswerText(agentId, qi, text);
+        const agent = globalStore.get(this.agentsAtom).find((a) => a.id === agentId);
+        const next = nextUnansweredQuestion(
+            agent?.ask?.questions ?? [],
+            globalStore.get(this.answerSelAtom)[agentId] ?? {},
+            globalStore.get(this.answerTextAtom)[agentId] ?? {},
+            qi
+        );
+        if (next === -1) {
+            this.submitAnswer(agentId);
+        } else {
+            globalStore.set(this.answerTabAtom, (prev) => ({ ...prev, [agentId]: next }));
+        }
     }
 
     // Set the free text for one question. Typing (non-empty) clears any selected option for that

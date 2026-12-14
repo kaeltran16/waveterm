@@ -590,7 +590,7 @@ export const renderedPi = {
             return [ok, { typed: typed.ok, queued, menu, esc: esc.ok, early, ordered, enters, cleared, input: JSON.stringify(after.text.slice(-40)) }];
         });
 
-        await step("rendered-pi: an ask raised for P's block docks as the card in its column, and the box's notice names Pi", async () => {
+        await step("rendered-pi: an ask raised for P's block docks as the card in its column, and the box says a typed line answers Pi's question", async () => {
             const rtn = await h.rpc("ask", { oref, questions: [ASK_QUESTION] });
             ctx.askRaised = true;
             // the fixture roster stands in for the live one, so the ask is put on P the way the live roster does it
@@ -617,7 +617,7 @@ export const renderedPi = {
                 return {
                     inColumn: ask != null && ask.parentElement === col,
                     question: flat(ask).includes(${JSON.stringify(ASK_QUESTION.question)}),
-                    notice: flat(${RV}?.querySelector("[data-rendered-composer] [data-composer-notice]")),
+                    answers: flat(${RV}?.querySelector("[data-rendered-composer] [data-composer-answers]")),
                     sendDisabled: ${RV}?.querySelector("[data-rendered-composer] [data-composer-send]")?.disabled ?? null,
                 };
             })()`);
@@ -629,9 +629,8 @@ export const renderedPi = {
                 docked &&
                 card.inColumn &&
                 card.question &&
-                card.sendDisabled === true &&
-                card.notice.includes("Pi") &&
-                !card.notice.includes("Claude");
+                card.sendDisabled === false &&
+                card.answers === "Answers Pi's question";
             return [ok, { patched, docked, card }];
         });
         return steps;

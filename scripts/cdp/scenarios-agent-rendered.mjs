@@ -1156,7 +1156,7 @@ export default function (_kit) {
                     );
                 };
                 const ASK = `${RV}?.querySelector("[data-rendered-ask]")`;
-                await step("rendered: Asking — the card sits in the column under Needs your input; 2 answers it; Send is disabled with the notice", async () => {
+                await step("rendered: Asking — the card sits in the column under Needs your input; 2 answers it; a typed line would answer it, so Send stays live and names what it answers", async () => {
                     const patched = await raiseAsk([ASK_QUESTION]);
                     await wait(`${ASK} != null`);
                     const card = await h.ev(`(() => {
@@ -1181,7 +1181,11 @@ export default function (_kit) {
                     const box = await h.ev(`(() => {
                         ${flatJs}
                         const comp = ${RV}?.querySelector("[data-rendered-composer]");
-                        return { sendDisabled: comp?.querySelector("[data-composer-send]")?.disabled ?? null, notice: flat(comp?.querySelector("[data-composer-notice]")) };
+                        return {
+                            sendDisabled: comp?.querySelector("[data-composer-send]")?.disabled ?? null,
+                            notice: flat(comp?.querySelector("[data-composer-notice]")),
+                            answers: flat(comp?.querySelector("[data-composer-answers]")),
+                        };
                     })()`);
                     await showCard("[data-rendered-ask]");
                     await h.shot(SHOT(9, "asking"));
@@ -1224,8 +1228,9 @@ export default function (_kit) {
                         JSON.stringify(card.numbers) === JSON.stringify(["1", "2"]) &&
                         card.afterLast &&
                         !card.working &&
-                        box.sendDisabled === true &&
-                        box.notice === "Answer Claude's question first" &&
+                        box.sendDisabled === false &&
+                        box.notice === "" &&
+                        box.answers === "Answers Claude's question" &&
                         answered.picked &&
                         answered.calls.length === 1 &&
                         sent === JSON.stringify([{ selectedindexes: [1] }]) &&
@@ -1307,6 +1312,48 @@ export default function (_kit) {
                         seen.checked === 2 &&
                         seen.hint.startsWith("1/2 answered");
                     return [ok, { patched, ...seen }];
+                });
+
+                await step("rendered: MultiQuestion — a line typed in the box answers the active tab and, the other answered, sends both", async () => {
+                    await h.ev(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.click()`);
+                    await wait(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.getAttribute("aria-selected") === "true"`);
+                    await typeComposer(h, "jittered");
+                    const answers = await h.ev(`(() => { ${flatJs} return flat(${RV}?.querySelector("[data-rendered-composer] [data-composer-answers]")); })()`);
+                    // the answer goes to the agent's pty, which A has none of, so the call is caught here
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    let seen;
+                    try {
+                        await h.ev(`${RV}?.querySelector("[data-rendered-composer] [data-composer-send]")?.click()`);
+                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
+                        seen = await h.ev(`(() => {
+                            ${flatJs}
+                            return { calls: window.__renderedAnswer?.calls ?? [], card: flat(${ASK}), box: ${RV}?.querySelector("[data-rendered-composer] textarea")?.value ?? null };
+                        })()`);
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
+                            delete window.__renderedAnswer;
+                            return true;`
+                        );
+                    }
+                    await showCard("[data-rendered-ask]");
+                    await h.shot(SHOT(9, "multi-question-typed"));
+                    const sent = JSON.stringify(seen.calls[0]?.answers ?? null);
+                    const ok =
+                        answers === `Answers ${MULTI_QUESTIONS[0].header}` &&
+                        seen.calls.length === 1 &&
+                        sent === JSON.stringify([{ text: "jittered" }, { selectedindexes: [0, 1] }]) &&
+                        seen.card.includes("Answered") &&
+                        seen.box === "";
+                    return [ok, { answers, ...seen }];
                 });
                 // the ask is not under test past its step
                 try {

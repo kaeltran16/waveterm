@@ -118,7 +118,9 @@ export function brainstormRoute(
 export type ComposerBox = {
     kind: "new" | "idle" | "working";
     placeholder: string;
-    // typing into the pty while the agent's question picker is open would land in the picker, so Send waits on the answer
+    // while the ask card is shown, a sent line is the typed answer to its active question rather than a prompt
+    askAnswer: boolean;
+    // a ! bash line typed into the pty while the agent's question picker is open would land in the picker, so Run waits
     askBlocks: boolean;
     // the line above the box while askBlocks holds; null otherwise
     notice: string | null;
@@ -141,6 +143,16 @@ function askerName(agent: AgentVM): string {
     return agent.agent === PI_HARNESS ? runtimeMeta(PI_HARNESS).label : "Claude";
 }
 
+// the question a line answers while the ask card is shown: a batch names its active tab
+function askTarget(agent: AgentVM, askQi: number): string {
+    const qs = agent.ask?.questions ?? [];
+    if (qs.length <= 1) {
+        return `${askerName(agent)}'s question`;
+    }
+    const qi = Math.max(0, Math.min(askQi, qs.length - 1));
+    return qs[qi].header || `question ${qi + 1}`;
+}
+
 function routePlaceholder(route: BrainstormRoute | null): string | null {
     if (route?.kind === "talk") {
         return `Answer question ${route.n} in your own words, or push back`;
@@ -157,36 +169,44 @@ function routeAnswers(route: BrainstormRoute | null): string | null {
 
 // the message box's state from the agent's: which placeholder, whether Send is held, whether a turn can be stopped.
 // bash: the box is in ! bash mode, which changes only the placeholder and the Send label (the text runs as a command,
-// not a steer, whatever the agent's state) and drops the brainstorm route. route: brainstormRoute's
+// not a steer, whatever the agent's state) and drops the brainstorm route. route: brainstormRoute's. askQi: the ask
+// card's active question, which a line typed while the card is shown answers
 export function composerBox(
     agent: AgentVM,
     hasTranscript: boolean,
     bash = false,
-    brainstorm: BrainstormRoute | null = null
+    brainstorm: BrainstormRoute | null = null,
+    askQi = 0
 ): ComposerBox {
-    const askBlocks = askDocked(agent);
+    const docked = askDocked(agent);
+    const askAnswer = docked && !bash;
+    const askBlocks = docked && bash;
     const working = agent.state === "working";
     const kind = working ? "working" : hasTranscript ? "idle" : "new";
-    const route = bash ? null : brainstorm;
+    const route = bash || askAnswer ? null : brainstorm;
+    const target = askAnswer ? askTarget(agent, askQi) : null;
     const placeholder = bash
         ? BASH_PLACEHOLDER
-        : (routePlaceholder(route) ??
-          (kind === "working"
-              ? "Steer the agent; it reads this before its next step"
-              : kind === "idle"
-                ? `Reply to ${agent.name}, @ to mention, / for commands`
-                : `Message ${agent.name}, @ to mention, / for commands`));
+        : target != null
+          ? `Answer ${target} in your own words`
+          : (routePlaceholder(route) ??
+            (kind === "working"
+                ? "Steer the agent; it reads this before its next step"
+                : kind === "idle"
+                  ? `Reply to ${agent.name}, @ to mention, / for commands`
+                  : `Message ${agent.name}, @ to mention, / for commands`));
     const sendLabel = bash ? "Run" : working ? "Steer" : "Send";
     const hint = route?.kind === "line" && route.hint ? LINE_HINT : null;
     return {
         kind,
         placeholder,
+        askAnswer,
         askBlocks,
         notice: askBlocks ? `Answer ${askerName(agent)}'s question first` : null,
-        live: working || askBlocks,
+        live: working || docked,
         sendLabel,
         route,
-        answers: routeAnswers(route),
+        answers: target != null ? `Answers ${target}` : routeAnswers(route),
         hint,
     };
 }

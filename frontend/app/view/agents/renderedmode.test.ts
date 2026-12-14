@@ -222,29 +222,42 @@ describe("composerBox", () => {
         expect(boxButton(box, false)).toBe("stop");
         expect(boxButton(box, true)).toBe("send");
     });
-    it("while an answerable ask is shown, Send is blocked and the empty box offers Stop", () => {
+    it("while an answerable ask is shown, a line answers it, nothing holds Send and the empty box offers Stop", () => {
         const box = composerBox(agent({ state: "asking", ask: ASK }), true);
-        expect(box).toMatchObject({ askBlocks: true, live: true });
+        expect(box).toMatchObject({ askAnswer: true, askBlocks: false, notice: null, live: true });
+        expect(box.answers).toContain("Claude");
         expect(boxButton(box, false)).toBe("stop");
         expect(boxButton(box, true)).toBe("send");
     });
-    it("while an ask blocks Send, the notice names the agent's harness", () => {
-        const claude = composerBox(agent({ state: "asking", ask: ASK }), true).notice;
-        const pi = composerBox(agent({ state: "asking", ask: ASK, agent: "pi" }), true).notice;
-        expect(claude).toContain("Claude");
+    it("a line typed while a batch is shown answers the active question, by its header", () => {
+        const batch = {
+            questions: [ASK!.questions[0], { ...ASK!.questions[0], header: "Depth" }],
+        } as AgentVM["ask"];
+        const a = agent({ state: "asking", ask: batch });
+        expect(composerBox(a, true, false, null, 1).answers).toContain("Depth");
+        expect(composerBox(a, true, false, null, 0).answers).toContain("Scope");
+    });
+    it("a line typed while the ask is shown answers it, not the brainstorm", () => {
+        const box = composerBox(agent({ state: "asking", ask: ASK }), true, false, { kind: "builder" });
+        expect(box.route).toBeNull();
+    });
+    it("in bash mode an ask holds Run, and the notice names the agent's harness", () => {
+        const claude = composerBox(agent({ state: "asking", ask: ASK }), true, true);
+        const pi = composerBox(agent({ state: "asking", ask: ASK, agent: "pi" }), true, true).notice;
+        expect(claude).toMatchObject({ askAnswer: false, askBlocks: true });
+        expect(claude.notice).toContain("Claude");
         expect(pi).toContain("Pi");
         expect(pi).not.toContain("Claude");
-        expect(composerBox(agent(), true).notice).toBeNull();
+        expect(composerBox(agent(), true, true).notice).toBeNull();
     });
-    it("an asking state with no answerable question does not block Send", () => {
-        expect(composerBox(agent({ state: "asking" }), true).askBlocks).toBe(false);
+    it("an asking state with no answerable question is a normal box", () => {
+        expect(composerBox(agent({ state: "asking" }), true)).toMatchObject({ askAnswer: false, askBlocks: false });
     });
     it("in bash mode shows the bash placeholder in every state and keeps the rest", () => {
         const cases: [Partial<AgentVM>, boolean][] = [
             [{}, true],
             [{}, false],
             [{ state: "working" }, true],
-            [{ state: "asking", ask: ASK }, true],
         ];
         for (const [over, hasTranscript] of cases) {
             const prompt = composerBox(agent(over), hasTranscript);

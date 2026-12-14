@@ -5,7 +5,8 @@
 // model and permission-mode chips, the
 // context ring and one button, Send or (while a turn is live and the box is empty) Stop. Attachments sit above
 // the text and reach the agent as paths appended to the prompt, as an agent picked with @ (filemention.tsx) does.
-// While the agent's question is shown Send is held, since typing into the pty would land in its picker. In ! bash mode the text runs in the agent's shell instead, and the
+// While the agent's question card is shown the line is the typed answer to its active question (answerAskText), and a !
+// bash line is held, since typing into the pty would land in its picker. In ! bash mode the text runs in the agent's shell instead, and the
 // tray's attachments wait for the next message. ↑ in the empty box takes back what the arc mod holds, or with nothing
 // held steps through the session's typed prompts (boxrecallmodel.ts).
 // With the agent's brainstorm asking (or open to pushback) the line goes to it as the pane's own answer
@@ -307,7 +308,8 @@ export const RenderedComposer = forwardRef<
 >(function RenderedComposer({ model, agent, hasTranscript, onInterrupt, onSubmitText }, ref) {
     const blockId = agent.blockId;
     const [bash, setBash] = useAtom(useMemo(() => (blockId != null ? blockBashAtom(blockId) : atom(false)), [blockId]));
-    const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent));
+    const askQi = useAtomValue(model.answerTabAtom)[agent.id] ?? 0;
+    const box = composerBox(agent, hasTranscript, bash, useBrainstormRoute(agent), askQi);
     const route = box.route;
     const { attachments, addPaths, remove, retry, onPaste, clear } = useComposerAttachments(blockId);
     const staged = useStagedJudge(agent.id);
@@ -345,17 +347,27 @@ export const RenderedComposer = forwardRef<
         ),
         ...(bash
             ? { send: sendAgentBash, onSent: () => setBash(false) }
-            : {
-                  send: sendOrOpen,
-                  onSubmitText,
-                  compose: (t: string) => appendAttachments(mention.compose(t), attachments),
-                  // only what this send carried leaves the box: a chip or pick added while it was in flight stays
-                  onSent: () => {
-                      clear(attachments.map((a) => a.id));
-                      mention.clear();
-                  },
-                  attachments,
-              }),
+            : box.askAnswer
+              ? {
+                    // the answer is the text alone: the tray's attachments wait for the next message
+                    send: (_: string, t: string) => {
+                        model.answerAskText(agent.id, askQi, t);
+                        return Promise.resolve();
+                    },
+                    compose: (t: string) => mention.compose(t),
+                    onSent: () => mention.clear(),
+                }
+              : {
+                    send: sendOrOpen,
+                    onSubmitText,
+                    compose: (t: string) => appendAttachments(mention.compose(t), attachments),
+                    // only what this send carried leaves the box: a chip or pick added while it was in flight stays
+                    onSent: () => {
+                        clear(attachments.map((a) => a.id));
+                        mention.clear();
+                    },
+                    attachments,
+                }),
     });
     useComposerHandle(ref, setText, taRef);
     // the footer's i chip reads whether this box is drawn: the box can mount or leave after its agent's arrival
@@ -368,7 +380,7 @@ export const RenderedComposer = forwardRef<
     const slash = useSlashPanel({ text, setText, taRef, blockId, harness: agent.agent, off: bash });
     const cwd = useAgentCwd(agent.transcriptPath, blockId);
     const mention = useFileMention({ agent, text, setText, taRef, cwd, off: bash });
-    const canSend = !box.askBlocks && canSendComposer(text, blockId, bash ? [] : attachments);
+    const canSend = !box.askBlocks && canSendComposer(text, blockId, bash || box.askAnswer ? [] : attachments);
     const onChange = (next: string) => {
         const on = bash ? null : bashOnInput(text, next);
         if (on != null) {
