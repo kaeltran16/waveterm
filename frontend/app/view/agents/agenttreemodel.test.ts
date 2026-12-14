@@ -1027,16 +1027,27 @@ describe("buildAgentTree with run lineage", () => {
         });
     });
 
-    it("gives a second lead of the same run a plain row of its own", () => {
-        const r = run("run-1", [task("t-1", "pending")]);
+    it.each([
+        ["the first in the roster, with no tab named by the run", undefined, "lead1", "lead2"],
+        ["the tab the run names, over a replaced one before it", ["lead2"], "lead2", "lead1"],
+    ])("leads a run with two lead tabs by %s, the other nested under its head", (_, leadTabIds, lead, former) => {
+        const r = { ...run("run-1", [task("t-1", "pending")]), leadTabIds };
         const rows = buildAgentTree(
-            [agent("lead1", "working"), agent("lead2", "working")],
+            [agent("lead1", "idle"), agent("lead2", "working")],
             lineage([r], {
                 lead1: { kind: "lead", runId: "run-1" },
                 lead2: { kind: "lead", runId: "run-1" },
             })
         );
-        expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1:0", "queued:1:false", "parent:lead2"]);
+        expect(shape(rows)).toEqual(["group:waveterm:2:0", "lead:run-1:0", `parent:${former}`, "queued:1:false"]);
+        expect(rows[1]).toMatchObject({ agent: { id: lead } });
+        expect(rows[2]).toMatchObject({ depth: 1 });
+    });
+
+    it("places a run whose only lead tabs were replaced as a run row, with them under it", () => {
+        const r = { ...run("run-1", [task("t-1", "pending")]), leadTabIds: ["gone"] };
+        const rows = buildAgentTree([agent("old", "idle")], lineage([r], { old: { kind: "lead", runId: "run-1" } }));
+        expect(shape(rows)).toEqual(["group:waveterm:1:0", "run:run-1:0", "parent:old", "queued:1:false"]);
     });
 
     it("adds an asking lead to the group's attn on top of the workers waiting on you", () => {

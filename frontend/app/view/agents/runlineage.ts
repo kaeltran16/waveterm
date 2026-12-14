@@ -44,6 +44,9 @@ export interface RunInfo {
     conductorEffort?: string;
     // the task a task's child run works, so its Open DAG lands on it
     taskId?: string;
+    // the tabs the run's phases name: its current lead's. A relaunch drops the dead lead's tab from them but leaves
+    // it open, still stamped with the run, for the human to read
+    leadTabIds?: string[];
     dag?: TaskGroup;
     digest?: DagStatusDigest;
 }
@@ -63,6 +66,8 @@ export interface JudgeLink {
 }
 
 export const NO_LINEAGE: Lineage = { roles: {}, runs: {} };
+
+const TAB_OREF_PREFIX = "tab:";
 
 function lastPathSegment(path: string | undefined): string {
     return (path ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
@@ -91,6 +96,10 @@ export function runInfoOf(
         planTitled: dag != null || runPlanTitle(leadRun, undefined) !== "",
         conductorEffort: leadRun?.conductoreffort || undefined,
         taskId: role?.kind === "worker" ? role.taskId : undefined,
+        leadTabIds: (leadRun?.phases ?? [])
+            .flatMap((p) => p.workerorefs ?? [])
+            .filter((o) => o.startsWith(TAB_OREF_PREFIX))
+            .map((o) => o.slice(TAB_OREF_PREFIX.length)),
         dag,
         digest,
     };
@@ -233,12 +242,21 @@ export function holdsTask(run: RunInfo, taskId: string, agent: Pick<AgentVM, "ru
     return task != null && agent.runId != null && (task.runid === agent.runId || task.reviewrunid === agent.runId);
 }
 
-// leadAgentOf finds the roster agent leading runId, if it is in the roster.
+// replacedLead reports a tab stamped as run's lead that a relaunch replaced: the run names its lead's tab, and not
+// this one. A run naming none (between a relaunch's clear and its spawn) replaces nobody.
+export function replacedLead(run: Pick<RunInfo, "leadTabIds"> | undefined, agentId: string): boolean {
+    const named = run?.leadTabIds ?? [];
+    return named.length > 0 && !named.includes(agentId);
+}
+
+// leadAgentOf finds the roster agent leading runId, if it is in the roster: the tab the run names before any a
+// relaunch replaced.
 export function leadAgentOf<T extends { id: string }>(lineage: Lineage, agents: T[], runId: string): T | undefined {
-    return agents.find((a) => {
+    const leads = agents.filter((a) => {
         const role = lineage.roles[a.id];
         return role?.kind === "lead" && role.runId === runId;
     });
+    return leads.find((a) => !replacedLead(lineage.runs[runId], a.id)) ?? leads[0];
 }
 
 // runAgentOf is the roster agent of a run outside any run tree, a quick run's one agent: an agent with a role is a

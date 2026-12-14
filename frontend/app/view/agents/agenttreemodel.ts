@@ -26,6 +26,8 @@ import {
     NO_LINEAGE,
     PLAN_REVIEWER_ROLE,
     planReviewerOf,
+    replacedLead,
+    roleRunId,
     workerAsk,
     workerEnded,
     type Lineage,
@@ -268,6 +270,7 @@ function runRows(
     item: RunItem,
     workers: Map<string, AgentVM[]>,
     stages: StageAgent[],
+    formerLeads: AgentVM[],
     folds: TreeFolds,
     focusId: string | undefined,
     depth?: number
@@ -403,7 +406,16 @@ function runRows(
     const attn = live.filter((t) => workerNeedsYou(run, t.id, workers.get(t.id)?.[0])).length;
     const agents =
         live.filter((t) => workers.has(t.id)).length + judging.length + (finalRunning && verifier != null ? 1 : 0);
-    return { rows: depth ? rows.map((r) => ({ ...r, depth })) : rows, members: agents, attn };
+    const laid = depth ? rows.map((r) => ({ ...r, depth })) : rows;
+    // a replaced lead is the run's history, so it sits first beneath the head, a level in as a worker is
+    const former: AgentTreeRow[] = open
+        ? formerLeads.map((agent) => ({ kind: "parent", agent, project, depth: (depth ?? 0) + 1 }))
+        : [];
+    return {
+        rows: [laid[0], ...former, ...laid.slice(1)],
+        members: agents + formerLeads.length,
+        attn: attn + formerLeads.filter((a) => a.state === "asking").length,
+    };
 }
 
 /** Pure: roster -> [group, ...rows] per project. Projects appear in the roster's first-seen order; top-level
@@ -420,12 +432,18 @@ export function buildAgentTree(
     conductors: Record<string, EffortSummary> = {}
 ): AgentTreeRow[] {
     const leads = new Map<string, AgentVM>();
+    // by run id: the run's other lead tabs, ones a relaunch replaced, nested under the run rather than loose rows
+    const formerLeads = new Map<string, AgentVM[]>();
     const workers = new Map<string, Map<string, AgentVM[]>>();
     const stages = new Map<string, StageAgent[]>();
     for (const a of agents) {
         const role = lineage.roles[a.id];
-        if (role?.kind === "lead" && lineage.runs[role.runId] && !leads.has(role.runId)) {
-            leads.set(role.runId, a);
+        if (role?.kind === "lead" && lineage.runs[role.runId]) {
+            if (!leads.has(role.runId) && !replacedLead(lineage.runs[role.runId], a.id)) {
+                leads.set(role.runId, a);
+            } else {
+                formerLeads.set(role.runId, [...(formerLeads.get(role.runId) ?? []), a]);
+            }
         } else if (role?.kind === "stage" && lineage.runs[role.leadRunId]) {
             stages.set(role.leadRunId, [
                 ...(stages.get(role.leadRunId) ?? []),
@@ -493,7 +511,7 @@ export function buildAgentTree(
     const isPlain = (a: AgentVM) => {
         const role = lineage.roles[a.id];
         if (role?.kind === "lead") {
-            return leads.get(role.runId) !== a;
+            return !lineage.runs[role.runId];
         }
         if (role?.kind === "worker" || role?.kind === "stage") {
             return !lineage.runs[role.leadRunId];
@@ -570,12 +588,14 @@ export function buildAgentTree(
                 project: projectOf(a) || UNGROUPED_PROJECT,
                 run: lineage.runs[role.runId],
             });
-        } else if ((role?.kind === "worker" || role?.kind === "stage") && lineage.runs[role.leadRunId]) {
-            if (leads.has(role.leadRunId) || placedRuns.has(role.leadRunId)) {
+        } else if (role != null && lineage.runs[roleRunId(role)]) {
+            // a replaced lead, a worker or a stage session: laid out by its run, which it places when no lead does
+            const runId = roleRunId(role);
+            if (leads.has(runId) || placedRuns.has(runId)) {
                 continue;
             }
-            placedRuns.add(role.leadRunId);
-            const run = lineage.runs[role.leadRunId];
+            placedRuns.add(runId);
+            const run = lineage.runs[runId];
             placeRun({ kind: "run", project: run.project || UNGROUPED_PROJECT, run });
         } else if (a.runId != null && checkOwners.has(a.runId)) {
             const { owner, stageRole, state } = checkOwners.get(a.runId);
@@ -616,6 +636,7 @@ export function buildAgentTree(
             item,
             workers.get(item.run.runId) ?? new Map(),
             stages.get(item.run.runId) ?? [],
+            formerLeads.get(item.run.runId) ?? [],
             folds,
             focusId,
             depth

@@ -217,6 +217,12 @@ describe("run facts", () => {
         expect(taskAgentOf(lineage, agents, "r1", "t-1")).toEqual({ id: "w" });
         expect(taskAgentOf(lineage, agents, "r1", "t-2")).toBeUndefined();
         expect(taskAgentOf(lineage, agents, "r2", "t-1")).toBeUndefined();
+        // a lead tab a relaunch replaced stays stamped with the run, so the run's own record picks the lead
+        const relaunched = {
+            roles: { old: { kind: "lead", runId: "r1" }, l: { kind: "lead", runId: "r1" } },
+            runs: { r1: { leadTabIds: ["l"] } },
+        } as unknown as Lineage;
+        expect(leadAgentOf(relaunched, [{ id: "old" }, { id: "l" }], "r1")).toEqual({ id: "l" });
     });
 
     it("finds a quick run's own agent, and no agent of a run tree", () => {
@@ -654,7 +660,7 @@ describe("runInfoOf", () => {
             landpath: "C:\\code\\.arc-land\\r-1",
             basebranch: "main",
             land: { state: "landed", commit: "7867142abc" },
-            phases: [{ workerorefs: ["run:w"] }],
+            phases: [{ workerorefs: ["run:w", "tab:lead-tab"] }],
         } as unknown as Run;
         const digest = { dagversion: 3 } as DagStatusDigest;
         expect(runInfoOf("r-1", lead, dag, digest)).toEqual({
@@ -668,6 +674,7 @@ describe("runInfoOf", () => {
             base: "main",
             land: { state: "landed", commit: "7867142abc" },
             planTitled: true,
+            leadTabIds: ["lead-tab"],
             dag,
             digest,
         });
