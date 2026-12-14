@@ -143,7 +143,7 @@ export function peekActForCommand(row: PeekRow | undefined, command: PeekKeyComm
 // nothing to peek either.
 export function eventPeekTarget(event: { sources?: PetEventSource[] } | undefined): PetTarget | null {
     const source = event?.sources?.[0];
-    return source != null ? { kind: "oref", ref: source.ref, anchor: source.anchor } : null;
+    return source != null ? { kind: "oref", ref: source.ref } : null;
 }
 
 // What Space on a queue row shows: where its escort would land, without landing there.

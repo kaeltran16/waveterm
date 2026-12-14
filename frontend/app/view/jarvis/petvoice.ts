@@ -6,14 +6,11 @@
 //
 // The rule from the design (§3): push once per event, then wait. One utterance, never a digest.
 
-// Where a knowledge utterance points. `ref` is a frontend navigation address (see openref.ts), which
-// may carry a vault node id inside an oref-shaped string — the same thing askAboutRecord already does
-// with "task:"+dossierId. `anchor` names a sub-object to highlight within `ref`, which is how a
-// decision addresses its parent record's thread: decisionlog.tsx renders it, so it has no route of
-// its own.
+// Where an utterance points. `ref` is a frontend navigation address (see openref.ts), which may carry a
+// vault node id inside an oref-shaped string — the same thing askAboutRecord already does with
+// "task:"+dossierId.
 export interface PetEventSource {
     ref: string;
-    anchor?: string;
     title: string;
     sourceType: string; // dossier | decision | memory | run | memhygiene
 }
@@ -24,11 +21,6 @@ export interface PetEvent {
     kind:
         | "resume"
         | "bg-agent-done"
-        // volunteered knowledge: what Jarvis knows about your work, not what the system did
-        | "connection"
-        | "loose-end"
-        | "ledger"
-        | "memory-hygiene"
         // announcement channels: notifications and pending agent questions
         | "notify"
         | "ask";
@@ -42,7 +34,7 @@ export interface PetEvent {
     ref?: string;
     // said once: spoken like any other, but never remembered, and its bubble leaving marks nothing unread
     transient?: boolean;
-    // Set on any utterance that has products to open: volunteered knowledge carries the one thing it is
+    // Set on any utterance that has products to open: a landed run or an ask carries the one thing it is
     // about. An utterance with none has nothing to open.
     sources?: PetEventSource[];
 }
@@ -54,10 +46,6 @@ export type NotifyLevel = "info" | "warn" | "error";
 const KIND_LABEL: Record<PetEvent["kind"], string> = {
     resume: "Where we were",
     "bg-agent-done": "While you were out",
-    connection: "This just connected",
-    "loose-end": "Still open",
-    ledger: "Work state",
-    "memory-hygiene": "Memory to review",
     notify: "Notice",
     ask: "Asking you",
 };

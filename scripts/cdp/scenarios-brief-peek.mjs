@@ -37,8 +37,6 @@ const BRIEF_PEEK_RECORD = "verify-brief-peek-an-attributed-run-do-nothing";
 const BRIEF_PEEK_CRLF = "verify-brief-peek-crlf";
 const BRIEF_PEEK_CRLF_HEAD = "Verify brief-peek reads a CRLF record.";
 const BRIEF_PEEK_CRLF_REST = "Its body is what follows the headline.";
-// found by its summary on a later run, so the seeded record keeps one rather than growing one per run
-const BRIEF_PEEK_DECISION = "verify brief-peek: the anchored decision";
 const BRIEF_PEEK_NARROW = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
 // short but wide: a narrower window leaves Hub's index under its minimum, and the pane folds to its strip
 const BRIEF_PEEK_SHORT = { width: 1600, height: 700, deviceScaleFactor: 1, mobile: false };
@@ -77,25 +75,6 @@ async function seedCrlfRecord(h) {
     return file;
 }
 
-async function ensurePeekDecision(h) {
-    const detail = await h.rpc("getdossier", { dossierid: BRIEF_PEEK_RECORD });
-    const have = (detail?.decisions ?? []).find((c) => c.summary === BRIEF_PEEK_DECISION);
-    if (have != null) return have.id;
-    const made = await h.rpc("appenddossierdecision", {
-        dossierid: BRIEF_PEEK_RECORD,
-        summary: BRIEF_PEEK_DECISION,
-        rationale: "So the peek has a decision to anchor on.",
-        links: [],
-    });
-    return made?.decisionid ?? null;
-}
-
-const PEEK_ANCHOR = `
-    const { globalStore } = await mod("app/store/jotaiStore.ts");
-    const { pendingDecisionAnchorAtom } = await mod("app/view/jarvis/petstore.ts");
-    return globalStore.get(pendingDecisionAnchorAtom);
-`;
-
 export const briefPeek = {
     name: "brief-peek",
     surface: "jarvis",
@@ -117,12 +96,6 @@ export const briefPeek = {
             // the capture names the record by its goal's slug, so a later run finds it already there and its capture
             // fails ("already exists"): attach this run to the record explicitly
             await h.rpc("acceptdossieredge", { dossierid: BRIEF_PEEK_RECORD, runoref: `run:${ctx.runId}` });
-            // the decision step 14 anchors on; one added after the record was cached is step 15's
-            try {
-                ctx.decisionId = await ensurePeekDecision(h);
-            } catch (e) {
-                ctx.decisionError = String(e?.message ?? e);
-            }
             // the Brief reads a boot-primed snapshot, so the RPC-created channel needs a reload
             await h.ev("location.reload()");
             await h.ev(`(async () => {
@@ -796,81 +769,6 @@ export const briefPeek = {
         });
         await closeTab();
         await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
-
-        // F4: an open anchored on a decision shows the log with that card lit; the anchor clears after its flash,
-        // and a close before the flash ends clears it too
-        const decisionId = ctx.decisionId ?? null;
-        const decisionError = ctx.decisionError ?? (decisionId == null ? "no decision was seeded" : null);
-        const CARD = `document.querySelector('${BAND} [data-jarvis-decision="${decisionId}"]')`;
-        const cardLit = `(() => {
-            const c = ${CARD};
-            if (!c || c.dataset.jarvisDecisionHighlighted == null) return false;
-            const r = c.getBoundingClientRect();
-            return r.height > 0 && c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(r.height / 2, 12)));
-        })()`;
-        const openAnchored = () =>
-            h.ev(
-                `window.__openAddress?.(${JSON.stringify("task:" + BRIEF_PEEK_RECORD)}, { anchor: ${JSON.stringify(decisionId)} })`
-            );
-        if (decisionId != null) await openAnchored();
-        const lit = decisionId != null && (await polishWaitFor(h, cardLit, 8000));
-        await h.shot("cdp-shots/brief-peek-anchor.png");
-        let anchorAfterFlash = await lookEval(h, PEEK_ANCHOR);
-        for (let i = 0; i < 16 && anchorAfterFlash != null; i++) {
-            await settle(250);
-            anchorAfterFlash = await lookEval(h, PEEK_ANCHOR);
-        }
-        await closeTab();
-        await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
-        if (decisionId != null) await openAnchored();
-        const relit = decisionId != null && (await polishWaitFor(h, cardLit, 6000));
-        const anchorWhileOpen = await lookEval(h, PEEK_ANCHOR);
-        await closeTab();
-        await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
-        const anchorAfterClose = await lookEval(h, PEEK_ANCHOR);
-        steps.push({
-            step: "14. an anchored open shows the log with the decision lit; the anchor clears after the flash and on closing the tab",
-            ok:
-                decisionError == null &&
-                lit === true &&
-                anchorAfterFlash == null &&
-                relit === true &&
-                anchorWhileOpen === decisionId &&
-                anchorAfterClose == null,
-            detail: JSON.stringify({ decisionId, decisionError, lit, anchorAfterFlash, relit, anchorWhileOpen, anchorAfterClose }),
-        });
-
-        // F4: a decision an agent appends after the record is cached (step 14 opened it) is still found by an
-        // anchored open. Each run appends one, as an agent would; no RPC removes a decision.
-        let fresh = null;
-        let freshError = null;
-        try {
-            const made = await h.rpc("appenddossierdecision", {
-                dossierid: BRIEF_PEEK_RECORD,
-                summary: `verify brief-peek: a decision added after the cache ${Date.now()}`,
-                rationale: "So an anchored open has a decision the cached record does not hold.",
-                links: [],
-            });
-            fresh = made?.decisionid ?? null;
-        } catch (e) {
-            freshError = String(e?.message ?? e);
-        }
-        const FRESH_CARD = `document.querySelector('${LOG} [data-jarvis-decision="${fresh}"]')`;
-        if (fresh != null) {
-            await h.ev(
-                `window.__openAddress?.(${JSON.stringify("task:" + BRIEF_PEEK_RECORD)}, { anchor: ${JSON.stringify(fresh)} })`
-            );
-        }
-        const freshShown = fresh != null && (await polishWaitFor(h, `${FRESH_CARD} != null`, 8000));
-        const freshLog = await readLog();
-        await h.shot("cdp-shots/brief-peek-anchor-fresh.png");
-        await closeTab();
-        await polishWaitFor(h, `!document.querySelector('${BAND}')`, 3000);
-        steps.push({
-            step: "15. an anchored open of a decision appended after the record was cached opens the log on its card",
-            ok: freshError == null && freshShown === true && freshLog.expanded === "true" && freshLog.log === true,
-            detail: JSON.stringify({ fresh, freshError, freshShown, freshLog }),
-        });
         return steps;
     },
     async teardown(h, ctx) {

@@ -108,7 +108,7 @@ describe("actsForEvent", () => {
             id: "e1",
             sources: [
                 { ref: "task:t1", title: "Spawn test", sourceType: "task" },
-                { ref: "run:r1", title: "Run r1", sourceType: "run", anchor: "a1" },
+                { ref: "run:r1", title: "Run r1", sourceType: "run" },
             ],
         } as any);
         expect(acts).toEqual([
@@ -116,13 +116,13 @@ describe("actsForEvent", () => {
                 id: "e1:task:t1:open",
                 verb: "open",
                 label: "Open Spawn test",
-                target: { kind: "oref", ref: "task:t1", anchor: undefined },
+                target: { kind: "oref", ref: "task:t1" },
             },
             {
                 id: "e1:run:r1:open",
                 verb: "open",
                 label: "Open Run r1",
-                target: { kind: "oref", ref: "run:r1", anchor: "a1" },
+                target: { kind: "oref", ref: "run:r1" },
             },
         ]);
     });

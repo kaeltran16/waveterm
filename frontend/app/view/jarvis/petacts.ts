@@ -15,7 +15,7 @@ import { parseAddress } from "./address";
 import type { PetEventSource } from "./petvoice";
 
 // Where an escort lands; every landing is an address that goes through openAddress.
-export type PetTarget = { kind: "oref"; ref: string; anchor?: string };
+export type PetTarget = { kind: "oref"; ref: string };
 
 export type PetAct =
     | { id: string; verb: "open"; label: string; target: PetTarget }
@@ -97,7 +97,7 @@ export function actsForEvent(event: { id: string; sources?: PetEventSource[] }):
             id: `${event.id}:${s.ref}:open`,
             verb: "open",
             label: `Open ${s.title}`,
-            target: { kind: "oref", ref: s.ref, anchor: s.anchor },
+            target: { kind: "oref", ref: s.ref },
         });
     }
     return acts;

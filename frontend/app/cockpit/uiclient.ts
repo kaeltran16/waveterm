@@ -88,12 +88,7 @@ class CockpitUiClient extends WshClient {
             : undefined;
         // read before the landing attaches it
         const leavesTrail = revealLeavesTrail(data.address, this.attachedTopics(data.callerblockid));
-        const result = await openAddress(
-            this.model,
-            data.address,
-            { anchor: data.anchor || undefined, caller },
-            reportNothing
-        );
+        const result = await openAddress(this.model, data.address, { caller }, reportNothing);
         // narrowed with `in`: the tsconfig is not strict, so the `ok` literal does not discriminate the union
         if ("reason" in result) {
             throw new Error(revealError(data.address, result.reason, result.message));

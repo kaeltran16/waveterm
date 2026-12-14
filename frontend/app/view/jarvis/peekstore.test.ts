@@ -125,9 +125,9 @@ describe("the facts a body reports", () => {
         expect(globalStore.get(peekFactsAtom)).toBeNull();
     });
 
-    it("a record anchor is part of the target", () => {
-        globalStore.set(peekItemAtom, { target: { kind: "record", dossierId: "d1" }, status: "ready" });
-        reportPeekFacts({ kind: "record", dossierId: "d1", anchor: "a" }, FACTS);
+    it("an optional field is part of the target", () => {
+        globalStore.set(peekItemAtom, { target: { kind: "effort", effortId: "e1" }, status: "ready" });
+        reportPeekFacts({ kind: "effort", effortId: "e1", chunk: "c1" }, FACTS);
         expect(globalStore.get(peekFactsAtom)).toBeNull();
     });
 });

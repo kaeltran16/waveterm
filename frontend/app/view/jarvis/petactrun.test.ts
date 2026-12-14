@@ -55,7 +55,7 @@ describe("runAct — escorts", () => {
         };
         await runAct(model, act);
         expect(globalStore.get(petPeekOpenAtom)).toBe(false);
-        expect(openAddress).toHaveBeenCalledWith(model, "memnote:abc", { anchor: undefined }, expect.any(Function));
+        expect(openAddress).toHaveBeenCalledWith(model, "memnote:abc", undefined, expect.any(Function));
     });
 
     // the landing leaves the user where they were, so the act that asked is where its failure is read
@@ -86,11 +86,11 @@ describe("runAct — Ctrl+click", () => {
             id: "x",
             verb: "open",
             label: "Open",
-            target: { kind: "oref", ref: "run:r1", anchor: "a" },
+            target: { kind: "oref", ref: "run:r1" },
         };
         const gesture = { ctrlKey: true, preventDefault: vi.fn(), stopPropagation: vi.fn() };
         await runAct(model, act, gesture);
-        expect(openOrPeekAddress).toHaveBeenCalledWith(model, "run:r1", gesture, { anchor: "a" });
+        expect(openOrPeekAddress).toHaveBeenCalledWith(model, "run:r1", gesture);
         expect(openAddress).not.toHaveBeenCalled();
         expect(globalStore.get(petPeekOpenAtom)).toBe(true);
     });
@@ -108,7 +108,7 @@ describe("runAct — Ctrl+click", () => {
         const act: PetAct = { id: "c", verb: "open", label: "Open", target: { kind: "oref", ref: "canvas:peek" } };
         await runAct(model, act, { ctrlKey: true, preventDefault: vi.fn(), stopPropagation: vi.fn() });
         expect(openOrPeekAddress).not.toHaveBeenCalled();
-        expect(openAddress).toHaveBeenCalledWith(model, "canvas:peek", { anchor: undefined }, expect.any(Function));
+        expect(openAddress).toHaveBeenCalledWith(model, "canvas:peek", undefined, expect.any(Function));
         expect(globalStore.get(petPeekOpenAtom)).toBe(false);
         expect(actNavigates(act, { ctrlKey: true })).toBe(true);
     });

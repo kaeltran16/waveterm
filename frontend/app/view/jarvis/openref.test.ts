@@ -82,7 +82,7 @@ import {
     peekTarget,
 } from "./openref";
 import { peekItemAtom, type PeekItem } from "./peekstore";
-import { pendingDecisionAnchorAtom, petPeekOpenAtom } from "./petstore";
+import { petPeekOpenAtom } from "./petstore";
 import { taskListAtom, tasksErrorAtom } from "./tasksstore";
 
 const objects = new Map<string, unknown>();
@@ -136,7 +136,6 @@ beforeEach(() => {
     globalStore.set(tasksErrorAtom, null);
     stepWorkspace(HUB_PANE, () => EMPTY_WORKSPACE);
     setHubNarrow(false);
-    globalStore.set(pendingDecisionAnchorAtom, null);
     globalStore.set(recordDetailAtom, {});
     globalStore.set(effortDetailAtom, new Map());
     globalStore.set(peekItemAtom, null);
@@ -404,33 +403,21 @@ describe("agent landing", () => {
 });
 
 describe("record landing", () => {
-    it("opens a decision's record as its tab with the decision anchored", async () => {
+    it("opens a decision's record as its tab", async () => {
         const model = makeModel();
         globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]);
-        expect(await openAddress(model, "task:task-a", { sourceType: "decision", anchor: "dec-1" })).toEqual({
+        expect(await openAddress(model, "task:task-a", { sourceType: "decision" })).toEqual({
             ok: true,
         });
         expect(hubTabs()).toEqual({
             tabs: [HISTORY, { kind: "record", dossierId: "task-a" }],
             active: "record:task-a",
         });
-        expect(globalStore.get(pendingDecisionAnchorAtom)).toBe("dec-1");
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
         expect(rpc.ListTaskDossiersCommand).not.toHaveBeenCalled();
     });
 
-    // a decision appended since the record was cached is only in a fresh read
-    it("reads a cached record fresh when the open is anchored on a decision", async () => {
-        const model = makeModel();
-        globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]);
-        globalStore.set(recordDetailAtom, { "task-a": { id: "task-a" } as unknown as DossierDetail });
-        rpc.GetDossierCommand.mockResolvedValue({ id: "task-a" });
-        await openAddress(model, "task:task-a", { sourceType: "decision", anchor: "dec-1" });
-        expect(rpc.GetDossierCommand).toHaveBeenCalledTimes(1);
-        expect(rpc.GetDossierCommand).toHaveBeenCalledWith({}, { dossierid: "task-a" });
-    });
-
-    it("keeps the cached record when the open has no anchor", async () => {
+    it("keeps the cached record", async () => {
         const model = makeModel();
         globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]);
         globalStore.set(recordDetailAtom, { "task-a": { id: "task-a" } as unknown as DossierDetail });
@@ -1338,7 +1325,6 @@ function selections(model: AgentsViewModel) {
     return {
         hub: globalStore.get(workspaceAtom(HUB_PANE)),
         channel: globalStore.get(activeChannelIdAtom),
-        anchor: globalStore.get(pendingDecisionAnchorAtom),
         focus: globalStore.get(model.focusIdAtom),
         surface: globalStore.get(model.surfaceAtom),
     };
@@ -1348,7 +1334,6 @@ function selections(model: AgentsViewModel) {
 function seedSelections(model: AgentsViewModel): void {
     stepWorkspace(HUB_PANE, () => ({ ...EMPTY_WORKSPACE, tabs: [{ kind: "history" }], active: "history" }));
     globalStore.set(activeChannelIdAtom, "c-prior");
-    globalStore.set(pendingDecisionAnchorAtom, "dec-prior");
     globalStore.set(model.focusIdAtom, "t0");
     globalStore.set(model.surfaceAtom, "code");
 }
@@ -1389,8 +1374,8 @@ const LOADABLE: PeekCase[] = [
     {
         kind: "record",
         arrange: () => globalStore.set(taskListAtom, [{ id: "task-a" } as SpaceSummary]),
-        target: { kind: "record", dossierId: "task-a", anchor: "dec-1" },
-        shown: { kind: "record", dossierId: "task-a", anchor: "dec-1" },
+        target: { kind: "record", dossierId: "task-a" },
+        shown: { kind: "record", dossierId: "task-a" },
     },
     {
         kind: "effort",

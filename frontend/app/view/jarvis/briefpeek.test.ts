@@ -4,7 +4,6 @@
 import { describe, expect, it } from "vitest";
 import {
     buildRecordPeek,
-    decisionsOpenOnMount,
     objectiveParts,
     recordTitle,
     statusConfirmCopy,
@@ -282,20 +281,6 @@ describe("buildRecordPeek", () => {
         expect(withN(0)).toBe("No decisions yet");
         expect(withN(1)).toBe("1 decision");
         expect(withN(3)).toBe("3 decisions");
-    });
-});
-
-describe("decisionsOpenOnMount", () => {
-    const decisions = [{ id: "dec-1" }, { id: "dec-2" }] as unknown as DecisionCard[];
-
-    it("opens the log when the anchor names one of the record's decisions", () => {
-        expect(decisionsOpenOnMount("dec-2", decisions)).toBe(true);
-    });
-
-    it("stays closed for an anchor on another record, or none", () => {
-        expect(decisionsOpenOnMount("dec-9", decisions)).toBe(false);
-        expect(decisionsOpenOnMount(null, decisions)).toBe(false);
-        expect(decisionsOpenOnMount("dec-1", [])).toBe(false);
     });
 });
 

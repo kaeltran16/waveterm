@@ -1041,27 +1041,33 @@ export const briefDesignParity = {
 // The router's live check, driven through the DEV hook in linkingdevhooks.ts (the citation chips that used to
 // carry these addresses went with the Ask thread). The addresses name real objects read from this profile,
 // because every landing proves its target exists first — invented ids would only ever exercise the failure
-// path. A profile with no record at all (a Final's fresh one) gets one seeded, removed in teardown. A profile missing
-// a record holding a decision SKIPS that step and names what to seed: the landing was never attempted, so neither a
-// pass nor a failure would be a true reading of it.
+// path. A profile with no record at all (a Final's fresh one) gets one seeded, removed in teardown. A profile with no
+// record holding a decision gets a record of its own with one, which stays: no RPC removes a decision, and finding it
+// by its summary keeps one rather than growing one per run. If that seeding fails the step SKIPS and names the error:
+// the landing was never attempted, so neither a pass nor a failure would be a true reading of it.
 const LINKING_RECORD = "verify-resource-linking-record";
+const LINKING_DECISION_RECORD = "verify-resource-linking-decision";
+const LINKING_DECISION_OBJECTIVE = "Verify resource-linking opens a decision's record from its address";
+const LINKING_DECISION = "verify resource-linking: the record's decision";
+const LINKING_DECISION_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
-// written straight into the vault, as the record files are: no decision, so nothing commits to the vault's git
-async function seedLinkingRecord(h) {
+// written straight into the vault, as the record files are, with the machine blocks jarvisdossier.renderDossier
+// scaffolds (appending a decision links it in refs); the record itself commits nothing to the vault's git
+async function seedRecordFile(h, id, objective, stamp) {
     const dir = join(await vaultRoot(h), "tasks", "active");
     mkdirSync(dir, { recursive: true });
-    const file = join(dir, `${LINKING_RECORD}.md`);
-    const stamp = Date.now();
+    const file = join(dir, `${id}.md`);
     const lines = [
         "---",
         "status: active",
         'ticket: ""',
-        "objective: Verify resource-linking opens a record's peek from its address",
+        `objective: ${objective}`,
         "acceptance: []",
         "confidence: med",
         `created: ${stamp}`,
         `updated: ${stamp}`,
         "---",
+        ...["state", "refs", "blockers"].flatMap((b) => [`<!-- jarvis:begin ${b} -->`, `<!-- jarvis:end ${b} -->`]),
         "",
         "## Notes",
         "",
@@ -1071,6 +1077,22 @@ async function seedLinkingRecord(h) {
     return file;
 }
 
+// stamped a month old so it sorts below the records other scenarios open
+async function ensureLinkingDecision(h) {
+    const detail = await h.rpc("getdossier", { dossierid: LINKING_DECISION_RECORD }).catch(() => null);
+    // (re)written whenever its decision is missing: the record is this scenario's own, so nothing else is lost
+    if (!(detail?.decisions ?? []).some((c) => c.summary === LINKING_DECISION)) {
+        await seedRecordFile(h, LINKING_DECISION_RECORD, LINKING_DECISION_OBJECTIVE, Date.now() - LINKING_DECISION_AGE_MS);
+        await h.rpc("appenddossierdecision", {
+            dossierid: LINKING_DECISION_RECORD,
+            summary: LINKING_DECISION,
+            rationale: "So a decision address has a record to open.",
+            links: [],
+        });
+    }
+    return { dossierId: LINKING_DECISION_RECORD, objective: LINKING_DECISION_OBJECTIVE };
+}
+
 export const resourceLinking = {
     name: "resource-linking",
     surface: "jarvis",
@@ -1078,21 +1100,34 @@ export const resourceLinking = {
         let dossiers = (await h.rpc("listtaskdossiers", null))?.dossiers ?? [];
         let seededFile = null;
         if (dossiers.length === 0) {
-            seededFile = await seedLinkingRecord(h);
+            seededFile = await seedRecordFile(
+                h,
+                LINKING_RECORD,
+                "Verify resource-linking opens a record's peek from its address",
+                Date.now()
+            );
             dossiers = (await h.rpc("listtaskdossiers", null))?.dossiers ?? [];
         }
         let decided = null;
         for (const d of dossiers.slice(0, 25)) {
             const detail = await h.rpc("getdossier", { dossierid: d.id }).catch(() => null);
-            const decision = detail?.decisions?.[0];
-            if (decision) {
-                decided = { dossierId: d.id, objective: d.objective, decisionId: decision.id };
+            if (detail?.decisions?.[0]) {
+                decided = { dossierId: d.id, objective: d.objective };
                 break;
+            }
+        }
+        let decisionError = null;
+        if (decided == null) {
+            try {
+                decided = await ensureLinkingDecision(h);
+            } catch (e) {
+                decisionError = String(e?.message ?? e);
             }
         }
         return {
             dossier: dossiers[0] ? { id: dossiers[0].id, objective: dossiers[0].objective } : null,
             decided,
+            decisionError,
             seededFile,
         };
     },
@@ -1156,14 +1191,11 @@ export const resourceLinking = {
             steps.push(
                 skipStep(
                     "3. a decision address opens its record's tab in Hub's pane",
-                    "no record with a decision among the first 25 - record one before reading this as a pass"
+                    `no record with a decision, and seeding one failed: ${ctx.decisionError}`
                 )
             );
         } else {
-            const result = await open(`task:${ctx.decided.dossierId}`, {
-                sourceType: "decision",
-                anchor: ctx.decided.decisionId,
-            });
+            const result = await open(`task:${ctx.decided.dossierId}`, { sourceType: "decision" });
             const shown = await peekShows(ctx.decided.objective);
             rec(
                 "3. a decision address opens its record's tab in Hub's pane",
