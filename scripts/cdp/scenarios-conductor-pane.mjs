@@ -198,7 +198,7 @@ const READ = (scope) => `(() => {
         branch: flat(body.querySelector("[data-overview-branch]")) || null,
         segments: body.querySelectorAll("[data-chunk-segments] > span").length,
         plain: body.querySelector("[data-overview-plain-bar]") != null,
-        cards: [...body.querySelectorAll("[data-overview-card]")].map((c) => ({ kind: c.dataset.overviewCard, amber: amber(c), text: flat(c) })),
+        cards: [...body.querySelectorAll("[data-overview-card]")].map((c) => ({ kind: c.dataset.overviewCard, amber: amber(c), acts: [...c.querySelectorAll("[data-overview-card-act]")].map((b) => b.dataset.overviewCardAct).join(","), text: flat(c) })),
         report: body.querySelector("[data-overview-report]") ? flat(body.querySelector("[data-overview-report]")) : null,
         groups,
         lines,
@@ -423,7 +423,7 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 return [drawn && landed, { drawn, landed, w }];
             });
 
-            await step("paused: the paused card leads with its time, and the live run keeps its line", async () => {
+            await step("paused: the paused card leads with its time and its Resume, and the live run keeps its line", async () => {
                 await setAsk(h, f, false);
                 await seedDetail(h, paused(f, now));
                 const drawn = await waitRead(h, `(o) => o.cards[0]?.kind === "paused"`);
@@ -434,7 +434,7 @@ export const CONDUCTOR_PANE_SCENARIOS = [
                 const ok =
                     drawn &&
                     card.amber &&
-                    card.text.includes("Resume is in the band") &&
+                    card.acts === "resume" &&
                     o.lines.some((l) => l.kind === "run" && !l.asks) &&
                     groupNames(o).join(",") === "In progress,Next,Done";
                 return [ok, { drawn, o }];

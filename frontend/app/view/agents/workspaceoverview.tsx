@@ -28,6 +28,7 @@ import { formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { isLiveRun } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { ReportBody, ReportFooter, useConductorReport } from "./conductorreport";
+import { MERGE_ACTION, useInitiativeAct } from "./initiativeact";
 import {
     initiativeOverview,
     type InitiativeOverview,
@@ -176,8 +177,9 @@ export function InitiativeOverviewView({
     const held = heldTo(effort);
     const openFile = (path: string) => openWorkspaceTab(agent.id, { kind: "file", path, line: null });
     const report = useConductorReport(model, effort);
-    // the report's footer holds Merge, so the review card's pointer to it is not drawn beside it
+    // the report's footer holds Merge, so the review card, with its own Merge, is not drawn beside it
     const cards = report != null ? o.cards.filter((c) => c.kind !== "review") : o.cards;
+    const onHub = () => fireAndForget(() => openTarget(model, { kind: "effort", effortId: effort.oid }));
     return (
         <div data-workspace-initiative={effort.oid} className="@container flex min-h-0 flex-1 flex-col">
             <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-[18px] py-[16px]">
@@ -193,11 +195,13 @@ export function InitiativeOverviewView({
                             className="flex-none"
                         >
                             <WaitCardView
+                                effort={effort}
                                 card={c}
                                 now={now}
                                 onOpen={(ref) => openWorkRef(model, ref)}
                                 onNotes={(n) => n !== open && onToggle(n)}
                                 onFile={openFile}
+                                onHub={onHub}
                             />
                         </motion.div>
                     ))}
@@ -231,7 +235,7 @@ export function InitiativeOverviewView({
                 <button
                     type="button"
                     data-workspace-initiative-hub
-                    onClick={() => fireAndForget(() => openTarget(model, { kind: "effort", effortId: effort.oid }))}
+                    onClick={onHub}
                     className="cursor-pointer text-[12px] font-semibold text-accent-soft hover:text-foreground"
                 >
                     Open in Hub
@@ -312,9 +316,35 @@ function CardLink({ onClick, children }: { onClick: () => void; children: ReactN
     );
 }
 
-// where the card's control already is: the band holds it, so the card only says so
-function BandPointer({ children }: { children: ReactNode }) {
-    return <span className="text-[12px] font-semibold text-ink-mid">{children}</span>;
+const CARD_BTN =
+    "cursor-pointer rounded-[6px] border px-[9px] py-[3px] text-[11px] font-semibold disabled:cursor-default disabled:opacity-60";
+const CARD_BTN_QUIET = cn(CARD_BTN, "border-border bg-surface-raised text-ink-mid hover:text-primary");
+const CARD_BTN_PRIMARY = cn(CARD_BTN, "border-accent bg-accent text-background hover:bg-accenthover");
+
+function CardButton({
+    act,
+    primary,
+    disabled,
+    onClick,
+    children,
+}: {
+    act: string;
+    primary?: boolean;
+    disabled?: boolean;
+    onClick: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <button
+            type="button"
+            data-overview-card-act={act}
+            disabled={disabled}
+            onClick={onClick}
+            className={primary ? CARD_BTN_PRIMARY : CARD_BTN_QUIET}
+        >
+            {children}
+        </button>
+    );
 }
 
 function WaitFrame({
@@ -350,19 +380,25 @@ function WaitFrame({
     );
 }
 
+// the Agent surface has no autonomy band, so the cards that answer the initiative carry its controls
 export function WaitCardView({
+    effort,
     card,
     now,
     onOpen,
     onNotes,
     onFile,
+    onHub,
 }: {
+    effort: Effort;
     card: WaitCard;
     now: number;
     onOpen: (ref: ChunkWorkRef) => void;
     onNotes: (n: number) => void;
     onFile: (path: string) => void;
+    onHub: () => void;
 }) {
+    const { busy, act } = useInitiativeAct(effort.oid, effort.title);
     switch (card.kind) {
         case "ask":
             return (
@@ -399,7 +435,11 @@ export function WaitCardView({
                     time={card.since ? fmtClock(card.since) : ""}
                     text="Runs already going keep going. Nothing new starts until you resume."
                 >
-                    <BandPointer>Resume is in the band</BandPointer>
+                    <div className="flex gap-1.5">
+                        <CardButton act="resume" primary disabled={busy} onClick={() => act("resume")}>
+                            Resume
+                        </CardButton>
+                    </div>
                 </WaitFrame>
             );
         case "parked":
@@ -423,7 +463,17 @@ export function WaitCardView({
                     time=""
                     text={`The plan grew from ${card.from} to ${card.to} chunks. Keep going?`}
                 >
-                    <BandPointer>Your answer is in the band</BandPointer>
+                    <div className="flex gap-1.5">
+                        <CardButton act="added" onClick={onHub}>
+                            What it added
+                        </CardButton>
+                        <CardButton act="stop" disabled={busy} onClick={() => act("stop")}>
+                            Stop
+                        </CardButton>
+                        <CardButton act="keepgoing" primary disabled={busy} onClick={() => act("keepgoing")}>
+                            Keep going
+                        </CardButton>
+                    </div>
                 </WaitFrame>
             );
         case "review":
@@ -432,7 +482,11 @@ export function WaitCardView({
                     {card.report ? (
                         <CardLink onClick={() => onFile(card.report!)}>Open the full report</CardLink>
                     ) : null}
-                    <BandPointer>Merge is in the band</BandPointer>
+                    <div className="flex gap-1.5">
+                        <CardButton act="merge" primary disabled={busy} onClick={() => act(MERGE_ACTION)}>
+                            Merge
+                        </CardButton>
+                    </div>
                 </WaitFrame>
             );
     }

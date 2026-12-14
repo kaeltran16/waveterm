@@ -146,6 +146,13 @@ const paused = (f, now) =>
         autonomy: { state: "paused", pausedfrom: "auto", pausedts: now - 18 * MIN, baseline: 7, standing: standing(now - 4 * MIN) },
     });
 
+const checkin = (f, now) =>
+    effortOf(f, now, {
+        chunks: mainChunks(f, now),
+        events: mainEvents(f, now),
+        autonomy: { state: "checkin", checkints: now - 3 * MIN, baseline: 2, standing: standing(now - 4 * MIN) },
+    });
+
 function done(f, now) {
     const chunks = mainChunks(f, now).map((c) => ({ ...c, status: "done", wakets: undefined }));
     return effortOf(f, now, {
@@ -242,7 +249,7 @@ const READ = (scope) => `(() => {
             branch: flat(body.querySelector("[data-conductor-branch]")) || null,
             report: body.querySelector("[data-overview-report]") ? flat(body.querySelector("[data-overview-report]")) : null,
             sections: [...body.querySelectorAll("[data-conductor-section]")].map((s) => s.dataset.conductorSection),
-            cards: [...(section("waits")?.querySelectorAll("[data-overview-card]") ?? [])].map((c) => ({ kind: c.dataset.overviewCard, text: flat(c) })),
+            cards: [...(section("waits")?.querySelectorAll("[data-overview-card]") ?? [])].map((c) => ({ kind: c.dataset.overviewCard, acts: [...c.querySelectorAll("[data-overview-card-act]")].map((b) => b.dataset.overviewCardAct).join(","), text: flat(c) })),
             work: [...body.querySelectorAll("[data-conductor-work]")].map((w) => ({ kind: w.dataset.conductorWork, bar: w.querySelector("[data-conductor-work-bar]") != null, text: flat(w) })),
             feed: [...body.querySelectorAll("[data-conductor-feed]")].map((r) => ({ kind: r.dataset.conductorFeed, why: flat(r.querySelector("[data-conductor-why]")) || null,
                 chunk: r.querySelector("[data-conductor-chunk]")?.dataset.conductorChunk ?? null, text: flat(r) })),
@@ -577,13 +584,29 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                 return [ok, { drawn, tabs: o?.tabs }];
             });
 
-            await step("paused: the overview's paused card under Waits on you and the 'paused' badge", async () => {
+            await step("paused: the overview's paused card under Waits on you with its Resume, and the 'paused' badge", async () => {
                 await seedDetail(h, paused(f, now));
                 const drawn = await waitRead(h, `(o) => o.body?.cards[0]?.kind === "paused"`);
                 await settle(h);
                 const o = await read(h);
                 await h.shot(SHOT(8, "paused"));
-                const ok = drawn && o.body.line.badge === "paused" && o.body.cards.some((c) => c.kind === "parked") && o.tabs[0].waiting;
+                const ok =
+                    drawn &&
+                    o.body.line.badge === "paused" &&
+                    o.body.cards[0].acts === "resume" &&
+                    o.body.cards.some((c) => c.kind === "parked") &&
+                    o.tabs[0].waiting;
+                return [ok, { drawn, o }];
+            });
+
+            await step("checkin: the check-in card answers in place with What it added, Stop and Keep going", async () => {
+                await seedDetail(h, checkin(f, now));
+                const drawn = await waitRead(h, `(o) => o.body?.cards.some((c) => c.kind === "checkin")`);
+                await settle(h);
+                const o = await read(h);
+                await h.shot(SHOT(8, "checkin"));
+                const card = o?.body.cards.find((c) => c.kind === "checkin");
+                const ok = drawn && card?.acts === "added,stop,keepgoing" && o.tabs[0].waiting;
                 return [ok, { drawn, o }];
             });
 

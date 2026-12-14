@@ -13,7 +13,6 @@
 // Changes land on Ambient (moment 18); what keeps moving is ongoing state: a working tile's scan line under its
 // header and an asking tile's breath around its edge, both on the pulse driver.
 
-import { pushToast } from "@/app/cockpit/notificationstore";
 import {
     AMBIENT,
     ambientTileVariants,
@@ -28,9 +27,7 @@ import {
 } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { StepSwap } from "@/app/element/stepswap";
-import { atoms, globalStore } from "@/app/store/global";
-import { RpcApi } from "@/app/store/wshclientapi";
-import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { atoms } from "@/app/store/global";
 import { cn, jsonDeepEqual } from "@/util/util";
 import useResizeObserver from "@react-hook/resize-observer";
 import { useAtomValue } from "jotai";
@@ -59,6 +56,7 @@ import { steppedModel } from "./cockpitsessionstore";
 import { morphHoldMs } from "./cockpitthumbnailmodel";
 import { ambientSlideOf, INSTANT, NARROW_TILE_PX, own, ThumbFooter } from "./cockpittilefooter";
 import { conductorTile, type ConductorCard, type ConductorControl } from "./conductortile";
+import { useInitiativeAct } from "./initiativeact";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { NarrationTimeline } from "./narrationtimeline";
 import { runtimeMeta } from "./runtimemeta";
@@ -193,39 +191,6 @@ function StateChip({ state, label }: { state: TileFace; label?: string }) {
 
 const effortOid = (oref: string) => oref.replace(/^effort:/, "");
 
-// one autonomy action on the initiative; the tile follows the effort:update the write publishes
-async function actOnInitiative(effort: EffortSummary, action: string): Promise<void> {
-    try {
-        // the workspace lets Resume start a new conductor when the last one's tab was closed
-        await RpcApi.EffortAutoCommand(TabRpcClient, {
-            effortoid: effortOid(effort.oref),
-            action,
-            workspaceid: globalStore.get(atoms.workspaceId),
-        });
-    } catch (e) {
-        pushToast({ title: `Couldn't ${action} ${effort.title}`, message: String(e), level: "error" });
-    }
-}
-
-// the press waits on its write, so a second press while it is in flight does nothing; the ref, not the state, guards
-// it, since a second click can land before the first one's re-render
-function useAct(effort: EffortSummary): { busy: boolean; act: (action: string) => void } {
-    const [busy, setBusy] = useState(false);
-    const inFlight = useRef(false);
-    const act = (action: string) => {
-        if (inFlight.current) {
-            return;
-        }
-        inFlight.current = true;
-        setBusy(true);
-        void actOnInitiative(effort, action).finally(() => {
-            inFlight.current = false;
-            setBusy(false);
-        });
-    };
-    return { busy, act };
-}
-
 const CONTROL: Record<ConductorControl, { label: string; title: string; path: ReactNode }> = {
     pause: {
         label: "Pause",
@@ -241,7 +206,7 @@ const CONTROL: Record<ConductorControl, { label: string; title: string; path: Re
 
 // Pause or Resume in a conductor's header, swapping with the step swap (moment 10)
 function ConductorControlButton({ effort, control }: { effort: EffortSummary; control: ConductorControl }) {
-    const { busy, act } = useAct(effort);
+    const { busy, act } = useInitiativeAct(effortOid(effort.oref), effort.title);
     const c = CONTROL[control];
     return (
         <StepSwap stepKey={control} dir={control === "resume" ? 1 : -1} className="flex shrink-0">
@@ -272,7 +237,7 @@ const CARD_BUTTON =
 
 // the card under a conductor's transcript: paused by you, or the doubling check-in with its three answers
 function ConductorCardView({ effort, card }: { effort: EffortSummary; card: ConductorCard }) {
-    const { busy, act } = useAct(effort);
+    const { busy, act } = useInitiativeAct(effortOid(effort.oref), effort.title);
     const checkin = card.kind === "checkin";
     const whatItAdded = () => {
         const model = steppedModel();

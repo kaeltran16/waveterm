@@ -179,11 +179,13 @@ function ConductorBody({ model, agent, effort }: { model: AgentsViewModel; agent
                                     className="flex-none"
                                 >
                                     <WaitCardView
+                                        effort={effort}
                                         card={c}
                                         now={now}
                                         onOpen={(ref) => openWorkRef(model, ref)}
                                         onNotes={actions.onChunk}
                                         onFile={openFile}
+                                        onHub={actions.onHub}
                                     />
                                 </motion.div>
                             ))}
