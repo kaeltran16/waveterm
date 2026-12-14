@@ -290,6 +290,10 @@ func validatePreferredRoutePatch(patch waveobj.MetaMapType) error {
 	if runtimePresent != modelPresent {
 		return fmt.Errorf("preferred route runtime and model must be patched together")
 	}
+	// both null unsets the preference, back to a fresh store's
+	if runtimeValue == nil && modelValue == nil {
+		return nil
+	}
 	runtime, runtimeIsString := runtimeValue.(string)
 	model, modelIsString := modelValue.(string)
 	if !runtimeIsString || !modelIsString {

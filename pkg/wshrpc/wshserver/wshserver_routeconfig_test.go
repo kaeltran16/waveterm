@@ -130,4 +130,16 @@ func TestSetConfigPreferredRouteModelPin(t *testing.T) {
 	}}); err == nil {
 		t.Fatal("expected model-only patch to be rejected")
 	}
+
+	// the pair nulled together unsets the preference, back to a fresh store's
+	if err := ws.SetConfigCommand(ctx, wshrpc.MetaSettingsType{MetaMapType: waveobj.MetaMapType{
+		wconfig.ConfigKey_HarnessPreferredRuntime: nil,
+		wconfig.ConfigKey_HarnessPreferredModel:   nil,
+	}}); err != nil {
+		t.Fatalf("paired unset rejected: %v", err)
+	}
+	gotRuntime, gotModel = readPreferredRoute(t)
+	if gotRuntime != "" || gotModel != "" {
+		t.Fatalf("paired unset left a route: got %q/%q", gotRuntime, gotModel)
+	}
 }

@@ -1144,11 +1144,12 @@ export const jarvisPeek = {
             globalThis.__wavePetStore?.setAttention([]);
             return true;
         })()`);
-        if (ctx.harnessPicked != null && ctx.prevRoute != null && ctx.harnessPicked !== ctx.prevHarness) {
+        if (ctx.harnessPicked != null && ctx.harnessPicked !== ctx.prevHarness) {
+            // no previous route: the null pair unsets the one step 5 saved
             try {
                 await h.rpc("setconfig", {
-                    "harness:preferredruntime": ctx.prevRoute.runtime,
-                    "harness:preferredmodel": ctx.prevRoute.model,
+                    "harness:preferredruntime": ctx.prevRoute?.runtime ?? null,
+                    "harness:preferredmodel": ctx.prevRoute?.model ?? null,
                 });
             } catch (e) {
                 console.error(`jarvis-peek teardown: restore the harness preference failed: ${e?.message ?? e}`);
