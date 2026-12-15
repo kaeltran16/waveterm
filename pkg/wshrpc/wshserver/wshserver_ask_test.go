@@ -5,6 +5,7 @@ package wshserver
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -479,5 +480,116 @@ func TestRetireAskOnResumeRetiresAskTheTranscriptClosed(t *testing.T) {
 
 	if _, ok := agentask.GlobalRegistry.Get(oref); ok {
 		t.Fatal("an ask rejected in the terminal must still retire on the next working status")
+	}
+}
+
+func wantClearFor(t *testing.T, oref, askId string) {
+	t.Helper()
+	last := lastAskEvent(t, oref)
+	if !last.Cleared || last.AskId != askId {
+		t.Fatalf("last agent:ask = %+v, want a clear for %s", last, askId)
+	}
+}
+
+func lastAskEvent(t *testing.T, oref string) baseds.AgentAskData {
+	t.Helper()
+	events := wps.Broker.ReadEventHistory(wps.Event_AgentAsk, oref, 1)
+	if len(events) != 1 {
+		t.Fatalf("want one retained agent:ask, got %d", len(events))
+	}
+	data, ok := events[0].Data.(baseds.AgentAskData)
+	if !ok {
+		t.Fatalf("agent:ask data = %#v", events[0].Data)
+	}
+	return data
+}
+
+// askAndAnswer raises an ask in the registry and in every window, then answers it through a pty that takes or
+// refuses the keys.
+func askAndAnswer(t *testing.T, oref string, sendErr error) string {
+	t.Helper()
+	agentask.GlobalRegistry = agentask.MakeRegistry()
+	t.Cleanup(agentask.SetSendInputForTest(func(string, []byte) error { return sendErr }))
+	originalAnswerHook := agentask.AnswerHook
+	agentask.AnswerHook = RecordAskAnswered
+	t.Cleanup(func() { agentask.AnswerHook = originalAnswerHook })
+	ws := &WshServer{}
+	asked, err := ws.AskCommand(context.Background(), askData(oref, false))
+	if err != nil {
+		t.Fatalf("ask: %v", err)
+	}
+	err = ws.AnswerAgentCommand(context.Background(), wshrpc.CommandAnswerAgentData{
+		ORef:    oref,
+		Answers: []baseds.AgentAnswerItem{{SelectedIndexes: []int{0}}},
+	})
+	if !errors.Is(err, sendErr) {
+		t.Fatalf("answer error = %v, want %v", err, sendErr)
+	}
+	return asked.AskId
+}
+
+// an answer that failed while it was typed takes its ask out of the registry and leaves its card on screen: the
+// question may still be open in the terminal, and once it is over nothing in the registry names the ask to clear
+func TestFailedAnswerCardClearsOnceTheQuestionIsOver(t *testing.T) {
+	later := func() int64 { return time.Now().UnixMilli() + askResumeGraceMs + 1 }
+	cases := []struct {
+		name      string
+		over      func(t *testing.T, oref string)
+		wantClear bool
+	}{
+		{"working with the question still open", func(t *testing.T, oref string) {
+			retireAskOnResume(workingWithTranscript(oref, later(), writeTranscript(t, recAskUse, recSiblingRead, recSiblingResult)))
+		}, false},
+		{"working inside the grace window", func(t *testing.T, oref string) {
+			retireAskOnResume(statusEvent(oref, baseds.AgentState_Working, time.Now().UnixMilli()))
+		}, false},
+		{"working with the question closed", func(t *testing.T, oref string) {
+			retireAskOnResume(workingWithTranscript(oref, later(), writeTranscript(t, recAskUse, recAskRejected)))
+		}, true},
+		{"answered in the terminal", func(t *testing.T, oref string) {
+			if err := (&WshServer{}).AgentAskClearCommand(context.Background(), oref); err != nil {
+				t.Fatalf("clear: %v", err)
+			}
+		}, true},
+		{"session ended", func(t *testing.T, oref string) {
+			dropAskOnEnd(oref, later())
+		}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oref := waveobj.MakeORef("block", uuid.NewString()).String()
+			askId := askAndAnswer(t, oref, errors.New("pty is gone"))
+			tc.over(t, oref)
+			if tc.wantClear {
+				wantClearFor(t, oref, askId)
+				return
+			}
+			if last := lastAskEvent(t, oref); last.Cleared {
+				t.Fatalf("the question is still open, got %+v", last)
+			}
+		})
+	}
+}
+
+// an answered ask comes back when its agent never clears it. A working status whose transcript closed the question
+// proves the answer landed, so a lost clear must not bring the question back
+func TestWorkingConfirmsATypedAnswer(t *testing.T) {
+	cases := []struct {
+		name         string
+		records      []string
+		wantInFlight bool
+	}{
+		{"question closed", []string{recAskUse, recAskRejected}, false},
+		{"question still open", []string{recAskUse, recSiblingRead, recSiblingResult}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			oref := waveobj.MakeORef("block", uuid.NewString()).String()
+			askAndAnswer(t, oref, nil)
+			retireAskOnResume(workingWithTranscript(oref, time.Now().UnixMilli()+askResumeGraceMs+1, writeTranscript(t, tc.records...)))
+			if got := agentask.GlobalRegistry.AnswerInFlight(oref); got != tc.wantInFlight {
+				t.Fatalf("answer in flight = %v, want %v", got, tc.wantInFlight)
+			}
+		})
 	}
 }

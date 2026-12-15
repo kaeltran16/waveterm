@@ -42,6 +42,9 @@ export interface Binding {
     // the user pressed the key — but a remote caller (wsh ui do, cockpit/uiclient.ts) must get the user's
     // confirmation first.
     destructive?: boolean;
+    // Acts once per press: a held key's auto-repeat is claimed without running it. Set on toggles, which a
+    // held key would flip back and forth.
+    once?: boolean;
     // Return false to decline the key: the next active match down the layers gets it, and the page after the
     // last (e.g. first Ctrl+C to the PTY). Return TO_PAGE to hand it to the page directly. Any other return
     // (including void) consumes it.

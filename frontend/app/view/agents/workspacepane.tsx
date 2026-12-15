@@ -218,6 +218,7 @@ export function WorkspacePane({
     const waits = useWaitInput(model, agent);
     const runWaits = useRunWaits(ws.tabs);
     const present = useIsPresent();
+    const boundary = useRef<MessageErrorBoundary>(null);
     return (
         <motion.aside
             aria-label="Workspace"
@@ -277,11 +278,19 @@ export function WorkspacePane({
                                 onReset={() => setStored(DEFAULT_PANE_PX)}
                             />
                         ) : null}
-                        <TabStrip paneKey={paneKey} ws={ws} waits={waits} runWaits={runWaits} keyed={marked} />
+                        <TabStrip
+                            paneKey={paneKey}
+                            ws={ws}
+                            waits={waits}
+                            runWaits={runWaits}
+                            keyed={marked}
+                            onShownClick={() => boundary.current?.retry()}
+                        />
                         {/* keyed on the tab object, which a switch changes and so does opening the same file again */}
                         <MessageErrorBoundary
+                            ref={boundary}
                             title="This tab could not be shown"
-                            hint="Switch to another tab and back, or reopen it, to try again."
+                            hint="Click its tab to try again."
                             resetKey={ws.tabs.find((t) => tabKey(t) === ws.active)}
                         >
                             <TabBody model={model} paneKey={paneKey} agent={agent} ws={ws} />
@@ -448,6 +457,7 @@ function TabStrip({
     waits,
     runWaits,
     keyed,
+    onShownClick,
 }: {
     paneKey: string;
     ws: WorkspaceState;
@@ -455,6 +465,8 @@ function TabStrip({
     runWaits: Record<string, RunWait | null>;
     // the pane holds the keyboard: the shown tab takes the accent, the pane's side mark
     keyed: boolean;
+    // a click on the tab already shown, which changes no state: it draws a view that failed again
+    onShownClick: () => void;
 }) {
     const expanded = ws.expanded;
     const expandLabel = expanded ? "Restore the transcript beside it" : "Expand to full width";
@@ -523,6 +535,7 @@ function TabStrip({
                             iconOnly={iconOnly[i]}
                             fixed={tabFixed(t, conductorEffortId)}
                             measureRow={measureRow}
+                            onShownClick={onShownClick}
                         />
                     ))}
                 </AnimatePresence>
@@ -561,6 +574,7 @@ function TabButton({
     iconOnly,
     fixed,
     measureRow,
+    onShownClick,
 }: {
     paneKey: string;
     tab: WorkspaceTab;
@@ -571,6 +585,7 @@ function TabButton({
     // a tab with no close (tabFixed)
     fixed: boolean;
     measureRow: HTMLDivElement | null;
+    onShownClick: () => void;
 }) {
     const key = tabKey(tab);
     const label = tabLabel(tab, useTabName(paneKey, tab));
@@ -645,7 +660,7 @@ function TabButton({
                 aria-selected={active}
                 aria-label={label}
                 title={label}
-                onClick={() => activateWorkspaceTab(paneKey, key)}
+                onClick={() => (active ? onShownClick() : activateWorkspaceTab(paneKey, key))}
                 style={MICRO_FADE}
                 className={cn(
                     "relative h-full min-w-0 cursor-pointer transition-colors focus-visible:-outline-offset-2 motion-reduce:transition-none",

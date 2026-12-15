@@ -110,13 +110,35 @@ func (ws *WshServer) AgentAskClearCommand(ctx context.Context, oref string) erro
 	if found {
 		recordAskTransition(oref, pending.AskId, waveobj.RunEventKindChildAskCleared, orchestrate.AskClearReasonDismissed)
 	}
-	publishAgentAsk(baseds.AgentAskData{ORef: oref, AskId: pending.AskId, Cleared: true})
+	askId := pending.AskId
+	if !found {
+		askId = leftoverAsk(oref).AskId
+	}
+	publishAgentAsk(baseds.AgentAskData{ORef: oref, AskId: askId, Cleared: true})
 	return nil
 }
 
+// leftoverAsk is the ask a window still shows for oref: the last one published, unless it was cleared. An answer
+// that fails while it is typed takes its ask out of the registry and leaves its card up, since the question may
+// still be open in the terminal, so only this event names what to clear once it is over. Zero when no card is up.
+func leftoverAsk(oref string) baseds.AgentAskData {
+	for _, ev := range wps.Broker.ReadEventHistory(wps.Event_AgentAsk, oref, 1) {
+		var last baseds.AgentAskData
+		if err := utilfn.ReUnmarshal(&last, ev.Data); err != nil {
+			log.Printf("leftover ask: decoding the last ask of %s: %v\n", oref, err)
+			continue
+		}
+		if !last.Cleared {
+			return last
+		}
+	}
+	return baseds.AgentAskData{}
+}
+
 // askResumeGraceMs is how far after an ask a working status has to land before it counts as the agent
-// having moved on. It mirrors the frontend's ASK_STALE_GRACE_MS: a reporter's own working events can
-// land in the same instant as the ask that follows them, and those must not retire it.
+// having moved on. The frontend shows an ask until it is told of a clear, so this is the only such rule: a
+// reporter's own working events can land in the same instant as the ask that follows them, and those must not
+// retire it.
 const askResumeGraceMs = 2000
 
 // retireAskOnResume drops a pending ask whose agent has demonstrably resumed work. PostToolUse ->
@@ -140,7 +162,11 @@ func retireAskOnResume(ev *wps.WaveEvent) {
 		return
 	}
 	pending, ok := agentask.GlobalRegistry.Get(data.ORef)
-	if !ok || data.Ts-pending.Ts <= askResumeGraceMs {
+	if !ok {
+		retireAnsweredAsk(data)
+		return
+	}
+	if data.Ts-pending.Ts <= askResumeGraceMs {
 		return
 	}
 	if askStillOpen(data.TranscriptPath) {
@@ -156,11 +182,34 @@ func retireAskOnResume(ev *wps.WaveEvent) {
 	recordAskTransition(data.ORef, claimed.AskId, waveobj.RunEventKindChildAskCleared, orchestrate.AskClearReasonResumed)
 }
 
+// retireAnsweredAsk is retireAskOnResume for an ask an answer already took out of the registry. One typed in full is
+// confirmed, or a lost clear would bring the answered question back (agentask.ExpireClears). One that failed partway
+// has its card cleared.
+func retireAnsweredAsk(data baseds.AgentStatusData) {
+	if agentask.GlobalRegistry.AnswerInFlight(data.ORef) {
+		if !askStillOpen(data.TranscriptPath) {
+			agentask.GlobalRegistry.ConfirmClear(data.ORef)
+		}
+		return
+	}
+	left := leftoverAsk(data.ORef)
+	if left.AskId == "" || data.Ts-left.Ts <= askResumeGraceMs || askStillOpen(data.TranscriptPath) {
+		return
+	}
+	publishAgentAsk(baseds.AgentAskData{ORef: data.ORef, AskId: left.AskId, Cleared: true})
+}
+
 // dropAskOnEnd drops a block's pending ask when its session ended: an exited agent sends no working status,
 // answer or clear, so nothing else would retire its card. An ask raised after the end is the next session's.
 func dropAskOnEnd(oref string, endTs int64) {
 	pending, ok := agentask.GlobalRegistry.Get(oref)
-	if !ok || pending.Ts > endTs {
+	if !ok {
+		if left := leftoverAsk(oref); left.AskId != "" && left.Ts <= endTs {
+			publishAgentAsk(baseds.AgentAskData{ORef: oref, AskId: left.AskId, Cleared: true})
+		}
+		return
+	}
+	if pending.Ts > endTs {
 		return
 	}
 	claimed, ok := agentask.GlobalRegistry.Claim(oref, pending.AskId)

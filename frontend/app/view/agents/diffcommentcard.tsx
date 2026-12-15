@@ -13,17 +13,20 @@ import { useAtomValue } from "jotai";
 import { MessageSquare, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { commentZonesAtom, DRAFT_FIELD_ID, type CommentZone } from "./diffcommentlayer";
+import { commentZonesAtom, draftFieldId, type CommentZone } from "./diffcommentlayer";
 import { draftTitle, rangeLabel } from "./diffcommentmodel";
 import {
     activeCommentSourceAtom,
-    addComment,
-    commentDraftAtom,
+    closeDraft,
+    commentDraftsAtom,
     commentStoreAtom,
     deleteComment,
     disarmDraft,
-    draftFor,
+    draftsFor,
     escapeDraft,
+    lastDraft,
+    openDraftAt,
+    saveDraft,
     typeInDraft,
     type CommentDraft,
     type PendingComment,
@@ -36,41 +39,45 @@ const footBtn = "flex h-[28px] items-center gap-[6px] rounded-[8px] px-[10px] te
 const iconBtn = "flex h-[26px] w-[26px] items-center justify-center rounded-[6px] text-muted hover:text-ink-hi";
 
 // Adding or cancelling hands the keys back to the surface, so Shift+Enter and the rest work next.
-function closeDraft(): void {
+function leaveBox(): void {
     (document.activeElement as HTMLElement | null)?.blur();
-    globalStore.set(commentDraftAtom, null);
 }
 
-function saveDraft(): void {
-    const source = globalStore.get(activeCommentSourceAtom);
-    const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
-    if (draft == null || source == null || draft.note.trim() === "") {
-        return;
+function save(id: string): void {
+    if (saveDraft(id)) {
+        leaveBox();
     }
-    addComment(source, draft);
-    closeDraft();
+}
+
+function cancel(id: string): void {
+    leaveBox();
+    closeDraft(id);
 }
 
 function CommentEditor({ draft }: { draft: CommentDraft }) {
     const ref = useRef<HTMLTextAreaElement>(null);
     const editing = draft.editingId != null;
+    const id = draft.id;
+    const fieldId = draftFieldId(id);
 
     useEffect(() => {
         const el = ref.current;
         if (el == null) {
             return;
         }
-        // preventScroll: a native scroll inside Monaco's own scrollable would shift its lines off its layout
-        el.focus({ preventScroll: true });
+        if (lastDraft(globalStore.get(commentDraftsAtom))?.id === id) {
+            // preventScroll: a native scroll inside Monaco's own scrollable would shift its lines off its layout
+            el.focus({ preventScroll: true });
+        }
         el.setSelectionRange(el.value.length, el.value.length);
         const onKey = (e: KeyboardEvent) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
-                saveDraft();
+                save(id);
             } else if (e.key === "Escape") {
                 e.preventDefault();
-                if (escapeDraft()) {
-                    closeDraft();
+                if (escapeDraft(id)) {
+                    leaveBox();
                 }
             }
         };
@@ -78,27 +85,27 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
         return () => {
             el.removeEventListener("keydown", onKey);
             // a first Escape left behind by going away would let a later one drop the text without asking
-            disarmDraft();
+            disarmDraft(id);
         };
-    }, []);
+    }, [id]);
 
     const title = draftTitle(draft.side, draft.start, draft.end);
     return (
         <div data-diff-comment-draft className={cn(cardBox, "border-accent")}>
             <div className={cn(cardHeader, "px-[12px]")}>
                 <MessageSquare size={13} className="flex-none text-accent-soft" />
-                <label htmlFor={DRAFT_FIELD_ID} className="text-[11.5px] font-semibold text-secondary">
+                <label htmlFor={fieldId} className="text-[11.5px] font-semibold text-secondary">
                     {title}
                 </label>
             </div>
             <div className="px-[12px] pt-[10px]">
                 <textarea
-                    id={DRAFT_FIELD_ID}
+                    id={fieldId}
                     ref={ref}
                     rows={3}
                     value={draft.note}
-                    onChange={(e) => typeInDraft(e.target.value)}
-                    className="block w-full resize-none rounded-[6px] border border-edge-mid bg-surface px-[10px] py-[8px] text-[13px] leading-[1.5] text-ink-hi outline-2 outline-accent/35 focus:outline"
+                    onChange={(e) => typeInDraft(id, e.target.value)}
+                    className="block w-full resize-none rounded-[6px] border border-edge-mid bg-surface px-[10px] py-[8px] text-[13px] leading-[1.5] text-ink-hi focus:ring-2 focus:ring-accent/35"
                 />
             </div>
             <div className="flex items-center gap-[8px] px-[12px] py-[10px]">
@@ -107,7 +114,7 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
                 </span>
                 <span className="flex-1" />
                 <button
-                    onClick={closeDraft}
+                    onClick={() => cancel(id)}
                     title="Cancel (Esc)"
                     className={cn(
                         footBtn,
@@ -117,7 +124,7 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
                     Cancel
                 </button>
                 <button
-                    onClick={saveDraft}
+                    onClick={() => save(id)}
                     disabled={draft.note.trim() === ""}
                     title={`${editing ? "Save" : "Add comment"} (Ctrl+↵)`}
                     className={cn(footBtn, "bg-accent font-bold text-background disabled:opacity-50")}
@@ -131,7 +138,7 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
 
 function PendingCard({ comment, sourceKey }: { comment: PendingComment; sourceKey: string }) {
     const edit = () =>
-        globalStore.set(commentDraftAtom, {
+        openDraftAt({
             sourceKey,
             path: comment.path,
             side: comment.side,
@@ -142,12 +149,6 @@ function PendingCard({ comment, sourceKey }: { comment: PendingComment; sourceKe
             editingId: comment.id,
             note: comment.note,
         });
-    const remove = () => {
-        if (globalStore.get(commentDraftAtom)?.editingId === comment.id) {
-            globalStore.set(commentDraftAtom, null);
-        }
-        deleteComment(sourceKey, comment.id);
-    };
     return (
         <div
             data-diff-comment-card={comment.id}
@@ -171,7 +172,7 @@ function PendingCard({ comment, sourceKey }: { comment: PendingComment; sourceKe
                     <Pencil size={13} />
                 </button>
                 <button
-                    onClick={remove}
+                    onClick={() => deleteComment(sourceKey, comment.id)}
                     title="Delete comment"
                     aria-label="Delete comment"
                     data-diff-comment-delete
@@ -200,34 +201,31 @@ function SplitHint() {
     );
 }
 
-// a new draft in the same zone remounts the editor, which focuses it
-function draftKey(d: CommentDraft): string {
-    return `${d.path}:${d.side}:${d.start}:${d.end}:${d.editingId ?? ""}`;
-}
-
 function ZoneBody({
     zone,
     comments,
     sourceKey,
-    draft,
+    drafts,
 }: {
     zone: CommentZone;
     comments: PendingComment[];
     sourceKey: string | null;
-    draft: CommentDraft | null;
+    drafts: CommentDraft[];
 }) {
     if (zone.kind === "hint") {
         return <SplitHint />;
     }
     if (zone.kind === "draft") {
-        return draft == null ? null : <CommentEditor key={draftKey(draft)} draft={draft} />;
+        const draft = drafts.find((d) => d.id === zone.draftId);
+        return draft == null ? null : <CommentEditor key={draft.id} draft={draft} />;
     }
     const comment = comments.find((c) => c.id === zone.commentId);
     if (comment == null || sourceKey == null) {
         return null;
     }
-    if (draft?.editingId === comment.id) {
-        return <CommentEditor key={draftKey(draft)} draft={draft} />;
+    const edit = drafts.find((d) => d.editingId === comment.id);
+    if (edit != null) {
+        return <CommentEditor key={edit.id} draft={edit} />;
     }
     return <PendingCard comment={comment} sourceKey={sourceKey} />;
 }
@@ -237,14 +235,14 @@ export function DiffCommentZones() {
     const zones = useAtomValue(commentZonesAtom);
     const source = useAtomValue(activeCommentSourceAtom);
     const store = useAtomValue(commentStoreAtom);
-    const draft = draftFor(useAtomValue(commentDraftAtom), source?.key);
+    const drafts = draftsFor(useAtomValue(commentDraftsAtom), source?.key);
     const comments = source == null ? [] : (store[source.key]?.comments ?? []);
     return (
         <>
             {zones.map((zone) =>
                 createPortal(
                     <div className={cn("cursor-default pr-[24px]", zone.kind !== "hint" && "pb-[10px] pt-[6px]")}>
-                        <ZoneBody zone={zone} comments={comments} sourceKey={source?.key ?? null} draft={draft} />
+                        <ZoneBody zone={zone} comments={comments} sourceKey={source?.key ?? null} drafts={drafts} />
                     </div>,
                     zone.node,
                     zone.key

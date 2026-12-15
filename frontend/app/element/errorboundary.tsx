@@ -64,6 +64,13 @@ export class MessageErrorBoundary extends React.Component<MessageErrorBoundaryPr
         console.error(`${this.props.title}:`, error, info);
     }
 
+    // draws the children again after an error; children that drew are left as they are
+    retry() {
+        if (this.state.error != null) {
+            this.setState({ error: null });
+        }
+    }
+
     render() {
         if (this.state.error == null) {
             return this.props.children;

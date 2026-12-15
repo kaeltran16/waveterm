@@ -305,10 +305,14 @@ describe("the walk down the layers", () => {
         handleWaveEvent({ key, code: "", type: "keydown", ...mods } as WaveKeyboardEvent);
 
     // each binding records its id when run and returns the given result
-    function register(ran: string[], ...specs: [string, Layer, string, ReturnType<Binding["run"]>][]): void {
+    function register(
+        ran: string[],
+        ...specs: [string, Layer, string, ReturnType<Binding["run"]>, Partial<Binding>?][]
+    ): void {
         globalStore.set(
             bindingsAtom,
-            specs.map(([id, layer, keys, result]) => ({
+            specs.map(([id, layer, keys, result, extra]) => ({
+                ...extra,
                 id,
                 layer,
                 keys,
@@ -348,6 +352,22 @@ describe("the walk down the layers", () => {
         register(ran, ["surface", "surface", "j", undefined], ["view", "view", "j", true]);
         expect(press("j")).toBe(true);
         expect(ran).toEqual(["view"]);
+    });
+
+    it("claims a held key's repeat without running a binding that acts once, and runs any other", () => {
+        const ran: string[] = [];
+        register(
+            ran,
+            ["toggle", "surface", "m", undefined, { once: true }],
+            ["below", "global", "m", undefined],
+            ["step", "surface", "j", undefined]
+        );
+        expect(press("m")).toBe(true);
+        expect(press("m", { repeat: true })).toBe(true);
+        expect(ran).toEqual(["toggle"]);
+        expect(press("j")).toBe(true);
+        expect(press("j", { repeat: true })).toBe(true);
+        expect(ran).toEqual(["toggle", "step", "step"]);
     });
 
     it("under a leader, a declined sequence passes to the same-letter single", () => {

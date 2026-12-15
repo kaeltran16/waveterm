@@ -59,6 +59,7 @@ export interface CommentBatch {
 export type CommentStore = Record<string, CommentBatch>;
 
 export interface CommentDraft {
+    id: string;
     // BatchSource.key: another source can hold the same path and refs, and must neither show nor save this draft
     sourceKey: string;
     path: string;
@@ -69,9 +70,15 @@ export interface CommentDraft {
     refs: DiffPairRefs;
     editingId?: string;
     note: string;
+    // the note the box opened on: "" for a new comment, its saved note for an edit
+    openedNote: string;
     // Escape was pressed once over typed text: the next one drops it
     escArmed?: boolean;
+    // rises each time a box is opened or typed in: the highest is the one that takes the focus back
+    touched: number;
 }
+
+export type NewDraft = Omit<CommentDraft, "id" | "openedNote" | "touched" | "escArmed">;
 
 export const COMMENT_STORAGE_KEY = "diff.comments.pending";
 export const MAX_COMMENT_BATCHES = 50;
@@ -239,8 +246,9 @@ export const commentStoreAtom = atom<CommentStore>(readStoredComments()) as Prim
 // bar reach it without the surface. null when the surface is not mounted or has no scope.
 export const activeCommentSourceAtom = atom<BatchSource | null>(null) as PrimitiveAtom<BatchSource | null>;
 
-// The open draft card. Module-level: a surface switch keeps it until reload.
-export const commentDraftAtom = atom<CommentDraft | null>(null) as PrimitiveAtom<CommentDraft | null>;
+// The open draft cards, one per set of lines, in the order they were opened. Module-level: a surface switch keeps
+// them until reload.
+export const commentDraftsAtom = atom<CommentDraft[]>([]) as PrimitiveAtom<CommentDraft[]>;
 
 // What the last live send left behind, until the next comment on that source. Not persisted.
 export const sentNoteAtom = atom<Record<string, { count: number; to: string; at: number }>>({}) as PrimitiveAtom<
@@ -280,20 +288,38 @@ function nearestBlock(lines: string[], quote: string[], from: number): number {
     return -1;
 }
 
-// The same object when nothing moved, so a caller can tell a real change from the poll's re-read.
-export function relocate(c: PendingComment, text: string): PendingComment {
+// where the quoted lines are in the text now, or null when they are gone
+function findLines(
+    c: Pick<PendingComment, "start" | "end" | "quote">,
+    text: string
+): { start: number; end: number } | null {
     const lines = splitLines(text);
     const found = text === "" || c.quote.length === 0 ? -1 : nearestBlock(lines, c.quote, c.start - 1);
     if (found < 0) {
-        return c.lost ? c : { ...c, lost: true };
+        return null;
     }
     const start = found + 1;
-    if (start === c.start && !c.lost) {
+    return { start, end: Math.min(start + (c.end - c.start), lines.length) };
+}
+
+// The same object when nothing moved, so a caller can tell a real change from the poll's re-read.
+export function relocate(c: PendingComment, text: string): PendingComment {
+    const range = findLines(c, text);
+    if (range == null) {
+        return c.lost ? c : { ...c, lost: true };
+    }
+    if (range.start === c.start && !c.lost) {
         return c;
     }
-    const moved = { ...c, start, end: Math.min(start + (c.end - c.start), lines.length) };
+    const moved = { ...c, ...range };
     delete moved.lost;
     return moved;
+}
+
+// A box whose lines are gone stays where it is, open with its text: only an added comment goes lost.
+function relocateDraft(d: CommentDraft, text: string): CommentDraft {
+    const range = findLines(d, text);
+    return range == null || range.start === d.start ? d : { ...d, ...range };
 }
 
 function commit(next: CommentStore): void {
@@ -335,11 +361,20 @@ function mergeSource(stored: BatchSource | undefined, source: BatchSource): Batc
     };
 }
 
-export function draftFor(draft: CommentDraft | null, sourceKey: string | undefined): CommentDraft | null {
-    return draft != null && draft.sourceKey === sourceKey ? draft : null;
+export function draftsFor(drafts: CommentDraft[], sourceKey: string | undefined): CommentDraft[] {
+    return drafts.filter((d) => d.sourceKey === sourceKey);
 }
 
-function sameLines(a: CommentDraft, b: CommentDraft): boolean {
+// the one last opened or typed in, of those still open
+export function lastDraft(drafts: CommentDraft[]): CommentDraft | undefined {
+    return drafts.reduce<CommentDraft | undefined>((a, b) => (a == null || b.touched > a.touched ? b : a), undefined);
+}
+
+function nextTouch(drafts: CommentDraft[]): number {
+    return (lastDraft(drafts)?.touched ?? 0) + 1;
+}
+
+function sameLines(a: NewDraft, b: NewDraft): boolean {
     return (
         a.editingId === b.editingId &&
         a.sourceKey === b.sourceKey &&
@@ -351,40 +386,69 @@ function sameLines(a: CommentDraft, b: CommentDraft): boolean {
     );
 }
 
-// Commenting again on the lines whose draft is open keeps its text: m after coming back to the surface is how a
-// reader gets back into the box, and it emptied it.
-export function openDraftAt(next: CommentDraft): void {
-    const cur = globalStore.get(commentDraftAtom);
-    globalStore.set(commentDraftAtom, cur != null && sameLines(cur, next) ? { ...cur, escArmed: false } : next);
+// An edit opens on its comment's own note, which is not typed text until it changes. Compared with the note the box
+// opened on, not the store's: sending the batch removes the comment under an open edit.
+function hasTypedText(draft: CommentDraft): boolean {
+    return draft.note.trim() !== "" && draft.note !== draft.openedNote;
 }
 
-export function typeInDraft(note: string): void {
-    globalStore.set(commentDraftAtom, (cur) => (cur == null ? cur : { ...cur, note, escArmed: false }));
+function updateDraft(id: string, change: (draft: CommentDraft, all: CommentDraft[]) => CommentDraft): void {
+    globalStore.set(commentDraftsAtom, (all) => all.map((d) => (d.id === id ? change(d, all) : d)));
 }
 
-export function disarmDraft(): void {
-    globalStore.set(commentDraftAtom, (cur) => (cur?.escArmed ? { ...cur, escArmed: false } : cur));
+// Returns the id of the box on these lines. Commenting again on lines whose box is open keeps its text: m after
+// coming back to the surface is how a reader gets back into the box, and it emptied it. Every other box stays only
+// if something is typed in it.
+export function openDraftAt(next: NewDraft): string {
+    const all = globalStore.get(commentDraftsAtom);
+    const cur = all.find((d) => sameLines(d, next));
+    const opened: CommentDraft = {
+        ...(cur ?? { ...next, id: crypto.randomUUID(), openedNote: next.note }),
+        escArmed: false,
+        touched: nextTouch(all),
+    };
+    const kept = all.filter((d) => d === cur || hasTypedText(d));
+    globalStore.set(commentDraftsAtom, cur == null ? [...kept, opened] : kept.map((d) => (d === cur ? opened : d)));
+    return opened.id;
 }
 
-// Whether the draft closed: over typed text the first press only arms. An edit opens on its comment's own note,
-// which is not typed text until it changes.
-export function escapeDraft(): boolean {
-    const draft = globalStore.get(commentDraftAtom);
-    if (draft == null) {
-        return true;
-    }
-    const comments = globalStore.get(commentStoreAtom)[draft.sourceKey]?.comments ?? [];
-    const saved = comments.find((c) => c.id === draft.editingId)?.note;
-    if (draft.note.trim() !== "" && draft.note !== saved && !draft.escArmed) {
-        globalStore.set(commentDraftAtom, { ...draft, escArmed: true });
+export function typeInDraft(id: string, note: string): void {
+    updateDraft(id, (d, all) => ({ ...d, note, escArmed: false, touched: nextTouch(all) }));
+}
+
+export function disarmDraft(id: string): void {
+    updateDraft(id, (d) => ({ ...d, escArmed: false }));
+}
+
+export function closeDraft(id: string): void {
+    globalStore.set(commentDraftsAtom, (all) => all.filter((d) => d.id !== id));
+}
+
+// Whether the draft closed: over typed text the first press only arms.
+export function escapeDraft(id: string): boolean {
+    const draft = globalStore.get(commentDraftsAtom).find((d) => d.id === id);
+    if (draft != null && hasTypedText(draft) && !draft.escArmed) {
+        updateDraft(id, (d) => ({ ...d, escArmed: true }));
         return false;
     }
-    globalStore.set(commentDraftAtom, null);
+    closeDraft(id);
+    return true;
+}
+
+// Whether it was added: an empty draft, or one of another source, stays as it is.
+export function saveDraft(id: string): boolean {
+    const source = globalStore.get(activeCommentSourceAtom);
+    const draft = draftsFor(globalStore.get(commentDraftsAtom), source?.key).find((d) => d.id === id);
+    if (draft == null || source == null || draft.note.trim() === "") {
+        return false;
+    }
+    addComment(source, draft);
+    closeDraft(id);
     return true;
 }
 
 // With draft.editingId this replaces that comment's note and keeps its id and anchor.
-export function addComment(source: BatchSource, draft: Omit<CommentDraft, "sourceKey">): void {
+export function addComment(source: BatchSource, draft: Omit<NewDraft, "sourceKey">): void {
     const store = globalStore.get(commentStoreAtom);
     const stored = store[source.key];
     const now = Date.now();
@@ -443,30 +507,26 @@ export function discardBatch(key: string): void {
 }
 
 // Runs on every load of the open pair, including the working-tree poll's refresh every few seconds, so
-// anything but a real move must leave the atom and storage alone. A re-find is not a touch: `at` stays.
+// anything but a real move must leave the atoms and storage alone. A re-find is not a touch: a batch's `at`
+// and a box's `touched` stay.
 export function relocateComments(
     key: string,
     path: string,
     refs: DiffPairRefs,
     texts: { original: string; modified: string }
 ): void {
+    const pair = pairKey(refs);
+    const onPair = (c: PendingComment | CommentDraft) => c.path === path && pairKey(c.refs) === pair;
     const store = globalStore.get(commentStoreAtom);
     const batch = store[key];
-    if (batch == null) {
-        return;
-    }
-    const pair = pairKey(refs);
-    let changed = false;
-    const comments = batch.comments.map((c) => {
-        if (c.path !== path || pairKey(c.refs) !== pair) {
-            return c;
-        }
-        const next = relocate(c, texts[c.side]);
-        changed ||= next !== c;
-        return next;
-    });
-    if (changed) {
+    const comments = batch?.comments.map((c) => (onPair(c) ? relocate(c, texts[c.side]) : c));
+    if (comments?.some((c, i) => c !== batch.comments[i])) {
         commit({ ...store, [key]: { ...batch, comments } });
+    }
+    const drafts = globalStore.get(commentDraftsAtom);
+    const moved = drafts.map((d) => (d.sourceKey === key && onPair(d) ? relocateDraft(d, texts[d.side]) : d));
+    if (moved.some((d, i) => d !== drafts[i])) {
+        globalStore.set(commentDraftsAtom, moved);
     }
 }
 
