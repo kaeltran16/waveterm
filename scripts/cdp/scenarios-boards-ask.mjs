@@ -38,6 +38,9 @@ const AGENT_NAME = `claude · ${PROJECT}`;
 const PI_ID = "f0a0b0c0-0000-4000-8000-00000000b0a6";
 const PI_NAME = `pi · ${PROJECT}`;
 const CODEX_ID = "f0a0b0c0-0000-4000-8000-00000000b0a7";
+// projects the page has no channel for: one whose channel wavesrv has, and one with none anywhere
+const UNREAD_PROJECT = "boards-ask-unread";
+const BARE_PROJECT = "boards-ask-bare";
 const PROJECT_ABOUT = { kind: "project", ref: "", title: "" };
 const fixtureAgent = (id, name, agent, cwd) => ({
     id, name, task: "", state: "idle", agent, blockId: `fx-board-ask-blk-${id.slice(-4)}`, cwd, project: PROJECT,
@@ -431,7 +434,7 @@ async function makeSlides(h, ctx, name, slides) {
         `const C = await mod("app/view/boards/boardconvert.ts");
         let scene = { arc: {}, elements: [], appState: {}, files: {} };
         for (const s of ${q(slides)}) {
-            scene = C.landAnswer(scene, { add: JSON.stringify(s.add), title: s.title }, Date.now()).scene;
+            scene = C.landAnswer(scene, { id: crypto.randomUUID(), add: JSON.stringify(s.add), title: s.title }, Date.now()).scene;
         }
         return RpcApi.BoardStartCommand(TabRpcClient, {
             channelid: fx.channelId, name: ${q(name)}, about: ${q(PROJECT_ABOUT)}, elements: JSON.stringify(scene.elements),
@@ -528,6 +531,60 @@ async function dragBy(h, from, px) {
         await h.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", ...p, button: "left", buttons: 1 });
     }
     await h.cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...to, button: "left", buttons: 0, clickCount: 1 });
+}
+
+// the server's channels at a project's path
+const samePath = (p) => (p || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const channelsAt = async (h, path) =>
+    ((await h.rpc("getchannels", null))?.channels ?? []).filter((c) => samePath(c.projectpath) === samePath(path));
+
+// registers a project through the RPC alone, so the page learns the project from the config but not its channel
+async function registerUnseen(h, ctx, name) {
+    const path = mkdtempSync(join(tmpdir(), "arc-boards-ask-"));
+    (ctx.unseen ??= []).push({ name, path });
+    await h.rpc("createproject", { name, path });
+    await waitForProjectInConfig(h, name);
+    return path;
+}
+
+// picks a project in the app bar's switcher, as a click does
+async function pickProject(h, name) {
+    const option = `document.querySelector('[data-project-option="${name}"]')`;
+    await h.ev(`document.querySelector('[data-project-switcher="bar"]')?.click()`);
+    if (!(await polishWaitFor(h, `!!${option}`, WAIT_MS))) throw new Error(`the switcher never listed ${name}`);
+    await h.ev(`${option}.click()`);
+}
+
+// another project's channel active and its boards on screen, followed under "All projects" rather than pinned
+async function followProject(h) {
+    await page(h, `const C = await mod("app/view/agents/channelsstore.ts");
+        await C.selectChannel(fx.channelId);
+        globalStore.set(B.boardsChannelAtom, null);
+        return true;`);
+    await pickProject(h, "all");
+    return polishWaitFor(h, `!!${SWITCHER}`, WAIT_MS);
+}
+
+// the page's channel list has a channel of that project
+const pageHasChannel = (h, path) =>
+    page(h, `const C = await mod("app/view/agents/channelsstore.ts");
+        const norm = ${samePath.toString()};
+        return (globalStore.get(C.channelsAtom) ?? []).some((c) => norm(c.projectpath) === ${q(samePath(path))});`);
+
+const boardsState = (h) =>
+    h.ev(`({
+        empty: ${text(`${SURFACE}?.querySelector("[data-boards-empty]")`)},
+        newBoard: !!${NEW_BOARD},
+        board: ${text(SWITCHER)},
+        surface: ${text(SURFACE)}.slice(0, 200),
+    })`);
+
+// New board's dialog, named and asked with no question, so no drawer starts
+async function askNamed(h, name) {
+    await h.ev(`${NEW_BOARD}?.click()`);
+    if (!(await polishWaitFor(h, `!!${DIALOG}`, 5000))) throw new Error("New board opened no dialog");
+    await h.ev(setInputExpr(`${DIALOG}?.querySelector('input[type="text"]')`, name));
+    await h.ev(`${DIALOG}?.querySelector("[data-board-form-ask]")?.click()`);
 }
 
 const toastWith = (needle) =>
@@ -1574,9 +1631,86 @@ export const boardsAsk = {
             return { ok, detail: q({ chip, landed }) };
         });
 
+        await run("24. a picked project whose channel the page has not read, with another project's channel active and holding boards: its own empty state with New board and none of the other's; New board opens the first one, and the project has one channel", async () => {
+            const path = await registerUnseen(h, ctx, UNREAD_PROJECT);
+            const followed = await followProject(h);
+            const other = await boardsState(h);
+            const known = await pageHasChannel(h, path);
+            await pickProject(h, UNREAD_PROJECT);
+            await polishWaitFor(h, `!!${NEW_BOARD}`, 5000);
+            const picked = await boardsState(h);
+            await h.shot(SHOT("P1", "unread-project"));
+            await askNamed(h, "First here");
+            const opened = await polishWaitFor(h, `!${DIALOG} && ${text(SWITCHER)} === "First here"`, WAIT_MS);
+            const channels = await channelsAt(h, path);
+            await h.shot(SHOT("P1", "first-board"));
+            const ok =
+                followed &&
+                !known &&
+                picked.empty.includes(`No boards in ${UNREAD_PROJECT} yet`) &&
+                picked.newBoard &&
+                picked.board === "" &&
+                opened &&
+                channels.length === 1;
+            return { ok, detail: q({ followed, other, known, picked, opened, channels: channels.length }) };
+        });
+
+        await run("25. a picked project with no channel anywhere: opening Boards makes none; a failed channel and then a failed start each show in the dialog, which stays; the next Ask opens the board in the project's one channel", async () => {
+            const path = await registerUnseen(h, ctx, BARE_PROJECT);
+            await followProject(h);
+            // the page lists the project after wavesrv's config hook made its channel, so nothing makes it again
+            await h.ev(`document.querySelector('[data-project-switcher="bar"]')?.click()`);
+            await polishWaitFor(h, `!!document.querySelector('[data-project-option="${BARE_PROJECT}"]')`, WAIT_MS);
+            await h.ev(`document.querySelector('[data-project-switcher="bar"]')?.click()`);
+            for (const c of await channelsAt(h, path)) await h.rpc("deletechannel", { channelid: c.oid });
+            await pickProject(h, BARE_PROJECT);
+            await polishWaitFor(h, `!!${NEW_BOARD}`, 5000);
+            const picked = await boardsState(h);
+            const atOpen = (await channelsAt(h, path)).length;
+            await page(h, `fx.realCreate = RpcApi.CreateChannelCommand;
+                fx.stubbedStart = RpcApi.BoardStartCommand;
+                RpcApi.CreateChannelCommand = async () => { throw new Error("no channel today"); };
+                return true;`);
+            const error = `${DIALOG}?.querySelector("[data-board-form-error]")`;
+            let createError, startError, afterStart;
+            try {
+                await askNamed(h, "Bare first");
+                await polishWaitFor(h, `${text(error)} === "no channel today"`, 5000);
+                createError = await h.ev(text(error));
+                await h.shot(SHOT("P2", "create-failed"));
+                await page(h, `RpcApi.CreateChannelCommand = fx.realCreate;
+                    RpcApi.BoardStartCommand = async () => { throw new Error("no board today"); };
+                    return true;`);
+                await h.ev(`${DIALOG}?.querySelector("[data-board-form-ask]")?.click()`);
+                await polishWaitFor(h, `${text(error)} === "no board today"`, 5000);
+                startError = await h.ev(text(error));
+                afterStart = (await channelsAt(h, path)).length;
+            } finally {
+                await page(h, `RpcApi.CreateChannelCommand = fx.realCreate; RpcApi.BoardStartCommand = fx.stubbedStart; return true;`);
+            }
+            await h.ev(`${DIALOG}?.querySelector("[data-board-form-ask]")?.click()`);
+            const opened = await polishWaitFor(h, `!${DIALOG} && ${text(SWITCHER)} === "Bare first"`, WAIT_MS);
+            const channels = await channelsAt(h, path);
+            const started = (await calls(h, "start")).at(-1);
+            await h.shot(SHOT("P2", "first-board"));
+            const ok =
+                picked.empty.includes(`No boards in ${BARE_PROJECT} yet`) &&
+                picked.newBoard &&
+                atOpen === 0 &&
+                createError === "no channel today" &&
+                startError === "no board today" &&
+                afterStart === 1 &&
+                opened &&
+                channels.length === 1 &&
+                started?.channelid === channels[0].oid;
+            return { ok, detail: q({ picked, atOpen, createError, startError, afterStart, opened, channels: channels.length, started }) };
+        });
+
         return steps;
     },
     async teardown(h, ctx) {
+        // back to All projects before the picked one goes
+        await pickProject(h, "all").catch(() => {});
         await h.ev(PEEKS_ESC).catch(() => {});
         await page(
             h,
@@ -1587,6 +1721,16 @@ export const boardsAsk = {
         ).catch(() => {});
         await setPageRoster(h, null).catch(() => {});
         if (ctx.boardDir) rmSync(ctx.boardDir, { recursive: true, force: true });
+        // deleteproject leaves the channel, and the boards live in a folder of the channel's
+        for (const { name, path } of ctx.unseen ?? []) {
+            for (const c of await channelsAt(h, path)) {
+                const boards = (await h.rpc("boardlist", { channelid: c.oid }))?.boards ?? [];
+                if (boards.length > 0) rmSync(dirname(boards[0].path), { recursive: true, force: true });
+                await h.rpc("deletechannel", { channelid: c.oid });
+            }
+            await h.rpc("deleteproject", { name });
+            rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+        }
         if (ctx.project) await h.rpc("deleteproject", { name: ctx.project });
         if (ctx.cwd) rmSync(ctx.cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
     },

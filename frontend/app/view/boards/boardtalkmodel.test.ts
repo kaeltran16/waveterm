@@ -15,6 +15,7 @@ import {
     askTextAfter,
     boardFacts,
     boardRow,
+    boardsProject,
     elapsedText,
     formBelongs,
     latestBoardChannel,
@@ -631,6 +632,22 @@ describe("latestBoardChannel", () => {
         ["none when no project has a board", [{ channelId: "empty", boards: [] }], null],
     ])("%s", (_name, lists, want) => {
         expect(latestBoardChannel(lists)).toBe(want);
+    });
+});
+
+describe("boardsProject", () => {
+    const channel = (oid: string) => ({ oid, name: oid }) as Channel;
+    const ran = { name: "ran", path: "/ran", channel: channel("ran-ch") };
+    const bare = { name: "bare", path: "/bare" };
+    const rows = [bare, ran];
+    it.each<[string, string, Channel | null, ReturnType<typeof boardsProject>]>([
+        ["picked: its own channel, whatever is active", "ran", channel("other"), ran],
+        ["picked with no channel on the page: itself, not the active one", "bare", ran.channel, bare],
+        ["picked but no longer registered: none, not the active one", "gone", ran.channel, null],
+        ["all projects: the active channel", "all", ran.channel, { name: "ran-ch", channel: ran.channel }],
+        ["all projects with none active: none", "all", null, null],
+    ])("%s", (_name, filter, followed, want) => {
+        expect(boardsProject(filter, rows, followed)).toEqual(want);
     });
 });
 
