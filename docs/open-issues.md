@@ -126,6 +126,11 @@ Memory hygiene:
 
 - **Pi and Codex memory, merges across batches, a retention score / LRU ordering** (2026-10-14) — each
   with its own revive condition in `docs/deferred.md`.
+- **Undoing a split can stop half way** (2026-12-15, read from the code, not reproduced) — `undoWhole`
+  (`pkg/memhygiene/auto.go`) undoes the settings switch first, then each move and copy, and stops at the first file
+  edited since the split. An edited `settings.local.json` stops it with nothing undone; an edited memory stops it
+  with the project back on the shared folder and the rest of the split still in place. The error says how many were
+  undone. Revive when someone hits it: check every file for a conflict before undoing any.
 
 Jarvis:
 
