@@ -90,6 +90,7 @@ if (!fs.existsSync(marker)) {
 const EXIT_BANNER = /^(process finished with exit code|\[command exited|\[shell terminated)/;
 // a remounted terminal resyncs its controller when it first lays out; the exited step lets that land before it reads
 const RESYNC_SETTLE_MS = 1_000;
+const STATUS_POLL_MS = 250;
 
 // keys as the probe logs them: one hex chunk per line
 const SHIFT_TAB = "1b5b5a";
@@ -852,6 +853,13 @@ export default function (_kit) {
                         `const { getControllerStatusAtom } = await mod("app/view/agents/agentcontrollerstore.ts");
                         return globalStore.get(getControllerStatusAtom(${JSON.stringify(blockId)})) ?? null;`
                     );
+                // the last status read: `want`, or whatever the block held when the wait ran out
+                const waitBlockStatus = async (blockId, want) => {
+                    for (const start = Date.now(); ; await sleep(STATUS_POLL_MS)) {
+                        const status = await blockStatus(blockId);
+                        if (status?.shellprocstatus === want || Date.now() - start >= WAIT_MS) return status;
+                    }
+                };
                 // the empty state's Show terminal opens the terminal; Rendered brings the view back
                 const showTerminalOpens = async (id, sel) => {
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector(${JSON.stringify(sel)}); b?.click(); return b != null; })()`);
@@ -938,7 +946,8 @@ export default function (_kit) {
                     const rows = (seen?.peekRows ?? []).map((r) => r.trim()).filter(Boolean);
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector("[data-no-transcript-restart]"); b?.click(); return b != null; })()`);
                     const back = await wait(`(${emptySeen})?.phase === "starting"`);
-                    const restartedStatus = await blockStatus(ctx.xBlock);
+                    // the view leaves "exited" while the block still reads "init"
+                    const restartedStatus = await waitBlockStatus(ctx.xBlock, "running");
                     const after = await h.ev(emptySeen);
                     await h.shot(SHOT(3, "empty-restarted"));
                     const ok =

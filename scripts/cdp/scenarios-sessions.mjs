@@ -13,8 +13,8 @@ const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false
 const LIST_PAGE = 60;
 const FEED_PAGE = 200;
 const FIRST_LOAD_WAIT_MS = 60_000;
-// a cold index on a machine at 100% CPU took 78 s once and over 120 s once
-const COMPLETE_WAIT_MS = 180_000;
+// a fresh app indexes ~7000 transcripts in the background first: 1-2 min, over 6 on a busy machine
+const COMPLETE_WAIT_MS = 600_000;
 
 // an app module, imported from the URL the app loaded it from so the import is the app's instance
 const MOD = `
@@ -641,6 +641,9 @@ const pinGroups = (h) =>
             })),
         };
     }))()`);
+// never awaits the load: a held read settles only once released, and while the index is incomplete the surface's poll
+// asks for another re-run during every read, so the promise stays open though each read lands
+const startArchiveLoad = (h) => modEval(h, `store.loadSessionsArchive(); return true;`);
 const groupOf = (groups, key) => groups.find((g) => g.rows.some((r) => r.key === key))?.key ?? null;
 const inGroup = (groups, gkey, key) => !!groups.find((g) => g.key === gkey)?.rows.some((r) => r.key === key);
 
@@ -755,7 +758,7 @@ const sessionsPin = (kit) => ({
         let g0 = await pinGroups(h);
         const liveShows = (g) => !!live && g.find((x) => x.key === "live")?.rows.some((r) => r.key === live.key && r.pulse && r.text.includes("running"));
         while (!liveShows(g0) && Date.now() - t0 < LIVE_WAIT_MS) {
-            await modEval(h, `await store.loadSessionsArchive();`);
+            await startArchiveLoad(h);
             await nap(h, 1000);
             g0 = await pinGroups(h);
         }
@@ -889,8 +892,8 @@ const sessionsPin = (kit) => ({
         let pins9 = (await readPins(h)).pins;
         let sawBogus = pins9.includes(PIN_BOGUS);
         while (Date.now() - t9 < COMPLETE_WAIT_MS) {
-            await modEval(h, `await store.loadSessionsArchive();`);
-            await nap(h, 500);
+            await startArchiveLoad(h);
+            await nap(h, 1000);
             const complete = await modEval(h, `return !globalStore.get(store.sessionsIncompleteAtom) && !globalStore.get(store.sessionsErrorAtom);`);
             pins9 = (await readPins(h)).pins;
             sawBogus ||= pins9.includes(PIN_BOGUS);
@@ -906,8 +909,7 @@ const sessionsPin = (kit) => ({
         const before9b = (await readPins(h)).pins.filter((k) => k !== solo);
         await setPins(h, before9b);
         await holdArchiveRead(h, [solo]);
-        // a real load already in flight takes this call's place and reruns into the held stub
-        await modEval(h, `store.loadSessionsArchive(); return true;`);
+        await startArchiveLoad(h);
         const t9b = Date.now();
         let reads9b = await archiveReads(h);
         while (reads9b.length < 1 && Date.now() - t9b < LIVE_WAIT_MS) {
@@ -917,7 +919,7 @@ const sessionsPin = (kit) => ({
         const heldSent = reads9b[0] ?? null;
         await setPins(h, [...before9b, solo]);
         // as the palette's restore does: this call meets the in-flight load, which then runs once more
-        await modEval(h, `await store.loadSessionsArchive(); return true;`);
+        await startArchiveLoad(h);
         await releaseArchiveRead(h);
         while (reads9b.length < 2 && Date.now() - t9b < LIVE_WAIT_MS) {
             await nap(h, 200);

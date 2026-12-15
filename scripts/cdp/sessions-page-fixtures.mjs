@@ -4,6 +4,7 @@
 // restoreSessions puts every one back.
 
 import { randomUUID } from "node:crypto";
+import { waitFor } from "./attach.mjs";
 import { APP_MOD } from "./scenarios-shared.mjs";
 
 const FIXTURE_DIR = "C:\\arc-verify-sessions-fixture";
@@ -138,10 +139,34 @@ export function installSessions(h, sessions) {
     );
 }
 
+// a load that meets one in flight settles after that read and its re-run, 30 s of timeout each
+const ARCHIVE_LOAD_WAIT_MS = 65_000;
+
+// loads the archive and waits for it from node: awaited in the page, the load can outlast the 30 s a CDP call gets
+async function loadArchive(h) {
+    await pageEval(
+        h,
+        `
+        window.__sessionsArchiveLoaded = false;
+        store.loadSessionsArchive().then(() => (window.__sessionsArchiveLoaded = true));
+    `
+    );
+    if (!(await waitFor(h.ev, `window.__sessionsArchiveLoaded === true`, ARCHIVE_LOAD_WAIT_MS))) {
+        throw new Error(`the sessions archive did not load within ${ARCHIVE_LOAD_WAIT_MS}ms`);
+    }
+}
+
 // holds GetSessionsActivity's next call until releaseArchiveRead: that held call answers the archive the page holds
 // now without the rows keyed in `omit`, every later call answers it whole, both complete. The pins each call was
-// sent go to window.__sessionsArchiveReads; restoreArchiveRead puts the real command back.
-export function holdArchiveRead(h, omit) {
+// sent go to window.__sessionsArchiveReads; restoreArchiveRead puts the real command back. A load already in flight
+// would keep the held call from starting, so it ends first: its re-run, and a load this starts when there is none,
+// get the archive the page holds, so the wait is at most that one read.
+export async function holdArchiveRead(h, omit) {
+    await pageEval(
+        h,
+        `RpcApi.GetSessionsActivityCommand = async () => ({ sessions: globalStore.get(store.sessionsArchiveAtom) ?? [], incomplete: false });`
+    );
+    await loadArchive(h);
     return pageEval(
         h,
         `
@@ -171,17 +196,17 @@ export function releaseArchiveRead(h) {
 }
 
 // safe without a hold: releases any held call, puts the real command back and reloads
-export function restoreArchiveRead(h) {
-    return pageEval(
+export async function restoreArchiveRead(h) {
+    await pageEval(
         h,
         `
         window.__sessionsArchiveRelease?.();
         delete window.__sessionsArchiveRelease;
         delete window.__sessionsArchiveReads;
         delete RpcApi.GetSessionsActivityCommand;
-        await store.loadSessionsArchive();
     `
     );
+    await loadArchive(h);
 }
 
 // holds each run and dag in the WOS cache; the fetch is dropped (pendingPromise never settles) and the held copy
@@ -231,8 +256,8 @@ export function setTranscript(h, path, entry) {
 }
 
 // safe to call twice: a second call finds no hold and no saved pins, and only reloads
-export function restoreSessions(h) {
-    return pageEval(
+export async function restoreSessions(h) {
+    await pageEval(
         h,
         `
         ${SET_PINS}
@@ -253,7 +278,7 @@ export function restoreSessions(h) {
             await setPins(window.__sessionsFixturePins);
             delete window.__sessionsFixturePins;
         }
-        await store.loadSessionsArchive();
     `
     );
+    await loadArchive(h);
 }
