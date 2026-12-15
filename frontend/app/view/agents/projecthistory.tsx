@@ -28,6 +28,7 @@ import { RegionAlert, RegionHead, RegionNote, type OverviewRegionProps } from ".
 import {
     HISTORY_PAGE,
     HISTORY_WINDOW_DAYS,
+    HISTORY_WINDOW_MS,
     historyEntries,
     historyRuns,
     pagedRuns,
@@ -63,8 +64,9 @@ const DIAMOND: Record<HistoryRunItem["tone"], string> = {
 
 type RunsRead = { runs: Run[] | null; error: string | null };
 
-// the project channel's runs, read once per channel and again on each Retry; null runs = still reading
-function useChannelRuns(channelId: string | undefined, attempt: number): RunsRead {
+// the project channel's top-level runs created since from, read once per channel and again on each Retry; null runs =
+// still reading. from only moves forward, so a read already holds every run a later one would
+function useChannelRuns(channelId: string | undefined, from: number, attempt: number): RunsRead {
     const [read, setRead] = useState<RunsRead>({ runs: null, error: null });
     useEffect(() => {
         if (!channelId) {
@@ -73,7 +75,7 @@ function useChannelRuns(channelId: string | undefined, attempt: number): RunsRea
         }
         setRead({ runs: null, error: null });
         let live = true;
-        RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: channelId })
+        RpcApi.ListChannelRunsCommand(TabRpcClient, { channelid: channelId, from })
             .then((rtn) => {
                 if (live) {
                     setRead({ runs: rtn.runs ?? [], error: null });
@@ -140,7 +142,9 @@ export function ProjectHistory({ model, project, path, close }: OverviewRegionPr
     const now = useAtomValue(model.nowAtom);
     const channelId = useAtomValue(projectListAtom).find((r) => r.name === project)?.channel?.oid;
     const [attempt, setAttempt] = useState(0);
-    const runsRead = useChannelRuns(channelId, attempt);
+    // ages and the window move by the minute, not by the 1 s clock
+    const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
+    const runsRead = useChannelRuns(channelId, minute - HISTORY_WINDOW_MS, attempt);
     const [query, setQuery] = useState("");
     const sectionRef = useRef<HTMLElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
@@ -150,8 +154,6 @@ export function ProjectHistory({ model, project, path, close }: OverviewRegionPr
         fireAndForget(loadSessionsArchive);
     }, []);
 
-    // ages and the window move by the minute, not by the 1 s clock
-    const minute = Math.floor(now / MINUTE_MS) * MINUTE_MS;
     const runs = useMemo(() => historyRuns(runsRead.runs ?? [], minute), [runsRead.runs, minute]);
     const sessions = useMemo(() => (base ? overlayLive(base, roster) : []), [base, roster]);
     const effortList = useAtomValue(effortsAtom);

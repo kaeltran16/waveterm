@@ -15,9 +15,10 @@ export const skipStep = (step, detail) => ({ step, skip: true, detail });
 // as `flow-end`, older builds as itself
 export const isFlexEnd = (v) => v === "flex-end" || v === "flow-end";
 
-// a channel's runs are their own rows: the getchannels reply is channel metadata, with no run list
+// every run of a channel, task runs included, newest first: they are their own rows, and the getchannels reply is
+// channel metadata with no run list
 export async function channelRuns(h, channelId) {
-    return (await h.rpc("getchannelruns", { channelid: channelId }))?.runs ?? [];
+    return (await h.rpc("listchannelruns", { channelid: channelId, tasks: true }))?.runs ?? [];
 }
 
 // a current Claude snapshot with FUTURE reset epochs, so both limit bars render and their countdowns are live

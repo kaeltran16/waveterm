@@ -17,7 +17,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
-func TestGetChannelRunsAndMessagesCommands(t *testing.T) {
+func TestGetChannelRunChangesAndMessagesCommands(t *testing.T) {
 	ctx := context.Background()
 	ws := &WshServer{}
 	ch, err := wstore.CreateChannel(ctx, "rpc", "/p")
@@ -30,12 +30,12 @@ func TestGetChannelRunsAndMessagesCommands(t *testing.T) {
 	if _, err := wstore.PostChannelMessage(ctx, ch.OID, wstore.NewChannelMessage("human", "you", "hi", "", 5)); err != nil {
 		t.Fatalf("post msg: %v", err)
 	}
-	runsRtn, err := ws.GetChannelRunsCommand(ctx, wshrpc.CommandGetChannelRunsData{ChannelId: ch.OID})
-	if err != nil || len(runsRtn.Runs) != 1 || runsRtn.Runs[0].ID != "r1" {
-		t.Fatalf("GetChannelRuns wrong: %+v err=%v", runsRtn, err)
+	chgRtn, err := ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID})
+	if err != nil || len(chgRtn.Runs) != 1 || chgRtn.Runs[0].ID != "r1" {
+		t.Fatalf("GetChannelRunChanges from nothing wrong: %+v err=%v", chgRtn, err)
 	}
-	held := map[string]int{"r1": runsRtn.Runs[0].Version}
-	chgRtn, err := ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID, Known: held})
+	held := map[string]int{"r1": chgRtn.Runs[0].Version}
+	chgRtn, err = ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID, Known: held})
 	if err != nil || len(chgRtn.RunIds) != 1 || chgRtn.RunIds[0] != "r1" || len(chgRtn.Runs) != 0 {
 		t.Fatalf("GetChannelRunChanges with the run held wrong: %+v err=%v", chgRtn, err)
 	}
@@ -45,7 +45,7 @@ func TestGetChannelRunsAndMessagesCommands(t *testing.T) {
 	}
 }
 
-func TestGetChannelRunCommandsLeaveOutABuilderCheck(t *testing.T) {
+func TestGetChannelRunChangesLeavesOutABuilderCheck(t *testing.T) {
 	ctx := context.Background()
 	ws := &WshServer{}
 	ch, err := wstore.CreateChannel(ctx, "rpc-check", "/p")
@@ -71,16 +71,12 @@ func TestGetChannelRunCommandsLeaveOutABuilderCheck(t *testing.T) {
 	}
 	want := []string{"quick", "plan-rev"}
 
-	runsRtn, err := ws.GetChannelRunsCommand(ctx, wshrpc.CommandGetChannelRunsData{ChannelId: ch.OID})
-	if err != nil || !slices.Equal(idsOf(runsRtn.Runs), want) {
-		t.Fatalf("GetChannelRuns = %v err=%v, want %v", idsOf(runsRtn.Runs), err, want)
-	}
 	chgRtn, err := ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID})
 	if err != nil || !slices.Equal(chgRtn.RunIds, want) || !slices.Equal(idsOf(chgRtn.Runs), want) {
 		t.Fatalf("GetChannelRunChanges from nothing = ids %v rows %v err=%v, want both %v", chgRtn.RunIds, idsOf(chgRtn.Runs), err, want)
 	}
 	held := map[string]int{}
-	for _, r := range runsRtn.Runs {
+	for _, r := range chgRtn.Runs {
 		held[r.ID] = r.Version
 	}
 	chgRtn, err = ws.GetChannelRunChangesCommand(ctx, wshrpc.CommandGetChannelRunChangesData{ChannelId: ch.OID, Known: held})
@@ -138,6 +134,13 @@ func TestListChannelRunsCommandFiltersBeforeTheLimit(t *testing.T) {
 		{"top-level runs under the limit", wshrpc.CommandListChannelRunsData{Limit: 3}, []string{"plan-rev", "orch", "legacy"}},
 		{"every top-level run", wshrpc.CommandListChannelRunsData{Limit: 0}, []string{"plan-rev", "orch", "legacy", "quick"}},
 		{"with tasks, still no brainstorm session", wshrpc.CommandListChannelRunsData{Limit: 3, Tasks: true}, []string{"child-5", "worker-5", "child-4"}},
+		{"from a time, its own moment included", wshrpc.CommandListChannelRunsData{From: 3}, []string{"plan-rev", "orch"}},
+		{"to a time, its own moment included", wshrpc.CommandListChannelRunsData{To: 2}, []string{"legacy", "quick"}},
+		{"between two times", wshrpc.CommandListChannelRunsData{From: 2, To: 3}, []string{"orch", "legacy"}},
+		{"between two times, under the limit", wshrpc.CommandListChannelRunsData{From: 1, To: 3, Limit: 2}, []string{"orch", "legacy"}},
+		{"between two times, with tasks", wshrpc.CommandListChannelRunsData{From: 4, To: 11, Tasks: true}, []string{"child-0", "worker-0", "plan-rev"}},
+		{"between two times, with tasks, under the limit", wshrpc.CommandListChannelRunsData{From: 10, To: 31, Tasks: true, Limit: 3}, []string{"child-2", "worker-2", "child-1"}},
+		{"between two times that hold only task runs", wshrpc.CommandListChannelRunsData{From: 10, To: 31}, nil},
 	}
 	for _, tt := range cases {
 		tt.data.ChannelId = ch.OID

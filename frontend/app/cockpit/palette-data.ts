@@ -18,6 +18,9 @@ export interface ProjectRun {
 // every channel's runs; the palette lists runs outside the active project too
 export const allRunsAtom = atom<ProjectRun[]>([]) as PrimitiveAtom<ProjectRun[]>;
 
+// the channels whose last read failed: their runs above are the ones read before it, or none
+export const runsFailedAtom = atom<string[]>([]) as PrimitiveAtom<string[]>;
+
 let latestAllRunsLoad = 0;
 let runsReadAt = new Map<string, number>();
 
@@ -27,9 +30,9 @@ export function isEngineChild(run: Run): boolean {
     return !!run.taskid || !!run.stagerole;
 }
 
-// the runs of channelIds, in that order: a channel with a fresh read takes it, any other keeps its previous runs (an
-// unchanged channel, or a failed read: dropping them on one bad request would make live runs vanish from the palette).
-// engine children are left out here, so no palette row, run action or event load ever sees them.
+// the runs of channelIds, newest first across them: a channel with a fresh read takes it, any other keeps its previous
+// runs (an unchanged channel, or a failed read: dropping them on one bad request would make live runs vanish from the
+// palette). engine children are left out here, so no palette row, run action or event load ever sees them.
 export function mergeChannelRuns(prev: ProjectRun[], channelIds: string[], fresh: Map<string, Run[]>): ProjectRun[] {
     const out: ProjectRun[] = [];
     for (const channelId of channelIds) {
@@ -44,7 +47,7 @@ export function mergeChannelRuns(prev: ProjectRun[], channelIds: string[], fresh
             }
         }
     }
-    return out;
+    return out.sort((a, b) => b.run.createdts - a.run.createdts);
 }
 
 // reads only the channels whose version moved since their runs were read (staleChannels), so an open costs the
@@ -56,7 +59,7 @@ export async function loadAllRuns(channels: Channel[]): Promise<void> {
     }
     const loadId = ++latestAllRunsLoad;
     const reads = await readChannels(channels, stale, "runs", async (c) => {
-        const rtn = await RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: c.oid });
+        const rtn = await RpcApi.ListChannelRunsCommand(TabRpcClient, { channelid: c.oid });
         return rtn.runs ?? [];
     });
     if (loadId !== latestAllRunsLoad) {
@@ -68,6 +71,7 @@ export async function loadAllRuns(channels: Channel[]): Promise<void> {
         reads.fresh
     );
     globalStore.set(allRunsAtom, runs);
+    globalStore.set(runsFailedAtom, reads.failed);
     runsReadAt = reads.readAt;
     // Relaunch reads a run's events to see its lead is down, and only the grid loads them for its own runs
     for (const p of runs) {

@@ -952,9 +952,8 @@ func TestAgentRosterReadsThroughTheSharedCache(t *testing.T) {
 				r.tab = tf.Tab
 			}
 		}
-		listed, err := ws.GetChannelRunsCommand(ctx, wshrpc.CommandGetChannelRunsData{ChannelId: older.OID})
+		r.listed, err = wstore.GetChannelRunsShared(ctx, older.OID)
 		must(err)
-		r.listed = listed.Runs
 		list, err := ws.AgentsListCommand(ctx)
 		must(err)
 		if i := slices.IndexFunc(list.Agents, func(a wshrpc.AgentInfo) bool { return a.TabId == tab.OID }); i >= 0 {

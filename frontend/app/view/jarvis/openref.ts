@@ -568,13 +568,13 @@ async function loadChannelTab(
     return current() ? loaded<WorkspaceTab>({ kind: "launcher", channelId }) : SUPERSEDED;
 }
 
-// the channel's newest run id, null when it has none
+// the channel's newest run id, null when it has none; the engine's task runs count
 async function newestRun(channelId: string, current: () => boolean): Promise<Loaded<string | null>> {
-    const rtn = await RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: channelId });
+    const rtn = await RpcApi.ListChannelRunsCommand(TabRpcClient, { channelid: channelId, limit: 1, tasks: true });
     if (!current()) {
         return SUPERSEDED;
     }
-    return loaded([...(rtn?.runs ?? [])].sort((a, b) => b.createdts - a.createdts)[0]?.id ?? null);
+    return loaded(rtn?.runs?.[0]?.id ?? null);
 }
 
 // The channel comes off the run's own object, because a run row projected from WorkState carries no channel.

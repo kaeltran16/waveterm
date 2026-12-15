@@ -82,9 +82,10 @@ export function staleChannels(list: Channel[], readAt: ReadonlyMap<string, numbe
 export interface ChannelReads<T> {
     fresh: Map<string, T>; // channel id -> what read returned, for each stale channel whose read succeeded
     readAt: Map<string, number>; // the cache's next readAt: list's channels, less the stale ones whose read failed
+    failed: string[]; // the channels whose read failed, in list's order, for a reader that says so
 }
 
-// reads each stale channel, one request each. A failed read is logged and left out of both maps, so the cache keeps
+// reads each stale channel, one request each. A failed read is logged, named in failed and left out of both maps, so the cache keeps
 // the channel's previous rows (one bad request must not blank them) and reads it again next time.
 export async function readChannels<T>(
     list: Channel[],
@@ -104,7 +105,8 @@ export async function readChannels<T>(
     );
     const staleIds = new Set(stale.map((c) => c.oid));
     const readAt = new Map(list.filter((c) => fresh.has(c.oid) || !staleIds.has(c.oid)).map((c) => [c.oid, c.version]));
-    return { fresh, readAt };
+    const failed = list.filter((c) => !readAt.has(c.oid)).map((c) => c.oid);
+    return { fresh, readAt, failed };
 }
 
 let messagesReadAt = new Map<string, number>();
