@@ -4,7 +4,7 @@
 // files of a temp git repo by absolute path, three with a line and one image. A click on a cited path opens a File tab
 // holding the Code peek, landed on that line; Esc in the card closes its tab; Open in Code lands on the Code surface.
 // The same session zoomed in the Cockpit draws the same tab beside Agent's mounted one, and a tab that throws shows its
-// error in its own place. The default view and the viewport are put back in teardown.
+// error in its own place and is drawn again by a click on it. The default view and the viewport are put back in teardown.
 
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -560,9 +560,10 @@ export const workspaceFile = {
             return [ok, { landed, zoomed, zoom, left, back, ...f }];
         });
 
-        await step("a File tab that throws says so in its own place, another tab still works, and switching back once it can draw draws it", async () => {
-            const pick = (key) => h.ev(`document.querySelector('${tabSel(key)} [role="tab"]')?.click()`);
-            await page(
+        const pick = (key) => h.ev(`document.querySelector('${tabSel(key)} [role="tab"]')?.click()`);
+        // the stats tab, throwing as it draws until the flag is deleted
+        const openThrowing = () =>
+            page(
                 h,
                 // not enumerable: react's dev build lists a component's props for its profiler mid-commit, and a getter
                 // throwing there breaks react itself rather than the tab
@@ -578,6 +579,9 @@ export const workspaceFile = {
                 W.openWorkspaceTab(${A}, tab);
                 return true;`
             );
+
+        await step("a File tab that throws says so in its own place, another tab still works, and switching back once it can draw draws it", async () => {
+            await openThrowing();
             const said = await polishWaitFor(h, `${TAB_ERROR} != null`, WAIT_MS);
             await polishNap(SETTLE_MS);
             const broken = await h.ev(`(() => {
@@ -614,6 +618,43 @@ export const workspaceFile = {
                 f.active === statsKey &&
                 f.path === `${STATS_REL}:${STATS_LINE}`;
             return [ok, { said, broken, other, gone, again, ...f }];
+        });
+
+        await step("one click on the tab of a File tab that threw draws it once it can, and a click on it drawn keeps its view", async () => {
+            // a plain tab shown first, so react never compares the last throwing tab's fields with this one's
+            await pick(dedupeKey);
+            const other = await landedOn(DEDUPE_LINE);
+            await openThrowing();
+            const said = await polishWaitFor(h, `${TAB_ERROR} != null`, WAIT_MS);
+            await h.ev("delete window.__workspaceFileThrows");
+            const stands = await h.ev(`${TAB_ERROR} != null`);
+            await pick(statsKey);
+            const drawn = await landedOn(STATS_LINE);
+            const gone = await h.ev(`${TAB_ERROR} == null`);
+            const drawnAgain = await page(
+                h,
+                `const card = ${CARD};
+                if (card == null) return null;
+                const before = ws(${A});
+                document.querySelector('${tabSel(statsKey)} [role="tab"]').click();
+                return {
+                    remounted: await until(() => ${CARD} !== card, ${SETTLE_MS}),
+                    changed: ws(${A}) !== before,
+                };`
+            );
+            const f = await facts();
+            const ok =
+                other &&
+                said &&
+                stands &&
+                drawn &&
+                gone &&
+                drawnAgain != null &&
+                !drawnAgain.remounted &&
+                !drawnAgain.changed &&
+                f.active === statsKey &&
+                f.path === `${STATS_REL}:${STATS_LINE}`;
+            return [ok, { other, said, stands, drawn, gone, drawnAgain, ...f }];
         });
 
         await step("Open in Code lands on the Code surface at the cited line", async () => {
