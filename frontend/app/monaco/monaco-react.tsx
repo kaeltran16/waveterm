@@ -6,20 +6,19 @@ import type * as MonacoTypes from "monaco-editor";
 import * as monaco from "monaco-editor";
 import { useEffect, useRef } from "react";
 import { debounce } from "throttle-debounce";
+import { holdModel, type ModelHold } from "./editormodels";
 
-// A kept model outlives its editor, so the next mount under the same path picks up its undo history.
-// If the text moved on while it sat unmounted (a reload from disk), setValue drops that history
-// rather than letting Ctrl+Z resurrect bytes that are no longer there.
-function acquireModel(value: string, path: string, language: string | undefined, keep: boolean) {
+function acquireModel(text: string, path: string, language: string | undefined, readonly: boolean, keep: boolean) {
     const uri = monaco.Uri.parse(`wave://editor/${encodeURIComponent(path)}`);
-    const existing = keep ? monaco.editor.getModel(uri) : null;
-    if (existing == null) {
-        return monaco.editor.createModel(value, language, uri);
-    }
-    if (existing.getValue() !== value) {
-        existing.setValue(value);
-    }
-    return existing;
+    return holdModel<MonacoTypes.editor.ITextModel>({
+        find: () => monaco.editor.getModel(uri),
+        create: () => monaco.editor.createModel(text, language, uri),
+        edit: (model, next) =>
+            model.pushEditOperations([], [{ range: model.getFullModelRange(), text: next }], () => null),
+        text,
+        readonly,
+        keep,
+    });
 }
 
 type CodeEditorProps = {
@@ -47,7 +46,7 @@ export function MonacoCodeEditor({
     const divRef = useRef<HTMLDivElement>(null);
     const editorRef = useRef<MonacoTypes.editor.IStandaloneCodeEditor | null>(null);
     const onUnmountRef = useRef<(() => void) | null>(null);
-    const applyingFromProps = useRef(false);
+    const holdRef = useRef<ModelHold<MonacoTypes.editor.ITextModel> | null>(null);
 
     useEffect(() => {
         loadMonaco();
@@ -55,8 +54,9 @@ export function MonacoCodeEditor({
         const el = divRef.current;
         if (!el) return;
 
-        const model = acquireModel(text, path, language, keepModel);
-        console.log("[monaco] CREATE MODEL", path, model);
+        const hold = acquireModel(text, path, language, readonly, keepModel);
+        holdRef.current = hold;
+        const model = hold.model;
 
         const editor = monaco.editor.create(el, {
             ...options,
@@ -66,7 +66,7 @@ export function MonacoCodeEditor({
         editorRef.current = editor;
 
         const sub = model.onDidChangeContent(() => {
-            if (applyingFromProps.current) return;
+            if (hold.writing()) return;
             onChange?.(model.getValue());
         });
 
@@ -79,10 +79,8 @@ export function MonacoCodeEditor({
             if (onUnmountRef.current) onUnmountRef.current();
             editor.setModel(null);
             editor.dispose();
-            if (!keepModel) {
-                model.dispose();
-                console.log("[monaco] dispose model");
-            }
+            hold.release();
+            holdRef.current = null;
             editorRef.current = null;
         };
         // mount/unmount only
@@ -105,19 +103,16 @@ export function MonacoCodeEditor({
         };
     }, []);
 
+    // before the text effect, so text arriving with a readonly change is judged by the new value
+    useEffect(() => {
+        holdRef.current?.setReadonly(readonly);
+    }, [readonly]);
+
     // Keep model value in sync with props
     useEffect(() => {
-        const editor = editorRef.current;
-        if (!editor) return;
-        const model = editor.getModel();
-        if (!model) return;
-
-        const current = model.getValue();
-        if (current === text) return;
-
-        applyingFromProps.current = true;
-        model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
-        applyingFromProps.current = false;
+        // the model is gone when its owner disposed it under the editor
+        if (!editorRef.current?.getModel()) return;
+        holdRef.current?.write(text);
     }, [text]);
 
     // Keep options in sync

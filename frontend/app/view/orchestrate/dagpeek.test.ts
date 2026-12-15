@@ -120,6 +120,14 @@ describe("taskPeek", () => {
         ).toEqual([{ text: "last failure: exit · attempt 3", tone: "warning" }]);
     });
 
+    it.each(["worker-exit-unreported", "unknown"])("says a worker's %s is its process exiting", (kind) => {
+        const t = task({ state: "failed", lastfailurekind: kind, attempts: 2 });
+        expect(taskPeek(t, undefined, briefs, NOW).rows).toEqual([
+            { text: "last failure: its process exited · attempt 2", tone: "warning" },
+        ]);
+        expect(sessionPendingText(t)).toBe("Never dispatched · its process exited");
+    });
+
     it("shows only the first line of a verify, merge or cleanup error", () => {
         const peek = taskPeek(
             task({ state: "verify-failed", verifyerror: "go test failed\n--- FAIL: TestX" }),

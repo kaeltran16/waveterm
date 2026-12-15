@@ -9,11 +9,13 @@ import { runAutonomous } from "@/app/view/jarvis/runsettings";
 import { keepUnchanged } from "@/util/util";
 import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { DOC_REVIEW_COPY, parseDocReview } from "./docreview";
 import { finalStageHold } from "./finalstage";
 import { bareEffortId } from "./initiativecards";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
 import { isTerminal } from "./runmodel";
+import { runStopped, type StoppedAgent } from "./runstopped";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
 import { isStandingBy, type ShellTask } from "./shelltasks";
 import { layoutTranscript, stepRows, type LayoutItem } from "./transcriptlayout";
@@ -33,6 +35,8 @@ export interface RunWait {
     conductorName: string | null;
     // when the wait opened: its attention item's waitingsince
     since: number;
+    // the run's lead is on it
+    leadHas?: boolean;
 }
 
 // a session as the wait rules read it
@@ -41,7 +45,7 @@ export interface SessionRow {
     state: SessionState;
     // the autonomous initiative this session conducts (conductorstore.ts)
     initiative?: EffortSummary;
-    // the run this session leads
+    // the run this session leads, or the quick run it was working when it stopped
     lead?: Run;
     // a conductor's: the agents it started that are at work
     helpers?: number;
@@ -78,9 +82,14 @@ export function isCockpitSession(agent: AgentVM, hasLineageRole: boolean): boole
 
 // The run whose lead keeps a tile: live, and able to bring you a decision. One whose dag has not loaded is neither yet.
 // A finished run's lead ends with its turn and its tab stays, so a run still landing has no lead left once it is idle.
+// A lead that stopped for good is your decision even in an autonomous run.
 export function leadHasTile(run: Run | undefined, dag: TaskGroup | undefined, leadState: AgentState): boolean {
     if (run == null || !isLiveRun(run) || (isTerminal(run.status) && leadState === "idle")) {
         return false;
+    }
+    const stopped = runStopped(run);
+    if (stopped != null && !stopped.returning) {
+        return true;
     }
     return (!run.dagoref || dag != null) && !runAutonomous(run, dag ?? null);
 }
@@ -103,6 +112,11 @@ export function sessionState(
 ): SessionState {
     if (agent.state === "asking") {
         return "asks";
+    }
+    // before its own state, which a killed process never got to update
+    const stopped = runStopped(bound.lead);
+    if (stopped != null) {
+        return stopped.returning ? "watching" : "turn";
     }
     if (inTurn(agent)) {
         return "working";
@@ -169,7 +183,9 @@ export function askSummary(session: CockpitSession): { question: string; meta: s
     if (first == null) {
         return null;
     }
-    return { question: first.question, meta: `${plural(first.options?.length ?? 0, "option")} · Space to answer` };
+    const review = parseDocReview(agent.ask);
+    const question = review != null ? DOC_REVIEW_COPY[review.kind].title : first.question;
+    return { question, meta: `${plural(first.options?.length ?? 0, "option")} · Space to answer` };
 }
 
 // in memory only: when a session was dismissed (or found quiet), whether it has been prompted since it was first
@@ -251,6 +267,10 @@ export interface CockpitViewInput {
 // conductor, its runs and its agents are doing. A lead is on your turn only when its run is.
 function tileState(row: SessionRow, runs: Run[], { waits = {}, dags = {} }: CockpitViewInput): SessionState {
     const needsYou = runs.some((r) => waits[r.id]?.owner === "you");
+    const stopped = runStopped(row.lead);
+    if (stopped != null && row.state !== "asks") {
+        return needsYou && !stopped.returning ? "turn" : "watching";
+    }
     switch (row.initiative?.autonomy?.state) {
         case undefined:
         case "kickoff":
@@ -423,7 +443,17 @@ export function stepEscalation(
 
 const FINAL_FAILED_TEXT = /final stage/i;
 
+// a stopped agent as a heading reads it: "Lead exited", "Lead exited · restarting"
+export function stoppedTitle({ word, returning }: StoppedAgent): string {
+    return word.charAt(0).toUpperCase() + word.slice(1) + (returning ? " · restarting" : "");
+}
+
 export function waitShort(item: AttentionItem, run: Run | undefined): string {
+    // before the run's status, which a lead can stop in any of
+    if (item.kind === "run-stopped") {
+        const stopped = runStopped(run);
+        return stopped != null ? stoppedTitle(stopped) : "Stopped";
+    }
     if (run?.status === "awaiting-review") {
         return "Plan to approve";
     }
@@ -466,6 +496,7 @@ export function runWaitOf(
         minutesLeft: v.minutesLeft,
         conductorName: read.kind === "live" ? read.name : (track?.conductorName ?? null),
         since: item.waitingsince,
+        leadHas: item.leadhas,
     };
 }
 
@@ -493,6 +524,9 @@ export function waitNote(wait: RunWait): string {
     }
     if (wait.owner === "conductor") {
         return `${name} has it while it works. No timer runs while it is Working.`;
+    }
+    if (wait.leadHas) {
+        return "The lead has it. It comes to you if the lead asks or stops.";
     }
     switch (wait.why) {
         case "timer":

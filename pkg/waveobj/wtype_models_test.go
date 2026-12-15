@@ -50,3 +50,33 @@ func TestModelFields(t *testing.T) {
 		}
 	}
 }
+
+func TestRunLeadDownWire(t *testing.T) {
+	var old Run
+	if err := json.Unmarshal([]byte(`{"oid":"r1","id":"r1","goal":"g","status":"executing","phases":[]}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if old.LeadDown != nil {
+		t.Errorf("a run stored without leaddown loaded with %+v", old.LeadDown)
+	}
+	b, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "leaddown") {
+		t.Errorf("a run with no LeadDown wrote it: %s", b)
+	}
+
+	down := Run{ID: "r1", LeadDown: &RunLeadDown{Ts: 5, State: "exited", Reason: "crashed", Returning: true}}
+	b, err = json.Marshal(down)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Run
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(down.LeadDown, back.LeadDown) {
+		t.Errorf("round trip changed LeadDown: in=%+v out=%+v", down.LeadDown, back.LeadDown)
+	}
+}

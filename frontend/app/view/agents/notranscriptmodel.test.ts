@@ -58,6 +58,27 @@ describe("noTranscriptView phase and labels", () => {
             { startError: "refused" },
             { phase: "exited", exit: "failed to start", after: null, elapsed: null },
         ],
+        [
+            "a task's worker that exited says only that, and offers no restart",
+            { taskWorker: true, status: done(1, NOW - 25_000, NOW) },
+            {
+                phase: "exited",
+                title: "Its process exited",
+                exit: "exit 1",
+                after: "after 25s",
+                restartLabel: null,
+            },
+        ],
+        [
+            "a task's worker still starting reads as any agent does",
+            { taskWorker: true, status: { shellprocstatus: "running", shellprocstartts: NOW - 3000 } },
+            { phase: "starting", title: "Starting Claude", elapsed: "3s" },
+        ],
+        [
+            "an agent outside a run keeps its restart",
+            { runtime: "pi", status: done(1) },
+            { phase: "exited", title: "Pi exited before it started a session", restartLabel: "Restart Pi" },
+        ],
     ] as const)("%s", (_name, input, want) => {
         expect(noTranscriptView({ ...base, ...input })).toMatchObject(want);
     });

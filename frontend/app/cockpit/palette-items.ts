@@ -82,6 +82,7 @@ const NEEDS_STATUS: Record<string, string> = {
     ask: "asking",
     escalation: "escalated",
     "dag-blocked": "blocked",
+    "run-stopped": "stopped",
     "run-land-held": "land held",
     "run-unverified": "unverified",
     "workflow-scan": "workflow scan",

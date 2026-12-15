@@ -147,8 +147,8 @@ func keepsItself(tab *waveobj.Tab, runs *sweepRuns) bool {
 	case jarvis.RunStatus_Done, jarvis.RunStatus_Cancelled:
 		return false
 	case jarvis.RunStatus_Blocked:
-		// an orchestrator's lead may still have a gate to triage; a blocked quick run's Resume reopens its worker
-		return owner.Mode == jarvis.RunMode_Orchestrator
+		// the run waits on the user: its agent's tab is where it says so, and Resume restarts a quick run's worker in it
+		return jarvis.KeepsTabOnExit(owner)
 	}
 	return true
 }

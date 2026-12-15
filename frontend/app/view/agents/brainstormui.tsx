@@ -13,10 +13,11 @@ import { getApi } from "@/app/store/global";
 import * as WOS from "@/app/store/wos";
 import { codeSegments } from "@/app/view/jarvis/effortfeed";
 import { cn } from "@/util/util";
-import { atom, useAtomValue, type Atom } from "jotai";
+import { atom, useAtom, useAtomValue, type Atom } from "jotai";
 import { motion } from "motion/react";
 import { createContext, Fragment, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AgentVM } from "./agentsviewmodel";
+import { answerDraftAtom, answerDraftKey, clearSentAnswer, type AnswerDraftOf } from "./brainstormdraft";
 import {
     answerLine,
     designLabel,
@@ -364,15 +365,21 @@ export function DesignButton({ f, onClick }: { f: BrainstormFile; onClick: () =>
 }
 
 // the answer controls a question shares: what is typed, and the one send for it and for a picked option, both sent
-// as kind
-export function useAnswer(agent: AgentVM, kind: "answer" | "builder-answer" = "answer") {
-    const [draft, setDraft] = useState("");
+// as kind. of names the field in the brainstorm at path, which keeps its typed text while the pane is away
+export function useAnswer(
+    agent: AgentVM,
+    path: string,
+    of: AnswerDraftOf,
+    kind: "answer" | "builder-answer" = "answer"
+) {
+    const draftKey = answerDraftKey(path, of);
+    const [draft, setDraft] = useAtom(answerDraftAtom(draftKey));
     const act = useAction();
     // whether the line was sent
     const send = async (action: BrainstormAction): Promise<boolean> => {
         const ok = await act.run(() => sendBrainstorm(agent, action));
         if (ok && action.kind === kind) {
-            setDraft("");
+            clearSentAnswer(draftKey, draft);
         }
         return ok;
     };
@@ -781,16 +788,18 @@ export function AnswerBox({
 // carrying is how many picks wait: the line takes them with it
 export function LineBar({
     agent,
+    path,
     box,
     lock = "working",
     carrying = 0,
 }: {
     agent: AgentVM;
+    path: string;
     box: LineBox;
     lock?: EditLock;
     carrying?: number;
 }) {
-    const ans = useAnswer(agent);
+    const ans = useAnswer(agent, path, { kind: "line" });
     if (box === "none") {
         return null;
     }
@@ -883,7 +892,7 @@ export function QuestionMain({
     const fresh = f.history.length === 0;
     // guessing or skipping means something only for a question about a part of the design
     const chips = q.part !== "";
-    const ans = useAnswer(agent);
+    const ans = useAnswer(agent, s.path, { kind: "question", n: q.n });
     const offers = (q.options?.length ?? 0) > 0;
     const narrow = useBsNarrow();
     const { shared, rowBoards } = questionBoards(agent.id, s, f, false);
@@ -1118,7 +1127,7 @@ export function JudgingMain({
 }) {
     const q = f.question!;
     const approaches = q.approaches!;
-    const ans = useAnswer(agent);
+    const ans = useAnswer(agent, s.path, { kind: "question", n: q.n });
     const narrow = useBsNarrow();
     const { shared, rowBoards } = questionBoards(agent.id, s, f, true);
     const [factsShown, setFactsShown] = useState(true);

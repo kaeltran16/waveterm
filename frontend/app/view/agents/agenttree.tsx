@@ -48,6 +48,7 @@ import { resumeRecentSession } from "./agentlaunchhero";
 import { confirmCloseRun, confirmCloseSession } from "./agentactions";
 import { showPane, usePaneShown } from "./agentpanes";
 import type { AgentsViewModel } from "./agents";
+import { stoppedView } from "./agentstateview";
 import {
     doneFoldLabel,
     rowFocusKey,
@@ -111,6 +112,9 @@ import {
 import { dagProgressLabel, finishedRunLabel, runComplete, runStatusView } from "./runmodel";
 import { openRunBeside, openRunDag } from "./runrailsections";
 import { openBeside } from "./workspacestore";
+import type { StoppedAgent } from "./runstopped";
+import { RunWayBack } from "./runwayback";
+import { useOwnRun, type OwnRun } from "./sessionfacts";
 import { FINAL_FILL, finalSlot, SEG_FILL, taskStrip, treeStripLabel } from "./runstrip";
 import {
     getSubagentExpandAtom,
@@ -413,6 +417,33 @@ function AskingBadge({ n }: { n: number }) {
     );
 }
 
+function StoppedWord({ stopped }: { stopped: StoppedAgent }) {
+    const { text, tone } = stoppedView(stopped);
+    return (
+        <span
+            data-tree-run-stopped
+            title={text}
+            // shrinks only once the title, which has no width of its own, has given up all of its
+            className={cn(
+                "min-w-0 truncate font-mono text-[10.5px] font-semibold",
+                tone === "warning" ? "text-warning" : "text-muted"
+            )}
+        >
+            {text}
+        </span>
+    );
+}
+
+// The way back on a row, under its second line. The row has no room for Cancel run beside it, which the agent's header
+// has, so a row offers that only when there is nothing to bring back.
+function RowWayBack({ run }: { run: OwnRun }) {
+    return (
+        <div className="flex min-w-0 has-[[data-way-back]]:mt-[6px]">
+            <RunWayBack {...run} cancel={run.stopped?.wayBack == null} />
+        </div>
+    );
+}
+
 // TaskStripBar is a run's per-task strip under its second line: a segment per task, or one bar for a long plan,
 // then the final stage's slot once the stage has a row.
 function TaskStripBar({ run }: { run: RunInfo }) {
@@ -706,6 +737,8 @@ function ParentRow({
     const MarkIcon = cview != null ? Compass : Workflow;
     const rowTitle = lead != null ? leadDisplayName(agent, lead.run) : agent.name;
     const foldLabel = conductor != null ? conductorFoldLabel(conductor.runs, conductor.agents) : null;
+    const ownRun = useOwnRun(model, agent);
+    const stopped = ownRun?.stopped ?? null;
     const commit = useCommitMark(agent.blockId, agent.state === "idle" && !standing);
     const runDone = agentRunDone(agent, standing);
     // undefined until the user folds: open while a task runs, as the subagent fold defaults
@@ -820,6 +853,8 @@ function ParentRow({
                             title={agent.startError}
                             className="h-[7px] w-[7px] shrink-0 rounded-full bg-error"
                         />
+                    ) : stopped != null ? (
+                        <span data-tree-stopped-dot className="h-[7px] w-[7px] shrink-0 rounded-full bg-error" />
                     ) : runDone || commit ? (
                         <CommitTick runDone={runDone} commit={commit} />
                     ) : (
@@ -880,6 +915,8 @@ function ParentRow({
                             </button>
                         ) : asking ? (
                             <span className="flex-none font-mono text-[10.5px] font-semibold text-warning">asking</span>
+                        ) : stopped != null ? (
+                            <StoppedWord stopped={stopped} />
                         ) : cview?.word ? (
                             <ConductorWord word={cview.word} />
                         ) : parked != null ? (
@@ -932,6 +969,7 @@ function ParentRow({
                             )}
                         </div>
                     )}
+                    {ownRun != null ? <RowWayBack run={ownRun} /> : null}
                 </div>
             </div>
             {/* subagent reveal: the children block expands/collapses via composerReveal (height+opacity).
@@ -1062,10 +1100,16 @@ function RunRow({
                 <Workflow size={13} aria-hidden className={LEAD_MARK_CLASS[leadMark(run, undefined).tone]} />
             </Slot>
             <div className="min-w-0 flex-1">
-                <div title={run.title} className="truncate text-[13px] font-medium text-ink-hi">
-                    {run.title}
+                <div className="flex min-w-0 items-center gap-[6px]">
+                    <div title={run.title} className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink-hi">
+                        {run.title}
+                    </div>
+                    {run.stopped != null ? <StoppedWord stopped={run.stopped} /> : null}
                 </div>
                 <RunSubline run={run} open={open} live={live} leadless />
+                <RowWayBack
+                    run={{ runId: run.runId, channelId: run.channelId, stopped: run.stopped ?? null, liveCount: live }}
+                />
             </div>
         </div>
     );

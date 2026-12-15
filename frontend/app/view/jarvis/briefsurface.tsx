@@ -38,6 +38,7 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { attentionAtom } from "@/app/view/agents/attentionstore";
 import { channelsAtom, loadChannels } from "@/app/view/agents/channelsstore";
 import { conductorsAtom } from "@/app/view/agents/conductorstore";
+import { openAsk } from "@/app/view/agents/openask";
 import { useKeyboardSide } from "@/app/view/agents/panehost";
 import { projectListAtom, projectsAtom } from "@/app/view/agents/projectsstore";
 import { HUB_PANE, MIN_TRANSCRIPT_PX, paneShape, paneWidth, tabKey } from "@/app/view/agents/workspacemodel";
@@ -705,6 +706,13 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             setTrayOpen(false);
             openLine(target);
         },
+        openAsk: (agentId) => {
+            setTrayOpen(false);
+            const asker = agents.find((a) => a.id === agentId);
+            if (asker != null) {
+                openAsk(model, asker);
+            }
+        },
         openChunk: (oref, label) => {
             setTrayOpen(false);
             openChunk(oref, label);
@@ -869,6 +877,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
                 onTray={setTrayOpen}
                 tray={
                     <WaitingTrayView
+                        model={model}
                         rows={tray}
                         entering={entering}
                         fresh={freshWaiting}

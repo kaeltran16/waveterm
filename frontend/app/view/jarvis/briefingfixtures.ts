@@ -6,7 +6,7 @@
 // special-case them — and the timestamps hang off a fixed `now` so the shots are deterministic. Compiled
 // out of production builds (only reachable through the briefingFixtureAtom seam, which import.meta.env.DEV
 // gates).
-import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import type { AgentAskQuestion, AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { missingLegs } from "./briefingmodel";
 import type { BriefingLoadState } from "./briefingstore";
 
@@ -22,7 +22,8 @@ export type BriefingFixtureName =
     | "keyless-one"
     | "keyless-two"
     | "autonomy"
-    | "hub";
+    | "hub"
+    | "hub-stopped";
 export interface BriefingFixture {
     load: BriefingLoadState;
     agents: AgentVM[];
@@ -1406,6 +1407,170 @@ const hubState: WorkState = {
     efforts: HUB_EFFORTS,
 };
 
+// "hub-stopped": the runs whose lead asks, and the ones whose lead or worker stopped (hub-runs, hub-waiting). A row
+// reads its live Run, which no backend holds for these, so a scenario puts HUB_STOPPED_RUNS in the page's object cache
+// and HUB_STOPPED_AGENTS on its roster.
+export const HUB_STOPPED = {
+    // an Ask me run's lead, down beside a task that failed
+    leadDown: { oid: "r-hub-lead-down", title: "Split the ingest queue" },
+    // a lead the engine is relaunching
+    leadBack: { oid: "r-hub-lead-back", title: "Rotate the signing keys" },
+    // a quick run whose worker exited; its tab is gone, so it has no live session
+    workerGone: { oid: "r-hub-worker-gone", title: "Tidy the README badges" },
+    review: { oid: "r-hub-ask-review", title: "Plan the tenant rename", agent: "tab-hub-review" },
+    question: { oid: "r-hub-ask-question", title: "Merge the retry lanes", agent: "tab-hub-question" },
+    planPath: "C:\\Users\\dev\\plans\\tenant-rename.md",
+    askText: "Both lanes edit the README. Which wording stays?",
+    askOptions: ["Keep lane A", "Keep lane B"],
+};
+const stoppedRun = (run: { oid: string; title: string }, over: Partial<Run>): Run =>
+    ({
+        otype: "run",
+        oid: run.oid,
+        id: run.oid,
+        version: 1,
+        meta: {},
+        channeloid: "ch-hub",
+        goal: run.title,
+        mode: "orchestrator",
+        runtime: "claude",
+        projectpath: hubPath("waveterm"),
+        status: "executing",
+        sessionid: "s-" + run.oid,
+        createdts: NOW - HOUR,
+        statusts: NOW - HOUR,
+        phases: [{ kind: "orchestrate", state: "running" }],
+        ...over,
+    }) as Run;
+const askedRun = (run: { oid: string; title: string; agent: string }): Run =>
+    stoppedRun(run, {
+        phases: [{ kind: "orchestrate", state: "running", workerorefs: ["tab:" + run.agent] }],
+    });
+export const HUB_STOPPED_RUNS: Run[] = [
+    stoppedRun(HUB_STOPPED.leadDown, {
+        status: "blocked",
+        dagoref: "g-hub-lead-down",
+        leaddown: { ts: NOW - 6 * MIN, state: "exited" },
+    }),
+    stoppedRun(HUB_STOPPED.leadBack, {
+        dagoref: "g-hub-lead-back",
+        leaddown: { ts: NOW - MIN, state: "exited", returning: true },
+    }),
+    stoppedRun(HUB_STOPPED.workerGone, {
+        mode: "quick",
+        status: "blocked",
+        phases: [{ kind: "execute", state: "failed", donets: NOW - 12 * MIN }],
+    }),
+    askedRun(HUB_STOPPED.review),
+    askedRun(HUB_STOPPED.question),
+];
+const askingLead = (run: { title: string; agent: string }, question: AgentAskQuestion): AgentVM => ({
+    id: run.agent,
+    name: run.title,
+    task: run.title,
+    state: "asking",
+    agent: "claude",
+    project: "waveterm",
+    blockedMs: 3 * MIN,
+    blockId: "blk-" + run.agent,
+    ask: { askId: "ask-" + run.agent, oref: "block:blk-" + run.agent, questions: [question] },
+});
+export const HUB_STOPPED_AGENTS: AgentVM[] = [
+    askingLead(HUB_STOPPED.review, {
+        header: "Plan review",
+        question: HUB_STOPPED.planPath + "\n- The rename keeps the old column for one release",
+        options: [{ label: "Approve" }, { label: "Request changes" }],
+    }),
+    askingLead(HUB_STOPPED.question, {
+        header: "Wording",
+        question: HUB_STOPPED.askText,
+        options: HUB_STOPPED.askOptions.map((label) => ({ label })),
+    }),
+];
+// the server's words for a stopped run and a lead's ask (pkg/jarvis/attention.go)
+const stoppedItem = (
+    kind: string,
+    key: string,
+    run: { oid: string; title: string },
+    text: string,
+    why: string,
+    action: string,
+    ago: number,
+    more: Partial<AttentionItem> = {}
+): AttentionItem => ({
+    kind,
+    key,
+    channelid: "ch-hub",
+    channelname: "waveterm",
+    runid: run.oid,
+    source: run.title,
+    text,
+    why,
+    action,
+    phaseidx: 0,
+    waitingsince: NOW - ago,
+    ...more,
+});
+const leadAsk = (run: { oid: string; title: string; agent: string }, text: string) =>
+    stoppedItem(
+        "ask",
+        "ask:block:blk-" + run.agent,
+        run,
+        text,
+        "The run's lead is paused until you answer.",
+        "Answer",
+        3 * MIN
+    );
+const hubStoppedAttention: AttentionItem[] = [
+    stoppedItem(
+        "run-stopped",
+        "run-stopped:" + HUB_STOPPED.leadDown.oid,
+        HUB_STOPPED.leadDown,
+        "lead exited",
+        "2 of 5 tasks done. Nothing new starts until a lead is back.",
+        "Relaunch lead",
+        6 * MIN
+    ),
+    stoppedItem(
+        "run-stopped",
+        "run-stopped:" + HUB_STOPPED.workerGone.oid,
+        HUB_STOPPED.workerGone,
+        "worker exited",
+        "Its changes so far are still in the checkout.",
+        "Resume",
+        12 * MIN
+    ),
+    stoppedItem(
+        "dag-blocked",
+        "dag-blocked:g-hub-lead-down",
+        HUB_STOPPED.leadDown,
+        "Batch the writes failed: its process exited.",
+        "2 of 5 tasks done.",
+        "Review",
+        5 * MIN,
+        { retry: true, taskid: "t-3" }
+    ),
+    leadAsk(HUB_STOPPED.review, "The plan review failed twice. Proceed as the lead proposes?"),
+    leadAsk(HUB_STOPPED.question, HUB_STOPPED.askText),
+];
+const hubStoppedState: WorkState = {
+    ...hubState,
+    efforts: [],
+    projects: [
+        {
+            project: hubPath("waveterm"),
+            active: HUB_STOPPED_RUNS.map((r) => ({
+                ...hubRun("waveterm", r.oid, r.goal, r.status, r.mode, NOW - r.createdts, NOW - r.statusts),
+                // a run's own agent is its row's, not a second row
+                workerorefs: r.phases.flatMap((p) => p.workerorefs ?? []),
+            })),
+            shipped: [],
+            events: [],
+            delta: [],
+        },
+    ],
+};
+
 export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
     normal: { load: loaded(normalState), agents, attention: [] },
     attention: { load: loaded(attentionState), agents, attention: attentionItems },
@@ -1423,4 +1588,9 @@ export const BRIEFING_FIXTURES: Record<BriefingFixtureName, BriefingFixture> = {
     },
     autonomy: { load: loaded(autonomyState), agents: [], attention: autonomyAttention },
     hub: { load: loaded(hubState, HUB_CURSOR), agents: HUB_AGENTS, attention: hubAttention },
+    "hub-stopped": {
+        load: loaded(hubStoppedState, HUB_CURSOR),
+        agents: HUB_STOPPED_AGENTS,
+        attention: hubStoppedAttention,
+    },
 };

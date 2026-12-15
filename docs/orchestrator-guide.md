@@ -169,7 +169,8 @@ goal, **Start run** (`⌘⏎`).
 ![+ Run with the Quick shape](images/orchestrator-guide/02-quick-modal.png)
 
 The Brief opens the run's sheet. A Quick run has no task graph; its worker's transcript is the whole run,
-so **Open in Agent ↗** is where you watch it.
+so **Open in Agent ↗** is where you watch it. If that worker stops with its run unfinished, its tab stays for
+**Resume** ([The lead or a Quick worker stopped](#the-lead-or-a-quick-worker-stopped)).
 
 ![A Quick run executing](images/orchestrator-guide/03-quick-running.png)
 
@@ -267,18 +268,20 @@ Waiting tray instead of scrolling past in a terminal. The Jarvis nav icon carrie
 
 ![A lead's question in the Hub's Waiting tray, open under the toolbar's waiting chip](images/orchestrator-guide/08-brief-waiting.png)
 
-The toolbar's amber **N waiting** chip opens the tray, grouped by kind; **Open** on the row opens the run's
-sheet with the question as a **Clarifying question** card:
+The toolbar's amber **N waiting** chip opens the tray, grouped by kind. A row carries the run's title and the
+question; a plan review or plan approval reads by its dialog's title. **Answer** goes to the question, and so do
+**Answer** on the run's row under **Runs**, **Answer** on the card of the run's page, and a click or `Enter` on the
+tray row: a plan review or approval opens as the review dialog over the surface you are on, and any other question
+opens the agent that asked, at its card. When that agent is no longer listed, the tray's button reads **Open** and
+opens the run.
 
-![A lead's clarifying question on the run sheet](images/orchestrator-guide/09-lead-question-card.png)
-
-- **Pick an option:** click it. A single-question, single-select card sends on the click. Ignore the card's
-  "Press 1–9" hint for a lead's question: the sheet's digit and Enter keys only reach a worker asking from
-  inside a plan task, and a planning lead is not one.
-- **Answer in your own words:** do it in the lead's terminal on the Agent surface (the harness's own picker
-  has a free-text choice). The card's "or type your own answer…" field has no send action on the Brief
-  sheet today; see [Rough edges](#rough-edges-found-while-writing-this).
+- **Pick an option:** click it, or press its number. A single-question, single-select card sends on the click.
+- **Answer in your own words:** type in the card's "or type your own answer…" field and press `Enter`, or use the
+  harness's own picker in the lead's terminal.
 - **✕** dismisses the question.
+
+While the run's own lead has a question open with you, the run has one item, the question: its blocked task raises
+none of its own, and its **Retry** is back in the tray once you have answered.
 
 **The review dialog.** The lead's round-2 **Plan review**
 ([The plan review](#the-plan-review)), and a Quick run worker's **Plan approval**, opens as a dialog over whatever surface you are on: the document
@@ -362,7 +365,8 @@ commit, so each worker and reviewer reads that snapshot in its own tree, never t
 land with the run. A resubmit with revised docs amends that commit while no lane has been cut from it (after a
 failed plan review), and commits anew once one has (a fix round's plan); identical content commits nothing.
 
-A lead that exits before submitting fails the run with a **Lead exited** row.
+A lead that exits before submitting fails the run with a **Lead exited** row, and **Resume** brings it back
+([The lead or a Quick worker stopped](#the-lead-or-a-quick-worker-stopped)).
 
 ### The plan skill
 
@@ -886,12 +890,14 @@ The engine wakes the lead by typing one self-contained line into its terminal (f
 task's wake carries the first fact to act on, on one line: the first line of a failed review's note, of a failed
 task's detail, of the Verify output that names a failure, or the files a merge conflicts in. It ends with
 `dag status <task>`, which prints only that task. A wake that does not turn the lead to working within 30 seconds
-is retried once; after that the lead counts as dead and its events come to you.
+is retried once; after that the lead counts as not responding and its events come to you. A lead whose process exits
+counts as stopped within a few seconds, whether or not a wake was due
+([The lead or a Quick worker stopped](#the-lead-or-a-quick-worker-stopped)).
 
 | Event | The lead | What reaches you |
 |---|---|---|
 | **Plan review failed** | revises the plan and runs `dag submit` again; after round 2, asks you, and on your word carries each accepted finding into the pending tasks it affects with `dag amend` (every task still waits), then runs `dag planreview accept "<your reason>"` | spec changes, and a second failed review |
-| **Merge conflict** at a lane merge | resolves it where lanes land (the run's branch tree, or the checkout) and `git add`s it without committing, then `wsh jarvis dag merge <task> --continue`, which commits the squash | nothing, unless the lead forwards it or is dead |
+| **Merge conflict** at a lane merge | resolves it where lanes land (the run's branch tree, or the checkout) and `git add`s it without committing, then `wsh jarvis dag merge <task> --continue`, which commits the squash | a blocked item that says the lead has it; yours once the lead forwards it or stops |
 | **Verify failed** after a merge | fixes it, commits, `dag merge <task> --continue` (re-runs Verify at HEAD) | same |
 | **Review failed** twice, or the reviewer couldn't do its job | reads the findings in `dag status <task>`; `dag sendback <task> "<guidance>"`, `dag approve <task>`, retry, escalate, skip or forward | forwarded review failures |
 | **A passed task with a note for later tasks** that the engine could not deliver (nothing unfinished follows the task, or a named task already finished or without a live terminal) | amends the pending tasks the note affects (`dag amend`), or tells a running one (`dag tell`) | nothing |
@@ -998,6 +1004,11 @@ had landed in the meantime with `status.txt` set to `broken`, so both merges' Ve
 woke the lead with both lines in one message, it restored `status.txt`, committed, and continued both. The
 timeline above records the whole sequence, conflict to **Verify passed**, in about two minutes.
 
+While the lead has a conflict, a refused merge or a failed Verify, the run's item stays in the Waiting tray but says
+the lead was woken for it, and gives no commands: there is nothing for you to do yet. It becomes yours, with the
+commands to settle it by hand, when the lead forwards it (`wsh jarvis dag forward`) or stops. A new failure of that
+task, or a new attempt at it, is the lead's again.
+
 To do it yourself: fix the tree where lanes land (the run's own branch tree, which the card names), commit, then `resolve` on the DAG node (or
 `wsh jarvis dag merge <task> --continue`).
 
@@ -1018,7 +1029,7 @@ Pick an option or type an answer and **Send answer**. The worker continues, and 
 ### A task fails or hangs
 
 A failed or stalled task shows on its row and in the DAG with `retry`, `skip` and `escalate`. The lead gets it
-first; you see it when it is forwarded or the lead is dead. Retry and escalate stop the worker they
+first; you see it when it is forwarded or the lead has stopped. Retry and escalate stop the worker they
 replace, so before you retry a stalled task, check its lane worktree, `%LOCALAPPDATA%\arc-wt\<8>-t-N` (the
 full-id or legacy `.waveterm\worktrees\` path in the cases [Where a run lands](#2-where-a-run-lands) names), for recent
 writes: a worker that is still writing files is alive, and the stall signal is wrong.
@@ -1032,34 +1043,66 @@ that does not resolve, a missing harness and a failed Setup are not retried: the
 To move a task to another model, use **escalate…** in the DAG's detail panel under the graph (it opens a
 route picker, then **Re-queue on model**). Escalation is one hop per task.
 
-### The lead is dead
+A task worker whose process ended reads "its process exited" on its task. Its page on the Agent surface offers the
+same Retry, Skip and Escalate as the DAG; once the task has moved on, the page offers none and says the task runs in
+another session.
 
-Before `dag submit`: the run goes **Blocked** with a **Lead exited** row. **Resume** restarts the lead in its own
-session ([The app restarted mid-run](#the-app-restarted-mid-run)); or cancel the run and start again.
+### The lead or a Quick worker stopped
 
-After `dag submit`: the engine keeps merging and verifying, the timeline shows **Lead wake failed**, and every
-judgment event and lead-held question comes to you. Select the **Lead wake failed** row and press **Relaunch
-lead** to start a replacement: it refuses while the lead is still running, and its prompt is the events the dead
-lead missed rather than the original plan. Until then, answer from the sheet and act with the DAG buttons or
-`wsh jarvis dag`. A stalled task with no live lead is retried once by the engine itself, so it no longer parks
-the run; a second stall waits for you.
+When a lead, or a Quick run's worker, exits with its run unfinished, or you close its tab, Arc notices within a few
+seconds. A run with no submitted plan gets a **Worker exited** or **Lead exited** row. The run says
+who stopped, "lead exited" or "worker exited", in five places, each with the way back:
+
+- the agent's row in the Agent tree, or the run's own row once a lead's tab is closed, and the agent's header;
+- its Cockpit tile. A stopped Quick worker has one, though a live one has none;
+- the run's row under **Runs** in the Hub;
+- the Hub's Waiting tray, under **Stopped runs**;
+- a card on the run's page, which also says what is left standing.
+
+A lead given up on while its process still runs reads "lead not responding"; one that could not be started reads
+"lead failed to start".
+
+The way back depends on whether the run has a submitted plan:
+
+- **Relaunch lead** (after `dag submit`) starts a replacement in a new tab, and the old tab stays for its transcript.
+  The replacement's prompt is the events the stopped lead missed rather than the original plan. It refuses while the
+  lead is still running and answering.
+- **Resume** (a Quick run, or a lead that stopped before `dag submit`) restarts the agent in its own session
+  (`claude --resume`, `pi --session`), in its tab or, when that was closed, a new one, with a one-line nudge to
+  check the working tree and continue, never the task again. A workflow scan whose picks are stored is nudged with
+  the picks instead. The run reads Executing and the timeline gains a **Worker resumed** row. Claude and pi runs that
+  recorded a session have it; any other offers **Cancel run** alone.
+- **Cancel run** ends the run. It stands beside the way back in the Waiting tray, on the run's page and in the
+  agent's header; the Runs row has **Stop**, which does the same. The tree row and the tile have no room for it, so
+  they show it only when there is nothing to resume.
+
+A refusal shows its reason under the button. Relaunch lead and Resume clear all five. After `dag submit` so does a
+restart from the lead's page, or a message that gets a lead that was not responding to work again. A Quick worker, or
+a lead that stopped before `dag submit`, needs **Resume**: its run stays blocked until then.
+
+The stopped agent's tab stays, with its transcript, while its run is unfinished, also over an Arc restart. Opening it
+does not start the agent again while the run is blocked; a lead that stopped after `dag submit` with its run still
+executing can start again when its terminal is opened, which clears the stop. Cancelling closes a Quick worker's tab. A Quick worker started before
+2026-12-16 has no kept tab: its row leaves the tree when it exits, and **Resume** opens a new tab. A judge or check
+session the engine starts still closes when it exits.
+
+After `dag submit` the engine keeps merging and verifying without a lead. The timeline shows **Lead wake failed**,
+which also has **Relaunch lead**, and every judgment event and lead-held question comes to you. A blocked task keeps
+its own item below the stopped lead's, with its commands, so you can act on the task by hand or bring the lead back
+first. Until then, answer from the run's page and act with the DAG buttons or `wsh jarvis dag`. A stalled task with no
+live lead is retried once by the engine itself, so it does not park the run; a second stall waits for you.
+
+On an autonomous run the engine relaunches the lead itself: the places above read "lead exited · restarting", with no
+button, and the Waiting tray lists nothing ([Autonomous runs](#autonomous-runs)).
 
 ### The app restarted mid-run
 
-A Quick run, or an orchestrator run before `dag submit`, whose worker was running when the app quit or crashed
-comes back **Blocked** with an **Interrupted by restart** row. A worker whose process exited on its own, or whose
-tab you closed, reads the same, with a **Worker exited** row (**Lead exited** for a lead) giving which. Opening the
-worker's tab does not start it again; its terminal says the worker stopped. The blocked card offers:
+A Quick run, or an orchestrator run before `dag submit`, whose worker was running when the app quit or crashed gets an
+**Interrupted by restart** row, and Arc resumes it in its own session at once. One it cannot resume stays **Blocked**
+and reads as a stopped agent, above.
 
-- **Resume** restarts the worker in its own session (`claude --resume`, `pi --session`), in its tab or, when that
-  was closed, a new one, with a one-line nudge to check the working tree and continue, never the task again. A
-  workflow scan whose picks are stored is nudged with the picks instead. The run reads Executing and the timeline
-  gains a **Worker resumed** row. Shown for claude and pi runs that recorded a session; a refusal shows its reason
-  on the card.
-- **Take control** opens the worker's terminal as it was left.
-- **Cancel run** ends the run.
-
-A run after `dag submit` is the engine's: its watchdog picks the dag up again at boot.
+A run after `dag submit` is the engine's: its watchdog picks the dag up again at boot, and its lead is resumed in its
+own tab. A lead that cannot be resumed reads as stopped.
 
 ### The engine is stuck
 
@@ -1090,11 +1133,13 @@ otherwise reach you, takes the option it would recommend, and records each call 
   escalate, skip or send back). A worker question past its 10 minutes stays with the lead, which is woken again.
 - **Final stage failed after the last round.** It completes with the plain `wsh jarvis complete`, never
   `--force-land`; the land stays held and the report says so and why.
-- **A dead lead after `dag submit`.** The engine relaunches it by itself, up to 3 times a run, and the lead's
-  questions wait for the replacement.
+- **A lead that stops after `dag submit`.** The engine relaunches it by itself as soon as it exits, up to 3 times a
+  run, and the lead's questions wait for the replacement. Meanwhile the run reads "lead exited · restarting" and
+  nothing is asked of you.
 
-What still reaches you: an **Engine stuck** row, a lead that dies before `dag submit`, and a dead lead the engine
-could not relaunch or has already relaunched 3 times; its questions then come to you as on an Ask me run. The
+What still reaches you: an **Engine stuck** row, a lead that stops before `dag submit`, and a stopped lead the engine
+could not relaunch or has already relaunched 3 times: it reads as stopped, with **Relaunch lead**, and its questions
+come to you as on an Ask me run. The
 Gatekeeper still stays out of orchestrator runs, the engine plan reviewer still reviews the plan, and **Take over**
 on a worker question still works.
 
@@ -1123,11 +1168,11 @@ lead yet gets no wake: its lead reads the setting when it starts.
 
   ![Adjust on a live run](images/orchestrator-guide/23-adjust.png)
 
-- **Cancel.** **Cancel run** is meant to confirm first ("Stop N running workers and cancel this run?
-  Completed phases, transcripts, and artifacts are kept.", with **Keep running** to back out). On an engine
-  run it does not: it cancels on the first click, kills the running workers and skips every task that had not
-  started. See [Rough edges](#rough-edges-found-while-writing-this) — treat the button as immediate. If a
-  worker survives the cancel, the sheet says so with **Take control** and **Stop** per worker.
+- **Cancel.** **Cancel run**, and the DAG header's **Cancel**, always confirm first, with **Keep running** to
+  back out. With workers live the dialog reads "Stop N running workers and cancel this run? Completed phases,
+  transcripts, and artifacts are kept."; with none live (every task merged, the lead wrapping up) it says the
+  run stops and work on its branch that has not landed stays there. Confirming kills the running workers and
+  skips every task that had not started.
 
 ---
 
@@ -1453,8 +1498,11 @@ closed in `docs/open-issues.md` point here.
   - **F26, a killed worker** (`646f032c`): kill a Quick run's worker process. The run should fail with a
     `worker-exited` event. Quitting the app mid-run should not fail it. **Passed.** Note the app was killed,
     not quit, and nothing reconciled runs at boot, so the run stayed `executing` until cancelled by hand.
-    Since 2026-09-30 a boot marks that run **Interrupted by restart** and the blocked card offers **Resume**
-    ([The app restarted mid-run](#the-app-restarted-mid-run)).
+    Since 2026-09-30 a boot marks that run **Interrupted by restart** and resumes it
+    ([The app restarted mid-run](#the-app-restarted-mid-run)). Since 2026-12-16 a killed worker's tab stays, and the
+    run says so with **Resume** and **Cancel run** in
+    [five places](#the-lead-or-a-quick-worker-stopped); the `stopped-agents` scenario repeats this check, and the same
+    for a lead, on real runs.
   - **Chunk 8, the record peek** (`293f55ca`, frontend only): open a record peek, raise its confirm and press
     Escape. Only the confirm should close, and focus should return to the peek. **Passed.**
 - **The hung overlay covers Claude Code only** (F25), and that is now the settled answer rather than an

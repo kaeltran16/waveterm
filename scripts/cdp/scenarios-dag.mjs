@@ -26,6 +26,9 @@ import {
     seedDag,
     teardownFixtureRun,
     waitForDispatch,
+    arrangeHeldRun,
+    seedHeldRun,
+    teardownHeldRuns,
 } from "./scenarios-shared.mjs";
 import {
     RV_WIDE,
@@ -232,19 +235,21 @@ export const dagLifecycle = {
         // reads a boot-primed snapshot the same way the subjects column did), and open the region's
         // overflow first: Sessions caps at ACTIVE_CAP and this DAG adds a parent plus its children.
         await polishReload(h);
-        // the overflow is expanded in the same loop as the row is looked for: on a loaded machine the region renders
-        // after a separate short "more" retry gave up, and the run then sat past the cap for every try
-        const runClicked = await h.ev(`(async () => {
-            for (let i = 0; i < 30; i++) {
+        // the overflow is expanded in the same wait as the row is looked for: on a loaded machine the region renders
+        // after a separate short "more" retry gave up, and the run then sat past the cap for every try. Polled from
+        // here, since one evaluate this long would pass attach.mjs's command timeout
+        const runClicked = await polishWaitFor(
+            h,
+            `(() => {
                 const row = [...document.querySelectorAll('[data-jarvis-brief-row="session"]')]
                     .find((x) => (x.textContent || '').includes(${JSON.stringify(parentGoal)}));
                 if (row) { row.click(); return true; }
                 [...document.querySelectorAll('[data-jarvis-brief-more="more"]')]
                     .find((b) => b.closest('[data-jarvis-brief-region="sessions"]'))?.click();
-                await new Promise((r) => setTimeout(r, 500));
-            }
-            return false;
-        })()`);
+                return false;
+            })()`,
+            30000
+        );
         const sessionRows = await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="session"]')].map((x) => (x.textContent || '').slice(0, 60))`
         );
@@ -255,7 +260,17 @@ export const dagLifecycle = {
         const openClicked = await clickRetry(
             `[...document.querySelectorAll('button')].find((x) => (x.textContent || '').includes('Open DAG'))`
         );
-        await h.ev("new Promise((r) => setTimeout(r, 1200))");
+        // its nodes and heading, at full opacity so the shot and the rects below are not of its entrance
+        await polishWaitFor(
+            h,
+            `(() => {
+                const modal = document.querySelector('[data-dag-modal-kind]');
+                return modal != null && getComputedStyle(modal).opacity === '1' &&
+                    modal.querySelectorAll('.react-flow__node').length >= 3 &&
+                    modal.querySelector('#dag-modal-heading')?.textContent === 'Route DAG';
+            })()`,
+            15000
+        );
         const modalKindAfterOpen = await h.ev(
             `(() => (document.querySelector('[data-dag-modal-kind]') || {}).getAttribute?.('data-dag-modal-kind') || null)()`
         );
@@ -341,7 +356,9 @@ export const dagLifecycle = {
         );
 
         // aria-pressed mirrors the card's selected border (DagCardNode)
-        const escSelection = await h.ev(`(async () => {
+        const escSelection = await lookEval(h, `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { dagModalStateAtom } = await mod("app/view/orchestrate/dagmodalstate.ts");
             const pressed = () => document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])[aria-pressed="true"]').length;
             const card = document.querySelector('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])');
             if (!card) return { card: null };
@@ -353,16 +370,16 @@ export const dagLifecycle = {
             const selectedBefore = pressed();
             const peekBefore = peek();
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            await new Promise((r) => setTimeout(r, 300));
+            await until(() => pressed() === 0 && !document.querySelector('[data-dag-task-peek]'), 5000);
             return {
                 card: id,
                 selectedBefore,
                 peekBefore,
                 selectedAfter: pressed(),
                 peekAfter: !!document.querySelector('[data-dag-task-peek]'),
-                modalOpen: !!document.querySelector('[data-dag-modal-kind]'),
-            };
-        })()`);
+                // a closing modal stays in the DOM through its exit, so the state is read too
+                modalOpen: !!document.querySelector('[data-dag-modal-kind]') && globalStore.get(dagModalStateAtom) != null,
+            };`);
         rec(
             "5d. A click opens the node's peek, and Esc clears the selection and the peek before closing",
             escSelection.selectedBefore === 1 &&
@@ -422,12 +439,12 @@ export const dagLifecycle = {
 
         // escape dismisses the modal (the modal state machine refuses close while launching, which is
         // not in play here; the Close button and backdrop click share the same path)
-        const esc = await h.ev(`(async () => {
+        // pressed once, so a lost Esc fails here
+        const esc = await h.ev(`(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            await new Promise((r) => setTimeout(r, 300));
             return true;
         })()`);
-        const modalGone = await h.ev(`(() => !document.querySelector('[data-dag-modal-kind]'))()`);
+        const modalGone = await polishWaitFor(h, `!document.querySelector('[data-dag-modal-kind]')`, 5000);
         rec("6. Escape -> modal closes, no cockpit takeover", modalGone === true, JSON.stringify({ esc, modalGone }));
 
         // one DAG cancellation command owns the parent, children, and worker shutdown.
@@ -461,6 +478,7 @@ export const dagLifecycle = {
             JSON.stringify({ owner: repeatedOwner && repeatedOwner.status, dag: repeatedDag.status })
         );
 
+        await dagLifecycleCancelAsks(h, ctx, rec);
         await dagLifecycleWaysIn(h, ctx, rec, runId, g.id);
         return steps;
     },
@@ -476,6 +494,7 @@ export const dagLifecycle = {
         await h.cdp("Emulation.clearDeviceMetricsOverride").catch((e) => {
             console.error(`dag-lifecycle teardown: clear the viewport override failed: ${e?.message ?? e}`);
         });
+        await teardownHeldRuns(h, ctx, "dag-lifecycle");
         try {
             await deleteChannelWorkerBlocks(h, ctx.channelId);
         } catch (e) {
@@ -493,6 +512,46 @@ export const dagLifecycle = {
         }
     },
 };
+
+// a confirm on the modal stack, above the DAG modal; its cancel button also carries its "esc" key hint
+const CANCEL_KEEP = `[...(d?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim().startsWith("Keep running"))`;
+const CANCEL_CONFIRM = `[...document.querySelectorAll('[role="dialog"]')].find((d) => !d.closest("[data-dag-modal-kind]") && ${CANCEL_KEEP} != null)`;
+
+// W1-57 at 1600x950: the graph header's Cancel on a run with every task merged and no worker live (a held run, so no
+// model ever starts) asks first, and Keep running leaves the run running. It used to end the run on the click.
+async function dagLifecycleCancelAsks(h, ctx, rec) {
+    await h.cdp("Emulation.setDeviceMetricsOverride", RV_WIDE);
+    const run = await arrangeHeldRun(h, ctx, {
+        key: "cancel-asks",
+        title: "verify dag-lifecycle: cancel asks",
+        tasks: [{ id: "t-1", label: "noop" }],
+    });
+    await seedHeldRun(h, run, { "t-1": { state: "done", merged: true } }, { status: "finalizing" });
+    await polishReload(h);
+    const opened = await rvOpenDag(h, run.runId);
+    const cancelShown = await polishWaitFor(h, `!!${RV_MODAL}?.querySelector("[data-dag-cancel]")`, 5000);
+    await h.ev(`${RV_MODAL}?.querySelector("[data-dag-cancel]")?.click()`);
+    const asked = await polishWaitFor(h, `!!${CANCEL_CONFIRM}`, 3000);
+    const message = await h.ev(`(${CANCEL_CONFIRM}?.textContent ?? "").replace(/\\s+/g, " ").trim()`);
+    await h.shot("cdp-shots/dag-lifecycle-cancel-asks.png");
+    await h.ev(`((d) => ${CANCEL_KEEP})(${CANCEL_CONFIRM})?.click()`);
+    const dismissed = await polishWaitFor(h, `!${CANCEL_CONFIRM}`, 3000);
+    // a cancel that went through anyway would land within this
+    await polishNap(1500);
+    const status = (await h.rpc("dagstatus", { channelid: run.channelId, runid: run.runId })).group?.status;
+    const ownerStatus = (await channelRuns(h, run.channelId)).find((r) => r.id === run.runId)?.status;
+    rec(
+        "8a. W1-57: the DAG header's Cancel, with every task merged and no worker live, asks first, and Keep running leaves the run running",
+        opened &&
+            cancelShown &&
+            asked &&
+            dismissed &&
+            status === "finalizing" &&
+            ownerStatus !== "cancelled",
+        JSON.stringify({ opened, cancelShown, asked, message, dismissed, status, ownerStatus })
+    );
+    await rvCloseDag(h);
+}
 
 // the line under the graph header naming the owner run's route
 const RV_ROUTE = `(([...(${RV_MODAL}?.querySelectorAll("span") ?? [])].find((s) => s.textContent.trim().startsWith("Run route ·"))?.textContent) ?? "").replace(/\\s+/g, " ").trim()`;
@@ -2161,6 +2220,7 @@ async function dagPeekCardsAndKeys(h, ctx, rec) {
 }
 
 // F16 at 1000x700, then F4 and F26 at 1600x950
+const DAG_PEEK_EXIT_KINDS = ["worker-exit-unreported", "unknown"];
 const DAG_PEEK_SETUP_DETAIL = "setup: exit 1: npm ci found no package-lock.json";
 const dagPeekText = (sel) => `(${dagPeekCard(sel)}?.textContent ?? "").replace(/\\s+/g, " ")`;
 
@@ -2194,6 +2254,35 @@ async function dagPeekPhase3(h, ctx, rec) {
         "x. Q13: t-3, failed at Setup before any worker, shows its task-failed detail on the last failure row and reads Never dispatched · failed at setup",
         () => injected === "ok" && openedT3 && setup.detail && setup.session === "Never dispatched · failed at setup",
         { injected, openedT3, setup }
+    );
+
+    // a worker killed mid-work: what the engine stores for it, and what it stored before it had a name for that
+    const killed = {};
+    for (const [i, kind] of DAG_PEEK_EXIT_KINDS.entries()) {
+        await injectPageDag(h, ctx.runId, { tasks: { "t-3": { state: "failed", runid: "", lastfailurekind: kind } } });
+        await dagPeekPublish(h, ctx, [["task-failed", { taskid: "t-3", lastfailurekind: kind, attempts: i + 2 }, 0]]);
+        const rowText = `attempt ${i + 2} · its process exited`;
+        await polishWaitFor(h, `${dagPeekText(t3)}.includes(${JSON.stringify(rowText)})`, 4000);
+        killed[kind] = await h.ev(`(() => {
+            const card = ${dagPeekCard(t3)};
+            return {
+                row: ${dagPeekText(t3)}.includes("last failure: its process exited"),
+                session: (card?.querySelector('[data-dag-peek-session="Worker"]')?.textContent ?? "").trim(),
+                lifecycle: [...(card?.querySelectorAll("[data-dag-peek-lifecycle-row]") ?? [])].some((r) => r.textContent.includes(${JSON.stringify(rowText)})),
+                timeline: [...(${DAG_PEEK_RAIL}?.querySelectorAll('[data-timeline-task="t-3"]') ?? [])].some((r) => r.textContent.includes(${JSON.stringify(rowText)})),
+                raw: ${dagPeekText(t3)}.includes(${JSON.stringify(kind)}),
+            };
+        })()`);
+    }
+    await h.shot("cdp-shots/dag-peek-killed-words.png");
+    rec(
+        "x2. killed worker's failure words: t-3 failed as worker-exit-unreported, then as unknown, reads its process exited on its last failure row, its never-dispatched line, its Lifecycle and the timeline, and never the kind",
+        () =>
+            DAG_PEEK_EXIT_KINDS.every((kind) => {
+                const k = killed[kind];
+                return k.row && k.session === "Never dispatched · its process exited" && k.lifecycle && k.timeline && !k.raw;
+            }),
+        killed
     );
     await h.ev(dagPeekClickNode("t-3"));
     await polishWaitFor(h, `!${dagPeekCard(t3)}`, 3000);

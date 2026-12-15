@@ -59,6 +59,8 @@ export interface CommentBatch {
 export type CommentStore = Record<string, CommentBatch>;
 
 export interface CommentDraft {
+    // BatchSource.key: another source can hold the same path and refs, and must neither show nor save this draft
+    sourceKey: string;
     path: string;
     side: CommentSide;
     start: number;
@@ -67,6 +69,8 @@ export interface CommentDraft {
     refs: DiffPairRefs;
     editingId?: string;
     note: string;
+    // Escape was pressed once over typed text: the next one drops it
+    escArmed?: boolean;
 }
 
 export const COMMENT_STORAGE_KEY = "diff.comments.pending";
@@ -331,8 +335,56 @@ function mergeSource(stored: BatchSource | undefined, source: BatchSource): Batc
     };
 }
 
+export function draftFor(draft: CommentDraft | null, sourceKey: string | undefined): CommentDraft | null {
+    return draft != null && draft.sourceKey === sourceKey ? draft : null;
+}
+
+function sameLines(a: CommentDraft, b: CommentDraft): boolean {
+    return (
+        a.editingId === b.editingId &&
+        a.sourceKey === b.sourceKey &&
+        a.path === b.path &&
+        a.side === b.side &&
+        a.start === b.start &&
+        a.end === b.end &&
+        pairKey(a.refs) === pairKey(b.refs)
+    );
+}
+
+// Commenting again on the lines whose draft is open keeps its text: m after coming back to the surface is how a
+// reader gets back into the box, and it emptied it.
+export function openDraftAt(next: CommentDraft): void {
+    const cur = globalStore.get(commentDraftAtom);
+    globalStore.set(commentDraftAtom, cur != null && sameLines(cur, next) ? { ...cur, escArmed: false } : next);
+}
+
+export function typeInDraft(note: string): void {
+    globalStore.set(commentDraftAtom, (cur) => (cur == null ? cur : { ...cur, note, escArmed: false }));
+}
+
+export function disarmDraft(): void {
+    globalStore.set(commentDraftAtom, (cur) => (cur?.escArmed ? { ...cur, escArmed: false } : cur));
+}
+
+// Whether the draft closed: over typed text the first press only arms. An edit opens on its comment's own note,
+// which is not typed text until it changes.
+export function escapeDraft(): boolean {
+    const draft = globalStore.get(commentDraftAtom);
+    if (draft == null) {
+        return true;
+    }
+    const comments = globalStore.get(commentStoreAtom)[draft.sourceKey]?.comments ?? [];
+    const saved = comments.find((c) => c.id === draft.editingId)?.note;
+    if (draft.note.trim() !== "" && draft.note !== saved && !draft.escArmed) {
+        globalStore.set(commentDraftAtom, { ...draft, escArmed: true });
+        return false;
+    }
+    globalStore.set(commentDraftAtom, null);
+    return true;
+}
+
 // With draft.editingId this replaces that comment's note and keeps its id and anchor.
-export function addComment(source: BatchSource, draft: CommentDraft): void {
+export function addComment(source: BatchSource, draft: Omit<CommentDraft, "sourceKey">): void {
     const store = globalStore.get(commentStoreAtom);
     const stored = store[source.key];
     const now = Date.now();

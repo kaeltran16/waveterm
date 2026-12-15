@@ -113,6 +113,9 @@ function unverifiedText(q: QueueRow): Pick<TrayItem, "title" | "reason" | "where
     };
 }
 
+// a group's head names its rows; the counts line keeps the shorter plural
+const groupLabel = (kind: TrayKind) => (kind === "stopped" ? "Stopped runs" : capitalize(PLURAL[kind]));
+
 function queueItem(q: QueueRow, kind: TrayKind, conductors: Set<string>, projects: Projects, now: number): TrayItem {
     // the conductor mark says who parked the chunk, so the line does not
     const line = queueLine(q.chunk != null ? { ...q, chunk: { ...q.chunk, parked: false } } : q, now);
@@ -202,7 +205,7 @@ export function waitingTray(input: {
     const ackable = ackableRuns(queue).length;
     const groups = groupOrder([...byKind.keys()]).map((kind) => ({
         id: kind,
-        label: capitalize(PLURAL[kind]),
+        label: groupLabel(kind),
         ack: kind === "unverified" && ackable > 1 ? ackable : 0,
         items: byKind.get(kind)!,
     }));

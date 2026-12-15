@@ -154,7 +154,7 @@ func TestResolveAskOwner_RunWorker(t *testing.T) {
 	}
 	worker := seedWorkerTab(t, ctx)
 	runID := uuid.NewString()
-	run := waveobj.Run{ID: runID, Goal: "ship it", Status: "executing", CreatedTs: 1,
+	run := waveobj.Run{ID: runID, Goal: "ship it\nwith a long body", Status: "executing", CreatedTs: 1,
 		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Execute, Skill: "superpowers:writing-plans", WorkerOrefs: []string{worker}}}}
 	if err := wstore.AppendRun(ctx, ch.OID, run); err != nil {
 		t.Fatalf("append run: %v", err)
@@ -168,11 +168,14 @@ func TestResolveAskOwner_RunWorker(t *testing.T) {
 	if gotCh == nil || gotCh.OID != ch.OID {
 		t.Fatalf("run worker resolve wrong channel: %+v", gotCh)
 	}
-	if !contains(task, "ship it") {
-		t.Fatalf("run worker task should mention the run goal, got %q", task)
+	// the classifier's task keeps the phase frame and the whole goal; the row's source is the run's name alone
+	for _, want := range []string{"superpowers:writing-plans", "ship it", "with a long body"} {
+		if !contains(task, want) {
+			t.Fatalf("run worker task = %q, want %q in it", task, want)
+		}
 	}
-	if !contains(source, "ship it") {
-		t.Fatalf("run worker source should mention the run goal, got %q", source)
+	if source != "ship it" {
+		t.Fatalf("run worker source = %q, want the goal's headline", source)
 	}
 }
 

@@ -1,11 +1,15 @@
 package jarvis
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 // dagWithStatus builds the minimal dag group for attention tests. Status strings mirror
@@ -94,5 +98,219 @@ func TestBuildAttentionKeepsTheFailureCountForFailedTasks(t *testing.T) {
 	g.Tasks = []waveobj.TaskNode{{ID: "t-1", Label: "b", State: "failed"}}
 	if it := blockedItem(t, g); it.Text != "3 consecutive failures — decide retry/skip." {
 		t.Fatalf("text = %q", it.Text)
+	}
+}
+
+// leadRun is the orchestrator run dagWithStatus's dag belongs to, with its lead in tab:lead.
+func leadRun(down *waveobj.RunLeadDown) *waveobj.Run {
+	return &waveobj.Run{
+		ID: "run-1", Goal: "ship auth", Title: "Ship auth", Mode: RunMode_Orchestrator, Status: RunStatus_Executing,
+		DagORef: "dag-1", SessionId: "s-1", Runtime: "claude", LeadDown: down,
+		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Orchestrate, State: PhaseState_Running, WorkerOrefs: []string{"tab:lead"}}},
+	}
+}
+
+// stoppedQuickRun is a quick run whose worker exited before completing its phase.
+func stoppedQuickRun() *waveobj.Run {
+	return &waveobj.Run{
+		ID: "run-q", Goal: "fix the toast\nand its test", Mode: RunMode_Quick, Status: RunStatus_Blocked,
+		SessionId: "s-q", Runtime: "claude",
+		Phases: []waveobj.RunPhase{
+			{Kind: PhaseKind_Plan, State: PhaseState_Done},
+			{Kind: PhaseKind_Execute, State: PhaseState_Failed, DoneTs: 600, WorkerOrefs: []string{"tab:q"}},
+		},
+	}
+}
+
+func attentionFor(dag *waveobj.TaskGroup, runs ...*waveobj.Run) AttentionInput {
+	in := AttentionInput{Channels: []AttentionChannel{{OID: "ch-1", Name: "proj", Runs: runs}}}
+	if dag != nil {
+		in.Dags = []*waveobj.TaskGroup{dag}
+	}
+	return in
+}
+
+// withAsk adds a question raised by the agent in tabORef.
+func withAsk(in AttentionInput, tabORef, owner string) AttentionInput {
+	const oref = "block:asker"
+	in.PendingAsks = map[string]agentask.PendingAsk{oref: {AskId: "1", Ts: 50, Questions: question("Which way?"), Owner: owner}}
+	in.AskChannel = map[string]string{oref: "ch-1"}
+	in.AskWorkerORef = map[string]string{oref: tabORef}
+	return in
+}
+
+func itemKeys(items []wshrpc.AttentionItem) string {
+	keys := make([]string, 0, len(items))
+	for _, it := range items {
+		keys = append(keys, it.Key)
+	}
+	return strings.Join(keys, " ")
+}
+
+func TestABlockedDagWaitsBehindItsLeadsOwnQuestion(t *testing.T) {
+	task := &waveobj.Run{ID: "run-t", Status: RunStatus_Executing, DagORef: "dag-1", TaskId: "t-1",
+		Phases: []waveobj.RunPhase{{Kind: PhaseKind_Execute, State: PhaseState_Running, WorkerOrefs: []string{"tab:task"}}}}
+	blocked := attentionFor(dagWithStatus("blocked"), leadRun(nil), task)
+	for _, c := range []struct {
+		name string
+		in   AttentionInput
+		want string
+	}{
+		{"the lead asks", withAsk(blocked, "tab:lead", ""), "ask:block:asker"},
+		{"the question was answered", blocked, "dag-blocked:dag-1"},
+		{"a task worker asks", withAsk(blocked, "tab:task", agentask.AskOwner_User), "dag-blocked:dag-1 ask:block:asker"},
+	} {
+		if got := itemKeys(BuildAttention(c.in)); got != c.want {
+			t.Errorf("%s: items = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+func TestALandingFailureIsTheLeadsUntilItIsDownOrForwardsIt(t *testing.T) {
+	forward := func(taskID, askID string) waveobj.RunEvent {
+		return tallyEvent(t, waveobj.RunEventKindTaskForwarded, 300, map[string]any{"taskid": taskID, "askid": askID})
+	}
+	later := func(kind string) waveobj.RunEvent { return tallyEvent(t, kind, 400, map[string]any{"taskid": "t-3"}) }
+	for _, task := range []waveobj.TaskNode{
+		{ID: "t-3", State: "blocked-merge"},
+		{ID: "t-3", State: "blocked-merge", MergeError: "untracked file would be overwritten"},
+		{ID: "t-3", State: "verify-failed"},
+	} {
+		for _, c := range []struct {
+			name    string
+			down    *waveobj.RunLeadDown
+			events  []waveobj.RunEvent
+			leadHas bool
+		}{
+			{"lead up", nil, nil, true},
+			{"lead down", &waveobj.RunLeadDown{Ts: 900, State: "exited"}, nil, false},
+			{"lead returning", &waveobj.RunLeadDown{Ts: 900, State: "exited", Returning: true}, nil, false},
+			{"forwarded", nil, []waveobj.RunEvent{forward("t-3", "")}, false},
+			{"another task forwarded", nil, []waveobj.RunEvent{forward("t-9", "")}, true},
+			{"its worker's question forwarded", nil, []waveobj.RunEvent{forward("t-3", "ask-1")}, true},
+			{"a new Verify failure after the forward", nil, []waveobj.RunEvent{later(waveobj.RunEventKindTaskVerifyFailed), forward("t-3", "")}, true},
+			{"a new merge after the forward", nil, []waveobj.RunEvent{later(waveobj.RunEventKindTaskMergeStarted), forward("t-3", "")}, true},
+		} {
+			g := dagWithStatus("blocked")
+			g.Tasks = []waveobj.TaskNode{task}
+			in := attentionFor(g, leadRun(c.down))
+			in.DagEvents = map[string][]waveobj.RunEvent{"dag-1": c.events}
+			got := itemsOfKind(BuildAttention(in), AttentionDagBlocked)
+			if len(got) != 1 {
+				t.Fatalf("%s %s: items = %+v, want the blocked dag", task.State, c.name, got)
+			}
+			commands := strings.Contains(got[0].Why, "wsh jarvis dag merge t-3 --continue")
+			byHand := commands || strings.Contains(got[0].Why, "git add")
+			woken := strings.Contains(got[0].Why, "The lead was woken for it")
+			if got[0].LeadHas != c.leadHas || woken != c.leadHas || byHand == c.leadHas {
+				t.Errorf("%s %s: leadhas = %v, why = %q", task.State, c.name, got[0].LeadHas, got[0].Why)
+			}
+		}
+	}
+}
+
+// the forward is only a run event, so the gather has to read it for the blocked dag
+func TestGatherAttentionReadsAForwardedLanding(t *testing.T) {
+	ctx := context.Background()
+	ch, run, g := "ch-"+uuid.NewString(), leadRun(nil), dagWithStatus("blocked")
+	run.ID, g.OID = uuid.NewString(), uuid.NewString()
+	run.DagORef, g.ID, g.RunID, g.ChannelId = g.OID, g.OID, run.ID, ch
+	g.Tasks = []waveobj.TaskNode{{ID: "t-3", State: "blocked-merge"}}
+	if err := wstore.DBInsert(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	leadHas := func() bool {
+		t.Helper()
+		items, err := GatherAttentionFromLedger(ctx, []*waveobj.Channel{{OID: ch, Name: "proj"}}, map[string][]*waveobj.Run{ch: {run}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := itemsOfKind(items, AttentionDagBlocked)
+		if len(blocked) != 1 {
+			t.Fatalf("items = %+v, want the blocked dag", items)
+		}
+		return blocked[0].LeadHas
+	}
+	if !leadHas() {
+		t.Fatal("the lead was woken for the conflict and has not forwarded it")
+	}
+	if _, err := wstore.AppendRunEvent(ctx, ch, run.ID, waveobj.RunEventKindTaskForwarded, nil, map[string]any{"taskid": "t-3", "note": "yours"}); err != nil {
+		t.Fatal(err)
+	}
+	if leadHas() {
+		t.Fatal("a forwarded conflict still reads as the lead's")
+	}
+}
+
+func TestRunStoppedSaysWhoStoppedAndTheWayBack(t *testing.T) {
+	lead := func(state string) *waveobj.Run { return leadRun(&waveobj.RunLeadDown{Ts: 900, State: state}) }
+	// a lead that exits before its plan is submitted has no dag to relaunch it for
+	planning := stoppedQuickRun()
+	planning.Mode = RunMode_Orchestrator
+	planning.LeadDown = &waveobj.RunLeadDown{Ts: 700, State: "exited"}
+	noSession := stoppedQuickRun()
+	noSession.SessionId = ""
+	noResume := stoppedQuickRun()
+	noResume.Runtime = "codex"
+	inTree := stoppedQuickRun()
+	inTree.LandPath = "/p/.waveterm/worktrees/run-q"
+	const inCheckout = "Its changes so far are still in the project checkout."
+	for _, c := range []struct {
+		name, text, action, why string
+		run                     *waveobj.Run
+		since                   int64
+		phaseIdx                int
+	}{
+		{"lead exited", "lead exited", "Relaunch lead", "2 of 2 tasks done.", lead("exited"), 900, 0},
+		{"lead silent", "lead not responding", "Relaunch lead", "2 of 2 tasks done.", lead("silent"), 900, 0},
+		{"lead not started", "lead failed to start", "Relaunch lead", "2 of 2 tasks done.", lead("notstarted"), 900, 0},
+		{"lead before its plan", "lead exited", "Resume", inCheckout, planning, 700, 1},
+		{"quick worker", "worker exited", "Resume", inCheckout, stoppedQuickRun(), 600, 1},
+		{"quick worker in its own tree", "worker exited", "Resume", "still in /p/.waveterm/worktrees/run-q.", inTree, 600, 1},
+		{"no session", "worker exited", "Open", inCheckout, noSession, 600, 1},
+		{"a runtime that cannot resume", "worker exited", "Open", inCheckout, noResume, 600, 1},
+	} {
+		items := BuildAttention(attentionFor(dagWithStatus("running"), c.run))
+		if len(items) != 1 {
+			t.Errorf("%s: items = %+v, want one", c.name, items)
+			continue
+		}
+		it := items[0]
+		if it.Kind != AttentionRunStopped || it.Key != "run-stopped:"+c.run.ID || it.RunId != c.run.ID || it.ChannelId != "ch-1" || it.ChannelName != "proj" {
+			t.Errorf("%s: wrong item %+v", c.name, it)
+		}
+		if it.Text != c.text || it.Action != c.action || it.WaitingSince != c.since || it.PhaseIdx != c.phaseIdx || !strings.Contains(it.Why, c.why) {
+			t.Errorf("%s: text %q, action %q, since %d, phase %d, why %q", c.name, it.Text, it.Action, it.WaitingSince, it.PhaseIdx, it.Why)
+		}
+	}
+}
+
+func TestRunStoppedIsRaisedOnlyForARunSomeoneMustBringBack(t *testing.T) {
+	down := &waveobj.RunLeadDown{Ts: 900, State: "exited"}
+	with := func(r *waveobj.Run, edit func(*waveobj.Run)) *waveobj.Run { edit(r); return r }
+	for name, run := range map[string]*waveobj.Run{
+		"returning lead": leadRun(&waveobj.RunLeadDown{Ts: 900, State: "exited", Returning: true}),
+		"live lead":      leadRun(nil),
+		"done":           with(leadRun(down), func(r *waveobj.Run) { r.Status = RunStatus_Done }),
+		"cancelled":      with(stoppedQuickRun(), func(r *waveobj.Run) { r.Status = RunStatus_Cancelled }),
+		"task run":       with(stoppedQuickRun(), func(r *waveobj.Run) { r.TaskId = "t-1" }),
+		"stage role":     with(stoppedQuickRun(), func(r *waveobj.Run) { r.StageRole = UsageRole_Verifier }),
+		"blocked phase":  with(stoppedQuickRun(), func(r *waveobj.Run) { r.Phases[1].State = PhaseState_Blocked }),
+		// its dag's item says what stopped; its lead is up
+		"a lead's failed phase": with(leadRun(nil), func(r *waveobj.Run) { r.Status, r.Phases[0].State = RunStatus_Blocked, PhaseState_Failed }),
+	} {
+		if items := BuildAttention(attentionFor(nil, run)); len(items) != 0 {
+			t.Errorf("%s: items = %+v, want none", name, items)
+		}
+	}
+}
+
+// the lead stopped after its dag blocked, and is still the first move: the pair takes the older one's place
+func TestAStoppedLeadIsListedBeforeItsBlockedDag(t *testing.T) {
+	older, newer := heldRun("r-old", "older", 500), heldRun("r-new", "newer", 1500)
+	in := attentionFor(dagWithStatus("blocked"), older, newer, leadRun(&waveobj.RunLeadDown{Ts: 2000, State: "exited"}))
+	want := "run-land-held:r-old run-stopped:run-1 dag-blocked:dag-1 run-land-held:r-new"
+	if got := itemKeys(BuildAttention(in)); got != want {
+		t.Fatalf("items = %q, want %q", got, want)
 	}
 }

@@ -1,13 +1,15 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// The Run tab's Tasks view: a finished run's report or evidence (workspacerundone.tsx), then one box of step rows,
+// The Run tab's Tasks view: the run's own agent when it stopped, with its way back, and the run's wait, with Answer
+// for an ask; a finished run's report or evidence (workspacerundone.tsx); then one box of step rows,
 // Plan review, a row per task in plan order, Final verification. A task's row opens to its body: what it came to, its
 // open question, its files and answered questions, a running worker's latest steps, and Open agent / Open changes.
 // What each says is workspaceruntabmodel.ts'.
 
+import { askAgent } from "@/app/cockpit/palette-needs";
 import { useChangeFlash, useLastShown } from "@/app/element/motionhooks";
-import { changeFlashClass, easeFluidCss, MOTION } from "@/app/element/motiontokens";
+import { changeFlashClass, easeFluidCss, microFade, MOTION } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
 import { globalStore } from "@/app/store/jotaiStore";
@@ -16,22 +18,28 @@ import { openTaskWorker, resolveTaskWorker, type TaskWorkerView } from "@/app/vi
 import { cn, fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, LoaderCircle } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { openAgentDiff, openRunDiff } from "./agentdiffnav";
 import type { AgentsViewModel } from "./agents";
-import { formatAgo } from "./agentsviewmodel";
+import { formatAgo, type AgentVM } from "./agentsviewmodel";
 import { attentionAtom } from "./attentionstore";
 import { runAtom } from "./channelsstore";
 import { ChildAskEntry } from "./childaskcard";
 import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
 import { childAskErrorAtom, takeOverChildAsk } from "./childaskstore";
-import type { RunWait } from "./cockpitsessionmodel";
+import { stoppedTitle, type RunWait } from "./cockpitsessionmodel";
 import { runWaitAtom } from "./cockpitsessionstore";
 import { noteParts, waitAnchor } from "./cockpitzoommodel";
+import { parseDocReview } from "./docreview";
 import { startTranscriptStream, stopTranscriptStream } from "./livetranscript";
 import { entriesAtomFor } from "./livetranscriptatoms";
+import { openAsk } from "./openask";
+import { moveKeyboard } from "./panehost";
 import { runFinished, type RunInfo } from "./runlineage";
 import { loadRunTranscriptPath, runTranscriptPathsAtom } from "./runlineagestore";
+import { runLiveWorkers } from "./runmodel";
+import { RunWayBack } from "./runwayback";
 import { AddsDels, StepBox } from "./steprows";
 import { TurnChevron } from "./tooldetailbody";
 import { RunDoneBody } from "./workspacerundone";
@@ -117,10 +125,25 @@ function arrivedAsks(asks: DagAskItem[], seen: Set<string>): string[] {
     return fresh.map((a) => a.taskid);
 }
 
+// Answer on the run's card. A question's card is in its agent's transcript, so an expanded pane makes way for it and
+// the keys go there; a review opens over the pane
+function answerAsk(model: AgentsViewModel, asker: AgentVM): void {
+    openAsk(model, asker);
+    if (parseDocReview(asker.ask) == null) {
+        moveKeyboard(model, "agent", "left");
+    }
+}
+
 export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const now = useAtomValue(model.nowAtom);
-    const wait = useAtomValue(runWaitAtom(run.runId));
-    const waitItem = useAtomValue(attentionAtom).find((i) => i.key === wait?.key);
+    const runWait = useAtomValue(runWaitAtom(run.runId));
+    const waitItem = useAtomValue(attentionAtom).find((i) => i.key === runWait?.key);
+    // a stopped agent has a card of its own, which the run draws before the list names it; while Arc restarts a lead
+    // nothing here waits on you
+    const stopWaits = waitItem?.kind === "run-stopped";
+    const wait = stopWaits || run.stopped?.returning ? null : runWait;
+    const agents = useAtomValue(model.agentsAtom);
+    const asker = waitItem != null ? askAgent(waitItem, agents) : undefined;
     const children = useChildRuns(run.dag);
     const evidence: TaskEvidence = Object.fromEntries(Object.entries(children).map(([id, r]) => [id, r?.evidence]));
     // an open question opens its row once, on arrival; closing it after is the user's call
@@ -139,14 +162,38 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const anchor = wait != null ? waitAnchor(waitItem, wait, rowIds) : null;
     // the wait's card under the row it sits at; every slot stays mounted, so a handled wait folds away (moment 6b)
     const waitAt = (at: string) => (
-        <WaitSlot wait={anchor === at ? wait : null} item={waitItem} now={now} padded={at !== "top"} />
+        <WaitSlot
+            wait={anchor === at ? wait : null}
+            item={waitItem}
+            now={now}
+            padded={at !== "top"}
+            onAnswer={asker != null ? () => answerAsk(model, asker) : undefined}
+        />
+    );
+    const topCards = (
+        <>
+            <PaneReveal open={run.stopped != null}>
+                {run.stopped != null ? (
+                    <div className="pb-[10px]">
+                        <StoppedCard
+                            model={model}
+                            run={run}
+                            wait={stopWaits ? runWait : null}
+                            why={stopWaits ? waitItem.why : undefined}
+                            now={now}
+                        />
+                    </div>
+                ) : null}
+            </PaneReveal>
+            {waitAt("top")}
+        </>
     );
     // the row the conductor holds the wait at reads muted, saying so
     const heldAt = (at: string) => anchor === at && wait?.owner === "conductor";
     if (rows.length === 0) {
         return (
             <div className="flex flex-col gap-[10px] px-[18px] py-[14px]">
-                {waitAt("top")}
+                {topCards}
                 <RunDoneBody model={model} info={run} />
                 <span className="text-[12.5px] text-muted">No plan submitted yet, so there are no tasks.</span>
             </div>
@@ -163,7 +210,7 @@ export function TasksView({ model, agent, run, asks, events }: RunViewProps) {
     const ctx = { dag: run.dag, digest: run.digest, evidence, events, now, live: !runFinished(run) };
     return (
         <div className="px-[18px] pb-[18px] pt-[4px]">
-            {waitAt("top")}
+            {topCards}
             <RunDoneBody model={model} info={run} />
             <div
                 data-workspace-run-tasks
@@ -349,31 +396,47 @@ function WaitSlot({
     item,
     now,
     padded,
+    onAnswer,
 }: {
     wait: RunWait | null;
     item: AttentionItem | undefined;
     now: number;
     padded: boolean;
+    onAnswer?: () => void;
 }) {
     const shown = useLastShown(wait);
     return (
         <PaneReveal open={wait != null}>
             {shown != null ? (
                 <div className={padded ? "pb-[12px] pl-[38px] pr-[14px] pt-[2px]" : "pb-[10px]"}>
-                    <WaitCard wait={shown} since={item?.waitingsince} now={now} />
+                    <WaitCard wait={shown} since={item?.waitingsince} now={now} onAnswer={onAnswer} />
                 </div>
             ) : null}
         </PaneReveal>
     );
 }
 
-function WaitCard({ wait, since, now }: { wait: RunWait; since: number | undefined; now: number }) {
-    const mine = wait.owner === "you";
-    const flash = useChangeFlash(wait.owner);
-    const note = noteParts(wait);
+// A card of the run's own over its rows: amber while it is yours to act on
+function RunCard({
+    mine,
+    head,
+    since,
+    now,
+    flash,
+    children,
+    ...data
+}: {
+    mine: boolean;
+    head: string;
+    since: number | undefined;
+    now: number;
+    flash?: boolean;
+    children: ReactNode;
+    [data: `data-${string}`]: string | undefined;
+}) {
     return (
         <div
-            data-workspace-run-wait={wait.owner}
+            {...data}
             style={DOT_MORPH}
             className={cn(
                 "flex flex-col gap-[8px] rounded-[10px] border px-[14px] py-[12px] transition-colors motion-reduce:transition-none",
@@ -389,23 +452,141 @@ function WaitCard({ wait, since, now }: { wait: RunWait; since: number | undefin
                         mine ? "bg-asking" : "bg-ink-faint"
                     )}
                 />
-                <span className="text-secondary">{wait.short}</span>
+                <span data-card-head className="text-secondary">
+                    {head}
+                </span>
                 {since ? <span>· {formatAgo(now - since)}</span> : null}
             </div>
-            <span className="text-[13.5px] leading-[1.45] text-primary">{wait.label}</span>
-            <span
-                data-wait-note
-                style={DOT_MORPH}
-                className={cn(
-                    "text-[12px] leading-[1.45] transition-colors motion-reduce:transition-none",
-                    mine ? "text-warning" : "text-muted"
-                )}
-            >
-                {note.before}
-                {note.minutes != null ? <TickNumber value={note.minutes} /> : null}
-                {note.after}
-            </span>
+            {children}
         </div>
+    );
+}
+
+const CARD_TEXT = "text-[13.5px] leading-[1.45] text-primary";
+
+function WaitNote({ wait, mine }: { wait: RunWait; mine: boolean }) {
+    const note = noteParts(wait);
+    return (
+        <span
+            data-wait-note
+            style={DOT_MORPH}
+            className={cn(
+                "text-[12px] leading-[1.45] transition-colors motion-reduce:transition-none",
+                mine ? "text-warning" : "text-muted"
+            )}
+        >
+            {note.before}
+            {note.minutes != null ? <TickNumber value={note.minutes} /> : null}
+            {note.after}
+        </span>
+    );
+}
+
+function WaitCard({
+    wait,
+    since,
+    now,
+    onAnswer,
+}: {
+    wait: RunWait;
+    since: number | undefined;
+    now: number;
+    onAnswer?: () => void;
+}) {
+    // one the lead has is listed as yours, but there is nothing for you to do yet
+    const mine = wait.owner === "you" && !wait.leadHas;
+    const flash = useChangeFlash(mine);
+    return (
+        <RunCard
+            data-workspace-run-wait={wait.owner}
+            mine={mine}
+            head={wait.short}
+            since={since}
+            now={now}
+            flash={flash}
+        >
+            <span data-wait-label className={CARD_TEXT}>
+                {wait.label}
+            </span>
+            <div className="flex items-center gap-[10px]">
+                <AnimatePresence initial={false}>
+                    {onAnswer != null ? (
+                        <motion.button
+                            key="answer"
+                            type="button"
+                            data-wait-answer
+                            variants={microFade}
+                            initial="initial"
+                            animate="animate"
+                            exit="exit"
+                            onClick={onAnswer}
+                            className="flex-none cursor-pointer rounded-[6px] border border-asking/35 bg-asking/12 px-[9px] py-[3px] text-[12px] font-semibold text-asking hover:bg-asking/20"
+                        >
+                            Answer
+                        </motion.button>
+                    ) : null}
+                </AnimatePresence>
+                <WaitNote wait={wait} mine={mine} />
+            </div>
+        </RunCard>
+    );
+}
+
+// The run's own agent stopped: who, what it leaves standing and the way back, whoever has the wait. wait and why are
+// the attention list's, which can name it a poll after the run does. While Arc restarts a lead it asks nothing
+function StoppedCard({
+    model,
+    run,
+    wait,
+    why,
+    now,
+}: {
+    model: AgentsViewModel;
+    run: RunInfo;
+    wait: RunWait | null;
+    why: string | undefined;
+    now: number;
+}) {
+    const { stopped } = run;
+    const agents = useAtomValue(model.agentsAtom);
+    const lineage = useAtomValue(model.lineageAtom);
+    const runObj = useAtomValue(runAtom(run.runId));
+    const mine = wait?.owner === "you" && !stopped.returning;
+    const flash = useChangeFlash(mine);
+    return (
+        <RunCard
+            data-workspace-run-stopped={stopped.returning ? "restarting" : stopped.who}
+            mine={mine}
+            head={stoppedTitle(stopped)}
+            since={stopped.since}
+            now={now}
+            flash={flash}
+        >
+            {stopped.returning ? (
+                <span className="text-[12px] leading-[1.45] text-muted">
+                    Arc is starting a new lead, which takes over the run where it stands.
+                </span>
+            ) : (
+                <>
+                    {why ? (
+                        <span data-stopped-why className={CARD_TEXT}>
+                            {why}
+                        </span>
+                    ) : null}
+                    {wait != null ? <WaitNote wait={wait} mine={mine} /> : null}
+                </>
+            )}
+            {/* it stays mounted with nothing drawn while Arc restarts the lead, so it gives back the card's gap */}
+            <div className="-mt-[8px] flex has-[button]:mt-0">
+                <RunWayBack
+                    channelId={run.channelId}
+                    runId={run.runId}
+                    stopped={stopped}
+                    liveCount={runObj != null ? runLiveWorkers(runObj, agents, lineage).length : 0}
+                    cancel
+                />
+            </div>
+        </RunCard>
     );
 }
 

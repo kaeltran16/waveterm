@@ -4,6 +4,9 @@
 package jarvis
 
 import (
+	"maps"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -70,6 +73,57 @@ func TestAskRowSaysWhenThereIsMoreThanOneQuestion(t *testing.T) {
 	})
 	if got != "Runtime? (+2 more)" {
 		t.Fatalf("multi-question ask does not say so: %q", got)
+	}
+}
+
+func reviewAsk(header, text string) []baseds.AgentAskQuestion {
+	return []baseds.AgentAskQuestion{{Header: header, Question: text}}
+}
+
+// which asks read by the dialog's title is docreview.ts's parseDocReview, case for case
+func TestDocReviewAskReadsByTheDialogsTitle(t *testing.T) {
+	const review, approval = "The plan review failed twice. Proceed as the lead proposes?", "Approve this plan?"
+	for _, c := range []struct {
+		name, want string
+		qs         []baseds.AgentAskQuestion
+	}{
+		{"plan review", review, reviewAsk("Plan review", "C:\\p\\plan.md\nI propose to go on.\n- t-1 has no test")},
+		{"plan approval", approval, reviewAsk("Plan approval", "/p/plan.md\n- one table")},
+		{"header case and padding", approval, reviewAsk(" plan APPROVAL ", "/p/plan.md")},
+		{"a quoted path below a blank line", review, reviewAsk("Plan review", "\r\n  `/p/Plan.MD`  \r\n- x")},
+		{"another header", "/p/plan.md - x", reviewAsk("Spec review", "/p/plan.md\n- x")},
+		{"no document on the first line", "Proceed? /p/plan.md", reviewAsk("Plan review", "Proceed?\n/p/plan.md")},
+		{"two questions", "/p/plan.md (+1 more)", append(reviewAsk("Plan review", "/p/plan.md"), question("And this?")...)},
+	} {
+		if got := askRowText(c.qs); got != c.want {
+			t.Errorf("%s: text = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// the title reaches an ask the Gatekeeper escalated too: its card holds the question as the agent wrote it
+func TestAnEscalatedPlanApprovalReadsByTheDialogsTitle(t *testing.T) {
+	const text = "/p/plan.md\n- one table"
+	items := BuildAttention(AttentionInput{
+		Channels:    []AttentionChannel{{OID: "c1", Messages: []*waveobj.ChannelMessage{escalationMsg("m1", "block:a", "tab:w", text, 900)}}},
+		PendingAsks: map[string]agentask.PendingAsk{"block:a": {AskId: "1", Ts: 900, Questions: reviewAsk("Plan approval", text)}},
+	})
+	if len(items) != 1 || items[0].Kind != AttentionEscalation || items[0].Text != "Approve this plan?" {
+		t.Fatalf("items = %+v, want the escalation by its title", items)
+	}
+}
+
+func TestDocReviewTitlesMatchTheDialogs(t *testing.T) {
+	src, err := os.ReadFile("../../frontend/app/view/agents/docreview.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dialog := map[string]string{}
+	for _, m := range regexp.MustCompile(`header: "([^"]+)",\s*eyebrow: "[^"]+",\s*title: "([^"]+)"`).FindAllStringSubmatch(string(src), -1) {
+		dialog[strings.ToLower(m[1])] = m[2]
+	}
+	if !maps.Equal(dialog, docReviewTitles) {
+		t.Fatalf("DOC_REVIEW_COPY's titles by header = %v, docReviewTitles = %v", dialog, docReviewTitles)
 	}
 }
 

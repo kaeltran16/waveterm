@@ -275,18 +275,20 @@ func RunOwnsWorker(run *waveobj.Run, workerORef string) bool {
 // runWorkerTask is the classifier "task" context for a run worker: the phase it is executing, framed
 // against the whole run goal. Falls back to the bare goal for an out-of-range index.
 func runWorkerTask(run *waveobj.Run, phaseIdx int) string {
-	return runWorkerFrame(run, phaseIdx, run.Goal)
-}
-
-// runWorkerSource is the same frame around the goal's headline, for an attention row: the row's text is
-// the worker's question, and a whole goal in front of it hides it.
-func runWorkerSource(run *waveobj.Run, phaseIdx int) string {
-	return runWorkerFrame(run, phaseIdx, goalHeadline(run.Goal))
+	if phaseIdx < 0 || phaseIdx >= len(run.Phases) {
+		return run.Goal
+	}
+	p := run.Phases[phaseIdx]
+	skill := p.Skill
+	if skill == "" {
+		skill = p.Kind
+	}
+	return fmt.Sprintf("%s phase (%s) of run goal: %s", p.Kind, skill, run.Goal)
 }
 
 // dagTaskSource names a dag child by the task it works. Its goal is the worker's prompt, which as a
-// row's source reads "execute phase (execute) of run goal: You are the worker for task t-1...".
-// Empty for a run that works no task, or whose dag cannot be read: the caller keeps the run's frame.
+// row's source reads "You are the worker for task t-1...". Empty for a run that works no task, or whose
+// dag cannot be read: the caller names it as any other run.
 func dagTaskSource(ctx context.Context, run *waveobj.Run) string {
 	if run.TaskId == "" || run.DagORef == "" {
 		return ""
@@ -311,16 +313,4 @@ func taskSource(g *waveobj.TaskGroup, taskId string, review bool) string {
 		name += " · " + label
 	}
 	return goalHeadline(name)
-}
-
-func runWorkerFrame(run *waveobj.Run, phaseIdx int, goal string) string {
-	if phaseIdx < 0 || phaseIdx >= len(run.Phases) {
-		return goal
-	}
-	p := run.Phases[phaseIdx]
-	skill := p.Skill
-	if skill == "" {
-		skill = p.Kind
-	}
-	return fmt.Sprintf("%s phase (%s) of run goal: %s", p.Kind, skill, goal)
 }

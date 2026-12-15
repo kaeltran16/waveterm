@@ -35,6 +35,11 @@ const (
 	MaxAutoRelaunches = 3
 )
 
+// leadExitSettle is how long after a lead's exit it is judged. The exit hook runs before the block reads exited, and a
+// restart from the agent's page is an exit and, within about 100 ms, a new process: the wait is well past both. A var
+// for tests.
+var leadExitSettle = 2 * time.Second
+
 // why a lead stopped getting wakes; each lands on the lead-wake-failed row and on every ask it hands over.
 const (
 	leadNotRunningNote   = "lead process is not running"
@@ -62,6 +67,10 @@ type leadState struct {
 	NoLead bool
 	// Starting is a lead whose process has not run yet: its controller is absent or still initializing.
 	Starting bool
+	// NoController is a block nothing runs or starts in, which Starting alone cannot tell from one initializing.
+	NoController bool
+	// NeverRan is a start that ended with no process.
+	NeverRan bool
 }
 
 // leadStateFn reads the lead's block, whether its process runs and its latest agent state. A var so
@@ -123,8 +132,13 @@ type runWake struct {
 	// streamed is whether sent went to the lead's mod rather than into its terminal.
 	streamed bool
 	retried  bool
-	dead     bool
-	told     map[string]bool
+	// down is set while the lead is given up on: it takes no wakes, and its judgment is the human's or a relaunched
+	// lead's. Run.LeadDown mirrors it (markDownLocked, reviveLocked), so every surface reads what the waker decided.
+	down *waveobj.RunLeadDown
+	// exits counts the lead's exits not judged yet (noteLeadExit). The block reads stopped meanwhile, whether or not the
+	// lead is being restarted, so no wake is sent and nobody else judges it.
+	exits int
+	told  map[string]bool
 	// handoff is a handoff compaction not yet typed.
 	handoff bool
 	// launching is a first lead still starting; launchLines are the events it was started with.
@@ -174,7 +188,7 @@ func PostWake(ctx context.Context, channelId, runId, line string) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runLocked(channelId, runId)
-	if rw.dead {
+	if rw.down != nil {
 		rw.missed = append(rw.missed, line)
 		appendRunEvent(ctx, channelId, runId, waveobj.RunEventKindLeadWakeFailed, nil, map[string]any{"reason": leadDeadNote, "lines": []string{line}})
 		return
@@ -189,7 +203,7 @@ func PostQuiet(ctx context.Context, channelId, runId, line string) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runLocked(channelId, runId)
-	if rw.dead {
+	if rw.down != nil {
 		return
 	}
 	rw.quiet = append(rw.quiet, line)
@@ -201,7 +215,7 @@ func PostCaveat(ctx context.Context, channelId, runId, line string) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runLocked(channelId, runId)
-	if rw.dead {
+	if rw.down != nil {
 		return
 	}
 	rw.caveats = append(rw.caveats, line)
@@ -229,8 +243,8 @@ func PokeWake(ctx context.Context, channelId, runId string) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runLocked(channelId, runId)
-	if rw.dead {
-		if wakes.autoRelaunchLocked(ctx, runId, rw) {
+	if rw.down != nil {
+		if wakes.relaunchDownLocked(ctx, runId, rw) {
 			return
 		}
 		for oref, p := range leadAsks(runId) {
@@ -254,15 +268,15 @@ func PostHandoff(ctx context.Context, channelId, runId string) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runLocked(channelId, runId)
-	if rw.dead {
+	if rw.down != nil {
 		return
 	}
 	rw.handoff = true
 	wakes.flushLocked(ctx, runId, rw)
 }
 
-// NoteLeadStatus feeds agent status events to the adapter. working confirms the outstanding wake and
-// revives a lead given up on; a lead back at its prompt gets what was held while it was busy.
+// NoteLeadStatus feeds agent status events to the adapter. working confirms the outstanding wake; a lead back at
+// its prompt gets what was held while it was busy. Either takes back a lead that was down (leadBack).
 func NoteLeadStatus(ctx context.Context, ev *wps.WaveEvent) {
 	var data baseds.AgentStatusData
 	if ev == nil || utilfn.ReUnmarshal(&data, ev.Data) != nil || data.ORef == "" {
@@ -278,10 +292,10 @@ func NoteLeadStatus(ctx context.Context, ev *wps.WaveEvent) {
 		if oref.OID != rw.blockId && oref.OID != rw.tabId {
 			continue
 		}
+		if rw.down != nil && leadBack(ctx, runId, rw, oref.OID, data.State) {
+			wakes.reviveLocked(ctx, runId, rw)
+		}
 		if data.State == baseds.AgentState_Working {
-			if rw.dead {
-				wakes.reviveLocked(ctx, runId, rw)
-			}
 			rw.sentAt, rw.retried = 0, false
 			continue
 		}
@@ -291,6 +305,17 @@ func NoteLeadStatus(ctx context.Context, ev *wps.WaveEvent) {
 	}
 }
 
+// leadBack reports that a state reported by block or tab id means runId's down lead is back: working, or at its prompt
+// unless being there without answering is what it was given up for. Whether its process runs decides, not which report
+// came last: a hook of a process that has gone can arrive after its exit.
+func leadBack(ctx context.Context, runId string, rw *runWake, id, state string) bool {
+	if state != baseds.AgentState_Working && (!atPrompt(state) || rw.down.State == jarvis.LeadDown_Silent) {
+		return false
+	}
+	st := leadStateFn(ctx, rw.channelId, runId)
+	return st.Alive && (id == st.BlockId || id == st.TabId)
+}
+
 // tickWakes retries an unconfirmed wake once and then gives up on the lead. It also flushes anything
 // held, which covers an idle status that arrived before the adapter knew the lead's block.
 func tickWakes(ctx context.Context) {
@@ -298,6 +323,9 @@ func tickWakes(ctx context.Context) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	for runId, rw := range wakes.runs {
+		if rw.exits > 0 {
+			continue
+		}
 		if rw.sentAt == 0 {
 			wakes.flushLocked(ctx, runId, rw)
 			continue
@@ -313,7 +341,7 @@ func tickWakes(ctx context.Context) {
 				wakes.flushLocked(ctx, runId, rw)
 				continue
 			}
-			wakes.leadDiedLocked(ctx, runId, rw, wakeUnconfirmedNote)
+			wakes.leadDiedLocked(ctx, runId, rw, jarvis.LeadDown_Silent, wakeUnconfirmedNote)
 			continue
 		}
 		rw.retried, rw.sentAt = true, now
@@ -352,7 +380,7 @@ func leadAsking(blockId string) bool {
 }
 
 func (w *waker) flushLocked(ctx context.Context, runId string, rw *runWake) {
-	if rw.sentAt != 0 || rw.dead || rw.launching {
+	if rw.sentAt != 0 || rw.down != nil || rw.launching || rw.exits > 0 {
 		return
 	}
 	asks := leadAsks(runId)
@@ -377,7 +405,7 @@ func (w *waker) flushLocked(ctx context.Context, runId string, rw *runWake) {
 		if st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds() {
 			return
 		}
-		w.leadDiedLocked(ctx, runId, rw, leadNotRunningNote)
+		w.leadDiedLocked(ctx, runId, rw, jarvis.LeadDown_Exited, leadNotRunningNote)
 		return
 	}
 	asking := leadAsking(st.BlockId)
@@ -428,7 +456,8 @@ func (rw *runWake) logHeld(runId string, st leadState, asking bool) {
 // cockpit it is no longer down. Questions already moved to the human stay with the human.
 func (w *waker) reviveLocked(ctx context.Context, runId string, rw *runWake) {
 	rw.lines = append(rw.missed, rw.lines...)
-	rw.missed, rw.sentAt, rw.retried, rw.dead = nil, 0, false, false
+	rw.missed, rw.sentAt, rw.retried, rw.down = nil, 0, false, nil
+	storeLeadDown(ctx, rw.channelId, runId, nil)
 	appendRunEvent(ctx, rw.channelId, runId, waveobj.RunEventKindLeadRevived, nil, map[string]any{})
 }
 
@@ -438,7 +467,7 @@ func (w *waker) reviveLive(ctx context.Context, channelId, runId string) bool {
 	w.lock.Lock()
 	defer w.lock.Unlock()
 	rw := w.runLocked(channelId, runId)
-	if !rw.dead {
+	if rw.down == nil {
 		return false
 	}
 	w.reviveLocked(ctx, runId, rw)
@@ -490,7 +519,7 @@ func leadLaunched(ctx context.Context, channelId, runId string, err error) {
 	rw.launching = false
 	if err != nil {
 		rw.lines = append(rw.launchLines, rw.lines...)
-		wakes.leadDiedLocked(ctx, runId, rw, leadLaunchFailedNote+": "+err.Error())
+		wakes.leadDiedLocked(ctx, runId, rw, jarvis.LeadDown_NotStarted, leadLaunchFailedNote+": "+err.Error())
 	} else {
 		rw.launchedAt = wakeNow()
 	}
@@ -516,7 +545,7 @@ func startLead(ctx context.Context, channelId, runId, wake string) error {
 // dag is mid-flight and given what the dead lead missed, not the run's first prompt: a lead that thinks it
 // is starting over re-dispatches work. A lead whose process still runs is not replaced: one given up on
 // is taken back and woken with what it missed, and any other is refused. A failed spawn leaves the lead
-// marked dead, so its judgment keeps going to the human. A run failed because its lead was gone (failLeadGoneRun) goes
+// down, so its judgment keeps going to the human. A run failed because its lead was gone (failLeadGoneRun) goes
 // back to running with the new lead: nothing else can finish it.
 func RelaunchLead(ctx context.Context, channelId, runId string) error {
 	run, err := wstore.GetRun(ctx, channelId, runId)
@@ -573,18 +602,101 @@ func (w *waker) endRelaunch(ctx context.Context, channelId, runId, wake string, 
 	rw := w.runLocked(channelId, runId)
 	rw.launching = false
 	if err != nil {
+		reason := leadLaunchFailedNote + ": " + err.Error()
+		if rw.down == nil {
+			w.leadDiedLocked(ctx, runId, rw, jarvis.LeadDown_NotStarted, reason)
+			return
+		}
+		w.markDownLocked(ctx, runId, rw, jarvis.LeadDown_NotStarted, reason, false)
 		return
 	}
-	rw.dead, rw.relaunchFailed, rw.missed, rw.sentAt, rw.retried, rw.launchedAt = false, false, nil, 0, false, wakeNow()
+	rw.down, rw.relaunchFailed, rw.missed, rw.sentAt, rw.retried, rw.launchedAt = nil, false, nil, 0, false, wakeNow()
+	storeLeadDown(ctx, channelId, runId, nil)
 	appendRunEvent(ctx, channelId, runId, waveobj.RunEventKindLeadLaunched, nil, map[string]any{"text": wake})
 }
 
-// leadRestarted gives a lead the engine just restarted a wake-confirm timeout to come up, as a launched one
-// gets: the restart returns before the process runs.
-func (w *waker) leadRestarted(channelId, runId string) {
+// leadRestarted takes back a lead the engine just restarted at boot, and gives it a wake-confirm timeout to come up, as
+// a launched one gets: the restart returns before the process runs.
+func (w *waker) leadRestarted(ctx context.Context, channelId, runId string) {
 	w.lock.Lock()
 	defer w.lock.Unlock()
-	w.runLocked(channelId, runId).launchedAt = wakeNow()
+	rw := w.runLocked(channelId, runId)
+	rw.down, rw.launchedAt = nil, wakeNow()
+	storeLeadDown(ctx, channelId, runId, nil)
+}
+
+// leadLost takes up, at boot, a run whose lead nothing restarted. A run that already said so keeps when and why, since
+// its hand-over was made then, but a relaunch under way died with the app: it is made again, or the run stops saying
+// the lead is coming back. A run already failed for its gone lead is the human's, not relaunched at every boot.
+func (w *waker) leadLost(ctx context.Context, run *waveobj.Run, reason string) {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	rw := w.runLocked(run.ChannelOID, run.ID)
+	st := leadStateFn(ctx, run.ChannelOID, run.ID)
+	rw.blockId, rw.tabId = st.BlockId, st.TabId
+	if run.LeadDown == nil {
+		w.leadDiedLocked(ctx, run.ID, rw, jarvis.LeadDown_Exited, reason)
+		return
+	}
+	down := *run.LeadDown
+	rw.down = &down
+	state, why := down.State, down.Reason
+	if state == jarvis.LeadDown_Silent {
+		state, why = jarvis.LeadDown_Exited, reason
+	}
+	returning := jarvis.RunningPhaseIndex(*run) >= 0 && w.autoRelaunchLocked(ctx, run.ID, rw)
+	w.markDownLocked(ctx, run.ID, rw, state, why, returning)
+}
+
+// noteLeadExit judges the exit of the lead in workerORef once its block has settled. Nothing else may judge it before:
+// a wake flushed meanwhile would find a lead being restarted not running, and start a second one.
+func noteLeadExit(ctx context.Context, channelId, runId, workerORef, reason string) {
+	ctx = context.WithoutCancel(ctx)
+	wakes.lock.Lock()
+	wakes.runLocked(channelId, runId).exits++
+	wakes.lock.Unlock()
+	goStage("lead exit "+runId, func() {
+		for {
+			time.Sleep(leadExitSettle)
+			if wakes.judgeLeadExit(ctx, channelId, runId, workerORef, reason) {
+				return
+			}
+		}
+	})
+}
+
+// judgeLeadExit marks the lead that ran in workerORef down, unless a process is back in its block, it was replaced or
+// its run is over. It reports false while a relaunch is under way, whose end settles which lead the run has. A lead
+// already given up on was handed over then: its exit only corrects what the run says of it.
+func (w *waker) judgeLeadExit(ctx context.Context, channelId, runId, workerORef, reason string) bool {
+	w.lock.Lock()
+	defer w.lock.Unlock()
+	rw := w.runLocked(channelId, runId)
+	if rw.launching || rw.autoRelaunching {
+		return false
+	}
+	rw.exits--
+	run, err := wstore.GetRun(ctx, channelId, runId)
+	if err != nil {
+		log.Printf("run %s: judging its lead's exit: %v", runId, err)
+		return true
+	}
+	st := leadStateFn(ctx, channelId, runId)
+	// a block still initializing is a restart: if it fails, that is an exit of its own
+	if jarvis.RunOver(run.Status) || "tab:"+RunTabID(run) != workerORef || st.Alive || (st.Starting && !st.NoController) {
+		return true
+	}
+	rw.blockId, rw.tabId = st.BlockId, st.TabId
+	state := jarvis.LeadDown_Exited
+	if st.NeverRan {
+		state, reason = jarvis.LeadDown_NotStarted, leadLaunchFailedNote
+	}
+	if rw.down == nil {
+		w.leadDiedLocked(ctx, runId, rw, state, reason)
+	} else if rw.down.State == jarvis.LeadDown_Silent {
+		w.markDownLocked(ctx, runId, rw, state, reason, w.autoRelaunchLocked(ctx, runId, rw))
+	}
+	return true
 }
 
 func replacementLeadWake(missed []string) string {
@@ -634,19 +746,67 @@ func clearLeadTab(ctx context.Context, run *waveobj.Run, channelId, runId string
 	})
 }
 
-// leadDiedLocked hands the lead's judgment to the human (G8): held events go on the lead-wake-failed
-// row, and every question the lead owns moves to the user.
-func (w *waker) leadDiedLocked(ctx context.Context, runId string, rw *runWake, reason string) {
+// leadDiedLocked gives up on the lead, as state (jarvis.LeadDown_*), and hands its judgment to the human (G8): held
+// events go on the lead-wake-failed row, and every question the lead owns moves to the user.
+func (w *waker) leadDiedLocked(ctx context.Context, runId string, rw *runWake, state, reason string) {
 	lines := rw.lines
 	rw.missed = append(rw.missed, lines...)
-	rw.lines, rw.sentAt, rw.retried, rw.dead, rw.handoff = nil, 0, false, true, false
+	rw.lines, rw.sentAt, rw.retried, rw.handoff = nil, 0, false, false
 	appendRunEvent(ctx, rw.channelId, runId, waveobj.RunEventKindLeadWakeFailed, nil, map[string]any{"reason": reason, "lines": lines})
-	if w.autoRelaunchLocked(ctx, runId, rw) {
+	// one write says both: a lead shown down and not coming back, even for a moment, is an item waiting on the human
+	returning := w.autoRelaunchLocked(ctx, runId, rw)
+	w.markDownLocked(ctx, runId, rw, state, reason, returning)
+	if returning {
 		return
 	}
 	for oref, p := range leadAsks(runId) {
 		forwardAskToUser(ctx, oref, p, reason)
 	}
+}
+
+// markDownLocked records that runId's lead is down, why, and whether the engine is bringing it back. The time is when the
+// lead stopped, so only a first stop, or the exit of a silent lead, sets it.
+func (w *waker) markDownLocked(ctx context.Context, runId string, rw *runWake, state, reason string, returning bool) {
+	next := &waveobj.RunLeadDown{Ts: wakeNow(), State: state, Reason: reason, Returning: returning}
+	if rw.down != nil {
+		if rw.down.State != jarvis.LeadDown_Silent || state == jarvis.LeadDown_Silent {
+			next.Ts = rw.down.Ts
+		}
+		if *rw.down == *next {
+			return
+		}
+	}
+	rw.down = next
+	storeLeadDown(ctx, rw.channelId, runId, next)
+}
+
+// storeLeadDown writes the waker's decision about runId's lead to its run and publishes it. A run that is over keeps
+// none: jarvis.SetRunStatus dropped it.
+func storeLeadDown(ctx context.Context, channelId, runId string, down *waveobj.RunLeadDown) {
+	changed := false
+	err := wstore.UpdateRun(context.WithoutCancel(ctx), channelId, runId, func(r *waveobj.Run) error {
+		changed = !jarvis.RunOver(r.Status) && (down != nil || r.LeadDown != nil)
+		if changed {
+			r.LeadDown = down
+		}
+		return nil
+	})
+	if err != nil {
+		log.Printf("run %s: recording whether its lead is down: %v", runId, err)
+		return
+	}
+	if changed {
+		sendRunUpdates(channelId, runId)
+	}
+}
+
+// relaunchDownLocked is autoRelaunchLocked for a lead already marked down: the run says it is coming back.
+func (w *waker) relaunchDownLocked(ctx context.Context, runId string, rw *runWake) bool {
+	if !w.autoRelaunchLocked(ctx, runId, rw) {
+		return false
+	}
+	w.markDownLocked(ctx, runId, rw, rw.down.State, rw.down.Reason, true)
+	return true
 }
 
 // autoRelaunchLocked brings back an autonomous run's dead lead on the engine's own call, since nobody is at the
@@ -675,11 +835,14 @@ func (w *waker) autoRelaunched(ctx context.Context, channelId, runId string, err
 	w.lock.Lock()
 	defer w.lock.Unlock()
 	rw := w.runLocked(channelId, runId)
-	rw.autoRelaunching, rw.relaunchFailed = false, err != nil
-	if err == nil {
+	rw.autoRelaunching = false
+	// no longer down: the lead was restarted from its page meanwhile, which is why this relaunch was refused
+	rw.relaunchFailed = err != nil && rw.down != nil
+	if !rw.relaunchFailed {
 		return
 	}
 	log.Printf("run %s: automatic lead relaunch failed: %v", runId, err)
+	w.markDownLocked(ctx, runId, rw, rw.down.State, rw.down.Reason, false)
 	for oref, p := range leadAsks(runId) {
 		forwardAskToUser(ctx, oref, p, leadLaunchFailedNote+": "+err.Error())
 	}
@@ -693,22 +856,22 @@ func (w *waker) leadGone(ctx context.Context, channelId, runId string) {
 	w.lock.Lock()
 	defer w.lock.Unlock()
 	rw := w.runLocked(channelId, runId)
-	if rw.launching || rw.autoRelaunching {
+	if rw.launching || rw.autoRelaunching || rw.exits > 0 {
 		return
 	}
 	st := leadStateFn(ctx, channelId, runId)
-	// a lead marked dead, or whose relaunch failed, has no tab once clearLeadTab ran: gone, not yet to launch. The
+	// a lead marked down, or whose relaunch failed, has no tab once clearLeadTab ran: gone, not yet to launch. The
 	// waker forgets both at a restart, so the run's own rows say whether it ever had a lead.
-	noLeadYet := st.NoLead && !rw.dead && !rw.relaunchFailed && !hadLead(ctx, channelId, runId)
+	noLeadYet := st.NoLead && rw.down == nil && !rw.relaunchFailed && !hadLead(ctx, channelId, runId)
 	if st.Alive || noLeadYet || (st.Starting && wakeNow()-rw.launchedAt < WakeConfirmTimeout.Milliseconds()) {
 		return
 	}
 	if !rw.relaunchFailed {
-		if !rw.dead {
+		if rw.down == nil {
 			// noticed here rather than on a wake: marks the lead down and relaunches it when it can
-			w.leadDiedLocked(ctx, runId, rw, leadNotRunningNote)
+			w.leadDiedLocked(ctx, runId, rw, jarvis.LeadDown_Exited, leadNotRunningNote)
 		} else {
-			w.autoRelaunchLocked(ctx, runId, rw)
+			w.relaunchDownLocked(ctx, runId, rw)
 		}
 		if rw.autoRelaunching {
 			return
@@ -831,7 +994,9 @@ func readLeadState(ctx context.Context, channelId, runId string) leadState {
 	}
 	st := leadState{BlockId: tab.BlockIds[0], TabId: tabId}
 	rs := blockcontroller.GetBlockControllerRuntimeStatus(st.BlockId)
+	st.NoController = rs == nil
 	st.Starting = rs == nil || rs.ShellProcStatus == blockcontroller.Status_Init
+	st.NeverRan = rs != nil && rs.ShellProcStatus == blockcontroller.Status_Done && rs.ShellProcStartTs == 0
 	st.Alive = blockRunning(st.BlockId)
 	latest := LatestAgentStatus(st.BlockId, tabId)
 	st.State, st.Hook = latest.State, latest.Hook

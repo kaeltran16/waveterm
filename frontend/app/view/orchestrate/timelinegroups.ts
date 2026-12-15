@@ -5,6 +5,7 @@
 // runtimeline's, so this rail and any other timeline cannot disagree about either.
 
 import { detailOf, eventText, eventTitle, planReviewReviewers } from "../agents/runtimeline";
+import { failureWords } from "./failurewords";
 import { ATTENTION_KINDS, FINAL_FAILED_BLOCK, taskIdOf, type TimelineFilter } from "./timelinefilter";
 
 // one phase of one task within BURST_MS reads as one row; a silence of QUIET_MS or more is worth a gap row
@@ -240,7 +241,7 @@ export function snippetOf(e: RunEvent): string {
         case "task-first-activity":
             return num(d.sincespawnms) ? `first output ${secs(num(d.sincespawnms))} after spawn` : "";
         case "task-failed":
-            return [num(d.attempts) ? `attempt ${num(d.attempts)}` : "", str(d.lastfailurekind)]
+            return [num(d.attempts) ? `attempt ${num(d.attempts)}` : "", failureWords(str(d.lastfailurekind))]
                 .filter(Boolean)
                 .join(" · ");
         case "final-ended":

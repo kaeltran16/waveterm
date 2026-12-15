@@ -63,6 +63,8 @@ import { useRoleAsks } from "./roleasks";
 import { agentProject, isEndedWorkerId, leadAgentOf, leadDisplayName } from "./runlineage";
 import { RuntimeMark } from "./runtimemark";
 import { runtimeMeta } from "./runtimemeta";
+import { RunWayBack } from "./runwayback";
+import { useOwnRun } from "./sessionfacts";
 import { isStandingBy } from "./shelltasks";
 import { shellReadAtByIdAtom, shellReadPending, shellTasksByIdAtom } from "./shelltasksstore";
 import { StatusDot } from "./statusdot";
@@ -239,6 +241,8 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
         useAtomValue(getLastOutputAtom(agent.blockId ?? "")),
         useAtomValue(model.structuralNowAtom)
     );
+    const ownRun = useOwnRun(model, agent);
+    const stopped = ownRun?.stopped ?? null;
     const stateView = agentStateView({
         agent,
         ended,
@@ -246,6 +250,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
         runDone,
         standingBy,
         silentMs,
+        runStopped: stopped,
     });
     // a controller that refused to start reads as failed, never as still booting
     const failed = stateView?.tone === "error";
@@ -404,7 +409,7 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
             onContextMenu={onContextMenu}
             className="@container flex shrink-0 items-center gap-[13px] border-b border-border bg-background px-[22px] py-[14px]"
         >
-            {stage ? null : ended || failed ? (
+            {stage ? null : ended || failed || (stopped != null && agent.state !== "asking") ? (
                 <span className="h-[9px] w-[9px] shrink-0 rounded-full" style={{ background: stateColor }} />
             ) : runDone ? (
                 <CommitTick runDone />
@@ -510,7 +515,23 @@ export function AgentHeader({ model, agent }: { model: AgentsViewModel; agent: A
             </div>
             {rendered ? <RailGitHold agent={agent} /> : null}
             {rendered ? <DocsHold agent={agent} /> : null}
-            <div data-agent-actions className="flex shrink-0 items-center gap-[7px]">
+            {/* on a narrow header the way back takes a line of its own over the buttons, not the title's room */}
+            <div
+                data-agent-actions
+                className="flex shrink-0 items-center justify-end gap-[7px] has-[[data-way-back]]:@max-[560px]:w-min has-[[data-way-back]]:@max-[560px]:flex-wrap"
+            >
+                {ownRun != null ? (
+                    // as wide as its buttons, so a refusal wraps under them; out of the row's gaps while it has none
+                    <div className="hidden w-min has-[[data-way-back]]:block">
+                        <RunWayBack
+                            channelId={ownRun.channelId}
+                            runId={ownRun.runId}
+                            stopped={stopped}
+                            liveCount={ownRun.liveCount}
+                            cancel
+                        />
+                    </div>
+                ) : null}
                 {review && !reviewOpen ? (
                     <button
                         type="button"

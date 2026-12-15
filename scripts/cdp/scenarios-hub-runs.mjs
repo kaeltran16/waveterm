@@ -2,12 +2,22 @@
 // RunsPolishedStaleOpen of the Hub polish plan, docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub"
 // fixture with its Run objects seeded into the page.
 import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addInitTreeRun, dropNamedProject, INIT_FOLDER, makeNamedProject } from "./named-project-fixture.mjs";
-import { leaveHub, openHub, scrollToRegion } from "./scenarios-hub-shared.mjs";
-import { lookEval, setInputExpr } from "./scenarios-shared.mjs";
+import {
+    arrangeStoppedRun,
+    cancelStoppedRun,
+    leaveHub,
+    leaveStoppedHub,
+    openHub,
+    readAnswerLanding,
+    RUN_STOPPED_WORKER,
+    scrollToRegion,
+    showStoppedHub,
+} from "./scenarios-hub-shared.mjs";
+import { hubRest, HUB_RUN, lookEval, releaseRpc, setInputExpr } from "./scenarios-shared.mjs";
 
 const MIN_WIDTH = 1384;
 const MIN_DIRECT_AGENTS = 3;
@@ -72,6 +82,9 @@ const RUNS_LIB = `
             link: link == null ? null : { text: flat(link), tip: link.title, arrow: link.querySelector("svg") != null },
             acts: [...acts.querySelectorAll("button")].map(flat),
             state: flat(state),
+            down: flat(row.querySelector("[data-jarvis-run-down]")),
+            downMuted: row.querySelector("[data-jarvis-run-down]")?.classList.contains("text-ink-mid") === true,
+            wayBack: [...row.querySelectorAll("[data-way-back]")].map((b) => b.dataset.wayBack),
             tone: Object.keys(tones).find((k) => tones[k].join() === painted.join()) ?? painted.join(),
             stateLast: state.getBoundingClientRect().left >= acts.getBoundingClientRect().right,
             top: Math.round(row.getBoundingClientRect().top),
@@ -177,6 +190,159 @@ async function staleOpenStep(h) {
     };
 }
 
+const STATE_PX = 62;
+const REFUSED = "run is already being resumed";
+const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
+
+async function stoppedSteps(h, ctx) {
+    const fx = await showStoppedHub(h, ctx);
+    await scrollToRegion(h, "sessions");
+    const got = await lookEval(h, `${RUNS_LIB}
+        const fx = ${JSON.stringify(fx)};
+        const rowOf = (title) => rows().find((r) => flat(r).includes(title));
+        await until(() => rowOf(fx.workerGone.title)?.querySelector("[data-way-back]") != null, 5000);
+        await nap(300);
+        const full = (title) => {
+            const r = rowOf(title);
+            const s = r?.lastElementChild;
+            return r == null ? null : { ...read(r), stateFits: s.scrollWidth <= ${STATE_PX} };
+        };
+        return { lead: full(fx.leadDown.title), worker: full(fx.workerGone.title), back: full(fx.leadBack.title) };
+    `);
+    await h.shot("cdp-shots/hub-runs-4-stopped.png");
+    const { lead, worker, back } = got;
+    return [
+        {
+            step: "stopped runs",
+            ok:
+                lead?.state === "exited" &&
+                lead.stateFits &&
+                lead.tone === "amber" &&
+                lead.down === "lead exited" &&
+                lead.wayBack.join() === "relaunch-lead" &&
+                lead.acts.join() === "Relaunch lead,Stop,Open" &&
+                worker?.state === "exited" &&
+                worker.tone === "amber" &&
+                worker.down === RUN_STOPPED_WORKER &&
+                worker.wayBack.join() === "resume" &&
+                worker.acts.join() === "Resume,Stop,Open",
+            detail: JSON.stringify({ lead, worker }),
+        },
+        {
+            step: "restarting lead",
+            ok:
+                back?.state === "exited" &&
+                back.tone !== "amber" &&
+                back.down === "lead exited · restarting" &&
+                back.downMuted &&
+                back.acts.join() === "Stop,Open",
+            detail: JSON.stringify(back),
+        },
+    ];
+}
+
+// the command is held and refused by hand: nothing here may start an agent
+async function resumeStep(h, ctx) {
+    const row = `document.querySelector('[data-jarvis-brief-region="sessions"] [data-run-way-back="${ctx.stoppedRunId}"]')`;
+    const held = await lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        (window.__heldRpc ??= {}).AdvanceRunCommand ??= RpcApi.AdvanceRunCommand;
+        window.__resumeCalls = [];
+        RpcApi.AdvanceRunCommand = (_, data) => {
+            window.__resumeCalls.push(data);
+            return new Promise((_, reject) => (window.__refuseResume = () => reject(new Error(${JSON.stringify(REFUSED)}))));
+        };
+        const b = () => ${row}?.querySelector('[data-way-back="resume"]');
+        b()?.click();
+        b()?.click();
+        await nap(400);
+        return {
+            calls: window.__resumeCalls,
+            label: flat(b()),
+            busy: b()?.getAttribute("aria-busy"),
+            disabled: b()?.disabled,
+            tab: ${HUB_RUN} != null,
+        };
+    `);
+    await h.shot("cdp-shots/hub-runs-5-resuming.png");
+    const refused = await lookEval(h, `
+        window.__refuseResume?.();
+        await until(() => ${row}?.querySelector("[data-way-back-error]") != null, 3000);
+        await nap(400);
+        const b = ${row}?.querySelector('[data-way-back="resume"]');
+        return { error: flat(${row}?.querySelector("[data-way-back-error]")), label: flat(b), disabled: b?.disabled };
+    `);
+    await h.shot("cdp-shots/hub-runs-6-refused.png");
+    await releaseRpc(h, "AdvanceRunCommand");
+    return {
+        step: "Resume sends once and shows a refusal",
+        ok:
+            held.calls.length === 1 &&
+            held.calls[0].runid === ctx.stoppedRunId &&
+            held.calls[0].action === "resume" &&
+            held.calls[0].phaseidx === 0 &&
+            held.label === "Resuming…" &&
+            held.busy === "true" &&
+            held.disabled === true &&
+            !held.tab &&
+            refused.error === REFUSED &&
+            refused.label === "Resume" &&
+            refused.disabled === false,
+        detail: JSON.stringify({ held, refused }),
+    };
+}
+
+const clickRow = (h, title, name) =>
+    lookEval(h, `${RUNS_LIB}
+        const row = rows().find((r) => flat(r).includes(${JSON.stringify(title)}));
+        const b = button(row, /^${name}$/);
+        b?.click();
+        return b != null;
+    `);
+
+async function noSessionStep(h, fx) {
+    const clicked = await clickRow(h, fx.workerGone.title, "Open");
+    const got = await lookEval(h, `
+        const tab = await until(() => ${HUB_RUN} != null, 8000);
+        await nap(700);
+        return {
+            tab,
+            title: flat(${HUB_RUN}).includes(${JSON.stringify(fx.workerGone.title)}),
+            notice: flat(document.body).includes("No live session to open."),
+        };
+    `);
+    await h.shot("cdp-shots/hub-runs-7-no-session.png");
+    await hubRest(h);
+    return { step: "open with no session", ok: clicked && got.tab && got.title && !got.notice, detail: JSON.stringify({ clicked, ...got }) };
+}
+
+async function answerReviewStep(h, fx) {
+    const clicked = await clickRow(h, fx.review.title, "Answer");
+    const got = await readAnswerLanding(h, fx.review.title);
+    await h.shot("cdp-shots/hub-runs-8-plan-review.png");
+    await lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        globalStore.set((await mod("app/view/agents/docreview.ts")).docReviewAtom, null);
+        await nap(500);
+    `);
+    return {
+        step: "answer a plan review",
+        ok: clicked && got.review.includes(REVIEW_TITLE) && got.onHub && !got.runTab,
+        detail: JSON.stringify({ clicked, ...got }),
+    };
+}
+
+async function answerQuestionStep(h, fx) {
+    const clicked = await clickRow(h, fx.question.title, "Answer");
+    const got = await readAnswerLanding(h, fx.question.title);
+    await h.shot("cdp-shots/hub-runs-9-question.png");
+    return {
+        step: "answer a question",
+        ok: clicked && !got.onHub && got.header && fx.askOptions.every((o) => got.options.some((t) => t.includes(o))),
+        detail: JSON.stringify({ clicked, ...got }),
+    };
+}
+
 // the hub fixture with one more shipped run, put back after: briefingfixtures.ts holds the rows other scenarios count
 async function labelledSummaryStep(h) {
     const show = (seed) => lookEval(h, `
@@ -209,7 +375,7 @@ async function labelledSummaryStep(h) {
     try {
         await show(true);
         got = await read();
-        await h.shot("cdp-shots/hub-runs-4-history-labelled.png");
+        await h.shot("cdp-shots/hub-runs-10-history-labelled.png");
     } finally {
         await show(false);
     }
@@ -250,11 +416,11 @@ async function initTreeStep(h, ctx) {
         return { shown, run: flat(${RUN}), past: flat(${PAST}) };
     `);
     const open = await read();
-    await h.shot("cdp-shots/hub-runs-5-init-tree.png");
+    await h.shot("cdp-shots/hub-runs-11-init-tree.png");
     const FILTER = `document.querySelector("[data-jarvis-brief-filter]")`;
     await h.ev(setInputExpr(FILTER, project.name));
     const filtered = await read();
-    await h.shot("cdp-shots/hub-runs-6-init-tree-filtered.png");
+    await h.shot("cdp-shots/hub-runs-12-init-tree-filtered.png");
     await h.ev(setInputExpr(FILTER, ""));
     const named = (text) => text.includes(project.name) && !text.includes(INIT_FOLDER);
     return {
@@ -268,7 +434,7 @@ export const hubRuns = {
     name: "hub-runs",
     surface: "jarvis",
     async arrange() {
-        return {};
+        return { cwd: mkdtempSync(join(tmpdir(), "verify-hub-runs-")) };
     },
     async assert(h, ctx) {
         const steps = [];
@@ -304,13 +470,36 @@ export const hubRuns = {
         });
         steps.push(await polishedStep(h));
         steps.push(await staleOpenStep(h));
+        await arrangeStoppedRun(h, ctx, "hub-runs");
+        const fx = await lookEval(h, `return (await mod("app/view/jarvis/briefingfixtures.ts")).HUB_STOPPED;`);
+        steps.push(...(await stoppedSteps(h, ctx)));
+        steps.push(await resumeStep(h, ctx));
+        steps.push(await noSessionStep(h, fx));
+        steps.push(await answerReviewStep(h, fx));
+        steps.push(await answerQuestionStep(h, fx));
+        // the last Answer left the Hub
+        await leaveStoppedHub(h, ctx);
+        ctx.asker = null;
+        await openHub(h);
         steps.push(await labelledSummaryStep(h));
         steps.push(await initTreeStep(h, ctx));
         return steps;
     },
     async teardown(h, ctx) {
-        await leaveHub(h);
-        if (ctx.project) await dropNamedProject(h, ctx.project);
+        const step = async (what, fn) => {
+            try {
+                await fn();
+            } catch (e) {
+                console.error(`hub-runs teardown: ${what} failed: ${e?.message ?? e}`);
+            }
+        };
+        await step("release Resume", () => releaseRpc(h, "AdvanceRunCommand"));
+        await step("leave the stopped fixture", () => leaveStoppedHub(h, ctx));
+        await step("leave the hub fixture", () => leaveHub(h));
+        await step("cancel the run", () => cancelStoppedRun(h, ctx));
+        if (ctx.channelId) await step("delete the channel", () => h.rpc("deletechannel", { channelid: ctx.channelId }));
+        await step("remove the temp dir", () => rmSync(ctx.cwd, { recursive: true, force: true }));
+        if (ctx.project) await step("drop the named project", () => dropNamedProject(h, ctx.project));
     },
 };
 

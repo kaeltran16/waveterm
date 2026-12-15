@@ -370,3 +370,37 @@ func TestAttachReportRefusesARunStillGoingAndAnEmptyReport(t *testing.T) {
 		t.Errorf("expected error attaching an empty report")
 	}
 }
+
+// a run over by any route has no lead to bring back, so the write that ends it drops what said its lead was down
+func TestAFinishedRunDropsItsLeadDown(t *testing.T) {
+	down := &waveobj.RunLeadDown{Ts: 5, State: "exited", Returning: true}
+	base := func(mode string) waveobj.Run {
+		r := NewRun("g", "ws", "/p", nil, mode, DefaultOrchestratorPlaybook(), 1)
+		r.LeadDown = down
+		return r
+	}
+	done, err := CompletePhase(base(RunMode_Orchestrator), 0, nil, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := FailPhase(base(RunMode_Orchestrator), 0, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := CancelRun(base(RunMode_Orchestrator))
+	again.LeadDown = down
+	for _, tc := range []struct {
+		name string
+		run  waveobj.Run
+		want *waveobj.RunLeadDown
+	}{
+		{"done", done, nil},
+		{"cancelled", CancelRun(base(RunMode_Orchestrator)), nil},
+		{"cancelled twice", CancelRun(again), nil},
+		{"failed, still the human's to bring back", failed, down},
+	} {
+		if tc.run.LeadDown != tc.want {
+			t.Errorf("%s: leaddown = %+v, want %+v", tc.name, tc.run.LeadDown, tc.want)
+		}
+	}
+}

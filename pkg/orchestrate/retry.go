@@ -29,6 +29,8 @@ const (
 // MaxFailureDetailLen bounds the failure message carried on a lifecycle event.
 const MaxFailureDetailLen = 200
 
+// classifyFailure names what an exited worker's last words say went wrong. One that names no cause is a worker whose
+// process ended mid-work, so the exit itself is the failure.
 func classifyFailure(summary string, exitCode int) string {
 	s := strings.ToLower(summary)
 	switch {
@@ -45,7 +47,7 @@ func classifyFailure(summary string, exitCode int) string {
 		return FailureKindToolError
 	default:
 		_ = exitCode
-		return FailureKindUnknown
+		return FailureKindWorkerExit
 	}
 }
 

@@ -270,14 +270,11 @@ describe("runRowFace", () => {
         });
         expect(f).toMatchObject({ type: "agent", meta: "claude · waveterm", canStop: false, state: "running" });
     });
-    it("F6: a run line whose Run has not loaded answers in its sheet, typed by the snapshot's mode", () => {
+    it("types a run line whose Run has not loaded by the snapshot's mode", () => {
         const unloaded = (runType: BriefLine["runType"]) =>
             runRowFace({ line: { ...line, runType, state: "2h" }, asking: false, project: "" });
-        expect(unloaded("orchestrator")).toMatchObject({ type: "orchestrator", answer: "sheet" });
-        expect(unloaded("quick run")).toMatchObject({ type: "quick run", answer: "sheet" });
-    });
-    it("F6: a loaded run answers in its sheet", () => {
-        expect(runRowFace({ line, run, asking: true, project: "p" }).answer).toBe("sheet");
+        expect(unloaded("orchestrator").type).toBe("orchestrator");
+        expect(unloaded("quick run").type).toBe("quick run");
     });
     it("a cancelled run reads stopped, faint, and cannot be stopped again", () => {
         const f = runRowFace({ line, run: { ...run, status: "cancelled" } as Run, asking: false, project: "p" });
@@ -303,7 +300,8 @@ describe("runRowFace", () => {
             chunkTip: "",
             effortOref: "",
             chunk: "",
-            answer: "agent",
+            down: null,
+            downWords: "",
         });
     });
     it("types a conductor's and a worker's row by role, and an idle conductor reads idle, not live", () => {
@@ -342,6 +340,40 @@ describe("runRowFace", () => {
         const f = runRowFace({ line, run: { ...run, status } as unknown as Run, asking: false, project: "p" });
         expect([f.state, f.stateTone, f.dot, f.canStop, f.stopped]).toEqual([state, stateTone, dot, canStop, stopped]);
         expect(f.asking).toBe(false);
+    });
+
+    const leadDown = (down: Partial<RunLeadDown>) => ({
+        dagoref: "d1",
+        leaddown: { ts: NOW - 5 * MIN, state: "exited", ...down },
+    });
+    const workerGone = { mode: "quick", status: "blocked", phases: [{ state: "failed", donets: NOW - 5 * MIN }] };
+    it.each<[string, object, boolean, string, string, string, string]>([
+        ["a lead that exited", leadDown({}), false, "exited", "lead exited", "asking", "asking"],
+        // its question died with it, so the way back stands where Answer did
+        ["a lead that exited while it asked", leadDown({}), true, "exited", "lead exited", "asking", "asking"],
+        ["a silent lead", leadDown({ state: "silent" }), false, "silent", "lead not responding", "asking", "asking"],
+        [
+            "a lead that never started",
+            leadDown({ state: "notstarted" }),
+            false,
+            "failed",
+            "lead failed to start",
+            "asking",
+            "asking",
+        ],
+        [
+            "a lead Arc restarts",
+            leadDown({ returning: true }),
+            false,
+            "exited",
+            "lead exited · restarting",
+            "muted",
+            "idle",
+        ],
+        ["a quick run's worker that exited", workerGone, false, "exited", "worker exited", "asking", "asking"],
+    ])("says who stopped for %s", (_, over, asking, state, downWords, stateTone, dot) => {
+        const f = runRowFace({ line, run: { ...run, ...over } as Run, asking, project: "p", now: NOW });
+        expect(f).toMatchObject({ state, downWords, stateTone, dot, asking: false, canStop: true, elapsed: "5m" });
     });
 
     it("names the run's own runtime, falling back to claude when it has none", () => {

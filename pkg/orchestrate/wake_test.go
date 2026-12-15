@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/agentctl"
@@ -65,6 +66,8 @@ func newFakeLead(t *testing.T) *fakeLead {
 		now:   1_000_000,
 	}
 	origWakes, origState, origSend, origType, origNow, origAppend, origReg := wakes, leadStateFn, sendWakeFn, typeWakeFn, wakeNow, appendRunEvent, agentask.GlobalRegistry
+	origSettle := leadExitSettle
+	leadExitSettle = time.Millisecond
 	wakes = newWaker()
 	agentask.GlobalRegistry = agentask.MakeRegistry()
 	leadStateFn = func(context.Context, string, string) leadState { return f.state }
@@ -82,6 +85,7 @@ func newFakeLead(t *testing.T) *fakeLead {
 	}
 	restoreAfterStages(t, func() {
 		wakes, leadStateFn, sendWakeFn, typeWakeFn, wakeNow, appendRunEvent, agentask.GlobalRegistry = origWakes, origState, origSend, origType, origNow, origAppend, origReg
+		leadExitSettle = origSettle
 	})
 	return f
 }
@@ -590,7 +594,7 @@ func stubRelaunch(t *testing.T, fn func() error) *int {
 func killLead(ctx context.Context, dag *waveobj.TaskGroup) {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
-	wakes.leadDiedLocked(ctx, dag.RunID, wakes.runLocked(dag.ChannelId, dag.RunID), leadNotRunningNote)
+	wakes.leadDiedLocked(ctx, dag.RunID, wakes.runLocked(dag.ChannelId, dag.RunID), jarvis.LeadDown_Exited, leadNotRunningNote)
 }
 
 func TestLeadDiedRelaunchesAnAutonomousLead(t *testing.T) {
@@ -781,7 +785,7 @@ func TestRelaunchLeadTakesUpARunFailedForItsGoneLead(t *testing.T) {
 func TestRelaunchLeadResumesWakes(t *testing.T) {
 	f := newRelaunchFixture(t)
 	wakes.lock.Lock()
-	wakes.leadDiedLocked(f.ctx, f.ownerID, wakes.runLocked(f.channel, f.ownerID), leadNotRunningNote)
+	wakes.leadDiedLocked(f.ctx, f.ownerID, wakes.runLocked(f.channel, f.ownerID), jarvis.LeadDown_Exited, leadNotRunningNote)
 	wakes.lock.Unlock()
 	PostWake(f.ctx, f.channel, f.ownerID, failedLine)
 	if len(f.fake.sends) != 0 || f.fake.countKind(waveobj.RunEventKindLeadWakeFailed) != 2 {
@@ -805,7 +809,7 @@ func TestRelaunchLeadCarriesTheHeldLines(t *testing.T) {
 	wakes.lock.Lock()
 	rw := wakes.runLocked(f.channel, f.ownerID)
 	rw.lines = []string{failedLine}
-	wakes.leadDiedLocked(f.ctx, f.ownerID, rw, leadNotRunningNote)
+	wakes.leadDiedLocked(f.ctx, f.ownerID, rw, jarvis.LeadDown_Exited, leadNotRunningNote)
 	wakes.lock.Unlock()
 	PostWake(f.ctx, f.channel, f.ownerID, finishedLine)
 	if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err != nil {
@@ -960,7 +964,7 @@ func LeadDead(runId string) bool {
 	wakes.lock.Lock()
 	defer wakes.lock.Unlock()
 	rw := wakes.runs[runId]
-	return rw != nil && rw.dead
+	return rw != nil && rw.down != nil
 }
 
 func TestWakeGoesOverAnIdleSessionsStream(t *testing.T) {
@@ -1123,7 +1127,7 @@ func TestLeadBackAtWorkGetsWhatItMissed(t *testing.T) {
 func TestRelaunchRevivesALeadGivenUpOnWhoseProcessStillRuns(t *testing.T) {
 	f := newRelaunchFixture(t)
 	wakes.lock.Lock()
-	wakes.leadDiedLocked(f.ctx, f.ownerID, wakes.runLocked(f.channel, f.ownerID), wakeUnconfirmedNote)
+	wakes.leadDiedLocked(f.ctx, f.ownerID, wakes.runLocked(f.channel, f.ownerID), jarvis.LeadDown_Silent, wakeUnconfirmedNote)
 	wakes.lock.Unlock()
 	PostWake(f.ctx, f.channel, f.ownerID, failedLine)
 	f.fake.state = leadState{BlockId: wakeLeadBlock, TabId: "lead-tab", Alive: true, State: baseds.AgentState_Idle}
@@ -1140,5 +1144,269 @@ func TestRelaunchRevivesALeadGivenUpOnWhoseProcessStillRuns(t *testing.T) {
 	}
 	if f.fake.countKind(waveobj.RunEventKindLeadRevived) != 1 {
 		t.Fatalf("want one lead-revived row, got %+v", f.fake.rows)
+	}
+}
+
+// seedLiveLeadRun is seedDeadLeadRun with its lead running at its prompt in wakeLeadTab, and that tab's exits and
+// closes resolving to the run.
+func seedLiveLeadRun(t *testing.T, autonomous bool) (*fakeLead, context.Context, *waveobj.TaskGroup) {
+	t.Helper()
+	f, ctx, dag := seedDeadLeadRun(t, autonomous)
+	f.state.Alive = true
+	if err := setLeadTab(ctx, dag.ChannelId, dag.RunID); err != nil {
+		t.Fatal(err)
+	}
+	old := workerOwnerOf
+	workerOwnerOf = func(context.Context, string) (string, string, error) {
+		return waveobj.MakeORef(waveobj.OType_Run, dag.RunID).String(), waveobj.MakeORef(waveobj.OType_Channel, dag.ChannelId).String(), nil
+	}
+	restoreAfterStages(t, func() { workerOwnerOf = old })
+	return f, ctx, dag
+}
+
+// leadExits is the lead's exit hook heard, with its block read as after by the time the engine judges it.
+func (f *fakeLead) leadExits(t *testing.T, ctx context.Context, after leadState) {
+	t.Helper()
+	f.state = after
+	if err := HandleRunWorkerExit(ctx, "tab:"+wakeLeadTab, jarvis.WorkerExit{}); err != nil {
+		t.Fatal(err)
+	}
+	waitStages(t)
+}
+
+var exitedLead = leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab, State: baseds.AgentState_Idle}
+
+func leadDownOf(t *testing.T, dag *waveobj.TaskGroup) *waveobj.RunLeadDown {
+	t.Helper()
+	run, err := wstore.GetRun(context.Background(), dag.ChannelId, dag.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return run.LeadDown
+}
+
+func wantLeadDown(t *testing.T, dag *waveobj.TaskGroup, state string, returning bool) {
+	t.Helper()
+	if got := leadDownOf(t, dag); got == nil || got.State != state || got.Returning != returning || got.Ts == 0 || got.Reason == "" {
+		t.Fatalf("leaddown = %+v, want %s with its time and reason, returning %v", got, state, returning)
+	}
+}
+
+func wantAskOwner(t *testing.T, owner string) {
+	t.Helper()
+	if p, _ := agentask.GlobalRegistry.Get("block:child-1"); p.Owner != owner {
+		t.Fatalf("the question's owner is %q, want %q", p.Owner, owner)
+	}
+}
+
+// a lead's exit was noticed at the next wake, which could be hours away, and no surface could read it
+func TestAnExitedLeadIsDownAtOnce(t *testing.T) {
+	exits := func(f *fakeLead, t *testing.T, ctx context.Context) { f.leadExits(t, ctx, exitedLead) }
+	closes := func(f *fakeLead, t *testing.T, ctx context.Context) {
+		f.state = leadState{TabId: wakeLeadTab}
+		HandleWorkerTabClose(ctx, wakeLeadTab)
+		waitStages(t)
+	}
+	for _, tc := range []struct {
+		name       string
+		autonomous bool
+		stop       func(*fakeLead, *testing.T, context.Context)
+		spent      int   // automatic relaunches already used
+		relaunch   error // what an automatic relaunch returns
+		down       bool
+		returning  bool
+		relaunches int
+		owner      string
+	}{
+		{"its process exits", false, exits, 0, nil, true, false, 0, agentask.AskOwner_User},
+		{"its tab is closed", false, closes, 0, nil, true, false, 0, agentask.AskOwner_User},
+		{"an autonomous one exits", true, exits, 0, nil, true, true, 1, agentask.AskOwner_Lead},
+		{"an autonomous one exits with no relaunch left", true, exits, MaxAutoRelaunches, nil, true, false, 0, agentask.AskOwner_User},
+		{"an autonomous one exits and its relaunch fails", true, exits, 0, errors.New("no route for pi"), true, false, 1, agentask.AskOwner_User},
+		{"an autonomous one's tab is closed", true, closes, 0, nil, false, false, 0, agentask.AskOwner_Lead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx, dag := seedLiveLeadRun(t, tc.autonomous)
+			calls := stubRelaunch(t, func() error { return tc.relaunch })
+			wakes.runLocked(dag.ChannelId, dag.RunID).autoRelaunches = tc.spent
+
+			tc.stop(f, t, ctx)
+
+			if *calls != tc.relaunches {
+				t.Fatalf("relaunches = %d, want %d", *calls, tc.relaunches)
+			}
+			wantAskOwner(t, tc.owner)
+			if !tc.down {
+				if got := leadDownOf(t, dag); got != nil || len(f.rows) != 0 {
+					t.Fatalf("leaddown %+v and rows %+v, want today's handling: the next wake's", got, f.rows)
+				}
+				return
+			}
+			wantLeadDown(t, dag, jarvis.LeadDown_Exited, tc.returning)
+			if n := f.countKind(waveobj.RunEventKindLeadWakeFailed); n != 1 {
+				t.Fatalf("want one lead-wake-failed row, got %+v", f.rows)
+			}
+		})
+	}
+}
+
+// the exit hook runs before the block reads exited, and a restart from the agent's page is an exit and then a new
+// process: neither may start a second lead
+func TestAnExitThatIsNoLossMarksNothing(t *testing.T) {
+	running := leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab, Alive: true, State: baseds.AgentState_Working}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*waveobj.Run)
+		after  leadState
+	}{
+		{"restarted from its page", nil, running},
+		{"its restart is still starting", nil, leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab, Starting: true}},
+		{"its run is done", func(r *waveobj.Run) { next, _ := jarvis.CompletePhase(*r, 0, nil, 2); *r = next }, exitedLead},
+		{"its run is cancelled", func(r *waveobj.Run) { *r = jarvis.CancelRun(*r) }, exitedLead},
+		{"it was replaced", func(r *waveobj.Run) { r.Phases[0].WorkerOrefs = []string{"tab:the-new-lead"} }, exitedLead},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx, dag := seedLiveLeadRun(t, true)
+			stubLeadStops(t)
+			stubTabDeletes(t, "")
+			calls := stubRelaunch(t, func() error { return nil })
+			if tc.mutate != nil {
+				if err := wstore.UpdateRun(ctx, dag.ChannelId, dag.RunID, func(r *waveobj.Run) error { tc.mutate(r); return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.leadExits(t, ctx, tc.after)
+			if got := leadDownOf(t, dag); got != nil || *calls != 0 || len(f.rows) != 0 {
+				t.Fatalf("leaddown %+v, %d relaunches, rows %+v, want none", got, *calls, f.rows)
+			}
+		})
+	}
+}
+
+// makeSilent takes dag's lead through a wake it never answers.
+func (f *fakeLead) makeSilent(ctx context.Context, dag *waveobj.TaskGroup) {
+	PostWake(ctx, dag.ChannelId, dag.RunID, failedLine)
+	for range 2 {
+		f.now += WakeConfirmTimeout.Milliseconds()
+		tickWakes(ctx)
+	}
+}
+
+func TestASilentLeadWhoseProcessExitsIsHandedOverOnce(t *testing.T) {
+	f, ctx, dag := seedLiveLeadRun(t, false)
+	f.makeSilent(ctx, dag)
+	wantLeadDown(t, dag, jarvis.LeadDown_Silent, false)
+	wantAskOwner(t, agentask.AskOwner_User)
+
+	f.leadExits(t, ctx, exitedLead)
+
+	wantLeadDown(t, dag, jarvis.LeadDown_Exited, false)
+	if f.countKind(waveobj.RunEventKindLeadWakeFailed) != 1 || f.countKind(waveobj.RunEventKindTaskForwarded) != 1 {
+		t.Fatalf("want one hand-over, got %+v", f.rows)
+	}
+}
+
+func TestALeadThatCouldNotStartIsNotStarted(t *testing.T) {
+	f, ctx, dag := seedLiveLeadRun(t, false)
+	leadLaunched(ctx, dag.ChannelId, dag.RunID, errors.New("no route for pi"))
+	wantLeadDown(t, dag, jarvis.LeadDown_NotStarted, false)
+
+	// a spawn can return before its process fails to start, which only the exit hook then hears
+	f, ctx, dag = seedLiveLeadRun(t, false)
+	f.leadExits(t, ctx, leadState{BlockId: wakeLeadBlock, TabId: wakeLeadTab, NeverRan: true})
+	wantLeadDown(t, dag, jarvis.LeadDown_NotStarted, false)
+}
+
+// whether the process runs decides, not which report came last: a hook of a lead that has gone can arrive after its exit
+func TestAReportOfADownLeadClearsItOnlyWhenTheLeadIsBack(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		silent bool
+		alive  bool
+		state  string
+		clears bool
+	}{
+		{"an exited one works", false, true, baseds.AgentState_Working, true},
+		{"an exited one is at its prompt", false, true, baseds.AgentState_Idle, true},
+		{"an exited one's last report", false, false, baseds.AgentState_Working, false},
+		{"an exited one's last idle", false, false, baseds.AgentState_Idle, false},
+		{"a silent one is still at its prompt", true, true, baseds.AgentState_Idle, false},
+		{"a silent one works", true, true, baseds.AgentState_Working, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, ctx, dag := seedLiveLeadRun(t, false)
+			if tc.silent {
+				f.makeSilent(ctx, dag)
+			} else {
+				f.leadExits(t, ctx, exitedLead)
+			}
+			f.state.Alive = tc.alive
+			NoteLeadStatus(ctx, f.status(tc.state))
+			if down := leadDownOf(t, dag); (down == nil) != tc.clears {
+				t.Fatalf("leaddown = %+v, want cleared %v", down, tc.clears)
+			}
+			if n := f.countKind(waveobj.RunEventKindLeadRevived); (n == 1) != tc.clears {
+				t.Fatalf("lead-revived rows = %d, want one only when it clears", n)
+			}
+		})
+	}
+}
+
+func TestRelaunchLeadClearsLeadDown(t *testing.T) {
+	seed := func(t *testing.T, state string) (*relaunchFixture, *waveobj.TaskGroup) {
+		f := newRelaunchFixture(t)
+		wakes.lock.Lock()
+		wakes.leadDiedLocked(f.ctx, f.ownerID, wakes.runLocked(f.channel, f.ownerID), state, "stopped")
+		wakes.lock.Unlock()
+		dag := &waveobj.TaskGroup{ChannelId: f.channel, RunID: f.ownerID}
+		wantLeadDown(t, dag, state, false)
+		return f, dag
+	}
+	t.Run("exited", func(t *testing.T) {
+		f, dag := seed(t, jarvis.LeadDown_Exited)
+		if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err != nil {
+			t.Fatal(err)
+		}
+		if down := leadDownOf(t, dag); down != nil || f.fake.countKind(waveobj.RunEventKindLeadLaunched) != 1 {
+			t.Fatalf("leaddown %+v, rows %+v, want it cleared with one lead-launched row", down, f.fake.rows)
+		}
+	})
+	t.Run("silent with its process running", func(t *testing.T) {
+		f, dag := seed(t, jarvis.LeadDown_Silent)
+		f.fake.state.Alive = true
+		if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err != nil {
+			t.Fatal(err)
+		}
+		if down := leadDownOf(t, dag); down != nil || f.fake.countKind(waveobj.RunEventKindLeadRevived) != 1 {
+			t.Fatalf("leaddown %+v, rows %+v, want it cleared with one lead-revived row", down, f.fake.rows)
+		}
+	})
+	t.Run("the spawn fails", func(t *testing.T) {
+		f, dag := seed(t, jarvis.LeadDown_Exited)
+		LaunchLeadHook = func(context.Context, string, string, string) error { return errors.New("no route for pi") }
+		if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err == nil {
+			t.Fatal("want the spawn's error")
+		}
+		wantLeadDown(t, dag, jarvis.LeadDown_NotStarted, false)
+	})
+}
+
+// the run's page reads run:, the run lists read channel:, and a frontend update is strictly per oref
+func TestLeadDownChangesPublishBothORefs(t *testing.T) {
+	f, ctx, dag := seedLiveLeadRun(t, false)
+	sent := map[string]int{}
+	old := sendRunUpdates
+	sendRunUpdates = func(channelId, runId string) { sent[channelId+"/"+runId]++ }
+	restoreAfterStages(t, func() { sendRunUpdates = old })
+
+	f.leadExits(t, ctx, exitedLead)
+	f.leadExits(t, ctx, exitedLead) // nothing new to say
+	if n := sent[dag.ChannelId+"/"+dag.RunID]; n != 1 {
+		t.Fatalf("published %d times for one change", n)
+	}
+	f.state.Alive = true
+	NoteLeadStatus(ctx, f.status(baseds.AgentState_Working))
+	if n := sent[dag.ChannelId+"/"+dag.RunID]; n != 2 {
+		t.Fatalf("published %d times once it is back, want 2", n)
 	}
 }

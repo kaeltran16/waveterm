@@ -27,11 +27,23 @@ export interface PeekRow {
 }
 
 const WORKER_ORPHAN_KIND = "worker-orphan";
+const RUN_STOPPED_KIND = "run-stopped";
 
 // pkg/jarvis/attention.go writes Text per kind, and only these put anything in it that the row's own verb
 // does not already say: an escalation's and an ask's question (askText), a blocked dag's reason. A held land's
-// reason is what says whether to retry or dismiss; an orphaned worker's is its answer.
-const DETAIL_KINDS = new Set(["escalation", "dag-blocked", "ask", "run-land-held", WORKER_ORPHAN_KIND]);
+// reason is what says whether to retry or dismiss; an orphaned worker's is its answer; a stopped run's is who stopped.
+const DETAIL_KINDS = new Set([
+    "escalation",
+    "dag-blocked",
+    "ask",
+    "run-land-held",
+    WORKER_ORPHAN_KIND,
+    RUN_STOPPED_KIND,
+]);
+
+// kinds whose action is done elsewhere (the Brief's Acknowledge, a stopped run's Relaunch lead or Resume): here the
+// button only opens, so it keeps Open
+const OPENS_ONLY = new Set([WORKER_ORPHAN_KIND, RUN_STOPPED_KIND]);
 
 // A row names its kind in a word beside its dot, so the kind never rides on colour alone.
 const ROW_KIND_LABEL: Record<string, string> = {
@@ -42,6 +54,7 @@ const ROW_KIND_LABEL: Record<string, string> = {
     "workflow-scan": "Workflow scan",
     "run-unverified": "Unverified",
     [WORKER_ORPHAN_KIND]: "Orphaned",
+    [RUN_STOPPED_KIND]: "Stopped",
 };
 
 export function rowKindLabel(kind: string): string {
@@ -87,11 +100,10 @@ export function queueRows(items: AttentionItem[], agents: ReadonlyArray<AgentVM>
             waitingsince: item.waitingsince,
             // "Review" / "Decide" / "Answer" is the same navigation as "Open", named by what it is for. An
             // act that is not a navigation keeps its own name.
-            // an orphan's action is the Brief's Acknowledge; here it only opens, so it keeps Open
             primary:
                 first == null
                     ? answerInAgent(item, agents)
-                    : first.verb === "open" && item.kind !== WORKER_ORPHAN_KIND
+                    : first.verb === "open" && !OPENS_ONLY.has(item.kind)
                       ? { ...first, label: item.action }
                       : first,
             links,

@@ -109,7 +109,7 @@ func ResolveAskOwner(ctx context.Context, ownerORef string) (*waveobj.Channel, s
 	if m := ResolveRunWorkerFromMeta(ctx, ownerORef); m != nil {
 		source := dagTaskSource(ctx, m.Run)
 		if source == "" {
-			source = runWorkerSource(m.Run, m.PhaseIdx)
+			source = runSource(m.Run)
 		}
 		return m.Channel, runWorkerTask(m.Run, m.PhaseIdx), source
 	}
