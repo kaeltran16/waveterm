@@ -16,7 +16,7 @@ import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { MessageSquare, Send, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import { AgentPicker, useListOpener } from "./codeagentpicker";
+import { AgentPicker, dropHeldEnter, useListOpener } from "./codeagentpicker";
 import { handoffProjectName, liveAgentsForProject } from "./codehandoff";
 import { projectComments, reviewListRows } from "./codereview";
 import {
@@ -124,6 +124,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
                     type="button"
                     data-code-review-count={count}
                     title={`${count} review comment${count === 1 ? "" : "s"} in this project`}
+                    onKeyDown={dropHeldEnter} // the focus stays here, so a held Enter would toggle the list
                     onClick={toggleList}
                     className="flex flex-none cursor-pointer items-center gap-1 rounded-[6px] px-1 py-0.5 text-[12px] text-accent-soft hover:bg-accent/10"
                 >

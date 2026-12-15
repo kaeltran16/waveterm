@@ -504,6 +504,32 @@ export const codeHandoff = {
         const agentClosed = (await onlyOpen("")).lists === "";
         rec("the note is cleared and every list closed", noteCleared && agentClosed, JSON.stringify({ noteCleared, agentClosed }));
 
+        // a list's backdrop goes as it closes, while its rows stay through the exit
+        const holdEnter = async (button, opensOn) => {
+            const open = `${button}?.parentElement?.querySelector(":scope > .fixed") != null`;
+            await caretInEditor(h);
+            await h.ev(`${button}?.focus()`);
+            const samples = [];
+            await press(h, "Enter", { repeats: 5, onDown: async () => samples.push(await h.ev(open)) });
+            const after = { open: await h.ev(open), ...(await handoffState(h)) };
+            const ok = samples.length === 6 && samples.every((o) => o === true) && after.open === true && after.focus === opensOn && after.unsaved === false && after.sentTo === "";
+            return { ok, samples, after };
+        };
+        const heldCount = await holdEnter(REVIEW_COUNT, "review-count");
+        await h.shot("cdp-shots/code-handoff-held-enter.png");
+        await press(h, "Enter");
+        const countAgain = await onlyOpen("");
+        await closeLeftovers();
+        const heldReview = await holdEnter(REVIEW_SEND, "first");
+        await closeLeftovers();
+        const heldAgent = await holdEnter(SEND, "first");
+        await closeLeftovers();
+        rec(
+            "holding Enter on each list's button opens its list once and it stays open, and the next Enter on the comment count closes it",
+            heldCount.ok && countAgain.lists === "" && countAgain.focus === "review-count" && countAgain.unsaved === false && heldReview.ok && heldAgent.ok,
+            JSON.stringify({ heldCount, countAgain, heldReview, heldAgent })
+        );
+
         await clickOn(h, SEND);
         const walk = [(await handoffState(h))?.focus];
         for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {
