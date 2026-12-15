@@ -7,6 +7,69 @@
 // button with no explanation; a worktree browsed outside the registry never has one.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { useIsPresent } from "motion/react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { focusCodeEditor } from "./codeviewer";
+
+const ROW_SELECTOR = "[data-code-agent-row], [data-code-agent-picker-empty]";
+
+// The list takes the focus as it opens and gives it back as it closes. Presence rather than mounting: the
+// rows outlive the close by the popover's exit, and a key in that time is meant for what is underneath.
+function useListFocus() {
+    const present = useIsPresent();
+    const listRef = useRef<HTMLDivElement>(null);
+    const openerRef = useRef<HTMLElement | null>(null);
+    useLayoutEffect(() => {
+        if (present) {
+            openerRef.current = document.activeElement as HTMLElement | null;
+            listRef.current?.querySelector<HTMLElement>(ROW_SELECTOR)?.focus();
+            return;
+        }
+        const opener = openerRef.current;
+        if (opener === document.body) {
+            (document.activeElement as HTMLElement | null)?.blur();
+        } else if (opener?.isConnected) {
+            opener.focus();
+        } else {
+            focusCodeEditor();
+        }
+    }, [present]);
+    return { present, listRef };
+}
+
+// the pick moves the focus while Enter is still down, and its auto-repeat would put lines in the file
+function dropEnterUntilReleased() {
+    const drop = (e: globalThis.KeyboardEvent) => {
+        if (e.key === "Enter" && e.repeat) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+    };
+    window.addEventListener("keydown", drop, true);
+    window.addEventListener("keyup", () => window.removeEventListener("keydown", drop, true), {
+        capture: true,
+        once: true,
+    });
+}
+
+// rows are buttons, so Enter picks one by itself
+function onListKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Enter") {
+        if (e.repeat) {
+            e.preventDefault(); // still held from opening the list
+        } else {
+            dropEnterUntilReleased();
+        }
+        return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") {
+        return;
+    }
+    e.preventDefault();
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>(ROW_SELECTOR)];
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    rows[(at + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus();
+}
 
 export function AgentPicker({
     targets,
@@ -19,34 +82,41 @@ export function AgentPicker({
     emptyLabel: string;
     onEmpty: () => void;
 }) {
-    if (targets.length === 0) {
-        return (
-            <>
-                <p className="px-1 pb-1 text-[11px] text-muted">No agent is running in this project.</p>
-                <button
-                    type="button"
-                    data-code-agent-picker-empty
-                    onClick={onEmpty}
-                    className="w-full cursor-pointer rounded-[6px] border border-border px-2 py-1 text-[11.5px] text-secondary hover:text-primary"
-                >
-                    {emptyLabel}
-                </button>
-            </>
-        );
-    }
+    const { present, listRef } = useListFocus();
+    const [cursor, setCursor] = useState<string | null>(null);
+    // one tab stop, on the row last focused, so Shift+Tab leaves the list from any row
+    const stop = targets.some((t) => t.id === cursor) ? cursor : targets[0]?.id;
     return (
-        <>
-            {targets.map((t) => (
-                <button
-                    key={t.id}
-                    type="button"
-                    onClick={() => onPick(t)}
-                    className="flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1 text-left text-[11.5px] text-secondary hover:bg-accent/10 hover:text-primary"
-                >
-                    <span className="min-w-0 truncate">{t.name}</span>
-                    <span className="flex-none pl-2 font-mono text-[10.5px] text-muted">{t.state}</span>
-                </button>
-            ))}
-        </>
+        // inert while it closes: a second list closing with this one must not hand the focus back to its rows
+        <div ref={listRef} inert={!present} onKeyDown={onListKeyDown}>
+            {targets.length === 0 ? (
+                <>
+                    <p className="px-1 pb-1 text-[11px] text-muted">No agent is running in this project.</p>
+                    <button
+                        type="button"
+                        data-code-agent-picker-empty
+                        onClick={onEmpty}
+                        className="w-full cursor-pointer rounded-[6px] border border-border px-2 py-1 text-[11.5px] text-secondary hover:text-primary focus:bg-accent/10 focus:text-primary focus:outline-none"
+                    >
+                        {emptyLabel}
+                    </button>
+                </>
+            ) : (
+                targets.map((t) => (
+                    <button
+                        key={t.id}
+                        type="button"
+                        data-code-agent-row={t.id}
+                        tabIndex={t.id === stop ? 0 : -1}
+                        onFocus={() => setCursor(t.id)}
+                        onClick={() => onPick(t)}
+                        className="flex w-full cursor-pointer items-center justify-between rounded-[6px] px-2 py-1 text-left text-[11.5px] text-secondary hover:bg-accent/10 hover:text-primary focus:bg-accent/10 focus:text-primary focus:outline-none"
+                    >
+                        <span className="min-w-0 truncate">{t.name}</span>
+                        <span className="flex-none pl-2 font-mono text-[10.5px] text-muted">{t.state}</span>
+                    </button>
+                ))
+            )}
+        </div>
     );
 }

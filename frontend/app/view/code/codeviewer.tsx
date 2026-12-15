@@ -95,6 +95,10 @@ interface KeptEditor {
 
 const kept = new Map<string, KeptEditor>();
 
+export function focusCodeEditor(): void {
+    editor?.focus();
+}
+
 export function codeEditorSelection(): { startLine: number; endLine: number; endColumn: number } | null {
     const sel = editor?.getSelection();
     if (sel == null || sel.isEmpty()) {
