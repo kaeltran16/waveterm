@@ -25,7 +25,7 @@ way.
 
 - **The initiative's state** (`EC-AUTO-GATE`): nothing starts unless the state is `auto`, so not during the
   kickoff, while paused, at the check-in, during a usage limit, or once stopped or finished. Stop starting things,
-  end your turn and wait for Arc's next line.
+  end your turn and wait for Arc's next line. Once stopped with nothing live, finish instead (Stopped, below).
 - **No room on the machine** (`cpu is busy`, `memory is short`): Arc remembers what you asked to start and watches
   for room. End your turn, set no wake for it and do not retry until `initiative: room to start: ...` comes. Only
   your latest refused start is remembered, so note on its chunk what waits.
@@ -41,6 +41,17 @@ accrues until a day, a review due back), set a wake on it:
 `wsh effort show` prints it). At that time Arc owes you `initiative: chunk due: <label>`, restarting your
 session if Arc stopped it. Never use CronCreate, `/loop`, a scheduled task or a background loop for a date:
 Arc stops an idle conductor, and its session crons die with it, so the check silently never runs.
+
+## Taking over
+
+You may not be this initiative's first session. Closing a conductor's tab does not end its initiative. Either Arc
+opens a new conductor later, whose launch prompt says the kickoff is done, or the user reopens the closed session,
+which comes back with its old conversation. A reopened session is not told what happened while it was closed, so
+before your next call re-read the initiative (`wsh effort show <effort> --brief`), `wsh runs list` and
+`wsh agents list`.
+
+The closed conductor's workers are yours in both cases: their notices come to you, and you read, answer and close
+them as your own. The notes on each worker's chunk say what it was started for.
 
 ## The kickoff
 
@@ -229,7 +240,7 @@ Everything you dispatch closes once it is finished, so attach every worker to it
   real environment, a ticket, an account, a decision only the owner can make, or a worker's question that
   would overturn the kickoff.
 - **Keep working** every chunk that does not depend on a parked one. A parked chunk is the user's: it comes
-  back as `initiative: chunk unblocked: <label>`.
+  back as `initiative: chunk unblocked: <label>`, with their answer when they gave one.
 
 ## The idle sweep
 
@@ -261,14 +272,33 @@ and restarts it for the next line you are owed.
   Hub shows these notes as your log; nothing else records your reasoning.
 - **New problems** a run turns up: take one in when it serves the kickoff's intent, as a new chunk
   (`wsh effort chunk add <effort> "<label>" [--at N]`) with a note why. One that does not, but is worth doing
-  later, is a follow-up: a chunk set `deferred` with a note.
+  later, is a follow-up: a chunk set `deferred` with a note. A run adds no chunks to your initiative (Arc refuses
+  it): what it left open is in its report alone, so when it lands, take each open issue in or defer it.
 - **Moving the done line**, when a run shows it was wrong, is a call too: note on the chunk that showed it what
   the done line now is and why. The kickoff file stays as the user handed it off; your notes and the final
   report carry the moves.
 - **Tick a chunk `done`** when its run landed and nothing it was for is left; `skipped` with a note when it is
   no longer needed.
 - **The check-in is Arc's.** When the chunk count reaches twice the kickoff's, Arc raises a check-in card and
-  refuses your starts until the user answers; you neither count nor ask.
+  refuses your starts until the user answers; you neither count nor ask. It clears by itself
+  (`initiative: check-in: cleared`) when the count drops back under that or no open chunk is left.
+
+## Stopped, and continued
+
+**Stopped.** The user can stop the initiative at any time, not only at the check-in. The state is then `stopped`
+until you finish or the user continues it. Whatever line wakes you in that state (a landing, a worker's notice,
+`restarted`, `resumed`), start nothing: no run, worker or job, no retry, no idle sweep. Tick and note what landed,
+answer a worker that asks so that it can end, and let the live ones finish; a land held by a merge conflict is
+still yours to resolve. Once no run or worker is live, write the final report and finish (below). This goes before
+every row below that says to carry on, retry or start something.
+
+**Finish refused because the user continued.** The initiative is running again: end your turn, and
+`initiative: continue` follows.
+
+**Continued.** A stopped or finished initiative can be continued. It is back in `auto` with the same kickoff file,
+landing and branch, so run no kickoff. Re-read the initiative and the kickoff file, take the line's text as the
+user's steering for what comes next (add chunks when it needs them, and log the call), and carry on. With no text,
+go on with the open chunks toward the done line. You finish again later with a new report.
 
 ## Where it stands
 
@@ -292,21 +322,23 @@ one message, and each is handled. A line about a run ends with its chunk's label
 
 | Line | What it asks of you |
 |---|---|
-| `initiative: run <id8> landed` | Read the report (`wsh runs show`), tick the chunk, re-plan the chunks that depended on it from what landed and what it left open, start what is now ready. |
+| `initiative: run <id8> landed` | Read the report (`wsh runs show`), tick the chunk, take each open issue in the report in as a chunk or defer it (the run adds none), re-plan the chunks that depended on it from what landed, start what is now ready (nothing once stopped, above). |
 | `initiative: run <id8> held: <reason>` | A merge conflict (`the merge conflicts with <base> in <files>`) is yours to resolve, with no new run: in the held run's landing tree (`git worktree list`, the row on `wave/<run id>`), `git merge <base>`, resolve as a run lead resolves a land conflict, run the checks the conflicted files bear on, commit on that branch, then `wsh runs land <id>`. Any other hold: retry once with a changed plan, or park on a second failure (above). |
-| `initiative: run <id8> done` | A quick run with no branch of its own (a project with no git history) finished: read its report (`wsh runs show`); tick the chunk if it did the whole change, else plan what it stopped short of. Then re-plan and start what is ready, as for a landed run. A quick run on its own branch tells you `landed` instead. |
+| `initiative: run <id8> done` | A quick run with no branch of its own (a project with no git history) finished: read its report (`wsh runs show`); tick the chunk if it did the whole change, else plan what it stopped short of. Then take in what it left open, re-plan and start what is ready, as for a landed run. A quick run on its own branch tells you `landed` instead. |
 | `initiative: run <id8> failed: <reason>` | A quick run's worker ended without completing: retry once, or park on a second failure (above). |
 | `initiative: run <id8> cancelled` | A run you cancelled yourself needs nothing. Otherwise the user or Arc cancelled it: note it on the chunk and do not restart it on your own; work the others. |
-| `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
+| `initiative: chunk unblocked: <label>` or `initiative: chunk unblocked: <label> (the user answered: "<answer>")` | The user unblocked a parked chunk. Their answer is in the line, cut when long, and whole in the chunk's newest note: work the chunk by it. With no answer, work it on your own best call, log that call, and do not park it again for the same reason. Once stopped, start nothing for it. |
 | `initiative: chunk due: <label>` | The wake you set on the chunk came (Arc has cleared it): check its gate and start it, or its now-part; if the gate still holds, set a new wake and note why. |
 | `initiative: job <id8> on <label> exited <code> after <dur>: <command>` | A chunk job ended; the output's last 20 lines follow. Exit 0: read the tail, check the result against the chunk's gate, and carry the chunk on. Non-zero: a failed worker's rule (retry once, park on a second failure), except 255 from an ssh follow, which is a dropped connection: start the follow again. In place of `exited <code>` it can say `killed from its row` (the user stopped it: note it on the chunk and do not restart it on your own) or `cut off by an Arc restart` (decide from the tail whether to start it again). |
 | `initiative: room to start: CPU is free` (or `memory is free`) | There is room for the start Arc refused you: start it now, if it is still what should start. If it is refused again, end your turn; the line comes again. |
 | `initiative: idle: nothing of yours is live` | You are at your prompt with no run or worker live: run the idle sweep (above), start what it finds, and log it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
-| `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |
-| `initiative: resumed` | Pause is lifted: re-read the initiative (`wsh effort show <effort> --brief`), `wsh runs list` and `wsh agents list`, and carry on. |
+| `initiative: check-in: cleared` | The check-in went away by itself, since the plan no longer grew that far or nothing is open: carry on where you were, or finish when the done line is met. |
+| `initiative: check-in: stop` or `initiative: stop` | The user stopped the initiative, at the check-in or at any other time: start nothing new; let live runs and workers finish, then write the final report and finish (Stopped, above). |
+| `initiative: continue` or `initiative: continue: <what to do next>` | The user continued a stopped or finished initiative: no kickoff; re-read the initiative and the kickoff file, take the text as their steering, and carry on (Continued, above). |
+| `initiative: resumed` | Pause is lifted: re-read the initiative (`wsh effort show <effort> --brief`), `wsh runs list` and `wsh agents list`, and carry on from its state: `stopped` starts nothing (above). In `kickoff`, carry on the same talk: ask its open question again (it is in brainstorm.json), without a fresh read of the code. |
 | `initiative: usage limit reset` | The account's usage limit reset: carry on. |
-| `initiative: restarted` | Your session was restarted after an exit or an Arc restart: re-read the initiative (`wsh effort show <effort> --brief`), the kickoff file, `wsh runs list` and `wsh agents list`, and carry on from what is live and what landed. |
+| `initiative: restarted` | Your session was restarted after an exit or an Arc restart: re-read the initiative (`wsh effort show <effort> --brief`), the kickoff file, `wsh runs list` and `wsh agents list`, and carry on from what is live and what landed; `stopped` starts nothing (above). |
 
 Anything else typed into your terminal is the user steering you: apply it from your next decision, and log it
 as a call on the chunk it concerns. Arc compacts your context at a chunk boundary when it runs low. A
@@ -317,7 +349,7 @@ call.
 
 ## Finishing
 
-When the done line (as moved) is met, and no run or worker of yours is live:
+When the done line (as moved) is met or the initiative is stopped, and no run or worker of yours is live:
 
 1. Read the whole initiative with `wsh effort show <effort>` (every chunk's note trail is your call log), and
    write the final report to a file: what landed (chunks and runs), the calls you made and why, how the done
@@ -329,7 +361,9 @@ When the done line (as moved) is met, and no run or worker of yours is live:
    initiative branch into main through Arc's land; on the main landing a done card. A refusal names the field
    and the entry (counted from 1): fix the file and run it again.
 
-Do not merge the initiative branch, archive the initiative or start anything after finishing; end your turn.
+Do not merge the initiative branch, archive the initiative or start anything after finishing; end your turn. When
+the user asks you for more work then, tell them to press Continue on the initiative, which takes a line saying what
+to do next: Arc refuses your starts until they do.
 
 ### The report data
 
@@ -362,5 +396,5 @@ Do not merge the initiative branch, archive the initiative or start anything aft
   most 6 per entry.
 - **Limits.** Every text is one line of at most 200 characters, and every list holds at most 20 entries. A field
   not shown here is refused. Leave out what you have nothing for; never guess a number.
-- **After `initiative: check-in: stop`** the done line may be unmet. Still list its clauses, and give each unmet
-  one `"reading": "not met: <why>"`.
+- **After a stop** the done line may be unmet. Still list its clauses, and give each unmet one
+  `"reading": "not met: <why>"`.

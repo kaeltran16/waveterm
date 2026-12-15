@@ -14,6 +14,8 @@ addresses all name one.
 
 An initiative can also run autonomously (New initiative's Autonomous approvals, or Hub's Run autonomously):
 Arc starts a conductor bound to it, which follows `arc:conductor` from a short kickoff to the final report.
+The user can pause and stop it at any time, and continue a stopped or finished one. The conductor owns its chunk
+list: an agent of a run on it lists what is left open in the run's report, and Arc refuses its `chunk add`.
 
 ## When to create
 

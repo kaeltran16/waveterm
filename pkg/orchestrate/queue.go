@@ -79,7 +79,7 @@ func RunFinishedWake(f *waveobj.FinalStage) string {
 // so the lead only judges which open issues are round work.
 const (
 	roundLeftLine   = "A round is left for the open issues that are round work:`wsh jarvis dag submit --round --plan <fix plan>`."
-	noRoundLeftLine = "No round is left: every open issue is an effort chunk."
+	noRoundLeftLine = "No round is left: every open issue is an effort chunk, or on an autonomous effort a line in your report alone."
 )
 
 // landBlockerLines go after the run-finished wake's outcome, one per thing the land would hold on now, each with

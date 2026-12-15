@@ -42,7 +42,9 @@ ends while its initiative is in `kickoff`, the server (`attachKickoffForm` in `p
 looks through `.superpowers/brainstorm/*/brainstorm.json` under the session's directory for files whose
 `kickoff.effort` is the initiative and sets `session:brainstorm` to the newest. The poller attaches it from
 that meta, as after a restart. A session's start is not a turn's end, and a file that does not parse is tried
-again at the next one.
+again at the next one. A conductor reopened while its initiative is in `kickoff`, or paused from it, gets the
+same file attached as its tab opens, since the new tab has had no turn's end yet: Reopen does this, and so does
+Resume on a kickoff whose tab was closed, which reopens that session.
 
 **Agents a run starts are left out.** `pkg/jarvis` sets `ARC_RUN_AGENT=1` in the environment of every
 agent an Arc run launches (`jarvis.RunAgentEnv`). The session-start context hook adds nothing for them,
