@@ -204,7 +204,7 @@ func blockTranscript(blockId string) string {
 // settleLocked sends an idle worker's owed notice, or raises it as an orphan when its parent's tab is gone, and stops
 // it, once no worker of its own and no background task it started still runs: a stopped worker would have no process
 // to receive their notices, and a stop kills its tasks. A worker with a plain job of its own running is parked: its
-// notice stays owed for the turn the job's line opens.
+// notice stays owed for the turn the job's line opens. A conductor's worker owes one for a turn the user opened too.
 func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 	delete(standingBy, blockId)
 	block, err := wstore.DBGet[*waveobj.Block](ctx, blockId)
@@ -212,7 +212,7 @@ func settleLocked(ctx context.Context, tab *waveobj.Tab, blockId string) {
 		logErr("loading worker block %s: %v", blockId, err)
 		return
 	}
-	if !block.Meta.GetBool(MetaNoticeOwed, false) || hasRunningChild(ctx, tab.OID) || jobRunning(ctx, tab.OID) {
+	if !noticeOwedLocked(ctx, tab, block) || hasRunningChild(ctx, tab.OID) || jobRunning(ctx, tab.OID) {
 		return
 	}
 	if backgroundTasksRunning(tab, block) {
@@ -240,16 +240,13 @@ func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 		}
 		return
 	}
-	outcome, notice := jarvis.WorkerEnd_Done, workerNotice(tab, exited)
+	outcome := jarvis.WorkerEnd_Done
 	if exited {
 		outcome = jarvis.WorkerEnd_Exited
 	}
 	endedLocked(ctx, tab, block, outcome)
-	switch {
-	case ConductorNotice != nil && ConductorNotice(ctx, parentTab.OID, notice):
-	case agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock):
-		deliverNotice(parentBlock, notice)
-	default:
+	canType := agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock)
+	if !sendNoticeLocked(ctx, tab, block, parentTab.OID, parentBlock, workerNotice(exited), canType) {
 		held := waveobj.MetaMapType{MetaNoticeHeld: true, metaNoticeExited: exited}
 		if _, err := wstore.UpdateObjectMeta(ctx, waveobj.MakeORef(waveobj.OType_Block, block.OID), held, false); err != nil {
 			logErr("holding the notice of worker %s: %v", tab.OID, err)
@@ -264,11 +261,11 @@ func notifyParentLocked(ctx context.Context, tab *waveobj.Tab, block *waveobj.Bl
 	}
 }
 
-func workerNotice(tab *waveobj.Tab, exited bool) string {
+func workerNotice(exited bool) func(workerName, workerTabId string, said []string) string {
 	if exited {
-		return agentmsg.WorkerExitNotice(tab.Name, tab.OID)
+		return agentmsg.WorkerExitNotice
 	}
-	return agentmsg.WorkerNotice(tab.Name, tab.OID)
+	return agentmsg.WorkerNotice
 }
 
 // endedLocked tells WorkerEnded that a conductor's worker settled with outcome; its answer is read only for one.
@@ -295,9 +292,13 @@ func deliverHeldLocked(ctx context.Context, parentTabId, parentBlock string) {
 			logErr("clearing the held notice of worker %s: %v", child.OID, err)
 			continue
 		}
-		notice := workerNotice(child, block.Meta.GetBool(metaNoticeExited, false))
-		if ConductorNotice == nil || !ConductorNotice(ctx, parentTabId, notice) {
-			deliverNotice(parentBlock, notice)
+		// the words this notice quotes may have opened the turn now running, whose end is still to tell of
+		userMidTurn := turnUnsettled(child.OID, blockId) && owesForUser(ctx, child, block)
+		sendNoticeLocked(ctx, child, block, parentTabId, parentBlock, workerNotice(block.Meta.GetBool(metaNoticeExited, false)), true)
+		if userMidTurn {
+			if err := SetNoticeOwed(ctx, blockId, true); err != nil {
+				logErr("recording the notice worker %s owes for the user's running turn: %v", child.OID, err)
+			}
 		}
 		if idleAndStoppable(child, block) {
 			if err := stopLocked(ctx, child.OID, false); err != nil {
@@ -399,7 +400,7 @@ func onAgentExit(ctx context.Context, tabId, blockId string) {
 	if err != nil || block == nil || block.Meta.GetString(waveobj.MetaKey_Controller, "") == "" {
 		return
 	}
-	if block.Meta.GetBool(MetaNoticeOwed, false) {
+	if noticeOwedLocked(ctx, tab, block) {
 		notifyParentLocked(ctx, tab, block, true)
 		return
 	}
@@ -472,15 +473,10 @@ func tellStandingByLocked(ctx context.Context, tab *waveobj.Tab) {
 	if parentGone(parentTab, parentId) {
 		return
 	}
-	notice := agentmsg.WorkerStandingByNotice(tab.Name, tab.OID)
-	switch {
-	case ConductorNotice != nil && ConductorNotice(ctx, parentTab.OID, notice):
-	case agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock):
-		deliverNotice(parentBlock, notice)
-	default:
-		return
+	canType := agentLive(parentTab.OID, parentBlock) && !promptOpen(parentTab.OID, parentBlock)
+	if sendNoticeLocked(ctx, tab, block, parentTab.OID, parentBlock, agentmsg.WorkerStandingByNotice, canType) {
+		standByTold[blockId] = true
 	}
-	standByTold[blockId] = true
 }
 
 func idleTooLong(ctx context.Context, tab *waveobj.Tab) bool {

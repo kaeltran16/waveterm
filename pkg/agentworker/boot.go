@@ -38,12 +38,17 @@ func resumeAtBoot(ctx context.Context, tab *waveobj.Tab) {
 		logErr("boot: loading worker block %s: %v", blockId, err)
 		return
 	}
+	owed := block.Meta.GetBool(MetaNoticeOwed, false)
 	if block.Meta.GetString(waveobj.MetaKey_Controller, "") != "" {
 		if err := jarvis.StopRunWorker(ctx, waveobj.MakeORef(waveobj.OType_Tab, tab.OID).String()); err != nil {
 			logErr("boot: disarming worker %s: %v", tab.OID, err)
 			return
 		}
-		if block.Meta.GetBool(MetaNoticeOwed, false) {
+		// still armed, so the restart cut off its turn; one the user opened on a conductor's worker owes a notice too
+		lifeMu.Lock()
+		owed = noticeOwedLocked(ctx, tab, block)
+		lifeMu.Unlock()
+		if owed {
 			err := ResumeWorker(ctx, tab.OID, jarvis.ResumeNudge)
 			if err == nil {
 				return
@@ -51,7 +56,7 @@ func resumeAtBoot(ctx context.Context, tab *waveobj.Tab) {
 			logErr("boot: resuming worker %s: %v", tab.OID, err)
 		}
 	}
-	if block.Meta.GetBool(MetaNoticeOwed, false) {
+	if owed {
 		raiseStoppedOrphan(ctx, tab, block)
 	}
 	if err := PublishStopped(ctx, block); err != nil {

@@ -349,7 +349,7 @@ func TestWorkerStandingByPastItsCacheTellsItsParentOnceAndMayBeClosed(t *testing
 	f.now = f.now.Add(time.Second)
 	sweepIdle(ctx)
 	sweepIdle(ctx)
-	want := []string{agentmsg.WorkerStandingByNotice("", workerTab)}
+	want := []string{agentmsg.WorkerStandingByNotice("", workerTab, nil)}
 	if got := f.deliveredTo(parentBlock); !slices.Equal(got, want) {
 		t.Fatalf("delivered %q, want the stand-by notice once", got)
 	}
@@ -382,7 +382,7 @@ func TestWorkerToldStandingByStillNotifiesWhenItsTaskEnds(t *testing.T) {
 	appendAnswer(t, transcript, f.now)
 	f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
 
-	want := []string{agentmsg.WorkerStandingByNotice("", workerTab), agentmsg.WorkerNotice("", workerTab)}
+	want := []string{agentmsg.WorkerStandingByNotice("", workerTab, nil), agentmsg.WorkerNotice("", workerTab, nil)}
 	if got := f.deliveredTo(parentBlock); !slices.Equal(got, want) || armed(t, workerBlock) {
 		t.Fatalf("delivered %q, armed %v: want the stand-by notice, then the usual one and the worker stopped", got, armed(t, workerBlock))
 	}
@@ -605,7 +605,7 @@ func TestNoticeForAParentThatTakesItIsNotHeld(t *testing.T) {
 			f.report(t, workerBlock, baseds.AgentState_Working, baseds.AgentHook_UserPromptSubmit)
 			f.report(t, workerBlock, baseds.AgentState_Idle, baseds.AgentHook_Stop)
 
-			if len(got) != 1 || got[0].parentTab != parentTab || got[0].notice != agentmsg.WorkerNotice("", workerTab) {
+			if len(got) != 1 || got[0].parentTab != parentTab || got[0].notice != agentmsg.WorkerNotice("", workerTab, nil) {
 				t.Fatalf("taken %+v, want the worker's notice once for its parent %s", got, parentTab)
 			}
 			if len(f.delivered) != 0 {
@@ -895,7 +895,7 @@ func TestWorkerExitingWithItsNoticeOwedEndsExited(t *testing.T) {
 			if !slices.Equal(heard, []string{c.outcome}) {
 				t.Errorf("heard %q, want %q", heard, c.outcome)
 			}
-			exitNotice := agentmsg.WorkerExitNotice("", workerTab)
+			exitNotice := agentmsg.WorkerExitNotice("", workerTab, nil)
 			switch c.parent {
 			case running:
 				if got := f.deliveredTo(parentBlock); !slices.Equal(got, []string{exitNotice}) {

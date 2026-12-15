@@ -23,11 +23,17 @@ type claudeAttachment struct {
 	CommandMode string          `json:"commandMode"`
 	Origin      *claudeOrigin   `json:"origin"`
 	Prompt      json.RawMessage `json:"prompt"`
+	Plugin      string          `json:"plugin"`
+	Content     json.RawMessage `json:"content"`
 }
 
 type claudeOrigin struct {
 	Kind string `json:"kind"`
+	Name string `json:"name"`
 }
+
+// arcPlugin is the claude mod Arc sends a session's texts through.
+const arcPlugin = "arc"
 
 // HumanPrompts returns the prompts submitted to a claude or pi session, oldest first, the one it was launched
 // with included. Claude also writes a user record for tool output and for its own notices (a skill body, a
@@ -64,6 +70,124 @@ func claudeHumanPrompts(lines []string) []HumanPrompt {
 		}
 	}
 	return out
+}
+
+// PromptsAndAnswers is HumanPrompts with the rest of what can be the user's words to a claude or pi session: their
+// answers to its ask tool, and the texts Arc handed it through its claude mod, which claude records as the plugin's and
+// not a person's. Those hold the user's own presses in the cockpit and lines Arc sends by itself alike, so the caller
+// tells them apart.
+func PromptsAndAnswers(path, runtime string) []HumanPrompt {
+	switch runtime {
+	case "claude":
+		return claudePromptsAndAnswers(readLines(path))
+	case "pi":
+		file, err := pisession.Read(path)
+		if err != nil {
+			return nil
+		}
+		return piTexts(file, func(e pisession.Entry) string {
+			if text := piTypedText(e); text != "" {
+				return text
+			}
+			return piAskAnswer(e)
+		})
+	}
+	return nil
+}
+
+func claudePromptsAndAnswers(lines []string) []HumanPrompt {
+	var out []HumanPrompt
+	for _, line := range lines {
+		if !strings.Contains(line, `"type":"user"`) && !strings.Contains(line, `"queued_command"`) && !strings.Contains(line, `"plugin_note"`) {
+			continue
+		}
+		var rec struct {
+			claudeLine
+			ToolUseResult json.RawMessage `json:"toolUseResult"`
+		}
+		if json.Unmarshal([]byte(line), &rec) != nil {
+			continue
+		}
+		text := claudePrompt(rec.claudeLine, true)
+		if text == "" && !rec.IsSidechain {
+			text = claudeAskAnswer(rec.ToolUseResult)
+		}
+		if text != "" && !agentmsg.IsAgentMessage(text) {
+			out = append(out, HumanPrompt{Ts: parseTs(rec.Timestamp), Text: text})
+		}
+	}
+	return out
+}
+
+// claudeAskAnswer is the user's answers in an AskUserQuestion result, in the questions' order, "" for any other tool's
+// result and for a question they declined.
+func claudeAskAnswer(result json.RawMessage) string {
+	var r struct {
+		Questions []struct {
+			Question string `json:"question"`
+		} `json:"questions"`
+		Answers     map[string]string `json:"answers"`
+		Annotations map[string]struct {
+			Notes string `json:"notes"`
+		} `json:"annotations"`
+	}
+	if json.Unmarshal(result, &r) != nil {
+		return ""
+	}
+	var parts []string
+	for _, q := range r.Questions {
+		parts = appendAnswer(parts, r.Answers[q.Question], r.Annotations[q.Question].Notes)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// piAskAnswer is the user's answers in an ask_user_question result, the tool the rpiv-ask-user-question package gives
+// pi, "" for any other entry and for a questionnaire they cancelled.
+func piAskAnswer(e pisession.Entry) string {
+	var m struct {
+		ToolName string          `json:"toolName"`
+		Details  json.RawMessage `json:"details"`
+	}
+	if len(e.Message) == 0 || json.Unmarshal(e.Message, &m) != nil || m.ToolName != piAskToolName {
+		return ""
+	}
+	var d struct {
+		Answers []struct {
+			Answer   string   `json:"answer"`
+			Selected []string `json:"selected"`
+			Notes    string   `json:"notes"`
+		} `json:"answers"`
+		Cancelled  bool   `json:"cancelled"`
+		GlobalNote string `json:"globalNote"`
+	}
+	if json.Unmarshal(m.Details, &d) != nil || d.Cancelled {
+		return ""
+	}
+	var parts []string
+	for _, a := range d.Answers {
+		answer := a.Answer
+		if answer == "" {
+			answer = strings.Join(a.Selected, ", ")
+		}
+		parts = appendAnswer(parts, answer, a.Notes)
+	}
+	parts = appendAnswer(parts, d.GlobalNote, "")
+	return strings.Join(parts, ", ")
+}
+
+const piAskToolName = "ask_user_question"
+
+// appendAnswer adds one question's answer with the note the user put on it; a question left blank adds nothing.
+func appendAnswer(parts []string, answer, notes string) []string {
+	switch {
+	case answer != "" && notes != "":
+		return append(parts, answer+" ("+notes+")")
+	case answer != "":
+		return append(parts, answer)
+	case notes != "":
+		return append(parts, notes)
+	}
+	return parts
 }
 
 // LastPromptTs is the transcript time (UnixMilli) of the last prompt a claude or pi session received, typed by a
@@ -111,6 +235,11 @@ func claudeTypedText(rec claudeLine) string {
 // claudeReceivedPrompt is the prompt text a record carries, typed by a person or sent by another agent (which is
 // typed into the session like one), "" when it carries none.
 func claudeReceivedPrompt(rec claudeLine) string {
+	return claudePrompt(rec, false)
+}
+
+// claudePrompt is claudeReceivedPrompt, with the texts Arc sent through its mod when viaArc.
+func claudePrompt(rec claudeLine, viaArc bool) string {
 	var raw json.RawMessage
 	var origin *claudeOrigin
 	switch {
@@ -121,10 +250,17 @@ func claudeReceivedPrompt(rec claudeLine) string {
 	// a message typed while the session is busy reaches the model mid-turn as this attachment, and never as a user record
 	case rec.Type == "attachment" && rec.Attachment.Type == "queued_command" && rec.Attachment.CommandMode == "prompt":
 		raw, origin = rec.Attachment.Prompt, rec.Attachment.Origin
+	// a text the mod joined to a running turn
+	case viaArc && rec.Type == "attachment" && rec.Attachment.Type == "plugin_note" && rec.Attachment.Plugin == arcPlugin:
+		var notes []string
+		if json.Unmarshal(rec.Attachment.Content, &notes) != nil {
+			return ""
+		}
+		return strings.TrimSpace(strings.Join(notes, "\n"))
 	default:
 		return ""
 	}
-	if origin != nil && origin.Kind != "human" {
+	if origin != nil && origin.Kind != "human" && !(viaArc && origin.Kind == "plugin" && origin.Name == arcPlugin) {
 		return ""
 	}
 	text := claudePromptText(raw)
@@ -178,13 +314,18 @@ func isClaudeNotice(text string) bool {
 }
 
 func piHumanPrompts(file *pisession.File) []HumanPrompt {
+	return piTexts(file, piTypedText)
+}
+
+// piTexts is what textOf finds in each entry of the session's active branch, oldest first.
+func piTexts(file *pisession.File, textOf func(pisession.Entry) string) []HumanPrompt {
 	branch, err := file.ActiveBranch()
 	if err != nil {
 		return nil
 	}
 	var out []HumanPrompt
 	for _, e := range branch {
-		if text := piTypedText(e); text != "" {
+		if text := textOf(e); text != "" {
 			out = append(out, HumanPrompt{Ts: parseTs(e.Timestamp), Text: text})
 		}
 	}
