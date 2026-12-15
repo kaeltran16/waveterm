@@ -2161,6 +2161,7 @@ async function dagPeekCardsAndKeys(h, ctx, rec) {
 }
 
 // F16 at 1000x700, then F4 and F26 at 1600x950
+const DAG_PEEK_EXIT_KINDS = ["worker-exit-unreported", "unknown"];
 const DAG_PEEK_SETUP_DETAIL = "setup: exit 1: npm ci found no package-lock.json";
 const dagPeekText = (sel) => `(${dagPeekCard(sel)}?.textContent ?? "").replace(/\\s+/g, " ")`;
 
@@ -2194,6 +2195,35 @@ async function dagPeekPhase3(h, ctx, rec) {
         "x. Q13: t-3, failed at Setup before any worker, shows its task-failed detail on the last failure row and reads Never dispatched · failed at setup",
         () => injected === "ok" && openedT3 && setup.detail && setup.session === "Never dispatched · failed at setup",
         { injected, openedT3, setup }
+    );
+
+    // a worker killed mid-work: what the engine stores for it, and what it stored before it had a name for that
+    const killed = {};
+    for (const [i, kind] of DAG_PEEK_EXIT_KINDS.entries()) {
+        await injectPageDag(h, ctx.runId, { tasks: { "t-3": { state: "failed", runid: "", lastfailurekind: kind } } });
+        await dagPeekPublish(h, ctx, [["task-failed", { taskid: "t-3", lastfailurekind: kind, attempts: i + 2 }, 0]]);
+        const rowText = `attempt ${i + 2} · its process exited`;
+        await polishWaitFor(h, `${dagPeekText(t3)}.includes(${JSON.stringify(rowText)})`, 4000);
+        killed[kind] = await h.ev(`(() => {
+            const card = ${dagPeekCard(t3)};
+            return {
+                row: ${dagPeekText(t3)}.includes("last failure: its process exited"),
+                session: (card?.querySelector('[data-dag-peek-session="Worker"]')?.textContent ?? "").trim(),
+                lifecycle: [...(card?.querySelectorAll("[data-dag-peek-lifecycle-row]") ?? [])].some((r) => r.textContent.includes(${JSON.stringify(rowText)})),
+                timeline: [...(${DAG_PEEK_RAIL}?.querySelectorAll('[data-timeline-task="t-3"]') ?? [])].some((r) => r.textContent.includes(${JSON.stringify(rowText)})),
+                raw: ${dagPeekText(t3)}.includes(${JSON.stringify(kind)}),
+            };
+        })()`);
+    }
+    await h.shot("cdp-shots/dag-peek-killed-words.png");
+    rec(
+        "x2. killed worker's failure words: t-3 failed as worker-exit-unreported, then as unknown, reads its process exited on its last failure row, its never-dispatched line, its Lifecycle and the timeline, and never the kind",
+        () =>
+            DAG_PEEK_EXIT_KINDS.every((kind) => {
+                const k = killed[kind];
+                return k.row && k.session === "Never dispatched · its process exited" && k.lifecycle && k.timeline && !k.raw;
+            }),
+        killed
     );
     await h.ev(dagPeekClickNode("t-3"));
     await polishWaitFor(h, `!${dagPeekCard(t3)}`, 3000);

@@ -58,7 +58,7 @@ import { useKeyboardSide } from "./panehost";
 import { terminalFullscreenAtom } from "./railstore";
 import { canRender, effectiveViewMode, pickerFlipAtom, transcriptLook, viewModeAtom } from "./renderedmode";
 import { RenderedView, useUnflipOnPrompt } from "./renderedview";
-import { isEndedWorkerId } from "./runlineage";
+import { endedRowRunId, isEndedWorkerId, leadAgentOf } from "./runlineage";
 import { focusSubagentAtom } from "./subagentsstore";
 import { SubagentView } from "./subagentview";
 import { handedOff, paneShape } from "./workspacemodel";
@@ -86,7 +86,12 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
     const focused =
         focusId != null ? (mountable.find((a) => a.id === focusId) ?? ended?.agent ?? stage?.agent) : undefined;
     const firstInTree = focusOrder.map((id) => agents.find((a) => a.id === id)).find((a) => a != null);
-    const agent = focused ?? firstInTree ?? agents[0] ?? terminals[0];
+    // a task started over or skipped from its ended worker's page takes that page away: its run's lead stands in, not
+    // whatever heads the tree
+    const lineage = useAtomValue(model.lineageAtom);
+    const endedRunId = focused == null ? endedRowRunId(focusId ?? "") : undefined;
+    const endedLead = endedRunId ? leadAgentOf(lineage, agents, endedRunId) : undefined;
+    const agent = focused ?? endedLead ?? firstInTree ?? agents[0] ?? terminals[0];
     const showSub = focusSub != null && focusSub.parentId === agent?.id;
     const brainstorm = useAtomValue(brainstormAtom(agent?.id ?? ""));
     // the brainstorm or canvas showing: Rendered's tab beside the transcript, or the Terminal view's center
@@ -142,7 +147,6 @@ export function AgentSurface({ model, tabId }: { model: AgentsViewModel; tabId: 
 
     // a row's first focus this session opens its tabs: a finished row's once its lineage places it, a conductor's
     // initiative once the efforts load
-    const lineage = useAtomValue(model.lineageAtom);
     const conducted = useAtomValue(conductorsAtom)[agent?.id ?? ""];
     const conductorEffort = conducted?.oref;
     const conductorHandedOff = handedOff(conducted);

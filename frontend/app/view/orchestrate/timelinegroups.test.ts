@@ -162,6 +162,13 @@ describe("snippetOf / eventDetail", () => {
     it("says the round of the final stage's end", () => {
         expect(snippetOf(ev(0, "final-ended", undefined, { round: 2, outcome: "passed" }))).toBe("round 2");
     });
+    it.each([
+        ["worker-exit-unreported", "attempt 1 · its process exited"],
+        ["unknown", "attempt 1 · its process exited"],
+        ["test-failed", "attempt 1 · test-failed"],
+    ])("says why a task failed: %s", (lastfailurekind, want) => {
+        expect(snippetOf(ev(0, "task-failed", "t-1", { attempts: 1, lastfailurekind }))).toBe(want);
+    });
     it("falls back to the first item with a snippet", () => {
         const g = groupEvents([ev(0, "task-spawned", "t", { worktreems: 1000 }), ev(1, "task-first-activity", "t")]);
         expect(groupSnippet(g[0])).toBe("worktree 1.0s · setup 0.0s · spawn 0.0s");

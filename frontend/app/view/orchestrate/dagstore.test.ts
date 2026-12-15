@@ -8,6 +8,7 @@ import {
     hoveredTaskAtom,
     mergeReadyIds,
     routeSourceLabel,
+    workerPageTask,
 } from "./dagstore";
 
 const group = {
@@ -203,6 +204,40 @@ describe("buildViewData for a failed review", () => {
         } as any;
         const { nodes } = buildViewData(reviewGroup, owner, harnesses, none);
         expect(nodes[0].actions).toEqual(["approve", "sendback", "retry", "skip", "escalate"]);
+    });
+});
+
+describe("workerPageTask", () => {
+    const IN_ANOTHER = "This task runs in another session.";
+    const own = { id: "t-1", runid: "r-1" };
+    it.each([
+        ["a failed task", { ...own, state: "failed" }, { actions: ["retry", "skip", "escalate"], moved: null }],
+        [
+            "a failed task already escalated once",
+            { ...own, state: "failed", escalations: 1 },
+            { actions: ["retry", "skip"], moved: null },
+        ],
+        ["a task the engine has not failed yet", { ...own, state: "running" }, { actions: [], moved: null }],
+        ["a done task, whose page is as it was", { ...own, state: "done" }, null],
+        ["a merged task, whose page is as it was", { ...own, state: "verifying", merged: true }, null],
+        ["a requeued task", { id: "t-1", state: "pending", runid: "" }, { actions: [], moved: IN_ANOTHER }],
+        ["another attempt", { id: "t-1", state: "failed", runid: "r-2" }, { actions: [], moved: IN_ANOTHER }],
+        [
+            "another attempt that finished",
+            { id: "t-1", state: "done", runid: "r-2" },
+            { actions: [], moved: "This task finished in another session." },
+        ],
+        [
+            "a skipped task, which runs nowhere",
+            { id: "t-1", state: "skipped", runid: "" },
+            { actions: [], moved: "This task was skipped." },
+        ],
+    ])("%s", (_name, task, want) => {
+        expect(workerPageTask({ ...group, tasks: [task] } as any, "t-1", "r-1")).toEqual(want);
+    });
+    it("offers nothing once the dag ended", () => {
+        const ended = { ...group, status: "cancelled", tasks: [{ ...own, state: "failed" }] } as any;
+        expect(workerPageTask(ended, "t-1", "r-1")).toEqual({ actions: [], moved: null });
     });
 });
 

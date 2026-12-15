@@ -2,13 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // What the Rendered view shows for an agent with no transcript yet: starting (with elapsed time and a peek at
-// its terminal) or exited before it started a session. Pure; unit-tested in notranscriptmodel.test.ts.
+// its terminal) or exited before it started a session. A run task's worker reads only as exited: its work may have
+// been under way, and its task's own actions are the way on, never a restart of the launch. Pure; unit-tested in notranscriptmodel.test.ts.
 
 import { PI_HARNESS } from "./picommands";
 import { fmtDuration } from "./runcompletion";
 import { runtimeMeta } from "./runtimemeta";
 
 export const PEEK_MAX_LINES = 6;
+
+export const WORKER_EXITED_TITLE = "Its process exited";
 
 // mirrors pkg/blockcontroller: Status_Done and startFailedExitCode
 const PROC_DONE = "done";
@@ -23,6 +26,7 @@ const EXIT_BANNERS = [
 
 export type NoTranscriptInput = {
     runtime?: string;
+    taskWorker?: boolean; // a run's task worker, whose page offers the task's actions
     status?: {
         shellprocstatus?: string;
         shellprocexitcode?: number;
@@ -41,7 +45,7 @@ export type NoTranscriptView = {
     elapsed: string | null;
     exit: string | null;
     after: string | null;
-    restartLabel: string;
+    restartLabel: string | null; // null: no restart
     peek: string[];
     peekLabel: string;
 };
@@ -66,14 +70,15 @@ export function noTranscriptView(input: NoTranscriptInput): NoTranscriptView {
     const start = status?.shellprocstartts;
     const end = status?.shellprocexitts;
     const peek = peekRows(input.screen);
+    const exitedTitle = input.taskWorker ? WORKER_EXITED_TITLE : `${name} exited before it started a session`;
     return {
         phase: exited ? "exited" : "starting",
         runtime,
-        title: exited ? `${name} exited before it started a session` : `Starting ${name}`,
+        title: exited ? exitedTitle : `Starting ${name}`,
         elapsed: !exited && start ? fmtDuration(now - start) : null,
         exit: !exited ? null : failed ? "failed to start" : `exit ${status?.shellprocexitcode ?? 0}`,
         after: exited && !failed && start && end ? `after ${fmtDuration(end - start)}` : null,
-        restartLabel: `Restart ${name}`,
+        restartLabel: input.taskWorker ? null : `Restart ${name}`,
         peek,
         peekLabel: peek.length === 1 ? "last line" : `last ${peek.length} lines`,
     };

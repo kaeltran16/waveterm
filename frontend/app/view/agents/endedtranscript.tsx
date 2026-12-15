@@ -8,12 +8,16 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { useAtomValue } from "jotai";
 import { useEffect } from "react";
+import { workerPageTask } from "../orchestrate/dagstore";
+import { processExited } from "../orchestrate/failurewords";
+import { TaskVerbs } from "../orchestrate/taskverbs";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { startTranscriptStream, stopTranscriptStream } from "./livetranscript";
 import { entriesAtomFor } from "./livetranscriptatoms";
 import { FileLinkContext } from "./markdownmessage";
 import { NarrationTimeline } from "./narrationtimeline";
+import { WORKER_EXITED_TITLE } from "./notranscriptmodel";
 import { TRANSCRIPT_COLUMN, useReplyFileLink } from "./renderedview";
 import { leadAgentOf } from "./runlineage";
 import { loadRunTranscriptPath, runTranscriptPathsAtom } from "./runlineagestore";
@@ -38,6 +42,10 @@ export function EndedTranscript({ model, agent }: { model: AgentsViewModel; agen
     const task = role?.kind === "worker" ? run?.dag?.tasks?.find((t) => t.id === role.taskId) : undefined;
     const childRunId = agent.runId;
     const channelId = run?.channelId;
+    // the task's own actions while it waits on one; a done task's page offers none
+    const page = task ? workerPageTask(run.dag, task.id, childRunId) : null;
+    // the kind outlives a retry, so it says why only while the task is failed
+    const exited = task?.state === "failed" && processExited(task.lastfailurekind);
     const lead = leadRunId ? leadAgentOf(lineage, agents, leadRunId) : undefined;
     // back to the run: its lead, leaving the rail as the user set it
     const toRun = () => {
@@ -79,6 +87,15 @@ export function EndedTranscript({ model, agent }: { model: AgentsViewModel; agen
                     </button>
                 ) : null}
             </div>
+            {task ? (
+                <TaskVerbs
+                    key={agent.id}
+                    task={{ channelid: channelId, runid: leadRunId, taskid: task.id }}
+                    actions={page?.actions ?? []}
+                    note={exited ? WORKER_EXITED_TITLE : undefined}
+                    className="mx-[22px] pt-2"
+                />
+            ) : null}
             <div className="relative min-h-0 flex-1">
                 <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto px-[22px] py-[12px]">
                     <div className={TRANSCRIPT_COLUMN}>
