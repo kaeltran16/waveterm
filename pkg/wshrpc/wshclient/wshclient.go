@@ -367,6 +367,12 @@ func CodeReviewWriteCommand(w *wshutil.WshRpc, data wshrpc.CommandCodeReviewWrit
 	return resp, err
 }
 
+// command "conductorclosecheck", wshserver.ConductorCloseCheckCommand
+func ConductorCloseCheckCommand(w *wshutil.WshRpc, data wshrpc.CommandConductorCloseCheckData, opts *wshrpc.RpcOpts) (*wshrpc.CommandConductorCloseCheckRtnData, error) {
+	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandConductorCloseCheckRtnData](w, "conductorclosecheck", data, opts)
+	return resp, err
+}
+
 // command "consult", wshserver.ConsultCommand
 func ConsultCommand(w *wshutil.WshRpc, data wshrpc.CommandConsultData, opts *wshrpc.RpcOpts) chan wshrpc.RespOrErrorUnion[wshrpc.ConsultChunk] {
 	return sendRpcRequestResponseStreamHelper[wshrpc.ConsultChunk](w, "consult", data, opts)
