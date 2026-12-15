@@ -11,7 +11,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { agentPage, closeTabs, focusAgent, makeTab, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import {
     arrangeHeldRun,
@@ -557,6 +557,56 @@ export default function (_kit) {
                 } catch (e) {
                     rec("stopped agents", false, String(e?.message ?? e));
                 }
+
+                // 10. W1-28: a lead-free run of the project, held by its plan reviewer's tab, beside an agent of it. The
+                // run, its reviewer's run and its dag are in the page alone; the channel is the project's own
+                const runTitle = `Print the version ${ctx.tag}`;
+                const [leadRun, reviewRun, dagId] = [randomUUID(), randomUUID(), randomUUID()];
+                const channels = (await h.rpc("getchannels", null))?.channels ?? [];
+                const channelId = channels.find((c) => c.name === ctx.project)?.oid;
+                const run = { otype: "run", version: 1, meta: {}, phases: [], runtime: "claude", status: "executing", channeloid: channelId, projectpath: ctx.dir, dagoref: dagId };
+                const objs = [
+                    { ...run, oid: leadRun, id: leadRun, mode: "orchestrator", goal: runTitle },
+                    { ...run, oid: reviewRun, id: reviewRun, mode: "quick", goal: "review the plan", stagerole: "plan-reviewer" },
+                    { otype: "dag", oid: dagId, id: dagId, version: 1, meta: {}, runid: leadRun, channelid: channelId, title: runTitle, tasks: [] },
+                ];
+                await agentPage(
+                    h,
+                    `for (const obj of ${JSON.stringify(objs)}) {
+                        WOS.updateWaveObject({ updatetype: "update", otype: obj.otype, oid: obj.oid, obj });
+                    }
+                    return true;`
+                );
+                const agent = { state: "idle", agent: "claude", task: "", idleSince: Date.now() };
+                await setRoster(h, [
+                    { ...agent, id: `tree-own-${ctx.tag}`, name: `own-${ctx.tag}`, project: ctx.project },
+                    { ...agent, id: `tree-rev-${ctx.tag}`, name: `rev-${ctx.tag}`, project: ctx.project, runId: reviewRun },
+                ]);
+                await focusAgent(h, `tree-own-${ctx.tag}`);
+                const grouped = await agentPage(
+                    h,
+                    `const tree = () => document.querySelector("[data-agent-tree]");
+                    const heads = () => [...(tree()?.querySelectorAll("span.uppercase.font-bold") ?? [])];
+                    const top = (el) => el?.getBoundingClientRect().top ?? null;
+                    const runRow = () => [...(tree()?.querySelectorAll('[data-tree-row]') ?? [])].find((r) => flat(r).includes(${JSON.stringify(runTitle)}));
+                    await until(() => runRow() != null, ${WAIT_MS});
+                    await nap(600);
+                    const groups = heads().map((s) => ({ name: flat(s), top: top(s) }));
+                    const run = top(runRow());
+                    const own = top(tree()?.querySelector('[data-tree-agent="tree-own-${ctx.tag}"]'));
+                    const over = (y) => groups.filter((g) => y != null && g.top < y).pop()?.name ?? null;
+                    return { groups: groups.map((g) => g.name), run: over(run), own: over(own) };`
+                );
+                await h.shot(SHOT(10, "one-group"));
+                rec(
+                    "10. a project named differently from its folder, with an agent and a lead-free run in it, has one group, under its name",
+                    channelId != null &&
+                        grouped.run === ctx.project &&
+                        grouped.own === ctx.project &&
+                        grouped.groups.filter((g) => g === ctx.project).length === 1 &&
+                        !grouped.groups.includes(basename(ctx.dir)),
+                    JSON.stringify({ ...grouped, project: ctx.project, folder: basename(ctx.dir) })
+                );
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest

@@ -11,17 +11,27 @@ import { formatAgeShort } from "@/app/view/agents/agentsviewmodel";
 import type { RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { runIndexAtom, runWaitAtom } from "@/app/view/agents/cockpitsessionstore";
 import { plural } from "@/app/view/agents/cockpitsurfacemodel";
-import { fmtClock } from "@/app/view/agents/runcompletion";
+import { datedChars, eventTime } from "@/app/view/agents/sessionstime";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Workflow } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from "react";
 import { briefingCursorAtom } from "./briefingstore";
 import { hubTimeline, ofInitiative, type HubTimeline, type PinnedLine, type TimelineEntry } from "./hubtimelinemodel";
 
 const TAB_PREFIX = "tab:";
 const SHORT_ID = 8;
+
+// the feed's time column, its width set once on the feed (timeColumn) in the column's own font, whose ch it counts
+const TIME_COL = "w-[var(--timeline-time)] flex-none font-mono text-[11px]";
+const CLOCK_COL = "56px";
+
+// a clock's width, or what the longest time needs once one carries its date
+function timeColumn(times: string[]): CSSProperties {
+    const chars = datedChars(times);
+    return { "--timeline-time": chars == null ? CLOCK_COL : `max(${CLOCK_COL}, ${chars}ch)` } as CSSProperties;
+}
 
 type Entry = TimelineEntry & { isNew?: true };
 type CardTone = "live" | "ok" | "held" | "failed" | "quiet";
@@ -223,7 +233,7 @@ function Row({ time, ts, mark, children }: { time: string; ts: number; mark: Rea
         <div className="flex items-start gap-2 py-[5px]">
             <span
                 title={new Date(ts).toLocaleString()}
-                className="w-14 flex-none pt-[3px] text-right font-mono text-[11px] text-muted"
+                className={cn(TIME_COL, "pt-[3px] text-right whitespace-nowrap text-muted")}
             >
                 {time}
             </span>
@@ -233,11 +243,11 @@ function Row({ time, ts, mark, children }: { time: string; ts: number; mark: Rea
     );
 }
 
-function LineEntry({ e, actions }: { e: Entry; actions: TimelineActions }) {
+function LineEntry({ e, time, actions }: { e: Entry; time: string; actions: TimelineActions }) {
     const line = lineOf(e)!;
     return (
         <Row
-            time={fmtClock(e.ts)}
+            time={time}
             ts={e.ts}
             mark={
                 <span
@@ -349,11 +359,11 @@ function cardOf(e: Entry, actions: TimelineActions, resumeHint: boolean): CardFa
     return null;
 }
 
-function CardEntry({ e, face }: { e: Entry; face: CardFace }) {
+function CardEntry({ e, time, face }: { e: Entry; time: string; face: CardFace }) {
     const tone = toneOf(face.state);
     return (
         <Row
-            time={fmtClock(e.ts)}
+            time={time}
             ts={e.ts}
             mark={
                 <span
@@ -409,7 +419,7 @@ function CardEntry({ e, face }: { e: Entry; face: CardFace }) {
 function Divider() {
     return (
         <div data-hub-timeline-divider className="flex items-center gap-2 py-[6px]">
-            <span className="w-14 flex-none" />
+            <span className={TIME_COL} />
             <span className="w-[19px] flex-none" />
             <span className="flex-none font-mono text-[10.5px] font-bold tracking-[.1em] text-accent-soft uppercase">
                 Since you last looked
@@ -424,11 +434,13 @@ function Divider() {
 export function TimelineFeed({
     effortId,
     timeline,
+    now,
     paused,
     actions,
 }: {
     effortId: string;
     timeline: HubTimeline;
+    now: number;
     // the initiative is paused now, so its newest pause points at the band's Resume
     paused: boolean;
     actions: TimelineActions;
@@ -450,11 +462,15 @@ export function TimelineFeed({
             </div>
         );
     }
+    const times = entries.map((e) => eventTime(e.ts, now));
     const newestPause = entries.findIndex((e) => e.kind === "paused" || e.kind === "resumed");
     const divideAt = timeline.fresh.length > 0 && timeline.seen.length > 0 ? timeline.fresh.length : -1;
     return (
-        <div data-hub-timeline className="relative flex flex-col">
-            <span aria-hidden className="absolute top-2 bottom-2 left-[73px] w-px bg-edge-mid" />
+        <div data-hub-timeline style={timeColumn(times)} className="relative flex flex-col">
+            <span
+                aria-hidden
+                className="absolute top-2 bottom-2 left-[calc(var(--timeline-time)+17px)] w-px bg-edge-mid font-mono text-[11px]"
+            />
             {entries.map((e, i) => {
                 const face = cardOf(e, actions, paused && i === newestPause && e.kind === "paused");
                 return (
@@ -467,7 +483,11 @@ export function TimelineFeed({
                         animate="animate"
                     >
                         {i === divideAt ? <Divider /> : null}
-                        {face != null ? <CardEntry e={e} face={face} /> : <LineEntry e={e} actions={actions} />}
+                        {face != null ? (
+                            <CardEntry e={e} time={times[i]} face={face} />
+                        ) : (
+                            <LineEntry e={e} time={times[i]} actions={actions} />
+                        )}
                     </motion.div>
                 );
             })}

@@ -7,6 +7,8 @@ mod init;
 mod commands;
 mod instancelock;
 mod paths;
+#[cfg(windows)]
+mod sessionlock;
 
 use init::InitState;
 use std::io::{BufRead, BufReader};
@@ -305,6 +307,10 @@ fn main() {
             #[cfg(all(debug_assertions, windows))]
             if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
                 show_behind_foreground(&win);
+            }
+            #[cfg(windows)]
+            if let Some(win) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                sessionlock::watch(&win);
             }
             if is_dev && std::env::var_os(paths::DEV_NO_GLOBAL_INSTALL_ENV).is_some() {
                 applog::log_line(

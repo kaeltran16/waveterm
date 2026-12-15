@@ -43,7 +43,9 @@ func TestChannelRowSchemaExists(t *testing.T) {
 
 // An expression index serves only a query that spells the same expression, so a drift in either one brings the
 // full scan back without any wrong answer to show for it.
-func TestStatusLookupsUseTheirIndex(t *testing.T) {
+func TestRowLookupsUseTheirIndex(t *testing.T) {
+	topLevel, topLevelArgs := newestChannelRunsQuery("ch-1", 0, RunListFilter{SkipStageRoles: []string{"judge"}, DagOwnerMode: "orchestrator"})
+	bounded, boundedArgs := newestChannelRunsQuery("ch-1", 5, RunListFilter{CreatedFrom: 1, CreatedTo: 2})
 	for _, tc := range []struct {
 		name  string
 		index string
@@ -54,6 +56,8 @@ func TestStatusLookupsUseTheirIndex(t *testing.T) {
 		{"runs by several statuses", "idx_run_status", runsWhereInQuery("status", 2), []any{"executing", "planning"}},
 		{"runs by land state", "idx_run_landstate", runsByLandStateQuery, []any{"held"}},
 		{"dags by status", "idx_dag_status", dagsByStatusQuery, []any{"running"}},
+		{"a channel's top-level runs", "idx_run_channeloid_createdts", topLevel, topLevelArgs},
+		{"a channel's newest runs in a window", "idx_run_channeloid_createdts", bounded, boundedArgs},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			steps, err := WithReadTxRtn(context.Background(), func(tx *TxWrap) ([]string, error) {
@@ -81,7 +85,7 @@ func TestStatusLookupsUseTheirIndex(t *testing.T) {
 	}
 }
 
-func TestStatusIndexMigrationAddsAndDropsOnlyItsIndexes(t *testing.T) {
+func TestIndexMigrationsAddAndDropOnlyTheirIndexes(t *testing.T) {
 	db, err := sqlx.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "migrate.db"))+"?mode=rwc")
 	if err != nil {
 		t.Fatal(err)
@@ -102,13 +106,21 @@ func TestStatusIndexMigrationAddsAndDropsOnlyItsIndexes(t *testing.T) {
 		}
 		return names
 	}
-	before, up, down := schemaAt(28), schemaAt(29), schemaAt(28)
-	added := slices.DeleteFunc(slices.Clone(up), func(name string) bool { return slices.Contains(before, name) })
-	if want := []string{"index idx_dag_status", "index idx_run_landstate", "index idx_run_status"}; !slices.Equal(added, want) {
-		t.Fatalf("the migration added %v, want %v", added, want)
-	}
-	if !slices.Equal(down, before) {
-		t.Fatalf("schema after the down migration = %v, want what it was before the up: %v", down, before)
+	for _, tc := range []struct {
+		version uint
+		want    []string
+	}{
+		{29, []string{"index idx_dag_status", "index idx_run_landstate", "index idx_run_status"}},
+		{30, []string{"index idx_run_channeloid_createdts"}},
+	} {
+		before, up, down := schemaAt(tc.version-1), schemaAt(tc.version), schemaAt(tc.version-1)
+		added := slices.DeleteFunc(slices.Clone(up), func(name string) bool { return slices.Contains(before, name) })
+		if !slices.Equal(added, tc.want) {
+			t.Errorf("migration %d added %v, want %v", tc.version, added, tc.want)
+		}
+		if !slices.Equal(down, before) {
+			t.Errorf("schema after down migration %d = %v, want what it was before the up: %v", tc.version, down, before)
+		}
 	}
 }
 

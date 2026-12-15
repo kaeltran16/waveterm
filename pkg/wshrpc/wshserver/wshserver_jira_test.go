@@ -372,7 +372,7 @@ func postEffort(t *testing.T) string {
 	}})
 }
 
-func seedFinishingRun(t *testing.T, effortOID, chunk string) {
+func seedFinishingRun(t *testing.T, effortOID, chunk string, edits ...func(*waveobj.Run)) {
 	t.Helper()
 	ctx := context.Background()
 	run := &waveobj.Run{
@@ -381,11 +381,49 @@ func seedFinishingRun(t *testing.T, effortOID, chunk string) {
 		Land:      &waveobj.RunLand{State: "landed", Commit: "3e91a0c55aa"},
 		EffortRef: &waveobj.RunEffortRef{EffortOID: effortOID, ChunkLabel: chunk},
 	}
+	for _, edit := range edits {
+		edit(run)
+	}
 	run.ID = run.OID
 	if err := wstore.DBInsert(ctx, run); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { wstore.DBDelete(context.Background(), waveobj.OType_Run, run.OID) })
+}
+
+// of two runs with the same time the first one written finishes the chunk, whatever their ids or created times;
+// a later run written just before the call replaces it
+func TestJiraFinishersTieAndFreshRun(t *testing.T) {
+	oid := postEffort(t)
+	seed := func(idPrefix, report string, createdTs, completedTs int64) {
+		seedFinishingRun(t, oid, "Build", func(r *waveobj.Run) {
+			r.OID, r.Report, r.CreatedTs, r.CompletedTs = idPrefix+r.OID, report, createdTs, completedTs
+		})
+	}
+	finisher := func() string {
+		t.Helper()
+		unchanged := sharedRunsUnchanged(t)
+		fin, err := jiraFinishers(context.Background(), oid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unchanged()
+		return fin["Build"].Report
+	}
+	for _, step := range []struct {
+		idPrefix, report       string
+		createdTs, completedTs int64
+		want                   string
+	}{
+		{"z-", "first", 15, 20, "first"},
+		{"a-", "tied", 10, 20, "first"},
+		{"m-", "newer", 10, 21, "newer"},
+	} {
+		seed(step.idPrefix, step.report, step.createdTs, step.completedTs)
+		if got := finisher(); got != step.want {
+			t.Fatalf("after run %q: finished by %q, want %q", step.report, got, step.want)
+		}
+	}
 }
 
 func TestJiraPostRecordsNotesAndLastPost(t *testing.T) {

@@ -8,11 +8,13 @@
 import { useChangeFlash } from "@/app/element/motionhooks";
 import { cardVariants, changeFlashClass, settleClass } from "@/app/element/motiontokens";
 import { cn } from "@/util/util";
+import { useAtom } from "jotai";
 import { CircleAlert, Shapes, Square } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, type KeyboardEvent } from "react";
 import { AgentChoiceList, RuntimeDot } from "./boardagentpicker";
-import { askTextAfter, type AgentChoice, type AskState, type TalkItem } from "./boardtalkmodel";
+import { askDraftAtom, settleAskDraft } from "./boarddrafts";
+import type { AgentChoice, AskState, TalkItem } from "./boardtalkmodel";
 
 export { RuntimeDot };
 
@@ -35,6 +37,7 @@ const REROUTE_LABEL = { agent: "Send to the agent", draw: "Draw instead" } as co
 const FROM_SEPARATOR = " · ";
 
 export interface BoardTalkProps {
+    boardId: string; // whose ask box keeps its typed text
     about: string; // the About chip's title: "the waveterm code", "claude · waveterm"
     items: TalkItem[];
     ask: AskState; // the ask box under the turns
@@ -340,15 +343,17 @@ function itemKey(item: TalkItem): string {
 }
 
 function AskBox({
+    boardId,
     ask,
     onAsk,
     onStop,
 }: {
+    boardId: string;
     ask: AskState;
     onAsk: (question: string) => Promise<boolean>;
     onStop: () => void;
 }) {
-    const [text, setText] = useState("");
+    const [text, setText] = useAtom(askDraftAtom(boardId));
     const id = useId();
     const empty = text.trim() === "";
     const send = () => {
@@ -356,7 +361,7 @@ function AskBox({
             return;
         }
         const asked = text.trim();
-        onAsk(asked).then((ok) => setText((cur) => askTextAfter(cur, asked, ok)));
+        onAsk(asked).then((ok) => settleAskDraft(boardId, asked, ok));
     };
     const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
         if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) {
@@ -521,7 +526,7 @@ export function BoardTalk(props: BoardTalkProps) {
                     </AnimatePresence>
                 </div>
             )}
-            <AskBox ask={ask} onAsk={props.onAsk} onStop={props.onStop} />
+            <AskBox boardId={props.boardId} ask={ask} onAsk={props.onAsk} onStop={props.onStop} />
         </aside>
     );
 }

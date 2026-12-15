@@ -3,7 +3,8 @@
 
 import { randomUUID } from "node:crypto";
 import { rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { addInitTreeRun, dropNamedProject, makeNamedProject } from "./named-project-fixture.mjs";
 import { archiveReads, holdArchiveRead, releaseArchiveRead, restoreArchiveRead, setPins } from "./sessions-page-fixtures.mjs";
 import { removeSessionsSearchFixtures, seedSessionsSearchRun, writeSessionsSearchFixtures } from "./sessions-search-fixtures.mjs";
 import { APP_MOD } from "./scenarios-shared.mjs";
@@ -11,7 +12,9 @@ import { APP_MOD } from "./scenarios-shared.mjs";
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 const LIST_PAGE = 60;
 const FEED_PAGE = 200;
-const COMPLETE_WAIT_MS = 120_000;
+const FIRST_LOAD_WAIT_MS = 60_000;
+// a fresh app indexes ~7000 transcripts in the background first: 1-2 min, over 6 on a busy machine
+const COMPLETE_WAIT_MS = 600_000;
 
 // an app module, imported from the URL the app loaded it from so the import is the app's instance
 const MOD = `
@@ -58,13 +61,56 @@ const remount = async (h) => {
     await nap(h, 600);
 };
 
+// picks a project in the app bar's switcher, as a click on its row does
+const pickProject = async (h, name) => {
+    await h.ev(`document.querySelector('[data-project-switcher="bar"]')?.click()`);
+    await nap(h, 400);
+    const picked = await h.ev(`(() => {
+        const row = document.querySelector('[data-project-option="' + CSS.escape(${JSON.stringify(name)}) + '"]');
+        row?.click();
+        return row != null;
+    })()`);
+    await nap(h, 400);
+    return picked;
+};
+
+// W1-34, W2-51: a project whose name is not its folder's name listed nothing while picked, and its runs in an
+// initiative's tree were filed under that tree's folder
+async function namedProjectStep(h, ctx) {
+    const fx = (ctx.fx = writeSessionsSearchFixtures());
+    const project = (ctx.project = { name: `verify-tally-${randomUUID().slice(0, 8)}`, cwd: fx.cwd });
+    await makeNamedProject(h, project);
+    ctx.runId = await addInitTreeRun(h, project, "verify sessions-list: a run of the project", (r) => ({ ...r, sessionid: fx.lead.id }));
+    const want = [...[fx.solo, fx.other, fx.worker, fx.check].map((s) => `claude:${s.id}`), `run:${ctx.runId}`].sort();
+    await remount(h);
+    const picked = await pickProject(h, project.name);
+    const read = () =>
+        h.ev(`({
+            cards: ${CARDS}.map((c) => ({ key: c.getAttribute('data-session-row'), text: c.textContent })),
+            empty: document.body.textContent.includes(${JSON.stringify(`No sessions in ${project.name}`)}),
+        })`);
+    const t0 = Date.now();
+    let s = await read();
+    while (s.cards.map((c) => c.key).sort().join() !== want.join() && Date.now() - t0 < SEARCH_WAIT_MS) {
+        await nap(h, 500);
+        s = await read();
+    }
+    await h.shot("cdp-shots/sessions-list-6-named-project.png");
+    const solos = s.cards.filter((c) => c.key.startsWith("claude:"));
+    return {
+        step: "6. a project named differently from its folder, picked in the switcher, lists its sessions and its run in an initiative's tree",
+        ok: picked && !s.empty && s.cards.map((c) => c.key).sort().join() === want.join() && solos.every((c) => c.text.includes(project.name)),
+        detail: JSON.stringify({ picked, folder: basename(fx.cwd), empty: s.empty, want, cards: s.cards }),
+    };
+}
+
 const sessionsList = {
     name: "sessions-list",
     surface: "sessions",
     async arrange() {
         return {};
     },
-    async assert(h) {
+    async assert(h, ctx) {
         const steps = [];
         const rec = (step, ok, detail) => steps.push({ step, ok, detail: typeof detail === "string" ? detail : JSON.stringify(detail) });
         const skip = (step, detail) => steps.push({ step, skip: true, detail });
@@ -74,10 +120,13 @@ const sessionsList = {
         await h.ev(`document.querySelector('[role="group"][aria-label="Status filter"] button')?.click()`);
         await remount(h);
 
-        // 1. the loading line, while the archive reads as incomplete
+        // 1. the loading line, while the archive reads as incomplete. Before its first answer the list is a skeleton
         const loading = await modEval(
             h,
             `
+            for (const t0 = Date.now(); globalStore.get(store.sessionsArchiveAtom) == null && Date.now() - t0 < ${FIRST_LOAD_WAIT_MS}; ) {
+                await new Promise((r) => setTimeout(r, 250));
+            }
             window.__sessionsListPriorIncomplete = globalStore.get(store.sessionsIncompleteAtom);
             globalStore.set(store.sessionsIncompleteAtom, true);
             await new Promise((r) => setTimeout(r, 300));
@@ -175,10 +224,16 @@ const sessionsList = {
             rec(`5. All activity renders all its events when it holds ${FEED_PAGE} or fewer`, feedOk, feed);
             skip("5b. scrolling All activity to the end renders more", `this machine holds ${feed.total} events; seed more than ${FEED_PAGE} to page`);
         }
+        steps.push(await namedProjectStep(h, ctx));
         return steps;
     },
     // step 1 restores the atom; this covers an assert that threw between setting and restoring it
-    async teardown(h) {
+    async teardown(h, ctx) {
+        if (ctx.project) {
+            await pickProject(h, "all");
+            await dropNamedProject(h, ctx.project);
+        }
+        removeSessionsSearchFixtures(ctx.fx);
         if (await h.ev(`window.__sessionsListPriorIncomplete !== undefined`)) {
             await modEval(h, RESTORE_INCOMPLETE);
         }
@@ -586,6 +641,9 @@ const pinGroups = (h) =>
             })),
         };
     }))()`);
+// never awaits the load: a held read settles only once released, and while the index is incomplete the surface's poll
+// asks for another re-run during every read, so the promise stays open though each read lands
+const startArchiveLoad = (h) => modEval(h, `store.loadSessionsArchive(); return true;`);
 const groupOf = (groups, key) => groups.find((g) => g.rows.some((r) => r.key === key))?.key ?? null;
 const inGroup = (groups, gkey, key) => !!groups.find((g) => g.key === gkey)?.rows.some((r) => r.key === key);
 
@@ -700,7 +758,7 @@ const sessionsPin = (kit) => ({
         let g0 = await pinGroups(h);
         const liveShows = (g) => !!live && g.find((x) => x.key === "live")?.rows.some((r) => r.key === live.key && r.pulse && r.text.includes("running"));
         while (!liveShows(g0) && Date.now() - t0 < LIVE_WAIT_MS) {
-            await modEval(h, `await store.loadSessionsArchive();`);
+            await startArchiveLoad(h);
             await nap(h, 1000);
             g0 = await pinGroups(h);
         }
@@ -834,8 +892,8 @@ const sessionsPin = (kit) => ({
         let pins9 = (await readPins(h)).pins;
         let sawBogus = pins9.includes(PIN_BOGUS);
         while (Date.now() - t9 < COMPLETE_WAIT_MS) {
-            await modEval(h, `await store.loadSessionsArchive();`);
-            await nap(h, 500);
+            await startArchiveLoad(h);
+            await nap(h, 1000);
             const complete = await modEval(h, `return !globalStore.get(store.sessionsIncompleteAtom) && !globalStore.get(store.sessionsErrorAtom);`);
             pins9 = (await readPins(h)).pins;
             sawBogus ||= pins9.includes(PIN_BOGUS);
@@ -851,8 +909,7 @@ const sessionsPin = (kit) => ({
         const before9b = (await readPins(h)).pins.filter((k) => k !== solo);
         await setPins(h, before9b);
         await holdArchiveRead(h, [solo]);
-        // a real load already in flight takes this call's place and reruns into the held stub
-        await modEval(h, `store.loadSessionsArchive(); return true;`);
+        await startArchiveLoad(h);
         const t9b = Date.now();
         let reads9b = await archiveReads(h);
         while (reads9b.length < 1 && Date.now() - t9b < LIVE_WAIT_MS) {
@@ -862,7 +919,7 @@ const sessionsPin = (kit) => ({
         const heldSent = reads9b[0] ?? null;
         await setPins(h, [...before9b, solo]);
         // as the palette's restore does: this call meets the in-flight load, which then runs once more
-        await modEval(h, `await store.loadSessionsArchive(); return true;`);
+        await startArchiveLoad(h);
         await releaseArchiveRead(h);
         while (reads9b.length < 2 && Date.now() - t9b < LIVE_WAIT_MS) {
             await nap(h, 200);

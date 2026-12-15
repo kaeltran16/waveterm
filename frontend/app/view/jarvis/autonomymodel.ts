@@ -36,13 +36,8 @@ const STATES: Record<string, { state: string; tone: LineTone; mark: AutonomyFace
 
 const NOTHING_STARTS = "nothing new starts";
 
-const hhmm = (ts: number | undefined) => {
-    if (!ts) {
-        return "";
-    }
-    const d = new Date(ts);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
+// "" for a time not kept
+const timeOf = (ts: number | undefined, now: number) => (ts ? eventTime(ts, now) : "");
 
 // the next time Arc wakes the conductor for a chunk, null when none is set
 export function nextWake(chunks: { status: string; wakets?: number }[]): number | null {
@@ -67,10 +62,10 @@ export function autonomyFace(
     const look = STATES[a.state] ?? { state: a.state, tone: "muted" as const, mark: null };
     if (a.state === "paused") {
         const text = i.finishing.length > 0 ? `${i.finishing.join(", ")} finishing; ${NOTHING_STARTS}` : NOTHING_STARTS;
-        return { ...look, who: "paused by you", when: hhmm(a.pausedts), text };
+        return { ...look, who: "paused by you", when: timeOf(a.pausedts, i.now), text };
     }
     if (a.state === "usage") {
-        const resets = hhmm(a.usageresetts);
+        const resets = timeOf(a.usageresetts, i.now);
         return { ...look, who: "usage limit", when: resets !== "" ? `resets ${resets}` : "", text: NOTHING_STARTS };
     }
     if (waiting(a)) {
@@ -211,11 +206,11 @@ export function autonomyBand(
                     tone: "muted",
                     mark: "paused",
                     text: pausedText(i.finishing),
-                    when: hhmm(a.pausedts),
+                    when: timeOf(a.pausedts, i.now),
                     controls: [{ label: "Resume", kind: "resume", primary: true }],
                 };
             case "usage": {
-                const resets = hhmm(a.usageresetts);
+                const resets = timeOf(a.usageresetts, i.now);
                 return {
                     tone: "muted",
                     mark: "paused",
@@ -335,7 +330,7 @@ export function addedChunks(e: Effort): Set<string> {
 // who works each chunk of an autonomous initiative: its newest run (with the live run's stage) or worker, its
 // owner (the conductor names a fork there), "added <time>" for one added after hand-off, "kickoff" for one done
 // before it. A chunk with none of these is absent; the map is empty outside the mode.
-export function chunkWorkers(e: Effort, stages: Map<string, string>): Map<string, ChunkWorker> {
+export function chunkWorkers(e: Effort, stages: Map<string, string>, now: number): Map<string, ChunkWorker> {
     const out = new Map<string, ChunkWorker>();
     const a = e.autonomy;
     if (a == null) {
@@ -345,7 +340,7 @@ export function chunkWorkers(e: Effort, stages: Map<string, string>): Map<string
     const added = eventTs(e, "chunk-added");
     const done = eventTs(e, "chunk-done");
     for (const c of e.chunks ?? []) {
-        const w = chunkWorker(c, { handoff, added: added.get(c.label), done: done.get(c.label), stages });
+        const w = chunkWorker(c, { handoff, added: added.get(c.label), done: done.get(c.label), stages, now });
         if (w != null) {
             out.set(c.label, w);
         }
@@ -355,7 +350,7 @@ export function chunkWorkers(e: Effort, stages: Map<string, string>): Map<string
 
 function chunkWorker(
     c: EffortChunk,
-    i: { handoff: number; added?: number; done?: number; stages: Map<string, string> }
+    i: { handoff: number; added?: number; done?: number; stages: Map<string, string>; now: number }
 ): ChunkWorker | null {
     if (c.status === "blocked") {
         return { text: "parked", tone: "warn" };
@@ -374,7 +369,7 @@ function chunkWorker(
         return { text: c.owner, tone: "muted" };
     }
     if (i.handoff > 0 && (i.added ?? 0) > i.handoff) {
-        return { text: `added ${hhmm(i.added)}`, tone: "muted" };
+        return { text: `added ${timeOf(i.added, i.now)}`, tone: "muted" };
     }
     if (i.handoff > 0 && c.status === "done" && i.done != null && i.done <= i.handoff) {
         return { text: "kickoff", tone: "muted" };

@@ -10,6 +10,7 @@
 //
 // It never draws a number. The nav badge owns the count; the avatar owns the kind (design §3).
 
+import { outOfSightAtom } from "@/app/cockpit/windowsight";
 import { atoms } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { wsLinkAtom } from "@/app/store/wslink";
@@ -329,11 +330,23 @@ export function PetView({ model }: { model: AgentsViewModel }) {
                 raf = requestAnimationFrame(frame);
             }
         };
-        raf = requestAnimationFrame(frame);
-
-        return () => {
+        const halt = () => {
             cancelAnimationFrame(raf);
             clearTimeout(sleep);
+        };
+        // nobody sees a frame drawn while the window is out of sight; the first one back draws what is true by then
+        const run = () => {
+            halt();
+            if (!globalStore.get(outOfSightAtom)) {
+                raf = requestAnimationFrame(frame);
+            }
+        };
+        const unsub = globalStore.sub(outOfSightAtom, run);
+        run();
+
+        return () => {
+            unsub();
+            halt();
             // the import may still be in flight; the flag is what stops it building a context into a canvas
             // this effect has already let go of
             dropped = true;

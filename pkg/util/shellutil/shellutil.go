@@ -8,12 +8,14 @@ import (
 	_ "embed"
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -226,29 +228,50 @@ func WaveshellLocalEnvVars(termType string) map[string]string {
 	return rtn
 }
 
+// EnvNameKey is the form of a variable's name to compare by: Windows names match in any case.
+func EnvNameKey(name string) string {
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+// UpdateCmdEnv sets envVars in the command's environment, leaving one entry for each; an empty value removes the
+// variable. Of two names in envVars that are one variable on Windows, the first in sort order wins (PATH over Path).
 func UpdateCmdEnv(cmd *exec.Cmd, envVars map[string]string) {
 	if len(envVars) == 0 {
 		return
+	}
+	var newNames []string
+	newVals := make(map[string]string)
+	for _, name := range slices.Sorted(maps.Keys(envVars)) {
+		nameKey := EnvNameKey(name)
+		if _, ok := newVals[nameKey]; ok {
+			continue
+		}
+		newVals[nameKey] = envVars[name]
+		newNames = append(newNames, name)
 	}
 	found := make(map[string]bool)
 	var newEnv []string
 	for _, envStr := range cmd.Env {
 		envKey := GetEnvStrKey(envStr)
-		newEnvVal, ok := envVars[envKey]
-		if ok {
-			found[envKey] = true
-			if newEnvVal != "" {
-				newEnv = append(newEnv, envKey+"="+newEnvVal)
-			}
-		} else {
+		nameKey := EnvNameKey(envKey)
+		newEnvVal, ok := newVals[nameKey]
+		if !ok {
 			newEnv = append(newEnv, envStr)
-		}
-	}
-	for envKey, envVal := range envVars {
-		if found[envKey] {
 			continue
 		}
-		newEnv = append(newEnv, envKey+"="+envVal)
+		if !found[nameKey] && newEnvVal != "" {
+			newEnv = append(newEnv, envKey+"="+newEnvVal)
+		}
+		found[nameKey] = true
+	}
+	for _, name := range newNames {
+		if found[EnvNameKey(name)] {
+			continue
+		}
+		newEnv = append(newEnv, name+"="+envVars[name])
 	}
 	cmd.Env = newEnv
 }

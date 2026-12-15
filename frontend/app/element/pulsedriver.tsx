@@ -9,7 +9,11 @@
 //
 // Each dot's phase starts when the driver first sees it, as a CSS animation's starts at mount; a dot that
 // stops pulsing gets its own opacity back and restarts from the top if it pulses again.
+//
+// It stops while the window is out of sight (windowsight.ts) and catches up with the dots on return.
 
+import { outOfSightAtom } from "@/app/cockpit/windowsight";
+import { globalStore } from "@/app/store/jotaiStore";
 import { useEffect } from "react";
 import { PULSES, pulseValue, type PulseSpec, type TurnSpec } from "./pulse";
 
@@ -76,8 +80,18 @@ export function PulseDriver() {
             active = next;
         };
 
-        const timer = setInterval(tick, PULSE_FRAME_MS);
+        let timer: ReturnType<typeof setInterval> | undefined;
+        const run = () => {
+            clearInterval(timer);
+            if (!globalStore.get(outOfSightAtom)) {
+                tick();
+                timer = setInterval(tick, PULSE_FRAME_MS);
+            }
+        };
+        const unsub = globalStore.sub(outOfSightAtom, run);
+        run();
         return () => {
+            unsub();
             clearInterval(timer);
             active.forEach(release);
         };

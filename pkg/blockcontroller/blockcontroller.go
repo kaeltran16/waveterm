@@ -353,8 +353,8 @@ func GetBlockControllerRuntimeStatus(blockId string) *BlockControllerRuntimeStat
 	return controller.GetRuntimeStatus()
 }
 
-// GetBlockControllerPid is the OS pid of a block's local shell process, or 0 when there is none to read
-// (remote and wsl blocks, or a block that has not started).
+// GetBlockControllerPid is the OS pid of a block's local root process (its shell, or the program it started
+// without one), or 0 when there is none to read (remote and wsl blocks, or a block that has not started).
 func GetBlockControllerPid(blockId string) int {
 	sc, ok := getController(blockId).(*ShellController)
 	if !ok || sc == nil {

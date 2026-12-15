@@ -251,8 +251,9 @@ func makeWorkerBlockMeta(spec RunWorkerSpec, cwd string, keepOnExit bool) waveob
 }
 
 // maxInlinePromptBytes is the largest prompt passed on the worker's command line. Windows caps a whole
-// command line at 32,767 UTF-16 units and the pwsh wrapper escapes every quote, so a prompt can nearly
-// double; half the cap always fits. UTF-8 bytes never undercount UTF-16 units.
+// command line at 32,767 UTF-16 units, and every quote is escaped on it: by the pwsh wrapper of a runtime whose
+// launcher is a script (pi), or of an .exe that did not start by itself, and by the argument quoting of one that did.
+// A prompt can nearly double; half the cap always fits. UTF-8 bytes never undercount UTF-16 units.
 const maxInlinePromptBytes = 16 * 1024
 
 // promptFileDir holds the prompts too long for a command line. Resolved per call because the data dir is

@@ -696,12 +696,6 @@ export class RpcApiType {
         return client.wshRpcCall("getchannelrunchanges", data, opts);
     }
 
-    // command "getchannelruns" [call]
-    GetChannelRunsCommand(client: WshClient, data: CommandGetChannelRunsData, opts?: RpcOpts): Promise<CommandGetChannelRunsRtnData> {
-        if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getchannelruns", data, opts);
-        return client.wshRpcCall("getchannelruns", data, opts);
-    }
-
     // command "getchannels" [call]
     GetChannelsCommand(client: WshClient, opts?: RpcOpts): Promise<CommandGetChannelsRtnData> {
         if (this.mockClient) return this.mockClient.mockWshRpcCall(client, "getchannels", null, opts);

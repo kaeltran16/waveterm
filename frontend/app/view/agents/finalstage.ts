@@ -9,8 +9,9 @@ import { emptyRoundText, stageHasShots } from "@/app/view/jarvis/finalshotsmodel
 import type { LocalImageStatus } from "@/app/view/jarvis/localimage";
 import type { AgentVM } from "./agentsviewmodel";
 import { shortModel } from "./modelname";
-import { fmtClock, fmtDuration, holdParts, type GateHold } from "./runcompletion";
+import { fmtDuration, holdParts, type GateHold } from "./runcompletion";
 import { detailOf } from "./runtimeline";
+import { eventTime } from "./sessionstime";
 import { isTestCommand, parseTestOutput, type TestSummary } from "./testoutput";
 
 // review: a fast-track stage's end review, beside the commands
@@ -843,7 +844,7 @@ export function finalTabView(
     const meta = joinDot([
         max ? `round ${round} of ${max}` : `round ${round}`,
         time == null ? undefined : fmtDuration(time),
-        start ? fmtClock(start) : undefined,
+        start ? eventTime(start, now) : undefined,
         failed && stage.commit ? `commit ${stage.commit.slice(0, SHORT_COMMIT)}` : undefined,
     ]);
     const verifier = verifierOf(stage, steps, input);

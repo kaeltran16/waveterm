@@ -567,11 +567,11 @@ describe("runView members", () => {
         expect(v.ask).toBeUndefined();
     });
 
-    it("takes the project from the run's path, else the lead's, else nothing", () => {
+    it("takes the project the run was resolved to, else the lead's, else nothing", () => {
         const w = mk({ id: "w", runid: "r1", role: "worker", taskid: "t-1", projectname: "workerproj" });
         const named = [lead({ projectname: "leadproj" })];
-        expect(viewOf(named, { run: { projectpath: "C:\\code\\arc" } as Run }).project).toBe("arc");
-        expect(viewOf(named, { run: {} as Run }).project).toBe("leadproj");
+        expect(viewOf(named, { project: "tally" }).project).toBe("tally");
+        expect(viewOf(named, { project: "" }).project).toBe("leadproj");
         expect(viewOf(named).project).toBe("leadproj");
         expect(viewOf([w]).project).toBe("");
     });

@@ -324,7 +324,13 @@ describe("a run lead's tile", () => {
     const lineage = (r: Run, dag?: Partial<TaskGroup>): Lineage => ({
         roles: { lead: { kind: "lead", runId: LEAD }, worker: { kind: "worker", leadRunId: LEAD, taskId: "t-1" } },
         runs: {
-            [LEAD]: runInfoOf(LEAD, r, dag && ({ id: DAG, runid: LEAD, tasks: [], ...dag } as TaskGroup), undefined),
+            [LEAD]: runInfoOf(
+                LEAD,
+                r,
+                dag && ({ id: DAG, runid: LEAD, tasks: [], ...dag } as TaskGroup),
+                undefined,
+                ""
+            ),
         },
     });
 
@@ -368,7 +374,7 @@ describe("a stopped agent's tile", () => {
         const { model, setLineage } = fakeModel([a]);
         setLineage({
             roles: role ? { own: role } : {},
-            runs: role ? { [r.id]: runInfoOf(r.id, r, undefined, undefined) } : {},
+            runs: role ? { [r.id]: runInfoOf(r.id, r, undefined, undefined, "") } : {},
         });
         stepCockpit(model);
         return globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id);

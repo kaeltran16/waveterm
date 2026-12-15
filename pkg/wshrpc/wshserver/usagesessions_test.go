@@ -189,6 +189,55 @@ func TestUsageSessionsBrainstormSession(t *testing.T) {
 	}
 }
 
+// an initiative's tree lies outside the repo, so once it is removed only the run's channel says whose work it was
+func TestUsageSessionsRunInAnInitiativeTreeThatIsGone(t *testing.T) {
+	ctx := context.Background()
+	repo := filepath.Join(t.TempDir(), "repo")
+	gone := filepath.Join(t.TempDir(), "arc-wt", "init-5b9a027d")
+	quick := waveobj.Run{Mode: "quick"}
+	judge := waveobj.Run{Mode: "quick", StageRole: jarvis.UsageRole_BrainstormJudge}
+	cases := []struct {
+		name        string
+		run         waveobj.Run
+		channelPath string
+		channelGone bool
+		want        string
+		wantName    string
+	}{
+		{"a run", quick, repo, false, repo, "initiative-project"},
+		{"a brainstorm judge", judge, repo, false, repo, "initiative-project"},
+		{"a child whose dag is gone", waveobj.Run{DagORef: uuid.NewString(), TaskId: "t-1"}, repo, false, repo, "initiative-project"},
+		{"a run whose channel is gone", quick, repo, true, gone, ""},
+		{"a judge whose channel is gone", judge, repo, true, gone, ""},
+		{"a run whose channel has no path", quick, "", false, gone, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ch, err := wstore.CreateChannel(ctx, "initiative-project", c.channelPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := wstore.DeleteChannel(ctx, ch.OID); err != nil {
+					t.Error(err)
+				}
+			})
+			c.run.ProjectPath, c.run.SessionId = gone, uuid.NewString()
+			run := seedUsageRun(t, ch.OID, c.run)
+			if c.channelGone {
+				// the channel's row alone: DeleteChannel takes its runs with it
+				if err := wstore.DBDelete(ctx, waveobj.OType_Channel, ch.OID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got := usageSessionsOf(t, usagestats.SessionMeta{Harness: "claude", Session: run.SessionId, Cwd: gone})[0]
+			if got.Project != c.want || got.ProjectName != c.wantName {
+				t.Fatalf("got project %q named %q, want %q named %q", got.Project, got.ProjectName, c.want, c.wantName)
+			}
+		})
+	}
+}
+
 func TestUsageSessionsConsultSession(t *testing.T) {
 	consult := uuid.NewString()
 	run := seedUsageRun(t, "", waveobj.Run{

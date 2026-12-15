@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 )
 
 // a var only so the package's tests can widen it (TestMain); production never changes it
@@ -41,7 +43,7 @@ type Changes struct {
 }
 
 func run(ctx context.Context, cwd string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", cwd}, args...)...)
 	out, err := cmd.Output()
 	return string(out), err
 }
@@ -670,7 +672,7 @@ func ListBranches(ctx context.Context, repoPath string, includeRemotes bool) ([]
 
 // runErr is like run but captures stderr into the error (for write operations where the cause matters).
 func runErr(ctx context.Context, cwd string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", cwd}, args...)...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))

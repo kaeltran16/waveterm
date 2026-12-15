@@ -42,6 +42,17 @@ export function projectLabel(cwd: string, projects: Record<string, { path?: stri
     return registeredProjectFor(cwd, projects) || leaf(cwd);
 }
 
+// The project a run belongs to: its channel's. The run's own path can be an engine tree outside every project, one
+// already removed, so it only stands in while the channel is not loaded. wavesrv names a session's project by the
+// same rule (projectNames in pkg/wshrpc/wshserver/sessionruns.go).
+export function runProject(
+    run: Pick<Run, "projectpath"> | undefined,
+    channelPath: string | undefined,
+    projects: Record<string, { path?: string }>
+): string {
+    return projectLabel(channelPath || run?.projectpath || "", projects);
+}
+
 // The one name a channel is allowed to show. A channel is storage for "work in this project", so what a
 // user reads is the project registered at its path — never the channel's own `name`, which is free text a
 // pre-collapse channel could have set to anything. The fallbacks are for channels the registry cannot

@@ -26,7 +26,9 @@ export type ReportItem = {
     dim: boolean;
 };
 export type ReportSection = { heading: string; count: string; items: ReportItem[] };
-export type RunReport = { title: string; lead: string; sections: ReportSection[] };
+// sections is null when some line fits neither the title, the lead nor a section's list: the report then reads as
+// markdown, since the structured view would drop that line
+export type RunReport = { title: string; lead: string; sections: ReportSection[] | null };
 
 type Kind = "landed" | "verified" | "answered" | "forwarded" | "live" | "other";
 
@@ -80,6 +82,9 @@ function item(raw: string, kind: Kind): ReportItem {
     return { text, hash, tag, dot, dim };
 }
 
+// a line that opens a markdown block: a list item, a heading, a table row or a code fence
+const BLOCK = /^(?:(?:[-*+]|\d+[.)]|#{1,6})\s|\||```|~~~)/;
+
 export function parseRunReport(md: string): RunReport | null {
     if (md.trim() === "") {
         return null;
@@ -87,20 +92,33 @@ export function parseRunReport(md: string): RunReport | null {
     const out: RunReport = { title: "", lead: "", sections: [] };
     let sec: { heading: string; raw: string[] } | null = null;
     const secs: { heading: string; raw: string[] }[] = [];
+    let fits = true;
     for (const rawLine of md.split("\n")) {
         const l = rawLine.trimEnd();
-        if (/^# /.test(l)) {
+        const text = l.trim();
+        // an empty bullet holds nothing to show
+        if (text === "" || text === "-") {
+            continue;
+        }
+        if (/^# /.test(l) && out.title === "") {
             out.title = l.slice(2).trim();
         } else if (/^## /.test(l)) {
             sec = { heading: l.slice(3).trim(), raw: [] };
             secs.push(sec);
         } else if (/^- /.test(l) && sec != null) {
             sec.raw.push(l.slice(2).trim());
-        } else if (/^\s+\S/.test(l) && sec != null && sec.raw.length > 0) {
-            sec.raw[sec.raw.length - 1] += " " + l.trim();
-        } else if (l.trim() !== "" && sec == null && out.lead === "") {
-            out.lead = l.trim();
+        } else if (BLOCK.test(text)) {
+            fits = false;
+        } else if (/^\s/.test(l) && sec != null && sec.raw.length > 0) {
+            sec.raw[sec.raw.length - 1] += " " + text;
+        } else if (sec == null && out.lead === "") {
+            out.lead = text;
+        } else {
+            fits = false;
         }
+    }
+    if (!fits) {
+        return { ...out, sections: null };
     }
     out.sections = secs.map((s) => {
         const kind = kindOf(s.heading);

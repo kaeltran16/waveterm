@@ -2526,7 +2526,7 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
                 if (project == null || projectComments(globalStore.get(codeReviewsAtom), project.path).length === 0) {
                     return false; // no review to send, and so no toolbar to open it in
                 }
-                globalStore.set(codeReviewSendOpenAtom, true);
+                globalStore.set(codeReviewSendOpenAtom, (open) => !open);
             },
         },
         {

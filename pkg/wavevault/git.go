@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 )
 
 const (
@@ -37,7 +39,7 @@ var syncGitEnv = []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"}
 // (ssh, git-remote-https) can hold the output pipe open long past it, so without it the pipe, not the
 // timeout, bounds the call, often with the vault lock held.
 func gitCommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", dir}, args...)...)
 	cmd.WaitDelay = gitWaitDelay
 	return cmd
 }
@@ -75,7 +77,7 @@ func runGitSync(ctx context.Context, dir string, timeout time.Duration, indexLoc
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := gitCommand(ctx, dir, args...)
-	cmd.Env = append(os.Environ(), syncGitEnv...)
+	cmd.Env = append(cmd.Environ(), syncGitEnv...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	start := time.Now()

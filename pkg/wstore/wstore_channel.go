@@ -286,12 +286,22 @@ type RunListFilter struct {
 	// parentleadoref), and an engine task's worker or reviewer (it carries its parent's dagoref, though only a run
 	// in this mode owns a dag)
 	DagOwnerMode string
+	// the runs created before CreatedFrom or after CreatedTo; 0 = open
+	CreatedFrom int64
+	CreatedTo   int64
 }
 
 // GetNewestChannelRuns returns up to limit (0 = every one) of the channel's runs, newest first, leaving out the
 // runs filter names. The filter runs in SQL before the limit, so a channel whose rows are mostly task workers still
-// yields limit runs, and only the returned rows are decoded. Pure read (read pool).
+// yields limit runs. The runs are shared, not copies (see selectShared).
 func GetNewestChannelRuns(ctx context.Context, channelId string, limit int, filter RunListFilter) ([]*waveobj.Run, error) {
+	query, args := newestChannelRunsQuery(channelId, limit, filter)
+	return selectShared[*waveobj.Run](ctx, query, args...)
+}
+
+// newestChannelRunsQuery spells every expression as idx_run_channeloid_createdts does, so the filter reads the index and
+// not the rows' data.
+func newestChannelRunsQuery(channelId string, limit int, filter RunListFilter) (string, []any) {
 	where := `json_extract(data, '$.channeloid') = ?`
 	args := []any{channelId}
 	if len(filter.SkipStageRoles) > 0 {
@@ -306,12 +316,20 @@ func GetNewestChannelRuns(ctx context.Context, channelId string, limit int, filt
 			AND (coalesce(json_extract(data, '$.dagoref'), '') = '' OR coalesce(json_extract(data, '$.mode'), '') = ?)`
 		args = append(args, filter.DagOwnerMode)
 	}
+	if filter.CreatedFrom > 0 {
+		where += ` AND json_extract(data, '$.createdts') >= ?`
+		args = append(args, filter.CreatedFrom)
+	}
+	if filter.CreatedTo > 0 {
+		where += ` AND json_extract(data, '$.createdts') <= ?`
+		args = append(args, filter.CreatedTo)
+	}
 	if limit <= 0 {
 		limit = -1 // sqlite: no limit
 	}
 	args = append(args, limit)
-	return selectRuns(ctx, `SELECT oid, version, data FROM db_run WHERE `+where+`
-		ORDER BY json_extract(data, '$.createdts') DESC LIMIT ?`, args...)
+	return `SELECT oid, version FROM db_run WHERE ` + where + `
+		ORDER BY json_extract(data, '$.createdts') DESC LIMIT ?`, args
 }
 
 // GetChannelsShared is GetChannels for a caller that only reads: the channels are shared, not copies

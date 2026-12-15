@@ -37,6 +37,8 @@ const NAME = "agent-rendered";
 const KEYPROBE = fileURLToPath(new URL("./fixtures/keyprobe.mjs", import.meta.url));
 const MODEL_ID = "claude-opus-5-5";
 const WAIT_MS = 10_000;
+// a reloaded page reads the live roster back after it has booted, late on a loaded machine
+const ROSTER_WAIT_MS = 30_000;
 const PROBE_BOOT_MS = 20_000;
 const PROBE_SETTLE_MS = 1_000;
 const PROBE_WAIT_MS = 5_000;
@@ -90,6 +92,7 @@ if (!fs.existsSync(marker)) {
 const EXIT_BANNER = /^(process finished with exit code|\[command exited|\[shell terminated)/;
 // a remounted terminal resyncs its controller when it first lays out; the exited step lets that land before it reads
 const RESYNC_SETTLE_MS = 1_000;
+const STATUS_POLL_MS = 250;
 
 // keys as the probe logs them: one hex chunk per line
 const SHIFT_TAB = "1b5b5a";
@@ -492,8 +495,8 @@ const pasteOnComposer = (name) => `(() => {
 })()`;
 
 // an agent:status as the hook publishes it: a state (the frontend ignores a state-less one) and a ts later than every
-// earlier one, or the server drops it as stale
-async function publishStatus(h, ctx, blockId, fields) {
+// earlier one, or the server drops it as stale. persist: 1 retains it, as the hook's is, so a reloaded page lists the agent
+async function publishStatus(h, ctx, blockId, fields, persist) {
     const ts = Math.max(Date.now(), (ctx.lastTs ?? 0) + 1);
     ctx.lastTs = ts;
     const oref = `block:${blockId}`;
@@ -501,6 +504,7 @@ async function publishStatus(h, ctx, blockId, fields) {
         event: "agent:status",
         scopes: [oref],
         data: { oref, agent: "claude", ts, ...fields },
+        ...(persist ? { persist } : {}),
     });
     return ts;
 }
@@ -583,7 +587,8 @@ export default function (_kit) {
                     await h.goto("agent");
                     // a new tab's block comes with a shell controller and setmeta merges, so A drops it by name: with no
                     // controller every key sent to A fails
-                    const a = await makeTab(h, ctx, { label: `rendered-a-${tag}`, blockMeta: { view: "term", controller: null } });
+                    ctx.aName = `rendered-a-${tag}`;
+                    const a = await makeTab(h, ctx, { label: ctx.aName, blockMeta: { view: "term", controller: null } });
                     // the cwd is ~, not the temp dir, which the probe would keep locked past teardown. An agent
                     // session's block is deleted 2s after its process exits unless it keeps on exit
                     const p = await makeTab(h, ctx, {
@@ -852,6 +857,13 @@ export default function (_kit) {
                         `const { getControllerStatusAtom } = await mod("app/view/agents/agentcontrollerstore.ts");
                         return globalStore.get(getControllerStatusAtom(${JSON.stringify(blockId)})) ?? null;`
                     );
+                // the last status read: `want`, or whatever the block held when the wait ran out
+                const waitBlockStatus = async (blockId, want) => {
+                    for (const start = Date.now(); ; await sleep(STATUS_POLL_MS)) {
+                        const status = await blockStatus(blockId);
+                        if (status?.shellprocstatus === want || Date.now() - start >= WAIT_MS) return status;
+                    }
+                };
                 // the empty state's Show terminal opens the terminal; Rendered brings the view back
                 const showTerminalOpens = async (id, sel) => {
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector(${JSON.stringify(sel)}); b?.click(); return b != null; })()`);
@@ -938,7 +950,8 @@ export default function (_kit) {
                     const rows = (seen?.peekRows ?? []).map((r) => r.trim()).filter(Boolean);
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector("[data-no-transcript-restart]"); b?.click(); return b != null; })()`);
                     const back = await wait(`(${emptySeen})?.phase === "starting"`);
-                    const restartedStatus = await blockStatus(ctx.xBlock);
+                    // the view leaves "exited" while the block still reads "init"
+                    const restartedStatus = await waitBlockStatus(ctx.xBlock, "running");
                     const after = await h.ev(emptySeen);
                     await h.shot(SHOT(3, "empty-restarted"));
                     const ok =
@@ -1156,7 +1169,7 @@ export default function (_kit) {
                     );
                 };
                 const ASK = `${RV}?.querySelector("[data-rendered-ask]")`;
-                await step("rendered: Asking — the card sits in the column under Needs your input; 2 answers it; a typed line would answer it, so Send stays live and names what it answers", async () => {
+                await step("rendered: Asking — the card sits in the column under Needs your input; 1 marks it, the hint says Enter sends, and Enter answers it; a typed line would answer it, so Send stays live and names what it answers", async () => {
                     const patched = await raiseAsk([ASK_QUESTION]);
                     await wait(`${ASK} != null`);
                     const card = await h.ev(`(() => {
@@ -1199,14 +1212,18 @@ export default function (_kit) {
                         return true;`
                     );
                     let answered;
+                    const askHint = `flat(${ASK}?.querySelector("[data-ask-hint]"))`;
                     try {
-                        await pressOnSurface(h, "2");
-                        const picked = await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
+                        const hintBefore = await h.ev(`(() => { ${flatJs} return ${askHint}; })()`);
+                        await pressOnSurface(h, "1");
+                        const picked = await wait(`${ASK}?.querySelector('[data-ask-option="0"][data-picked]') != null`, 2000);
+                        const hintMarked = await h.ev(`(() => { ${flatJs} return ${askHint}; })()`);
+                        const sentByDigit = await h.ev(`(window.__renderedAnswer?.calls.length ?? 0)`);
                         await pressOnSurface(h, "Enter");
                         await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
                         answered = await h.ev(`(() => {
                             ${flatJs}
-                            return { picked: ${picked}, calls: window.__renderedAnswer?.calls ?? [], text: flat(${ASK}) };
+                            return { picked: ${picked}, hintBefore: ${JSON.stringify(hintBefore)}, hintMarked: ${JSON.stringify(hintMarked)}, sentByDigit: ${sentByDigit}, calls: window.__renderedAnswer?.calls ?? [], text: flat(${ASK}) };
                         })()`);
                     } finally {
                         await agentPage(
@@ -1231,9 +1248,13 @@ export default function (_kit) {
                         box.sendDisabled === false &&
                         box.notice === "" &&
                         box.answers === "Answers Claude's question" &&
+                        // the digit only marks: the hint names the Enter that sends, before the mark and after it
+                        /Enter to send/.test(answered.hintBefore) &&
+                        answered.hintMarked === "press Enter to send" &&
+                        answered.sentByDigit === 0 &&
                         answered.picked &&
                         answered.calls.length === 1 &&
-                        sent === JSON.stringify([{ selectedindexes: [1] }]) &&
+                        sent === JSON.stringify([{ selectedindexes: [0] }]) &&
                         answered.text.includes("Answered");
                     return [ok, { patched, card, box, answered }];
                 });
@@ -1304,14 +1325,20 @@ export default function (_kit) {
                     })()`);
                     await showCard("[data-rendered-ask]");
                     await h.shot(SHOT(9, "multi-question"));
+                    // the open first tab: a digit there marks, and it is the last open one, so Enter then sends
+                    await h.ev(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.click()`);
+                    await wait(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.getAttribute("aria-selected") === "true"`);
+                    const openHint = await h.ev(`(() => { ${flatJs} return flat(${ASK}?.querySelector("[data-ask-hint]")); })()`);
                     const ok =
                         patched &&
                         JSON.stringify(seen.tabs.map((t) => t.label)) === JSON.stringify(MULTI_QUESTIONS.map((q) => q.header)) &&
                         seen.tabs[1]?.selected === "true" &&
                         seen.boxes === MULTI_QUESTIONS[1].options.length &&
                         seen.checked === 2 &&
-                        seen.hint.startsWith("1/2 answered");
-                    return [ok, { patched, ...seen }];
+                        // the marked tab is active and the other is open, so Enter goes there rather than sending
+                        seen.hint === "1/2 answered · Enter goes to the next open question" &&
+                        openHint === `1/2 answered · press 1–${MULTI_QUESTIONS[0].options.length} to mark, then Enter to send`;
+                    return [ok, { patched, ...seen, openHint }];
                 });
 
                 await step("rendered: MultiQuestion — a line typed in the box answers the active tab and, the other answered, sends both", async () => {
@@ -3036,6 +3063,87 @@ export default function (_kit) {
                         moved != null &&
                         Math.abs(moved) <= PLACE_PX;
                     return [ok, { before, clicked, landed, after, moved }];
+                });
+
+                // last: the reload drops the fixture roster, and from here A is read off the live one
+                await step("rendered: ask after a reload — with a question open on A the app reloads: A still reads asking in the tree and the header, its card shows the question and its options, and 2 answers it", async () => {
+                    const rtn = await h.rpc("ask", { oref: aOref, questions: [ASK_QUESTION] });
+                    ctx.askRaised = true;
+                    // the live roster takes a session's terminal only with a cwd, which every launched agent's block has
+                    await h.rpc("setmeta", { oref: aOref, meta: { "cmd:cwd": "~" } });
+                    // claude's permission notification for the question dialog leaves waiting as the retained state, which
+                    // alone reads as working
+                    await publishStatus(h, ctx, ctx.aBlock, { state: "waiting", model: MODEL_ID, transcriptpath: ctx.aPath }, 1);
+                    await h.reload();
+                    const TREE = `document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.aId}"]')`;
+                    const TITLE = `document.querySelector("[data-agent-header] [data-agent-title-row] > span")`;
+                    // focused before the roster has A, the surface falls back to the first agent it has and focuses
+                    // that one for good
+                    await h.goto("agent");
+                    const inTree = await wait(`${TREE} != null`, ROSTER_WAIT_MS);
+                    await focusAgent(h, ctx.aId);
+                    const inHeader = await wait(`${TITLE}?.title === ${J(ctx.aName)}`);
+                    const listed = inTree && (await wait(`${RV} != null`));
+                    await wait(`${ASK} != null`);
+                    const seen = await agentPage(
+                        h,
+                        `const { liveAgentsAtom } = await mod("app/view/agents/liveagents.ts");
+                        const live = globalStore.get(liveAgentsAtom).find((a) => a.id === ${J(ctx.aId)});
+                        return {
+                            focused: {
+                                isA: globalStore.get(agentsModel().focusIdAtom) === ${J(ctx.aId)},
+                                header: ${TITLE}?.title ?? null,
+                            },
+                            state: live?.state ?? null,
+                            askId: live?.ask?.askId ?? null,
+                            tree: flat(${TREE}),
+                            pill: flat(document.querySelector("[data-agent-header] [data-agent-state-pill]")),
+                            card: flat(${ASK}),
+                            options: [...(${ASK}?.querySelectorAll("[data-ask-option]") ?? [])].map((o) => flat(o)),
+                        };`
+                    );
+                    await h.shot(SHOT(33, "ask-reloaded"));
+                    // the reload dropped every earlier patch of the call; A still has no pty to answer into
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    let calls;
+                    try {
+                        await pressOnSurface(h, "2");
+                        await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
+                        await pressOnSurface(h, "Enter");
+                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
+                        calls = await h.ev("window.__renderedAnswer?.calls ?? []");
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
+                            delete window.__renderedAnswer;
+                            return true;`
+                        );
+                    }
+                    await h.shot(SHOT(33, "ask-reloaded-answered"));
+                    const ok =
+                        listed &&
+                        inHeader &&
+                        seen.focused.isA &&
+                        seen.state === "asking" &&
+                        seen.askId === rtn.askid &&
+                        seen.tree.includes("asking") &&
+                        seen.pill.includes("asking") &&
+                        seen.card.includes(ASK_QUESTION.question) &&
+                        seen.options.length === ASK_QUESTION.options.length &&
+                        ASK_QUESTION.options.every((o, i) => seen.options[i].includes(o.label)) &&
+                        calls.length === 1 &&
+                        calls[0].oref === aOref &&
+                        calls[0].askid === rtn.askid &&
+                        JSON.stringify(calls[0].answers) === JSON.stringify([{ selectedindexes: [1] }]);
+                    return [ok, { focused: seen.focused, listed, raised: rtn.askid, seen, calls }];
                 });
                 return steps;
             },

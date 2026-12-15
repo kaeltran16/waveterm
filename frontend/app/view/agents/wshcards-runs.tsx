@@ -23,6 +23,7 @@ import {
     runShowSourceFromJson,
     runStartedModel,
     SHORT_RUN_ID,
+    startedRunWindow,
     type RunShowSource,
     type Tone,
 } from "./runscards";
@@ -354,9 +355,13 @@ function RunsAttentionView({ action, ctx, compact }: WshRendererProps) {
 // the run a start call created, among its channel's runs, when the call carried no --json
 async function fetchStartedRun(
     channelId: string,
-    call: { goal?: string; ts?: number; durationMs?: number }
+    call: { goal?: string; ts: number; durationMs?: number }
 ): Promise<Run | null> {
-    const rtn = await RpcApi.GetChannelRunsCommand(TabRpcClient, { channelid: channelId });
+    const rtn = await RpcApi.ListChannelRunsCommand(TabRpcClient, {
+        channelid: channelId,
+        tasks: true,
+        ...startedRunWindow(call),
+    });
     return matchStartedRun(rtn.runs ?? [], call) ?? null;
 }
 

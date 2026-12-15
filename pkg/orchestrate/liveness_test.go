@@ -841,6 +841,21 @@ func TestBlockRunsProgram(t *testing.T) {
 			t.Fatal("the program the shell runs was never seen")
 		}
 	}
+	direct := exec.Command("sleep", "30")
+	if runtime.GOOS == "windows" {
+		direct = exec.Command("ping", "-n", "30", "127.0.0.1")
+	}
+	if err := direct.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		direct.Process.Kill()
+		direct.Wait()
+	})
+	blockShellPid = func(string) int { return direct.Process.Pid }
+	if !BlockRunsProgram("b1") {
+		t.Fatal("a program that is the block's root process was not seen")
+	}
 	blockShellPid = func(string) int { return 0 }
 	if BlockRunsProgram("b1") {
 		t.Fatal("a block with no local shell runs no program")

@@ -16,6 +16,8 @@ import { useEffect } from "react";
 import { type AgentVM } from "./agentsviewmodel";
 import { taskFoldKey, type TreeFolds } from "./agenttreemodel";
 import { finalStageRunId } from "./finalstage";
+import { runProject } from "./projectlabel";
+import { projectsAtom } from "./projectsstore";
 import {
     endedReviewerOf,
     endedReviewerVM,
@@ -94,6 +96,23 @@ export function toggleTaskExtrasOpen(runId: string, taskId: string): void {
     globalStore.set(treeFoldsAtom, (f) => ({ ...f, extrasOpen: toggled(f.extrasOpen, taskFoldKey(runId, taskId)) }));
 }
 
+const NO_PATH = atom<string | undefined>(undefined);
+const channelPathAtoms = new Map<string, Atom<string | undefined>>();
+
+// channelPathAtom is a channel's project path. Every message and run write bumps the channel, so a reader of the
+// channel itself would recompute on each; the path alone does not change.
+export function channelPathAtom(channelId: string | undefined): Atom<string | undefined> {
+    if (!channelId) {
+        return NO_PATH;
+    }
+    let a = channelPathAtoms.get(channelId);
+    if (a == null) {
+        a = atom((get) => get(WOS.getWaveObjectAtom<Channel>(WOS.makeORef("channel", channelId)))?.projectpath);
+        channelPathAtoms.set(channelId, a);
+    }
+    return a;
+}
+
 // lineageAtomFor derives the lineage of the agents in agentsAtom. Reading a run or dag atom loads it on
 // first use, so an agent nests as soon as its run and dag arrive.
 export function lineageAtomFor(agentsAtom: Atom<AgentVM[]>): Atom<Lineage> {
@@ -104,6 +123,8 @@ export function lineageAtomFor(agentsAtom: Atom<AgentVM[]>): Atom<Lineage> {
             dag: (id) => get(WOS.getWaveObjectAtom<TaskGroup>(WOS.makeORef("dag", id))),
             block: (id) => get(WOS.getWaveObjectAtom<Block>(WOS.makeORef("block", id))),
             digests: get(runDigestsAtom),
+            channelPath: (id) => get(channelPathAtom(id)),
+            projects: get(projectsAtom),
         })
     );
 }
@@ -128,8 +149,11 @@ export function runInfoAtom(runId: string): Atom<RunInfoRead> {
             const loaded =
                 !get(WOS.getWaveObjectLoadingAtom(oref)) &&
                 (dagOref == null || !get(WOS.getWaveObjectLoadingAtom(dagOref)));
-            const info = run ? runInfoOf(runId, run, dag, get(runDigestsAtom)[runId]) : undefined;
-            return { run: info, loaded };
+            if (run == null) {
+                return { run: undefined, loaded };
+            }
+            const project = runProject(run, get(channelPathAtom(run.channeloid)), get(projectsAtom));
+            return { run: runInfoOf(runId, run, dag, get(runDigestsAtom)[runId], project), loaded };
         });
         runInfoAtoms.set(runId, a);
     }

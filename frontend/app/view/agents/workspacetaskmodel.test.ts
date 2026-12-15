@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { taskTabView, type TaskTabInput } from "./workspacetaskmodel";
 
 // local clock times, so a time reads the same in any zone
-const at = (h: number, m: number) => new Date(2026, 10, 27, h, m).getTime();
+const at = (h: number, m: number, day = 27) => new Date(2026, 10, day, h, m).getTime();
 const NOW = at(15, 30);
 const MIN = 60_000;
 
@@ -92,6 +92,7 @@ const input = (extra: Partial<TaskTabInput> = {}): TaskTabInput => ({
     digest: DIGEST,
     child: CHILD,
     usage: USAGE,
+    now: NOW,
     events: [],
     ...extra,
 });
@@ -152,6 +153,16 @@ describe("taskTabView asked", () => {
             event("e3", "child-answered", at(14, 47), { taskid: "t-4", askid: "a-1", answer: "No." }),
         ];
         expect(taskTabView(input({ events })).asked[0].meta).toBe("you 14:47");
+    });
+
+    it("an answer and a review round read on a later day carry their date", () => {
+        const events = [
+            event("e1", "child-ask", at(14, 40), { taskid: "t-4", askid: "a-1", question: "Count archived?" }),
+            event("e2", "child-answered", at(14, 47), { taskid: "t-4", askid: "a-1", answer: "No." }),
+            event("e3", "task-review-passed", at(14, 58), { taskid: "t-4" }),
+        ];
+        const v = taskTabView(input({ events, now: at(9, 0, 28) }));
+        expect([v.asked[0].meta, v.review[0].time]).toEqual(["lead Nov 27 14:47", "Nov 27 14:58"]);
     });
 
     it("is empty when the task asked nothing", () => {

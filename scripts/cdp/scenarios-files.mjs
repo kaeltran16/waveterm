@@ -1337,17 +1337,32 @@ export const diffComments = {
             await drag({ x: a.textLeft + 2, y: a.mid }, { x: b.textLeft + 300, y: b.mid });
             return h.ev(`!!document.activeElement?.closest('[data-diff-pane] .editor.${side}')`);
         };
-        // The first move onto a freshly opened pair can reach Monaco without an onMouseMove the layer sees, and
-        // the line can shift a row while the diff settles; a user's pointer keeps moving, so this re-measures and
-        // moves a few pixels on until the + shows (steps 9a and 11 failed on a single hover).
+        // the + and line n, once two reads agree and both sit on one row; null when they never do
+        const settledPlus = async (n) => {
+            let last = null;
+            for (let waited = 0; waited < 3000; waited += 250) {
+                const now = { plus: await rectOf("[data-diff-comment-plus]"), line: await lineBox("modified", n) };
+                const sameRow = now.plus != null && now.line != null && Math.abs(now.plus.mid - now.line.mid) < 4;
+                if (sameRow && JSON.stringify(now) === JSON.stringify(last)) return now;
+                last = now;
+                await sleep(250);
+            }
+            return null;
+        };
+        // Where to click line n's +. A removed line is drawn above its added one only once the diff is computed, so a
+        // line measured before then moves down a row with its + and the click misses both (step 11's likely miss): the
+        // change counter in the header is the diff being in. The first move onto a freshly opened pair can also reach Monaco
+        // without an onMouseMove the layer sees; a user's pointer keeps moving, so this re-measures and moves a few
+        // pixels on until the + shows (steps 9a and 11 failed on a single hover).
         const plusOn = async (n) => {
+            if (!(await until(`!!${q("[data-diff-nav]")}`))) return null;
             for (let attempt = 0; attempt < PLUS_HOVER_TRIES; attempt++) {
-                const l = await lineBox("modified", n);
+                const l = await settledLineBox("modified", n);
                 if (l == null) return null;
                 await hover(l.textLeft + 40 + attempt * 3, l.mid);
-                if (await until(`!!${q("[data-diff-comment-plus]")}`, 1500)) {
-                    return { plus: await rectOf("[data-diff-comment-plus]"), line: l };
-                }
+                if (!(await until(`!!${q("[data-diff-comment-plus]")}`, 1500))) continue;
+                const settled = await settledPlus(n);
+                if (settled != null) return settled;
             }
             return null;
         };
@@ -1411,15 +1426,22 @@ export const diffComments = {
             const hovered = await plusOn(3);
             const onLine3 = hovered != null && Math.abs(hovered.plus.mid - hovered.line.mid) < 4;
             await h.shot("cdp-shots/diff-comments-plus.png");
+            await h.ev(`(() => { const w = { errors: [] }; w.on = (e) => w.errors.push(String(e.message));
+                window.addEventListener("error", w.on); window.__plusErrors = w; })()`);
             if (hovered != null) await clickAt(hovered.plus.x, hovered.plus.mid);
             const drafted = await until(titleIs("Comment on line 3"), 3000);
+            // Monaco rethrows a listener's error from a timer, so one set after the draft shows runs behind it
+            const plusErrors = JSON.parse(
+                await h.ev(`new Promise((r) => setTimeout(r)).then(() => { const w = window.__plusErrors; delete window.__plusErrors;
+                    window.removeEventListener("error", w.on); return JSON.stringify(w.errors); })`)
+            );
             await h.shot("cdp-shots/diff-comments-draft-line3.png");
             await key("Escape", "Escape", 27);
             const cancelled = await until(`!${q(DRAFT)}`, 3000);
             rec(
-                "1. hovering line 3 of src/retry/policy.go shows the +; clicking it opens a draft titled Comment on line 3, and Esc cancels it",
-                picked && opened && onLine3 && drafted && cancelled,
-                `picked=${picked} opened=${opened} plus=${JSON.stringify(hovered)} drafted=${drafted} cancelled=${cancelled}`
+                "1. hovering line 3 of src/retry/policy.go shows the +; clicking it opens a draft titled Comment on line 3 with no window error, and Esc cancels it",
+                picked && opened && onLine3 && drafted && plusErrors.length === 0 && cancelled,
+                `picked=${picked} opened=${opened} plus=${JSON.stringify(hovered)} drafted=${drafted} cancelled=${cancelled} errors=${JSON.stringify(plusErrors)}`
             );
 
             const selected = await selectLines("modified", 7, 9);
@@ -1509,6 +1531,59 @@ export const diffComments = {
                 `editing=${editing} cards=${JSON.stringify(afterEdit)} extra=${extra?.id} deleted=${deleted}`
             );
             await h.shot("cdp-shots/diff-comments-deleted.png");
+
+            // what is typed is kept across a surface switch, and Esc asks before it drops it
+            const KEPT = "Say why the floor is there.";
+            const hintOf = () => h.ev(`${q(`${DRAFT} [data-diff-comment-hint]`)}?.textContent ?? ""`);
+            const valueIs = (v) => `${q(TEXTAREA)}?.value === ${JSON.stringify(v)}`;
+            const onThree = await plusOn(3);
+            if (onThree != null) await clickAt(onThree.plus.x, onThree.plus.mid);
+            await until(titleIs("Comment on line 3"), 3000);
+            await h.cdp("Input.insertText", { text: KEPT });
+            const keptTyped = await until(valueIs(KEPT), 3000);
+            await h.goto("cockpit");
+            const unmounted = await until(`!${q(DRAFT)}`, 5000);
+            await h.goto("files");
+            const back = await until(titleIs("Comment on line 3"), 10000);
+            const keptValue = await h.ev(`${q(TEXTAREA)}?.value ?? null`);
+            // asking for that line's comment again, as a reader does to get back into the box, used to empty it
+            await h.ev("document.activeElement?.blur?.()");
+            const againOnThree = await plusOn(3);
+            if (againOnThree != null) await clickAt(againOnThree.plus.x, againOnThree.plus.mid);
+            await sleep(400);
+            const reopened = await h.ev(
+                `JSON.stringify({ value: ${q(TEXTAREA)}?.value ?? null, focused: document.activeElement === ${q(TEXTAREA)} })`
+            );
+            await h.shot("cdp-shots/diff-comments-kept.png");
+            rec(
+                "4b. a comment typed on line 3 is still in its box after a switch to the Cockpit and back, and the + on that line goes back into it with its text",
+                onThree != null && keptTyped && unmounted && back && keptValue === KEPT && againOnThree != null && reopened === JSON.stringify({ value: KEPT, focused: true }),
+                `typed=${keptTyped} left=${unmounted} back=${back} value=${JSON.stringify(keptValue)} reopened=${reopened}`
+            );
+
+            await h.ev(`${q(TEXTAREA)}?.focus()`);
+            await key("Escape", "Escape", 27);
+            await sleep(300);
+            const escOnce = await h.ev(valueIs(KEPT));
+            const armedHint = await hintOf();
+            await h.shot("cdp-shots/diff-comments-esc-armed.png");
+            await h.cdp("Input.insertText", { text: "!" });
+            await until(valueIs(`${KEPT}!`), 3000);
+            const disarmedHint = await hintOf();
+            await key("Escape", "Escape", 27);
+            await sleep(300);
+            const escAfterTyping = await h.ev(valueIs(`${KEPT}!`));
+            await key("Escape", "Escape", 27);
+            const escTwice = await until(`!${q(DRAFT)}`, 3000);
+            rec(
+                "4c. one Esc over typed text keeps it and says a second one drops it; typing takes the first press back; a second Esc drops the comment",
+                escOnce &&
+                    armedHint === "Esc again discards your text" &&
+                    disarmedHint === "Held until you send the review" &&
+                    escAfterTyping &&
+                    escTwice,
+                `once=${escOnce} armed="${armedHint}" disarmed="${disarmedHint}" afterTyping=${escAfterTyping} twice=${escTwice}`
+            );
 
             const legacy = await openFile(LEGACY);
             const hinted = await until(`!!${q("[data-diff-split-hint]")}`, 5000);
@@ -1798,21 +1873,21 @@ export const diffComments = {
             );
             await h.shot("cdp-shots/diff-comments-ended.png");
 
-            // the page's own launch, with the claude block's meta recorded and swapped for a shell in ~ before it
-            // reaches wavesrv, so no agent starts; the tab it makes is closed in teardown
+            // the page's own launch, with the claude block's meta recorded and swapped for an unstarted shell in ~ before
+            // it reaches wavesrv, so no agent starts; the tab it makes is closed in teardown
             await h.ev(`(() => {
                 const c = window.TabRpcClient;
                 c.__dcOrig = c.wshRpcCall;
                 const call = c.wshRpcCall.bind(c);
                 window.__dcLaunch = { block: null, tab: null };
                 c.wshRpcCall = (command, data, opts) => {
-                    if (command === "setmeta" && data?.meta?.cmd === "claude") {
-                        window.__dcLaunch.block = data.meta;
-                        data = { ...data, meta: { view: "term", controller: "shell", "cmd:cwd": "~" } };
-                    } else if (command === "setmeta" && String(data?.oref ?? "").startsWith("tab:") && data?.meta?.["session:agent"]) {
-                        window.__dcLaunch.tab = data.oref.slice(4);
-                    }
-                    return call(command, data, opts);
+                    if (command !== "launchagenttab") return call(command, data, opts);
+                    window.__dcLaunch.block = data.blockmeta;
+                    const shell = { view: "term", controller: "shell", "cmd:cwd": "~" };
+                    return call(command, { ...data, blockmeta: shell, start: false }, opts).then((r) => {
+                        window.__dcLaunch.tab = r.tabid;
+                        return r;
+                    });
                 };
             })()`);
             await h.ev("document.activeElement?.blur?.()");

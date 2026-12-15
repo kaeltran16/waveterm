@@ -10,12 +10,12 @@ package jarvis
 import (
 	"context"
 	"fmt"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -203,6 +203,6 @@ func lastSyncWithMain(ctx context.Context, cwd, mainRef, branch string) int64 {
 }
 
 func gitOut(ctx context.Context, cwd string, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...).Output()
+	out, err := gitexe.Command(ctx, append([]string{"-C", cwd}, args...)...).Output()
 	return string(out), err
 }

@@ -25,8 +25,27 @@ export function makeCodeRepo(files, { git: init = true, branch = "main" } = {}) 
     return dir;
 }
 
+// what Windows answers while another process has the folder or a file in it open
+const HELD_CODES = ["EPERM", "EBUSY", "ENOTEMPTY"];
+const REMOVE_TRIES = 4;
+const REMOVE_RETRY_MS = 250;
+
+// a folder still held after the retries is left and named: that says nothing about the app, so it must not end the
+// scenario. The loop is here because node 24's rmSync ignores maxRetries on a held folder.
 export function removeCodeRepo(dir) {
-    rmSync(dir, { recursive: true, force: true });
+    for (let tries = 1; ; tries++) {
+        try {
+            rmSync(dir, { recursive: true, force: true });
+            return;
+        } catch (e) {
+            if (!HELD_CODES.includes(e.code)) throw e;
+            if (tries === REMOVE_TRIES) {
+                console.log(`left the temp folder ${dir}, still held by a file handle (${e.code})`);
+                return;
+            }
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, REMOVE_RETRY_MS);
+        }
+    }
 }
 
 // opens `dir` through the picker's path input, as code-stale-bar does; true once it is the Code project and the tree

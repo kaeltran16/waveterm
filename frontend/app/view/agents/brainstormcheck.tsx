@@ -149,7 +149,7 @@ export function Check({
                         {main === "question" ? (
                             <QuestionMain agent={agent} s={s} f={f} goTo={goTo} openDesign={openDesign} skip={false} />
                         ) : main === "builder" ? (
-                            <BuilderAsk agent={agent} f={f} goTo={goTo} openDesign={openDesign} />
+                            <BuilderAsk agent={agent} path={s.path} f={f} goTo={goTo} openDesign={openDesign} />
                         ) : main === "judging" ? (
                             <JudgingMain agent={agent} s={s} f={f} goTo={goTo} openDesign={openDesign} skip={false} />
                         ) : main === "working" ? (
@@ -159,7 +159,7 @@ export function Check({
                         )}
                     </ViewSwap>
                     {main === "review" ? (
-                        <LineBar agent={agent} box={lineBox(f)} carrying={pickCount(f, s.picks).picked} />
+                        <LineBar agent={agent} path={s.path} box={lineBox(f)} carrying={pickCount(f, s.picks).picked} />
                     ) : null}
                     <ApproveBar model={model} agent={agent} s={s} f={f} />
                 </div>
@@ -177,22 +177,24 @@ export function Check({
 // the builder's open question, asked as the talk question is: its answers, a box for your own, or the agent decides
 function BuilderAsk({
     agent,
+    path,
     f,
     goTo,
     openDesign,
 }: {
     agent: AgentVM;
+    path: string;
     f: BrainstormFile;
     goTo: (id: string) => void;
     openDesign: () => void;
 }) {
     const ask = checkAsk(f);
-    const ans = useAnswer(agent, "builder-answer");
+    const open = ask.open!;
+    const ans = useAnswer(agent, path, { kind: "builder", index: ask.index, text: open.q }, "builder-answer");
     const narrow = useBsNarrow();
     const head = questionHeadClasses(narrow);
     // the question whose pros and cons are hidden, so the next question shows them again
     const [hiddenFor, setHiddenFor] = useState<number | null>(null);
-    const open = ask.open!;
     // drawn with the talk question's answers, which read a question's options
     const asked: BrainstormQuestion = { n: ask.index, text: open.q, part: open.part ?? "", options: open.options };
     const reasonsShown = hiddenFor !== ask.index;

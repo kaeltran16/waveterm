@@ -774,40 +774,52 @@ export function canSubmitAsk(
     );
 }
 
-/** Pure: the single muted footer hint for an ask, so one consistent line always renders.
- *  - one single-select question, no typed text: prompt to answer (mentions 1–N only when the picker is numbered)
- *  - a typed answer in any question: "press Enter to send" (replaces "press Enter to submit" when both apply)
- *  - one multi-select question: "press Enter to submit" (multi-select needs a confirm)
- *  - multiple questions: "N/M answered" (typed text counts as answered), plus "press Enter to submit"/"press
- *    Enter to send" if any is multi-select or has typed text */
+/** Pure: the single muted footer hint for an ask, so one consistent line always renders. A digit marks an option and
+ *  Enter sends (a click on a single-select option sends at once), so the hint names the Enter and only says it sends
+ *  when it will: with several questions Enter acts on the active question (askflow.enterAction), so the hint follows it.
+ *  - one question, unanswered: press 1–N to mark, Enter sends (1–N only when the picker is numbered)
+ *  - one question, a mark or typed text: "press Enter to send"
+ *  - several questions: "N/M answered", then by the question `active` (the one the keys act on):
+ *    - open: the digit marks (1–N of that question); Enter sends only when it is the last open one
+ *    - answered, another open: Enter goes to the next open question
+ *    - all answered: press Enter to send */
 export function answerHint(
     questions: AgentAskQuestion[],
     selections: Record<number, Set<number>>,
     numbered: boolean,
-    texts: Record<number, string> = {}
+    texts: Record<number, string> = {},
+    active = 0
 ): string {
     if (questions.length === 0) {
         return "";
     }
     const total = questions.length;
-    const hasTyped = questions.some((_, qi) => (texts[qi] ?? "").trim() !== "");
-    const needsConfirm = questions.some((q) => q.multiSelect) || hasTyped;
-    if (total === 1 && !needsConfirm) {
-        // only digits 1–9 pick, so a longer list names 9
-        const keys = Math.min(questions[0].options.length, 9);
-        return numbered && keys > 0 ? `Press ${keys === 1 ? "1" : `1–${keys}`} or click to answer` : "Click to answer";
-    }
-    const parts: string[] = [];
+    const isAnswered = (qi: number) => (selections[qi]?.size ?? 0) > 0 || (texts[qi] ?? "").trim() !== "";
+    const answered = questions.filter((_, qi) => isAnswered(qi)).length;
     if (total > 1) {
-        const answered = questions.filter(
-            (_, qi) => (selections[qi]?.size ?? 0) > 0 || (texts[qi] ?? "").trim() !== ""
-        ).length;
-        parts.push(`${answered}/${total} answered`);
+        const progress = `${answered}/${total} answered`;
+        if (answered === total) {
+            return `${progress} · press Enter to send`;
+        }
+        const qi = Math.max(0, Math.min(active, total - 1));
+        if (isAnswered(qi)) {
+            return `${progress} · Enter goes to the next open question`;
+        }
+        // only digits 1–9 pick, so a longer list names 9
+        const keys = Math.min(questions[qi].options.length, 9);
+        const mark = !numbered || keys === 0 ? "click to mark" : `press ${keys === 1 ? "1" : `1–${keys}`} to mark`;
+        return `${progress} · ${mark}${answered === total - 1 ? ", then Enter to send" : ""}`;
     }
-    if (needsConfirm) {
-        parts.push(hasTyped ? "press Enter to send" : "press Enter to submit");
+    if (answered === 1) {
+        return "press Enter to send";
     }
-    return parts.join(" · ");
+    const { multiSelect, options } = questions[0];
+    const keys = Math.min(options.length, 9);
+    if (!numbered || keys === 0) {
+        return multiSelect ? "Click to mark, then Enter to send" : "Click to answer";
+    }
+    const mark = `Press ${keys === 1 ? "1" : `1–${keys}`} to mark, then Enter to send`;
+    return multiSelect ? mark : `${mark}, or click to answer`;
 }
 
 /** Pure: the question to move to once question `qi` has an answer, or -1 when every other question has one (a

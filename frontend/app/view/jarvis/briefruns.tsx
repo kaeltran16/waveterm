@@ -10,8 +10,10 @@ import { FoldChip } from "@/app/view/agents/agenttree";
 import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
 import { runAtom } from "@/app/view/agents/channelsstore";
 import { openAsk } from "@/app/view/agents/openask";
+import { runProject } from "@/app/view/agents/projectlabel";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { confirmCancelRun } from "@/app/view/agents/runactions";
+import { channelPathAtom } from "@/app/view/agents/runlineagestore";
 import { leadAsker, leadWorker, runLiveWorkers } from "@/app/view/agents/runmodel";
 import { RunWayBack } from "@/app/view/agents/runwayback";
 import { cn } from "@/util/util";
@@ -19,7 +21,7 @@ import { atom, useAtomValue, type Atom } from "jotai";
 import { CornerDownRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { couldNotRead, keyOf, LegMissing, MoreControl, NoMatch, Region, runKindFilter } from "./briefprimitives";
-import { kindFilterShown, projectName, type BriefLine, type LineTarget, type RunKindFilter } from "./briefrows";
+import { kindFilterShown, type BriefLine, type LineTarget, type RunKindFilter } from "./briefrows";
 import { runRowFace, type RunRowFace } from "./briefrunrows";
 import {
     CURSOR_RING,
@@ -359,6 +361,7 @@ export function BriefRunRow({
     const agents = useAtomValue(model.agentsAtom);
     const lineage = useAtomValue(model.lineageAtom);
     const projects = useAtomValue(projectsAtom);
+    const channelPath = useAtomValue(channelPathAtom(run?.channeloid));
     const index = useAtomValue(briefEffortIndexAtom);
     const asker = run != null ? leadAsker(run, agents) : agents.find((a) => a.id === line.agentId);
     // a dead lead's task workers still run, so a cancel counts them too
@@ -367,7 +370,7 @@ export function BriefRunRow({
         line,
         run,
         asking: run != null ? asker != null : line.state === "asking",
-        project: projectName(run?.projectpath ?? "", projects),
+        project: runProject(run, channelPath, projects),
         effort: run?.effortref != null ? index.get(run.effortref.effortoid) : undefined,
     });
     return (

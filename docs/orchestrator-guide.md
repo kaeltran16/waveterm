@@ -1076,11 +1076,13 @@ The way back depends on whether the run has a submitted plan:
   agent's header; the Runs row has **Stop**, which does the same. The tree row and the tile have no room for it, so
   they show it only when there is nothing to resume.
 
-A refusal shows its reason under the button. Bringing the agent back by any route clears all five: these buttons, a
-restart from its page, or a message that gets a lead that was not responding to work again.
+A refusal shows its reason under the button. Relaunch lead and Resume clear all five. After `dag submit` so does a
+restart from the lead's page, or a message that gets a lead that was not responding to work again. A Quick worker, or
+a lead that stopped before `dag submit`, needs **Resume**: its run stays blocked until then.
 
-The stopped agent's tab stays, with its transcript, while its run is unfinished, also over an Arc restart; opening it
-does not start the agent again. Cancelling closes a Quick worker's tab. A Quick worker started before
+The stopped agent's tab stays, with its transcript, while its run is unfinished, also over an Arc restart. Opening it
+does not start the agent again while the run is blocked; a lead that stopped after `dag submit` with its run still
+executing can start again when its terminal is opened, which clears the stop. Cancelling closes a Quick worker's tab. A Quick worker started before
 2026-12-16 has no kept tab: its row leaves the tree when it exits, and **Resume** opens a new tab. A judge or check
 session the engine starts still closes when it exits.
 
@@ -1166,10 +1168,11 @@ lead yet gets no wake: its lead reads the setting when it starts.
 
   ![Adjust on a live run](images/orchestrator-guide/23-adjust.png)
 
-- **Cancel.** **Cancel run** confirms first while a worker is running ("Stop N running workers and cancel this run?
-  Completed phases, transcripts, and artifacts are kept.", with **Keep running** to back out), a plan's task workers
-  included, and cancels on the first click when none is. It stops the running workers and skips every task that had
-  not started.
+- **Cancel.** **Cancel run**, and the DAG header's **Cancel**, always confirm first, with **Keep running** to
+  back out. With workers live the dialog reads "Stop N running workers and cancel this run? Completed phases,
+  transcripts, and artifacts are kept."; with none live (every task merged, the lead wrapping up) it says the
+  run stops and work on its branch that has not landed stays there. Confirming kills the running workers and
+  skips every task that had not started.
 
 ---
 

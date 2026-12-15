@@ -36,6 +36,7 @@ type usageDir struct {
 	owners       map[string]*waveobj.Run
 	roots        map[string]string
 	projectNames map[string]string // projectKey -> registered name
+	channelPaths map[string]string // channel oid -> its project path
 	tabEfforts   map[string]string // "<harness>:<session id>" -> effort oid; nil until first needed
 }
 
@@ -58,9 +59,10 @@ func usageSessions(ctx context.Context, metas []usagestats.SessionMeta) ([]wshrp
 	}
 	d := &usageDir{
 		dags: map[string]*waveobj.TaskGroup{}, owners: map[string]*waveobj.Run{}, roots: map[string]string{},
-		projectNames: map[string]string{},
+		projectNames: map[string]string{}, channelPaths: map[string]string{},
 	}
 	for _, ch := range chans {
+		d.channelPaths[ch.OID] = ch.ProjectPath
 		// newest first, so the newest of a project's duplicate channels names it, as ChannelAtPath picks
 		if key := projectKey(ch.ProjectPath); key != "" && d.projectNames[key] == "" {
 			d.projectNames[key] = ch.Name
@@ -72,6 +74,10 @@ func usageSessions(ctx context.Context, metas []usagestats.SessionMeta) ([]wshrp
 		if run := bySession[m.Session]; run != nil && runHarness(m.Harness) {
 			if err := d.link(ctx, &s, run); err != nil {
 				return nil, err
+			}
+			// over the run's own path, which can be an initiative's tree: outside the repo, and gone once it lands
+			if p := d.channelPaths[run.ChannelOID]; p != "" {
+				s.Project = p
 			}
 		} else {
 			s.Effort = d.tabEffort(ctx, s.Harness, s.Session)
@@ -99,9 +105,7 @@ func projectKey(p string) string {
 	return p
 }
 
-// repoRootOf is the repo path p belongs to. A path inside a linked git worktree folds to the same path in its main
-// checkout, which the worktree's .git file names, so every worktree layout folds; a path no longer on disk is cut
-// back by the known worktree roots instead. Any other path is returned as it is.
+// repoRootOf is mainRepoPath, looked up once per path.
 func (d *usageDir) repoRootOf(p string) string {
 	if p == "" {
 		return ""
@@ -109,12 +113,19 @@ func (d *usageDir) repoRootOf(p string) string {
 	if root, ok := d.roots[p]; ok {
 		return root
 	}
-	root, ok := mainCheckoutPath(p)
-	if !ok {
-		root = worktreeTailRe.ReplaceAllString(p, "")
-	}
+	root := mainRepoPath(p)
 	d.roots[p] = root
 	return root
+}
+
+// mainRepoPath is the repo path p belongs to. A path inside a linked git worktree folds to the same path in its main
+// checkout, which the worktree's .git file names, so every worktree layout folds; a path no longer on disk is cut
+// back by the known worktree roots instead. Any other path is returned as it is.
+func mainRepoPath(p string) string {
+	if root, ok := mainCheckoutPath(p); ok {
+		return root
+	}
+	return worktreeTailRe.ReplaceAllString(p, "")
 }
 
 // mainCheckoutPath is p's counterpart in the main checkout when p lies in a linked git worktree.
@@ -151,7 +162,7 @@ func mainCheckoutPath(p string) (string, bool) {
 func worktreeMain(gitFile string) (string, bool) {
 	raw, err := os.ReadFile(gitFile)
 	if err != nil {
-		log.Printf("usage: reading %s: %v", gitFile, err)
+		log.Printf("worktree: reading %s: %v", gitFile, err)
 		return "", false
 	}
 	gitdir, ok := strings.CutPrefix(strings.TrimSpace(string(raw)), "gitdir:")

@@ -6,24 +6,26 @@
 // project's boards (every project's under "All projects"), and its agent chip picks the board's agent. The open
 // board's state and actions are boardview.tsx's.
 // An ask form (new, about a thing, a handoff, a briefing) takes the talk column's place until it asks. The project
-// is the one a router landing named, else the cockpit's current one, else under "All projects" the one with the latest
-// board; a switcher change made while Boards shows replaces a landing's. A landing from an agent puts Back to it at the
-// header's start. What must outlive a surface switch lives in boardstore.ts.
+// is the one a router landing named, else the one picked in the switcher, else under "All projects" the active one or
+// the one with the latest board; a switcher change made while Boards shows replaces a landing's. A landing from an
+// agent puts Back to it at the header's start. What must outlive a surface switch lives in boardstore.ts.
 
 import { palettePickChannel } from "@/app/cockpit/palette-data";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { fireAndForget } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowLeft, Shapes } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AgentsViewModel } from "../agents/agents";
 import type { AgentVM } from "../agents/agentsviewmodel";
-import { activeChannelAtom } from "../agents/channelsstore";
+import { activeChannelAtom, createChannel, primeChannels } from "../agents/channelsstore";
 import { projectListAtom, rowsWithChannel } from "../agents/projectsstore";
 import { SurfaceEmptyState, SurfaceError, SurfaceToolbar } from "../agents/surfacescaffold";
 import { BoardAgentChip } from "./boardagentpicker";
 import { BoardAskForm, NewBoardDialog, startsWithLines, type BoardAskFormProps } from "./boardaskform";
+import { clearFormDraft, escapeForm } from "./boarddrafts";
 import { boardFormAtom, type BoardFormRequest } from "./boardformrequest";
 import { copyElements } from "./boardmodel";
 import { boardsShownAtom } from "./boardplacement";
@@ -48,10 +50,12 @@ import {
     agentChoices,
     askBox,
     boardFacts,
+    boardsProject,
     formBelongs,
     latestBoardChannel,
     switcherGroups,
     talkItems,
+    type BoardsProject,
     type SwitcherList,
 } from "./boardtalkmodel";
 import {
@@ -105,18 +109,35 @@ function useLatestBoardChannel(enabled: boolean): Channel | null | undefined {
     return rows.find((r) => r.channel.oid === pickedId)?.channel ?? null;
 }
 
-// the explicit project a landing named, else the switcher's project, else the active or only one, else under "All
-// projects" the one with the latest board; undefined while that is being found
-function useBoardsChannel(model: AgentsViewModel): Channel | null | undefined {
+// The page reads its channel list only now and then, so a project registered since has no channel here though wavesrv
+// made one: reads the list again, once per project. True until that read is over.
+function useChannelReread(path: string | null): boolean {
+    const askedRef = useRef(new Set<string>());
+    const [read, setRead] = useState<string[]>([]);
+    useEffect(() => {
+        if (path == null || askedRef.current.has(path)) {
+            return;
+        }
+        askedRef.current.add(path);
+        // primeChannels reports its own failure, which leaves the project with no channel, as none found does
+        fireAndForget(async () => {
+            await primeChannels();
+            setRead((prev) => [...prev, path]);
+        });
+    }, [path]);
+    return path != null && !read.includes(path);
+}
+
+// the explicit project a landing named, else the switcher's project, else under "All projects" the active or only one,
+// else the one with the latest board; undefined while that is being found
+function useBoardsProject(model: AgentsViewModel): BoardsProject | null | undefined {
     const explicit = useAtomValue(boardsChannelAtom);
     const filter = useAtomValue(model.projectFilterAtom);
     const rows = useAtomValue(projectListAtom);
     const active = useAtomValue(activeChannelAtom);
-    const followed =
-        explicit == null
-            ? (rows.find((r) => r.name === filter)?.channel ?? palettePickChannel(active, rows, null))
-            : null;
-    const latest = useLatestBoardChannel(explicit == null && followed == null && filter === "all");
+    const shown = explicit == null ? boardsProject(filter, rows, palettePickChannel(active, rows, null)) : null;
+    const rereading = useChannelReread(shown != null && shown.channel == null ? shown.path : null);
+    const latest = useLatestBoardChannel(explicit == null && shown == null && filter === "all");
     // starts at the value Boards arrives with, so only a change made while Boards shows unpins a landing's project;
     // "All projects" names nothing to follow
     const prevFilterRef = useRef(filter);
@@ -128,9 +149,17 @@ function useBoardsChannel(model: AgentsViewModel): Channel | null | undefined {
         }
     }, [filter]);
     if (explicit != null) {
-        return rows.find((r) => r.channel?.oid === explicit)?.channel ?? ({ oid: explicit, name: "" } as Channel);
+        const channel =
+            rows.find((r) => r.channel?.oid === explicit)?.channel ?? ({ oid: explicit, name: "" } as Channel);
+        return { name: channel.name, channel };
     }
-    return followed ?? (filter === "all" ? latest : null);
+    if (shown != null) {
+        return rereading ? undefined : shown;
+    }
+    if (filter !== "all") {
+        return null;
+    }
+    return latest != null ? { name: latest.name, channel: latest } : latest;
 }
 
 // the switcher's lists: every project's under "All projects", else the open project's alone
@@ -171,8 +200,8 @@ interface OpenForm {
 }
 
 export function BoardsSurface({ model }: { model: AgentsViewModel }) {
-    const channel = useBoardsChannel(model);
-    const channelId = channel?.oid ?? null;
+    const shown = useBoardsProject(model);
+    const channelId = shown?.channel?.oid ?? null;
     const list = useAtomValue(boardListAtom(channelId ?? ""));
     const openMap = useAtomValue(openBoardByChannelAtom);
     const request = useAtomValue(boardFormAtom);
@@ -181,9 +210,11 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
     const [form, setForm] = useState<OpenForm | null>(null);
     const [listError, setListError] = useState<string | null>(null);
     const formKeyRef = useRef(0);
+    // the project whose first board is making its channel here
+    const [firstAt, setFirstAt] = useState<string | null>(null);
 
     const boards = list?.boards ?? [];
-    const project = list?.project || channel?.name || "this project";
+    const project = list?.project || shown?.name || "this project";
     const openId = channelId != null ? (openMap[channelId] ?? null) : null;
     const board = boards.find((b) => b.id === openId) ?? null;
     const switcherLists = useSwitcherLists(model, channelId, project);
@@ -207,15 +238,20 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         }
     }, [request]);
 
-    // an open form's Cancel is what Escape means, even with focus on its buttons
-    const formOpen = form != null;
+    const escapeOpenForm = () => {
+        if (form != null && escapeForm(form.req)) {
+            closeForm();
+        }
+    };
+
+    // an open form takes Escape even with focus on its buttons, by the rule its fields follow
     useEffect(() => {
-        if (!formOpen) {
+        if (form == null) {
             return;
         }
-        setBoardFormEscape(closeForm);
+        setBoardFormEscape(escapeOpenForm);
         return () => setBoardFormEscape(null);
-    }, [formOpen]);
+    }, [form]);
 
     const reloadList = () => {
         if (channelId == null) {
@@ -262,12 +298,19 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         openForm(briefingForm(channelId, board.id, talk, turnId));
     };
 
+    // a project with no channel yet gets it with its first board, as New run gives one with its first run
+    const startFirstBoard = async (name: string, question: string) => {
+        let id = channelId;
+        if (id == null) {
+            setFirstAt(shown.path);
+            id = await createChannel(shown.name, shown.path);
+        }
+        await startBoard({ kind: "new", channelId: id }, PROJECT_ABOUT, name, question);
+    };
+
     // Ask on a form makes the board (its first turn starts when there is a question), then opens it
     const startBoard = async (req: BoardFormRequest, about: BoardSource, name: string, question: string) => {
-        if (channelId == null) {
-            return;
-        }
-        const data: CommandBoardStartData = { channelid: channelId, name, question: question || undefined, about };
+        const data: CommandBoardStartData = { channelid: req.channelId, name, question: question || undefined, about };
         if (req.kind === "handoff") {
             data.fromboardid = req.fromBoardId;
             data.elements = JSON.stringify(copyElements(controlRef.current?.elements() ?? []));
@@ -276,16 +319,16 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         if (req.kind === "briefing") {
             act("record the move to a new board", () =>
                 RpcApi.BoardAskChoiceCommand(TabRpcClient, {
-                    channelid: channelId,
+                    channelid: req.channelId,
                     boardid: req.fromBoardId,
                     turnid: req.turnId,
                     choice: "new",
                 })
             );
         }
-        await loadBoardList(channelId).catch((e) => console.warn("boards: reloading the list failed", e));
+        await loadBoardList(req.channelId).catch((e) => console.warn("boards: reloading the list failed", e));
         closeForm();
-        setOpenBoard(channelId, info.id);
+        setOpenBoard(req.channelId, info.id);
     };
 
     // a pick here stays here; the palette and the agent's own opens go through the router
@@ -297,12 +340,17 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
         }
     };
 
-    let header: ReactNode = <span className="text-[12px] text-muted">{channelId != null ? project : null}</span>;
+    // once its first board made the channel, the empty state stays while the new list loads: its dialog says whether
+    // the board itself started
+    const noBoards =
+        channelId == null || (list != null ? boards.length === 0 : firstAt != null && shown.path === firstAt);
+
+    let header: ReactNode = <span className="text-[12px] text-muted">{shown != null ? project : null}</span>;
     let actions: ReactNode = null;
     let body: ReactNode;
-    if (channel === undefined) {
+    if (shown === undefined) {
         body = null;
-    } else if (channelId == null) {
+    } else if (shown == null) {
         body = (
             <SurfaceEmptyState
                 glyph={<Shapes size={28} strokeWidth={1.8} aria-hidden className="mb-[18px] text-ink-faint" />}
@@ -310,14 +358,11 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
                 body="Boards belong to a project. Pick or add one in the project switcher, then come back."
             />
         );
-    } else if (listError != null && list == null) {
+    } else if (channelId != null && listError != null && list == null) {
         body = <SurfaceError message={`Couldn't list the boards in ${project}: ${listError}`} onRetry={reloadList} />;
-    } else if (list != null && boards.length === 0 && form == null) {
+    } else if (noBoards && form == null) {
         body = (
-            <NoBoards
-                project={project}
-                onAsk={(name, question) => startBoard({ kind: "new", channelId }, PROJECT_ABOUT, name, question)}
-            />
+            <NoBoards key={shown.path} draftId={channelId ?? shown.path} project={project} onAsk={startFirstBoard} />
         );
     } else if (list != null) {
         const req = form?.req ?? null;
@@ -383,13 +428,18 @@ export function BoardsSurface({ model }: { model: AgentsViewModel }) {
                     key={form.key}
                     {...props.form}
                     onAsk={(name, question) => startBoard(req, props.about, name, question)}
-                    onCancel={closeForm}
+                    onEscape={escapeOpenForm}
+                    onCancel={() => {
+                        clearFormDraft(req);
+                        closeForm();
+                    }}
                 />
             );
         } else if (board != null && talk != null) {
             column = (
                 <BoardTalk
                     key={board.id}
+                    boardId={board.id}
                     about={aboutTitle(talk.about, project)}
                     items={talkItems(talk, now)}
                     ask={askBox(talk, view.selection.label, view.asking, !!loadError, view.editing)}
@@ -467,7 +517,7 @@ function formProps(
     fromBoard: BoardInfo | undefined,
     talk: BoardTalk | null,
     shapes: number
-): { form: Omit<BoardAskFormProps, "variant" | "onAsk" | "onCancel">; about: BoardSource } {
+): { form: Omit<BoardAskFormProps, "onAsk" | "onEscape" | "onCancel">; about: BoardSource } {
     const aboutOf = (about: BoardSource) => ({
         title: aboutTitle(about, project),
         line: aboutLine(about),
@@ -475,13 +525,14 @@ function formProps(
     });
     switch (req.kind) {
         case "about":
-            return { form: { title: "Ask a board about this", about: aboutOf(req.about) }, about: req.about };
+            return { form: { req, title: "Ask a board about this", about: aboutOf(req.about) }, about: req.about };
         case "handoff": {
             // the board handed over is the open one, so its talk is the one loaded
             const about = talk?.boardid === req.fromBoardId ? talk.about : PROJECT_ABOUT;
             const name = fromBoard?.name ?? "this board";
             return {
                 form: {
+                    req,
                     title: `New board from ${name}`,
                     about: aboutOf(about),
                     startsWith: startsWithLines(name, fromBoard?.questions ?? 0, shapes),
@@ -491,11 +542,11 @@ function formProps(
         }
         case "briefing":
             return {
-                form: { title: "Ask something new", about: aboutOf(req.about), initialQuestion: req.ask },
+                form: { req, title: "Ask something new", about: aboutOf(req.about) },
                 about: req.about,
             };
         default:
-            return { form: { title: "Ask something new", about: aboutOf(PROJECT_ABOUT) }, about: PROJECT_ABOUT };
+            return { form: { req, title: "Ask something new", about: aboutOf(PROJECT_ABOUT) }, about: PROJECT_ABOUT };
     }
 }
 
@@ -528,8 +579,18 @@ function Kbd({ children }: { children: string }) {
 }
 
 // the shared empty state, as Cockpit's "No agents running"; New board opens the dialog
-function NoBoards({ project, onAsk }: { project: string; onAsk: (name: string, question: string) => Promise<void> }) {
+function NoBoards({
+    draftId,
+    project,
+    onAsk,
+}: {
+    draftId: string; // the channel, or the project's path before it has one
+    project: string;
+    onAsk: (name: string, question: string) => Promise<void>;
+}) {
     const [open, setOpen] = useState(false);
+    // the first board makes the channel while its question is still in the dialog, which must not lose it
+    const [draftChannelId] = useState(draftId);
     return (
         <>
             <SurfaceEmptyState
@@ -548,7 +609,13 @@ function NoBoards({ project, onAsk }: { project: string; onAsk: (name: string, q
                     ),
                 }}
             />
-            <NewBoardDialog open={open} project={project} onAsk={onAsk} onClose={() => setOpen(false)} />
+            <NewBoardDialog
+                open={open}
+                channelId={draftChannelId}
+                project={project}
+                onAsk={onAsk}
+                onClose={() => setOpen(false)}
+            />
         </>
     );
 }

@@ -7,8 +7,9 @@ import { attentionAtom } from "./attentionstore";
 
 vi.mock("@/app/store/wps", () => ({ waveEventSubscribeSingle: vi.fn() }));
 vi.mock("@/app/store/wshclientapi", () => ({
-    RpcApi: { GetAttentionCommand: vi.fn() },
+    RpcApi: { GetAttentionCommand: vi.fn(), EventReadHistoryCommand: vi.fn() },
 }));
+vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 
 const staleAttention = {
     kind: "ask",
@@ -124,5 +125,79 @@ describe("agent ask events", () => {
         subscription!.handler({ data: "worker" } as WaveEvent);
 
         await vi.waitFor(() => expect(globalStore.get(attentionAtom)).toEqual([]));
+    });
+});
+
+describe("retained ask after a reload", () => {
+    const raise = (oref: string, askid: string) =>
+        ({ oref, askid, ts: 1, questions: [{ question: "A or B?" }] }) as AgentAskData;
+    const clear = (oref: string, askid: string) => ({ oref, askid, cleared: true }) as AgentAskData;
+
+    // a read the test settles itself, so a live event can land on either side of it
+    const pendingRead = () => {
+        let resolve: (events: WaveEvent[]) => void;
+        vi.mocked(RpcApi.EventReadHistoryCommand).mockReturnValueOnce(new Promise((r) => (resolve = r)));
+        return async (data: AgentAskData) => {
+            resolve([{ event: "agent:ask", data } as WaveEvent]);
+            await new Promise((r) => setTimeout(r));
+        };
+    };
+    const live = (data: AgentAskData) =>
+        vi
+            .mocked(waveEventSubscribeSingle)
+            .mock.calls.map(([request]) => request)
+            .find((request) => request.eventType === "agent:ask")!
+            .handler({ event: "agent:ask", data } as WaveEvent);
+
+    beforeAll(() => setupAgentAskSubscription());
+    beforeEach(() => {
+        vi.mocked(RpcApi.GetAttentionCommand).mockResolvedValue({ items: [] });
+        vi.mocked(RpcApi.EventReadHistoryCommand).mockReset();
+    });
+
+    it.each([
+        ["restores a raise", raise("block:r1", "a"), raise("block:r1", "a")],
+        ["restores nothing from a clear", clear("block:r2", "a"), null],
+    ])("%s", async (_name, retained, want) => {
+        const settle = pendingRead();
+        const askAtom = getAgentAskAtom(retained.oref);
+        await settle(retained);
+        expect(RpcApi.EventReadHistoryCommand).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ event: "agent:ask", scope: retained.oref })
+        );
+        expect(globalStore.get(askAtom)).toEqual(want);
+    });
+
+    it.each([
+        ["a raise", raise("block:l1", "new"), raise("block:l1", "new")],
+        // the read was answered before the clear was published: its raise is already closed
+        ["a clear", clear("block:l2", "old"), null],
+    ])("keeps %s that arrived live before the read returned", async (_name, event, want) => {
+        const settle = pendingRead();
+        const askAtom = getAgentAskAtom(event.oref);
+        live(event);
+        await settle(raise(event.oref, "old"));
+        expect(globalStore.get(askAtom)).toEqual(want);
+    });
+
+    it.each([
+        ["a newer raise", raise("block:s1", "new"), raise("block:s1", "new")],
+        ["its clear", clear("block:s2", "old"), null],
+    ])("gives way to %s that arrives after the read", async (_name, event, want) => {
+        const settle = pendingRead();
+        const askAtom = getAgentAskAtom(event.oref);
+        await settle(raise(event.oref, "old"));
+        live(event);
+        expect(globalStore.get(askAtom)).toEqual(want);
+    });
+
+    it("keeps the submit lock of a restored ask whose answer was sent", async () => {
+        globalStore.set(sentAskIdsAtom, new Set(["sent"]));
+        const settle = pendingRead();
+        getAgentAskAtom("block:lock");
+        await settle(raise("block:lock", "sent"));
+        expect(globalStore.get(getAgentAskAtom("block:lock"))?.askid).toBe("sent");
+        expect(globalStore.get(sentAskIdsAtom).has("sent")).toBe(true);
     });
 });

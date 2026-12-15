@@ -9,8 +9,10 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -844,7 +846,8 @@ func getLocalShellOpts(blockMeta waveobj.MetaMapType) []string {
 
 // for "cmd" type blocks
 // quoteCmdArg quotes a single cmd:args value for the shell that will actually run the command.
-// createCmdStrAndOpts's output is handed to `<shell> -c <cmdStr>`, so the quoting must match that
+// createCmdStrAndOpts's output is handed to `<shell> -c <cmdStr>` unless the program starts without a
+// shell (shellexec.CommandOptsType.Argv), so the quoting must match that
 // shell: POSIX single-quote escaping corrupts args under PowerShell (an apostrophe splits the arg),
 // so dispatch on the resolved shell type.
 func quoteCmdArg(arg string, shellType string) string {
@@ -879,6 +882,7 @@ func createCmdStrAndOpts(blockId string, blockMeta waveobj.MetaMapType, connName
 			return "", nil, fmt.Errorf("cmd should not have spaces if cmd:shell is false (use cmd:args)")
 		}
 		cmdArgs := blockMeta.GetStringList(waveobj.MetaKey_CmdArgs)
+		cmdOpts.Argv = append([]string{cmdStr}, cmdArgs...)
 		// shell escape the args for the target shell
 		for _, arg := range cmdArgs {
 			cmdStr = cmdStr + " " + quoteCmdArg(arg, shellType)
@@ -900,13 +904,7 @@ func (bc *ShellController) getBlockData_noErr() *waveobj.Block {
 }
 
 func resolveEnvMap(blockId string, blockMeta waveobj.MetaMapType, connName string) (map[string]string, error) {
-	rtn := make(map[string]string)
 	config := wconfig.GetWatcher().GetFullConfig()
-	connKeywords := config.Connections[connName]
-	ckEnv := connKeywords.CmdEnv
-	for k, v := range ckEnv {
-		rtn[k] = v
-	}
 	ctx, cancelFn := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancelFn()
 	_, envFileData, err := filestore.WFS.ReadFile(ctx, blockId, wavebase.BlockFile_Env)
@@ -916,29 +914,45 @@ func resolveEnvMap(blockId string, blockMeta waveobj.MetaMapType, connName strin
 	if err != nil {
 		return nil, fmt.Errorf("error reading command env file: %w", err)
 	}
+	var envFile map[string]string
 	if len(envFileData) > 0 {
-		envMap := envutil.EnvToMap(string(envFileData))
-		for k, v := range envMap {
-			rtn[k] = v
+		envFile = envutil.EnvToMap(string(envFileData))
+	}
+	return mergeEnvSources(connName,
+		config.Connections[connName].CmdEnv,
+		envFile,
+		blockMeta.GetStringMap(waveobj.MetaKey_CmdEnv, true),
+		blockMeta.GetConnectionOverride(connName).GetStringMap(waveobj.MetaKey_CmdEnv, true),
+	), nil
+}
+
+// mergeEnvSources merges a block's env sources, each overriding the one before. The names of a local block compare
+// as the OS compares them; of two names in one source that are one variable, the first in sort order wins, as in
+// shellutil.UpdateCmdEnv.
+func mergeEnvSources(connName string, sources ...map[string]string) map[string]string {
+	nameKey := func(name string) string { return name }
+	if isLocalConnName(connName) {
+		nameKey = shellutil.EnvNameKey
+	}
+	rtn := make(map[string]string)
+	for _, source := range sources {
+		names := make(map[string]string) // by name key, the name that wins in this source
+		for _, name := range slices.Sorted(maps.Keys(source)) {
+			if _, ok := names[nameKey(name)]; !ok {
+				names[nameKey(name)] = name
+			}
+		}
+		maps.DeleteFunc(rtn, func(name string, _ string) bool {
+			_, ok := names[nameKey(name)]
+			return ok
+		})
+		for _, name := range names {
+			if source[name] != waveobj.MetaMap_DeleteSentinel {
+				rtn[name] = source[name]
+			}
 		}
 	}
-	cmdEnv := blockMeta.GetStringMap(waveobj.MetaKey_CmdEnv, true)
-	for k, v := range cmdEnv {
-		if v == waveobj.MetaMap_DeleteSentinel {
-			delete(rtn, k)
-			continue
-		}
-		rtn[k] = v
-	}
-	connEnv := blockMeta.GetConnectionOverride(connName).GetStringMap(waveobj.MetaKey_CmdEnv, true)
-	for k, v := range connEnv {
-		if v == waveobj.MetaMap_DeleteSentinel {
-			delete(rtn, k)
-			continue
-		}
-		rtn[k] = v
-	}
-	return rtn, nil
+	return rtn
 }
 
 func getCustomInitScriptKeyCascade(shellType string) []string {

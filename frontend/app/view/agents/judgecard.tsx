@@ -28,7 +28,7 @@ import {
 import { judgeRecordsAtom } from "./judgestore";
 import { JudgeHeader, JudgeVerdictBody, JudgeWorking, StanceChip, useJudgeNow } from "./judgeverdict";
 import { entriesAtomFor } from "./livetranscriptatoms";
-import { fmtClock } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 
 const STEP_SHORT = { pick: "Forming its own pick", check: "Checking the proposal" } as const;
 const SHOWN_IN_TAB = "Shown in the Judge tab";
@@ -184,7 +184,7 @@ export function JudgeCard({
                             mode={mode}
                             aside={
                                 <span className="min-w-0 truncate text-[12px] text-muted">
-                                    {`${fmtClock(record.judgedts)}: ${record.subject}`}
+                                    {`${eventTime(record.judgedts, Date.now())}: ${record.subject}`}
                                 </span>
                             }
                         />

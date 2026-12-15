@@ -184,10 +184,9 @@ export function rerunFinalStage(channelId: string, runId: string): Promise<void>
     });
 }
 
-// Cancel a run, confirming first when it has live workers (goal: never silently stop running agents).
-// liveCount 0 (e.g. the worker already exited — the "blocked · worker exited" card) cancels directly.
-// Copy reassures that completed work is kept: the backend stops the processes but keeps worker tabs,
-// transcripts, and completed phases.
+// Cancel a run, always confirming first: with no worker live (every task merged, the lead wrapping up) a click
+// still ends the run, and its unlanded branch work stays where it is. With live workers the copy reassures that
+// completed work is kept: the backend stops the processes but keeps worker tabs, transcripts, and completed phases.
 // A caller with a place to show a failure passes onError; without one the failure is only logged.
 export function confirmCancelRun(
     channelId: string,
@@ -203,14 +202,13 @@ export function confirmCancelRun(
         onError == null
             ? fireAndForget(() => cancelRun(channelId, runId))
             : void cancelRun(channelId, runId).catch((e) => onError(e instanceof Error ? e.message : String(e)));
-    if (liveCount <= 0) {
-        doCancel();
-        return;
-    }
     const n = liveCount === 1 ? "1 running worker" : `${liveCount} running workers`;
     modalsModel.pushModal("ConfirmModal", {
         title: "Cancel run",
-        message: `Stop ${n} and cancel this run? Completed phases, transcripts, and artifacts are kept.`,
+        message:
+            liveCount <= 0
+                ? "Cancel this run? It stops here, and work on its branch that has not landed stays there."
+                : `Stop ${n} and cancel this run? Completed phases, transcripts, and artifacts are kept.`,
         confirmLabel: "Cancel run",
         cancelLabel: "Keep running",
         destructive: true,

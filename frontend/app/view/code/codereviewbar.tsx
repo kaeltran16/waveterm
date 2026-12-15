@@ -15,7 +15,7 @@ import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
 import { MessageSquare, Send, Trash2, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AgentPicker } from "./codeagentpicker";
 import { handoffProjectName, liveAgentsForProject } from "./codehandoff";
 import { projectComments, reviewListRows } from "./codereview";
@@ -27,6 +27,7 @@ import {
     sendReview,
 } from "./codereviewstore";
 import { codeProjectAtom, codeWorktreesAtom, openInCode, registeredProjects } from "./codestore";
+import { focusCodeEditor } from "./codeviewer";
 
 const BUTTON =
     "flex flex-none cursor-pointer items-center gap-1 rounded-[8px] border border-border bg-surface px-2 py-1 text-[12px] text-secondary hover:text-primary";
@@ -46,6 +47,17 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     const [copyState, setCopyState] = useState<CopyState>("idle");
     const sendRef = useRef<HTMLButtonElement>(null);
     const listRef = useRef<HTMLButtonElement>(null);
+    // A sent review takes the bar away, and with it the focus the list gave back to this button. A ref's cleanup
+    // is the last code to run before the button leaves the page, while it still has the focus to pass on.
+    const attachSend = useCallback((button: HTMLButtonElement) => {
+        sendRef.current = button;
+        return () => {
+            sendRef.current = null;
+            if (document.activeElement === button) {
+                focusCodeEditor();
+            }
+        };
+    }, []);
     const closeSend = () => setOpen(false);
     const closeList = () => setListOpen(false);
     useEscapeClose(open, closeSend, sendRef);
@@ -138,7 +150,7 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
             </div>
             <div className="relative">
                 <button
-                    ref={sendRef}
+                    ref={attachSend}
                     type="button"
                     data-code-review-send
                     title="Send the review (Alt+Shift+M)"

@@ -8,8 +8,9 @@ import { TickNumber } from "@/app/element/ticknumber";
 import { ViewSwap } from "@/app/element/viewswap";
 import * as WOS from "@/app/store/wos";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
-import { projectLabel } from "@/app/view/agents/projectlabel";
+import { runProject } from "@/app/view/agents/projectlabel";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
+import { channelPathAtom } from "@/app/view/agents/runlineagestore";
 import { RuntimeMark } from "@/app/view/agents/runtimemark";
 import { useRunUsage } from "@/app/view/agents/runtokenstore";
 import { useDagDigest } from "@/app/view/orchestrate/dagdigest";
@@ -183,13 +184,14 @@ type ViewProps = { run: Run; group: TaskGroup | null; commitCount: number | unde
 
 function RunPeekLive({ run, group, commitCount }: ViewProps) {
     const projects = useAtomValue(projectsAtom);
+    const channelPath = useAtomValue(channelPathAtom(run.channeloid));
     const usage = useRunUsage(run.channeloid, run.id);
     const view = buildRunPeek({
         run,
         group,
         usage: usage?.rows,
         commitCount,
-        project: projectLabel(run.projectpath, projects),
+        project: runProject(run, channelPath, projects),
         now: Date.now(),
     });
     return <RunPeekView view={view} />;

@@ -5,7 +5,7 @@ import { fireAndForget } from "@/util/util";
 import { useAtomValue } from "jotai";
 import { useEffect, useRef, useState } from "react";
 import { CodePeekCard } from "../code/codepeekcard";
-import { closePeekAt, codePeekAtom, openPeek } from "../code/codepeekstore";
+import { codePeekAtom, holdPeekAt, openPeek } from "../code/codepeekstore";
 import { resolveCwd } from "./agentcwdresolve";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
@@ -18,7 +18,7 @@ const replyPeekKey = (agent: AgentVM) => `rendered:${agent.blockId ?? agent.id}`
 // The workspace pane's File tab: a cited file in the Code peek, landed on the cited line. The one peek card is this
 // tab's while it is active; Esc (codepeek:close) or Open in Code closing the peek closes the tab, and the tab leaving
 // (closed, another tab activated, the pane collapsed or the view flipped) closes the peek, or its Enter and Esc would
-// still be armed.
+// still be armed. The Cockpit zoom can draw the tab beside Agent's mounted one, so only the last to leave closes it.
 export function FileTab({
     model,
     agent,
@@ -48,7 +48,7 @@ export function FileTab({
         };
     }, [blockId, tab.path, tab.line, agent.transcriptPath, agent.blockId, reload]);
 
-    useEffect(() => () => closePeekAt({ blockId, raw: tab.path }), [blockId, tab.path]);
+    useEffect(() => holdPeekAt({ blockId, raw: tab.path }), [blockId, tab.path]);
 
     // only a peek this tab has shown going away closes it: before its first load lands the atom is still empty
     const shownRef = useRef(false);

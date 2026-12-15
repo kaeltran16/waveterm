@@ -16,6 +16,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 )
 
 // a fixed identity and session-start dates make identical inputs rebuild identical shas, and let a machine
@@ -39,10 +41,10 @@ type Checkout struct {
 	Head   string
 }
 
-// git runs git in dir; env nil inherits wavesrv's environment. The error carries git's stderr.
+// git runs git in dir with env added to wavesrv's environment. The error carries git's stderr.
 func git(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = env
+	cmd := gitexe.Command(ctx, append([]string{"-C", dir}, args...)...)
+	cmd.Env = append(cmd.Environ(), env...)
 	cmd.Stdin = stdin
 	out, err := cmd.Output()
 	if err != nil {
@@ -223,7 +225,7 @@ type catFile struct {
 }
 
 func (c *catFile) start() error {
-	c.cmd = exec.CommandContext(c.ctx, "git", "-C", c.root, "cat-file", "--batch")
+	c.cmd = gitexe.Command(c.ctx, "-C", c.root, "cat-file", "--batch")
 	in, err := c.cmd.StdinPipe()
 	if err != nil {
 		return err
@@ -296,11 +298,11 @@ func BuildCommits(ctx context.Context, repoRoot, parent string, sessionStart int
 		}
 	}()
 	date := fmt.Sprintf("@%d +0000", sessionStart)
-	env := append(os.Environ(),
-		"GIT_INDEX_FILE="+filepath.Join(tmp, "index"),
-		"GIT_AUTHOR_NAME="+synthName, "GIT_AUTHOR_EMAIL="+synthEmail, "GIT_AUTHOR_DATE="+date,
-		"GIT_COMMITTER_NAME="+synthName, "GIT_COMMITTER_EMAIL="+synthEmail, "GIT_COMMITTER_DATE="+date,
-	)
+	env := []string{
+		"GIT_INDEX_FILE=" + filepath.Join(tmp, "index"),
+		"GIT_AUTHOR_NAME=" + synthName, "GIT_AUTHOR_EMAIL=" + synthEmail, "GIT_AUTHOR_DATE=" + date,
+		"GIT_COMMITTER_NAME=" + synthName, "GIT_COMMITTER_EMAIL=" + synthEmail, "GIT_COMMITTER_DATE=" + date,
+	}
 	if _, err := git(ctx, repoRoot, env, nil, "read-tree", parent); err != nil {
 		return "", "", err
 	}
