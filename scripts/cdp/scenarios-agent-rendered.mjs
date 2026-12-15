@@ -76,6 +76,7 @@ const TRUST_ROWS = [
     " Enter to confirm · Esc to exit",
 ];
 const PEEK_MAX = 6;
+const PEEK_ROWS = JSON.stringify(TRUST_ROWS.slice(-PEEK_MAX).map((r) => r.trim()));
 // X's script: the first run (no marker) writes the marker, prints its lines and exits 1; a later run stays up
 const EXIT_ROWS = ["x-fixture: launching claude", "x-fixture: claude gave up before a session"];
 const EXIT_ONCE_JS = (rows) => `const fs = require("fs");
@@ -906,7 +907,8 @@ export default function (_kit) {
                         t.write(${JSON.stringify(TRUST_ROWS.join("\r\n"))});
                         return true;`
                     );
-                    await wait(`(${emptySeen})?.peekLabel != null`);
+                    // the card shows as soon as one row is drawn, so its label alone does not mean all the rows are there
+                    await wait(`JSON.stringify((${emptySeen})?.peekRows?.map((r) => r.trim())) === ${JSON.stringify(PEEK_ROWS)}`);
                     // the card grows in (moment 6b) before the header is measured against it
                     await sleep(FOLD_MOTION_MS);
                     const seen = await h.ev(emptySeen);
@@ -917,7 +919,7 @@ export default function (_kit) {
                         wrote &&
                         seen?.phase === "starting" &&
                         seen.peekLabel === `· last ${PEEK_MAX} lines` &&
-                        JSON.stringify(seen.peekRows.map((r) => r.trim())) === JSON.stringify(TRUST_ROWS.slice(-PEEK_MAX).map((r) => r.trim())) &&
+                        JSON.stringify(seen.peekRows.map((r) => r.trim())) === PEEK_ROWS &&
                         seen.buttons.length === 1 &&
                         cardButton?.title === "Show terminal (V)" &&
                         before?.titleTop != null &&
