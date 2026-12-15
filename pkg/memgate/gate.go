@@ -316,17 +316,30 @@ func TryAdmitOnce(r Request) (*Claim, *Shortfall) {
 	return tryAdmit(r, false)
 }
 
+// WouldAdmit reports whether the gate would admit a start of k now. It takes no claim and marks nothing held.
+func WouldAdmit(k Key) bool {
+	need, needMc := Estimate(k), EstimateMillicores(k)
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	_, ok := fitsLocked(need, checkedMillicores(k.Role, needMc))
+	return ok
+}
+
+// checkedMillicores is how many of its needMc a start of role is checked for. A lead mostly waits, so refusing its
+// start over a CPU spike protects almost nothing.
+func checkedMillicores(role string, needMc uint64) uint64 {
+	if role == RoleLead {
+		return 0
+	}
+	return needMc
+}
+
 func tryAdmit(r Request, hold bool) (*Claim, *Shortfall) {
 	// outside book.mu: the store has its own lock and may read the file
 	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
-	checkMc := needMc
-	if r.Tag.Role == RoleLead {
-		// it mostly waits, so refusing its start over a CPU spike protects almost nothing
-		checkMc = 0
-	}
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	s, ok := fitsLocked(need, checkMc)
+	s, ok := fitsLocked(need, checkedMillicores(r.Tag.Role, needMc))
 	if !ok {
 		if hold {
 			holdLocked(r.Tag, s)

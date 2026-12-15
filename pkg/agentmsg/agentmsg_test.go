@@ -37,25 +37,71 @@ func TestEnvelopeNeverStartsWithASlash(t *testing.T) {
 	}
 }
 
+var workerNotices = map[string]func(string, string, []string) string{"finished": WorkerNotice, "exited": WorkerExitNotice, "standing by": WorkerStandingByNotice}
+
 func TestWorkerNoticeIsOneAgentMessageLineNamingTheWorkersTab(t *testing.T) {
-	for name, notice := range map[string]func(string, string) string{"finished": WorkerNotice, "exited": WorkerExitNotice, "standing by": WorkerStandingByNotice} {
-		t.Run(name, func(t *testing.T) {
-			got := notice("refactor helper", "tab-5678")
-			if !IsAgentMessage(got) {
-				t.Fatalf("notice is not an agent message: %q", got)
-			}
-			if strings.ContainsAny(got, "\r\n") {
-				t.Errorf("notice is not one line: %q", got)
-			}
-			for _, want := range []string{`"refactor helper"`, "wsh agents read tab-5678"} {
-				if !strings.Contains(got, want) {
-					t.Errorf("notice %q does not hold %q", got, want)
+	for name, notice := range workerNotices {
+		for saidName, said := range map[string][]string{
+			"no user words": nil,
+			"user words":    {"use the\r\nshared chip\u2028please", "100% sure"},
+		} {
+			t.Run(name+", "+saidName, func(t *testing.T) {
+				got := notice("refactor helper", "tab-5678", said)
+				if !IsAgentMessage(got) {
+					t.Fatalf("notice is not an agent message: %q", got)
 				}
-			}
-		})
+				if strings.ContainsAny(got, "\r\n\u2028") {
+					t.Errorf("notice is not one line: %q", got)
+				}
+				for _, want := range []string{`"refactor helper"`, "wsh agents read tab-5678"} {
+					if !strings.Contains(got, want) {
+						t.Errorf("notice %q does not hold %q", got, want)
+					}
+				}
+			})
+		}
 	}
-	if WorkerNotice("w", "t") == WorkerExitNotice("w", "t") {
+	if WorkerNotice("w", "t", nil) == WorkerExitNotice("w", "t", nil) {
 		t.Error("an exited worker's notice reads as a finished one's")
+	}
+}
+
+// the words follow the notice a worker sends without any, so a reader of notices still knows it
+func TestWorkerNoticeQuotesTheUsersWords(t *testing.T) {
+	long := strings.Repeat("é", 1001)
+	cases := []struct {
+		name string
+		said []string
+		want string
+	}{
+		{"none", nil, ""},
+		{"one message", []string{"use the shared chip"}, `"use the shared chip"`},
+		{"two messages", []string{"use the shared chip", "and keep the header"}, `"use the shared chip · and keep the header"`},
+		{"line breaks and runs of spaces collapse", []string{" use the\n\n  shared\tchip "}, `"use the shared chip"`},
+		{"a double quote cannot close the quotation", []string{`call it "Pay now"`}, `"call it 'Pay now'"`},
+		{"1000 characters pass whole", []string{strings.Repeat("é", 1000)}, `"` + strings.Repeat("é", 1000) + `"`},
+		{"a longer one is cut visibly", []string{long}, `"` + strings.Repeat("é", 999) + `…"`},
+		{"blank messages are no words", []string{" \n"}, ""},
+	}
+	for _, c := range cases {
+		for name, notice := range workerNotices {
+			t.Run(c.name+", "+name, func(t *testing.T) {
+				plain := notice("w", "tab-1", nil)
+				rest, ok := strings.CutPrefix(notice("w", "tab-1", c.said), plain)
+				if !ok {
+					t.Fatalf("notice %q does not start as the one with no words, %q", notice("w", "tab-1", c.said), plain)
+				}
+				if c.want == "" {
+					if rest != "" {
+						t.Errorf("added %q, want nothing", rest)
+					}
+					return
+				}
+				if !strings.Contains(rest, c.want) {
+					t.Errorf("added %q, want it to quote %s", rest, c.want)
+				}
+			})
+		}
 	}
 }
 

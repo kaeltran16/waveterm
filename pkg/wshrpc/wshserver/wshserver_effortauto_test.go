@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -265,6 +266,234 @@ func TestHandoffRefusalsMakeNoBranch(t *testing.T) {
 				t.Fatalf("a refused hand off made %s", out)
 			}
 		})
+	}
+}
+
+// keptBranchEffort is an initiative in kickoff whose project is a temporary repository: git runs there, and tree is
+// where its branch's tree goes.
+func keptBranchEffort(t *testing.T) (e *waveobj.Effort, branch string, git func(args ...string) string) {
+	t.Helper()
+	stubConductor(t, nil)
+	projectDir, git := newLandingRepo(t)
+	old := initiativeProjectPath
+	initiativeProjectPath = func(string) (string, error) { return projectDir, nil }
+	t.Cleanup(func() { initiativeProjectPath = old })
+	e = autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Kickoff}, 2)
+	return e, "wave/" + orchestrate.InitiativeKey(e.OID), git
+}
+
+func handoffOn(t *testing.T, oid, landing string) error {
+	t.Helper()
+	return autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Handoff, Landing: landing, Done: "d"})
+}
+
+func mustAct(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// makeManual leaves the mode and starts it again, up to the next hand off.
+func makeManual(t *testing.T, oid string) {
+	t.Helper()
+	mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Leave}))
+}
+
+func startAgain(t *testing.T, oid string) {
+	t.Helper()
+	mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: oid, Action: effortauto.Action_Start, WorkspaceId: seedWorkspace(t)}))
+}
+
+func TestHandoffTakesUpTheBranchMakeManualKept(t *testing.T) {
+	cases := []struct {
+		name     string
+		lose     func(t *testing.T, git func(...string) string, tree string)
+		sameTree bool
+	}{
+		{"its tree is on disk", func(*testing.T, func(...string) string, string) {}, true},
+		{"its tree was removed", func(_ *testing.T, git func(...string) string, tree string) {
+			git("worktree", "remove", "--force", tree)
+		}, false},
+		{"its tree was deleted and is still registered", func(t *testing.T, _ func(...string) string, tree string) {
+			mustAct(t, os.RemoveAll(tree))
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, branch, git := keptBranchEffort(t)
+			mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+			tree := mustEffort(t, e.OID).Autonomy.Worktree
+			git("-C", tree, "commit", "-q", "--allow-empty", "-m", "landed work")
+			tip := git("rev-parse", branch)
+			makeManual(t, e.OID)
+			kept := mustEffort(t, e.OID).KeptBranch
+			if kept == nil || kept.Branch != branch || kept.Worktree != tree || kept.KeptTs == 0 || kept.Merge != nil {
+				t.Fatalf("kept branch = %+v, want %s at %s", kept, branch, tree)
+			}
+			c.lose(t, git, tree)
+			startAgain(t, e.OID)
+
+			mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+			got := mustEffort(t, e.OID)
+			a := got.Autonomy
+			if a.State != waveobj.EffortAuto_Auto || a.Branch != branch || (c.sameTree && a.Worktree != tree) {
+				t.Fatalf("the second hand off left %+v", a)
+			}
+			if on, head := git("-C", a.Worktree, "rev-parse", "--abbrev-ref", "HEAD"), git("-C", a.Worktree, "rev-parse", "HEAD"); on != branch || head != tip {
+				t.Fatalf("the tree is on %s at %s, want %s at %s", on, head, branch, tip)
+			}
+			if got.KeptBranch != nil {
+				t.Fatalf("the kept branch is the conductor's again, still kept: %+v", got.KeptBranch)
+			}
+		})
+	}
+}
+
+// the work of an initiative handed off on main still is not on main
+func TestHandoffOnMainKeepsTheKeptBranch(t *testing.T) {
+	e, branch, _ := keptBranchEffort(t)
+	mustAct(t, effortstore.Update(context.Background(), e.OID, func(s *waveobj.Effort) error {
+		s.KeptBranch = &waveobj.EffortKeptBranch{Branch: branch, KeptTs: 1}
+		return nil
+	}))
+	mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Main))
+	makeManual(t, e.OID)
+	if kept := mustEffort(t, e.OID).KeptBranch; kept == nil || kept.Branch != branch {
+		t.Fatalf("kept branch = %+v, want %s", kept, branch)
+	}
+}
+
+func TestMakeManualRecordsTheKeptBranch(t *testing.T) {
+	held := &waveobj.RunLand{State: orchestrate.LandState_Held, Reason: "the checkout is dirty"}
+	cases := []struct {
+		name    string
+		arrange func(t *testing.T, oid, branch, tree string, git func(...string) string)
+		want    bool
+		merge   *waveobj.RunLand
+	}{
+		{"commits main lacks, a merge held", func(t *testing.T, oid, _, tree string, git func(...string) string) {
+			git("-C", tree, "commit", "-q", "--allow-empty", "-m", "work")
+			mustAct(t, effortstore.Update(context.Background(), oid, func(s *waveobj.Effort) error {
+				s.Autonomy.Merge = held
+				return nil
+			}))
+		}, true, held},
+		{"no commits", func(*testing.T, string, string, string, func(...string) string) {}, false, nil},
+		{"merged", func(_ *testing.T, _, branch, tree string, git func(...string) string) {
+			git("-C", tree, "commit", "-q", "--allow-empty", "-m", "work")
+			git("merge", "-q", "--no-ff", "-m", "merge", branch)
+		}, false, nil},
+		{"git cannot be read", func(t *testing.T, _, _, _ string, _ func(...string) string) {
+			initiativeProjectPath = func(string) (string, error) { return t.TempDir(), nil }
+		}, true, nil},
+		{"merged by Arc, git cannot be read", func(t *testing.T, oid, _, _ string, _ func(...string) string) {
+			mustAct(t, effortstore.Update(context.Background(), oid, func(s *waveobj.Effort) error {
+				s.Autonomy.Merge = &waveobj.RunLand{State: orchestrate.LandState_Landed}
+				return nil
+			}))
+			initiativeProjectPath = func(string) (string, error) { return t.TempDir(), nil }
+		}, false, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, branch, git := keptBranchEffort(t)
+			mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+			tree := mustEffort(t, e.OID).Autonomy.Worktree
+			c.arrange(t, e.OID, branch, tree, git)
+			makeManual(t, e.OID)
+			kept := mustEffort(t, e.OID).KeptBranch
+			if (kept != nil) != c.want {
+				t.Fatalf("kept branch = %+v, want one: %v", kept, c.want)
+			}
+			if kept != nil && (kept.Branch != branch || kept.Worktree != tree || !reflect.DeepEqual(kept.Merge, c.merge)) {
+				t.Fatalf("kept branch = %+v, want %s at %s with the merge %+v", kept, branch, tree, c.merge)
+			}
+		})
+	}
+}
+
+// a hand off that cannot save removes the branch and tree it made, and neither when it took them up
+func TestHandoffUndoRemovesOnlyWhatItMade(t *testing.T) {
+	for _, tookUp := range []bool{false, true} {
+		t.Run(fmt.Sprintf("took up %v", tookUp), func(t *testing.T) {
+			e, branch, git := keptBranchEffort(t)
+			tree := filepath.Join(orchestrate.WorktreeRoot(), orchestrate.InitiativeKey(e.OID))
+			tip := ""
+			if tookUp {
+				git("worktree", "add", "-q", "-b", branch, tree)
+				git("-C", tree, "commit", "-q", "--allow-empty", "-m", "landed work")
+				tip = git("rev-parse", branch)
+			}
+			// the kickoff file cannot be written over a directory, so the hand off fails after it has the branch
+			path, err := effortstore.WriteFile(context.Background(), e.OID, kickoffFileKind, []byte("x"))
+			mustAct(t, err)
+			mustAct(t, os.Remove(path))
+			mustAct(t, os.Mkdir(path, 0o755))
+			t.Cleanup(func() { os.RemoveAll(path) })
+
+			if err := handoffOn(t, e.OID, effortauto.Landing_Branch); err == nil {
+				t.Fatal("the hand off was saved")
+			}
+			_, serr := os.Stat(tree)
+			if onDisk := serr == nil; onDisk != tookUp {
+				t.Fatalf("the tree is on disk: %v, want %v", onDisk, tookUp)
+			}
+			if got := git("for-each-ref", "--format=%(objectname)", "refs/heads/"+branch); got != tip {
+				t.Fatalf("the branch is at %q, want %q", got, tip)
+			}
+		})
+	}
+}
+
+// a merge ends by removing the tree a hand off would give its conductor, so each is refused while the other runs
+func TestAHandoffAndAMergeExcludeEachOther(t *testing.T) {
+	e, branch, git := keptBranchEffort(t)
+	ctx := context.Background()
+	mustAct(t, effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+		s.KeptBranch = &waveobj.EffortKeptBranch{Branch: branch, KeptTs: 1}
+		return nil
+	}))
+	merge := func() error {
+		_, err := (&WshServer{}).EffortMergeCommand(ctx, wshrpc.CommandEffortMergeData{EffortOID: "effort:" + e.OID})
+		return err
+	}
+	lands := 0
+	var during error
+	orig := landInitiative
+	t.Cleanup(func() { landInitiative = orig })
+	landInitiative = func(_ context.Context, _, _ string, _ func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+		lands++
+		land := &waveobj.RunLand{State: orchestrate.LandState_Held, Reason: "dirty"}
+		err := save(land)
+		// after the save, where the real land still has the tree to remove
+		during = handoffOn(t, e.OID, effortauto.Landing_Branch)
+		return land, err
+	}
+	mustAct(t, merge())
+	if during == nil || !strings.Contains(during.Error(), "merg") {
+		t.Fatalf("a hand off during the merge: err = %v, want a refusal naming the merge", during)
+	}
+	if a := mustEffort(t, e.OID).Autonomy; a.State != waveobj.EffortAuto_Kickoff {
+		t.Fatalf("the refused hand off left %+v", a)
+	}
+	if out := git("branch", "--list", "wave/*"); out != "" {
+		t.Fatalf("the refused hand off made %s", out)
+	}
+
+	project, err := initiativeProjectPath("")
+	mustAct(t, err)
+	initiativeProjectPath = func(string) (string, error) {
+		during = merge()
+		return project, nil
+	}
+	mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+	if during == nil || !strings.Contains(during.Error(), "hand") || lands != 1 {
+		t.Fatalf("a merge during the hand off: err = %v after %d lands, want a refusal naming the hand off", during, lands)
+	}
+	// the branch is the conductor's again, so there is none to merge
+	if err := merge(); err == nil || strings.Contains(err.Error(), "hand") || lands != 1 {
+		t.Fatalf("a merge after the hand off: err = %v after %d lands, want a refusal", err, lands)
 	}
 }
 
@@ -667,6 +896,41 @@ func TestFinish(t *testing.T) {
 			b, err := os.ReadFile(got.Autonomy.Report)
 			if err != nil || string(b) != "# What landed\n" || got.Autonomy.Report == report {
 				t.Fatalf("stored report %s: %q, %v", got.Autonomy.Report, b, err)
+			}
+		})
+	}
+}
+
+func TestFinishRecordsABranchWithNoCommits(t *testing.T) {
+	ctx := context.Background()
+	report := filepath.Join(t.TempDir(), "report.md")
+	mustAct(t, os.WriteFile(report, []byte("# What landed\n"), 0o644))
+	cases := []struct {
+		name, landing string
+		arrange       func(t *testing.T, tree string, git func(...string) string)
+		want          bool
+	}{
+		{"no commits", effortauto.Landing_Branch, func(*testing.T, string, func(...string) string) {}, true},
+		{"a commit main lacks", effortauto.Landing_Branch, func(_ *testing.T, tree string, git func(...string) string) {
+			git("-C", tree, "commit", "-q", "--allow-empty", "-m", "work")
+		}, false},
+		{"git cannot be read", effortauto.Landing_Branch, func(t *testing.T, _ string, _ func(...string) string) {
+			initiativeProjectPath = func(string) (string, error) { return t.TempDir(), nil }
+		}, false},
+		{"on main", effortauto.Landing_Main, func(*testing.T, string, func(...string) string) {}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e, _, git := keptBranchEffort(t)
+			mustAct(t, handoffOn(t, e.OID, c.landing))
+			a := mustEffort(t, e.OID).Autonomy
+			c.arrange(t, a.Worktree, git)
+			tab, err := wstore.DBMustGet[*waveobj.Tab](ctx, strings.TrimPrefix(a.Conductor, "tab:"))
+			mustAct(t, err)
+			mustAct(t, autoAction(t, wshrpc.CommandEffortAutoData{EffortOID: e.OID, Action: effortauto.Action_Finish, Report: report,
+				Summary: "stopped", SourceBlock: "block:" + tab.BlockIds[0]}))
+			if got := mustEffort(t, e.OID).Autonomy.NoCommits; got != c.want {
+				t.Fatalf("NoCommits = %v, want %v", got, c.want)
 			}
 		})
 	}

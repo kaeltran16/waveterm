@@ -106,27 +106,49 @@ describe("conductorReport", () => {
         );
     });
 
-    it.each([
-        ["done", "Yes", "ok"],
-        ["review", "Yes", "ok"],
-        ["stopped", "Stopped", "warn"],
-    ])("answers Did it do what I asked? in state %s with every clause, a read one amber", (state, answer, tone) => {
-        const r = report(
-            effort(
-                data({
-                    done: [
-                        { text: "Leftovers removed", refs: ["#1", "#2"] },
-                        { text: "dag lock no longer waits on git", reading: "all git work under it" },
-                    ],
-                }),
-                { state }
-            )
-        );
-        const asked = q(r, "asked");
-        expect([asked.answer, asked.tone, asked.sub]).toEqual([answer, tone, "2 of 2 done clauses · 1 reading"]);
+    // the waiting card draws the same cases (pkg/jarvis attentioninitiative_test.go) and must agree on the counts
+    const STOPPED = { stoppedts: FINISH - MIN };
+    it.each<[string, string[], Partial<EffortAutonomy>, string, string, string]>([
+        ["all met", ["", ""], {}, "Yes", "ok", "2 of 2 done clauses met"],
+        [
+            'a reading that is not "not met"',
+            ["", "noted, met on staging"],
+            {},
+            "Yes",
+            "ok",
+            "2 of 2 done clauses met · 1 reading",
+        ],
+        ["some met", ["", "not met: no time", ""], {}, "Partly", "warn", "2 of 3 done clauses met"],
+        ["none met, in another case", ["Not met: no time"], {}, "No", "warn", "0 of 1 done clause met"],
+        ["stopped with all met", [""], STOPPED, "Stopped", "warn", "1 of 1 done clause met"],
+        ["stopped with some met", ["not met", ""], STOPPED, "Stopped", "warn", "1 of 2 done clauses met"],
+        [
+            "stopped with none met",
+            ["not met", "NOT MET: cut", "not met"],
+            STOPPED,
+            "Stopped",
+            "warn",
+            "0 of 3 done clauses met",
+        ],
+    ])("answers Did it do what I asked? %s", (_name, readings, autonomy, answer, tone, sub) => {
+        const done = readings.map((reading) => ({ text: "clause", reading }));
+        for (const state of ["review", "done"]) {
+            const asked = q(report(effort(data({ done }), { ...autonomy, state })), "asked");
+            expect([asked.answer, asked.tone, asked.sub]).toEqual([answer, tone, sub]);
+        }
+    });
+
+    it("lines each done clause, amber with how it was read or why it is not met", () => {
+        const done = [
+            { text: "Leftovers removed", refs: ["#1", "#2"] },
+            { text: "dag lock no longer waits on git", reading: "all git work under it" },
+            { text: "Docs fixed", reading: "Not met: no time" },
+        ];
+        const asked = q(report(effort(data({ done }))), "asked");
         expect(asked.lines.map((l) => [l.text, l.tone, l.refs.map((x) => x.text)])).toEqual([
             ["Leftovers removed", "ok", ["#1", "#2"]],
             ["dag lock no longer waits on git: read as all git work under it", "warn", []],
+            ["Docs fixed: Not met: no time", "warn", []],
         ]);
     });
 
@@ -305,19 +327,48 @@ describe("conductorReport", () => {
             ]);
         });
 
-        it("says deferred, out of scope with no note", () => {
-            const l = left([chunk("A", "deferred"), chunk("B", "deferred")], []);
-            expect([l.answer, l.sub]).toEqual(["2 follow-ups", "deferred, out of scope"]);
+        it("lists the open chunks by name and number first, and counts the follow-ups under the answer", () => {
+            const e = effort(
+                data({
+                    chunks: [{ n: 4, name: "Report" }],
+                    left: [{ text: "reaches Arc at the next build", warn: true }],
+                }),
+                STOPPED,
+                [chunk("A", "done"), chunk("Lock costs", "deferred"), chunk("Merge", "blocked"), chunk("D", "active")]
+            );
+            const l = q(report(e), "left");
+            expect([l.answer, l.tone, l.sub]).toEqual(["2 chunks open", "plain", "1 follow-up"]);
+            expect(l.lines.map((x) => [x.text, x.tone, x.refs.map((r) => r.text)])).toEqual([
+                ["Merge", "plain", ["#3"]],
+                ["Report", "plain", ["#4"]],
+                ["Lock costs", "plain", ["#2"]],
+                ["reaches Arc at the next build", "warn", []],
+            ]);
         });
 
-        it("answers 0 follow-ups in amber when only warn notes are left", () => {
-            const l = left([chunk("A", "done")], [{ text: "run tauri:build", warn: true }]);
-            expect([l.answer, l.tone]).toEqual(["0 follow-ups", "warn"]);
-        });
-
-        it("answers Nothing in green with nothing left", () => {
-            const l = left([chunk("A", "done")], []);
-            expect([l.answer, l.tone, l.lines]).toEqual(["Nothing", "ok", []]);
+        const NOTE = { text: "try the other parser" };
+        const WARN = { text: "run tauri:build", warn: true };
+        it.each<[string, string[], EffortReportNote[], string, string, string]>([
+            ["open chunks", ["done", "pending", "active"], [], "2 chunks open", "plain", ""],
+            ["one open chunk and a note", ["done", "blocked"], [NOTE], "1 chunk open", "plain", "1 follow-up"],
+            ["an open chunk and a warn note", ["pending"], [WARN], "1 chunk open", "plain", "run tauri:build"],
+            ["every chunk done or skipped", ["done", "skipped"], [], "Nothing", "ok", ""],
+            ["done or skipped, with a note", ["done", "skipped"], [NOTE], "1 follow-up", "plain", NOTE.text],
+            ["done or skipped, with a warn note", ["done", "skipped"], [WARN], "0 follow-ups", "warn", WARN.text],
+            [
+                "deferred chunks and no note",
+                ["done", "skipped", "deferred", "deferred"],
+                [],
+                "2 follow-ups",
+                "plain",
+                "deferred, out of scope",
+            ],
+        ])("answers %s, stopped or not", (_name, statuses, notes, answer, tone, sub) => {
+            const chunks = statuses.map((s, i) => chunk(`C${i + 1}`, s));
+            for (const autonomy of [{}, STOPPED]) {
+                const l = q(report(effort(data({ left: notes }), autonomy, chunks)), "left");
+                expect([l.answer, l.tone, l.sub]).toEqual([answer, tone, sub]);
+            }
         });
     });
 
@@ -327,7 +378,14 @@ describe("conductorReport", () => {
                 "a branch in review",
                 { state: "review", landing: "branch", branch: "wave/init-dc4f8b66" },
                 OK,
-                { landing: "wave/init-dc4f8b66 → main", canMerge: true, landed: false },
+                { landing: "wave/init-dc4f8b66 → main", canMerge: true, mergePrimary: true, landed: false },
+                "review",
+            ],
+            [
+                "a branch with no commits",
+                { state: "review", landing: "branch", branch: "wave/x", nocommits: true },
+                OK,
+                { landing: "wave/x → main", canMerge: true, mergePrimary: false, landed: false },
                 "review",
             ],
             [
@@ -339,28 +397,33 @@ describe("conductorReport", () => {
                     merge: { state: "held", reason: "main has uncommitted changes" },
                 },
                 OK,
-                { landing: "wave/x → main · held: main has uncommitted changes", canMerge: true, landed: false },
+                {
+                    landing: "wave/x → main · held: main has uncommitted changes",
+                    canMerge: true,
+                    mergePrimary: true,
+                    landed: false,
+                },
                 "review",
             ],
             [
                 "a merged branch",
                 { state: "done", landing: "branch", branch: "wave/x", merge: { state: "landed", commit: "abc1234" } },
                 OK,
-                { landing: "merged wave/x → main", canMerge: false, landed: true },
+                { landing: "merged wave/x → main", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
             [
                 "a main landing",
                 {},
                 OK,
-                { landing: "landed on main · 6 commits", canMerge: false, landed: true },
+                { landing: "landed on main · 6 commits", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
             [
                 "a main landing while the map loads",
                 {},
                 { kind: "loading" },
-                { landing: "landed on main", canMerge: false, landed: true },
+                { landing: "landed on main", canMerge: false, mergePrimary: false, landed: true },
                 "done",
             ],
         ])("%s", (_name, autonomy, map, footer, badge) => {

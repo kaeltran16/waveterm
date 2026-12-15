@@ -430,6 +430,7 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			chunkNote(e, at, "moved to position "+strconv.Itoa(*op.At), now, by)
 		case "setChunkStatus":
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
+			doneAgain := op.Status == "done" && e.Chunks[idx].Status == "done"
 			e.Chunks[idx].Status = op.Status
 			text := "marked " + op.Status
 			if note != "" {
@@ -440,7 +441,10 @@ func ApplyEffortOpsAs(e *waveobj.Effort, ops []wshrpc.EffortOp, cmdNote string, 
 			if op.Status == "done" {
 				kind = "chunk-done"
 			}
-			effortEvent(e, kind, e.Chunks[idx].Label, note, now)
+			// the engine ticks a chunk when its run lands and the conductor ticks it again; History counts finishes
+			if !doneAgain {
+				effortEvent(e, kind, e.Chunks[idx].Label, note, now)
+			}
 		case "appendNote":
 			idx, _ := ResolveChunkIndex(e, op.Chunk)
 			chunkNote(e, idx, note, now, by)

@@ -4,7 +4,7 @@
 // Pure: the per-task strip a run draws, under its row in the agent tree and as the rail's Run bar. One fill map for
 // both, so the two cannot disagree about a task.
 
-import { finalStageView, type FinalTone } from "./finalstage";
+import { finalStageHold, finalStageView, type FinalTone } from "./finalstage";
 import { runProgress } from "./runlineage";
 import { runSegments, type LaneState } from "./runrail";
 
@@ -68,5 +68,7 @@ export function finalSlot(dag: TaskGroup | undefined): FinalTone | undefined {
 export function treeStripLabel(dag: TaskGroup | undefined, digest: DagStatusDigest | undefined): string {
     const slot = finalSlot(dag);
     const tasks = taskStripLabel(dag, digest);
-    return slot == null ? tasks : `${tasks}, final verification ${FINAL_SLOT_WORDS[slot]}`;
+    return slot == null
+        ? tasks
+        : `${tasks}, final verification ${finalStageHold(dag?.final) ?? FINAL_SLOT_WORDS[slot]}`;
 }

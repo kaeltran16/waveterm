@@ -290,6 +290,30 @@ func TestMergeEffort(t *testing.T) {
 			},
 		},
 		{
+			name: "a kept branch one side recorded survives, as the conductor record does",
+			base: &waveobj.Effort{OID: "e1"},
+			ours: &waveobj.Effort{OID: "e1", Title: "noted", UpdatedTs: 9},
+			theirs: &waveobj.Effort{OID: "e1", UpdatedTs: 5,
+				KeptBranch: &waveobj.EffortKeptBranch{Branch: "wave/x", KeptTs: 4, Merge: &waveobj.RunLand{State: "held"}}},
+			check: func(t *testing.T, got *waveobj.Effort) {
+				if got.KeptBranch == nil || got.KeptBranch.Branch != "wave/x" || got.KeptBranch.Merge == nil {
+					t.Fatalf("kept branch = %+v, want theirs' record", got.KeptBranch)
+				}
+			},
+		},
+		{
+			name: "a kept branch both sides changed goes to the newer side",
+			base: &waveobj.Effort{OID: "e1", KeptBranch: &waveobj.EffortKeptBranch{Branch: "wave/x", KeptTs: 1}},
+			ours: &waveobj.Effort{OID: "e1", UpdatedTs: 9,
+				KeptBranch: &waveobj.EffortKeptBranch{Branch: "wave/x", KeptTs: 1, Worktree: "C:/wt"}},
+			theirs: &waveobj.Effort{OID: "e1", UpdatedTs: 5, KeptBranch: &waveobj.EffortKeptBranch{Branch: "wave/y", KeptTs: 2}},
+			check: func(t *testing.T, got *waveobj.Effort) {
+				if got.KeptBranch == nil || got.KeptBranch.Worktree != "C:/wt" {
+					t.Fatalf("kept branch = %+v, want ours' (the newer side)", got.KeptBranch)
+				}
+			},
+		},
+		{
 			name:   "scalar tie goes to ours",
 			base:   &waveobj.Effort{OID: "e1", Title: "base"},
 			ours:   &waveobj.Effort{OID: "e1", Title: "ours", UpdatedTs: 5},

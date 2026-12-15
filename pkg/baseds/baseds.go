@@ -86,7 +86,9 @@ type AgentStatusData struct {
 	NotificationType string `json:"notificationtype,omitempty"`
 	// Ended is set by pi's shutdown report and claude's SessionEnd: the agent exited back to its shell, which keeps running
 	Ended bool `json:"ended,omitempty"`
-	// PermissionMode is the permission_mode every Claude Code hook payload carries (default, acceptEdits, plan, ...)
+	// PermissionMode is the permission_mode of Claude Code's hook payloads (default, acceptEdits, plan, ...). A Notification
+	// and the claude mod's hookless idle carry none: the server fills a report that has none with its session's last
+	// one before publishing it
 	PermissionMode string `json:"permissionmode,omitempty"`
 	// ToolKey identifies the tool call behind a PostToolUse report, so a pending permission request for
 	// the same call can be retired when it was answered in the terminal

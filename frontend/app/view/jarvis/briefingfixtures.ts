@@ -589,20 +589,24 @@ const keylessState = (items: ActiveWorkItem[]): WorkState => ({
 const keylessFirst = keylessRun(KEYLESS_RUN_GOAL, NOW - 2 * HOUR);
 
 // "autonomy": initiatives the conductor drives, in each state Hub draws (board Main of the autonomous
-// initiatives plan). Waiting holds the four initiative cards and a chunk the conductor parked; Initiatives
-// holds an auto row with the conductor's latest move, a paused row with a run finishing, and an ordinary row
-// that offers Run autonomously.
+// initiatives plan). Waiting holds the five initiative cards and a chunk the conductor parked; Initiatives
+// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, a paused row with a run
+// finishing, and an ordinary row that offers Run autonomously.
 export const AUTONOMY_FIXTURE = {
     auto: "Conductor mode",
+    gated: "Ingest lag replay",
     paused: "Cockpit polish follow-ups",
     checkin: "Detector rules",
     review: "Consumer lag alerts",
     held: "Detector calibration",
     done: "Boards follow-ups",
+    stopped: "Alert digest by mail",
     ordinary: "Arc: no-transcript exited board follow-ups",
     parked: "DEV smoke of the packaged app",
     latest: "started Pause gate on run and worker starts",
     checkinOid: "auto-checkin",
+    gatedOid: "auto-gated",
+    stoppedOid: "auto-stopped",
 };
 const autoEffort = (
     oid: string,
@@ -688,6 +692,22 @@ const AUTONOMY_EFFORTS: EffortSummary[] = [
         },
         { ts: NOW - 2 * MIN, text: AUTONOMY_FIXTURE.latest }
     ),
+    // older than the check-in, which the auto-plan scenario needs among its project's four newest
+    autoEffort(
+        AUTONOMY_FIXTURE.gatedOid,
+        AUTONOMY_FIXTURE.gated,
+        11 * MIN,
+        chunksOf(2, 4),
+        {
+            state: "auto",
+            baseline: 6,
+            landing: "main",
+            handoffts: HANDOFF,
+            conductor: "tab:fixture-gated",
+            gatewait: { resource: "cpu", project: REVIEW_PROJECT, role: "worker", ts: NOW - 11 * MIN },
+        },
+        { ts: NOW - 13 * MIN, text: "sized the replay worker" }
+    ),
     autoEffort(
         "auto-paused",
         AUTONOMY_FIXTURE.paused,
@@ -746,6 +766,30 @@ const AUTONOMY_EFFORTS: EffortSummary[] = [
         { state: "done", landing: "main", summary: "done line moved once", report: AUTO_REPORT },
         { ts: NOW - 3 * HOUR, text: "wrote the final report" }
     ),
+    // stopped at its check-in before anything was built
+    autoEffort(
+        AUTONOMY_FIXTURE.stoppedOid,
+        AUTONOMY_FIXTURE.stopped,
+        4 * HOUR,
+        chunksOf(0, 5),
+        {
+            state: "review",
+            landing: "branch",
+            branch: "wave/init-9b3d20fe",
+            report: AUTO_REPORT,
+            summary: "Nothing built before the stop.",
+            stoppedts: NOW - 5 * HOUR,
+            nocommits: true,
+            reportdata: {
+                ts: NOW - 4 * HOUR,
+                done: ["The digest goes out daily", "Each team gets its own", "A missed send pages"].map((text) => ({
+                    text,
+                    reading: "not met: stopped before it was built",
+                })),
+            },
+        },
+        { ts: NOW - 4 * HOUR, text: "wrote the final report" }
+    ),
 ];
 const autoCard = (kind: string, oid: string, ago: number, text: string, why: string, reason: string) => ({
     kind,
@@ -773,7 +817,7 @@ const autonomyAttention: AttentionItem[] = [
         "initiative-review",
         "auto-review",
         12 * MIN,
-        "done line met. Review the branch and merge.",
+        "finished. Review the branch and merge.",
         "wave/init-4c1e09ab · 9 chunks landed · +2,184 −612 in 47 files · 3 went to follow-ups",
         "synced with main 12m ago"
     ),
@@ -789,9 +833,17 @@ const autonomyAttention: AttentionItem[] = [
         "initiative-done",
         "auto-done",
         3 * HOUR,
-        "done on main, 5 chunks",
+        "finished, 5 chunks on main",
         'done line moved once: "drag keeps layout" dropped, a run showed it was never broken',
-        "landed on main"
+        "lands on main"
+    ),
+    autoCard(
+        "initiative-review",
+        AUTONOMY_FIXTURE.stoppedOid,
+        4 * HOUR,
+        "stopped, 0 of 3 done clauses met. Nothing to merge.",
+        "wave/init-9b3d20fe · 0 chunks landed · +0 −0 in 0 files · 0 went to follow-ups",
+        "synced with main 5h ago"
     ),
 ];
 // the live runs on the autonomy fixture's chunks, whose status the plan's chunk rows read as their stage
@@ -1220,7 +1272,7 @@ const hubAttention: AttentionItem[] = [
     hubCard(
         "initiative-review",
         "hub-harbor-review",
-        "done line met. Review the branch and merge.",
+        "finished. Review the branch and merge.",
         "wave/init-harbor-gates · 7 chunks landed · +1,204 −318 in 21 files",
         2 * HOUR
     ),

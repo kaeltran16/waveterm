@@ -6,7 +6,7 @@
 // ("Conductor: <initiative title>"). The focused agent is the user's plain agent, so no conductor row reads selected.
 //
 // Steps: main, main-acting, main-menu, main-close, main-landed, main-fold, main-focus-seeds, main-open-beside,
-// pane-no-run-tabs, pane-file-joins, main-open, states, cases-asking, cases-long, cases-leadless, gone.
+// pane-no-run-tabs, pane-file-joins, main-open, states, waits, cases-asking, cases-long, cases-leadless, gone.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -586,6 +586,24 @@ export const CONDUCTOR_TREE_SCENARIOS = [
                 "states: kickoff, auto, checkin, paused, usage, stopped, review, done each show the States board's mark tone and line, a word only at check-in (tinted; done green with its check)",
                 seen.every((s) => s.ok),
                 JSON.stringify(seen)
+            );
+
+            // waits: cond-work's start was refused for CPU. At rest its line says so; at work it reads its chunks
+            const gatewait = { resource: "cpu", project: "c:\\\\arc", role: "worker", ts: Date.now() - 4 * 60_000 };
+            await setEfforts(h, withState({ state: "auto", gatewait }));
+            const waitsOk = await waitFor(h, `(_rows, cond) => cond?.line?.text === "waiting for CPU"`);
+            await agentPage(h, `await nap(300); return true;`);
+            const waits = await condRow(h);
+            await h.shot(SHOT(6, "waits"));
+            await roster(h, f, { [COND]: { state: "working" } });
+            const waitsActing = await waitFor(h, `(_rows, cond) => cond?.pulse === true && cond.line?.text === ${JSON.stringify(chunks)}`);
+            const atWork = await condRow(h);
+            await roster(h, f);
+            await setEfforts(h, f.efforts);
+            rec(
+                "waits: with a start refused for CPU, cond-work standing by reads `waiting for CPU` with its chunk count in the tooltip, and its chunks again while it works",
+                waitsOk && waits?.line?.tone === "muted" && waits.line.title?.startsWith(chunks) && waits.word === null && waitsActing,
+                JSON.stringify({ waits, atWork })
             );
 
             // cases-asking: folded with a worker under it asking

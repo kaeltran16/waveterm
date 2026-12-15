@@ -62,7 +62,7 @@ export type WaitCard =
     | { kind: "parked"; n: number; chunk: string; text: string; since: number | null }
     | { kind: "agent-ask"; agentId: string; n: number | null; chunk: string | null; text: string; since: number | null }
     | { kind: "checkin"; from: number; to: number }
-    | { kind: "review"; summary: string; report: string | null };
+    | { kind: "review"; summary: string; report: string | null; mergePrimary: boolean };
 export type OverviewBar =
     | { kind: "segments"; segments: ChunkTone[] }
     | { kind: "plain"; donePct: number; activePct: number };
@@ -302,7 +302,12 @@ function cardsOf(i: OverviewInput, rows: { tone: ChunkTone; row: OverviewRow }[]
         cards.push({ kind: "checkin", from: a.baseline ?? 0, to: i.effort.chunks.length });
     }
     if (a?.state === "review") {
-        cards.push({ kind: "review", summary: a.summary ?? "", report: a.report ?? null });
+        cards.push({
+            kind: "review",
+            summary: a.summary ?? "",
+            report: a.report ?? null,
+            mergePrimary: !a.nocommits,
+        });
     }
     return cards;
 }
@@ -352,7 +357,7 @@ export function initiativeOverview(i: OverviewInput): InitiativeOverview {
         progress: `${doneCount} of ${plural(e.chunks.length, "chunk")} done`,
         live: liveLine(i, done),
         word: done ? null : autonomyWord(a?.state),
-        branch: a?.branch || e.project || null,
+        branch: a?.branch || e.keptbranch?.branch || e.project || null,
         bar: barOf(e.chunks, long),
         cards: cardsOf(i, rows),
         report: done ? { summary: a.summary ?? "", path: a.report ?? null } : null,

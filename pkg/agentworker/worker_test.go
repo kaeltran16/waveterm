@@ -5,6 +5,7 @@ package agentworker
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -125,13 +126,14 @@ func TestAdmitOnShortCoresOrMemory(t *testing.T) {
 		millicores uint64 // learned, 0 = the role's default
 		cores      int
 		outside    uint64 // millicores used outside Arc's agents and runs
+		short      string // the resource a refusal names
 		want       string // the whole refusal; "" = admitted
 	}{
-		{"worker, cores short", memgate.RoleWorker, unlimited, 0, 0, 1, 0, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs 1"},
-		{"worker, cores short to load outside", memgate.RoleWorker, unlimited, 0, 900, 12, 10400, "cpu is busy: 0.6 of 12 cores free (10.4 used outside Arc's agents and runs), the worker needs 0.9"},
-		{"worker that needs little, cores short", memgate.RoleWorker, unlimited, 0, 40, 1, 0, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs under 0.1"},
-		{"lead, cores short", memgate.RoleLead, unlimited, 0, 0, 1, 0, ""},
-		{"lead that needs little, memory short", memgate.RoleLead, 0, 20 << 20, 0, 1, 500, "memory is short: 0.0 GB free, the lead needs under 0.1 GB; held by worker tab-held (3.5 GB)"},
+		{"worker, cores short", memgate.RoleWorker, unlimited, 0, 0, 1, 0, memgate.ResourceCPU, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs 1"},
+		{"worker, cores short to load outside", memgate.RoleWorker, unlimited, 0, 900, 12, 10400, memgate.ResourceCPU, "cpu is busy: 0.6 of 12 cores free (10.4 used outside Arc's agents and runs), the worker needs 0.9"},
+		{"worker that needs little, cores short", memgate.RoleWorker, unlimited, 0, 40, 1, 0, memgate.ResourceCPU, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs under 0.1"},
+		{"lead, cores short", memgate.RoleLead, unlimited, 0, 0, 1, 0, "", ""},
+		{"lead that needs little, memory short", memgate.RoleLead, 0, 20 << 20, 0, 1, 500, memgate.ResourceMemory, "memory is short: 0.0 GB free, the lead needs under 0.1 GB; held by worker tab-held (3.5 GB)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setFree := isolateGate(t)
@@ -156,6 +158,14 @@ func TestAdmitOnShortCoresOrMemory(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Fatalf("refusal %q, want %q", got, tc.want)
+			}
+			// a caller reads what was short and asked for without parsing the words
+			var refusal *GateRefusal
+			if errors.As(err, &refusal) != (tc.want != "") {
+				t.Fatalf("a typed refusal: %v, want one exactly when refused", refusal)
+			}
+			if refusal != nil && (refusal.Key != key || refusal.Resource != tc.short) {
+				t.Errorf("refused %+v on %q, want %+v on %q", refusal.Key, refusal.Resource, key, tc.short)
 			}
 		})
 	}

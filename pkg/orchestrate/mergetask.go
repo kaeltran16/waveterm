@@ -426,6 +426,11 @@ func heldMerge(ctx context.Context, dagID, taskID string) error {
 // mergeVerifyFinal is a task-merged row's "verify" when the final stage's Verify stands for the merge's own.
 const mergeVerifyFinal = "final"
 
+// taskLanded reports whether t is done and its work is in the tree the run builds.
+func taskLanded(g *waveobj.TaskGroup, t *waveobj.TaskNode) bool {
+	return t.State == TaskState_Done && (t.Merged || !g.MergeRequired)
+}
+
 // finalVerifyStandsIn reports whether the merge that just landed needs no Verify of its own: nothing is left
 // to run, review or merge, so the final stage starts next and runs the whole Verify on this same tree. A fix
 // round's merges always verify: its stage already failed once, and a scoped failure names the lane.
@@ -435,8 +440,7 @@ func finalVerifyStandsIn(g *waveobj.TaskGroup) bool {
 	}
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
-		landed := t.State == TaskState_Done && (t.Merged || !g.MergeRequired)
-		if !landed && t.State != TaskState_Skipped {
+		if !taskLanded(g, t) && t.State != TaskState_Skipped {
 			return false
 		}
 	}

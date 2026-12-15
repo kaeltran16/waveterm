@@ -137,6 +137,17 @@ describe("dagProgressLabel", () => {
             expect(dagProgressLabel(at(final), false)).toBe("2/2 · verifying");
         }
     });
+    it("says what a held verifier waits for in place of verifying, and nothing of it once the stage failed", () => {
+        const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];
+        const run = info("finalizing", allDone);
+        const at = (state: string, held: string): RunInfo => ({
+            ...run,
+            dag: { ...run.dag, final: { state, round: 1, held } } as TaskGroup,
+        });
+        expect(dagProgressLabel(at("verifying", "cpu"), false)).toBe("2/2 · waiting for CPU");
+        expect(dagProgressLabel(at("verifying", "memory"), false)).toBe("2/2 · waiting for memory");
+        expect(dagProgressLabel(at("failed", "cpu"), false)).toBe("2/2 · final failed");
+    });
     // a failed stage runs nothing; "verifying" read as if the stage still ran
     it("says the final stage failed rather than verifying", () => {
         const allDone = [{ state: "done" }, { state: "done" }] as TaskGroup["tasks"];

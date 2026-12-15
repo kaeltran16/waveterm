@@ -67,6 +67,40 @@ func TestCreateGetRoundTrip(t *testing.T) {
 	}
 }
 
+// an effort file written before the kept-branch, gate-wait, stop and no-commit fields loads and saves back
+// without any of them; the file is literal json so the types under test do not produce it
+func TestOldShapeFileSavesWithoutNewFields(t *testing.T) {
+	root := useTempRoot(t)
+	const oid = "old-shape"
+	path := effortFile(root, oid)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"oid":"old-shape","version":1,"title":"old","status":"active","createdts":1,"updatedts":1,"chunks":[],` +
+		`"autonomy":{"state":"auto","conductor":"tab:t1"}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(context.Background(), oid, func(x *waveobj.Effort) error {
+		x.Title = "renamed"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(b, []byte(`"conductor": "tab:t1"`)) && !bytes.Contains(b, []byte(`"conductor":"tab:t1"`)) {
+		t.Fatalf("autonomy record lost on save:\n%s", b)
+	}
+	for _, key := range []string{"keptbranch", "gatewait", "stoppedts", "nocommits"} {
+		if bytes.Contains(b, []byte(`"`+key+`"`)) {
+			t.Fatalf("an effort without %s saved one:\n%s", key, b)
+		}
+	}
+}
+
 func TestCreateDefaults(t *testing.T) {
 	useTempRoot(t)
 	e := mustCreate(t, &waveobj.Effort{Title: "t", Version: 7})
@@ -535,7 +569,9 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 		Standing: &waveobj.EffortStanding{Headline: "on track", Ts: 5,
 			Points: []waveobj.EffortStandingPoint{{Label: "next", Text: "chunk 3"}}},
 		ReportData: fullReport(),
-	}})
+		GateWait:   &waveobj.EffortGateWait{Resource: "cpu", Project: "arc", Role: "worker", Ts: 7},
+	}, KeptBranch: &waveobj.EffortKeptBranch{Branch: "wave/x", KeptTs: 3,
+		Merge: &waveobj.RunLand{State: "held", Notes: []string{"n"}}}})
 	got, err := Get(context.Background(), e.OID)
 	if err != nil {
 		t.Fatal(err)
@@ -553,6 +589,9 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	a.Pending[0] = "mutated"
 	a.PersonHeld[0] = "mutated"
 	a.Merge.Notes[0] = "mutated"
+	a.GateWait.Role = "mutated"
+	got.KeptBranch.Branch = "mutated"
+	got.KeptBranch.Merge.Notes[0] = "mutated"
 	a.Standing.Points[0].Text = "mutated"
 	r := a.ReportData
 	r.Done[0].Text, r.Done[0].Refs[0] = "mutated", "mutated"
@@ -572,6 +611,10 @@ func TestAutonomyRoundTripsAndCloneIsDeep(t *testing.T) {
 	if again.Autonomy.Pending[0] != "initiative: resumed" || again.Autonomy.PersonHeld[0] != "try the other parser" ||
 		again.Autonomy.Merge.Notes[0] != "n" {
 		t.Fatalf("a caller's mutation reached the cache: %+v", again.Autonomy)
+	}
+	if again.Autonomy.GateWait.Role != "worker" || again.KeptBranch.Branch != "wave/x" || again.KeptBranch.Merge.Notes[0] != "n" {
+		t.Fatalf("a caller's mutation reached the cache through the gate wait or kept branch: %+v %+v",
+			again.Autonomy.GateWait, again.KeptBranch)
 	}
 	if !reflect.DeepEqual(again.Autonomy.ReportData, fullReport()) {
 		t.Fatalf("a caller's mutation reached the cache through report data: %+v", again.Autonomy.ReportData)

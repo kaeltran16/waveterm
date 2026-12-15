@@ -351,12 +351,15 @@ export function showInitiativeMenu(
         if (st != null && st.value === "archived") {
             items.push({ label: "Unarchive", icon: <ArchiveRestore size={15} />, click: st.ops.unarchive });
         } else if (st != null) {
-            items.push(
-                st.value === "paused"
-                    ? { label: "Resume", icon: <Play size={15} />, click: st.ops.togglePause }
-                    : { label: "Pause", icon: <Pause size={15} />, click: st.ops.togglePause },
-                { label: "Archive", icon: <Archive size={15} />, click: st.ops.archive }
-            );
+            const pause = st.ops.pause;
+            if (pause != null) {
+                items.push({
+                    label: pause.label,
+                    icon: pause.label === "Resume" ? <Play size={15} /> : <Pause size={15} />,
+                    click: pause.run,
+                });
+            }
+            items.push({ label: "Archive", icon: <Archive size={15} />, click: st.ops.archive });
         }
         items.push({ type: "separator" });
     }

@@ -483,7 +483,12 @@ export function WaitCardView({
                         <CardLink onClick={() => onFile(card.report!)}>Open the full report</CardLink>
                     ) : null}
                     <div className="flex gap-1.5">
-                        <CardButton act="merge" primary disabled={busy} onClick={() => act(MERGE_ACTION)}>
+                        <CardButton
+                            act="merge"
+                            primary={card.mergePrimary}
+                            disabled={busy}
+                            onClick={() => act(MERGE_ACTION)}
+                        >
                             Merge
                         </CardButton>
                     </div>

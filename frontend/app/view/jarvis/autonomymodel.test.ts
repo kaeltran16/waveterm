@@ -13,6 +13,7 @@ import {
     nextWake,
     runStages,
     spentSoFar,
+    type AutonomyBand,
 } from "./autonomymodel";
 
 const MIN = 60_000;
@@ -22,6 +23,8 @@ const PAUSED_AT = new Date(2026, 11, 2, 14, 21).getTime();
 const RESETS_AT = new Date(2026, 11, 2, 18, 40).getTime();
 const YESTERDAY = new Date(2026, 11, 1, 9, 31).getTime();
 const TOMORROW = new Date(2026, 11, 3, 2, 0).getTime();
+
+const GATE: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW - 3 * MIN };
 
 describe("autonomyFace", () => {
     it("is absent on an initiative outside the mode", () => {
@@ -83,6 +86,27 @@ describe("autonomyFace", () => {
         const closed = { state: "auto", workspace: "ws-1" };
         const face = autonomyFace(closed, { lastnote: NOTE, finishing: [], wake, now: NOW });
         expect([face?.state, face?.mark, face?.text]).toEqual(["waiting", null, text]);
+    });
+
+    it.each([
+        ["cpu", {}, "waiting for CPU"],
+        ["memory", {}, "waiting for memory"],
+        // a refused replacement of a closed conductor waits for room, not for its next wake
+        ["cpu", { workspace: "ws-1", conductor: undefined }, "waiting for CPU"],
+    ])("a start refused on %s waits for room, over the latest move", (resource, extra, text) => {
+        const face = autonomyFace(
+            { state: "auto", conductor: "tab:t1", gatewait: { ...GATE, resource }, ...extra },
+            { lastnote: NOTE, finishing: [], wake: null, now: NOW }
+        );
+        expect(face).toEqual({ state: "waiting", tone: "muted", mark: null, who: "conductor", when: "3m", text });
+    });
+
+    it("says nothing of a refused start outside auto", () => {
+        const face = autonomyFace(
+            { state: "paused", pausedts: PAUSED_AT, gatewait: GATE },
+            { finishing: [], wake: null, now: NOW }
+        );
+        expect([face?.state, face?.text]).toEqual(["paused", "nothing new starts"]);
     });
 
     it("says the kickoff is with you before the conductor has written a note", () => {
@@ -151,6 +175,14 @@ describe("initiativeCard", () => {
         expect(card?.acts.map((a) => [a.label, a.kind, a.primary === true])).toEqual(acts);
     });
 
+    it("makes Report the primary button of a review with no commits to merge", () => {
+        expect(initiativeCard("initiative-review", true)?.acts).toEqual([
+            { label: "Report", kind: "open-report", primary: true },
+            { label: "Merge", kind: "merge-initiative" },
+        ]);
+        expect(initiativeCard("initiative-held", true)).toEqual(initiativeCard("initiative-held"));
+    });
+
     it("is absent for any other kind", () => {
         expect(initiativeCard("run-land-held")).toBeNull();
     });
@@ -192,6 +224,13 @@ describe("autonomyBand", () => {
             { pausedts: PAUSED_AT },
             ["muted", "paused", "Paused by you. Run 77a0 finishes; nothing new starts.", "14:21"],
             [["Resume", "resume", true]],
+        ],
+        ["auto", { gatewait: GATE }, ["muted", "dot", "Waiting for CPU", "3m"], [["Pause", "pause", false]]],
+        [
+            "auto",
+            { gatewait: { ...GATE, resource: "memory" }, workspace: "ws-1" },
+            ["muted", "dot", "Waiting for memory", "3m"],
+            [["Pause", "pause", false]],
         ],
         [
             "usage",
@@ -258,6 +297,46 @@ describe("autonomyBand", () => {
         );
         expect(band.text).toBe("Merge held: Verify failed");
         expect(band.controls.map((c) => c.kind)).toEqual(["report", "merge"]);
+    });
+
+    const ended = (readings: string[], over: Partial<EffortAutonomy> = {}): Partial<EffortAutonomy> => ({
+        summary: "nothing built",
+        reportdata: { ts: NOW, done: readings.map((reading) => ({ text: "clause", reading })) },
+        ...over,
+    });
+    it.each<[string, Partial<EffortAutonomy>, string]>([
+        ["all met", ended(["", "read another way"]), "Nothing built"],
+        ["some met", ended(["", "not met"]), "Finished, 1 of 2 done clauses met. Nothing built"],
+        ["stopped", ended(["Not met", "not met"], { stoppedts: 1 }), "Stopped, 0 of 2 done clauses met. Nothing built"],
+        ["stopped, no report data", { summary: "nothing built", stoppedts: 1 }, "Stopped. Nothing built"],
+        ["stopped, no summary", { stoppedts: 1 }, "Stopped"],
+    ])("says how it ended in review and done: %s", (_name, extra, text) => {
+        for (const state of ["review", "done"]) {
+            expect(autonomyBand({ state, ...extra }, base).text).toBe(text);
+        }
+    });
+
+    const HELD = { merge: { state: "held", reason: "Verify failed" } };
+    it.each<[string, string, Partial<EffortAutonomy>, AutonomyBand["tone"]]>([
+        ["in review", "review", {}, "ok"],
+        ["in review, stopped", "review", { stoppedts: 1 }, "muted"],
+        ["held", "review", HELD, "ok"],
+        ["held, stopped", "review", { ...HELD, stoppedts: 1 }, "muted"],
+        ["done", "done", {}, "ok"],
+        ["done, stopped", "done", { stoppedts: 1 }, "muted"],
+    ])("is green only when nothing stopped it: %s", (_name, state, extra, tone) => {
+        expect(autonomyBand({ state, ...extra }, base).tone).toBe(tone);
+    });
+
+    it.each([
+        ["in review", {}],
+        ["held", HELD],
+    ])("makes Report the primary control with no commits to merge, %s", (_name, extra) => {
+        const band = autonomyBand({ state: "review", report: "C:/v/r.md", nocommits: true, ...extra }, base);
+        expect(band.controls).toEqual([
+            { label: "Report", kind: "report", primary: true },
+            { label: "Merge", kind: "merge" },
+        ]);
     });
 
     it("offers no Report before the report exists", () => {

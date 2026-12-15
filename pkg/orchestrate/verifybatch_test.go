@@ -19,9 +19,6 @@ import (
 func TestReadyLanesMergeAsOneBatchWithOneVerify(t *testing.T) {
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "a"}, {ID: "t-1", Label: "b"}})
 	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "#1 a's", "#2 b's")
-	f.taskChunks(t, "t-0", "#1 a's")
-	f.taskChunks(t, "t-1", "#2 b's")
 	f.land(t)
 	for _, id := range []string{"t-0", "t-1"} {
 		f.finish(t, id)
@@ -37,11 +34,6 @@ func TestReadyLanesMergeAsOneBatchWithOneVerify(t *testing.T) {
 	for _, task := range g.Tasks {
 		if task.State != TaskState_Done || !task.Merged {
 			t.Fatalf("%s: want merged and done, got %s merged=%v", task.ID, task.State, task.Merged)
-		}
-	}
-	for _, label := range []string{"#1 a's", "#2 b's"} {
-		if c := chunkOf(t, f.ctx, effort, label); c.Status != "done" {
-			t.Fatalf("a passing batch closes every lane's chunks: %q is %q", label, c.Status)
 		}
 	}
 	got := calls.list()

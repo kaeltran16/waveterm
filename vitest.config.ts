@@ -51,8 +51,9 @@ export default defineConfig({
         // under the full suite's load, tests that spawn git or node run ~5x slower than alone; the 5 s default
         // failed the final stage twice
         testTimeout: 30_000,
-        // a beforeAll that builds a git fixture (scripts/bench) passed 10 s, the default, in 2 of 21 loaded full runs
-        hookTimeout: 30_000,
+        // a beforeAll that builds a git fixture runs ~20 git commands (scripts/bench/blindreview.test.mjs), where a test
+        // runs a few: it passed 30 s in a loaded final stage
+        hookTimeout: 120_000,
         reporters: ["verbose", "junit"],
         outputFile: {
             junit: "test-results.xml",

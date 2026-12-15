@@ -4,6 +4,7 @@
 // Pure: what the details rail's Run section (for a lead) and Task section (for a worker) say about an
 // orchestrator run. Read from the dag, the engine's digest and the run's event rows; no React.
 
+import { capitalize } from "@/app/view/jarvis/autonomymodel";
 import { formatAgeShort } from "./agentsviewmodel";
 import { ASK_OWNER_USER } from "./childaskmodel";
 import { mergeGateLine, taskStateLabel, workerAsk, type RunInfo } from "./runlineage";
@@ -227,12 +228,14 @@ const DAG_FINALIZING = "finalizing";
 
 // verifyingHeadline is the Run status line while the final stage runs, or after it failed: a failed stage runs
 // nothing until its fix round, which this Run section's lead plans. A question waiting on the human still wins,
-// so it yields; every other status keeps the line it had.
+// so it yields; every other status keeps the line it had. hold is finalStageHold's: what the stage waits for at the
+// gate while nothing in it runs.
 export function verifyingHeadline(
     dagStatus: string | undefined,
     waitingOnYou: boolean,
     next: string,
-    finalState?: string
+    finalState?: string,
+    hold?: string
 ): { text: string; tone: string; tail: string } | undefined {
     if (waitingOnYou) {
         return undefined;
@@ -243,7 +246,10 @@ export function verifyingHeadline(
     if (dagStatus !== DAG_FINALIZING) {
         return undefined;
     }
-    return { text: "Verifying", tone: "text-accent", tail: next ? `· ${next}` : "" };
+    const tail = next ? `· ${next}` : "";
+    return hold
+        ? { text: capitalize(hold), tone: "text-muted", tail }
+        : { text: "Verifying", tone: "text-accent", tail };
 }
 
 export const RUN_LOG_LINES = 3;

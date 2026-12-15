@@ -33,7 +33,8 @@ export interface FinalStep {
     // where a command step that ended kept its output; ts is its end, so a rerun's output is not read from cache
     kept?: { path: string; ts: number };
     // a running command or unstarted judging session waiting at the gate: "waiting for memory · 2.1 GB free,
-    // 3.5 GB needed", or for CPU "waiting for CPU · 0.4 cores free, 1 core needed"
+    // 3.5 GB needed", or for CPU "waiting for CPU · 0.4 cores free, 1 core needed". A session whose hold only the
+    // stage's record says has no figures: "waiting for CPU"
     memory?: string;
 }
 
@@ -56,7 +57,7 @@ export interface FinalStageView {
     state: string;
     tone: FinalTone;
     steps: FinalStep[];
-    // the command step running; the verifier when only it runs
+    // the command step running; the judging session when only it runs, or when the stage waits for its start
     running?: FinalStepKey;
     // the verifier works beside a running command
     alongside: boolean;
@@ -346,10 +347,67 @@ function allStepStates(
     return states;
 }
 
-// what works beside a running step: "verifier alongside", "verifier and end review alongside"
-function besideText(verifier: boolean, review: boolean): string | undefined {
-    const who = [verifier ? "verifier" : "", review ? "end review" : ""].filter(Boolean);
-    return who.length > 0 ? `${who.join(" and ")} alongside` : undefined;
+// a session of the stage that judges or waits to start; hold is what the gate holds its start for
+type JudgingSession = { key: "verifier" | "review"; hold?: string };
+
+const SESSION_NAMES: Record<JudgingSession["key"], string> = { verifier: "verifier", review: "end review" };
+
+// what a judging session not started yet waits for, by the stage's own record: "waiting for CPU". The engine leaves the
+// field behind on a stage that ended, so only a running stage's counts
+function sessionHold(stage: FinalStage | undefined, key: FinalStepKey): string | undefined {
+    if (stage == null || !RUNNING_STATES.has(stage.state)) {
+        return undefined;
+    }
+    const review = stage.endreview;
+    let held: string | undefined;
+    if (key === "verifier" && !stage.verifierrunid && !review?.waiting) {
+        held = stage.held;
+    } else if (key === "review" && review?.state === "reviewing" && !review.runid) {
+        held = review.held;
+    }
+    return held ? `waiting for ${holdParts({ resource: held })[0]}` : undefined;
+}
+
+// the sessions a running stage has at work or held, the verifier first
+function judgingSessions(stage: FinalStage | undefined): JudgingSession[] {
+    if (stage == null || !RUNNING_STATES.has(stage.state)) {
+        return [];
+    }
+    const sessions: JudgingSession[] = [];
+    const verifierHold = sessionHold(stage, "verifier");
+    const verifierWorks = stage.state === "verifying" || (stage.state === "checking" && !!stage.verifierrunid);
+    // a stage waiting on its end review is done with its verifier
+    if (!stage.endreview?.waiting && (verifierWorks || verifierHold)) {
+        sessions.push({ key: "verifier", hold: verifierHold });
+    }
+    if (stage.endreview?.state === "reviewing") {
+        sessions.push({ key: "review", hold: sessionHold(stage, "review") });
+    }
+    return sessions;
+}
+
+// the session a stage with no command running is at: one at work, else, once the commands are over, one held
+function leadSession(stage: FinalStage | undefined, sessions: JudgingSession[]): JudgingSession | undefined {
+    return sessions.find((s) => s.hold == null) ?? (stage?.state === "verifying" ? sessions[0] : undefined);
+}
+
+// what the sessions beside a running step do: "verifier and end review alongside", "verifier waiting for CPU"
+function besideText(sessions: JudgingSession[]): string | undefined {
+    const byPhrase = new Map<string, string[]>();
+    for (const s of sessions) {
+        const phrase = s.hold ?? "alongside";
+        byPhrase.set(phrase, [...(byPhrase.get(phrase) ?? []), SESSION_NAMES[s.key]]);
+    }
+    return joinDot([...byPhrase].map(([phrase, who]) => `${who.join(" and ")} ${phrase}`)) || undefined;
+}
+
+// the line of a stage that is at its judging sessions: "verifier reviewing · 4m 10s · end review alongside". A held
+// lead means every session is held
+function sessionsText(lead: JudgingSession, sessions: JudgingSession[], time?: string): string {
+    if (lead.hold) {
+        return besideText(sessions);
+    }
+    return joinDot([`${SESSION_NAMES[lead.key]} reviewing`, time, besideText(sessions.filter((s) => s !== lead))]);
 }
 
 function withTime(word: string, ms: number | undefined, sep = " "): string {
@@ -373,7 +431,8 @@ function buildSteps(
     // startedts is the verifier session's start only once there is one
     const verifierStart = stage?.verifierrunid ? stage.startedts : undefined;
     return keys.map((key, i) => {
-        const state = states[i];
+        const hold = sessionHold(stage, key);
+        const state = hold ? "waiting" : states[i];
         let ms: number | undefined;
         if (key === "verifier") {
             ms =
@@ -403,7 +462,10 @@ function buildSteps(
             text: withTime(STEP_WORDS[state], ms),
             command: WHAT_IT_DOES[key] ?? commandOf(group, key),
             kept,
-            memory: state === "running" && waitsAtGate(stage, key) ? holds.get(MEMORY_ROLES[key]) : undefined,
+            memory:
+                hold || (state === "running" && waitsAtGate(stage, key))
+                    ? (holds.get(MEMORY_ROLES[key]) ?? hold)
+                    : undefined,
         };
     });
 }
@@ -508,11 +570,11 @@ export function finalStageView(
     const ended = state !== "" && !isRunning;
 
     const command = steps.find((s) => s.state === "running" && s.key !== "verifier" && s.key !== "review");
-    const verifier = steps[steps.length - 1];
-    const verifierRunning = verifier.state === "running";
-    const review = steps.find((s) => s.key === "review" && s.state === "running");
-    const running = command ?? (verifierRunning ? verifier : review);
-    const alongside = command != null && verifierRunning;
+    const sessions = judgingSessions(stage);
+    const lead = leadSession(stage, sessions);
+    const running = command ?? steps.find((s) => s.key === lead?.key);
+    const working = sessions.find((s) => s.hold == null);
+    const alongside = command != null && working?.key === "verifier";
 
     const { total, start: roundStart } = roundTimes(stage, steps, evs);
 
@@ -527,22 +589,17 @@ export function finalStageView(
     if (command) {
         const time = command.ms == null ? undefined : fmtDuration(command.ms);
         const position = `step ${steps.indexOf(command) + 1} of ${steps.length}`;
-        subline = joinDot([command.label, time, besideText(verifierRunning, review != null) ?? position]);
-        nodeMeta = joinDot([roundText, command.label, alongside ? "verifier" : review ? "end review" : time]);
+        subline = joinDot([command.label, time, besideText(sessions) ?? position]);
+        nodeMeta = joinDot([roundText, command.label, working ? SESSION_NAMES[working.key] : time]);
         headline = joinDot([roundText, finalStageActivity(stage), time]);
-    } else if (running) {
-        const time = running.ms == null ? undefined : fmtDuration(running.ms);
-        const who = running === review ? "end review" : "verifier";
-        subline = joinDot([
-            `${who} reviewing`,
-            time,
-            running === review ? undefined : besideText(false, review != null),
-        ]);
-        nodeMeta = joinDot([roundText, who, time]);
-        headline = joinDot([roundText, `${who} reviewing`, time]);
+    } else if (lead) {
+        const time = running?.ms == null ? undefined : fmtDuration(running.ms);
+        subline = sessionsText(lead, sessions, time);
+        nodeMeta = joinDot([roundText, SESSION_NAMES[lead.key], lead.hold ?? time]);
+        headline = joinDot([roundText, sessionsText(lead, lead.hold ? sessions : [lead], time)]);
     } else if (isRunning) {
         // between two commands the stage names no step
-        subline = "starting";
+        subline = joinDot(["starting", besideText(sessions)]);
         nodeMeta = headline = joinDot([roundText, "starting"]);
     } else if (state === "failed") {
         subline = joinDot([outcome, roundText]);
@@ -618,17 +675,43 @@ const FINAL_STEP_LABELS: Record<string, string> = {
 /** Pure: what a running final stage is doing, or undefined when it is not running. With no Final command the
  *  verifier works alongside Check and Verify, and a fast-track stage's end review beside every step, so they show. */
 export function finalStageActivity(final: FinalStage | undefined): string | undefined {
-    const reviewing = final?.endreview?.state === "reviewing";
-    if (final?.state === "verifying") {
-        return final.endreview?.waiting
-            ? "end review reviewing"
-            : joinDot(["verifier reviewing", besideText(false, reviewing)]);
-    }
-    if (final?.state !== "checking" && final?.state !== "final") {
+    if (final == null || !RUNNING_STATES.has(final.state)) {
         return undefined;
     }
-    const step = FINAL_STEP_LABELS[final.step ?? ""] ?? "starting";
-    return joinDot([step, besideText(final.state === "checking" && !!final.verifierrunid, reviewing)]);
+    const sessions = judgingSessions(final);
+    const lead = leadSession(final, sessions);
+    if (final.state === "verifying" && lead) {
+        return sessionsText(lead, sessions);
+    }
+    return joinDot([FINAL_STEP_LABELS[final.step ?? ""] ?? "starting", besideText(sessions)]);
+}
+
+/** Pure: what a running final stage waits for at the gate, "waiting for CPU", when nothing in it runs: its commands
+ *  are over and every session it has left is held. Undefined otherwise. */
+export function finalStageHold(final: FinalStage | undefined): string | undefined {
+    return final?.state === "verifying" ? leadSession(final, judgingSessions(final))?.hold : undefined;
+}
+
+/** Pure: where the verifier is while it has no session to show: what its start waits for, when it starts, why it did
+ *  not run, or how it ended. */
+export function verifierLine(group: Commands, view: FinalStageView): string {
+    const verifier = view.steps[view.steps.length - 1];
+    if (verifier.state === "notrun") {
+        // every step after the one the stage ended at did not run
+        const at = view.steps[view.steps.findIndex((s) => s.state === "notrun") - 1];
+        if (view.endedByYou) {
+            return `Verifier did not run: you ended the stage${at ? ` during ${at.label}` : ""}`;
+        }
+        return `Verifier did not run${at ? `: the stage ended at ${at.label}` : ""}`;
+    }
+    if (verifier.memory) return `Verifier ${verifier.memory}`;
+    if (verifier.state !== "waiting") return `Verifier ${verifier.text}`;
+    if (view.state === "" && view.waitsOn.length > 0) {
+        return `Starts once every task has merged · waits on ${view.waitsOn.join(", ")}`;
+    }
+    if (group.finalcmd) return "Verifier starts after Final";
+    const beside = view.steps.filter((s) => s.key === "check" || s.key === "verify").map((s) => s.label);
+    return beside.length > 0 ? `Verifier starts alongside ${beside.join(" and ")}` : "Verifier starts with the stage";
 }
 
 /** Pure: the plan's own command behind the final stage's running step, so the label stays generic and the
@@ -807,7 +890,8 @@ function verifierOf(stage: FinalStage, steps: FinalStep[], input: FinalTabInput)
                   step.ms == null ? undefined : fmtDuration(step.ms),
                   ended ? (reasons > 0 ? `${reasons} unverified` : "nothing unverified") : undefined,
               ]);
-    return { ran: true, text: VERIFIER_TEXT[step.state] ?? verdictText(stage), meta, session };
+    const text = step.memory ? `${capitalize(step.memory)}.` : (VERIFIER_TEXT[step.state] ?? verdictText(stage));
+    return { ran: true, text, meta, session };
 }
 
 /** Pure: the workspace pane's Final tab, one round of a dag's Final verification at a time. Null for a dag whose

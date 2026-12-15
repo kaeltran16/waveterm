@@ -8,13 +8,13 @@
 //
 // Steps: asking (R1), answer (a click sends its label, `2` focuses the second answer), writing (S1), landing (S2),
 // ready (S3, with a held and refused Hand off), handed off (S4), narrow (S5, at the 360px pane), what's left (S6, with
-// a typed answer).
+// a typed answer), attached by the tab's meta (a second, live agent).
 
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { toolUse } from "./agent-page-fixtures.mjs";
+import { focusAgent, makeTab, restoreRoster, toolUse } from "./agent-page-fixtures.mjs";
 import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
-import { restoreLocalStorage } from "./scenarios-shared.mjs";
+import { bsPublishStatus, restoreLocalStorage } from "./scenarios-shared.mjs";
 
 const NAME = "kickoff-tab";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -649,6 +649,49 @@ const base = RBS_KIT.scenario(NAME, { file: ASKING, noTab: true }, async (h, ctx
             r.footerLine === "All four lines are still open" &&
             sent?.typed[typedBefore] === OWN;
         return [ok, { ...r, sent }];
+    });
+
+    // Does not need the server's attach at a turn's end (pkg/conductor/kickoffform.go), so it would pass without it: the
+    // step writes the tab meta itself, and the tab has no session:conductor. It guards the window's half of that path,
+    // which the server's write depends on. Last, since it gives up the fixture roster: only the live one takes its
+    // brainstorm from the tab's meta
+    await step("kickoff-tab attached by the tab's meta: a live conductor with no brainstorm shows no kickoff; once its tab meta names the file, with no reveal, the Initiative tab opens on the question with Hand off", async () => {
+        write(ASKING);
+        const t = await makeTab(h, ctx, { label: `${NAME}-meta`, blockMeta: { view: "term", controller: null, "cmd:cwd": ctx.cwd } });
+        const own = { agentId: t.tabId, blockId: t.blockId, cwd: ctx.cwd };
+        await setEffort(h, ctx, effort(now, pending(CHUNKS), kickoff(now, own.agentId)));
+        await restoreRoster(h);
+        await bsPublishStatus(h, own);
+        const live = await agentPage(
+            h,
+            `return until(() => globalStore.get(agentsModel().baseRosterAtom).some((a) => a.id === ${JSON.stringify(own.agentId)}), ${WAIT_MS});`
+        );
+        await focusAgent(h, own.agentId);
+        const attachedPath = () =>
+            agentPage(
+                h,
+                `const B = await mod("app/view/agents/brainstormstore.ts");
+                return B.getBrainstorm(${JSON.stringify(own.agentId)})?.path ?? null;`
+            );
+        await polishNap(SETTLE_MS);
+        const before = { attached: await attachedPath(), kickoff: (await read(h)).kickoff };
+        await h.shot(SHOT(9, "meta-before"));
+        await h.rpc("setmeta", { oref: `tab:${own.agentId}`, meta: { "session:brainstorm": ctx.file } });
+        const r = await waitRead(h, (r) => r.asked === "failedif" && r.handoff != null);
+        await polishNap(SETTLE_MS);
+        await h.shot(SHOT(9, "meta-after"));
+        const after = await attachedPath();
+        await store(h, own, `W.closeWorkspaceTab(id, ${JSON.stringify(KEY)}); return true;`);
+        const ok =
+            live &&
+            before.attached === null &&
+            before.kickoff === null &&
+            after != null &&
+            r.kickoff === "asking" &&
+            r.q === FAILED_Q.text &&
+            eq(r.options.map((o) => o.label), FAILED_Q.options.map((o) => o.label)) &&
+            r.handoff?.disabled === true;
+        return [ok, { live, before, after, kickoff: r.kickoff, q: r.q, options: r.options.map((o) => o.label), handoff: r.handoff }];
     });
 });
 

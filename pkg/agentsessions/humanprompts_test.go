@@ -189,3 +189,67 @@ func TestHumanPromptsHasNoneForAnotherRuntimeOrAMissingFile(t *testing.T) {
 		t.Fatalf("missing file HumanPrompts = %+v, want none", got)
 	}
 }
+
+// what the cockpit sends for the user (a brainstorm pane's press) goes through Arc's mod, which claude records as the
+// plugin's, or as its note when it joined a running turn; an answer to the ask tool is a tool result. HumanPrompts has
+// none of them.
+func TestPromptsAndAnswersAddsWhatArcsModSentAndTheAskAnswers(t *testing.T) {
+	const launch = "You are the worker for task 1"
+	msg := jsonString(t, agentmsg.Envelope("design lead", "tab-1234", "apply the review notes"))
+	claude := writeTranscript(t, []string{
+		`{"type":"user","timestamp":"2026-09-17T06:02:05.000Z","origin":{"kind":"human"},"message":{"role":"user","content":"` + launch + `"}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:06.000Z","origin":{"kind":"plugin","name":"arc","asUser":true},"message":{"role":"user","content":"brainstorm: confirm every guess"}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:07.000Z","origin":{"kind":"plugin","name":"other","asUser":true},"message":{"role":"user","content":"another plugin's prompt"}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:08.000Z","origin":{"kind":"plugin","name":"arc","asUser":true},"message":{"role":"user","content":` + msg + `}}`,
+		`{"type":"attachment","timestamp":"2026-09-17T06:02:09.000Z","attachment":{"type":"plugin_note","plugin":"arc","content":["brainstorm: keep every change"],"sentAs":"system"}}`,
+		`{"type":"attachment","timestamp":"2026-09-17T06:02:10.000Z","attachment":{"type":"plugin_note","plugin":"other","content":["another plugin's note"],"sentAs":"system"}}`,
+		`{"type":"attachment","timestamp":"2026-09-17T06:02:11.000Z","attachment":{"type":"plugin_note","plugin":"arc","content":[` + msg + `],"sentAs":"system"}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:12.000Z","toolUseResult":{"questions":[{"question":"Which cache?"},{"question":"Where?"},{"question":"When?"}],"answers":{"Where?":"in the store, not the view","Which cache?":"LRU"},"annotations":{"Which cache?":{"notes":"a small one"}}},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Your questions have been answered"}]}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:13.000Z","toolUseResult":"User rejected tool use","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","is_error":true,"content":"The user doesn't want to proceed"}]}}`,
+		`{"type":"user","timestamp":"2026-09-17T06:02:14.000Z","toolUseResult":{"stdout":"ok"},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t3","content":"ok"}]}}`,
+		`{"type":"attachment","timestamp":"2026-09-17T06:02:15.000Z","attachment":{"type":"queued_command","prompt":"keep the header","commandMode":"prompt","origin":{"kind":"human"}}}`,
+	})
+	pi := writeTranscript(t, []string{
+		`{"type":"session","version":3,"id":"s1","timestamp":"2026-09-17T06:00:00Z","cwd":"C:\\repo"}`,
+		`{"type":"message","id":"u1","parentId":null,"timestamp":"2026-09-17T06:00:01Z","message":{"role":"user","content":"` + launch + `"}}`,
+		`{"type":"message","id":"u2","parentId":"u1","timestamp":"2026-09-17T06:00:02Z","message":{"role":"user","content":` + msg + `}}`,
+		`{"type":"message","id":"r1","parentId":"u2","timestamp":"2026-09-17T06:00:03Z","message":{"role":"toolResult","toolCallId":"t1","toolName":"ask_user_question","content":[{"type":"text","text":"User has answered your questions"}],"details":{"answers":[{"questionIndex":0,"question":"Which cache?","kind":"option","answer":"LRU","notes":"a small one"},{"questionIndex":1,"question":"Where?","kind":"multi","answer":null,"selected":["store","view"]}],"cancelled":false,"globalNote":"ship it"}}}`,
+		`{"type":"message","id":"r2","parentId":"r1","timestamp":"2026-09-17T06:00:04Z","message":{"role":"toolResult","toolCallId":"t2","toolName":"ask_user_question","content":[{"type":"text","text":"User declined to answer questions"}],"details":{"answers":[{"questionIndex":0,"question":"Which cache?","kind":"option","answer":"LRU"}],"cancelled":true}}}`,
+		`{"type":"message","id":"r3","parentId":"r2","timestamp":"2026-09-17T06:00:05Z","message":{"role":"toolResult","toolCallId":"t3","toolName":"bash","content":[{"type":"text","text":"a.go"}],"details":{}}}`,
+		`{"type":"message","id":"u3","parentId":"r3","timestamp":"2026-09-17T06:00:06Z","message":{"role":"user","content":"keep the header"}}`,
+	})
+	for _, c := range []struct {
+		name, path, runtime string
+		want, wantPrompts   []HumanPrompt
+	}{
+		{"claude", claude, "claude", []HumanPrompt{
+			{Ts: 1789624925000, Text: launch},
+			{Ts: 1789624926000, Text: "brainstorm: confirm every guess"},
+			{Ts: 1789624929000, Text: "brainstorm: keep every change"},
+			{Ts: 1789624932000, Text: "LRU (a small one), in the store, not the view"},
+			{Ts: 1789624935000, Text: "keep the header"},
+		}, []HumanPrompt{
+			{Ts: 1789624925000, Text: launch},
+			{Ts: 1789624935000, Text: "keep the header"},
+		}},
+		{"pi", pi, "pi", []HumanPrompt{
+			{Ts: 1789624801000, Text: launch},
+			{Ts: 1789624803000, Text: "LRU (a small one), store, view, ship it"},
+			{Ts: 1789624806000, Text: "keep the header"},
+		}, []HumanPrompt{
+			{Ts: 1789624801000, Text: launch},
+			{Ts: 1789624806000, Text: "keep the header"},
+		}},
+		{"codex", claude, "codex", nil, nil},
+		{"a missing file", "does-not-exist.jsonl", "claude", nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := PromptsAndAnswers(c.path, c.runtime); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("PromptsAndAnswers = %+v\nwant %+v", got, c.want)
+			}
+			if got := HumanPrompts(c.path, c.runtime); !reflect.DeepEqual(got, c.wantPrompts) {
+				t.Errorf("HumanPrompts = %+v\nwant %+v", got, c.wantPrompts)
+			}
+		})
+	}
+}

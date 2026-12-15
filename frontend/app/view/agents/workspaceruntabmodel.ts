@@ -10,7 +10,7 @@ import { reportHeadline } from "@/app/view/jarvis/recordrunrow";
 import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import { formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
-import { finalStageView, type FinalStageView } from "./finalstage";
+import { finalStageHold, finalStageView, type FinalStageView } from "./finalstage";
 import {
     formatLeft,
     PLAN_REVIEWER_ROLE,
@@ -384,7 +384,7 @@ function finalWord(stage: FinalStage | undefined, view: FinalStageView): string 
         return n > 0 ? `passed · ${n} scenarios` : "passed";
     }
     if (FINAL_RUNNING.has(state)) {
-        return view.steps.find((s) => s.key === view.running)?.label ?? state;
+        return finalStageHold(stage) ?? view.steps.find((s) => s.key === view.running)?.label ?? state;
     }
     return state;
 }

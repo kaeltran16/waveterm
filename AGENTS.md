@@ -25,7 +25,7 @@ and this file for build flow, and `docs/README.md` for what remains of `docs/`. 
 | `task check:claudemod` | Typecheck the arc mod (`claude/arc-mod`) under the engine's own types and strict tsconfig, copied from the installed mod; `check:ts` does not cover it. |
 | `npx vitest run <file>` / `-t "<name>"` | Frontend unit tests. |
 | `go test ./pkg/x -run '^TestName$'` | One Go test. |
-| `ARC_VERIFY_CHANGED=<file> node scripts/verify.mjs ./pkg/x` | A Go package's tests, given a file of changed paths (`git diff --name-only main > <file>`): tests only what they can break and deals a big package across 4 processes (`pkg/orchestrate`: under 2 min vs 4-7 as plain `go test`). Keep go's 10-minute timeout: reaching it means a hung test, and the dump names it. |
+| `ARC_VERIFY_CHANGED=<file> node scripts/verify.mjs ./pkg/x` | A Go package's tests, given a file of changed paths (`git diff --name-only main > <file>`): tests only what they can break and deals a big package across 8 shards, at most 8 test processes at once (`pkg/orchestrate`: under 2 min in 4 shards on an idle machine, vs 4-7 as plain `go test`). Keep go's 10-minute timeout: reaching it means a hung test, and the dump names it. |
 | `cargo test --manifest-path src-tauri/Cargo.toml` | Rust tests. |
 | `task tauri:build` | Production build. No bump by default; for a release pass `BUMP=patch\|minor\|major` and commit the bump. `package.json` is the version's single source of truth (`task check:version`). |
 | `npm run cockpit:fixtures -- <scenario>` | Inject a fixture roster into the dev app (`--clear` returns to live data; no argument lists them), then reload the app. |

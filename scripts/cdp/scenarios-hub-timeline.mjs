@@ -8,7 +8,10 @@
 // of a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark (briefingCursorAtom) is set an
 // hour back, so what moved since is fresh; teardown puts the user's mark back.
 //
-// Steps: timeline (board HubPane), ask-and-why, nothing-fresh, paused (board HubPaused),
+// The fixture's dags are not in wavesrv, so DagStatus for its two live runs is answered in the page: the final stage's
+// verifier is held by the CPU gate. Teardown drops the answer and the digests it gave.
+//
+// Steps: timeline (board HubPane), held-stage, ask-and-why, nothing-fresh, paused (board HubPaused),
 // paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
@@ -44,6 +47,12 @@ const ANSWERED = "Take the lane lock: a retry hides the race.";
 const WHY = "it reads them while the gate run builds.";
 // a run the conductor started that no chunk names: the timeline reads every loaded run, not the chunks' workrefs
 const LOOSE_OID = "c0d0b004-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+// a live run no chunk names: only the timeline itself loads its digest
+const UNNAMED_OID = "c0d0b005-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+const UNNAMED_DAG_OID = "c0d0b006-1a2b-4c3d-8e4f-5a6b7c8d9e00";
+const UNNAMED_TITLE = "Measure the gate's refusals";
+const HELD_STAGE = "Final · waiting for CPU";
+const RUNNING_STAGE = "Final";
 // the channel the fixture's runs are loaded under, apart from any real one
 const RUN_CHANNEL = "c0d0b003-hub-timeline-runs";
 
@@ -73,9 +82,22 @@ function fixture(now) {
         createdts: now - 150 * MIN,
         completedts: now - 140 * MIN,
     };
+    const unnamed = {
+        ...live,
+        oid: UNNAMED_OID,
+        id: UNNAMED_OID,
+        title: UNNAMED_TITLE,
+        dagoref: UNNAMED_DAG_OID,
+        effortref: undefined,
+        phases: [],
+        createdts: now - 20 * MIN,
+    };
+    const unnamedDag = { ...f.dags.find((d) => d.oid === live.dagoref), oid: UNNAMED_DAG_OID, id: UNNAMED_DAG_OID, runid: UNNAMED_OID };
     return {
         ...f,
-        runs: [...f.runs, held, loose],
+        runs: [...f.runs, held, loose, unnamed],
+        dags: [...f.dags, unnamedDag],
+        unnamedDag,
         work: summaryOf(COND),
         paused: summaryOf(PAUSED_COND),
         live,
@@ -189,6 +211,19 @@ const seedRuns = (h, runs) =>
         return true;`
     );
 
+// answers DagStatus for the fixture's live runs in the page; every other run's goes to wavesrv
+const serveDigests = (h, f, final) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        const ids = ${JSON.stringify([f.live.oid, UNNAMED_OID])};
+        const digest = { dagversion: 1, health: "healthy", counts: { done: 2, total: 2 }, next: { kind: "final-wait" }, tasks: [], final: ${JSON.stringify(final)} };
+        delete RpcApi.DagStatusCommand;
+        const real = RpcApi.DagStatusCommand.bind(RpcApi);
+        RpcApi.DagStatusCommand = (client, data, opts) => (ids.includes(data.runid) ? Promise.resolve({ digest }) : real(client, data, opts));
+        return true;`
+    );
+
 const setCursor = (h, ts) =>
     agentPage(
         h,
@@ -286,6 +321,7 @@ export const HUB_TIMELINE_SCENARIOS = [
                     globalStore.set(B.briefingCursorAtom, ${now - SEEN_AGO});
                     return true;`
                 );
+                await serveDigests(h, f, { state: "verifying", round: 1, held: "cpu" });
                 // dags before runs, and both before the roster, so the lineage reads them from the first frame
                 await putObjects(h, [...f.dags, ...f.runs]);
                 await seedRuns(h, f.runs);
@@ -350,6 +386,22 @@ export const HUB_TIMELINE_SCENARIOS = [
                     o.newLabel === `${fresh} new` &&
                     o.switch.find((s) => s.view === "timeline")?.selected === true;
                 return [ok, { view: o?.view, band: o?.band, pins: o?.pins, held, loose, retry, divider, fresh, newLabel: o?.newLabel, feed: feed.map((e) => `${e.isNew ? "*" : " "}${e.kind}:${e.state ?? ""}`) }];
+            });
+
+            await step(`${NAME}: held-stage`, async () => {
+                // the pinned lines of both live runs read the held stage from their digests, the chunk's run's loaded by
+                // the overview and the unnamed one's by the timeline; once the verifier runs, the unnamed one's dag
+                // moves, its digest is read again, and its line is the stage's
+                const pinOf = (o, title) => o?.pins.find((p) => p.kind === "run" && p.text.includes(title))?.text ?? null;
+                const reads = (title, state) => `o.pins.some((p) => p.kind === "run" && p.text.includes(${JSON.stringify(title)}) && new RegExp(${JSON.stringify(`${state}\\S+$`)}).test(p.text))`;
+                const drew = await waitRead(h, `(o) => ${reads(LIVE_TITLE, HELD_STAGE)} && ${reads(UNNAMED_TITLE, HELD_STAGE)}`);
+                const o = await read(h);
+                await h.shot(SHOT(5, "held-stage"));
+                await serveDigests(h, f, { state: "verifying", round: 1, verifierrunid: "verifier-run" });
+                await putObjects(h, [{ ...f.unnamedDag, version: f.unnamedDag.version + 1 }]);
+                const ran = await waitRead(h, `(o) => ${reads(UNNAMED_TITLE, RUNNING_STAGE)}`);
+                const after = await read(h);
+                return [drew && ran, { drew, ran, live: pinOf(o, LIVE_TITLE), unnamed: pinOf(o, UNNAMED_TITLE), after: pinOf(after, UNNAMED_TITLE) }];
             });
 
             await step(`${NAME}: ask-and-why`, async () => {
@@ -515,6 +567,14 @@ export const HUB_TIMELINE_SCENARIOS = [
                         const { [${JSON.stringify(RUN_CHANNEL)}]: _r, ...byChannel } = prev.byChannel;
                         const { [${JSON.stringify(RUN_CHANNEL)}]: _f, ...fetchedAt } = prev.fetchedAt;
                         return { ...prev, byChannel, fetchedAt };
+                    });
+                    const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                    delete RpcApi.DagStatusCommand;
+                    const L = await mod("app/view/agents/runlineagestore.ts");
+                    globalStore.set(L.runDigestsAtom, (prev) => {
+                        const next = { ...prev };
+                        for (const id of ${JSON.stringify(f != null ? [f.live.oid, UNNAMED_OID] : [])}) delete next[id];
+                        return next;
                     });
                     const cache = new Map(globalStore.get(E.effortDetailAtom));
                     for (const id of ids) cache.delete("effort:" + id);

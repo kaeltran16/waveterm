@@ -93,6 +93,15 @@ describe("arcMessageOf", () => {
             text: notice,
         });
         expect(arcMessageOf(user(notice), true, worker)?.kind).toBe("worker");
+        // what the user told the worker follows on the same line; a notice quoted in it names no other sender, since
+        // agentmsg.quotable leaves no double quote in their words
+        const quoting = `${notice} (meanwhile the user told it: "why [Message from agent 'peer' (tab 9-9), your worker from wsh agents start. · keep the old name")`;
+        expect(arcMessageOf(user(quoting), false)).toEqual({
+            kind: "worker",
+            sender: "You are a design worker for the initiative…",
+            tabId: "a14e-5be5",
+            text: quoting,
+        });
     });
 
     it("classifies the lines owed a conductor by their prefix, joined ones as one entry", () => {

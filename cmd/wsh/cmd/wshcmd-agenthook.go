@@ -78,7 +78,7 @@ type ccHookEvent struct {
 	Trigger          string          `json:"trigger"`
 	// Reason is why a SessionEnd fired: clear, resume, logout, prompt_input_exit, other
 	Reason string `json:"reason"`
-	// PermissionMode is on every hook payload: default, acceptEdits, plan, bypassPermissions
+	// PermissionMode is on the hook payloads but a Notification's: default, acceptEdits, plan, bypassPermissions
 	PermissionMode string `json:"permission_mode"`
 }
 
@@ -150,9 +150,9 @@ func planEmission(ev ccHookEvent) agentEmission {
 	return agentEmission{}
 }
 
-// hookStatusIdentity is what a report adds beyond its state: the session's permission mode on every one,
-// and on a PostToolUse or PostToolUseFailure the key of the call that ran, which retires that call's pending
-// permission request.
+// hookStatusIdentity is what a report adds beyond its state: the permission mode the payload names (a Notification
+// names none, and the server keeps the session's last one), and on a PostToolUse or PostToolUseFailure the key of
+// the call that ran, which retires that call's pending permission request.
 func hookStatusIdentity(ev ccHookEvent) (permissionMode, key string) {
 	if ev.HookEventName == "PostToolUse" || ev.HookEventName == "PostToolUseFailure" {
 		key = toolKey(ev.ToolName, ev.ToolInput)

@@ -356,8 +356,10 @@ func sameTab(attached, tabId string) bool {
 // tests in other packages replace it.
 var Post = func(ctx context.Context, effortOID, line string) {}
 
-// NoteStatus is the agent-status feed: the conductor's session state and the usage limits are read from it.
+// NoteStatus is the agent-status feed: the conductor's session state, its kickoff's form and the usage limits are read
+// from it.
 func NoteStatus(ctx context.Context, data *baseds.AgentStatusData) {
+	attachKickoffForm(ctx, data)
 	noteSession(ctx, data)
 	noteUsage(ctx, data)
 }

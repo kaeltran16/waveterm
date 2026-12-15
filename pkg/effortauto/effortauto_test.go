@@ -5,6 +5,7 @@ package effortauto
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +21,10 @@ const now = int64(1_000)
 var allStates = []string{
 	waveobj.EffortAuto_Kickoff, waveobj.EffortAuto_Auto, waveobj.EffortAuto_Paused, waveobj.EffortAuto_CheckIn,
 	waveobj.EffortAuto_Usage, waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done,
+}
+
+func gateWait() *waveobj.EffortGateWait {
+	return &waveobj.EffortGateWait{Resource: "cpu", Project: "c:\\proj", Role: "worker", Ts: 5}
 }
 
 func TestApplyAllowedTransitions(t *testing.T) {
@@ -45,13 +50,24 @@ func TestApplyAllowedTransitions(t *testing.T) {
 		{"keep going", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_KeepGoing, Facts{Chunks: 12, Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Baseline: 12}, "initiative: check-in: keep going"},
 		{"stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, Baseline: 6, CheckInTs: 5}, Action_Stop, Facts{Now: now},
-			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Baseline: 6, CheckInTs: 5}, "initiative: check-in: stop"},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Baseline: 6, CheckInTs: 5, StoppedTs: now}, "initiative: check-in: stop"},
 		{"finish on the branch", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Branch}, Action_Finish, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch}, ""},
 		{"finish on main", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main}, Action_Finish, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: Landing_Main}, ""},
-		{"finish after stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: Landing_Branch}, Action_Finish, Facts{Now: now},
-			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch}, ""},
+		{"finish on the branch after a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: Landing_Branch, StoppedTs: 7}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Landing: Landing_Branch, StoppedTs: 7}, ""},
+		{"finish on main after a stop", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, Landing: Landing_Main, StoppedTs: 7}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: Landing_Main, StoppedTs: 7}, ""},
+		// what waits for room waits through a pause, and nothing waits once the initiative ends
+		{"pause keeps the gate wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, GateWait: gateWait()}, Action_Pause, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, PausedTs: now, GateWait: gateWait()}, ""},
+		{"resume keeps the gate wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Paused, PausedFrom: waveobj.EffortAuto_Auto, GateWait: gateWait()}, Action_Resume, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, GateWait: gateWait()}, "initiative: resumed"},
+		{"stop drops the gate wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_CheckIn, GateWait: gateWait()}, Action_Stop, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Stopped, StoppedTs: now}, "initiative: check-in: stop"},
+		{"finish drops the gate wait", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto, Landing: Landing_Main, GateWait: gateWait()}, Action_Finish, Facts{Now: now},
+			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: Landing_Main}, ""},
 		{"ack", waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}, Action_Ack, Facts{Now: now},
 			waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Acked: true}, ""},
 		// the whole status is replaced: the old point and risk go, the server's time is stamped over the sent one
@@ -450,6 +466,28 @@ func TestDueWakesFireOnceInAutoOnly(t *testing.T) {
 				t.Fatalf("fired twice: %q", again)
 			}
 		})
+	}
+}
+
+func TestDueRoomFiresInAutoOnlyAndNeverForTheConductorsOwnWait(t *testing.T) {
+	for _, state := range allStates {
+		for _, tc := range []struct{ fits, own bool }{{true, false}, {false, false}, {true, true}} {
+			t.Run(fmt.Sprintf("%s fits=%v own=%v", state, tc.fits, tc.own), func(t *testing.T) {
+				a := &waveobj.EffortAutonomy{State: state, GateWait: gateWait()}
+				a.GateWait.Own = tc.own
+				got := DueRoom(a, func(*waveobj.EffortGateWait) bool { return tc.fits })
+				want := ""
+				if state == waveobj.EffortAuto_Auto && tc.fits && !tc.own {
+					want = "initiative: room to start: CPU is free"
+				}
+				if got != want || (a.GateWait == nil) != (want != "") {
+					t.Fatalf("owed %q leaving %+v, want %q", got, a.GateWait, want)
+				}
+			})
+		}
+	}
+	if got := DueRoom(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, func(*waveobj.EffortGateWait) bool { return true }); got != "" {
+		t.Fatalf("owed %q with nothing waiting", got)
 	}
 }
 

@@ -6,8 +6,10 @@
 // the card under its transcript while it is paused or at its check-in, and a bar part per chunk. The tile
 // (cockpitthumbnail.tsx) and its footer draw them.
 
+import { capitalize, gateWaitText } from "@/app/view/jarvis/autonomymodel";
+import type { AgentVM } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
-import { isLiveRun } from "./cockpitsessionmodel";
+import { inTurn, isLiveRun, type SessionState } from "./cockpitsessionmodel";
 import { eventTime } from "./sessionstime";
 import type { RowDot } from "./workspaceruntabmodel";
 
@@ -73,12 +75,22 @@ export function autonomyWord(state: string | undefined): string | null {
     return AUTONOMY_WORDS[state ?? ""] ?? null;
 }
 
-export function conductorTile(effort: EffortSummary, runs: Run[], now: number): ConductorTileModel {
+// session is the conductor's own: at rest with a start refused, its tile waits for room; at work or asking, the tile
+// reads as ever. state is the tile's: on your turn it keeps saying so, since what you can act on comes before a wait
+// nobody can end
+export function conductorTile(
+    effort: EffortSummary,
+    runs: Run[],
+    session: Pick<AgentVM, "state" | "booting">,
+    state: SessionState,
+    now: number
+): ConductorTileModel {
     const a = effort.autonomy;
+    const gate = inTurn(session) || session.state === "asking" || state === "turn" ? null : gateWaitText(a);
     const base: ConductorTileModel = {
         title: effort.title,
         project: effort.project,
-        word: autonomyWord(a?.state),
+        word: gate != null ? capitalize(gate) : autonomyWord(a?.state),
         since: null,
         control: null,
         card: null,

@@ -23,7 +23,7 @@ console.log(`attached to ${h.url}`);
 
 // a freshly started app answers CDP before its first render, and a cold vite pre-bundles for a while first. Past
 // the deadline the scenarios run anyway and fail on the missing nav, which is a real failure of the app.
-const RENDER_WAIT_MS = 120_000;
+const RENDER_WAIT_MS = 300_000;
 const RENDER_POLL_MS = 500;
 const waitStart = Date.now();
 let rendered = false;

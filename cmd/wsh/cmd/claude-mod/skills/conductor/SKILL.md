@@ -19,10 +19,16 @@ kickoff file's absolute path). Re-read it whenever you resume, after a compactio
 note trail (`--json` adds the rest of the `autonomy` record, `baseline` included): read it only to write the
 final report, since a re-read of the whole log grows with the initiative.
 
-**Arc holds the brakes, not you.** Arc refuses your run and worker starts unless the state is `auto`: during
-the kickoff, while paused, at the check-in, during a usage limit, and once stopped or finished. A refused start
-is not an error to work around: stop starting things, end your turn and wait for Arc's next line. Never retry
-it in a loop, and never start the work another way.
+**Arc holds the brakes, not you.** Arc refuses your run and worker starts for two reasons, and the refusal says
+which. Neither is an error to work around: never retry a refused start in a loop, and never start the work another
+way.
+
+- **The initiative's state** (`EC-AUTO-GATE`): nothing starts unless the state is `auto`, so not during the
+  kickoff, while paused, at the check-in, during a usage limit, or once stopped or finished. Stop starting things,
+  end your turn and wait for Arc's next line.
+- **No room on the machine** (`cpu is busy`, `memory is short`): Arc remembers what you asked to start and watches
+  for room. End your turn, set no wake for it and do not retry until `initiative: room to start: ...` comes. Only
+  your latest refused start is remembered, so note on its chunk what waits.
 
 **Never hold a process to wait.** When nothing is left to do until a run lands, a worker answers or a date
 comes, end your turn (after the idle sweep below). Arc types a line into your terminal for every event you are
@@ -91,7 +97,7 @@ it, so nothing drifts.
 Pick the chunks whose gates have passed. A gate is what a chunk waits on: another chunk's run landing, a date,
 or a result from outside (a deploy, a measurement, data that has to accrue). Chunks that do not depend on each
 other run side by side (Arc's admission gate weighs CPU as well as memory to decide how many agents fit; a start
-it holds waits its turn). A chunk that needs another's result waits for that run to land, and is designed from
+it refuses waits for room, above). A chunk that needs another's result waits for that run to land, and is designed from
 what landed.
 
 **Split a gated chunk when part of it does not need the gate.** Most gated work has a now-part: build the
@@ -187,6 +193,9 @@ guess` for any guess left. Then send `brainstorm: approved`; Arc refuses it (`EC
 left) while any part is unsettled. Start the building run yourself with the spec (and `--prototype` for a mockup)
 and send `brainstorm: run <id>`.
 
+A worker's notice can quote what the user said to that worker. That is the user steering the work: take it as given,
+note it on the chunk, and start nothing that undoes it.
+
 A question only the user can answer (it would overturn a kickoff decision) parks the chunk (below). The user
 can answer in the brainstorm pane instead of you; take their answer as given.
 
@@ -240,7 +249,7 @@ including the empty result: `"Idle sweep: nothing startable. <chunk>: waits on <
 
 Arc backs this up: when you reach your prompt in `auto` with nothing of yours live, it sends
 `initiative: idle: nothing of yours is live` once (a running job of the initiative's chunks, or one started by you or
-a worker, counts as live). Answer it with the sweep. It does not come again until you
+a worker, counts as live; none comes while a refused start waits for room). Answer it with the sweep. It does not come again until you
 start a run or worker or another line reaches you, so ending the sweep idle is fine: Arc stops your session
 and restarts it for the next line you are owed.
 
@@ -291,6 +300,7 @@ one message, and each is handled. A line about a run ends with its chunk's label
 | `initiative: chunk unblocked: <label>` | The user unblocked a parked chunk: read its newest note (their answer) and work it. |
 | `initiative: chunk due: <label>` | The wake you set on the chunk came (Arc has cleared it): check its gate and start it, or its now-part; if the gate still holds, set a new wake and note why. |
 | `initiative: job <id8> on <label> exited <code> after <dur>: <command>` | A chunk job ended; the output's last 20 lines follow. Exit 0: read the tail, check the result against the chunk's gate, and carry the chunk on. Non-zero: a failed worker's rule (retry once, park on a second failure), except 255 from an ssh follow, which is a dropped connection: start the follow again. In place of `exited <code>` it can say `killed from its row` (the user stopped it: note it on the chunk and do not restart it on your own) or `cut off by an Arc restart` (decide from the tail whether to start it again). |
+| `initiative: room to start: CPU is free` (or `memory is free`) | There is room for the start Arc refused you: start it now, if it is still what should start. If it is refused again, end your turn; the line comes again. |
 | `initiative: idle: nothing of yours is live` | You are at your prompt with no run or worker live: run the idle sweep (above), start what it finds, and log it. |
 | `initiative: check-in: keep going` | The user chose to go on: carry on where you were. |
 | `initiative: check-in: stop` | Start nothing new; let live runs and workers finish, then write the final report and finish (below). |

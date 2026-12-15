@@ -48,8 +48,9 @@ export function waitBooted(ev, ms = NAV_WAIT_MS) {
     return waitFor(ev, `${NAV_RENDERED} && ${RPC_READY}`, ms);
 }
 
-// attach's own wait: a cold vite pre-bundles for a while before the first render (verify.mjs waited as long)
-const ATTACH_BOOT_WAIT_MS = 120_000;
+// attach's own wait: a cold vite pre-bundles for a while before the first render. A cold load took ~105 s on a busy
+// machine, and auto-plan passed 120 s three times
+const ATTACH_BOOT_WAIT_MS = 300_000;
 
 // A single CDP command must never hang the whole run: if the socket drops mid-command (dev app HMR
 // teardown / exit), the reply never arrives and a bare `await` would block forever. Bound every

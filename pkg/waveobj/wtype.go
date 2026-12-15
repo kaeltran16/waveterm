@@ -482,6 +482,16 @@ type RunLand struct {
 	Force bool `json:"force,omitempty"`
 }
 
+// Clone deep-copies l (nil stays nil).
+func (l *RunLand) Clone() *RunLand {
+	if l == nil {
+		return nil
+	}
+	c := *l
+	c.Notes = slices.Clone(l.Notes)
+	return &c
+}
+
 // TaskNode.ModelSource values: who set the task's RunSpec model.
 const (
 	TaskModelSource_Plan       = "plan"
@@ -567,8 +577,7 @@ type TaskNode struct {
 	// VerifyStartedTs is when the task last moved to verifying (UnixMilli); the UI ticks elapsed from it.
 	VerifyStartedTs int64 `json:"verifystartedts,omitempty"`
 	// VerifyDeferred marks a lane tip whose merge ran no Verify of its own because it was the last to land: the
-	// final stage's Verify judges that same tree. Cleared when that Verify passes, which is when the lane's
-	// chunks close.
+	// final stage's Verify judges that same tree.
 	VerifyDeferred bool `json:"verifydeferred,omitempty"`
 	// MergeError is why git refused this lane's squash merge, for a refusal that is not a conflict (a
 	// conflict leaves the tree mid-merge and is its own state). MergeFailures is the consecutive count
@@ -670,8 +679,8 @@ type TaskGroup struct {
 	// once in the header reaches every task instead of only whichever task happens to read the plan file.
 	Preamble string `json:"preamble,omitempty"`
 
-	// EffortOID is the effort tracker (jarvis.Plan.EffortOID) whose chunks the tasks' Chunks name. When a
-	// task's merge passes Verify the engine marks those chunks done there.
+	// EffortOID is the effort tracker (jarvis.Plan.EffortOID) whose chunks the tasks' Chunks name. When
+	// the run lands the engine marks those chunks done there.
 	EffortOID string `json:"effortoid,omitempty"`
 
 	// PlanPath and SpecPath are the plan a dag was submitted from and the spec it implements. A branch-landed
@@ -785,6 +794,9 @@ type FinalStage struct {
 
 	// EndReview is a fast-track dag's review of the whole merged diff, beside the commands. Nil on the full path.
 	EndReview *FinalEndReview `json:"endreview,omitempty"`
+
+	// Held is the resource the gate holds the verifier's session for; empty when it is not held.
+	Held string `json:"held,omitempty"`
 }
 
 // FinalEndReview is a fast-track dag's review of the whole merged diff, beside the final stage's commands.
@@ -797,6 +809,7 @@ type FinalEndReview struct {
 	Unverified string `json:"unverified,omitempty"` // a pass's --unverified note
 	Waiting    bool   `json:"waiting,omitempty"`    // the rest of the stage ended and its outcome waits on this verdict
 	Judged     bool   `json:"judged,omitempty"`     // with Waiting: the verifier gave the rest of the stage its verdict
+	Held       string `json:"held,omitempty"`       // the resource the gate holds the review's session for; empty when it is not held
 }
 
 // FinalShot is one scenario of a Final command's screenshots: its files, and the steps it ran when the command
@@ -934,10 +947,30 @@ type Effort struct {
 	// ticket clears it, so it never describes a different key.
 	Jira *EffortJira `json:"jira,omitempty"`
 	// Autonomy is the autonomous mode's record; nil for an ordinary initiative.
-	Autonomy  *EffortAutonomy `json:"autonomy,omitempty"`
-	CreatedTs int64           `json:"createdts"`
-	UpdatedTs int64           `json:"updatedts"`
-	Meta      MetaMapType     `json:"meta"`
+	Autonomy *EffortAutonomy `json:"autonomy,omitempty"`
+	// KeptBranch is the conductor's branch Make manual kept because its work is not on main, with the last merge that
+	// did not land. A hand off on the branch landing or a merge that landed clears it.
+	KeptBranch *EffortKeptBranch `json:"keptbranch,omitempty"`
+	CreatedTs  int64             `json:"createdts"`
+	UpdatedTs  int64             `json:"updatedts"`
+	Meta       MetaMapType       `json:"meta"`
+}
+
+type EffortKeptBranch struct {
+	Branch   string   `json:"branch"`
+	Worktree string   `json:"worktree,omitempty"`
+	KeptTs   int64    `json:"keptts"`
+	Merge    *RunLand `json:"merge,omitempty"` // the last merge that did not land
+}
+
+// Clone deep-copies k (nil stays nil).
+func (k *EffortKeptBranch) Clone() *EffortKeptBranch {
+	if k == nil {
+		return nil
+	}
+	c := *k
+	c.Merge = k.Merge.Clone()
+	return &c
 }
 
 func (*Effort) GetOType() string { return OType_Effort }
@@ -1010,10 +1043,22 @@ type EffortAutonomy struct {
 	Merge        *RunLand `json:"merge,omitempty"`
 	Acked        bool     `json:"acked,omitempty"`
 	StartedTs    int64    `json:"startedts,omitempty"`
+	StoppedTs    int64    `json:"stoppedts,omitempty"`
+	NoCommits    bool     `json:"nocommits,omitempty"`
+	// GateWait is the resource gate holding a session this initiative asked for; nil when none is held.
+	GateWait *EffortGateWait `json:"gatewait,omitempty"`
 	// Standing is the conductor's own account of where the initiative stands, rewritten at every wake.
 	Standing *EffortStanding `json:"standing,omitempty"`
 	// ReportData is what a finished initiative's interactive report is drawn from; nil shows the report link alone.
 	ReportData *EffortReport `json:"reportdata,omitempty"`
+}
+
+type EffortGateWait struct {
+	Resource string `json:"resource"` // memgate.ResourceCPU | memgate.ResourceMemory
+	Project  string `json:"project"`  // memgate.Key
+	Role     string `json:"role"`
+	Own      bool   `json:"own,omitempty"` // the conductor's own session, which the tick retries
+	Ts       int64  `json:"ts"`
 }
 
 // EffortReport is the data a conductor files with `wsh effort finish`. Refs are "#n" (a 1-based chunk),
@@ -1125,8 +1170,8 @@ type EffortStandingPoint struct {
 	Text  string `json:"text"`
 }
 
-// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, PersonHeld, Merge, Standing or
-// ReportData with a caller.
+// Clone deep-copies a (nil stays nil), so the effort cache never shares Pending, PersonHeld, Merge, GateWait,
+// Standing or ReportData with a caller.
 func (a *EffortAutonomy) Clone() *EffortAutonomy {
 	if a == nil {
 		return nil
@@ -1134,10 +1179,10 @@ func (a *EffortAutonomy) Clone() *EffortAutonomy {
 	c := *a
 	c.Pending = slices.Clone(a.Pending)
 	c.PersonHeld = slices.Clone(a.PersonHeld)
-	if a.Merge != nil {
-		m := *a.Merge
-		m.Notes = slices.Clone(a.Merge.Notes)
-		c.Merge = &m
+	c.Merge = a.Merge.Clone()
+	if a.GateWait != nil {
+		g := *a.GateWait
+		c.GateWait = &g
 	}
 	if a.Standing != nil {
 		s := *a.Standing

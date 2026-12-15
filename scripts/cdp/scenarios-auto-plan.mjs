@@ -79,6 +79,19 @@ const menuItems = (h, title) =>
         return labels;
     `);
 
+// the items the index row's context menu offers
+const rowMenuItems = (h, title) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+        const row = [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(${JSON.stringify(title)}));
+        row?.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+        await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+        const labels = globalStore.get(contextMenuAtom)?.items.map((i) => i.label).filter(Boolean) ?? [];
+        closeContextMenu();
+        return labels;
+    `);
+
 // closes the conductor of the initiative's fixture (or puts it back), with a wake on its last chunk, and redraws
 async function closeConductor(h, oid, closed) {
     await seedPlans(h, false);
@@ -96,6 +109,62 @@ async function closeConductor(h, oid, closed) {
     await setFixture(h, "autonomy");
     await seedPlans(h, true);
 }
+
+// the fixture's initiative with no conductor, as Make manual leaves one whose branch is not on main
+const KEPT_OID = "auto-plain";
+const KEPT_BRANCH = "wave/init-5d1f0c3a";
+const HOLD = "the checkout is on feature-x, not main";
+
+// puts the manual initiative in the detail cache with its kept branch and the last merge's outcome (null for none)
+const keepBranch = (h, merge) =>
+    lookEval(h, `
+        const { AUTONOMY_PLANS, AUTONOMY_FIXTURE } = ${FIXTURES};
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        const cache = new Map(globalStore.get(effortDetailAtom));
+        cache.set("effort:${KEPT_OID}", {
+            ...AUTONOMY_PLANS[0],
+            oid: "${KEPT_OID}",
+            title: AUTONOMY_FIXTURE.ordinary,
+            autonomy: undefined,
+            keptbranch: { branch: "${KEPT_BRANCH}", worktree: "C:/wt/init-5d1f0c3a", keptts: Date.now(), merge: ${JSON.stringify(merge)} ?? undefined },
+        });
+        globalStore.set(effortDetailAtom, cache);
+    `);
+
+const dropKept = (h) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", "initiative:${KEPT_OID}");
+        const cache = new Map(globalStore.get(effortDetailAtom));
+        cache.delete("effort:${KEPT_OID}");
+        globalStore.set(effortDetailAtom, cache);
+    `);
+
+// opens the manual initiative's tab from its row and reads its header, and its kept branch once any hold has grown in
+const openKept = (h, title) =>
+    lookEval(h, `
+        ${TAB_OF}
+        const title = ${JSON.stringify(title)};
+        const row = () => [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(title));
+        if (tabOf(title) == null) row()?.click();
+        await until(() => tabOf(title) != null, 4000);
+        await nap(700);
+        const tab = tabOf(title);
+        if (tab == null) return null;
+        const bar = tab.querySelector("[data-hub-kept-branch]");
+        const hold = bar?.querySelector("[data-hub-kept-branch-hold]") ?? null;
+        const merge = bar?.querySelector("[data-hub-kept-branch-merge]");
+        return {
+            band: tab.querySelector("[data-jarvis-autonomy-band]") != null,
+            header: flat(tab.querySelector("[data-overview-branch]")),
+            text: flat(bar),
+            hold: hold == null ? null : flat(hold),
+            holdHeight: hold?.getBoundingClientRect().height ?? 0,
+            merge: merge != null && !merge.disabled,
+        };
+    `);
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -293,10 +362,112 @@ export const autoPlan = {
                 same(manual.sent, [{ effortoid: fx.plan.oid, action: "leave" }]),
             detail: JSON.stringify(manual),
         });
+
+        // 9. the menu's Pause on the auto initiative, with both writes caught: the conductor is paused, not the status
+        await openPlan(h, fx.auto);
+        const menuPause = await lookEval(h, `
+            ${TAB_OF}
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            const sent = { auto: [], status: [] };
+            for (const [command, to] of [["EffortAutoCommand", sent.auto], ["EffortMutateCommand", sent.status]]) {
+                (window.__heldRpc ??= {})[command] ??= RpcApi[command];
+                RpcApi[command] = async (_client, data) => {
+                    to.push(data);
+                    return {};
+                };
+            }
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { contextMenuAtom, closeContextMenu } = await mod("app/store/contextmenu.ts");
+            tabOf(${JSON.stringify(fx.auto)})?.querySelector("[data-hub-initiative-menu]")?.click();
+            await until(() => globalStore.get(contextMenuAtom) != null, 3000);
+            globalStore.get(contextMenuAtom)?.items.find((i) => i.label === "Pause")?.click();
+            closeContextMenu();
+            const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
+            await until(() => toasts().some((t) => t.startsWith("Paused")), 3000);
+            return { ...sent, toasts: toasts() };
+        `);
+        await h.shot("cdp-shots/auto-plan-9-menu-pause.png");
+        await releaseRpc(h, "EffortAutoCommand");
+        await releaseRpc(h, "EffortMutateCommand");
+        const { workspaceid: menuWorkspace, ...menuRequest } = menuPause?.auto?.[0] ?? {};
+        steps.push({
+            step: "9. the auto initiative's menu Pause sends one pause with the initiative and the workspace, writes no status, and toasts Paused",
+            ok:
+                menuPause?.auto?.length === 1 &&
+                !!menuWorkspace &&
+                same(menuRequest, { effortoid: fx.plan.oid, action: "pause" }) &&
+                menuPause.status.length === 0 &&
+                menuPause.toasts.some((t) => t.startsWith("Paused")),
+            detail: JSON.stringify(menuPause),
+        });
+
+        // 10 and 11. the tab's menu and the row's follow the conductor, as the band does
+        const pauseItems = (labels) => labels.filter((l) => l === "Pause" || l === "Resume");
+        const menusOf = async (title) => {
+            await openPlan(h, title);
+            return { tab: await menuItems(h, title), row: await rowMenuItems(h, title) };
+        };
+        const pausedMenus = await menusOf(fx.paused);
+        steps.push({
+            step: "10. the paused initiative's tab menu and row menu offer Resume, not Pause",
+            ok: same(pauseItems(pausedMenus.tab), ["Resume"]) && same(pauseItems(pausedMenus.row), ["Resume"]),
+            detail: JSON.stringify(pausedMenus),
+        });
+        const checkinMenus = await menusOf(fx.checkin);
+        steps.push({
+            step: "11. at a check-in the tab menu and the row menu offer neither Pause nor Resume, and still offer Archive",
+            ok: [checkinMenus.tab, checkinMenus.row].every((m) => pauseItems(m).length === 0 && m.includes("Archive")),
+            detail: JSON.stringify(checkinMenus),
+        });
+
+        // 12. a manual initiative with a kept branch: its tab names the branch with Merge, and Merge sends it, with the
+        // RPC caught and answering a hold
+        await keepBranch(h, null);
+        const kept = await openKept(h, fx.ordinary);
+        await h.shot("cdp-shots/auto-plan-12-kept.png");
+        const merged = await lookEval(h, `
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            (window.__heldRpc ??= {}).EffortMergeCommand ??= RpcApi.EffortMergeCommand;
+            const sent = [];
+            RpcApi.EffortMergeCommand = async (_client, data) => {
+                sent.push(data);
+                return { state: "held", reason: ${JSON.stringify(HOLD)} };
+            };
+            document.querySelector("[data-hub-kept-branch] [data-hub-kept-branch-merge]")?.click();
+            const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
+            await until(() => toasts().some((t) => t.startsWith("Merge held")), 3000);
+            return { sent, toasts: toasts() };
+        `);
+        await releaseRpc(h, "EffortMergeCommand");
+        steps.push({
+            step: "12. a manual initiative's tab shows its kept branch with Merge and names it in the header; Merge sends the merge for that initiative",
+            ok:
+                kept?.band === false &&
+                kept.header === KEPT_BRANCH &&
+                kept.text.includes("not merged") &&
+                kept.text.includes(KEPT_BRANCH) &&
+                kept.merge === true &&
+                kept.hold === null &&
+                same(merged?.sent, [{ effortoid: KEPT_OID }]),
+            detail: JSON.stringify({ kept, merged }),
+        });
+
+        // 13. the hold arrives on the record, as the server's write brings it: its line grows under the branch
+        await keepBranch(h, { state: "held", reason: HOLD });
+        const held = await openKept(h, fx.ordinary);
+        await h.shot("cdp-shots/auto-plan-13-held.png");
+        steps.push({
+            step: "13. a held merge of the kept branch shows its reason, with Merge still there to press",
+            ok: held?.hold === `Merge held: ${HOLD}` && held.holdHeight > 0 && held.merge === true,
+            detail: JSON.stringify(held),
+        });
         return steps;
     },
     async teardown(h) {
         await releaseRpc(h, "EffortAutoCommand").catch(() => {});
+        await releaseRpc(h, "EffortMutateCommand").catch(() => {});
+        await releaseRpc(h, "EffortMergeCommand").catch(() => {});
+        await dropKept(h).catch(() => {});
         // Hub's tabs outlive the surface, so the fixture's close before it goes
         await lookEval(
             h,

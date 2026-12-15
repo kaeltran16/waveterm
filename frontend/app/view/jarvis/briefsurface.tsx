@@ -76,6 +76,7 @@ import {
     briefRestoreConsumedAtom,
     loadBriefing,
     refreshBriefing,
+    stateRpcTimeoutMs,
 } from "./briefingstore";
 import { initiativeGroups } from "./briefinitiativegroups";
 import { InitiativesRegion } from "./briefinitiatives";
@@ -121,6 +122,7 @@ import type { TrayItem } from "./briefwaitingtray";
 import { mergeEffort } from "./effortmerge";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
 import {
+    actOnAutonomy,
     addChunkAt,
     archivedEffortsAtom,
     deleteEffort,
@@ -192,6 +194,7 @@ const NO_HISTORY: BehindLineModel["history"] = { since: [], earlierToday: [], da
 // the effortstore writes the mutation layer goes through, and the RPCs Waiting's in-place buttons send
 const EFFORT_WRITES: EffortWrites = {
     setEffortStatus,
+    actOnAutonomy,
     setEffortProject,
     unarchiveEffort,
     deleteEffort,
@@ -224,7 +227,11 @@ const QUEUE_RPC: QueueActionDeps["rpc"] = {
     landRun: (data) => RpcApi.LandRunCommand(TabRpcClient, data, { timeout: LAND_TIMEOUT_MS }),
     // the workspace lets an answer start a new conductor when the last one's tab was closed
     effortAuto: (data) =>
-        RpcApi.EffortAutoCommand(TabRpcClient, { workspaceid: globalStore.get(atoms.workspaceId), ...data }),
+        RpcApi.EffortAutoCommand(
+            TabRpcClient,
+            { workspaceid: globalStore.get(atoms.workspaceId), ...data },
+            { timeout: stateRpcTimeoutMs }
+        ),
     effortMerge: (data) => mergeEffort(data.effortoid),
 };
 
@@ -814,10 +821,7 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             work: live != null ? () => void workOnInitiative(model, live) : undefined,
             rename: editInTab("rename"),
             details: editInTab("details"),
-            status:
-                card != null
-                    ? { value: card.status, ops: effortOps(mutationDeps, card.oref, card.title, card.status) }
-                    : undefined,
+            status: card != null ? { value: card.status, ops: effortOps(mutationDeps, card.oref, card) } : undefined,
             move:
                 card != null
                     ? moveToProjectItems(

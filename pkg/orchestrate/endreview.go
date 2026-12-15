@@ -58,7 +58,8 @@ func tendEndReview(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *w
 	session := func() (StageSession, error) {
 		return StageSession{Role: jarvis.UsageRole_EndReviewer, Label: endReviewerLabel, Tree: f.Tree, Prompt: endReviewPrompt(ctx, g, owner)}, nil
 	}
-	reason := tendStageSession(ctx, spawnCtx, g, owner, jarvis.UsageRole_EndReviewer, "", session, &er.RunID, &er.StartedTs, &er.Respawns, now, afterCommit)
+	reason, held := tendStageSession(ctx, spawnCtx, g, owner, jarvis.UsageRole_EndReviewer, "", session, &er.RunID, &er.StartedTs, &er.Respawns, now, afterCommit)
+	er.Held = held
 	if reason == "" {
 		return
 	}

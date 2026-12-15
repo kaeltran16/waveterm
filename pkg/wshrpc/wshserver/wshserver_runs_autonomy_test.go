@@ -36,7 +36,7 @@ func TestCreateRunGatesAConductorsRuns(t *testing.T) {
 	}
 	newTree := func(t *testing.T, oid string) string {
 		t.Helper()
-		_, tree, err := effortauto.CreateBranch(ctx, projectDir, oid)
+		_, tree, _, err := effortauto.CreateBranch(ctx, projectDir, oid)
 		if err != nil {
 			t.Fatal(err)
 		}

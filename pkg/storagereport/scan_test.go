@@ -578,18 +578,25 @@ func TestProbeFinalRowsCount(t *testing.T) {
 	}
 }
 
-// an autonomous initiative's tree and branch (init-<oid8>) are kept while it is live and clearable once it is done
+// an initiative's tree and branch (init-<oid8>) are kept while its conductor is live or it keeps the branch, and
+// clearable once it is done
 func TestScanInitiativeTreeAndBranch(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
-		state, group string
-		clearable    bool
+		name, group string
+		effort      waveobj.Effort
+		merged      bool
+		clearable   bool
 	}{
-		{waveobj.EffortAuto_Auto, wshrpc.StorageGroup_Kept, false},
-		{waveobj.EffortAuto_Done, wshrpc.StorageGroup_Left, true},
+		{"auto", wshrpc.StorageGroup_Kept, waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}}, false, false},
+		{"done", wshrpc.StorageGroup_Left, waveobj.Effort{Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}}, true, true},
+		// merged, so only the record keeps them
+		{"manual with a kept branch", wshrpc.StorageGroup_Kept, waveobj.Effort{KeptBranch: &waveobj.EffortKeptBranch{KeptTs: 1}}, true, false},
+		{"done on main with a kept branch", wshrpc.StorageGroup_Kept, waveobj.Effort{
+			Autonomy: &waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done}, KeptBranch: &waveobj.EffortKeptBranch{KeptTs: 1}}, true, false},
 	}
 	for _, c := range cases {
-		t.Run(c.state, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			useScanEnv(t)
 			t.Cleanup(effortstore.UseRootForTest(t.TempDir()))
 			repo := newRepo(t)
@@ -601,10 +608,14 @@ func TestScanInitiativeTreeAndBranch(t *testing.T) {
 				t.Fatal(err)
 			}
 			commitFile(t, tree, "chunk.txt", "chunk\n", "a chunk landed")
-			if c.state == waveobj.EffortAuto_Done {
+			if c.merged {
 				gitT(t, repo, "merge", "-q", "--no-ff", "-m", "merge the initiative", "wave/"+key)
 			}
-			if err := effortstore.Create(ctx, &waveobj.Effort{OID: oid, Title: "init", Autonomy: &waveobj.EffortAutonomy{State: c.state}}); err != nil {
+			c.effort.OID, c.effort.Title = oid, "init"
+			if c.effort.KeptBranch != nil {
+				c.effort.KeptBranch.Branch = "wave/" + key
+			}
+			if err := effortstore.Create(ctx, &c.effort); err != nil {
 				t.Fatal(err)
 			}
 

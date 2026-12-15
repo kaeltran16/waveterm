@@ -6,6 +6,7 @@
 // No React, no jotai — unit-tested in runmodel.test.ts.
 
 import type { AgentVM } from "./agentsviewmodel";
+import { finalStageHold } from "./finalstage";
 import { runFinished, runProgress, type Lineage, type RunInfo } from "./runlineage";
 
 export type RunStatusTone = "planning" | "review" | "running" | "blocked" | "done" | "failed" | "cancelled";
@@ -47,7 +48,7 @@ export function finalFailedWait(leadFixes: boolean): string {
 
 /** Pure: a dag run's progress line in the Agents tree. Every task done is not the run done: the final stage
  *  still verifies the merged result, and a bare "5/5 done" there read as finished. Which step runs is the
- *  Final verification row's to say. */
+ *  Final verification row's to say; that nothing runs, because the gate holds the stage's session, is said here. */
 export function dagProgressLabel(
     run: Pick<RunInfo, "dag" | "status" | "land" | "leadStarted" | "stopped">,
     leadless: boolean
@@ -61,7 +62,7 @@ export function dagProgressLabel(
         return `${done}/${total} · final failed`;
     }
     if (run.dag?.status === "finalizing") {
-        return `${done}/${total} · verifying`;
+        return `${done}/${total} · ${finalStageHold(run.dag.final) ?? "verifying"}`;
     }
     // the row already says who stopped
     if (leadless && run.stopped == null) {

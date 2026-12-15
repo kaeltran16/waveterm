@@ -13,6 +13,7 @@ import {
     keepUnchangedSessions,
     observeSessions,
     previewRuns,
+    runStage,
     runWaitOf,
     sessionState,
     stepWait,
@@ -584,5 +585,25 @@ describe("fillEntries", () => {
         ["keeps no entries on a negative budget", [you("a"), say("A")], -1, true, []],
     ])("%s", (_, entries, rows, active, kept) => {
         expect(fillEntries(entries, rows, active)).toEqual(kept);
+    });
+});
+
+describe("runStage, a dag run's final stage", () => {
+    const at = (final: Partial<FinalStage>) =>
+        runStage(
+            { id: "r1", status: "executing" } as Run,
+            { final: { round: 1, ...final }, counts: { done: 2, total: 2 } } as DagStatusDigest,
+            0
+        );
+
+    it.each<[string, Partial<FinalStage>]>([
+        ["Final · waiting for CPU", { state: "verifying", held: "cpu" }],
+        ["Final · waiting for memory", { state: "verifying", held: "memory" }],
+        ["Final", { state: "verifying", held: "cpu", verifierrunid: "v-run" }],
+        ["Final", { state: "verifying" }],
+        ["Final · verify", { state: "checking", step: "verify", held: "cpu" }],
+        ["Final failed", { state: "failed", held: "cpu" }],
+    ])("reads %s", (want, final) => {
+        expect(at(final)).toBe(want);
     });
 });

@@ -24,6 +24,7 @@ import {
     type AutonomyBand,
     type BandControl,
 } from "./autonomymodel";
+import { stateRpcTimeoutMs } from "./briefingstore";
 import { MONO_FAINT, SMALL_BTN } from "./briefstyle";
 import { briefUndo } from "./briefundo";
 import { mergeEffort, mergeNotice } from "./effortmerge";
@@ -152,11 +153,11 @@ export function AutonomyBandView({
     const auto = (action: string, label: string) => () =>
         send(label, () =>
             // the workspace lets Resume start a new conductor when the last one's tab was closed
-            RpcApi.EffortAutoCommand(TabRpcClient, {
-                effortoid: effort.oid,
-                action,
-                workspaceid: globalStore.get(atoms.workspaceId),
-            })
+            RpcApi.EffortAutoCommand(
+                TabRpcClient,
+                { effortoid: effort.oid, action, workspaceid: globalStore.get(atoms.workspaceId) },
+                { timeout: stateRpcTimeoutMs }
+            )
         );
     // a conductor whose tab was closed is reopened in its own session first
     const goToConductor = (tabId: string, e: React.MouseEvent) => {
@@ -167,11 +168,11 @@ export function AutonomyBandView({
         // the open is taken at the click, so whatever the user opens while the conductor reopens wins over it
         send("Reopen the conductor", () =>
             openAfter(model, async () => {
-                const rtn = await RpcApi.EffortAutoCommand(TabRpcClient, {
-                    effortoid: effort.oid,
-                    action: "reopen",
-                    workspaceid: globalStore.get(atoms.workspaceId),
-                });
+                const rtn = await RpcApi.EffortAutoCommand(
+                    TabRpcClient,
+                    { effortoid: effort.oid, action: "reopen", workspaceid: globalStore.get(atoms.workspaceId) },
+                    { timeout: stateRpcTimeoutMs }
+                );
                 const conductor = rtn?.effort?.autonomy?.conductor ?? "";
                 if (!conductor.startsWith(TAB_PREFIX)) {
                     throw new Error("the initiative has no conductor to reopen");
@@ -188,7 +189,11 @@ export function AutonomyBandView({
     // it closes the conductor's tab, so it waits out the undo window first
     const leave = () =>
         briefUndo.schedule([], `Making manual · ${effort.title}`, async () => {
-            await RpcApi.EffortAutoCommand(TabRpcClient, { effortoid: effort.oid, action: "leave" });
+            await RpcApi.EffortAutoCommand(
+                TabRpcClient,
+                { effortoid: effort.oid, action: "leave" },
+                { timeout: stateRpcTimeoutMs }
+            );
             briefUndo.notify(
                 a.branch
                     ? `Manual · branch ${a.branch} kept${a.worktree ? ` at ${a.worktree}` : ""}`

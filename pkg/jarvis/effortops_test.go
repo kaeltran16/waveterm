@@ -208,6 +208,38 @@ func TestApplyOpsSetChunkStatusNoteText(t *testing.T) {
 	}
 }
 
+// the engine ticks a chunk when its run lands and the conductor ticks it on the landed line: one finish, two notes
+func TestApplyOpsDoneTwiceIsOneDoneEvent(t *testing.T) {
+	e := mkEffort()
+	done := func(note string) wshrpc.EffortOp {
+		return wshrpc.EffortOp{Op: "setChunkStatus", Chunk: "Phase 2", Status: "done", Note: note}
+	}
+	events := func() string {
+		var kinds []string
+		for _, ev := range e.Events {
+			kinds = append(kinds, ev.Kind+" "+ev.Text)
+		}
+		return strings.Join(kinds, ", ")
+	}
+	if err := ApplyEffortOps(e, []wshrpc.EffortOp{done("landed"), done("checked")}, "", effortNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(); got != "chunk-done landed" {
+		t.Fatalf("events: %q", got)
+	}
+	if got := e.Chunks[1].Notes; len(got) != 2 || got[1].Text != "marked done · checked" {
+		t.Fatalf("the second tick keeps its note: %+v", got)
+	}
+	// a chunk taken up again finishes again
+	again := []wshrpc.EffortOp{{Op: "setChunkStatus", Chunk: "Phase 2", Status: "active"}, done("fixed")}
+	if err := ApplyEffortOps(e, again, "", effortNow); err != nil {
+		t.Fatal(err)
+	}
+	if got := events(); got != "chunk-done landed, chunk-status , chunk-done fixed" {
+		t.Fatalf("events: %q", got)
+	}
+}
+
 func TestApplyOpsAdvanceSemantics(t *testing.T) {
 	e := mkEffort()
 	// Phase 2 active -> done, Phase 3 becomes active

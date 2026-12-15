@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -22,6 +23,8 @@ import (
 type initFixture struct {
 	ctx                            context.Context
 	project, tree, branch, channel string
+	// the initiative's own project, read only when no run has landed; unset, reading it fails
+	ownProject string
 }
 
 func newInitFixture(t *testing.T) *initFixture {
@@ -42,15 +45,15 @@ func newInitFixture(t *testing.T) *initFixture {
 	return &initFixture{ctx: ctx, project: project, tree: tree, branch: "wave/" + key, channel: ch.OID}
 }
 
-// landedRun stores a done run that landed on the initiative branch at completedTs, whose plan has verify.
-func (f *initFixture) landedRun(t *testing.T, verify string, completedTs int64) {
+// landedRun stores a done run that landed on the initiative branch at completedTs, whose plan has check and verify.
+func (f *initFixture) landedRun(t *testing.T, check, verify string, completedTs int64) {
 	t.Helper()
 	run := jarvis.NewRun("chunk", "ws-1", f.tree, nil, jarvis.RunMode_Orchestrator, jarvis.DefaultOrchestratorPlaybook(), 1)
 	g, err := NewTaskGroup(run.ID, f.channel, "chunk", 1, true, []waveobj.TaskNode{{ID: "t-0", Label: "first"}}, 1, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	g.Verify = verify
+	g.Check, g.Verify = check, verify
 	if err := wstore.AppendDag(f.ctx, &g); err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +75,16 @@ func (f *initFixture) landedQuickRun(t *testing.T, completedTs int64) {
 	}
 }
 
+func (f *initFixture) initiativeProject() (string, error) {
+	if f.ownProject == "" {
+		return "", errors.New("the initiative's project is not registered")
+	}
+	return f.ownProject, nil
+}
+
 func (f *initFixture) land(t *testing.T) *waveobj.RunLand {
 	t.Helper()
-	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return nil })
+	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, f.initiativeProject, func(*waveobj.RunLand) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +107,7 @@ func (f *initFixture) assertHeld(t *testing.T, land *waveobj.RunLand, main, tip,
 
 func TestLandInitiativeMergesTheBranchIntoMain(t *testing.T) {
 	f := newInitFixture(t)
-	f.landedRun(t, "test -f feature.txt", 1)
+	f.landedRun(t, "", "test -f feature.txt", 1)
 	tip := gitCmd(t, f.project, "rev-parse", f.branch)
 	pre := gitCmd(t, f.project, "rev-parse", "main")
 
@@ -125,18 +135,22 @@ func TestLandInitiativeMergesTheBranchIntoMain(t *testing.T) {
 	}
 }
 
-// the Verify is the newest landed plan's: an older run's passing one does not let the branch through, nor does a
-// newer quick run's having none
-func TestLandInitiativeHoldsOnTheNewestRunsFailingVerify(t *testing.T) {
-	f := newInitFixture(t)
-	f.landedRun(t, "true", 1)
-	f.landedRun(t, "exit 1", 2)
-	f.landedQuickRun(t, 3)
-	main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
+// the Check and Verify are the newest landed plan's: an older run's passing ones do not let the branch through, nor
+// does a newer quick run's having none
+func TestLandInitiativeHoldsOnTheNewestRunsFailingCommand(t *testing.T) {
+	for _, c := range []struct{ name, check, verify string }{{"Check", "exit 1", "true"}, {"Verify", "true", "exit 1"}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			f.landedRun(t, "true", "true", 1)
+			f.landedRun(t, c.check, c.verify, 2)
+			f.landedQuickRun(t, 3)
+			main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
 
-	f.assertHeld(t, f.land(t), main, tip, "Verify `exit 1` failed")
-	if _, err := os.Stat(f.tree); err != nil {
-		t.Fatalf("a held merge removed the initiative tree: %v", err)
+			f.assertHeld(t, f.land(t), main, tip, c.name+" `exit 1` failed")
+			if _, err := os.Stat(f.tree); err != nil {
+				t.Fatalf("a held merge removed the initiative tree: %v", err)
+			}
+		})
 	}
 }
 
@@ -160,7 +174,7 @@ func TestLandInitiativeHoldsOnTheCheckout(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newInitFixture(t)
-			f.landedRun(t, "true", 1)
+			f.landedRun(t, "", "true", 1)
 			c.setup(t, f)
 			main, tip := gitCmd(t, f.project, "rev-parse", "main"), gitCmd(t, f.project, "rev-parse", f.branch)
 			f.assertHeld(t, f.land(t), main, tip, c.want)
@@ -168,37 +182,63 @@ func TestLandInitiativeHoldsOnTheCheckout(t *testing.T) {
 	}
 }
 
-func TestLandInitiativeRefusesABranchNoRunLandedOn(t *testing.T) {
+// with no run landed, only the initiative can say which project the branch is in
+func TestLandInitiativeRefusesWhenNothingNamesTheProject(t *testing.T) {
 	f := newInitFixture(t)
-	if land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return nil }); err == nil {
-		t.Fatalf("land = %+v, want a refusal", land)
+	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, f.initiativeProject, func(*waveobj.RunLand) error { return nil })
+	if err == nil || !strings.Contains(err.Error(), "not registered") {
+		t.Fatalf("land = %+v, %v; want a refusal with the project's error", land, err)
 	}
 	if !branchExists(f.project, f.branch) {
 		t.Fatal("a refused merge deleted the branch")
 	}
 }
 
-// a conductor that did every chunk as a quick run leaves no plan's Check or Verify, so the branch merges without
-func TestLandInitiativeMergesABranchOnlyQuickRunsLandedOn(t *testing.T) {
-	f := newInitFixture(t)
-	f.landedQuickRun(t, 1)
-	tip := gitCmd(t, f.project, "rev-parse", f.branch)
+// a branch with no landed plan, from a conductor that did every chunk as a quick run or by its own commits, has no
+// Check or Verify to run again
+func TestLandInitiativeMergesABranchWithNoPlan(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(t *testing.T, f *initFixture)
+		// main has the branch's work before the land, so the land has no merge to make
+		merged bool
+	}{
+		{"only quick runs landed", func(t *testing.T, f *initFixture) { f.landedQuickRun(t, 1) }, false},
+		{"no run landed", func(t *testing.T, f *initFixture) { f.ownProject = f.project }, false},
+		{"no run landed and main has its work", func(t *testing.T, f *initFixture) {
+			f.ownProject = f.project
+			gitCmd(t, f.project, "merge", "--no-ff", "-m", "merged by hand", f.branch)
+		}, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newInitFixture(t)
+			c.setup(t, f)
+			tip, pre := gitCmd(t, f.project, "rev-parse", f.branch), gitCmd(t, f.project, "rev-parse", "main")
 
-	land := f.land(t)
+			land := f.land(t)
 
-	if land.State != LandState_Landed {
-		t.Fatalf("land = %+v, want landed", land)
-	}
-	if got := gitCmd(t, f.project, "rev-parse", "main^2"); got != tip {
-		t.Fatalf("main's merged parent %s, want the branch tip %s", got, tip)
+			head := gitCmd(t, f.project, "rev-parse", "main")
+			if land.State != LandState_Landed || land.Commit != head {
+				t.Fatalf("land = %+v, want landed at main's head %s", land, head)
+			}
+			if moved := head != pre; moved == c.merged {
+				t.Fatalf("main went from %s to %s, want a new merge: %v", pre, head, !c.merged)
+			}
+			if got := gitCmd(t, f.project, "rev-parse", "main^2"); got != tip {
+				t.Fatalf("main's merged parent %s, want the branch tip %s", got, tip)
+			}
+			if _, err := os.Stat(f.tree); branchExists(f.project, f.branch) || !os.IsNotExist(err) {
+				t.Fatalf("the branch or its tree is still there: %v", err)
+			}
+		})
 	}
 }
 
 // a merge whose outcome could not be saved keeps the branch, so the retry finds it merged instead of finding nothing
 func TestLandInitiativeRetriesAMergeThatWasNotSaved(t *testing.T) {
 	f := newInitFixture(t)
-	f.landedRun(t, "true", 1)
-	if _, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return errors.New("disk full") }); err == nil {
+	f.landedRun(t, "", "true", 1)
+	if _, err := LandInitiative(f.ctx, "Coupon codes", f.branch, f.initiativeProject, func(*waveobj.RunLand) error { return errors.New("disk full") }); err == nil {
 		t.Fatal("a land that was not saved must report it")
 	}
 	merged := gitCmd(t, f.project, "rev-parse", "main")
@@ -211,5 +251,51 @@ func TestLandInitiativeRetriesAMergeThatWasNotSaved(t *testing.T) {
 	}
 	if branchExists(f.project, f.branch) {
 		t.Fatal("the initiative branch is still there after the saved land")
+	}
+}
+
+// a land that could not delete the tree's directory retries it in the background; a hand off may have the same branch
+// and a new tree by then, which the retry must leave alone
+func TestLandInitiativeRetryLeavesABranchTakenSince(t *testing.T) {
+	every := landTreeRetryEvery
+	landTreeRetryEvery = time.Millisecond
+	f := newInitFixture(t)
+	f.landedRun(t, "", "true", 1)
+	var again string
+	orig := removeLandingTree
+	removeLandingTree = func(ctx context.Context, project, key string) error {
+		if again != "" {
+			return orig(ctx, project, key)
+		}
+		// what a held directory leaves: the tree unregistered, the branch deleted, the directory there
+		gitCmd(t, project, "worktree", "remove", "--force", f.tree)
+		gitCmd(t, project, "branch", "-D", f.branch)
+		if err := os.MkdirAll(f.tree, 0o755); err != nil {
+			t.Error(err)
+		}
+		var err error
+		if again, err = CreateRunWorktree(ctx, project, key, "main"); err != nil {
+			t.Error(err)
+		}
+		return errors.New("the directory is held by a process")
+	}
+	restoreAfterStages(t, func() { removeLandingTree, landTreeRetryEvery = orig, every })
+
+	if land := f.land(t); land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+	for deadline := time.Now().Add(backgroundWorkTimeout); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(again); err != nil {
+			t.Fatalf("the retry removed the tree made since: %v", err)
+		}
+		if _, err := os.Stat(f.tree); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the directory the land left behind was never removed")
+		}
+	}
+	if !branchExists(f.project, f.branch) {
+		t.Fatal("the retry deleted the branch made since")
 	}
 }

@@ -187,6 +187,7 @@ func resumeWithLocked(ctx context.Context, oid, tabId, blockId, text string) err
 	if err := agentworker.ResumeSession(ctx, tabId, text); err != nil {
 		return err
 	}
+	noteOwnStart(ctx, oid, nil)
 	st := stateOf(blockId)
 	st.compactDone()
 	st.booting, st.idleTold = true, false
@@ -393,6 +394,7 @@ func Elsewhere(ctx context.Context, a *waveobj.EffortAutonomy) bool {
 func replaceLocked(ctx context.Context, e *waveobj.Effort) {
 	lines := e.Autonomy.Pending
 	tabId, err := Start(ctx, e.OID, e.Autonomy.Workspace, e.Autonomy.Harness, strings.Join(lines, "\n"))
+	noteOwnStart(ctx, e.OID, err)
 	if err != nil {
 		log.Printf("conductor: replacing the closed conductor of initiative %s: %v", e.OID, err)
 		return
@@ -432,7 +434,9 @@ func resumeLocked(ctx context.Context, e *waveobj.Effort, s *session, lines []st
 	if compact {
 		prompt = compactCommand
 	}
-	if err := agentworker.ResumeSession(ctx, s.tabId, prompt); err != nil {
+	err := agentworker.ResumeSession(ctx, s.tabId, prompt)
+	noteOwnStart(ctx, effortOID, err)
+	if err != nil {
 		// still owed: the next tick retries
 		log.Printf("conductor: resuming the conductor of initiative %s: %v", effortOID, err)
 		return
@@ -451,6 +455,7 @@ func resumeLocked(ctx context.Context, e *waveobj.Effort, s *session, lines []st
 // stopped conductor resumes it; they then leave PersonHeld. On a refusal they stay held and the next tick retries.
 func resumeHeldLocked(ctx context.Context, effortOID string, s *session, held []string) {
 	if err := resumeWithLocked(ctx, effortOID, s.tabId, s.blockId, strings.Join(held, "\n")); err != nil {
+		noteOwnStart(ctx, effortOID, err)
 		log.Printf("conductor: resuming the conductor of initiative %s with the person's held lines: %v", effortOID, err)
 		return
 	}
@@ -465,7 +470,9 @@ func freshDue(a *waveobj.EffortAutonomy, st *sessionState) bool {
 // freshLocked ends the conductor's session and starts a fresh one in its tab carrying the lines, which then leave
 // Pending. On a refusal they stay owed and the next delivery tries again.
 func freshLocked(ctx context.Context, e *waveobj.Effort, s *session, st *sessionState, lines []string) {
-	if err := agentworker.RestartSession(ctx, s.tabId, freshPrompt(e, lines)); err != nil {
+	err := agentworker.RestartSession(ctx, s.tabId, freshPrompt(e, lines))
+	noteOwnStart(ctx, e.OID, err)
+	if err != nil {
 		log.Printf("conductor: starting a fresh session for the conductor of initiative %s: %v", e.OID, err)
 		return
 	}

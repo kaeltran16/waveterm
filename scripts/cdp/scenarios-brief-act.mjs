@@ -112,6 +112,25 @@ async function actHistory(h) {
     await h.ev(`document.querySelector('[data-jarvis-behind="history"]')?.click()`);
     await h.ev("new Promise((r) => setTimeout(r, 600))");
 }
+// a History row's parts as briefbehind.tsx draws them: the time, the title beside its icon, then what happened and
+// where, the outcome shown on the right, and the tooltip
+const ACT_HISTORY_LIB = `
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const historyRows = () => [...(${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row]') ?? [])];
+    const titleEl = (r) => r?.querySelector("svg[aria-label]")?.nextElementSibling;
+    const parts = (r) => r == null ? null : {
+        clock: flat(r.firstElementChild),
+        title: flat(titleEl(r)),
+        text: flat(r.children[1]?.querySelector(".line-clamp-2")),
+        where: flat(r.children[1]?.querySelector(":scope > .font-mono > .truncate")),
+        outcome: flat([...r.querySelectorAll(":scope > [data-jarvis-history-outcome]")].find((o) => o.offsetParent != null)),
+        tip: r.getAttribute("title") ?? "",
+    };
+`;
+// the tooltip is the row's three lines, whole
+const actTipMatches = (p) => p.tip === [p.title, p.text, p.where].filter((t) => t !== "").join("\n");
+// eventTime's shape: a bare clock today, its day before it on another
+const ACT_CLOCK = /^([A-Z][a-z]{2} \d{1,2}( \d{4})? )?\d\d:\d\d$/;
 
 // the review fixture's direct-agent ask (briefingfixtures.ts REVIEW_AGENT_ASK_TEXT)
 const REVIEW_AGENT_ASK = "Can I rename the tenant table?";
@@ -376,32 +395,37 @@ export const briefAct = {
         // 8 + 9. History: an initiative's run folds into its digest, a goal reads as its first sentence, and a row's
         // tooltip names its project and says the rest as prose, not report markdown on a cwd path
         const behind = await h.ev(`(() => {
-            const rows = [...(${ACT_HISTORY}?.querySelectorAll('[data-jarvis-brief-row]') ?? [])];
-            const t = (r) => (r?.innerText || "").replace(/\\s+/g, " ").trim();
-            const full = (r) => t(r) + " | " + (r?.getAttribute("title") ?? "");
+            ${ACT_HISTORY_LIB}
+            const rows = historyRows();
             return {
-                digest: t(rows.find((r) => t(r).includes("Anomaly-to-rule pipeline"))),
-                cancelled: full(rows.find((r) => t(r).includes("Clean up the cockpit"))),
-                attachedOwnRow: rows.some((r) => t(r).includes("Unblock the G10 label check")),
-                shipped: full(rows.find((r) => r.dataset.jarvisBriefRow === "shipped")),
+                digest: parts(rows.find((r) => flat(titleEl(r)) === "Anomaly-to-rule pipeline")),
+                cancelled: parts(rows.find((r) => flat(titleEl(r)).startsWith("Clean up the cockpit"))),
+                attachedOwnRow: rows.some((r) => flat(r).includes("Unblock the G10 label check")),
+                shipped: parts(rows.find((r) => r.dataset.jarvisBriefRow === "shipped")),
             };
         })()`);
+        const { cancelled, shipped } = behind;
         steps.push({
-            step: "8. History folds an initiative's run into its digest and reads a goal as its first sentence",
+            step: "8. History folds an initiative's run into its digest, and titles a run by its goal's first sentence alone, cancelled under its project",
             ok:
-                /1 run/.test(behind.digest) &&
+                /\b1 run\b/.test(behind.digest?.where ?? "") &&
                 !behind.attachedOwnRow &&
-                behind.cancelled.includes("Clean up the cockpit's run list so a cancelled run reads plainly.") &&
-                !behind.cancelled.includes("Read the run store first") &&
-                behind.cancelled.includes("waveterm · cancelled"),
+                cancelled?.title === "Clean up the cockpit's run list so a cancelled run reads plainly." &&
+                cancelled.text === "cancelled" &&
+                cancelled.where.startsWith("waveterm · ") &&
+                cancelled.outcome === "" &&
+                actTipMatches(cancelled),
             detail: JSON.stringify(behind),
         });
         steps.push({
             step: "9. a shipped run's tooltip has the project name and prose, no report markdown or cwd path",
             ok:
-                behind.shipped.includes("portfolio-redesign · t-1: rebuilt the hero in hero.tsx") &&
-                !/[#*`]|:\\/.test(behind.shipped),
-            detail: JSON.stringify(behind.shipped),
+                shipped?.text === "t-1: rebuilt the hero in hero.tsx" &&
+                shipped.where === "portfolio-redesign · Anomaly-to-rule pipeline › G9 draft the rule · orchestrator · report" &&
+                shipped.outcome === "landed" &&
+                actTipMatches(shipped) &&
+                !/[#*`]|:\\/.test(shipped.tip),
+            detail: JSON.stringify(shipped),
         });
         await h.shot("cdp-shots/brief-act-behind.png");
 
@@ -1191,18 +1215,18 @@ export const briefAct = {
         await actFilter(h, "");
         await actHistory(h);
         const f4ship = await h.ev(`(() => {
-            const row = ${ACT_HISTORY}?.querySelector('[data-jarvis-brief-row="shipped"]');
-            return { text: (row?.textContent || "").replace(/\\s+/g, " ").trim(), attr: row?.getAttribute("title") ?? "" };
+            ${ACT_HISTORY_LIB}
+            return parts(historyRows().find((r) => r.dataset.jarvisBriefRow === "shipped"));
         })()`);
         await h.shot("cdp-shots/brief-act-41-shipped-title.png");
         await actFixture(h, null);
         steps.push({
             step: "41. F4: a shipped run whose report has an H1 is titled by that H1, and its tooltip is under 200 characters",
             ok:
-                /^\d\d:\d\d/.test(f4ship.text) &&
-                f4ship.text.slice(5).trim() === ACT_SHIPPED_TITLE &&
-                f4ship.attr.startsWith(ACT_SHIPPED_TITLE + "\n") &&
-                f4ship.attr.length < 200,
+                f4ship?.title === ACT_SHIPPED_TITLE &&
+                ACT_CLOCK.test(f4ship.clock) &&
+                f4ship.tip.startsWith(ACT_SHIPPED_TITLE + "\n") &&
+                f4ship.tip.length < 200,
             detail: JSON.stringify(f4ship),
         });
 

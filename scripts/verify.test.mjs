@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SHARDS, SHARD_MIN_TESTS, countTopLevelTests, dealShards, goSummary, goTestEnv, limiter, needsGoGraph, packageResults, partitionPackages, planVerify, readChanged, readChangedFile, reportFlaky, rerunnableTests, runPattern, testSharded, unreportedFiles } from "./verify.mjs";
+import { MAX_TEST_PROCESSES, SHARDS, SHARD_MIN_TESTS, countTopLevelTests, dealShards, goSummary, goTestEnv, limiter, needsGoGraph, packageResults, partitionPackages, planVerify, readChanged, readChangedFile, reportFlaky, rerunnableTests, runPattern, testSharded, unreportedFiles } from "./verify.mjs";
 
 const MOD = "github.com/wavetermdev/waveterm";
 const graph = [
@@ -224,10 +224,13 @@ describe("reportFlaky", () => {
     });
 });
 
+// more than SHARDS, so every shard holds a test
+const FAKE_TESTS = 20;
+
 // fakeProcs stands in for go test -c and the test binaries. Each package lists `tests` tests; a test in `fails`
 // fails every run, one in `failsOnce` fails its first run only, and a package in `broken` does not build. Each run
 // waits a few timers, so runs of different packages finish interleaved.
-function fakeProcs({ tests = 6, fails = [], failsOnce = [], broken = [] } = {}) {
+function fakeProcs({ tests = FAKE_TESTS, fails = [], failsOnce = [], broken = [] } = {}) {
     const stats = { active: 0, max: 0, runs: 0 };
     const ran = new Set();
     const tick = (n) => new Promise((r) => setTimeout(r, n));
@@ -301,6 +304,16 @@ describe("testSharded", () => {
         // a list and SHARDS shards per package
         expect(fake.stats.runs).toBe(3 * (1 + SHARDS));
     });
+    it("deals a package of many tests across 8 shards, and two of them run at most 8 processes at once", async () => {
+        const one = fakeProcs();
+        await runAll(pkgsNamed("a"), MAX_TEST_PROCESSES, one);
+        // the list, then the shards
+        expect(one.stats.runs).toBe(1 + 8);
+        const two = fakeProcs();
+        await runAll(pkgsNamed("a", "b"), MAX_TEST_PROCESSES, two);
+        expect(two.stats.runs).toBe(2 * (1 + 8));
+        expect(two.stats.max).toBe(8);
+    });
     it("writes each package's output in one piece, ending with its ok line", async () => {
         const pkgs = pkgsNamed("a", "b", "c");
         const { writes, out } = await runAll(pkgs, SHARDS + 2, fakeProcs());
@@ -309,7 +322,7 @@ describe("testSharded", () => {
             const [, tag] = w.match(/^ok  \tm\/pkg\/(\w)\t/m);
             expect(w.trimEnd().split("\n").at(-1)).toMatch(new RegExp(`^ok  \tm/pkg/${tag}\t`));
             expect(w.match(/^=== (\w) ran /gm).every((l) => l === `=== ${tag} ran `)).toBe(true);
-            expect(w.match(/^=== \w ran /gm)).toHaveLength(6);
+            expect(w.match(/^=== \w ran /gm)).toHaveLength(FAKE_TESTS);
         }
         expect(packageResults(out).map((r) => r.pkg).sort()).toEqual(pkgs.map((p) => p.importPath));
     });

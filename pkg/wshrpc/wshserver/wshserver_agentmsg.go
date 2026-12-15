@@ -23,6 +23,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/util/utilfn"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
@@ -432,7 +433,11 @@ func (ws *WshServer) AgentsSendCommand(ctx context.Context, data wshrpc.CommandA
 	senderName := strings.Join(strings.Fields(sender.Name), " ")
 	msg := agentmsg.Envelope(senderName, sender.OID, text)
 	stopped := target.State == wshrpc.AgentsState_Stopped
-	if err := sendToAgent(ctx, target, sender.OID, msg); err != nil {
+	err = sendToAgent(ctx, target, sender.OID, msg)
+	if stopped && sentFromParent(target, sender.OID) {
+		noteConductorResume(ctx, data.FromORef, target, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	agentmsg.NoteSent(senderBlock, target.blockId)
@@ -503,6 +508,26 @@ func sendToAgent(ctx context.Context, target *agentRow, senderTabId, msg string)
 		}
 	}
 	return nil
+}
+
+// noteConductorResume records what became of the start a conductor's message asked for its own stopped worker, as
+// AgentsStartCommand does for a new one; a message from any other block records nothing. A failure is logged: the send
+// went its own way already.
+func noteConductorResume(ctx context.Context, fromORef string, target *agentRow, sendErr error) {
+	effortOID, autonomy, err := conductorInitiative(ctx, fromORef)
+	if err != nil {
+		log.Printf("agents send: recording what resuming worker %s came to at the gate: %v", target.TabId, err)
+		return
+	}
+	if !isConductorBlock(ctx, autonomy, fromORef) {
+		return
+	}
+	switch autonomy.State {
+	case waveobj.EffortAuto_Stopped, waveobj.EffortAuto_Review, waveobj.EffortAuto_Done:
+		// stop and finish cleared the wait; unlike a start, a message is not refused after them, so it could set one again
+		return
+	}
+	conductor.NoteStart(ctx, effortOID, agentworker.StartKey(target.Cwd, memgate.RoleWorker), sendErr)
 }
 
 // Claude Code's notification_type for a tool permission menu

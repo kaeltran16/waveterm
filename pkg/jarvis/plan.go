@@ -95,7 +95,7 @@ const planFormatRules = "An optional Final line, also one command in backticks, 
 	"and the final verifier at it, unless the submit names a spec itself. The line also reaches every worker as header text. " +
 	"An optional Effort line, also before the first task, names the effort tracker (`effort:<oid>` or a bare oid, not in backticks; " +
 	"at most one). A task may then list `**Chunk:** <exact chunk label>` lines, one per chunk, directly after its Depends on line " +
-	"(or first under the heading when it has none): the engine marks those chunks done when the task's merge passes Verify. " +
+	"(or first under the heading when it has none): the engine marks such a chunk done when the run lands, unless a task naming it was skipped. " +
 	"A Chunk line anywhere else is task text, and a plan with a Chunk line but no Effort line is refused. " +
 	"A task may also carry one **Model:** <model id> line in that same place (not in backticks): the model its worker runs on, " +
 	"used when the run's workers setting is Reviewer picks and ignored otherwise. " +

@@ -25,6 +25,7 @@ import type { AgentsViewModel } from "./agents";
 import { formatTokens } from "./agentsviewmodel";
 import { ASK_OWNER_USER, childAskKey } from "./childaskmodel";
 import { bindChildAsks, childAskErrorAtom, childAsksAtom, takeOverChildAsk } from "./childaskstore";
+import { finalStageHold } from "./finalstage";
 import { useFinalStageView } from "./finalstageviews";
 import { useRunEvents } from "./runeventstore";
 import {
@@ -479,7 +480,8 @@ function RunStatus({ run, waitingOnYou, finalNext }: { run: RunInfo; waitingOnYo
     const digest = run.digest;
     const state = { digest, loading: digest == null, stale: digestStale(digest, run.dag?.version) };
     const known = digest != null && !state.stale ? RUN_STATUS[digest.health] : undefined;
-    const verifying = verifyingHeadline(run.dag?.status, waitingOnYou, finalNext, run.dag?.final?.state);
+    const final = run.dag?.final;
+    const verifying = verifyingHeadline(run.dag?.status, waitingOnYou, finalNext, final?.state, finalStageHold(final));
     const status =
         verifying ??
         (waitingOnYou

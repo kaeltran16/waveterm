@@ -65,7 +65,7 @@ func TestBuildAttentionInitiativeCards(t *testing.T) {
 				chunkOf("a", "done"), chunkOf("b", "done"), chunkOf("c", "deferred")),
 			git: InitiativeGit{Add: 120, Del: 30, Files: 7, SyncedTs: initNow - 3*60*60*1000},
 			want: &wshrpc.AttentionItem{
-				Kind: AttentionInitiativeReview, Text: "done line met. Review the branch and merge.",
+				Kind: AttentionInitiativeReview, Text: "finished. Review the branch and merge.",
 				Why:    "wave/init-e1 · 2 chunks landed · +120 −30 in 7 files · 1 went to follow-ups",
 				Reason: "synced with main 3h ago", WaitingSince: 900,
 			},
@@ -75,7 +75,7 @@ func TestBuildAttentionInitiativeCards(t *testing.T) {
 			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Review, Branch: "wave/init-e1", HandoffTs: initNow - 2*24*60*60*1000},
 				chunkOf("a", "done")),
 			want: &wshrpc.AttentionItem{
-				Kind: AttentionInitiativeReview, Text: "done line met. Review the branch and merge.",
+				Kind: AttentionInitiativeReview, Text: "finished. Review the branch and merge.",
 				Why:    "wave/init-e1 · 1 chunks landed · +0 −0 in 0 files · 0 went to follow-ups",
 				Reason: "synced with main 2d ago", WaitingSince: 900,
 			},
@@ -96,8 +96,8 @@ func TestBuildAttentionInitiativeCards(t *testing.T) {
 			effort: initEffort(&waveobj.EffortAutonomy{State: waveobj.EffortAuto_Done, Landing: "main", Summary: "billing shipped"},
 				chunkOf("a", "done"), chunkOf("b", "done"), chunkOf("c", "skipped")),
 			want: &wshrpc.AttentionItem{
-				Kind: AttentionInitiativeDone, Text: "done on main, 2 chunks",
-				Why: "billing shipped", Reason: "landed on main", WaitingSince: 900,
+				Kind: AttentionInitiativeDone, Text: "finished, 2 chunks on main",
+				Why: "billing shipped", Reason: "lands on main", WaitingSince: 900,
 			},
 		},
 		{
@@ -145,6 +145,60 @@ func TestBuildAttentionInitiativeCards(t *testing.T) {
 			}
 			if got.Action == "" {
 				t.Fatal("a card needs an action label")
+			}
+		})
+	}
+}
+
+// The report's first answer draws the same cases (conductorreportmodel.test.ts) and must agree on the counts.
+func TestInitiativeCardsSayHowItEnded(t *testing.T) {
+	const met = ""
+	cases := []struct {
+		name      string
+		readings  []string // one per done clause; nil: no report data was filed
+		stopped   bool
+		noCommits bool
+		review    string
+		done      string
+	}{
+		{"all met", []string{met, met}, false, false,
+			"done line met. Review the branch and merge.", "done line met, 1 chunk on main"},
+		{"a reading that is not \"not met\"", []string{met, "noted, met on staging"}, false, false,
+			"done line met. Review the branch and merge.", "done line met, 1 chunk on main"},
+		{"some met", []string{met, "not met: no time", met}, false, false,
+			"finished, 2 of 3 done clauses met. Review the branch and merge.", "finished, 2 of 3 done clauses met, 1 chunk on main"},
+		{"none met, in another case", []string{"Not met: no time"}, false, false,
+			"finished, 0 of 1 done clause met. Review the branch and merge.", "finished, 0 of 1 done clause met, 1 chunk on main"},
+		{"stopped with all met", []string{met}, true, false,
+			"stopped, 1 of 1 done clause met. Review the branch and merge.", "stopped, 1 of 1 done clause met, 1 chunk on main"},
+		{"stopped with some met", []string{"not met", met}, true, false,
+			"stopped, 1 of 2 done clauses met. Review the branch and merge.", "stopped, 1 of 2 done clauses met, 1 chunk on main"},
+		{"stopped with none met and nothing to merge", []string{"not met", "NOT MET: cut", "not met"}, true, true,
+			"stopped, 0 of 3 done clauses met. Nothing to merge.", "stopped, 0 of 3 done clauses met, 1 chunk on main"},
+		{"no report data", nil, false, false,
+			"finished. Review the branch and merge.", "finished, 1 chunk on main"},
+		{"stopped with no report data", nil, true, false,
+			"stopped. Review the branch and merge.", "stopped, 1 chunk on main"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := waveobj.EffortAutonomy{NoCommits: c.noCommits}
+			if c.stopped {
+				a.StoppedTs = 500
+			}
+			if c.readings != nil {
+				a.ReportData = &waveobj.EffortReport{}
+				for _, r := range c.readings {
+					a.ReportData.Done = append(a.ReportData.Done, waveobj.EffortReportClause{Text: "clause", Reading: r})
+				}
+			}
+			for state, want := range map[string]string{waveobj.EffortAuto_Review: c.review, waveobj.EffortAuto_Done: c.done} {
+				in := a
+				in.State, in.Landing = state, "main"
+				items := BuildAttention(AttentionInput{NowMs: initNow, Initiatives: []AttentionInitiative{{Effort: initEffort(&in, chunkOf("a", "done"))}}})
+				if len(items) != 1 || items[0].Text != want {
+					t.Errorf("%s: got %+v, want one card reading %q", state, items, want)
+				}
 			}
 		})
 	}

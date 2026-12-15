@@ -510,6 +510,16 @@ describe("stage rows", () => {
         expect(row.word).toBe("Verifier");
     });
 
+    it("a held verifier's stage reads what it waits for, a command beside it still names the row", () => {
+        const word = (final: FinalStage) => finalRow({ ...MAIN, check: "go vet", final }, [], NOW);
+        expect(word({ state: "verifying", round: 1, held: "cpu" })).toMatchObject({
+            dot: "working",
+            word: "waiting for CPU",
+        });
+        expect(word({ state: "checking", round: 1, step: "check", held: "cpu" }).word).toBe("Check");
+        expect(word({ state: "failed", round: 1, held: "cpu" }).word).toBe("failed");
+    });
+
     it("no tasks, no Final verification row", () => {
         expect(finalRow(dagOf([]), [], NOW)).toBeNull();
         expect(finalRow(undefined, [], NOW)).toBeNull();

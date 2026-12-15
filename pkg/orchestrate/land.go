@@ -17,11 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/util/keyedmutex"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -89,6 +91,10 @@ func landRunLocked(ctx context.Context, channelID, runID string, force bool, pre
 		// the engine's own retry of a dirty hold must not drop the human's force
 		land.Force = force
 	}
+	if land.State == LandState_Landed {
+		// before the save: a landed run never lands again, so a stop in between would leave its chunks open
+		tickLandedChunks(ctx, g, land.Commit)
+	}
 	if err := saveLand(ctx, channelID, runID, land); err != nil {
 		return nil, err
 	}
@@ -99,6 +105,82 @@ func landRunLocked(ctx context.Context, channelID, runID string, force bool, pre
 		appendRunEvent(ctx, channelID, runID, waveobj.RunEventKindLanded, nil, map[string]any{"commit": land.Commit, "title": landedTitle(ctx, run, g, land.Commit)})
 	}
 	return land, nil
+}
+
+// errNoChunkTicks abandons an initiative update with no chunk to tick, so its file is not rewritten.
+var errNoChunkTicks = errors.New("no chunk to tick")
+
+// tickLandedChunks marks done the initiative chunks g's tasks built, now that the run landed as commit ("" when it
+// has none). It never fails the land, which already happened: what it cannot tick is logged and left for the human.
+func tickLandedChunks(ctx context.Context, g *waveobj.TaskGroup, commit string) {
+	if g == nil || g.EffortOID == "" {
+		return
+	}
+	landed := "landed"
+	if commit != "" {
+		landed += " " + commit
+	}
+	err := effortstore.Update(ctx, g.EffortOID, func(e *waveobj.Effort) error {
+		ops := landedChunkOps(g, e, landed)
+		if len(ops) == 0 {
+			return errNoChunkTicks
+		}
+		return jarvis.ApplyEffortOps(e, ops, "", time.Now().UnixMilli())
+	})
+	if err != nil && !errors.Is(err, errNoChunkTicks) {
+		log.Printf("dag %s: ticking the chunks of effort %s its tasks built: %v", g.OID, g.EffortOID, err)
+	}
+}
+
+// landedChunkOps is one done op for each of e's open chunks that g's tasks name, when every task naming it landed:
+// a chunk with a skipped task was only partly built.
+func landedChunkOps(g *waveobj.TaskGroup, e *waveobj.Effort, landed string) []wshrpc.EffortOp {
+	builtBy, partial := map[int][]string{}, map[int]bool{}
+	for i := range g.Tasks {
+		t := &g.Tasks[i]
+		for _, chunk := range t.Chunks {
+			idx, err := jarvis.ResolveChunkIndex(e, chunk)
+			if err != nil {
+				log.Printf("dag %s task %s: ticking its chunk on effort %s: %v", g.OID, t.ID, g.EffortOID, err)
+				continue
+			}
+			if !taskLanded(g, t) {
+				partial[idx] = true
+			} else if !slices.Contains(builtBy[idx], t.ID) {
+				builtBy[idx] = append(builtBy[idx], t.ID)
+			}
+		}
+	}
+	var ops []wshrpc.EffortOp
+	for idx, c := range e.Chunks {
+		ids := builtBy[idx]
+		if len(ids) == 0 || partial[idx] || c.Status == "done" {
+			continue
+		}
+		tasks := "task "
+		if len(ids) > 1 {
+			tasks = "tasks "
+		}
+		ops = append(ops, wshrpc.EffortOp{Op: "setChunkStatus", Chunk: strconv.Itoa(idx + 1), Status: "done",
+			Note: fmt.Sprintf("%s (run %s, %s%s)", landed, g.RunID, tasks, strings.Join(ids, ", "))})
+	}
+	return ops
+}
+
+// tickChunksWithoutLand ticks the chunks of a run whose final stage let it through and which has no landing tree,
+// so no land will.
+func tickChunksWithoutLand(ctx context.Context, g *waveobj.TaskGroup) {
+	if g.EffortOID == "" {
+		return
+	}
+	owner, err := wstore.GetRun(ctx, g.ChannelId, g.RunID)
+	if err != nil {
+		log.Printf("dag %s: reading its run to tick the chunks of effort %s: %v", g.OID, g.EffortOID, err)
+		return
+	}
+	if owner.LandPath == "" {
+		tickLandedChunks(ctx, g, "")
+	}
 }
 
 // retryHeldLands lands again each run held only by uncommitted changes in its checkout (RunLand.Dirty), once the
@@ -376,7 +458,7 @@ var removeLandingTree = RemoveRunWorktree
 func removeLandedTree(ctx context.Context, project, runID string) {
 	if err := removeLandingTree(ctx, project, runID); err != nil {
 		log.Printf("run %s landed; removing its landing tree: %v; retrying until its lead lets go of it", runID, err)
-		go retryLandTreeRemoval(project, runID)
+		go retryLandTreeRemoval(project, runID, removeLandingTree)
 	}
 }
 
@@ -420,11 +502,11 @@ var (
 // retryLandTreeRemoval removes a landed run's tree once its lead lets go of it. The land runs as the lead
 // completes, while the tree is still its working directory, and on Windows only the lead's exit frees it. A lead
 // that keeps its session past the retries leaves the tree to SweepWorktreeRoot.
-func retryLandTreeRemoval(project, runID string) {
+func retryLandTreeRemoval(project, runID string, remove func(ctx context.Context, project, key string) error) {
 	var err error
 	for range landTreeRetryAttempts {
 		time.Sleep(landTreeRetryEvery)
-		if err = removeLandingTree(context.Background(), project, runID); err == nil {
+		if err = remove(context.Background(), project, runID); err == nil {
 			return
 		}
 	}

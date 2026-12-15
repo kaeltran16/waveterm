@@ -8,6 +8,7 @@ import {
     finalFailedNote,
     finalRowFocusId,
     finalStageActivity,
+    finalStageHold,
     finalStageId,
     finalStageRunId,
     finalStageView,
@@ -22,6 +23,7 @@ import {
     outputTail,
     VERIFIER_FAILED_BEFORE,
     VERIFIER_NOT_RUN,
+    verifierLine,
     type FinalKept,
     type FinalStageView,
 } from "./finalstage";
@@ -869,6 +871,188 @@ describe("finalStageView, memory holds", () => {
         const again = [...events, held("Verify", NOW - 10 * S)];
         expect(detailOfStep(finalStageView(dag(running("verify", 2)), again, NOW), "verify")).toBe(
             "waiting for memory · 2.1 GB free, 3.5 GB needed"
+        );
+    });
+});
+
+describe("a judging session held at the gate, read from the stage's record", () => {
+    const reviewing = (over: Partial<FinalEndReview> = {}): FinalEndReview => ({ state: "reviewing", ...over });
+    const verifying = (over: Partial<FinalStage> = {}): FinalStage => ({ state: "verifying", round: 1, ...over });
+    const read = (final: FinalStage, over: Partial<TaskGroup> = {}, events: RunEvent[] = []) => {
+        const v = finalStageView(dag(final, over), events, NOW);
+        return {
+            hold: finalStageHold(final),
+            running: v.running,
+            subline: v.subline,
+            nodeMeta: v.nodeMeta,
+            headline: v.headline,
+            activity: finalStageActivity(final),
+        };
+    };
+    const stepOf = (v: FinalStageView, key: string) => v.steps.find((s) => s.key === key);
+
+    it.each([
+        ["cpu", "waiting for CPU"],
+        ["memory", "waiting for memory"],
+    ])("a verifier held for %s reads %s in every line, with no events", (held, hold) => {
+        // startedts is the round's start: no session has one
+        expect(read(verifying({ held, startedts: NOW - 90 * S }))).toEqual({
+            hold,
+            running: "verifier",
+            subline: `verifier ${hold}`,
+            nodeMeta: `round 1 · verifier · ${hold}`,
+            headline: `round 1 · verifier ${hold}`,
+            activity: `verifier ${hold}`,
+        });
+    });
+
+    it("reads as before once the session runs, or when the record holds nothing", () => {
+        const before = read(verifying());
+        expect(before).toMatchObject({
+            hold: undefined,
+            subline: "verifier reviewing",
+            activity: "verifier reviewing",
+        });
+        const started = verifying({ verifierrunid: "v-run", startedts: NOW - 60 * S });
+        expect(read({ ...started, held: "cpu" })).toEqual(read(started));
+    });
+
+    it("an end review the stage waits on reads its own hold, not the verifier's stale one", () => {
+        const endreview = reviewing({ held: "memory", waiting: true, judged: true, startedts: NOW - 60 * S });
+        expect(read(verifying({ verifierrunid: "v-run", held: "cpu", endreview }))).toMatchObject({
+            hold: "waiting for memory",
+            running: "review",
+            subline: "end review waiting for memory",
+            nodeMeta: "round 1 · end review · waiting for memory",
+            headline: "round 1 · end review waiting for memory",
+            activity: "end review waiting for memory",
+        });
+    });
+
+    it("names both when both are held, one hold when they wait for the same room", () => {
+        const both = (a: string, b: string) => read(verifying({ held: a, endreview: reviewing({ held: b }) }));
+        expect(both("cpu", "cpu")).toMatchObject({
+            hold: "waiting for CPU",
+            subline: "verifier and end review waiting for CPU",
+        });
+        expect(both("cpu", "memory").subline).toBe("verifier waiting for CPU · end review waiting for memory");
+    });
+
+    it("a session at work leads, and the one held beside it is neither reviewing nor alongside", () => {
+        const review = { runid: "er-run", startedts: NOW - 60 * S };
+        expect(read(verifying({ held: "cpu", endreview: reviewing(review) }))).toMatchObject({
+            hold: undefined,
+            running: "review",
+            subline: "end review reviewing · 1m 00s · verifier waiting for CPU",
+            activity: "end review reviewing · verifier waiting for CPU",
+        });
+        const verifier = { verifierrunid: "v-run", startedts: NOW - 60 * S };
+        expect(read(verifying({ ...verifier, endreview: reviewing({ held: "cpu" }) }))).toMatchObject({
+            hold: undefined,
+            running: "verifier",
+            subline: "verifier reviewing · 1m 00s · end review waiting for CPU",
+        });
+    });
+
+    it("a command keeps its line, with the held session waiting beside it", () => {
+        const check = { state: "checking", round: 1, step: "check", stepts: NOW - 11 * S };
+        const noFinal = { finalcmd: "" };
+        expect(read({ ...check, held: "cpu" }, noFinal)).toEqual({
+            hold: undefined,
+            running: "check",
+            subline: "Check · 11s · verifier waiting for CPU",
+            nodeMeta: "round 1 · Check · 11s",
+            headline: "round 1 · running Check · verifier waiting for CPU · 11s",
+            activity: "running Check · verifier waiting for CPU",
+        });
+        const endreview = reviewing({ held: "cpu" });
+        expect(read({ ...check, endreview })).toMatchObject({
+            subline: "Check · 11s · end review waiting for CPU",
+            nodeMeta: "round 1 · Check · 11s",
+        });
+        expect(read({ ...check, verifierrunid: "v-run", endreview }, noFinal)).toMatchObject({
+            subline: "Check · 11s · verifier alongside · end review waiting for CPU",
+            nodeMeta: "round 1 · Check · verifier",
+        });
+        // between two commands the stage still has work of its own to start
+        expect(read({ ...check, step: "", held: "cpu" }, noFinal)).toMatchObject({
+            hold: undefined,
+            running: undefined,
+            subline: "starting · verifier waiting for CPU",
+        });
+    });
+
+    it("its step says what it waits for, and the figures where events are read", () => {
+        const held = verifying({ held: "cpu", endreview: reviewing({ held: "cpu", startedts: NOW - 60 * S }) });
+        const bare = finalStageView(dag(held), [], NOW);
+        expect(stepOf(bare, "verifier")).toMatchObject({ text: "waiting", memory: "waiting for CPU" });
+        expect(stepOf(bare, "review")).toMatchObject({ text: "waiting", memory: "waiting for CPU" });
+        const event = {
+            id: "h-1",
+            runid: "lead-run",
+            channelid: "ch",
+            ts: NOW - S,
+            kind: "memory-held",
+            detail: JSON.stringify({ role: "verifier", resource: "cpu", freemillicores: 400, needmillicores: 1000 }),
+        };
+        const figures = "waiting for CPU · 0.4 cores free, 1 core needed";
+        expect(stepOf(finalStageView(dag(held), [event], NOW), "verifier").memory).toBe(figures);
+        // beside a running command the held verifier's step is still a waiting one
+        const beside = { state: "checking", round: 1, step: "check", held: "cpu" };
+        expect(stepOf(finalStageView(dag(beside, { finalcmd: "" }), [event], NOW), "verifier")).toMatchObject({
+            state: "waiting",
+            memory: figures,
+        });
+        expect(finalTabView(dag(held), [], NOW, { round: null }).verifier.text).toBe("Waiting for CPU.");
+    });
+
+    it.each<[string, FinalStage]>([
+        ["failed", { state: "failed", round: 1, detail: "Check `x` failed (exit 1):" }],
+        ["passed", { state: "passed", round: 1, verifierrunid: "v-run" }],
+        ["ended by a human", { state: "unverified", round: 1, unverified: [HUMAN], endreview: { state: "stopped" } }],
+    ])("a stage that %s reads the same with a hold left on it", (_, final) => {
+        const endreview = final.endreview && { ...final.endreview, held: "cpu" };
+        const left = { ...final, held: "cpu", endreview };
+        const status = { status: "done" };
+        expect(finalStageView(dag(left, status), [], NOW)).toEqual(finalStageView(dag(final, status), [], NOW));
+        expect(finalTabView(dag(left, status), [], NOW, { round: null }).verifier).toEqual(
+            finalTabView(dag(final, status), [], NOW, { round: null }).verifier
+        );
+        expect(finalStageHold(left)).toBeUndefined();
+        expect(finalStageActivity(left)).toBeUndefined();
+    });
+});
+
+describe("verifierLine", () => {
+    const COMMANDS = { finalcmd: "" };
+    const NONE = { check: "", verify: "", finalcmd: "" };
+    const merging = { status: "running", tasks: [...sevenDone.slice(0, 5), task("t-6", "running"), task("t-7")] };
+    const check = { state: "checking", round: 1, step: "check", stepts: NOW };
+
+    it.each<[string, Partial<FinalStage> | undefined, Partial<TaskGroup>, string]>([
+        ["held, commands over", { state: "verifying", round: 1, held: "cpu" }, COMMANDS, "Verifier waiting for CPU"],
+        ["held, Final over", { state: "verifying", round: 1, held: "memory" }, {}, "Verifier waiting for memory"],
+        ["held beside Check", { ...check, held: "cpu" }, COMMANDS, "Verifier waiting for CPU"],
+        ["not started, with a Final command", check, {}, "Verifier starts after Final"],
+        ["not started, no Final command", check, COMMANDS, "Verifier starts alongside Check and Verify"],
+        ["not started, no commands", undefined, NONE, "Verifier starts with the stage"],
+        ["tasks left", undefined, merging, "Starts once every task has merged · waits on t-6"],
+        ["running", { state: "verifying", round: 1 }, {}, "Verifier running"],
+    ])("%s", (_, final, over, line) => {
+        const group = dag(final, over);
+        expect(verifierLine(group, finalStageView(group, [], NOW))).toBe(line);
+    });
+
+    it("a stage that ended before the verifier says where, and who ended it", () => {
+        const line = (final: Partial<FinalStage>) => {
+            const group = dag({ round: 1, held: "cpu", ...final });
+            return verifierLine(group, finalStageView(group, [ev("tree", S)], NOW));
+        };
+        expect(line({ state: "failed", detail: "Check `x` failed (exit 1):" })).toBe(
+            "Verifier did not run: the stage ended at Check"
+        );
+        expect(line({ state: "unverified", unverified: [HUMAN] })).toBe(
+            "Verifier did not run: you ended the stage during Check"
         );
     });
 });

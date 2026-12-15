@@ -224,6 +224,10 @@ func TestTryAdmitOrWhyAdmitsOrNamesTheShortResource(t *testing.T) {
 			for i := range tt.holders {
 				defer Admit(req("", string(rune('a'+i)))).Release()
 			}
+			// asking first answers the same and takes no place in the book
+			if got := WouldAdmit(Key{Role: tt.role}); got != (tt.short == "") || LiveClaimsForTest() != tt.holders {
+				t.Fatalf("WouldAdmit = %v with %d claims after it, want %v and %d", got, LiveClaimsForTest(), tt.short == "", tt.holders)
+			}
 			c, why := TryAdmitOrWhy(Request{Key: Key{Role: tt.role}, Tag: Tag{TaskId: "z", Role: tt.role}})
 			defer c.Release()
 			if tt.short == "" {

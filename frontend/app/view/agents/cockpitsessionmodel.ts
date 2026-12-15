@@ -10,6 +10,7 @@ import { keepUnchanged } from "@/util/util";
 import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
 import { DOC_REVIEW_COPY, parseDocReview } from "./docreview";
+import { finalStageHold } from "./finalstage";
 import { bareEffortId } from "./initiativecards";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
@@ -100,7 +101,8 @@ function arcWakes({ initiative, lead }: Pick<SessionRow, "initiative" | "lead">)
     return (auto != null && auto !== "kickoff" && auto !== "done") || !!lead?.dagoref;
 }
 
-export const inTurn = (agent: AgentVM): boolean => agent.state === "working" || !!agent.booting;
+export const inTurn = (agent: Pick<AgentVM, "state" | "booting">): boolean =>
+    agent.state === "working" || !!agent.booting;
 
 export function sessionState(
     agent: AgentVM,
@@ -578,7 +580,8 @@ export function runStage(run: Run, digest: DagStatusDigest | undefined, now: num
         return final.step ? `Final failed · ${final.step}` : "Final failed";
     }
     if (final != null && final.state !== "passed" && final.state !== "unverified") {
-        return final.step ? `Final · ${final.step}` : "Final";
+        const doing = finalStageHold(final) ?? final.step;
+        return doing ? `Final · ${doing}` : "Final";
     }
     const counts = digest?.counts;
     if (counts != null && counts.total > 0) {

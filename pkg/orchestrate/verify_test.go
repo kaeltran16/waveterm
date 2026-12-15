@@ -135,8 +135,6 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
 	})
 	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "#8 mine")
-	f.taskChunks(t, "t-0", "#8 mine")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
 	// the Verify fails only once Schedule has returned: a failed Verify ticks the dag itself, and a failure that
@@ -165,9 +163,6 @@ func TestVerifyFailureBlocksTheDagAndWakesTheLead(t *testing.T) {
 	g := f.dag(t)
 	if task := g.Tasks[0]; task.State != TaskState_VerifyFailed || task.VerifyError != "exit 1: FAIL pkg/orchestrate" || task.VerifyOutput != "FAIL pkg/orchestrate" {
 		t.Fatalf("want verify-failed with the reason and output, got %s %q %q", task.State, task.VerifyError, task.VerifyOutput)
-	}
-	if c := chunkOf(t, f.ctx, effort, "#8 mine"); c.Status != "pending" || len(c.Notes) != 0 {
-		t.Fatalf("a failed Verify closes nothing, got %q %+v", c.Status, c.Notes)
 	}
 	if g.Status != DagStatus_Blocked || g.Tasks[1].State != TaskState_Running || len(spawned) != 2 {
 		t.Fatalf("a failed Verify blocks the dag; the dependents started at the merge, got %s / %s / %d spawns", g.Status, g.Tasks[1].State, len(spawned))
@@ -474,74 +469,39 @@ func (f *mergeFixture) taskChunks(t *testing.T, taskID string, chunks ...string)
 	}
 }
 
-func TestVerifyPassClosesTheTasksChunks(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		{ID: "t-2", Label: "third", Deps: []string{"t-0"}},
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "#8 mine", "#6 also mine", "#12 someone else's")
-	// the first label went missing from the effort after submit; the others still close
-	f.taskChunks(t, "t-0", "#0 renamed away", "#8 mine", "#6 also mine")
-	f.finish(t, "t-0")
-	stubMerge(t, landedSha)
-	stubPlanCommand(t, func(context.Context, string, string) error { return nil })
-	var spawned []string
-	stubSpawn(t, &spawned)
-	await := awaitVerify(t)
-
-	if err := Schedule(f.ctx, f.dagID); err != nil {
-		t.Fatal(err)
-	}
-	await()
-
-	g := f.dag(t)
-	if g.Tasks[0].State != TaskState_Done || g.Tasks[0].VerifyError != "" {
-		t.Fatalf("an effort that cannot close a chunk must not fail the Verify, got %s %q", g.Tasks[0].State, g.Tasks[0].VerifyError)
-	}
-	for _, label := range []string{"#8 mine", "#6 also mine"} {
-		c := chunkOf(t, f.ctx, effort, label)
-		if c.Status != "done" {
-			t.Fatalf("chunk %q must be done once its task's merge passed Verify, got %q", label, c.Status)
-		}
-		want := "landed sha-1 (run " + g.RunID + ", task t-0)"
-		if len(c.Notes) == 0 || !strings.Contains(c.Notes[len(c.Notes)-1].Text, want) {
-			t.Fatalf("chunk %q wants a note with %q, got %+v", label, want, c.Notes)
-		}
-	}
-	if c := chunkOf(t, f.ctx, effort, "#12 someone else's"); c.Status != "pending" {
-		t.Fatalf("a chunk no landed task names stays pending, got %q", c.Status)
+// assertChunkOpen checks that nothing ticked the chunk: no status change, no note and no event.
+func assertChunkOpen(t *testing.T, ctx context.Context, effortOID, label, when string) {
+	t.Helper()
+	if c := chunkOf(t, ctx, effortOID, label); c.Status != "pending" || len(c.Notes) != 0 || chunkDoneEvents(t, ctx, effortOID, label) != 0 {
+		t.Fatalf("%s: chunk %q must be untouched, got %+v", when, label, c)
 	}
 }
 
-func TestVerifyPassClosesEveryTaskInALane(t *testing.T) {
-	f := newMergeFixture(t, []waveobj.TaskNode{
-		{ID: "t-0", Label: "first"},
-		{ID: "t-1", Label: "second", Deps: []string{"t-0"}},
-		stillOpen,
-	})
-	f.setPlanCommands(t, verifyCmd, "")
-	effort := f.effortFor(t, "head chunk", "tip chunk")
-	f.taskChunks(t, "t-0", "head chunk")
-	f.taskChunks(t, "t-1", "tip chunk")
-	f.finish(t, "t-0")
-	f.finish(t, "t-1")
-	stubMerge(t, landedSha)
-	stubPlanCommand(t, func(context.Context, string, string) error { return nil })
-	await := awaitVerify(t)
+// assertChunkTicked checks that the chunk was ticked exactly once, with want as its note.
+func assertChunkTicked(t *testing.T, ctx context.Context, effortOID, label, want string) {
+	t.Helper()
+	c := chunkOf(t, ctx, effortOID, label)
+	if c.Status != "done" || len(c.Notes) != 1 || c.Notes[0].Text != "marked done · "+want {
+		t.Fatalf("chunk %q = %+v, want done with the one note %q", label, c, want)
+	}
+	if n := chunkDoneEvents(t, ctx, effortOID, label); n != 1 {
+		t.Fatalf("chunk %q has %d chunk-done events, want 1", label, n)
+	}
+}
 
-	if err := Schedule(f.ctx, f.dagID); err != nil {
+func chunkDoneEvents(t *testing.T, ctx context.Context, effortOID, label string) int {
+	t.Helper()
+	e, err := effortstore.Get(ctx, effortOID)
+	if err != nil {
 		t.Fatal(err)
 	}
-	await()
-
-	for label, task := range map[string]string{"head chunk": "t-0", "tip chunk": "t-1"} {
-		c := chunkOf(t, f.ctx, effort, label)
-		if c.Status != "done" || !strings.Contains(c.Notes[len(c.Notes)-1].Text, "task "+task+")") {
-			t.Fatalf("a lane lands as one merge and closes each task's chunks, chunk %q = %q %+v", label, c.Status, c.Notes)
+	n := 0
+	for _, ev := range e.Events {
+		if ev.Kind == "chunk-done" && ev.Label == label {
+			n++
 		}
 	}
+	return n
 }
 
 func TestVerifyOutputIsReadableWhileItRuns(t *testing.T) {

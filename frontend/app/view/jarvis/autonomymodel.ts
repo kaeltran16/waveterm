@@ -7,6 +7,7 @@
 // Pure: no React.
 
 import { formatAge } from "@/app/view/agents/agentsviewmodel";
+import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import { eventTime } from "@/app/view/agents/sessionstime";
 import { bucketSpend, usd } from "@/app/view/agents/usagestats";
 import type { QueueAct } from "./briefingmodel";
@@ -48,6 +49,36 @@ export function nextWake(chunks: { status: string; wakets?: number }[]): number 
 // an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
 const waiting = (a: EffortAutonomy) => a.state === "auto" && !a.conductor && !!a.workspace;
 
+const RESOURCE_NAMES: Record<string, string> = { cpu: "CPU" };
+
+// what an auto initiative waits for at the CPU and memory gate, null when nothing it asked to start was refused; a
+// record outside auto keeps its wait, which shows once it is back
+export function gateWaitText(a: EffortAutonomy | undefined): string | null {
+    const resource = a?.state === "auto" ? a.gatewait?.resource : undefined;
+    return resource ? `waiting for ${RESOURCE_NAMES[resource] ?? resource}` : null;
+}
+
+// a filed clause whose reading starts so is not met (mirrors readingNotMet, pkg/jarvis attentioninitiative.go)
+const NOT_MET = "not met";
+
+export const clauseMet = (c: EffortReportClause): boolean => !c.reading?.toLowerCase().startsWith(NOT_MET);
+
+export function clauseCount(d: EffortReport | undefined): { met: number; total: number } {
+    const done = d?.done ?? [];
+    return { met: done.filter(clauseMet).length, total: done.length };
+}
+
+export const clausesMetText = ({ met, total }: { met: number; total: number }) =>
+    `${met} of ${plural(total, "done clause")} met`;
+
+// how a finished initiative was stopped or fell short of its done line, as its waiting card says it; null for any
+// other
+function shortfall(a: EffortAutonomy): string | null {
+    const count = clauseCount(a.reportdata);
+    const ended = a.stoppedts ? "Stopped" : count.met < count.total ? "Finished" : null;
+    return ended == null || count.total === 0 ? ended : `${ended}, ${clausesMetText(count)}`;
+}
+
 const wakeText = (wake: number | null, now: number) =>
     wake != null ? `next wake ${eventTime(wake, now)}` : "no wake date set";
 
@@ -67,6 +98,17 @@ export function autonomyFace(
     if (a.state === "usage") {
         const resets = timeOf(a.usageresetts, i.now);
         return { ...look, who: "usage limit", when: resets !== "" ? `resets ${resets}` : "", text: NOTHING_STARTS };
+    }
+    const gate = gateWaitText(a);
+    if (gate != null) {
+        return {
+            state: "waiting",
+            tone: "muted",
+            mark: null,
+            who: "conductor",
+            when: formatAge(i.now - a.gatewait!.ts),
+            text: gate,
+        };
     }
     if (waiting(a)) {
         return {
@@ -138,9 +180,16 @@ const CARDS: Record<string, { word: InitiativeCardWord; acts: QueueAct[] }> = {
     },
 };
 
+// Report in Merge's place, for a branch with no commits to merge
+const REPORT_FIRST: QueueAct[] = [
+    { label: "Report", kind: "open-report", primary: true },
+    { label: "Merge", kind: "merge-initiative" },
+];
+
 // an initiative card's kind word and buttons; null for every other attention kind
-export function initiativeCard(kind: string): { word: InitiativeCardWord; acts: QueueAct[] } | null {
-    return CARDS[kind] ?? null;
+export function initiativeCard(kind: string, noCommits = false): { word: InitiativeCardWord; acts: QueueAct[] } | null {
+    const card = CARDS[kind] ?? null;
+    return card != null && noCommits && kind === INITIATIVE_REVIEW_KIND ? { ...card, acts: REPORT_FIRST } : card;
 }
 
 // --- the opened plan: its band and who works each chunk ---------------------------------------------------
@@ -164,7 +213,7 @@ export type AutonomyBand = {
 const PAUSE: BandControl = { label: "Pause", kind: "pause" };
 const REPORT: BandControl = { label: "Report", kind: "report" };
 
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function pausedText(finishing: string[]): string {
     if (finishing.length === 0) {
@@ -191,11 +240,22 @@ export function autonomyBand(
         when: i.latest?.when ?? "",
     });
     const report = a.report ? [REPORT] : [];
+    const missed = shortfall(a);
+    const endTone = a.stoppedts ? "muted" : "ok";
+    const finished = (fallback: string) => {
+        const said = a.summary || (missed == null ? fallback : "");
+        return [missed, said && capitalize(said)].filter(Boolean).join(". ");
+    };
+    const gate = gateWaitText(a);
     const face = ((): Pick<AutonomyBand, "tone" | "mark" | "text" | "when" | "controls"> => {
         switch (a.state) {
             case "kickoff":
                 return { tone: "live", mark: "live", ...latest("Kickoff with you"), controls: [PAUSE] };
             case "auto":
+                if (gate != null) {
+                    const when = formatAge(i.now - a.gatewait!.ts);
+                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [PAUSE] };
+                }
                 if (waiting(a)) {
                     const text = `Waiting, conductor tab closed: ${wakeText(i.wake, i.now)}`;
                     return { tone: "muted", mark: "dot", text, when: "", controls: [PAUSE] };
@@ -242,20 +302,22 @@ export function autonomyBand(
             case "review": {
                 const held = a.merge != null && a.merge.state !== "landed";
                 return {
-                    tone: "ok",
+                    tone: endTone,
                     mark: "dot",
                     text: held
                         ? `Merge held: ${a.merge!.reason ?? a.merge!.state}`
-                        : capitalize(a.summary || `all ${i.total} chunks landed`),
+                        : finished(`all ${i.total} chunks landed`),
                     when: i.latest?.when ?? "",
-                    controls: [...report, { label: "Merge", kind: "merge", primary: true }],
+                    controls: a.nocommits
+                        ? [...report.map((c) => ({ ...c, primary: true })), { label: "Merge", kind: "merge" }]
+                        : [...report, { label: "Merge", kind: "merge", primary: true }],
                 };
             }
             case "done":
                 return {
-                    tone: "ok",
+                    tone: endTone,
                     mark: "dot",
-                    text: capitalize(a.summary || "done"),
+                    text: finished("done"),
                     when: i.latest?.when ?? "",
                     controls: report,
                 };
@@ -264,7 +326,7 @@ export function autonomyBand(
         }
     })();
     const meta: string[] = [];
-    if (a.state === "auto" && i.wake != null && !waiting(a)) {
+    if (a.state === "auto" && i.wake != null && (gate != null || !waiting(a))) {
         meta.push(wakeText(i.wake, i.now));
     }
     if ((a.baseline ?? 0) > 0) {

@@ -7,7 +7,6 @@ package agentworker
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -56,8 +55,23 @@ func SetNoticeOwed(ctx context.Context, blockId string, owed bool) error {
 	return err
 }
 
+// GateRefusal is a start the gate refused: the resource that was short (memgate.ResourceCPU or ResourceMemory) and
+// what was asked for, so a caller can ask the gate again later.
+type GateRefusal struct {
+	Resource string
+	Key      memgate.Key
+	text     string
+}
+
+func (r *GateRefusal) Error() string { return r.text }
+
+// StartKey is what the gate sizes a session started in cwd as role on.
+func StartKey(cwd, role string) memgate.Key {
+	return memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: role}
+}
+
 // Admit asks the gate for a session started in cwd as role (memgate.RoleWorker for an agent's worker,
-// memgate.RoleLead for a lead, which is never refused on cores), without waiting: a refusal is an error that names the
+// memgate.RoleLead for a lead, which is never refused on cores), without waiting: a refusal is a *GateRefusal that names the
 // short resource (memory, or cpu when only cores are short), how much of it is free, what the session needs and, for
 // memory, who holds it or, for cpu, how much is used outside Arc's agents and runs, and leaves no claim. It is sized on the same learned peaks and cores as a run's session of
 // that role in the same project, and the loop may pause it.
@@ -72,32 +86,30 @@ func AdmitRun(cwd, runId, role string) (*memgate.Claim, error) {
 }
 
 func admit(cwd string, tag memgate.Tag) (*memgate.Claim, error) {
-	claim, why := memgate.TryAdmitOnce(memgate.Request{
-		Key: memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: tag.Role},
-		Tag: tag,
-	})
+	key := StartKey(cwd, tag.Role)
+	claim, why := memgate.TryAdmitOnce(memgate.Request{Key: key, Tag: tag})
 	if why != nil {
-		return nil, shortError(why, tag.Role)
+		return nil, &GateRefusal{Resource: why.Resource, Key: key, text: shortText(why, tag.Role)}
 	}
 	return claim, nil
 }
 
-func shortError(s *memgate.Shortfall, role string) error {
+func shortText(s *memgate.Shortfall, role string) string {
 	if s.Resource == memgate.ResourceCPU {
 		// the holders are listed by memory, so naming them would blame sessions that may use no cpu
 		need := strings.TrimSuffix(needFigure(float64(s.NeedMillicores)/1000), ".0")
-		return fmt.Errorf("cpu is busy: %.1f of %d cores free (%.1f used outside Arc's agents and runs), the %s needs %s",
+		return fmt.Sprintf("cpu is busy: %.1f of %d cores free (%.1f used outside Arc's agents and runs), the %s needs %s",
 			float64(s.FreeMillicores)/1000, s.Cores, float64(s.OutsideMillicores)/1000, role, need)
 	}
 	short := fmt.Sprintf("memory is short: %s free, the %s needs %s GB", gigabytes(s.Free), role, needFigure(float64(s.Need)/(1<<30)))
 	if len(s.Holders) == 0 {
-		return errors.New(short)
+		return short
 	}
 	holders := make([]string, len(s.Holders))
 	for i, h := range s.Holders {
 		holders[i] = fmt.Sprintf("%s (%s)", holderName(h.Tag), gigabytes(h.Use))
 	}
-	return fmt.Errorf("%s; held by %s", short, strings.Join(holders, ", "))
+	return fmt.Sprintf("%s; held by %s", short, strings.Join(holders, ", "))
 }
 
 // needFigure words a need to one decimal, never as 0.0 when there is one: a refusal that needs nothing reads as a bug.
