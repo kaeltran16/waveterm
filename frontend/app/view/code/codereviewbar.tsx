@@ -77,7 +77,8 @@ export function CodeReviewBar({ model }: { model: AgentsViewModel }) {
     // the bar stays mounted while it draws nothing: a popover left open would keep its Escape and its backdrop
     // live with nothing on screen, and reappear open with the next comment
     useEffect(() => {
-        if (hidden) {
+        // Send to agent may be open when a sent review takes the bar away: that list is not the bar's to close
+        if (hidden && (open || listOpen)) {
             close();
         }
     }, [hidden]);

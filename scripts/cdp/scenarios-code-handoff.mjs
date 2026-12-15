@@ -10,6 +10,7 @@ const SOURCE = "src/x.py";
 const README = "README.md";
 const SEND = `document.querySelector('[data-code-send-to-agent]')`;
 const SEND_LINE = `document.querySelector('[data-code-send-line]')`;
+const SEND_NOTE = `${SEND}?.parentElement?.querySelector('input')`;
 const REVIEW_SEND = `document.querySelector('[data-code-review-send]')`;
 const REVIEW_PICKER = `${REVIEW_SEND}?.parentElement?.querySelector('[data-code-agent-picker-empty]')`;
 const REVIEW_COUNT = `document.querySelector('[data-code-review-count]')`;
@@ -19,6 +20,7 @@ const ESCAPE = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape
 const ALT_SHIFT_M = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'M', code: 'KeyM', altKey: true, shiftKey: true, bubbles: true, cancelable: true }))`;
 
 const CARET_LINE = 5;
+const MAX_TABS = 80; // more than the stops between the review bar and the path bar
 const LIST_ROWS = `[data-code-agent-row], [data-code-agent-picker-empty]`;
 // a closing list keeps its rows through its exit, inert
 const REVIEW_SEND_OPEN = `!!${REVIEW_SEND}?.parentElement?.querySelector(":not([inert]) > [data-code-agent-row]")`;
@@ -30,6 +32,7 @@ const KEYS = {
     Enter: { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
     Escape: { key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 },
     Tab: { key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 },
+    Backspace: { key: "Backspace", code: "Backspace", windowsVirtualKeyCode: 8 },
     M: { key: "M", code: "KeyM", windowsVirtualKeyCode: 77 },
 };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -439,6 +442,67 @@ export const codeHandoff = {
             overButton.ok && overButton.back?.focus === "send" && overEditor.ok && inEditor(overEditor.back),
             JSON.stringify({ overButton, overEditor })
         );
+
+        // a list's backdrop stops a click on another list's button, but not the keyboard
+        const tabTo = async (el, modifiers = 0) => {
+            for (let i = 0; i < MAX_TABS; i++) {
+                if (await h.ev(`${el} != null && document.activeElement === ${el}`)) return true;
+                await press(h, "Tab", { modifiers });
+            }
+            return false;
+        };
+        const openLists = `[${SEND_LINE} && "agent", ${REVIEW_LIST} && "comments", ${REVIEW_SEND}?.parentElement?.querySelector("${LIST_ROWS}") && "review"].filter(Boolean).join()`;
+        const onlyOpen = async (name) => {
+            await polishWaitFor(h, `${openLists} === "${name}"`, 3000);
+            return { lists: await h.ev(openLists), note: await h.ev(`${SEND_NOTE}?.value ?? null`), ...(await handoffState(h)) };
+        };
+        await caretInEditor(h);
+        await clickOn(h, SEND);
+        const onNote = await tabTo(SEND_NOTE, SHIFT);
+        await h.cdp("Input.insertText", { text: "kept note" });
+        const toCount = await tabTo(REVIEW_COUNT, SHIFT);
+        await press(h, "Enter");
+        const overAgent = await onlyOpen("comments");
+        await h.shot("cdp-shots/code-handoff-comments-over-agent.png");
+        await press(h, "Escape");
+        const overAgentClosed = await onlyOpen("");
+        await closeLeftovers();
+        rec(
+            "the comment list opened by key over Send to agent's list is the only one open, and Esc closes it with the focus on its button",
+            onNote && toCount && overAgent.lists === "comments" && overAgent.focus === "review-count" && overAgentClosed.lists === "" && overAgentClosed.focus === "review-count",
+            JSON.stringify({ onNote, toCount, overAgent, overAgentClosed })
+        );
+
+        // held down: the repeats land on the row that takes the focus, and must neither pick it nor reach the file
+        const agentOver = async (openFirst, name) => {
+            await h.ev(`${REVIEW_COUNT}?.focus()`);
+            await openFirst();
+            const first = await onlyOpen(name);
+            const toSend = await tabTo(SEND);
+            await press(h, "Enter", { repeats: 3 });
+            const over = await onlyOpen("agent");
+            await h.shot(`cdp-shots/code-handoff-agent-over-${name}.png`);
+            await press(h, "Escape");
+            const closed = await onlyOpen("");
+            await closeLeftovers();
+            const ok =
+                first.lists === name && toSend && over.lists === "agent" && over.note === "kept note" && over.focus === "first" && closed.lists === "" && closed.focus === "review-count" && closed.unsaved === false && closed.sentTo === "";
+            return { ok, first, toSend, over, closed };
+        };
+        const agentOverComments = await agentOver(() => press(h, "Enter"), "comments");
+        const agentOverReview = await agentOver(() => press(h, "M", { modifiers: ALT | SHIFT }), "review");
+        rec(
+            "Send to agent opened by key over either review list is the only one open, still holds its note, and Esc gives the focus back to where it was before the first list",
+            agentOverComments.ok && agentOverReview.ok,
+            JSON.stringify({ agentOverComments, agentOverReview })
+        );
+        await clickOn(h, SEND);
+        await tabTo(SEND_NOTE, SHIFT); // Tab into a field selects its text
+        await press(h, "Backspace");
+        const noteCleared = (await onlyOpen("agent")).note === "";
+        await press(h, "Escape");
+        const agentClosed = (await onlyOpen("")).lists === "";
+        rec("the note is cleared and every list closed", noteCleared && agentClosed, JSON.stringify({ noteCleared, agentClosed }));
 
         await clickOn(h, SEND);
         const walk = [(await handoffState(h))?.focus];

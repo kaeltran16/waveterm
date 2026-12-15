@@ -8,7 +8,7 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { useIsPresent } from "motion/react";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { focusCodeEditor } from "./codeviewer";
 
 const ROW_SELECTOR = "[data-code-agent-row], [data-code-agent-picker-empty]";
@@ -36,8 +36,8 @@ function releaseFocus(openerRef: RefObject<HTMLElement | null>): boolean {
 // come after the agent list it replaces had already moved the focus.
 export function useListOpener(open: boolean): () => void {
     const openerRef = useRef<HTMLElement | null>(null);
-    // an agent list replacing this one has taken over by now: its effect runs first, as a child's
-    useLayoutEffect(() => {
+    // after every layout effect, so an agent list replacing this one has taken over by now, wherever it is drawn
+    useEffect(() => {
         if (!open) {
             releaseFocus(openerRef);
         }
