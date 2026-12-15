@@ -492,8 +492,8 @@ const pasteOnComposer = (name) => `(() => {
 })()`;
 
 // an agent:status as the hook publishes it: a state (the frontend ignores a state-less one) and a ts later than every
-// earlier one, or the server drops it as stale
-async function publishStatus(h, ctx, blockId, fields) {
+// earlier one, or the server drops it as stale. persist: 1 retains it, as the hook's is, so a reloaded page lists the agent
+async function publishStatus(h, ctx, blockId, fields, persist) {
     const ts = Math.max(Date.now(), (ctx.lastTs ?? 0) + 1);
     ctx.lastTs = ts;
     const oref = `block:${blockId}`;
@@ -501,6 +501,7 @@ async function publishStatus(h, ctx, blockId, fields) {
         event: "agent:status",
         scopes: [oref],
         data: { oref, agent: "claude", ts, ...fields },
+        ...(persist ? { persist } : {}),
     });
     return ts;
 }
@@ -938,7 +939,12 @@ export default function (_kit) {
                     const rows = (seen?.peekRows ?? []).map((r) => r.trim()).filter(Boolean);
                     const clicked = await h.ev(`(() => { const b = ${EMPTY}?.querySelector("[data-no-transcript-restart]"); b?.click(); return b != null; })()`);
                     const back = await wait(`(${emptySeen})?.phase === "starting"`);
-                    const restartedStatus = await blockStatus(ctx.xBlock);
+                    // the view reads starting from init on, before the process runs
+                    let restartedStatus = await blockStatus(ctx.xBlock);
+                    for (const end = Date.now() + WAIT_MS; restartedStatus?.shellprocstatus === "init" && Date.now() < end; ) {
+                        await sleep(100);
+                        restartedStatus = await blockStatus(ctx.xBlock);
+                    }
                     const after = await h.ev(emptySeen);
                     await h.shot(SHOT(3, "empty-restarted"));
                     const ok =
@@ -3036,6 +3042,75 @@ export default function (_kit) {
                         moved != null &&
                         Math.abs(moved) <= PLACE_PX;
                     return [ok, { before, clicked, landed, after, moved }];
+                });
+
+                // last: the reload drops the fixture roster, and from here A is read off the live one
+                await step("rendered: ask after a reload — with a question open on A the app reloads: A still reads asking in the tree and the header, its card shows the question and its options, and 2 answers it", async () => {
+                    const rtn = await h.rpc("ask", { oref: aOref, questions: [ASK_QUESTION] });
+                    ctx.askRaised = true;
+                    // the live roster takes a session's terminal only with a cwd, which every launched agent's block has
+                    await h.rpc("setmeta", { oref: aOref, meta: { "cmd:cwd": "~" } });
+                    // claude's permission notification for the question dialog leaves waiting as the retained state, which
+                    // alone reads as working
+                    await publishStatus(h, ctx, ctx.aBlock, { state: "waiting", model: MODEL_ID, transcriptpath: ctx.aPath }, 1);
+                    await h.reload();
+                    await focusAgent(h, ctx.aId);
+                    const TREE = `document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.aId}"]')`;
+                    const listed = await wait(`${TREE} != null && ${RV} != null`);
+                    await wait(`${ASK} != null`);
+                    const seen = await agentPage(
+                        h,
+                        `const { liveAgentsAtom } = await mod("app/view/agents/liveagents.ts");
+                        const live = globalStore.get(liveAgentsAtom).find((a) => a.id === ${J(ctx.aId)});
+                        return {
+                            state: live?.state ?? null,
+                            askId: live?.ask?.askId ?? null,
+                            tree: flat(${TREE}),
+                            pill: flat(document.querySelector("[data-agent-header] [data-agent-state-pill]")),
+                            card: flat(${ASK}),
+                            options: [...(${ASK}?.querySelectorAll("[data-ask-option]") ?? [])].map((o) => flat(o)),
+                        };`
+                    );
+                    await h.shot(SHOT(33, "ask-reloaded"));
+                    // the reload dropped every earlier patch of the call; A still has no pty to answer into
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    let calls;
+                    try {
+                        await pressOnSurface(h, "2");
+                        await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
+                        await pressOnSurface(h, "Enter");
+                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
+                        calls = await h.ev("window.__renderedAnswer?.calls ?? []");
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
+                            delete window.__renderedAnswer;
+                            return true;`
+                        );
+                    }
+                    await h.shot(SHOT(33, "ask-reloaded-answered"));
+                    const ok =
+                        listed &&
+                        seen.state === "asking" &&
+                        seen.askId === rtn.askid &&
+                        seen.tree.includes("asking") &&
+                        seen.pill.includes("asking") &&
+                        seen.card.includes(ASK_QUESTION.question) &&
+                        seen.options.length === ASK_QUESTION.options.length &&
+                        ASK_QUESTION.options.every((o, i) => seen.options[i].includes(o.label)) &&
+                        calls.length === 1 &&
+                        calls[0].oref === aOref &&
+                        calls[0].askid === rtn.askid &&
+                        JSON.stringify(calls[0].answers) === JSON.stringify([{ selectedindexes: [1] }]);
+                    return [ok, { listed, raised: rtn.askid, seen, calls }];
                 });
                 return steps;
             },
