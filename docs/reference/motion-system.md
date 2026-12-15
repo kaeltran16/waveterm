@@ -34,6 +34,7 @@ work: the north star, the shared primitives, the moments, and the guardrails.
 | `frontend/app/element/copyfeedback.ts` | `useCopyFeedback`: the one copy-to-clipboard outcome (copied / failed) and its hold, for every copy affordance. |
 | `frontend/app/element/popoverreveal.tsx` | Shared dropdown/popover reveal. Wraps the panel only; callers own positioning + backdrop. Adopted across all live cockpit popovers. |
 | `frontend/app/element/pulse.ts` + `pulsedriver.tsx` | Perpetual loops as numbers, drawn at 12 fps by the always-mounted driver instead of an infinite CSS animation (which holds the page at display rate). A call site opts in with a `PULSES` class: the status dots, `pulse-glow`, `pulse-spin`, and moment 18's `pulse-breathe`. The driver stops under the OS reduced-motion query only, so a call site honoring the `window:reducedmotion` setting drops the class while `prefersReducedMotionAtom` is true. |
+| `frontend/app/cockpit/windowsight.ts` | `outOfSightAtom`: the main window is minimized or the Windows session is locked. Every endless loop stops while it is true: the avatar, the pulse driver and the working line read it, and the CSS loops pause through `data-out-of-sight` on the root. One-shots and timers are left alone. |
 | `frontend/tailwindsetup.css` | CSS one-shots and the loops' looks: `@keyframes settle`, `freshMark`, `changeFlash` (moment 14); `.pulse-glow`, `.pulse-breathe` read the driver's custom properties; `.scan-line` (`@keyframes scanSweep`) is the one infinite CSS loop. Token-colored via `color-mix(... var(--color-*) ...)` — no raw hex. |
 | `frontend/app/element/motiontokens.test.ts` | Guards token values + the burst-guard helper. |
 | `frontend/app/element/motionhooks.ts` (+ test) | `useSettle` (moment 4), `useDidBecomeTrue`, `useChangeFlash` (moment 14) with its pure edge helper `nextChangeFlash`. |
@@ -50,6 +51,9 @@ CSS already sizes, and pre-existing hover/press micro-transitions. A perpetual l
 never an infinite CSS animation, unless it moves something across the screen: at 12 fps a moving bar visibly steps, so
 the working scan line is a transform-only CSS animation, which the compositor runs (measured 12-02: ~7 points of a core
 with six working tiles on screen).
+
+Nothing stops a new endless loop while the window is out of sight by default. One on the pulse driver is covered; any
+other reads `outOfSightAtom`, or is named in the `data-out-of-sight` rule in `tailwindsetup.css`.
 
 ## The moments
 

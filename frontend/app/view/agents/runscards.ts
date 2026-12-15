@@ -328,6 +328,14 @@ export function runStartedModel(input: { call: WshCall; run?: Run; effortTitle?:
     };
 }
 
+// the createdts bounds, both inclusive, of the run a start call made at ts created
+export function startedRunWindow(call: { ts: number; durationMs?: number }): { from: number; to: number } {
+    return {
+        from: call.ts - START_MATCH_SLACK_MS,
+        to: call.ts + (call.durationMs ?? 0) + START_MATCH_SLACK_MS,
+    };
+}
+
 // the run a start call created, among its channel's runs, when the call carried no --json: created within the
 // call's own span, with the goal it was given; with no goal only a lone candidate counts, never a guess
 export function matchStartedRun(
@@ -337,8 +345,7 @@ export function matchStartedRun(
     if (call.ts == null) {
         return undefined;
     }
-    const from = call.ts - START_MATCH_SLACK_MS;
-    const to = call.ts + (call.durationMs ?? 0) + START_MATCH_SLACK_MS;
+    const { from, to } = startedRunWindow({ ts: call.ts, durationMs: call.durationMs });
     const inWindow = runs.filter((r) => r.createdts >= from && r.createdts <= to);
     const goal = call.goal?.trim();
     const matched = goal ? inWindow.filter((r) => r.goal.trim() === goal) : inWindow;

@@ -6,6 +6,7 @@
 
 import { formatAge } from "@/app/view/agents/agentsviewmodel";
 import { normProjectPath } from "@/app/view/agents/channelderive";
+import { projectLabel } from "@/app/view/agents/projectlabel";
 import {
     ackableRuns,
     KIND_PLURAL,
@@ -15,7 +16,7 @@ import {
     type QueueRow,
     type RunRow,
 } from "./briefingmodel";
-import { projectName, queueLine, shortTitle, type BriefLine } from "./briefrows";
+import { queueLine, shortTitle, type BriefLine } from "./briefrows";
 import type { EffortCardModel } from "./effortmodel";
 
 type Projects = Record<string, { path?: string }> | null;
@@ -134,7 +135,7 @@ function queueItem(q: QueueRow, kind: TrayKind, conductors: Set<string>, project
 
 function runItem(r: RunRow, projects: Projects, now: number): TrayItem {
     const title = shortTitle(shortenPaths(r.goal, projects));
-    const where = joined(["orchestrator", projectName(r.project, projects)]);
+    const where = joined(["orchestrator", projectLabel(r.project, projects)]);
     const age = formatAge(now - stateTs(r));
     const kind = "blocked";
     return {

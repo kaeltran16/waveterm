@@ -4,11 +4,13 @@
 package shellexec
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os/exec"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -36,33 +38,53 @@ type CmdWrap struct {
 	Cmd          *exec.Cmd
 	IsShell      bool
 	WaitOnce     *sync.Once
-	WaitErr      error
+	exit         *procExit
 	jobHandle    uintptr // windows job object (0 when not attached / not windows)
 	jobCloseOnce *sync.Once
 	pty.Pty
 }
 
+// procExit is how the process ended, shared by every copy of its CmdWrap. On Windows it is read through a handle of
+// its own: the pty library waits on the same os.Process, and whichever wait comes second gets EINVAL and no state.
+type procExit struct {
+	handle uintptr // 0 when not windows or it could not be opened; closed by Wait
+	done   atomic.Bool
+	code   int // this and err are set before done
+	err    error
+}
+
 func MakeCmdWrap(cmd *exec.Cmd, cmdPty pty.Pty, isShell bool, blockId string) CmdWrap {
+	cw := wrapInJob(cmd, cmdPty, isShell)
+	cw.registerJob(blockId)
+	return cw
+}
+
+func wrapInJob(cmd *exec.Cmd, cmdPty pty.Pty, isShell bool) CmdWrap {
 	cw := CmdWrap{
 		Cmd:      cmd,
 		IsShell:  isShell,
 		WaitOnce: &sync.Once{},
+		exit:     &procExit{},
 		Pty:      cmdPty,
 	}
-	// the process is already started by pty.StartWithSize; put it in a job object so
-	// closing the block kills the whole tree (shell + descendants), not just the shell
+	// the process already exists; put it in a job object so closing the block kills
+	// the whole tree (the block's process + descendants), not just that process
 	if cmd != nil && cmd.Process != nil {
+		cw.exit.handle = openExitHandle(cmd.Process.Pid)
 		if job, err := jobobject.Attach(cmd.Process); err != nil {
 			log.Printf("MakeCmdWrap: job attach failed for pid %d: %v", cmd.Process.Pid, err)
 		} else {
 			cw.jobHandle = job
 			cw.jobCloseOnce = &sync.Once{}
-			if blockId != "" {
-				jobobject.Register(job, cmd.Process.Pid, jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId})
-			}
 		}
 	}
 	return cw
+}
+
+func (cw CmdWrap) registerJob(blockId string) {
+	if cw.jobHandle != 0 && blockId != "" {
+		jobobject.Register(cw.jobHandle, cw.Cmd.Process.Pid, jobobject.Owner{Kind: jobobject.OwnerKind_Block, Id: blockId})
+	}
 }
 
 func (cw CmdWrap) Kill() {
@@ -71,24 +93,40 @@ func (cw CmdWrap) Kill() {
 }
 
 func (cw CmdWrap) Wait() error {
-	cw.WaitOnce.Do(func() {
-		cw.WaitErr = cw.Cmd.Wait()
-	})
+	cw.WaitOnce.Do(cw.recordExit)
 	// the direct process exited; close the job handle so KILL_ON_JOB_CLOSE reaps any
 	// descendants that outlived it (terminal-close semantics for the block's tree)
 	if cw.jobCloseOnce != nil {
 		cw.jobCloseOnce.Do(func() { jobobject.Close(cw.jobHandle) })
 	}
-	return cw.WaitErr
+	return cw.exit.err
 }
 
-// only valid once Wait() has returned (or you know Cmd is done)
+func (cw CmdWrap) recordExit() {
+	code, err := -1, cw.Cmd.Wait()
+	if state := cw.Cmd.ProcessState; state != nil {
+		code = state.ExitCode()
+	}
+	if cw.exit.handle != 0 {
+		if ownCode, ownErr := waitExitHandle(cw.exit.handle); ownErr != nil {
+			log.Printf("reading the exit code of pid %d: %v", cw.Cmd.Process.Pid, ownErr)
+		} else {
+			code, err = ownCode, nil
+			if code != 0 {
+				err = fmt.Errorf("exit status %d", code)
+			}
+		}
+	}
+	cw.exit.code, cw.exit.err = code, err
+	cw.exit.done.Store(true)
+}
+
+// -1 until Wait() has returned
 func (cw CmdWrap) ExitCode() int {
-	state := cw.Cmd.ProcessState
-	if state == nil {
+	if !cw.exit.done.Load() {
 		return -1
 	}
-	return state.ExitCode()
+	return cw.exit.code
 }
 
 func (cw CmdWrap) ExitSignal() string {
@@ -108,7 +146,7 @@ func (cw CmdWrap) KillGraceful(timeout time.Duration) {
 	if cw.Cmd.Process == nil {
 		return
 	}
-	if cw.Cmd.ProcessState != nil && cw.Cmd.ProcessState.Exited() {
+	if cw.exit.done.Load() {
 		return
 	}
 	if runtime.GOOS == "windows" {
@@ -129,7 +167,7 @@ func (cw CmdWrap) KillGraceful(timeout time.Duration) {
 			panichandler.PanicHandler("KillGraceful:Kill", recover())
 		}()
 		time.Sleep(timeout)
-		if cw.Cmd.ProcessState == nil || !cw.Cmd.ProcessState.Exited() {
+		if !cw.exit.done.Load() {
 			cw.Cmd.Process.Kill() // force kill if it is already not exited
 		}
 	}()

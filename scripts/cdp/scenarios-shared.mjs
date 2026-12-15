@@ -15,9 +15,10 @@ export const skipStep = (step, detail) => ({ step, skip: true, detail });
 // as `flow-end`, older builds as itself
 export const isFlexEnd = (v) => v === "flex-end" || v === "flow-end";
 
-// a channel's runs are their own rows: the getchannels reply is channel metadata, with no run list
+// every run of a channel, task runs included, newest first: they are their own rows, and the getchannels reply is
+// channel metadata with no run list
 export async function channelRuns(h, channelId) {
-    return (await h.rpc("getchannelruns", { channelid: channelId }))?.runs ?? [];
+    return (await h.rpc("listchannelruns", { channelid: channelId, tasks: true }))?.runs ?? [];
 }
 
 // a current Claude snapshot with FUTURE reset epochs, so both limit bars render and their countdowns are live
@@ -1264,6 +1265,39 @@ export const LOOK_LIB = `
 `;
 export const lookEval = (h, body) => h.ev(`(async () => { ${LOOK_LIB} ${body} })()`);
 export const lookShot = (name) => `cdp-shots/look-${name}.png`;
+
+// h:m local time, `days` from today
+export function dayTime(days, h, m) {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    return d.setHours(h, m, 0, 0);
+}
+// a time as the app writes one shown alone (sessionstime.ts eventTime): "03:00" today, else "Dec 19 03:00", with the
+// year when it is another one
+export function timeText(ts) {
+    const d = new Date(ts);
+    const now = new Date();
+    const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    if (d.toDateString() === now.toDateString()) return clock;
+    const year = d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`;
+    return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}${year} ${clock}`;
+}
+// uncut(el) in the page: its text fits its own box, sits on one line, and no box around it clips it
+export const UNCUT_LIB = `
+    const uncut = (el) => {
+        if (el == null || el.scrollWidth > el.clientWidth) return false;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const text = range.getBoundingClientRect();
+        if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size !== 1) return false;
+        for (let p = el; p != null; p = p.parentElement) {
+            if (getComputedStyle(p).overflowX === "visible") continue;
+            const box = p.getBoundingClientRect();
+            if (text.left < box.left - 1 || text.right > box.right + 1) return false;
+        }
+        return true;
+    };
+`;
 
 // Hub's Initiative tab (hubinitiativetab.tsx) of the initiative titled `title`, as a page expression
 export const initiativeTabOf = (title) =>

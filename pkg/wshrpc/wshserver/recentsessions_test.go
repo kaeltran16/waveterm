@@ -4,7 +4,9 @@
 package wshserver
 
 import (
+	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -62,5 +64,16 @@ func TestRecentSessionsFillsTheLimitPastSkippedOnes(t *testing.T) {
 	check := agentsessions.NewDirCheck(statGone)
 	if got := recentIds(recentSessions(sessions, 2, check, linkByRole)); got != "unlinked,unlinked" {
 		t.Fatalf("recent takes the newest 2 past the run's workers, got %s", got)
+	}
+}
+
+func TestRecentSessionsNameTheRegisteredProject(t *testing.T) {
+	repo := filepath.Join(t.TempDir(), "ux-scratch-1")
+	registerProject(t, "tally", repo)
+	sessions := []agentsessions.SessionInfo{{ID: "rs-named", ProjectPath: repo, ProjectName: "ux-scratch-1"}}
+	link := func(s []wshrpc.SessionActivity) error { return linkSessionsToRuns(context.Background(), s) }
+	got := recentSessions(sessions, 5, agentsessions.NewDirCheck(statGone), link)
+	if len(got) != 1 || got[0].ProjectName != "tally" || got[0].ProjectPath != repo {
+		t.Fatalf("got %+v, want the session under tally at %s", got, repo)
 	}
 }

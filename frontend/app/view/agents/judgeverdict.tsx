@@ -48,7 +48,8 @@ import {
 } from "./judgemodel";
 import { stagedJudgeAtom, unstageJudge } from "./judgestore";
 import { MarkdownMessage } from "./markdownmessage";
-import { fmtClock, fmtDuration } from "./runcompletion";
+import { fmtDuration } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 import { BTN_PRIMARY, BTN_SECONDARY } from "./setupparts";
 
 const CLOCK_TICK_MS = 1000;
@@ -213,7 +214,7 @@ function JudgedLine({
     // in the edits box's head bar, where it ellipsizes before the direction and the stat
     oneLine?: boolean;
 }) {
-    const full = `${prefix} at ${fmtClock(record.judgedts)}: ${record.subject}`;
+    const full = `${prefix} at ${eventTime(record.judgedts, Date.now())}: ${record.subject}`;
     const text = oneLine ? <span className="block truncate">{full}</span> : full;
     if (onOpenJudged == null) {
         return (

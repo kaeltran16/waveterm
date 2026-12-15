@@ -38,7 +38,7 @@ const HLIB = `
 const hEval = (h, body) => pageEval(h, `${HLIB} ${body}`);
 
 // the run fixtures, built in the page against the project's own channel so opening one finds a sheet. Each is held
-// in the object store as loaded, so openTarget's load resolves; GetChannelRunsCommand answers them.
+// in the object store as loaded, so openTarget's load resolves; ListChannelRunsCommand answers them.
 export function installRuns(h, ctx, runs) {
     return hEval(h, `
         const row = S.globalStore.get(ps.projectListAtom).find((r) => r.name === ${JSON.stringify(ctx.project)});
@@ -53,17 +53,21 @@ export function installRuns(h, ctx, runs) {
             S.globalStore.set(wov.dataAtom, { value: r, loading: false, error: false });
             (window.__historyHeldRuns ??= new Set()).add("run:" + r.oid);
         }
-        RpcApi.GetChannelRunsCommand = async () => ({ runs });
+        RpcApi.ListChannelRunsCommand = async (_client, data) => {
+            window.__historyRunsAsked = data;
+            return { runs: runs.filter((r) => r.createdts >= (data.from ?? 0)).sort((a, b) => b.createdts - a.createdts) };
+        };
         return channel !== "";
     `);
 }
 
 export async function restoreRuns(h) {
-    await releaseRpc(h, "GetChannelRunsCommand");
+    await releaseRpc(h, "ListChannelRunsCommand");
     await hEval(h, `
-        delete RpcApi.GetChannelRunsCommand;
+        delete RpcApi.ListChannelRunsCommand;
         for (const oref of window.__historyHeldRuns ?? []) await WOS.reloadWaveObject(oref).catch(() => {});
         delete window.__historyHeldRuns;
+        delete window.__historyRunsAsked;
     `);
 }
 
@@ -123,8 +127,9 @@ export async function steps(h, ctx) {
             origintranscript: origin.transcriptpath.replace(/\\/g, "/").toUpperCase(),
             land: { state: "landed" },
         },
-        // an orchestrator run, so a lead in the roster puts it in the lineage (runRoleOf) and it gets a Cockpit card
-        { id: randomUUID(), goal: "History cockpit run", createdts: now - 3 * 60 * MIN, mode: "orchestrator" },
+        // a live orchestrator run, so a lead in the roster puts it in the lineage (runRoleOf) and it gets a Cockpit card:
+        // a finished run's lead has no tile (leadHasTile)
+        { id: randomUUID(), goal: "History cockpit run", createdts: now - 3 * 60 * MIN, mode: "orchestrator", status: "executing" },
         { id: randomUUID(), goal: "History cancelled run", createdts: now - 2 * DAY, status: "cancelled" },
     ];
     const [nested, cockpit, cancelled] = runs;
@@ -144,6 +149,7 @@ export async function steps(h, ctx) {
                 nestedLine: flat(region().querySelector('[data-history-run="${nested.id}"]')),
                 sessionLine: flat(region().querySelector('[data-history-session="claude:${recent.id}"]')),
                 link: flat([...region().querySelectorAll("button")].pop()),
+                asked: window.__historyRunsAsked ?? null,
             };
         `);
         await shot(h, "history-main");
@@ -168,6 +174,16 @@ export async function steps(h, ctx) {
                 main.sessionLine.includes("claude · 9m · 1k tokens") &&
                 main.link === "older sessions in Sessions ↗",
             { channel, ...main, wantRows }
+        );
+
+        const windowStart = now - 30 * DAY;
+        step(
+            "Main board, history: the runs read asks for the top-level runs of its 30 days, not the whole channel",
+            main?.asked != null &&
+                main.asked.tasks !== true &&
+                !main.asked.limit &&
+                Math.abs((main.asked.from ?? 0) - windowStart) <= 2 * MIN,
+            { asked: main?.asked, windowStart }
         );
 
         // "/" with focus in the modal focuses the search; typing narrows; no match says so; clearing restores
@@ -340,12 +356,12 @@ export async function steps(h, ctx) {
 
         // Failures board: a failing runs read alerts above the sessions, which still list
         await installSessions(h, sessions);
-        await failRpc(h, "GetChannelRunsCommand", "runs store unavailable");
+        await failRpc(h, "ListChannelRunsCommand", "runs store unavailable");
         await reopen(h, ctx);
         await settled(h);
         const runsFailed = await hEval(h, `return { alerts: alerts(), rows: rowKeys() };`);
         await shot(h, "history-runs-failed");
-        await releaseRpc(h, "GetChannelRunsCommand");
+        await releaseRpc(h, "ListChannelRunsCommand");
         step(
             "Failures board, history: a failing runs read alerts, and the sessions still list",
             runsFailed?.alerts.length === 1 &&

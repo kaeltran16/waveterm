@@ -450,6 +450,12 @@ body .monaco-editor .line-numbers.peek-cited-line-number {
     animation: scanSweep 1.8s ease-in-out infinite;
 }
 
+/* The window is minimized or the session is locked (windowsight.ts sets the attribute). Only the endless animations
+   are named: a one-shot must reach its end, since code waits on it. Unlayered so it wins over the utilities. */
+:root[data-out-of-sight] :is(.scan-line, [class*="flowBar"], .animate-spin, .animate-pulse) {
+    animation-play-state: paused;
+}
+
 /* The asking breath: an overlay layer whose fixed amber halo fades in and out, so only its opacity changes per
    tick. --breathe is 1 at rest and 0 at the peak, so without the driver the layer rests unseen. */
 .pulse-breathe {

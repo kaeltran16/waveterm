@@ -167,17 +167,24 @@ describe("sessionWindow", () => {
 
     // capped first, a window of week-quiet runs showed nothing but the fold, and its "+N more" only fed the fold
     it("takes stale runs out before the cap, so the live ones still show", () => {
-        const w = sessionWindow(legs([...runs(9, 10 * DAY, "old"), ...runs(2, 30 * MIN, "live")]), false, NOW);
+        const w = sessionWindow(legs([...runs(9, 10 * DAY, "old"), ...runs(2, 30 * MIN, "live")]), false, NOW, {});
         expect(w.rows.filter((r) => !sessionLine(r, NOW).stale).map((r) => r.name)).toEqual(["live 0", "live 1"]);
         expect(w.rows.filter((r) => sessionLine(r, NOW).stale)).toHaveLength(9);
         expect(w.more).toBe(0);
+    });
+
+    // W1-34: the filter reads this line, so a project typed by its name has to be in it
+    it("names a run's project as it is registered, not by its path", () => {
+        const at = { ...runs(1, 30 * MIN, "live")[0], project: "C:/dev/ux-scratch-1" };
+        const w = sessionWindow(legs([at]), false, NOW, { tally: { path: "C:\\dev\\ux-scratch-1" } });
+        expect(sessionLine(w.rows[0], NOW).meta).toBe("tally · executing");
     });
 
     it("F15: counts each kind's live runs only, as the head's N live does", () => {
         const stale = runs(12, 10 * DAY, "old").map((r) => ({ ...r, mode: "orchestrator" }));
         const legs_ = legs([...stale, ...runs(2, 30 * MIN, "live")]);
         expect(liveRunKindCounts(legs_, NOW)).toEqual({ all: 2, orchestrator: 0, quick: 2 });
-        const liveN = sessionWindow(legs_, false, NOW).rows.filter((r) => !sessionLine(r, NOW).stale).length;
+        const liveN = sessionWindow(legs_, false, NOW, {}).rows.filter((r) => !sessionLine(r, NOW).stale).length;
         expect(liveN).toBe(2);
     });
 
@@ -200,10 +207,10 @@ describe("sessionWindow", () => {
     });
 
     it("caps the live rows per kind and counts what the cap hid", () => {
-        const closed = sessionWindow(legs(runs(10, 30 * MIN, "live")), false, NOW);
+        const closed = sessionWindow(legs(runs(10, 30 * MIN, "live")), false, NOW, {});
         expect(closed.rows).toHaveLength(8);
         expect(closed.more).toBe(2);
-        const open = sessionWindow(legs(runs(10, 30 * MIN, "live")), true, NOW);
+        const open = sessionWindow(legs(runs(10, 30 * MIN, "live")), true, NOW, {});
         expect(open.rows).toHaveLength(10);
         expect(open.more).toBe(0);
     });

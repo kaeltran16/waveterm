@@ -7,13 +7,13 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -32,7 +32,7 @@ var (
 
 // revList is a seam so tests can count the git reads.
 var revList = func(ctx context.Context, cwd string, args ...string) ([]string, error) {
-	out, err := exec.CommandContext(ctx, "git", append([]string{"-C", cwd, "rev-list"}, args...)...).Output()
+	out, err := gitexe.Command(ctx, append([]string{"-C", cwd, "rev-list"}, args...)...).Output()
 	if err != nil {
 		return nil, fmt.Errorf("git rev-list %s in %s: %w", strings.Join(args, " "), cwd, err)
 	}
@@ -132,7 +132,7 @@ func runsForCommits(ctx context.Context, cwd string, shas []string) (map[string]
 	for _, sha := range shas {
 		want[sha] = true
 	}
-	runs, err := wstore.DBGetAllObjsByType[*waveobj.Run](ctx, waveobj.OType_Run)
+	runs, err := wstore.GetAllRunsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading runs: %w", err)
 	}

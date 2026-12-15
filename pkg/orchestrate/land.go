@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/util/keyedmutex"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -733,7 +734,7 @@ func LandConflicts(ctx context.Context, run *waveobj.Run) ([]string, error) {
 	if run.LandPath == "" || run.BaseBranch == "" {
 		return nil, nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", run.ProjectPath, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", run.BaseBranch, "wave/"+run.ID)
+	cmd := gitexe.Command(ctx, "-C", run.ProjectPath, "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z", run.BaseBranch, "wave/"+run.ID)
 	out, err := cmd.Output()
 	if err == nil {
 		return nil, nil

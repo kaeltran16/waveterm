@@ -24,7 +24,8 @@ const LAYOUT_VIEWPORTS = [
     { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false },
     { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false },
 ];
-const FLAGS_KEY = "agent.launch.flags";
+const TYPED_COMMAND = "claude --model haiku";
+const FLAGS_KEY ="agent.launch.flags";
 const RECENT_KEY = "agent.launch.recentprojects";
 const RUNNING_WAIT_MS = 15_000;
 const ROW_WAIT_MS = 15_000;
@@ -217,6 +218,19 @@ export const cockpitLaunchStays = {
         const first = await openNewAgent(h);
         await h.shot(lookShot("cockpit-launch-stays-modal"));
         rec("New agent preselects the scoped project", first.open && first.preselected === LAUNCH_PROJECT, JSON.stringify(first));
+        // clicking the ticked runtime again must leave the command as typed; launchFromModal overwrites it after
+        await h.ev(setInputExpr(`document.getElementById("na-cmd")`, TYPED_COMMAND));
+        const repicked = await lookEval(h, `
+            const modal = [...document.querySelectorAll('[role="dialog"]')].find((d) => /New agent/.test(flat(d.querySelector("h2"))));
+            modal?.querySelector('[role="radiogroup"][aria-label="Runtime"] [aria-checked="true"]')?.click();
+            await nap(200);
+            return { command: document.getElementById("na-cmd")?.value ?? null };
+        `);
+        rec(
+            "clicking the ticked runtime in New agent keeps the typed flags",
+            repicked.command === TYPED_COMMAND,
+            JSON.stringify(repicked)
+        );
         const one = await launchFromModal(h);
         if (one.tabId) ctx.tabIds.push(one.tabId);
         await polishNap(600);

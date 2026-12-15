@@ -45,6 +45,7 @@ import sessionsPalette from "./scenarios-sessions-palette.mjs";
 import sessionsListStates from "./scenarios-sessions-list-states.mjs";
 import sessionsDetailStates from "./scenarios-sessions-detail-states.mjs";
 import sessionsPaletteResume from "./scenarios-sessions-palette-resume.mjs";
+import agentDirectStart from "./scenarios-agent-direct-start.mjs";
 import agentStartFailed from "./scenarios-agent-start-failed.mjs";
 import agentStreams from "./scenarios-agent-streams.mjs";
 import agentRelease from "./scenarios-agent-release.mjs";
@@ -228,6 +229,7 @@ import { motionBriefControls } from "./scenarios-motion-brief-controls.mjs";
 import { motionBrainstorm } from "./scenarios-motion-brainstorm.mjs";
 import { motionLens } from "./scenarios-motion-lens.mjs";
 import { motionAgent } from "./scenarios-motion-agent.mjs";
+import { windowOutOfSight } from "./scenarios-window-sight.mjs";
 import { motionDiff } from "./scenarios-motion-diff.mjs";
 import { motionCode } from "./scenarios-motion-code.mjs";
 import { SESSIONS_KIT } from "./scenarios-shared.mjs";
@@ -318,6 +320,7 @@ export const SCENARIOS = [
     motionBrainstorm,
     motionLens,
     motionAgent,
+    windowOutOfSight,
     motionDiff,
     motionCode,
     narrationFeed,
@@ -385,6 +388,7 @@ export const SCENARIOS = [
     ...sessionsListStates(SESSIONS_KIT),
     ...sessionsDetailStates(SESSIONS_KIT),
     ...sessionsPaletteResume(SESSIONS_KIT),
+    ...agentDirectStart(SESSIONS_KIT),
     ...agentStartFailed(SESSIONS_KIT),
     ...agentStreams(SESSIONS_KIT),
     ...agentRelease(SESSIONS_KIT),

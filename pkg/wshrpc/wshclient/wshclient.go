@@ -690,12 +690,6 @@ func GetChannelRunChangesCommand(w *wshutil.WshRpc, data wshrpc.CommandGetChanne
 	return resp, err
 }
 
-// command "getchannelruns", wshserver.GetChannelRunsCommand
-func GetChannelRunsCommand(w *wshutil.WshRpc, data wshrpc.CommandGetChannelRunsData, opts *wshrpc.RpcOpts) (*wshrpc.CommandGetChannelRunsRtnData, error) {
-	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandGetChannelRunsRtnData](w, "getchannelruns", data, opts)
-	return resp, err
-}
-
 // command "getchannels", wshserver.GetChannelsCommand
 func GetChannelsCommand(w *wshutil.WshRpc, opts *wshrpc.RpcOpts) (*wshrpc.CommandGetChannelsRtnData, error) {
 	resp, err := sendRpcRequestCallHelper[*wshrpc.CommandGetChannelsRtnData](w, "getchannels", nil, opts)

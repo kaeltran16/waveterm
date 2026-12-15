@@ -12,6 +12,7 @@ import {
     runShowSourceFromJson,
     runStartedModel,
     SHOWN_TASKS,
+    startedRunWindow,
 } from "./runscards";
 import type { WshCall } from "./wshcall";
 
@@ -315,6 +316,19 @@ describe("matchStartedRun", () => {
     it("with no goal takes the one run created in the window, never a guess among several", () => {
         expect(matchStartedRun([runs[0], runs[1]], { ts: at, durationMs: 1_000 })?.id).toBe("r-new");
         expect(matchStartedRun(runs, { ts: at, durationMs: 1_000 })).toBeUndefined();
+    });
+
+    it("matches exactly the window startedRunWindow bounds a read to, both ends in", () => {
+        const window = startedRunWindow({ ts: at, durationMs: 1_000 });
+        expect(window).toEqual({ from: at - 2_000, to: at + 3_000 });
+        for (const [createdts, want] of [
+            [window.from - 1, undefined],
+            [window.from, "r-edge"],
+            [window.to, "r-edge"],
+            [window.to + 1, undefined],
+        ] as const) {
+            expect(matchStartedRun([run({ id: "r-edge", createdts })], { ts: at, durationMs: 1_000 })?.id).toBe(want);
+        }
     });
 
     it("finds nothing without the call's time", () => {

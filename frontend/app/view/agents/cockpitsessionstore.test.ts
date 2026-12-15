@@ -324,7 +324,13 @@ describe("a run lead's tile", () => {
     const lineage = (r: Run, dag?: Partial<TaskGroup>): Lineage => ({
         roles: { lead: { kind: "lead", runId: LEAD }, worker: { kind: "worker", leadRunId: LEAD, taskId: "t-1" } },
         runs: {
-            [LEAD]: runInfoOf(LEAD, r, dag && ({ id: DAG, runid: LEAD, tasks: [], ...dag } as TaskGroup), undefined),
+            [LEAD]: runInfoOf(
+                LEAD,
+                r,
+                dag && ({ id: DAG, runid: LEAD, tasks: [], ...dag } as TaskGroup),
+                undefined,
+                ""
+            ),
         },
     });
 

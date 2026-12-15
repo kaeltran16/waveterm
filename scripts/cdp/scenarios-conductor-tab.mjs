@@ -6,10 +6,11 @@
 // a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark is set 100 minutes back, so two
 // landings, the live run's start, the call with its why and the answered ask are fresh; teardown puts it back.
 //
-// Steps: main, stale, none, open-work, chunk-link, hub, zoom, paused, done, strip.
+// Steps: main, stale, none, open-work, chunk-link, hub, zoom, paused, other-day, checkin, done, strip.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
+import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "conductor-tab";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -68,6 +69,7 @@ const runRef = (r) => ({ kind: "run", oref: `run:${r.oid}`, ts: r.createdts });
 const note = (ts, text) => ({ ts, text, author: "agent" });
 const chunk = (label, status, over = {}) => ({ label, status, updatedts: Date.now(), ...over });
 const parkedAt = (now) => now - 30 * MIN;
+const wakeAt = (now) => now + 25 * MIN;
 
 function effortOf(f, now, { chunks, events, autonomy }) {
     return {
@@ -90,7 +92,7 @@ function effortOf(f, now, { chunks, events, autonomy }) {
 function mainChunks(f, now) {
     return [
         ...f.landed.map((r, i) => chunk(LANDED_TITLES[i], "done", { workrefs: [runRef(r)] })),
-        chunk(LIVE_TITLE, "active", { workrefs: [runRef(f.live)], wakets: now + 25 * MIN }),
+        chunk(LIVE_TITLE, "active", { workrefs: [runRef(f.live)], wakets: wakeAt(now) }),
         chunk(WORKER_CHUNK, "active", {
             workrefs: [{ kind: "agent", oref: `agent:${WORKER}`, ts: now - 8 * MIN }],
             notes: [note(now - 7 * MIN, `Put the flake logs to a worker. Why: ${WHY}`)],
@@ -190,6 +192,14 @@ const seedRuns = (h, runs) =>
             fetchedAt: { ...prev.fetchedAt, ${JSON.stringify(RUN_CHANNEL)}: Date.now() },
             loadedAt: prev.loadedAt ?? Date.now(),
         }));
+        return true;`
+    );
+
+const setCursor = (h, ts) =>
+    agentPage(
+        h,
+        `const B = await mod("app/view/jarvis/briefingstore.ts");
+        globalStore.set(B.briefingCursorAtom, ${ts});
         return true;`
     );
 
@@ -412,7 +422,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     !i.waiting &&
                     b.line.tone === "watching" &&
                     b.line.text === `Watching run ${N.live} and worker ${N.worker}` &&
-                    /^wakes \d\d:\d\d$/.test(b.line.time ?? "") &&
+                    b.line.time === `wakes ${timeText(wakeAt(now))}` &&
                     b.line.badge === "auto" &&
                     b.standing === "status" &&
                     b.staleNote === null &&
@@ -426,7 +436,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     b.sections.join(",") === "waits,working,feed" &&
                     b.cards.length === 1 &&
                     b.cards[0].kind === "parked" &&
-                    /since \d\d:\d\d/.test(b.cards[0].text) &&
+                    b.cards[0].text.includes(`since ${timeText(parkedAt(now))}`) &&
                     b.work.map((w) => w.kind).join(",") === "agent,run" &&
                     b.work.find((w) => w.kind === "run").bar &&
                     b.work.find((w) => w.kind === "run").text.includes(`#${N.live}`) &&
@@ -597,6 +607,63 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     o.body.cards.some((c) => c.kind === "parked") &&
                     o.tabs[0].waiting;
                 return [ok, { drawn, o }];
+            });
+
+            await step("other-day: a wake four days away reads 'wakes Dec 19 03:00' on the state line and on the Initiative tab, whole; paused yesterday, the card and a feed entry of yesterday name the day, the entry's time whole", async () => {
+                const wake = dayTime(4, 3, 0);
+                const pausedAt = dayTime(-1, 9, 31);
+                const calledAt = dayTime(-1, 9, 20);
+                const e = paused(f, now);
+                const chunks = e.chunks.map((c) =>
+                    c.status === "pending" ? { ...c, status: "deferred", notes: [], wakets: wake } : { ...c, wakets: undefined }
+                );
+                await setCursor(h, dayTime(-2, 12, 0));
+                await seedDetail(h, {
+                    ...e,
+                    events: [],
+                    chunks: chunks.map((c) => (c.label === LIVE_TITLE ? { ...c, notes: [note(calledAt, "Started the gate run.")] } : c)),
+                    autonomy: { ...e.autonomy, pausedts: pausedAt, handoffts: dayTime(-2, 12, 0) },
+                });
+                const drawn = await waitRead(h, `(o) => o.body?.feed.some((r) => r.text.includes("Started the gate run."))`);
+                await settle(h);
+                const got = await agentPage(
+                    h,
+                    `${UNCUT_LIB}
+                    const pane = document.querySelector(${JSON.stringify(AGENT_PANE)});
+                    const line = pane.querySelector("[data-conductor-line-time]");
+                    const cell = [...pane.querySelectorAll("[data-conductor-feed]")].find((r) => flat(r).includes("Started the gate run."))?.firstElementChild;
+                    cell?.scrollIntoView({ block: "center" });
+                    return { line: flat(line), lineWhole: uncut(line), card: flat(pane.querySelector('[data-overview-card="paused"]')), entry: flat(cell), entryWhole: uncut(cell),
+                        today: [...pane.querySelectorAll("[data-conductor-feed]")].map((r) => flat(r.firstElementChild)) };`
+                );
+                await h.shot(SHOT(8, "other-day"));
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.activateWorkspaceTab(${JSON.stringify(COND)}, ${JSON.stringify(initiativeKey)});
+                    return true;`
+                );
+                await settle(h);
+                const aside = await agentPage(
+                    h,
+                    `${UNCUT_LIB}
+                    const el = document.querySelector('${AGENT_PANE} [data-workspace-initiative-chunk="${N.ask}"] [data-overview-aside]');
+                    el?.scrollIntoView({ block: "center" });
+                    return { text: flat(el), whole: uncut(el) };`
+                );
+                await h.shot(SHOT(8, "other-day-initiative"));
+                await setCursor(h, now - SEEN_AGO);
+                await showCond(h, f);
+                const ok =
+                    drawn &&
+                    got.line === `wakes ${timeText(wake)}` &&
+                    got.lineWhole &&
+                    got.card.includes(timeText(pausedAt)) &&
+                    got.entry === timeText(calledAt) &&
+                    got.entryWhole &&
+                    aside.text === `wakes ${timeText(wake)}` &&
+                    aside.whole;
+                return [ok, { drawn, ...got, aside }];
             });
 
             await step("checkin: the check-in card answers in place with What it added, Stop and Keep going", async () => {

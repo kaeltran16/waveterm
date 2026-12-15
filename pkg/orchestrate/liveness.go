@@ -269,14 +269,15 @@ func processTree(root *process.Process) []*process.Process {
 	return tree
 }
 
-// blockShellPid is the pid of a block's shell, 0 when it has no local one. A var so tests can name a shell of their own.
+// blockShellPid is the pid of a block's root process, 0 when it has no local one: its shell, or on Windows the .exe it
+// started without one (a claude agent). A var so tests can name a process of their own.
 var blockShellPid = blockcontroller.GetBlockControllerPid
 
 // the processes that only hold a terminal: pi's own launcher runs in one, and Git Bash is two
 var shellNames = map[string]bool{"bash": true, "cmd": true, "conhost": true, "fish": true, "powershell": true, "pwsh": true, "sh": true, "zsh": true}
 
-// BlockRunsProgram reports whether anything but a shell runs under a block's shell. A killed agent reports no end, so
-// its status still reads live while its terminal is back at the prompt.
+// BlockRunsProgram reports whether anything but a shell runs in a block, its root process included. A killed agent
+// reports no end, so its status still reads live while its terminal is back at the prompt.
 func BlockRunsProgram(blockId string) bool {
 	pid := blockShellPid(blockId)
 	if pid <= 0 {
@@ -286,7 +287,7 @@ func BlockRunsProgram(blockId string) bool {
 	if err != nil {
 		return false
 	}
-	for _, p := range processTree(root)[1:] {
+	for _, p := range processTree(root) {
 		name, err := p.Name()
 		if err == nil && !shellNames[strings.TrimSuffix(strings.ToLower(name), ".exe")] {
 			return true

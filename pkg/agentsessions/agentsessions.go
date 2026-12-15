@@ -236,7 +236,7 @@ type SessionInfo struct {
 	ID            string // runtime resume key
 	Runtime       string // "claude" | "codex" | "pi"
 	ProjectPath   string // cwd
-	ProjectName   string // last path segment of cwd
+	ProjectName   string // last path segment of cwd; the session lists name the project (linkSessionsToRuns)
 	Branch        string
 	Task          string // first human prompt, trimmed
 	Model         string // last assistant model seen
