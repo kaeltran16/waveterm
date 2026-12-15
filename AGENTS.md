@@ -80,6 +80,12 @@ and this file for build flow, and `docs/README.md` for what remains of `docs/`. 
   `task worktree:cleanup -- <path>`, which unlinks the junctions first: a recursive delete follows a
   junction into the main checkout and wipes its `node_modules`. For a worktree-local backend build, run
   `mkdir -p dist/bin` before prepare.
+- **Run-status mutations publish both orefs.** Frontend WOS updates are strictly per-oref: a `channel:<id>`
+  update never refreshes `run:<id>`, and `waveobj.ContextAddUpdate` silently no-ops when the ctx was never
+  wrapped with `waveobj.ContextWithUpdates`. Run-mutation handlers in `pkg/wshrpc/wshserver/wshserver_runs.go`
+  call `publishRunUpdate(channelId, runId)` after any status change, or the focused-run view freezes at its last
+  status until a full reload. `CreateRun`/`CreateChildRun` stay `channel:`-only, since the run isn't subscribed
+  yet.
 
 ## Verifying UI
 
