@@ -1,12 +1,15 @@
 package jarvis
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/agentask"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 // dagWithStatus builds the minimal dag group for attention tests. Status strings mirror
@@ -163,7 +166,11 @@ func TestABlockedDagWaitsBehindItsLeadsOwnQuestion(t *testing.T) {
 	}
 }
 
-func TestALandingFailureIsTheLeadsUntilTheLeadIsDown(t *testing.T) {
+func TestALandingFailureIsTheLeadsUntilItIsDownOrForwardsIt(t *testing.T) {
+	forward := func(taskID, askID string) waveobj.RunEvent {
+		return tallyEvent(t, waveobj.RunEventKindTaskForwarded, 300, map[string]any{"taskid": taskID, "askid": askID})
+	}
+	later := func(kind string) waveobj.RunEvent { return tallyEvent(t, kind, 400, map[string]any{"taskid": "t-3"}) }
 	for _, task := range []waveobj.TaskNode{
 		{ID: "t-3", State: "blocked-merge"},
 		{ID: "t-3", State: "blocked-merge", MergeError: "untracked file would be overwritten"},
@@ -172,15 +179,23 @@ func TestALandingFailureIsTheLeadsUntilTheLeadIsDown(t *testing.T) {
 		for _, c := range []struct {
 			name    string
 			down    *waveobj.RunLeadDown
+			events  []waveobj.RunEvent
 			leadHas bool
 		}{
-			{"lead up", nil, true},
-			{"lead down", &waveobj.RunLeadDown{Ts: 900, State: "exited"}, false},
-			{"lead returning", &waveobj.RunLeadDown{Ts: 900, State: "exited", Returning: true}, false},
+			{"lead up", nil, nil, true},
+			{"lead down", &waveobj.RunLeadDown{Ts: 900, State: "exited"}, nil, false},
+			{"lead returning", &waveobj.RunLeadDown{Ts: 900, State: "exited", Returning: true}, nil, false},
+			{"forwarded", nil, []waveobj.RunEvent{forward("t-3", "")}, false},
+			{"another task forwarded", nil, []waveobj.RunEvent{forward("t-9", "")}, true},
+			{"its worker's question forwarded", nil, []waveobj.RunEvent{forward("t-3", "ask-1")}, true},
+			{"a new Verify failure after the forward", nil, []waveobj.RunEvent{later(waveobj.RunEventKindTaskVerifyFailed), forward("t-3", "")}, true},
+			{"a new merge after the forward", nil, []waveobj.RunEvent{later(waveobj.RunEventKindTaskMergeStarted), forward("t-3", "")}, true},
 		} {
 			g := dagWithStatus("blocked")
 			g.Tasks = []waveobj.TaskNode{task}
-			got := itemsOfKind(BuildAttention(attentionFor(g, leadRun(c.down))), AttentionDagBlocked)
+			in := attentionFor(g, leadRun(c.down))
+			in.DagEvents = map[string][]waveobj.RunEvent{"dag-1": c.events}
+			got := itemsOfKind(BuildAttention(in), AttentionDagBlocked)
 			if len(got) != 1 {
 				t.Fatalf("%s %s: items = %+v, want the blocked dag", task.State, c.name, got)
 			}
@@ -191,6 +206,39 @@ func TestALandingFailureIsTheLeadsUntilTheLeadIsDown(t *testing.T) {
 				t.Errorf("%s %s: leadhas = %v, why = %q", task.State, c.name, got[0].LeadHas, got[0].Why)
 			}
 		}
+	}
+}
+
+// the forward is only a run event, so the gather has to read it for the blocked dag
+func TestGatherAttentionReadsAForwardedLanding(t *testing.T) {
+	ctx := context.Background()
+	ch, run, g := "ch-"+uuid.NewString(), leadRun(nil), dagWithStatus("blocked")
+	run.ID, g.OID = uuid.NewString(), uuid.NewString()
+	run.DagORef, g.ID, g.RunID, g.ChannelId = g.OID, g.OID, run.ID, ch
+	g.Tasks = []waveobj.TaskNode{{ID: "t-3", State: "blocked-merge"}}
+	if err := wstore.DBInsert(ctx, g); err != nil {
+		t.Fatal(err)
+	}
+	leadHas := func() bool {
+		t.Helper()
+		items, err := GatherAttentionFromLedger(ctx, []*waveobj.Channel{{OID: ch, Name: "proj"}}, map[string][]*waveobj.Run{ch: {run}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocked := itemsOfKind(items, AttentionDagBlocked)
+		if len(blocked) != 1 {
+			t.Fatalf("items = %+v, want the blocked dag", items)
+		}
+		return blocked[0].LeadHas
+	}
+	if !leadHas() {
+		t.Fatal("the lead was woken for the conflict and has not forwarded it")
+	}
+	if _, err := wstore.AppendRunEvent(ctx, ch, run.ID, waveobj.RunEventKindTaskForwarded, nil, map[string]any{"taskid": "t-3", "note": "yours"}); err != nil {
+		t.Fatal(err)
+	}
+	if leadHas() {
+		t.Fatal("a forwarded conflict still reads as the lead's")
 	}
 }
 

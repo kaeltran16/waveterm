@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"slices"
 	"sort"
 	"strings"
@@ -60,6 +61,7 @@ const (
 	taskStateDone          = "done"
 	taskStateSkipped       = "skipped"
 	taskStateFailed        = "failed"
+	taskStateStalled       = "stalled"
 	taskStatePending       = "pending"
 	taskStateReviewFailed  = "review-failed"
 	taskStateBlockedMerge  = "blocked-merge"
@@ -108,10 +110,11 @@ type AttentionInput struct {
 	AskChannel    map[string]string
 	AskWorker     map[string]string
 	AskWorkerORef map[string]string
-	Dags          []*waveobj.TaskGroup  // engine-owned task DAGs (awaiting-review/blocked surface items)
-	OrphanTabs    []*waveobj.Tab        // worker tabs carrying the orphan mark
-	Initiatives   []AttentionInitiative // initiatives in the autonomous mode, for their gate cards
-	NowMs         int64                 // the clock the cards' ages read; 0 = the wall clock
+	Dags          []*waveobj.TaskGroup          // engine-owned task DAGs (awaiting-review/blocked surface items)
+	DagEvents     map[string][]waveobj.RunEvent // dag id -> its run's forwards and restarts, for a blocked dag with a failed landing
+	OrphanTabs    []*waveobj.Tab                // worker tabs carrying the orphan mark
+	Initiatives   []AttentionInitiative         // initiatives in the autonomous mode, for their gate cards
+	NowMs         int64                         // the clock the cards' ages read; 0 = the wall clock
 }
 
 // runForWorker finds the run whose phases claim this worker tab oref.
@@ -236,24 +239,86 @@ func fixTree(owner *waveobj.Run) string {
 	return "the project checkout"
 }
 
-// leadHasLanding reports a blocked dag whose cause is a failed landing its lead was woken for: a merge git refused
-// or a failed Verify, with the lead not down.
-func leadHasLanding(g *waveobj.TaskGroup, owner *waveobj.Run) bool {
+// failedLanding is the task a blocked dag is stopped on when its merge was refused or conflicted, or its Verify
+// failed. nil when anything else holds the dag.
+func failedLanding(g *waveobj.TaskGroup) *waveobj.TaskNode {
+	if g.Status != "blocked" {
+		return nil
+	}
+	id, _ := blockedTask(g)
+	i := slices.IndexFunc(g.Tasks, func(t waveobj.TaskNode) bool {
+		return t.ID == id && (t.State == taskStateBlockedMerge || t.State == taskStateVerifyFailed)
+	})
+	if i < 0 {
+		return nil
+	}
+	return &g.Tasks[i]
+}
+
+// leadHasLanding reports a blocked dag whose cause is a failed landing its lead was woken for, with the lead not
+// down and the failure not handed to the human. events are the dag's run's, as AttentionInput.DagEvents has them.
+func leadHasLanding(g *waveobj.TaskGroup, owner *waveobj.Run, events []waveobj.RunEvent) bool {
 	if owner == nil || owner.LeadDown != nil {
 		return false
 	}
-	id, _ := blockedTask(g)
-	return slices.ContainsFunc(g.Tasks, func(t waveobj.TaskNode) bool {
-		return t.ID == id && (t.State == taskStateBlockedMerge || t.State == taskStateVerifyFailed)
-	})
+	task := failedLanding(g)
+	return task != nil && ForwardedFailureTs(task, events) == 0
+}
+
+// forwardedFailureRestarts are the rows that start a new attempt at a task or record a new failure of it: a
+// forward older than any of them handed over a failure that is no longer the task's open one.
+var forwardedFailureRestarts = []string{
+	waveobj.RunEventKindTaskSpawned,
+	waveobj.RunEventKindTaskRetried,
+	waveobj.RunEventKindTaskMergeStarted,
+	waveobj.RunEventKindTaskFailed,
+	waveobj.RunEventKindTaskVerifyFailed,
+	waveobj.RunEventKindTaskReviewFailed,
+}
+
+// forwardedFailureKinds is every row ForwardedFailureTs reads.
+var forwardedFailureKinds = append([]string{waveobj.RunEventKindTaskForwarded}, forwardedFailureRestarts...)
+
+// ForwardedFailureTs is when the lead handed t's open failure to the human: the newest task-forwarded row for t
+// with no askid (a forwarded question is the ask's, not the failure's), when it is newer than every row that
+// restarts or fails t again and t is still in a state a forward hands over. 0 while the lead holds the failure.
+func ForwardedFailureTs(t *waveobj.TaskNode, retained []waveobj.RunEvent) int64 {
+	switch t.State {
+	case taskStateFailed, taskStateStalled, taskStateBlockedMerge, taskStateVerifyFailed, taskStateReviewFailed:
+	default:
+		return 0
+	}
+	var forwardTs, restartTs int64
+	for _, ev := range retained {
+		if !slices.Contains(forwardedFailureKinds, ev.Kind) {
+			continue
+		}
+		var detail struct {
+			TaskID string `json:"taskid"`
+			AskID  string `json:"askid"`
+		}
+		if json.Unmarshal(ev.Detail, &detail) != nil || detail.TaskID != t.ID {
+			continue
+		}
+		switch {
+		case ev.Kind != waveobj.RunEventKindTaskForwarded:
+			restartTs = max(restartTs, ev.Ts)
+		case detail.AskID == "":
+			forwardTs = max(forwardTs, ev.Ts)
+		}
+	}
+	if forwardTs > restartTs {
+		return forwardTs
+	}
+	return 0
 }
 
 // dagBlockedReason says what holds a blocked dag, in the order the engine's digest (buildNext) ranks the
 // human's actions: a failed review, a merge, a failed Verify, then failed tasks. At the failure limit the
 // count wins over a failed task, because it explains why dispatch stopped. Anything else names each task
 // that is not finished or waiting, since the count read "0 consecutive failures" for a state it did not
-// cover.
-func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run) (text, why string) {
+// cover. leadHas is leadHasLanding's answer: a landing its lead is on gets no hand commands.
+func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run, leadHas bool) (text, why string) {
 	done := fmt.Sprintf("%d of %d tasks done.", doneTasks(g), len(g.Tasks))
 	name := func(t waveobj.TaskNode) string {
 		if t.Label != "" {
@@ -271,7 +336,6 @@ func dagBlockedReason(g *waveobj.TaskGroup, owner *waveobj.Run) (text, why strin
 		}
 		return text, fmt.Sprintf("%s The lead was woken to judge it: approve it as it is with `wsh jarvis dag approve %s`, send it back with `wsh jarvis dag sendback %s \"<guidance>\"`, or retry or skip it.", done, t.ID, t.ID)
 	}
-	leadHas := leadHasLanding(g, owner)
 	for _, t := range g.Tasks {
 		if t.State != taskStateBlockedMerge {
 			continue
@@ -434,7 +498,8 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 		// mirrors orchestrate.DagStatus_Blocked (see AttentionDagBlocked)
 		if g.Status == "blocked" {
 			blockedEffort, blockedChunk := attribution(owner)
-			text, why := dagBlockedReason(g, owner)
+			leadHas := leadHasLanding(g, owner, in.DagEvents[g.ID])
+			text, why := dagBlockedReason(g, owner, leadHas)
 			taskID, retry := blockedTask(g)
 			holds = append(holds, wshrpc.AttentionItem{
 				Kind:         AttentionDagBlocked,
@@ -451,7 +516,7 @@ func BuildAttention(in AttentionInput) []wshrpc.AttentionItem {
 				EffortOID:    blockedEffort,
 				ChunkLabel:   blockedChunk,
 				Why:          why,
-				LeadHas:      leadHasLanding(g, owner),
+				LeadHas:      leadHas,
 			})
 		}
 	}
@@ -876,6 +941,7 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 		AskChannel:    map[string]string{},
 		AskWorker:     map[string]string{},
 		AskWorkerORef: map[string]string{},
+		DagEvents:     map[string][]waveobj.RunEvent{},
 	}
 	for _, ch := range chans {
 		msgs, err := wstore.GetChannelMessages(ctx, ch.OID, 0, attentionMessageWindow)
@@ -906,9 +972,21 @@ func GatherAttentionFromLedger(ctx context.Context, chans []*waveobj.Channel, ru
 				continue
 			}
 			seenDags[run.DagORef] = true
-			if g, gerr := wstore.GetDagShared(ctx, run.DagORef); gerr == nil {
-				in.Dags = append(in.Dags, g)
+			g, gerr := wstore.GetDagShared(ctx, run.DagORef)
+			if gerr != nil {
+				continue
 			}
+			in.Dags = append(in.Dags, g)
+			if failedLanding(g) == nil {
+				continue
+			}
+			evs, err := wstore.QueryRunEventsByKind(ctx, g.ChannelId, g.RunID, forwardedFailureKinds, 0)
+			if err != nil {
+				// the item then reads as the lead's, as it did before the forward
+				log.Printf("attention: reading the forwards of run %s: %v", g.RunID, err)
+				continue
+			}
+			in.DagEvents[g.ID] = evs
 		}
 	}
 	tabs, err := wstore.DBGetAllObjsByType[*waveobj.Tab](ctx, waveobj.OType_Tab)

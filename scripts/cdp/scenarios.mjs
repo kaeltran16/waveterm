@@ -251,6 +251,7 @@ import { HUB_RUNS_SCENARIOS } from "./scenarios-hub-runs.mjs";
 import { HUB_PANE_SCENARIOS } from "./scenarios-hub-pane.mjs";
 import { HUB_TIMELINE_SCENARIOS } from "./scenarios-hub-timeline.mjs";
 import { HUB_PLAN_SCENARIOS } from "./scenarios-hub-plan.mjs";
+import { STOPPED_AGENTS_SCENARIOS } from "./scenarios-stopped-agents.mjs";
 
 
 export const SCENARIOS = [
@@ -485,4 +486,5 @@ export const SCENARIOS = [
     ...HUB_PANE_SCENARIOS,
     ...HUB_TIMELINE_SCENARIOS,
     ...HUB_PLAN_SCENARIOS,
+    ...STOPPED_AGENTS_SCENARIOS,
 ];
