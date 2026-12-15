@@ -5,7 +5,6 @@ package jarvis
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -162,11 +161,8 @@ func TestEngineLaunchPromptPlansCarryDecisionsNotCode(t *testing.T) {
 	}
 }
 
-// every path that writes a plan carries the caller grep and the fast track's short plan
+// every path that writes a plan carries the caller grep and the short-plan step
 func TestEveryPlanningPromptListsCallersOfChangedSignatures(t *testing.T) {
-	if !strings.Contains(planShortStep, strconv.Itoa(FastTrackMaxTasks)) {
-		t.Fatalf("the short-plan step must name the fast track's limit:\n%s", planShortStep)
-	}
 	for _, runtime := range []string{"claude", "pi"} {
 		for _, autonomous := range []bool{false, true} {
 			runs := map[string]waveobj.Run{

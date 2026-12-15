@@ -992,9 +992,9 @@ func PlanReviewRoundsSpent(g *waveobj.TaskGroup) error {
 
 // ReplacePlanReviewProposal puts a revised plan in place of one whose review failed, and opens the next
 // review round on it. The run keeps its one dag; only the proposal changes. On the fast track there is no second
-// round: a revision of jarvis.FastTrackMaxTasks tasks or fewer after a light reviewer's findings dispatches as the
-// lead's amendment, after a lost light round it gets a fresh light round, and a larger one leaves the fast track
-// for the full review's first round.
+// round: a revision still small enough (jarvis.FastTrackPlan) dispatches as the lead's amendment after a light
+// reviewer's findings, after a lost light round it gets a fresh light round, and a larger one leaves the fast
+// track for the full review's first round.
 func ReplacePlanReviewProposal(ctx context.Context, dagID string, proposed *waveobj.TaskGroup) (*waveobj.TaskGroup, error) {
 	if proposed.PlanPath == "" {
 		return nil, fmt.Errorf("resubmit the revised plan as a plan file, so it is reviewed again")
@@ -1023,7 +1023,7 @@ func ReplacePlanReviewProposal(ctx context.Context, dagID string, proposed *wave
 		g.FinalCmd, g.Prototype = proposed.FinalCmd, proposed.Prototype
 		g.EffortOID, g.PlanPath, g.SpecPath = proposed.EffortOID, proposed.PlanPath, proposed.SpecPath
 		wasFast := g.FastTrack
-		g.FastTrack = wasFast && len(proposed.Tasks) <= jarvis.FastTrackMaxTasks
+		g.FastTrack = wasFast && jarvis.FastTrackPlan(proposed.Tasks)
 		if g.FastTrack && planReviewerFailed(pr.Reviewers) {
 			amendPastLightReview(ctx, g, pr, afterCommit)
 			out = g

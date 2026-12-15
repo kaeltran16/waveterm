@@ -116,7 +116,11 @@ Before you hand the plan over, read the spec again beside it and fix what you fi
 2. **Criteria:** every criterion is checkable by a test; "works correctly", "handles edge cases" and "TBD"
    decide nothing. Every UI task names its scenario step.
 3. **Interfaces:** a name or signature used in one task matches the task that defines it.
-4. **Edges and files:** no two tasks that can run at once list the same file, and every edge between tasks
+4. **Shared state:** for each thing the work stores, offers or decides (a verdict, a pending change, a lock, a
+   count), list every place that can hold or change it. Where there are two or more, the plan says which one
+   owns it, or which wins when they disagree and what happens to the others, and an acceptance criterion
+   covers the case.
+5. **Edges and files:** no two tasks that can run at once list the same file, and every edge between tasks
    that share no file says what it uses.
-5. **Proportion:** a plan longer than the code it describes has written the code instead. Cut it back to
+6. **Proportion:** a plan longer than the code it describes has written the code instead. Cut it back to
    decisions.

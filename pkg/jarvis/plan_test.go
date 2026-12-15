@@ -4,6 +4,7 @@
 package jarvis
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -563,5 +564,30 @@ func TestTaskFilesReadsBackTheFilesLine(t *testing.T) {
 	}
 	if got := TaskFiles("Do a.\n**Files:** pkg/a.go"); got != nil {
 		t.Fatalf("an unparseable Files line must add none, got %v", got)
+	}
+}
+
+func TestFastTrackPlanIsDecidedByTheFilesListed(t *testing.T) {
+	// n tasks listing this many distinct files between them, dealt in turn
+	tasks := func(n, files int) []waveobj.TaskNode {
+		out := make([]waveobj.TaskNode, n)
+		for i := range files {
+			out[i%n].Description += fmt.Sprintf("**Files:** `pkg/f%d.go`\n", i)
+		}
+		return out
+	}
+	for _, c := range []struct {
+		name  string
+		tasks []waveobj.TaskNode
+		want  bool
+	}{
+		{"many tasks, few files", tasks(9, FullReviewMinFiles-1), true},
+		{"one task, many files", tasks(1, FullReviewMinFiles), false},
+		{"a file two tasks list counts once", append(tasks(2, FullReviewMinFiles-1), tasks(1, 1)...), true},
+		{"a task that lists none", append(tasks(1, 1), waveobj.TaskNode{Description: "add the field"}), false},
+	} {
+		if got := FastTrackPlan(c.tasks); got != c.want {
+			t.Errorf("%s: fast track = %v, want %v", c.name, got, c.want)
+		}
 	}
 }

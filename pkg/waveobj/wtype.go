@@ -688,8 +688,8 @@ type TaskGroup struct {
 	MaxFinalRounds  int `json:"maxfinalrounds,omitempty"`
 	MaxReviewRounds int `json:"maxreviewrounds,omitempty"`
 
-	// FastTrack is set once, at the first plan-file submit, when the plan has jarvis.FastTrackMaxTasks tasks or
-	// fewer: a light plan review, no per-task review, and one end review of the merged diff. A fix round's added
+	// FastTrack is set once, at the first plan-file submit, when the plan is small enough
+	// (jarvis.FastTrackPlan): a light plan review, no per-task review, and one end review of the merged diff. A fix round's added
 	// tasks do not change it. Never set for a dag submitted as JSON.
 	FastTrack bool `json:"fasttrack,omitempty"`
 }

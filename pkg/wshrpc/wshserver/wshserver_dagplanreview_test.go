@@ -55,6 +55,7 @@ func recordRound(t *testing.T, ctx context.Context, dagID, fullVerdict string) {
 }
 
 // planOfTasks is a plan of n tasks, each waiting for the one before it.
+// planOfTasks is a plan of n tasks that list no files, so it takes the full review (jarvis.FastTrackPlan).
 func planOfTasks(n int) string {
 	var b strings.Builder
 	b.WriteString("# Coupons\n")
@@ -96,25 +97,25 @@ func TestDagSubmitReviewsThePlanBeforeAnyWorkerStarts(t *testing.T) {
 		}
 		return path
 	}
-	const plan = "# Coupons\n\n### Task 1: input\nadd the field\n"
-	const revised = "# Coupons\n\n### Task 1: input\nadd the field\n\n### Task 2: spec 4.1\n**Depends on:** Task 1\n"
+	const plan = "# Coupons\n\n### Task 1: input\n**Files:** `pkg/a.go`\nadd the field\n"
+	const revised = "# Coupons\n\n### Task 1: input\n**Files:** `pkg/a.go`\nadd the field\n\n### Task 2: spec 4.1\n**Depends on:** Task 1\n**Files:** `pkg/a.go`\n"
 	submit := func(channelId, runId, planPath string) (*waveobj.TaskGroup, error) {
 		return (&WshServer{}).DagSubmitCommand(ctx, wshrpc.CommandDagSubmitData{ChannelId: channelId, RunId: runId, PlanPath: planPath})
 	}
 
 	for _, c := range []struct {
 		name   string
-		tasks  int
+		plan   string
 		fast   bool
 		lenses []string
 	}{
-		{"a plan of the fast track's most tasks gets one light reviewer", jarvis.FastTrackMaxTasks, true, []string{orchestrate.PlanReviewLens_Light}},
-		{"a plan of one task more gets the full review", jarvis.FastTrackMaxTasks + 1, false, []string{orchestrate.PlanReviewLens_Full, orchestrate.PlanReviewLens_Second}},
+		{"a small plan gets one light reviewer", plan, true, []string{orchestrate.PlanReviewLens_Light}},
+		{"a plan past the fast track gets the full review", planOfTasks(2), false, []string{orchestrate.PlanReviewLens_Full, orchestrate.PlanReviewLens_Second}},
 	} {
 		t.Run(c.name+", and dispatches nothing but its reviewers", func(t *testing.T) {
 			spawned := stubDagSpawns(t)
 			channelId, runId := newRun(t)
-			g, err := submit(channelId, runId, writePlan(t, planOfTasks(c.tasks)))
+			g, err := submit(channelId, runId, writePlan(t, c.plan))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +169,7 @@ func TestDagSubmitReviewsThePlanBeforeAnyWorkerStarts(t *testing.T) {
 	t.Run("a revised plan replaces one whose review failed, and is reviewed again", func(t *testing.T) {
 		spawned := stubDagSpawns(t)
 		channelId, runId := newRun(t)
-		plan, revised := planOfTasks(jarvis.FastTrackMaxTasks+1), planOfTasks(jarvis.FastTrackMaxTasks+2)
+		plan, revised := planOfTasks(2), planOfTasks(3)
 		g, err := submit(channelId, runId, writePlan(t, plan))
 		if err != nil {
 			t.Fatal(err)
@@ -184,7 +185,7 @@ func TestDagSubmitReviewsThePlanBeforeAnyWorkerStarts(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if g2.OID != g.OID || len(g2.Tasks) != jarvis.FastTrackMaxTasks+2 || g2.PlanReview.Round != 2 || g2.PlanReview.State != orchestrate.PlanReviewState_Reviewing {
+		if g2.OID != g.OID || len(g2.Tasks) != 3 || g2.PlanReview.Round != 2 || g2.PlanReview.State != orchestrate.PlanReviewState_Reviewing {
 			t.Fatalf("want the same dag with the revised tasks in round 2, got %d tasks and %+v", len(g2.Tasks), g2.PlanReview)
 		}
 		first, second := reviewerRunIDs(g), reviewerRunIDs(g2)
@@ -230,12 +231,12 @@ func TestPlanReviewResubmitKeepsTheRunsPrototype(t *testing.T) {
 		return (&WshServer{}).DagSubmitCommand(ctx, wshrpc.CommandDagSubmitData{ChannelId: ch.OID, RunId: run.ID, PlanPath: path})
 	}
 	// past the fast track, so the revision is reviewed again rather than dispatched as an amendment
-	g, err := submit("**Prototype:** .superpowers/design/first/Main.dc.html\n\n" + planOfTasks(jarvis.FastTrackMaxTasks+1))
+	g, err := submit("**Prototype:** .superpowers/design/first/Main.dc.html\n\n" + planOfTasks(2))
 	if err != nil {
 		t.Fatal(err)
 	}
 	recordRound(t, ctx, g.OID, orchestrate.ReviewVerdict_Fail)
-	g2, err := submit("**Prototype:** .superpowers/design/other/Main.dc.html\n\n" + planOfTasks(jarvis.FastTrackMaxTasks+2))
+	g2, err := submit("**Prototype:** .superpowers/design/other/Main.dc.html\n\n" + planOfTasks(3))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +257,7 @@ func TestPlanReviewResubmitKeepsTheRunsPrototype(t *testing.T) {
 func TestPlanReviewHandsOffOnlyOnceThePlanClears(t *testing.T) {
 	ctx := context.Background()
 	// past the fast track, for a round of two reviewers
-	plan := planOfTasks(jarvis.FastTrackMaxTasks + 1)
+	plan := planOfTasks(2)
 	var handed []string
 	stub := func(_ context.Context, channelId, runId string) { handed = append(handed, channelId+"/"+runId) }
 	old := postHandoff
@@ -378,7 +379,7 @@ func TestDagSubmitCarriesLightReviewerRoute(t *testing.T) {
 		return g
 	}
 	// past the fast track: the second pass runs on the Light reviewers route beside the full reviewer
-	g := submit(planOfTasks(jarvis.FastTrackMaxTasks + 1))
+	g := submit(planOfTasks(2))
 	if g.LightReviewerRoute == nil || *g.LightReviewerRoute != *route {
 		t.Fatalf("the group must hold the run's Light reviewers route, got %+v", g.LightReviewerRoute)
 	}
@@ -392,7 +393,7 @@ func TestDagSubmitCarriesLightReviewerRoute(t *testing.T) {
 		}
 	}
 	recordRound(t, ctx, g.OID, orchestrate.ReviewVerdict_Fail)
-	g2 := submit(planOfTasks(jarvis.FastTrackMaxTasks + 2))
+	g2 := submit(planOfTasks(3))
 	stored, err := wstore.GetDag(ctx, g.OID)
 	if err != nil {
 		t.Fatal(err)

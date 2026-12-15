@@ -354,7 +354,7 @@ func (ws *WshServer) DagSubmitCommand(ctx context.Context, data wshrpc.CommandDa
 	// a plan file is reviewed before any worker starts; a JSON dag has no plan to review. A small plan takes the fast
 	// track, decided here once: a resubmit only keeps or clears it (orchestrate.ReplacePlanReviewProposal).
 	if data.PlanPath != "" {
-		proposed.FastTrack = len(proposed.Tasks) <= jarvis.FastTrackMaxTasks
+		proposed.FastTrack = jarvis.FastTrackPlan(proposed.Tasks)
 		proposed.PlanReview = orchestrate.NewPlanReview()
 		orchestrate.RecomputeDagStatus(&proposed)
 	}

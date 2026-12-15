@@ -621,11 +621,13 @@ Both flows submit a plan file, and the engine reviews it before any worker start
 `plan-review`, and the scheduler dispatches nothing until the review passes or the lead accepts it. A dag
 submitted as JSON, with no plan file, and a fix round skip it.
 
-**Which review a plan gets.** A plan file of 4 tasks or fewer (`FastTrackMaxTasks`) takes the **fast track**: one
-[light review](#the-light-review) instead of the two rounds below, no review of each task
-([A task's review](#a-tasks-review)), and one [end review](#the-final-stage) in the final stage. The track is
-decided once, at the first plan-file submit, and stored on the dag (`fasttrack`); a later fix round's tasks never
-change it. A JSON dag never takes it, and a plan of 5 tasks or more gets the full review below.
+**Which review a plan gets.** A plan file whose tasks list fewer than 30 different files between them
+(`FullReviewMinFiles`) takes the **fast track**: one [light review](#the-light-review) instead of the two rounds
+below, no review of each task ([A task's review](#a-tasks-review)), and one [end review](#the-final-stage) in the
+final stage. The track is decided once, at the first plan-file submit, and stored on the dag (`fasttrack`); a later
+fix round's tasks never change it. A JSON dag never takes it. A larger plan gets the full review below, and so does one with a task that
+lists no files, since its size is unknown. The number of tasks plays no part, and the lead is not told the limit:
+when it was 4 tasks, leads packed large changes into 4.
 
 Every full-review reviewer is a fresh session in the tree where lanes land. It reads the spec (or, with no spec, the plan's
 design canvas), the plan and the files they name. The full checklist is that:
@@ -746,14 +748,14 @@ failing it puts that to you, and `wsh jarvis dag planreview accept "<your reason
 
 **Pass:** the workers start, as on the full path.
 
-**Findings:** the lead wakes with them. It revises the plan file and runs `wsh jarvis dag submit` again. With 4 tasks
-or fewer, the resubmit replaces the tasks and **dispatches with no second review**. The plan review reads
+**Findings:** the lead wakes with them. It revises the plan file and runs `wsh jarvis dag submit` again. If the
+plan is still small enough, the resubmit replaces the tasks and **dispatches with no second review**. The plan review reads
 `accepted` with the stored marker `Amended` set, and its `plan-reviewed` event carries `amended: true`. Every
 surface that would say the human accepted it says `amended by the lead` instead: the tree row, the sessions row,
 the lead card, `dag status`'s plan review line (`the light review failed, then the lead amended the plan and it
 dispatched`), and the verifier's brief, which lists the light review's findings so it checks each against the tree.
 `wsh jarvis dag planreview accept "<why>"` still works, to proceed on the plan unchanged when no finding holds; it
-leaves `Amended` unset. A resubmit of more than 4 tasks leaves the fast track and opens the full round 1 (Full
+leaves `Amended` unset. A resubmit that lists 30 files or more leaves the fast track and opens the full round 1 (Full
 review and Second pass, with no follow-up prior); if that round fails, the Round-2 follow-up comes next, as above.
 Light rounds do not count toward `MaxPlanReviewRounds`: the engine reads which rounds were light from their
 reviewers' lenses.

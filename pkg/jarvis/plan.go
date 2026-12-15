@@ -22,8 +22,26 @@ const PlanFormat = planFormatIntro + planFocusedTestsRule + planFormatRules + pl
 // planFormatPlan is the arc:plan contract's format: its worker picks the tests, so a task lists none.
 const planFormatPlan = planFormatIntro + planFormatRules + planTaskBodyPlan + planFormatExampleTail
 
-// FastTrackMaxTasks is the most tasks a plan-file dag can have and still take the fast track.
-const FastTrackMaxTasks = 4
+// FullReviewMinFiles is the fewest files a plan's tasks list between them that send it to the full review. By task
+// count leads packed large changes into few tasks; of 100 fast-track runs to 2026-12-15, those listing 30 files or
+// more failed 1.0 Final rounds each, the rest 0.4.
+const FullReviewMinFiles = 30
+
+// FastTrackPlan reports whether a plan's tasks are small enough for the fast track, by the distinct files they list.
+// A task that lists none leaves the size unknown, so the plan takes the full review.
+func FastTrackPlan(tasks []waveobj.TaskNode) bool {
+	files := map[string]bool{}
+	for _, t := range tasks {
+		listed := TaskFiles(t.Description)
+		if len(listed) == 0 {
+			return false
+		}
+		for _, f := range listed {
+			files[f] = true
+		}
+	}
+	return len(files) < FullReviewMinFiles
+}
 
 // PlanFormatFor is the plan format of a run's plan skill, as stored on the run or dag.
 func PlanFormatFor(planSkill string) string {

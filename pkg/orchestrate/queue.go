@@ -318,7 +318,7 @@ func lightReviewFailedWake(findings string, autonomous bool) string {
 	if autonomous {
 		spec = "make any spec change yourself and record it in your report"
 	}
-	return fmt.Sprintf("wake: the light plan review failed: %s. Revise the plan file to answer each finding (%s) and run `wsh jarvis dag submit` again: with %d tasks or fewer it dispatches with no second review, and with more it gets the full review. To run the plan unchanged instead, because no finding holds, run `wsh jarvis dag planreview accept \"<why>\"`.", flatLine(findings), spec, jarvis.FastTrackMaxTasks)
+	return fmt.Sprintf("wake: the light plan review failed: %s. Revise the plan file to answer each finding (%s) and run `wsh jarvis dag submit` again: it dispatches with no second review, unless the revision made the plan a large one, which gets the full review. To run the plan unchanged instead, because no finding holds, run `wsh jarvis dag planreview accept \"<why>\"`.", flatLine(findings), spec)
 }
 
 // lightReviewLostWake is for a light round whose every reviewer ended without a verdict: there are no findings,

@@ -97,9 +97,11 @@ Orchestrator:
   its rule picks `writing-plans`; the setting (`run:planskill`) still ships `plan` until the user decides. 11-17, 3
   picks: blind review tied 1-1 and `plan` had more rework. 11-27 and 12-15, 2 picks after `ded37cf8e` fixed
   `arc:plan`: each arm passed Final round 1 once, but `plan` had 3 failed Final rounds to 1, so the rework term fails
-  whatever the 12-15 blind review and mutation scores say, and those were not run. Caveat: the 12-15 `plan` arm
-  planned 4 tasks, so it took the fast track with no per-task review (about 9,100 added lines), and its Final never
-  passed. Every pick was a large feature; small runs were not compared.
+  whatever the 12-15 blind review and mutation scores say, and those were not run. The 12-15 pair was
+  not like for like: the `plan` arm planned 4 tasks over 45 files, so it took the fast track with no per-task review,
+  and its plan missed which project's copy of a removal wins. Both were changed on 12-15 (the fast track goes by files
+  listed, `arc:plan` checks shared state). Revive with a new large pick on that build, not the memory pick, whose
+  failure that check was written from. Small runs were never compared.
 - **DAG liveness batching (M1)** — 42.7 ms per running task per 30 s tick on 191 session files; build
   the per-schedule snapshot only when the corpus nears ~3,000 files.
 - **Automated board rendering** for the final verifier — revive when a verdict misses a layout defect a

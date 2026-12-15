@@ -100,7 +100,7 @@ func failLightRound(t *testing.T, ctx context.Context, dagID string) {
 func proposalOf(n int) *waveobj.TaskGroup {
 	p := &waveobj.TaskGroup{Title: "revised", Parallelism: 1, PlanPath: "docs/superpowers/plans/p.md"}
 	for i := 1; i <= n; i++ {
-		p.Tasks = append(p.Tasks, waveobj.TaskNode{ID: fmt.Sprintf("t-%d", i), Label: fmt.Sprintf("task %d", i), State: TaskState_Pending})
+		p.Tasks = append(p.Tasks, waveobj.TaskNode{ID: fmt.Sprintf("t-%d", i), Label: fmt.Sprintf("task %d", i), Description: fmt.Sprintf("**Files:** `pkg/t%d.go`", i), State: TaskState_Pending})
 	}
 	return p
 }
@@ -304,12 +304,12 @@ func TestAmendedResubmitAfterALightFailDispatches(t *testing.T) {
 	f := newFakeLead(t)
 	handed := stubLeadHandoff(t, ctx, dag)
 	failLightRound(t, ctx, dag.OID)
-	g, err := ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(jarvis.FastTrackMaxTasks))
+	g, err := ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(3))
 	if err != nil {
 		t.Fatal(err)
 	}
 	pr := g.PlanReview
-	if pr.State != PlanReviewState_Accepted || !pr.Amended || pr.Round != 1 || len(pr.Reviewers) != 1 || !g.FastTrack || len(g.Tasks) != jarvis.FastTrackMaxTasks {
+	if pr.State != PlanReviewState_Accepted || !pr.Amended || pr.Round != 1 || len(pr.Reviewers) != 1 || !g.FastTrack || len(g.Tasks) != 3 {
 		t.Fatalf("want round 1 accepted as amended with the new tasks, got fasttrack %v, %d tasks, %+v", g.FastTrack, len(g.Tasks), pr)
 	}
 	rows := planReviewedRows(f)
@@ -346,7 +346,7 @@ func TestResubmitPastFastTrackTakesTheFullReview(t *testing.T) {
 	captureSpawns(t)
 	newFakeLead(t)
 	failLightRound(t, ctx, dag.OID)
-	g, err := ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(jarvis.FastTrackMaxTasks+1))
+	g, err := ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(jarvis.FullReviewMinFiles))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +366,7 @@ func TestResubmitPastFastTrackTakesTheFullReview(t *testing.T) {
 	if err := PlanReviewRoundsSpent(loadDag(t, ctx, dag.OID)); err != nil {
 		t.Fatalf("the light round must not count toward the limit: %v", err)
 	}
-	g, err = ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(jarvis.FastTrackMaxTasks+1))
+	g, err = ReplacePlanReviewProposal(ctx, dag.OID, proposalOf(jarvis.FullReviewMinFiles))
 	if err != nil {
 		t.Fatal(err)
 	}
