@@ -12,8 +12,8 @@ import { plural } from "./cockpitsurfacemodel";
 import { autonomyWord } from "./conductortile";
 import { fmtElapsed } from "./dagcards";
 import { tabBadge } from "./kickoffmodel";
-import { fmtClock } from "./runcompletion";
 import { STRIP_MAX } from "./runstrip";
+import { eventTime } from "./sessionstime";
 import { initiativeChunkRows, type InitiativeNote } from "./workspaceinitiativemodel";
 
 const RUN_PREFIX = "run:";
@@ -164,12 +164,12 @@ export function workSpan(e: Effort, chunks: EffortChunk[]): number | null {
     return end - Math.min(...refs.map((r) => r.ts));
 }
 
-function asideOf(e: Effort, c: EffortChunk, tone: ChunkTone): string {
+function asideOf(e: Effort, c: EffortChunk, tone: ChunkTone, now: number): string {
     switch (tone) {
         case "skipped":
             return "skipped";
         case "deferred":
-            return c.wakets ? `wakes at ${fmtClock(c.wakets)}` : "";
+            return c.wakets ? `wakes ${eventTime(c.wakets, now)}` : "";
         case "done": {
             const span = workSpan(e, [c]);
             return span != null ? fmtElapsed(span) : "";
@@ -192,7 +192,7 @@ function rowsOf(i: OverviewInput): { tone: ChunkTone; row: OverviewRow }[] {
                 n,
                 label,
                 marker: work.some((w) => w.asks) ? "amber" : MARKER[tone],
-                aside: asideOf(i.effort, c, tone),
+                aside: asideOf(i.effort, c, tone, i.now),
                 work,
                 landed: tone === "done" ? (runRefs[0] ?? null) : null,
                 notes,

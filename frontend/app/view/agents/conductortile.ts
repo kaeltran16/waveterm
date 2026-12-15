@@ -8,7 +8,7 @@
 
 import { shortRunId } from "./brainstormrunmodel";
 import { isLiveRun } from "./cockpitsessionmodel";
-import { fmtClock } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 import type { RowDot } from "./workspaceruntabmodel";
 
 const TAB_PREFIX = "tab:";
@@ -73,7 +73,7 @@ export function autonomyWord(state: string | undefined): string | null {
     return AUTONOMY_WORDS[state ?? ""] ?? null;
 }
 
-export function conductorTile(effort: EffortSummary, runs: Run[]): ConductorTileModel {
+export function conductorTile(effort: EffortSummary, runs: Run[], now: number): ConductorTileModel {
     const a = effort.autonomy;
     const base: ConductorTileModel = {
         title: effort.title,
@@ -94,7 +94,7 @@ export function conductorTile(effort: EffortSummary, runs: Run[]): ConductorTile
                 control: "resume",
                 card: {
                     kind: "paused",
-                    title: `Paused by you at ${fmtClock(a.pausedts ?? 0)}`,
+                    title: a.pausedts ? `Paused by you ${eventTime(a.pausedts, now)}` : "Paused by you",
                     detail: pausedDetail(runs),
                 },
             };

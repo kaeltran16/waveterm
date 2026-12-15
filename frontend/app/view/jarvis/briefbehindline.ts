@@ -4,10 +4,13 @@
 // The Hub's Behind you line and its History popover: what finished and moved since you last looked, then the
 // rest of the 7-day window. Pure: no React.
 
+import { fmtClock } from "@/app/view/agents/runcompletion";
+import { eventTime } from "@/app/view/agents/sessionstime";
 import { queueKindLabel, SEVEN_DAYS_MS, type DeltaRow, type QueueRow, type ShippedRow } from "./briefingmodel";
 import { behindGroups, sinceLabel, type BehindContext, type BriefLine, type LineTarget } from "./briefrows";
 
-// A History line's age is its clock time (HH:MM), and its state is "unverified" or "".
+// A History line's age is its time: under a day's heading its clock, in the since list, which spans days, its date too
+// when it is not today's. Its state is "unverified" or "".
 export type BehindLineModel = {
     since: string;
     finished: number;
@@ -29,10 +32,6 @@ type Dated = { ts: number; line: BriefLine };
 const EFFORT_PREFIX = "effort:";
 
 const pad = (n: number) => String(n).padStart(2, "0");
-const clock = (ts: number) => {
-    const d = new Date(ts);
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-};
 const monthDay = (ts: number) => {
     const d = new Date(ts);
     return `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -69,7 +68,7 @@ export function behindLine(input: {
             ts,
             line: {
                 ...line,
-                age: clock(ts),
+                age: ts >= cursorTs ? eventTime(ts, now) : fmtClock(ts),
                 state: flagged ? "unverified" : "",
                 stateTone: flagged ? "asking" : "muted",
             },
@@ -109,7 +108,9 @@ export function behindLine(input: {
         unverified: unverified.length,
         moved: new Set(delta.map(movedEffort).filter((e) => e != null)).size,
         latest:
-            latest != null ? { time: clock(latest.ts), title: latest.line.title, target: latest.line.target } : null,
+            latest != null
+                ? { time: eventTime(latest.ts, now), title: latest.line.title, target: latest.line.target }
+                : null,
         today: runs.filter((r) => r.ts >= midnight).length,
         week: runs.length,
         history: {

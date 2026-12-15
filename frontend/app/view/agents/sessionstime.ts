@@ -20,6 +20,14 @@ export function eventTime(ts: number, now: number): string {
     return new Date(ts).toDateString() === new Date(now).toDateString() ? fmtClock(ts) : startedLabel(ts, now);
 }
 
+const CLOCK_CHARS = "03:00".length;
+
+// a column of eventTimes: the characters its longest needs once one carries a date, null while each is a clock alone
+export function datedChars(times: string[]): number | null {
+    const longest = Math.max(0, ...times.map((t) => t.length));
+    return longest > CLOCK_CHARS ? longest : null;
+}
+
 export function ranLabel(ms: number): string {
     return ms > 0 ? `ran ${formatAgeShort(ms)}` : "";
 }

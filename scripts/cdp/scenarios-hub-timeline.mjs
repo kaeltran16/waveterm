@@ -8,12 +8,13 @@
 // of a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark (briefingCursorAtom) is set an
 // hour back, so what moved since is fresh; teardown puts the user's mark back.
 //
-// Steps: timeline (board HubPane), ask-and-why, nothing-fresh, paused (board HubPaused), alone-600 (board
-// InitTimeline), open-run, chunk-link.
+// Steps: timeline (board HubPane), ask-and-why, nothing-fresh, paused (board HubPaused),
+// paused-yesterday (the band and the entry name the day), alone-600 (board InitTimeline), open-run, chunk-link.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
 import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
+import { dayTime, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "hub-timeline";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -398,6 +399,47 @@ export const HUB_TIMELINE_SCENARIOS = [
                     PARKED.every((label) => o.parked.some((c) => c.text.includes(label))) &&
                     (o.feed ?? []).some((e) => e.kind === "paused" && e.text.includes("Resume is in the band"));
                 return [ok, { drew, controls: o?.controls, parked: o?.parked, feed: (o?.feed ?? []).map((e) => e.kind) }];
+            });
+
+            await step(`${NAME}: paused-yesterday`, async () => {
+                const at = dayTime(-1, 9, 31);
+                const e = paused(f, ctx.now);
+                await seedDetail(h, [
+                    {
+                        ...e,
+                        events: [...e.events.filter((ev) => ev.kind !== "auto-paused"), { ts: at, kind: "auto-paused" }],
+                        autonomy: { ...e.autonomy, pausedts: at, handoffts: dayTime(-1, 8, 0) },
+                    },
+                ]);
+                await agentPage(h, `await nap(${SETTLE_MS}); return true;`);
+                const got = await agentPage(
+                    h,
+                    `${UNCUT_LIB}
+                    const body = document.querySelector("[data-hub-initiative-view]");
+                    const entry = body.querySelector('[data-hub-timeline-entry="paused"]');
+                    entry?.scrollIntoView({ block: "center" });
+                    const cell = entry?.querySelector("span[title]");
+                    const today = [...body.querySelectorAll('[data-hub-timeline-entry="parked"] span[title]')].map(flat);
+                    const right = body.getBoundingClientRect().right;
+                    return {
+                        band: flat(body.querySelector("[data-jarvis-autonomy-band-text]")?.nextElementSibling),
+                        entry: flat(cell),
+                        uncut: uncut(cell),
+                        today,
+                        overflow: [...body.querySelectorAll("*")].some((el) => el.getBoundingClientRect().right > right + 1),
+                    };`
+                );
+                await h.shot(SHOT(5, "paused-yesterday"));
+                await seedDetail(h, [e]);
+                const want = timeText(at);
+                const ok =
+                    got.band === want &&
+                    got.entry === want &&
+                    got.uncut &&
+                    got.today.length === PARKED.length &&
+                    got.today.every((t) => /^\d\d:\d\d$/.test(t)) &&
+                    !got.overflow;
+                return [ok, { want, ...got }];
             });
 
             await step(`${NAME}: alone-600`, async () => {

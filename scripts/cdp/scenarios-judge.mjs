@@ -8,6 +8,7 @@
 
 import { assistantText, userText } from "./agent-page-fixtures.mjs";
 import { RBS_KIT } from "./scenarios-rendered-brainstorm.mjs";
+import { dayTime, timeText } from "./scenarios-shared.mjs";
 
 const { scenario, agentPage, polishWaitFor, polishNap, RV, WAIT_MS } = RBS_KIT;
 
@@ -23,8 +24,11 @@ const LIST_SETTLE_MS = 300;
 // the boards' samples (.superpowers/design/judge-verdict): C3-PlanDiff's 10:10 partly verdict, C3-Disagrees' 09:38
 // one, and C3-NoEdits' agrees verdict whose edits all keep
 const SUBJECT = "What I found";
-const JUDGED_TS = new Date(2026, 11, 2, 10, 10).getTime();
+// today, since a time from another day carries its date
+const JUDGED_TS = dayTime(0, 10, 10);
 const AT = "10:10";
+// the other-day steps' verdict
+const YESTERDAY_TS = dayTime(-1, 14, 2);
 const TOKENS = 29_000;
 const cl = (status, claim, evidence) => ({ status, claim, evidence });
 const PICK_LEAD = "In the only case the session found, the conductor did not forget anything. Its tab had been deleted.";
@@ -136,7 +140,7 @@ const picking = (ctx, id = "j1") => record(ctx, id, "picking");
 const done = (ctx, id = "j1", over = {}) =>
     record(ctx, id, "done", { pickts: Date.now() - 30_000, endts: Date.now(), verdict: VERDICT, ...over });
 const failed = (ctx, id) => record(ctx, id, "failed", { endts: Date.now(), reason: FAILED_REASON });
-const DISAGREES_TS = new Date(2026, 11, 2, 9, 38).getTime();
+const DISAGREES_TS = dayTime(0, 9, 38);
 const disagrees = (ctx, id) =>
     done(ctx, id, { verdict: DISAGREES, judgedts: DISAGREES_TS, askedts: DISAGREES_TS + 60_000, subject: "Yes, but only in one place." });
 const agrees = (ctx, id) => done(ctx, id, { verdict: AGREES });
@@ -422,6 +426,8 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
     await step("the landed verdict in the tab in C3-PlanDiff's order: chip and why, the actions, the edits box (+3 −1 ~2, rows A and Rebuild open), two claims under the whole proposal, the alternative, the pick folded to its lead", async () => {
         const tabClicked = await h.ev(`(() => { const b = document.querySelector('[data-workspace-tab="judge"] button[role="tab"]'); b?.click(); return !!b; })()`);
         const shown = await polishWaitFor(h, `${JUDGE}?.querySelector("[data-judge-verdict]") != null`, WAIT_MS);
+        // the dot's room closes over its exit tween, so it leaves the page a beat after the click
+        await polishWaitFor(h, `document.querySelector('[data-workspace-tab="judge"] [data-workspace-tab-unseen]') == null`, WAIT_MS);
         const v = await readVerdict(h);
         const w = await ws(h, ctx);
         await h.shot(SHOT("judge-verdict", "pane"));
@@ -646,6 +652,15 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
         return [ok, { shown, verdict: v }];
     });
 
+    await step("a verdict on yesterday's message names its day: The agent's proposal at Dec 14 14:02", async () => {
+        const want = `The agent's proposal at ${timeText(YESTERDAY_TS)}: ${SUBJECT}`;
+        await setRecords(h, ctx, [done(ctx, "j6", { judgedts: YESTERDAY_TS, askedts: YESTERDAY_TS + 60_000 })]);
+        const shown = await polishWaitFor(h, `${JUDGE}?.querySelector('[data-judge-chip="partly"]') != null`, WAIT_MS);
+        const v = await readVerdict(h);
+        await h.shot(SHOT("judge-verdict", "yesterday"));
+        return [shown && v.subject === want, { shown, want, subject: v.subject }];
+    });
+
     await step("a failed judge shows its reason and Judge again in the tab", async () => {
         await setRecords(h, ctx, [done(ctx), failed(ctx, "j4")]);
         const shown = await polishWaitFor(h, `${JUDGE}?.querySelector("[data-judge-failed]") != null`, WAIT_MS);
@@ -803,7 +818,10 @@ const JUDGED_TS2 = JUDGED_TS + 30 * MINUTE;
 const SHOWN_IN_TAB = "Shown in the Judge tab";
 const iso = (ts) => new Date(ts).toISOString();
 const FILLER = "The replay keeps every escalation and cuts the noise on the quiet tenants. ".repeat(8);
+const EARLIER = "Earlier proposal: wait for the replay";
 const CARD_TRANSCRIPT = [
+    userText("where are we?", { ts: iso(YESTERDAY_TS - 5 * MINUTE) }),
+    assistantText(EARLIER, { ts: iso(YESTERDAY_TS) }),
     userText("go ahead", { ts: iso(JUDGED_TS - 5 * MINUTE) }),
     assistantText(`Step 1 is done: all 32 sampled alarms reproduced.\n\n**${PROPOSAL}**`, { ts: iso(JUDGED_TS) }),
     ...Array.from({ length: 8 }, (_, i) => [
@@ -1020,6 +1038,25 @@ const judgeCard = judgeScenario(
                 c.reason === `The judge failed: ${FAILED_REASON}` &&
                 eq(c.failedButtons, ["Judge again"]);
             return [ok, { shown, card: c }];
+        });
+
+        await step("a card on yesterday's message names its day, folded ('Dec 14 14:02: ...') and open ('Proposal at Dec 14 14:02: ...')", async () => {
+            const at = timeText(YESTERDAY_TS);
+            const earlier = done(ctx, "j0", { judgedts: YESTERDAY_TS, askedts: YESTERDAY_TS + MINUTE, judgedtext: EARLIER, subject: "wait for the replay" });
+            await setRecords(h, ctx, [earlier, second(ctx, "j2")]);
+            const folded = await polishWaitFor(h, cardMode("j0", "folded"), WAIT_MS);
+            await polishNap(LIST_SETTLE_MS);
+            await showCard(h, "j0");
+            const f = await readCard(h, "j0");
+            await h.shot(SHOT("judge-card", "yesterday-folded"));
+            await clickIn(h, CARD("j0"), "[data-judge-card-fold]");
+            const opened = await polishWaitFor(h, `${CARD("j0")}?.querySelector("[data-judge-verdict]") != null`, WAIT_MS);
+            await polishNap(LIST_SETTLE_MS * 2);
+            await showCard(h, "j0");
+            const v = await h.ev(`(${READ_BODY})(${CARD("j0")})`);
+            await h.shot(SHOT("judge-card", "yesterday-open"));
+            const ok = folded && f.text.includes(`${at}: wait for the replay`) && opened && v.subject === `Proposal at ${at}: wait for the replay`;
+            return [ok, { at, folded, text: f?.text, opened, subject: v?.subject }];
         });
     },
     { transcript: CARD_TRANSCRIPT }

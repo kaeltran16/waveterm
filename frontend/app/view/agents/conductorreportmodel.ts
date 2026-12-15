@@ -8,7 +8,7 @@
 import { fmtGap } from "./arcmessagemodel";
 import { plural } from "./cockpitsurfacemodel";
 import { agentIdOf, runIdOf, workSpan } from "./initiativeoverviewmodel";
-import { fmtClock } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 
 export type ReportTone = "ok" | "warn" | "plain";
 export type ReportRef =
@@ -326,7 +326,7 @@ export function conductorReport(i: { effort: Effort; map: ChangeMapState; now: n
             title: e.title,
             badge: a.state === DONE_STATE ? "done" : "review",
             summary: a.summary ?? "",
-            meta: `Finished ${fmtClock(finished)}` + (c.duration != null ? ` · ${fmtGap(c.duration)}` : ""),
+            meta: `Finished ${eventTime(finished, i.now)}` + (c.duration != null ? ` · ${fmtGap(c.duration)}` : ""),
             report: a.report ?? null,
         },
         questions: [asked(c), landed(c), decided(c), couldBreak(c), took(c), left(c)],

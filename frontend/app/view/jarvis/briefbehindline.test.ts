@@ -137,12 +137,18 @@ describe("behindLine", () => {
             ["10:00", "Keep the cursor"],
             ["09:00", "Goal a"],
             ["08:00", "Initiative y"],
-            ["08:30", "Initiative x"],
-            ["07:00", "A live run"],
+            ["Dec 2 08:30", "Initiative x"],
+            ["Dec 2 07:00", "A live run"],
         ]);
         expect(m.history.since.find((l) => l.title === "Initiative y")?.detail).toBe("2 notes");
         // a decision opens nothing, as its row today
         expect(m.latest).toEqual({ time: "10:00", title: "Keep the cursor", target: null });
+    });
+
+    it("dates a latest from another day, and leaves the rows under a day a clock", () => {
+        const m = line({ cursorTs: at(2, 18), shipped: [run("d", at(2, 23, 59)), run("e", at(2, 9, 5))] });
+        expect(m.latest?.time).toBe("Dec 2 23:59");
+        expect(m.history.days.flatMap((d) => d.lines.map((l) => [d.label, l.age]))).toEqual([["12-02", "09:05"]]);
     });
 
     it("marks a run with an unverified queue row, in every History group", () => {
