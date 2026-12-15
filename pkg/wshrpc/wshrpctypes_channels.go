@@ -98,7 +98,8 @@ type CommandSetChannelProfileData struct {
 }
 
 // AttentionItem is one thing waiting on the human, anywhere in the cockpit. Kind is "dag-blocked" |
-// "run-land-held" | "run-unverified" | "escalation" | "ask" | "workflow-scan" | "run-stopped". ChannelId/ChannelName are EMPTY for a standalone agent (one launched from the
+// "run-land-held" | "run-unverified" | "escalation" | "ask" | "workflow-scan" | "run-stopped" | "agent-permission" |
+// "agent-trust" | "agent-dialog" | "chunk-blocked". ChannelId/ChannelName are EMPTY for a standalone agent (one launched from the
 // cockpit or Agent surface with no channel) — that is how the two nav-rail badges stay disjoint while
 // coming from one source.
 type AttentionItem struct {
@@ -140,8 +141,10 @@ type AttentionItem struct {
 	// WaitingSince (one phase produced them all), so they carry no per-citation timestamp.
 	Cites []string `json:"cites,omitempty"`
 	// LeadHas says the run's lead is on this item (it was woken for it and is not down), so the row gives no
-	// hand commands.
+	// hand commands. It covers every way a dag blocks.
 	LeadHas bool `json:"leadhas,omitempty"`
+	// Checkout is set on a run-land-held item when only the checkout holds the land.
+	Checkout bool `json:"checkout,omitempty"`
 }
 
 type CommandGetAttentionRtnData struct {

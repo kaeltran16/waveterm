@@ -240,6 +240,7 @@ declare global {
         why?: string;
         cites?: string[];
         leadhas?: boolean;
+        checkout?: boolean;
     };
 
     // wshrpc.BackgroundAgentData
