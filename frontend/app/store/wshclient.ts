@@ -152,7 +152,8 @@ class WshClient {
         if (entry == null) {
             if (!notFoundLogMap.has(msg.resid)) {
                 notFoundLogMap.set(msg.resid, true);
-                console.log("rpc response generator not found", msg);
+                // resid only: a logged object keeps its payload alive in the console's buffer
+                console.log("rpc response generator not found", msg.resid);
             }
             return;
         }
