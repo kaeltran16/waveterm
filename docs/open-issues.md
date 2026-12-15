@@ -93,8 +93,8 @@ Performance (audit 2026-12-01):
 
 Orchestrator:
 
-- **Plan-skill bench: switch the default to `writing-plans`?** (2026-11-16, rewritten 12-15) — the bench is done and
-  its rule picks `writing-plans`; the setting (`run:planskill`) still ships `plan` until the user decides. 11-17, 3
+- **Plan-skill bench: `arc:plan` stays the default** (2026-11-16, decided 12-15) — the bench's rule picks
+  `writing-plans`; the user decided to keep `plan` (`run:planskill`). 11-17, 3
   picks: blind review tied 1-1 and `plan` had more rework. 11-27 and 12-15, 2 picks after `ded37cf8e` fixed
   `arc:plan`: each arm passed Final round 1 once, but `plan` had 3 failed Final rounds to 1, so the rework term fails
   whatever the 12-15 blind review and mutation scores say, and those were not run. The 12-15 pair was
