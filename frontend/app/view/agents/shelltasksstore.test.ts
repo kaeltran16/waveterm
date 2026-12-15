@@ -109,6 +109,15 @@ describe("refreshShellTasks", () => {
         expect(globalStore.get(shellTasksByIdAtom).store1.map((t) => t.id)).toEqual(["bg1"]);
     });
 
+    it("a re-read that finds the same tasks leaves the map as it is", async () => {
+        transcript.mockResolvedValue({ lines: startWait });
+        await refreshShellTasks("same1", "C:/tmp/same1.jsonl");
+        const before = globalStore.get(shellTasksByIdAtom);
+        await refreshShellTasks("same1", "C:/tmp/same1.jsonl");
+        expect(before.same1).toHaveLength(1);
+        expect(globalStore.get(shellTasksByIdAtom)).toBe(before);
+    });
+
     it("an agent with no transcript drops its list and records the read without calling the RPC", async () => {
         vi.useFakeTimers({ now: 4000 });
         globalStore.set(shellTasksByIdAtom, { nopath: [task("t1")] });

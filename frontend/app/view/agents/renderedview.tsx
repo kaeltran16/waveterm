@@ -44,7 +44,6 @@ import { RenderedComposer } from "./renderedcomposer";
 import { askDocked, isPickerCommand, pickerFlipAtom, shouldUnflip, shouldUnflipAtBoundary } from "./renderedmode";
 import type { ReplyFileLink } from "./replyfilelinks";
 import { getLastHookAtom, getPromptBoundaryAtom } from "./session-models/agentstatusstore";
-import type { SubagentVM } from "./session-models/sessionviewmodel";
 import { ShowEarlier } from "./showearlier";
 import { JumpToLatestPill, useStickToBottom } from "./sticktobottom";
 import { stopAgent } from "./stopsend";
@@ -277,14 +276,6 @@ function useQueuedFoot(agent: AgentVM, entries: AgentEntry[]): FootItem[] {
     );
 }
 
-// the agent's subagents for its timeline. Each listing (every 2s while one works) correlates a fresh list, so it is kept
-// by content: the memoized timeline re-renders only when a subagent's facts change
-function useStableSubagents(agentId: string): SubagentVM[] | undefined {
-    const subs = useAtomValue(subagentsByIdAtom)[agentId];
-    const key = subs == null ? "" : JSON.stringify(subs);
-    return useMemo(() => subs, [key]);
-}
-
 // the permission answers' rows and the judge cards, where each was raised. Kept while no card comes, goes or moves,
 // so a judge changing state redraws its card alone, not the timeline
 function useTimelineMarks(
@@ -356,7 +347,7 @@ export function RenderedView({
             </>
         );
     }, [foot, working]);
-    const subagents = useStableSubagents(agent.id);
+    const subagents = useAtomValue(subagentsByIdAtom)[agent.id];
     const rowOf = useEntryRowView(agent, entries);
     const pin = usePinnedPrompt(scrollRef, entries, ctx, rowOf);
     const composerRef = useRef<AgentComposerHandle>(null);
