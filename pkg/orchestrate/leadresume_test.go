@@ -72,7 +72,6 @@ func TestResumeInterruptedLeadsLeavesOtherRunsAlone(t *testing.T) {
 		// a lead that exits before submitting is MarkInterruptedRuns's to fail
 		"no plan submitted": func(r *waveobj.Run) { r.DagORef = "" },
 		"a dag's task run":  func(r *waveobj.Run) { r.Mode = jarvis.RunMode_Quick },
-		"no session":        func(r *waveobj.Run) { r.SessionId = "" },
 		"finished":          func(r *waveobj.Run) { r.Status = jarvis.RunStatus_Done },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -94,12 +93,91 @@ func TestResumeInterruptedLeadsLeavesALeadThatStillRuns(t *testing.T) {
 	}
 }
 
-// A lead that cannot be resumed stays what it was before this pass existed: dead at its first wake.
-func TestResumeInterruptedLeadsRecordsNothingWhenTheRestartFails(t *testing.T) {
-	f := newInterruptedLead(t, nil, errors.New("the worker's tab is gone"))
-	ResumeInterruptedLeads(context.Background())
-	if len(f.resumes) != 1 || len(f.fake.rows) != 0 {
-		t.Fatalf("want one attempt and no row, got %+v and %v", f.resumes, f.fake.rows)
+// A boot ends with every lead either running or said to be down, and none said to be coming back that nothing is
+// bringing back: the relaunch a down lead was waiting for died with the app.
+func TestABootSettlesWhetherALeadIsDown(t *testing.T) {
+	stored := func(state string, returning bool) *waveobj.RunLeadDown {
+		return &waveobj.RunLeadDown{Ts: 5, State: state, Reason: "stopped", Returning: returning}
+	}
+	noTab := func(r *waveobj.Run) { r.Phases[0].WorkerOrefs = nil }
+	for _, tc := range []struct {
+		name       string
+		autonomous bool
+		mutate     func(*waveobj.Run)
+		resumeErr  error
+		down       *waveobj.RunLeadDown // Ts 0: the boot's own time
+		relaunches int
+		newRow     bool // its stop is news: the run did not say it was down before
+	}{
+		{"resumed", false, func(r *waveobj.Run) { r.LeadDown = stored(jarvis.LeadDown_Exited, true) }, nil, nil, 0, false},
+		{"its resume fails", false, nil, errors.New("the worker's tab is gone"), &waveobj.RunLeadDown{State: jarvis.LeadDown_Exited}, 0, true},
+		{"it has no session to resume", false, func(r *waveobj.Run) { r.SessionId = "" }, nil, &waveobj.RunLeadDown{State: jarvis.LeadDown_Exited}, 0, true},
+		{"a silent one's resume fails", false, func(r *waveobj.Run) { r.LeadDown = stored(jarvis.LeadDown_Silent, false) }, errors.New("gone"), &waveobj.RunLeadDown{State: jarvis.LeadDown_Exited}, 0, false},
+		{"its relaunch was cut off", false, func(r *waveobj.Run) { noTab(r); r.LeadDown = stored(jarvis.LeadDown_Exited, true) }, nil, stored(jarvis.LeadDown_Exited, false), 0, false},
+		{"an autonomous one's relaunch was cut off", true, func(r *waveobj.Run) { noTab(r); r.LeadDown = stored(jarvis.LeadDown_Exited, true) }, nil, stored(jarvis.LeadDown_Exited, true), 1, false},
+		{"its run already failed", true, func(r *waveobj.Run) {
+			next, _ := jarvis.FailPhase(*r, 0, 2)
+			*r = next
+			r.LeadDown = stored(jarvis.LeadDown_Exited, true)
+		}, nil, stored(jarvis.LeadDown_Exited, false), 0, false},
+		{"no lead started yet", true, noTab, nil, nil, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newInterruptedLead(t, nil, tc.resumeErr)
+			ctx := context.Background()
+			f.fake.state = exitedLead
+			// the store is shared, and an earlier case's run is relaunched at this boot too
+			stubRelaunch(t, func() error { return nil })
+			relaunches := 0
+			relaunchLeadFn = func(_ context.Context, _, runId string) error {
+				if runId == f.run.ID {
+					relaunches++
+				}
+				return nil
+			}
+			gone := workerControllerGone
+			workerControllerGone = func(ctx context.Context, r *waveobj.Run) bool { return RunTabID(r) != "" && gone(ctx, r) }
+			g, err := NewTaskGroup(f.run.ID, f.channelId, "g", 1, false, []waveobj.TaskNode{{ID: "t-0", Label: "a"}}, 1, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.Autonomous = tc.autonomous
+			if err := wstore.AppendDag(ctx, &g); err != nil {
+				t.Fatal(err)
+			}
+			if err := wstore.UpdateRun(ctx, f.channelId, f.run.ID, func(r *waveobj.Run) error {
+				r.DagORef = g.OID
+				if tc.mutate != nil {
+					tc.mutate(r)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			ResumeInterruptedLeads(ctx)
+			waitStages(t)
+
+			got := leadDownOf(t, &g)
+			if (got == nil) != (tc.down == nil) {
+				t.Fatalf("leaddown = %+v, want %+v", got, tc.down)
+			}
+			if got != nil {
+				wantTs := tc.down.Ts
+				if wantTs == 0 {
+					wantTs = f.fake.now
+				}
+				if got.State != tc.down.State || got.Returning != tc.down.Returning || got.Ts != wantTs {
+					t.Fatalf("leaddown = %+v, want %+v at %d", got, tc.down, wantTs)
+				}
+			}
+			if relaunches != tc.relaunches {
+				t.Fatalf("relaunches = %d, want %d", relaunches, tc.relaunches)
+			}
+			if n := f.fake.countKind(waveobj.RunEventKindLeadWakeFailed); (n == 1) != tc.newRow {
+				t.Fatalf("lead-wake-failed rows = %d, want one only for a stop the run had not recorded", n)
+			}
+		})
 	}
 }
 

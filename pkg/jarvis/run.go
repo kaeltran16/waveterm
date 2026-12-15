@@ -32,6 +32,18 @@ func RunWorking(status string) bool {
 	return false
 }
 
+// RunOver reports a run that is done or cancelled.
+func RunOver(status string) bool {
+	return status == RunStatus_Done || status == RunStatus_Cancelled
+}
+
+// RunLeadDown states: why a run's lead takes no wakes.
+const (
+	LeadDown_Exited     = "exited"     // its process is gone
+	LeadDown_Silent     = "silent"     // its process runs but it answered no wake
+	LeadDown_NotStarted = "notstarted" // it could not be started
+)
+
 // Phase states.
 const (
 	PhaseState_Pending = "pending"
@@ -153,8 +165,12 @@ func NewRun(goal, workspaceId, projectPath string, principles waveobj.PrincipleL
 }
 
 // SetRunStatus is the only way to write a stored run's Status, so StatusTs cannot drift from it. Writing the
-// status a run already has keeps the time it entered it.
+// status a run already has keeps the time it entered it. A run that is over has no lead to bring back, so LeadDown goes
+// in the same write.
 func SetRunStatus(r *waveobj.Run, status string, ts int64) {
+	if RunOver(status) {
+		r.LeadDown = nil
+	}
 	if r.Status == status {
 		return
 	}

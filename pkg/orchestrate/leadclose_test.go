@@ -354,3 +354,57 @@ func TestCloseOrchestratorLeadOnExitClosesTheLeadPastGoneAndFailingChildTabs(t *
 		t.Fatalf("closed=%v deleted %v stopped %v, want the failing child deleted and the lead stopped", ok, *deleted, *stopped)
 	}
 }
+
+// a done quick run's worker sits at its prompt with its tab open, so a completion never cuts its last turn; the tab goes
+// with its process. A run still going keeps it for Resume, and a judge session's is the shell layer's to close.
+func TestAFinishedQuickRunsTabClosesWithItsProcess(t *testing.T) {
+	tests := []struct {
+		name         string
+		mutate       func(*waveobj.Run)
+		alive        bool
+		atCompletion int // deletes by the completion
+		atExit       int // deletes once the worker's exit is heard too
+	}{
+		{"done, its worker at its prompt", func(r *waveobj.Run) { r.Status = jarvis.RunStatus_Done }, true, 0, 1},
+		{"done, its worker already gone", func(r *waveobj.Run) { r.Status = jarvis.RunStatus_Done }, false, 1, 2},
+		{"unfinished", func(*waveobj.Run) {}, false, 0, 0},
+		{"a judge session", func(r *waveobj.Run) {
+			r.Status, r.StageRole = jarvis.RunStatus_Done, jarvis.UsageRole_MiniJudge
+		}, false, 0, 0},
+		{"a dag's task run", func(r *waveobj.Run) { r.Status, r.DagORef = jarvis.RunStatus_Done, "dag-1" }, false, 0, 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, channelId, stored, _ := newLeadExitRun(t, func(r *waveobj.Run) {
+				tabID := uuid.NewString()
+				if err := wstore.DBInsert(context.Background(), &waveobj.Tab{OID: tabID, BlockIds: []string{uuid.NewString()}, Meta: waveobj.MetaMapType{}}); err != nil {
+					t.Fatal(err)
+				}
+				r.Mode, r.Phases[0].WorkerOrefs = jarvis.RunMode_Quick, []string{"tab:" + tabID}
+				tc.mutate(r)
+			})
+			status := ""
+			if tc.alive {
+				status = blockcontroller.Status_Running
+			}
+			stubBlockShellStatus(t, status)
+			deleted := stubTabDeletes(t, "")
+			run, err := wstore.GetRun(ctx, channelId, stored.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			CloseFinishedQuickWorker(ctx, run)
+			if len(*deleted) != tc.atCompletion {
+				t.Fatalf("the completion deleted %v, want %d tabs", *deleted, tc.atCompletion)
+			}
+			// the exit hook runs before the block reads exited
+			if err := HandleRunWorkerExit(ctx, "tab:"+RunTabID(run), jarvis.WorkerExit{}); err != nil {
+				t.Fatal(err)
+			}
+			if len(*deleted) != tc.atExit {
+				t.Fatalf("deleted %v after the exit, want %d tabs", *deleted, tc.atExit)
+			}
+		})
+	}
+}

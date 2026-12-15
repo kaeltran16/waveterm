@@ -141,6 +141,7 @@ var ResumeRunWorker = func(ctx context.Context, tabORef, runtime, sessionId, nud
 // prompt is handled by EnsureClaudeDirTrusted (see claudetrust.go). The tab itself is OpenAgentTab's.
 
 type RunWorkerOptions struct {
+	// KeepOnExit keeps the tab when the process exits (KeepsTabOnExit).
 	KeepOnExit bool
 	// SessionId, when set, is passed as --session-id so the worker's transcript is named by it.
 	SessionId string
@@ -218,8 +219,7 @@ var EngineToolEnv = map[string]string{"pnpm_config_verify_deps_before_run": "fal
 // what to do, so the context hook leaves it out of arc:brainstorm, which asks in the terminal, and the Arc primer.
 const RunAgentEnv = "ARC_RUN_AGENT"
 
-// makeWorkerBlockMeta builds the block meta for a run worker. keepOnExit is true for
-// orchestrator leads, whose tab must outlive the lead process while DAG children run.
+// makeWorkerBlockMeta builds the block meta for a run worker. keepOnExit is KeepsTabOnExit's.
 func makeWorkerBlockMeta(spec RunWorkerSpec, cwd string, keepOnExit bool) waveobj.MetaMapType {
 	// non-nil even when empty: a missing agent:baseargs reads as "launched before resume support"
 	baseArgs := spec.BaseArgs
@@ -485,6 +485,13 @@ func runLabel(goal string) string {
 	return strings.TrimRight(cut, " ,;:") + "…"
 }
 
+// KeepsTabOnExit reports a run whose agent's tab outlives its process: a lead's, while its dag's children run, and a
+// quick run's worker's, so one that stops unfinished is resumed where it was. A judge or check session (StageRole) is
+// over when it exits.
+func KeepsTabOnExit(run *waveobj.Run) bool {
+	return run.Mode == RunMode_Orchestrator || (run.Mode == RunMode_Quick && run.StageRole == "")
+}
+
 // SpawnedWorker is one worker EnsureWorkers launched: its tab oref and the session id its transcript is
 // named by.
 type SpawnedWorker struct {
@@ -512,7 +519,7 @@ func EnsureWorkers(ctx context.Context, run *waveobj.Run, cap runroute.Capabilit
 		}
 		// without a session id the evidence seal can only guess the transcript from the worker's cwd, where
 		// another agent's session may be newer
-		opts := RunWorkerOptions{KeepOnExit: run.Mode == RunMode_Orchestrator, SessionId: uuid.NewString(), RunId: run.ID}
+		opts := RunWorkerOptions{KeepOnExit: KeepsTabOnExit(run), SessionId: uuid.NewString(), RunId: run.ID}
 		if run.Mode == RunMode_Orchestrator || len(workerPrompt) > maxInlinePromptBytes {
 			// named after its run: its ai-title would come from its first prompt, which on a plan run is a wake,
 			// and for a prompt too long for a command line is the pointer to the file holding it

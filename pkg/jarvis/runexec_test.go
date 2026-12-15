@@ -176,7 +176,9 @@ func TestMakeWorkerBlockMeta_OrchestratorKeepsOnExit(t *testing.T) {
 	}
 }
 
-func TestEnsureWorkersPassesKeepOnExitOnlyForOrchestrator(t *testing.T) {
+// a lead's tab outlives it while its dag runs, and a quick worker's while its run is unfinished; a judge or check
+// session and a stored pipeline run's worker close on exit
+func TestEnsureWorkersKeepsTheTabOfARunsOwnAgent(t *testing.T) {
 	old := SpawnRunWorker
 	defer func() { SpawnRunWorker = old }()
 
@@ -194,13 +196,18 @@ func TestEnsureWorkersPassesKeepOnExitOnlyForOrchestrator(t *testing.T) {
 	if _, err := EnsureWorkers(context.Background(), &orch, cap, "project", ""); err != nil {
 		t.Fatal(err)
 	}
-	pipe := NewRun("quick", "ws", "/p", nil, RunMode_Quick, QuickPlaybook(), 1)
-	if _, err := EnsureWorkers(context.Background(), &pipe, cap, "project", ""); err != nil {
-		t.Fatal(err)
+	quick := NewRun("quick", "ws", "/p", nil, RunMode_Quick, QuickPlaybook(), 1)
+	judge := NewRun("judge", "ws", "/p", nil, RunMode_Quick, QuickPlaybook(), 1)
+	judge.StageRole = UsageRole_MiniJudge
+	pipe := NewRun("pipeline", "ws", "/p", nil, RunMode_Pipeline, QuickPlaybook(), 1)
+	for _, run := range []*waveobj.Run{&quick, &judge, &pipe} {
+		if _, err := EnsureWorkers(context.Background(), run, cap, "project", ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 
-	if len(got) != 2 || !got[0].KeepOnExit || got[1].KeepOnExit {
-		t.Fatalf("worker options = %+v", got)
+	if len(got) != 4 || !got[0].KeepOnExit || !got[1].KeepOnExit || got[2].KeepOnExit || got[3].KeepOnExit {
+		t.Fatalf("worker options = %+v, want the lead's and the quick worker's tabs kept", got)
 	}
 	// a lead runs writing-plans and is typed /compact, so it keeps its MCP servers and slash commands
 	for _, opts := range got {

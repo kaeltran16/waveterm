@@ -10,16 +10,16 @@ func TestClassifyFailure(t *testing.T) {
 	}{
 		{"context window exceeded", 1, FailureKindContextWindow},
 		{"request timed out after 300s", 1, FailureKindTimeout},
-		{"out of scope for this task", 1, FailureKindUnknown},
+		{"out of scope for this task", 1, FailureKindWorkerExit},
 		{"test failed: TestFoo", 1, FailureKindTestFailed},
 		{"2 of 5 checks not passing", 1, FailureKindTestFailed},
 		// passing test output on a failed outcome must not read as a test failure
-		{"ran tests: 12 passed", 1, FailureKindUnknown},
+		{"ran tests: 12 passed", 1, FailureKindWorkerExit},
 		{"tool call errored: invalid input schema", 2, FailureKindToolError},
 		{"mcp tool returned an error", 2, FailureKindToolError},
-		{"mcp server initialized before process exit", 1, FailureKindUnknown},
-		{"assert calls=2, got calls=3", 1, FailureKindUnknown},
-		{"", 1, FailureKindUnknown},
+		{"mcp server initialized before process exit", 1, FailureKindWorkerExit},
+		{"assert calls=2, got calls=3", 1, FailureKindWorkerExit},
+		{"", 1, FailureKindWorkerExit},
 	}
 	for _, tc := range cases {
 		if got := classifyFailure(tc.summary, tc.exit); got != tc.want {
@@ -35,7 +35,7 @@ func TestRetryDecision(t *testing.T) {
 	if retryDecision(FailureKindToolError, 1) {
 		t.Fatal("second consecutive tool failure must block")
 	}
-	for _, kind := range []string{FailureKindContextWindow, FailureKindTimeout, FailureKindTestFailed, FailureKindUnknown} {
+	for _, kind := range []string{FailureKindContextWindow, FailureKindTimeout, FailureKindTestFailed} {
 		if retryDecision(kind, 0) {
 			t.Fatalf("%s must block on its first failure", kind)
 		}

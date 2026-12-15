@@ -220,3 +220,39 @@ func TestLifecycleAppendFailureNeverFailsEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// a killed worker's exit fails its task outside a tick, so the row the timeline shows for it is the exit's to write;
+// a failure the classifier knows keeps its kind, and one the engine retries is a task-retried row instead
+func TestWorkerExitEmitsTaskFailed(t *testing.T) {
+	for _, tc := range []struct{ name, summary, kind string }{
+		{"killed mid-work", "editing average.go", FailureKindWorkerExit},
+		{"a recognised failure", "request timed out", FailureKindTimeout},
+		{"retried by the engine", "tool call errored", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newChildOutcomeHarness(t, 1)
+			childRunID := h.loadDag(t).Tasks[0].RunID
+			if err := HandleChildOutcome(h.ctx, h.workers[0], jarvis.OutcomeData{Status: "failed", Summary: tc.summary, ExitCode: 1}); err != nil {
+				t.Fatal(err)
+			}
+			var rows []map[string]any
+			for _, ev := range lifecycleEvents(t, h.channel, h.runID) {
+				if ev.Kind == waveobj.RunEventKindTaskFailed {
+					rows = append(rows, eventDetail(t, []waveobj.RunEvent{ev}, ev.Kind))
+				}
+			}
+			if tc.kind == "" {
+				if len(rows) != 0 {
+					t.Fatalf("a retried failure is not a failed task, got %+v", rows)
+				}
+				return
+			}
+			if task := h.loadDag(t).Tasks[0]; task.State != TaskState_Failed || task.LastFailureKind != tc.kind || task.Attempts != 1 {
+				t.Fatalf("task = %+v, want failed as %s on its first attempt", task, tc.kind)
+			}
+			if len(rows) != 1 || rows[0]["taskid"] != "t-0" || rows[0]["runid"] != childRunID || rows[0]["lastfailurekind"] != tc.kind || rows[0]["attempts"] != float64(1) {
+				t.Fatalf("want one task-failed row with the kind, got %+v", rows)
+			}
+		})
+	}
+}
