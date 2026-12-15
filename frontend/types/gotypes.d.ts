@@ -2757,6 +2757,7 @@ declare global {
         events?: EffortEvent[];
         jira?: EffortJira;
         autonomy?: EffortAutonomy;
+        keptbranch?: EffortKeptBranch;
         createdts: number;
         updatedts: number;
     };
@@ -2789,6 +2790,9 @@ declare global {
         merge?: RunLand;
         acked?: boolean;
         startedts?: number;
+        stoppedts?: number;
+        nocommits?: boolean;
+        gatewait?: EffortGateWait;
         standing?: EffortStanding;
         reportdata?: EffortReport;
     };
@@ -2862,6 +2866,15 @@ declare global {
         session?: string;
     };
 
+    // waveobj.EffortGateWait
+    type EffortGateWait = {
+        resource: string;
+        project: string;
+        role: string;
+        own?: boolean;
+        ts: number;
+    };
+
     // waveobj.EffortJira
     type EffortJira = {
         summary: string;
@@ -2882,6 +2895,14 @@ declare global {
         from: string;
         movedto?: string;
         moveerror?: string;
+    };
+
+    // waveobj.EffortKeptBranch
+    type EffortKeptBranch = {
+        branch: string;
+        worktree?: string;
+        keptts: number;
+        merge?: RunLand;
     };
 
     // wshrpc.EffortLastNote
@@ -3146,6 +3167,7 @@ declare global {
         unverified?: string;
         waiting?: boolean;
         judged?: boolean;
+        held?: string;
     };
 
     // waveobj.FinalShot
@@ -3183,6 +3205,7 @@ declare global {
         shots?: FinalShot[];
         shotsmanifest?: boolean;
         endreview?: FinalEndReview;
+        held?: string;
     };
 
     // wconfig.FullConfigType
