@@ -25,7 +25,8 @@ const (
 	RoleWorker   = "worker"
 	RoleReviewer = "reviewer"
 	// RoleLead is a session that lives as long as its run and mostly waits: a goal run's lead, a design-first run's
-	// design session. Its claim reserves cores only while it starts, and its close records under its own key.
+	// design session. Its start is not checked against free cores, its claim reserves cores only while it starts, and
+	// its close records under its own key.
 	RoleLead = "lead"
 )
 
@@ -290,8 +291,8 @@ func holdLocked(tag Tag, s Shortfall) {
 	})
 }
 
-// TryAdmit admits r if free memory and free cores cover its estimates now, and never blocks. A refusal marks r's Tag
-// held.
+// TryAdmit admits r if free memory and free cores (free memory alone for a lead) cover its estimates now, and never
+// blocks. A refusal marks r's Tag held.
 func TryAdmit(r Request) (*Claim, bool) {
 	c, _ := TryAdmitOrWhy(r)
 	return c, c != nil
@@ -311,9 +312,14 @@ func TryAdmitOnce(r Request) (*Claim, *Shortfall) {
 func tryAdmit(r Request, hold bool) (*Claim, *Shortfall) {
 	// outside book.mu: the store has its own lock and may read the file
 	need, needMc := Estimate(r.Key), EstimateMillicores(r.Key)
+	checkMc := needMc
+	if r.Tag.Role == RoleLead {
+		// it mostly waits, so refusing its start over a CPU spike protects almost nothing
+		checkMc = 0
+	}
 	book.mu.Lock()
 	defer book.mu.Unlock()
-	s, ok := fitsLocked(need, needMc)
+	s, ok := fitsLocked(need, checkMc)
 	if !ok {
 		if hold {
 			holdLocked(r.Tag, s)

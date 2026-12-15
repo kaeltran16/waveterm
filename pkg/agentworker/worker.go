@@ -7,6 +7,7 @@ package agentworker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -56,10 +57,10 @@ func SetNoticeOwed(ctx context.Context, blockId string, owed bool) error {
 }
 
 // Admit asks the gate for a session started in cwd as role (memgate.RoleWorker for an agent's worker,
-// memgate.RoleLead for a lead), without waiting: a refusal is an error that names the short resource (memory, or cpu
-// when only cores are short), how much of it is free, what the session needs and who holds memory, and leaves no
-// claim. It is sized on the same learned peaks and cores as a run's session of that role in the same project, and
-// the loop may pause it.
+// memgate.RoleLead for a lead, which is never refused on cores), without waiting: a refusal is an error that names the
+// short resource (memory, or cpu when only cores are short), how much of it is free, what the session needs and, for
+// memory, who holds it, and leaves no claim. It is sized on the same learned peaks and cores as a run's session of
+// that role in the same project, and the loop may pause it.
 func Admit(cwd, tabId, role string) (*memgate.Claim, error) {
 	return admit(cwd, memgate.Tag{Role: role, TabId: tabId})
 }
@@ -82,22 +83,29 @@ func admit(cwd string, tag memgate.Tag) (*memgate.Claim, error) {
 }
 
 func shortError(s *memgate.Shortfall, role string) error {
-	var b strings.Builder
 	if s.Resource == memgate.ResourceCPU {
-		need := strings.TrimSuffix(fmt.Sprintf("%.1f", float64(s.NeedMillicores)/1000), ".0")
-		fmt.Fprintf(&b, "cpu is busy: %.1f cores free, the %s needs %s", float64(s.FreeMillicores)/1000, role, need)
-	} else {
-		fmt.Fprintf(&b, "memory is short: %s free, the %s needs %s", gigabytes(s.Free), role, gigabytes(s.Need))
+		// the holders are listed by memory, so naming them would blame sessions that may use no cpu
+		need := strings.TrimSuffix(needFigure(float64(s.NeedMillicores)/1000), ".0")
+		return fmt.Errorf("cpu is busy: %.1f cores free, the %s needs %s", float64(s.FreeMillicores)/1000, role, need)
 	}
+	short := fmt.Sprintf("memory is short: %s free, the %s needs %s GB", gigabytes(s.Free), role, needFigure(float64(s.Need)/(1<<30)))
 	if len(s.Holders) == 0 {
-		return fmt.Errorf("%s", b.String())
+		return errors.New(short)
 	}
 	holders := make([]string, len(s.Holders))
 	for i, h := range s.Holders {
 		holders[i] = fmt.Sprintf("%s (%s)", holderName(h.Tag), gigabytes(h.Use))
 	}
-	fmt.Fprintf(&b, "; held by %s", strings.Join(holders, ", "))
-	return fmt.Errorf("%s", b.String())
+	return fmt.Errorf("%s; held by %s", short, strings.Join(holders, ", "))
+}
+
+// needFigure words a need to one decimal, never as 0.0 when there is one: a refusal that needs nothing reads as a bug.
+func needFigure(n float64) string {
+	s := fmt.Sprintf("%.1f", n)
+	if s == "0.0" && n > 0 {
+		return "under 0.1"
+	}
+	return s
 }
 
 func holderName(t memgate.Tag) string {

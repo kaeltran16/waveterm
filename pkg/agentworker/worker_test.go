@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/baseds"
 	"github.com/wavetermdev/waveterm/pkg/memgate"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wps"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -113,25 +114,46 @@ func TestAdmitSizesAndTagsByRole(t *testing.T) {
 	}
 }
 
-func TestAdmitCPURefusalNamesCPUAndRole(t *testing.T) {
-	isolateGate(t)
-	t.Cleanup(memgate.SetCoresForTest(1))
-	cwd := t.TempDir()
-	holder, err := Admit(cwd, "tab-held", memgate.RoleWorker)
-	if err != nil {
-		t.Fatalf("an empty book must admit: %v", err)
-	}
-	t.Cleanup(holder.Release)
-	for _, role := range []string{memgate.RoleWorker, memgate.RoleLead} {
-		_, err := Admit(cwd, "tab-new", role)
-		if err == nil {
-			t.Fatalf("want a %s refusal: the one core is reserved by a worker", role)
-		}
-		for _, want := range []string{"cpu is busy: 0.0 cores free, the " + role + " needs 1;", "worker tab-held"} {
-			if !strings.Contains(err.Error(), want) {
-				t.Errorf("%s refusal %q does not name %q", role, err, want)
+// beside a starting worker that reserves the machine's one core and 3.5 GB
+func TestAdmitOnShortCoresOrMemory(t *testing.T) {
+	const unlimited = ^uint64(0)
+	for _, tc := range []struct {
+		name       string
+		role       string
+		free       uint64
+		peak       uint64 // learned, 0 = the role's default
+		millicores uint64 // learned, 0 = the role's default
+		want       string // the whole refusal; "" = admitted
+	}{
+		{"worker, cores short", memgate.RoleWorker, unlimited, 0, 0, "cpu is busy: 0.0 cores free, the worker needs 1"},
+		{"worker that needs little, cores short", memgate.RoleWorker, unlimited, 0, 40, "cpu is busy: 0.0 cores free, the worker needs under 0.1"},
+		{"lead, cores short", memgate.RoleLead, unlimited, 0, 0, ""},
+		{"lead that needs little, memory short", memgate.RoleLead, 0, 20 << 20, 0, "memory is short: 0.0 GB free, the lead needs under 0.1 GB; held by worker tab-held (3.5 GB)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setFree := isolateGate(t)
+			t.Cleanup(memgate.SetCoresForTest(1))
+			holder, err := Admit(t.TempDir(), "tab-held", memgate.RoleWorker)
+			if err != nil {
+				t.Fatalf("an empty book must admit: %v", err)
 			}
-		}
+			t.Cleanup(holder.Release)
+			setFree(tc.free)
+			cwd := t.TempDir()
+			key := memgate.Key{Project: orchestrate.MemProjectKey(cwd), Role: tc.role}
+			memgate.Record(key, tc.peak)
+			memgate.RecordMillicores(key, tc.millicores)
+
+			claim, err := Admit(cwd, "tab-new", tc.role)
+			t.Cleanup(claim.Release)
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("refusal %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

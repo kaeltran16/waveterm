@@ -200,26 +200,41 @@ func TestRefusalNamesAnUnreadHolderByItsEstimate(t *testing.T) {
 	}
 }
 
-func TestTryAdmitOrWhyAdmitsAsTryAdmitDoes(t *testing.T) {
+func TestTryAdmitOrWhyAdmitsOrNamesTheShortResource(t *testing.T) {
 	tests := []struct {
 		name    string
+		role    string
 		free    uint64
+		cores   int // 0 = unlimited
 		holders int
+		short   string // "" = admitted
 	}{
-		{"room beside a claim", 20 * gib, 1},
-		{"empty book on little memory", mib, 0},
+		{"room beside a claim", RoleWorker, 20 * gib, 0, 1, ""},
+		{"empty book on little memory", RoleWorker, mib, 0, 0, ""},
+		{"worker on short cores", RoleWorker, 64 * gib, 1, 1, ResourceCPU},
+		{"lead on short cores", RoleLead, 64 * gib, 1, 1, ""},
+		{"lead on short cores and memory", RoleLead, 4 * gib, 1, 1, ResourceMemory},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			newGate(t, tt.free)
+			if tt.cores > 0 {
+				readCores(t, tt.cores)
+			}
 			for i := range tt.holders {
 				defer Admit(req("", string(rune('a'+i)))).Release()
 			}
-			c, why := TryAdmitOrWhy(req("", "z"))
-			if c == nil || why != nil {
-				t.Fatalf("claim %v shortfall %v, want admitted", c, why)
+			c, why := TryAdmitOrWhy(Request{Key: Key{Role: tt.role}, Tag: Tag{TaskId: "z", Role: tt.role}})
+			defer c.Release()
+			if tt.short == "" {
+				if c == nil || why != nil {
+					t.Fatalf("claim %v shortfall %+v, want admitted", c, why)
+				}
+				return
 			}
-			c.Release()
+			if c != nil || why == nil || why.Resource != tt.short {
+				t.Fatalf("claim %v shortfall %+v, want refused on %s", c, why, tt.short)
+			}
 		})
 	}
 }
