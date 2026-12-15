@@ -761,6 +761,23 @@ func TestRelaunchLeadDisarmsTheReplacedLeadTab(t *testing.T) {
 	}
 }
 
+// failLeadGoneRun fails the run's one phase, and nothing but a new lead can finish it
+func TestRelaunchLeadTakesUpARunFailedForItsGoneLead(t *testing.T) {
+	f := newRelaunchFixture(t)
+	if err := failLeadGoneRun(f.ctx, f.channel, f.ownerID, "lead-tab"); err != nil {
+		t.Fatal(err)
+	}
+	if jarvis.RunningPhaseIndex(*f.owner(t)) >= 0 {
+		t.Fatal("the fixture's run must be failed")
+	}
+	if err := RelaunchLead(f.ctx, f.channel, f.ownerID); err != nil {
+		t.Fatal(err)
+	}
+	if run := f.owner(t); run.Status != jarvis.RunStatus_Executing || jarvis.RunningPhaseIndex(*run) != 0 || RunTabID(run) != "new-tab" {
+		t.Fatalf("want the run executing under the new lead, got %s %+v", run.Status, run.Phases)
+	}
+}
+
 func TestRelaunchLeadResumesWakes(t *testing.T) {
 	f := newRelaunchFixture(t)
 	wakes.lock.Lock()

@@ -783,9 +783,9 @@ func TestAFailedFinalWriteStopsTheSessionsItStarted(t *testing.T) {
 			_, err := takeFinalTreeLocked(f.ctx, f.ctx, f.dagID, owner, res)
 			return err
 		}, 2},
-		{"recording the commands starts the verifier", func(f *mergeFixture, owner *waveobj.Run, res finalResult) error {
+		{"recording the commands of a stage that took no tree starts both", func(f *mergeFixture, owner *waveobj.Run, res finalResult) error {
 			return recordFinalLocked(f.ctx, f.ctx, f.dagID, owner, res)
-		}, 1},
+		}, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

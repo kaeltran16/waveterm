@@ -459,6 +459,23 @@ func TestLandKeepsUncommittedEdits(t *testing.T) {
 			t.Fatalf("base.txt = %q, want the edit byte-identical", got)
 		}
 	})
+	t.Run("an edit to the plan the base already held keeps the plan", func(t *testing.T) {
+		f, _ := landFixture(t)
+		if err := wstore.UpdateDag(f.ctx, f.dagID, func(g *waveobj.TaskGroup) error {
+			g.PlanPath = "base.txt"
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(f.project, "base.txt"), "the human's edit\n")
+
+		if land := f.landRun(t, false); land.State != LandState_Landed {
+			t.Fatalf("land = %+v, want landed", land)
+		}
+		if got := readFile(t, filepath.Join(f.project, "base.txt")); got != "the human's edit\n" {
+			t.Fatalf("base.txt = %q, want the edit intact", got)
+		}
+	})
 	t.Run("an edit to an unrelated file lands around it", func(t *testing.T) {
 		f, tree := landFixture(t)
 		commitOnBranch(t, tree, "wrapup.txt", "wrap-up\n")

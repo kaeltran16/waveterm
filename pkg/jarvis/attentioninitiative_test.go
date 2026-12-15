@@ -207,6 +207,10 @@ func TestInitiativeGitFacts(t *testing.T) {
 	syncDate := []string{"GIT_COMMITTER_DATE=2026-03-01T10:00:00Z"}
 	gitCmdEnv(t, wt, syncDate, "merge", "--no-ff", "-m", "sync", "main")
 
+	// origin is behind the local main the branch lands into
+	gitCmd(t, main, "update-ref", "refs/remotes/origin/main", "main~1")
+	gitCmd(t, main, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+
 	// a --no-ff merge of a run's branch into the initiative branch is not a sync with main
 	gitCmd(t, wt, "checkout", "-b", "wave/run1")
 	write(wt, "run.txt", "r\n")

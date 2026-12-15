@@ -251,7 +251,10 @@ func stubTabDeletes(t *testing.T, failTab string) *[]string {
 	oldDelete := deleteTab
 	restoreAfterStages(t, func() { deleteTab = oldDelete })
 	var deleted []string
-	deleteTab = func(_ context.Context, _, tabId string, _ bool) (string, error) {
+	deleteTab = func(_ context.Context, _, tabId string, recursive bool) (string, error) {
+		if recursive {
+			t.Errorf("tab %s deleted recursively, which closes the window of a workspace it empties", tabId)
+		}
 		deleted = append(deleted, tabId)
 		if tabId == failTab {
 			return "", errors.New("boom")

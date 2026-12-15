@@ -356,6 +356,7 @@ func sampleWorkerCPU(t *waveobj.TaskNode, r workerReading) cpuVerdict {
 // the task was running or stalled then, the only states whose worker is read beyond its transcript's mtime.
 type workerReading struct {
 	runID          string
+	readTs         int64 // when the reading began: the clocks run to it, not to the tick's, which can wait long on the lock
 	live           bool
 	activity       int64
 	tracked        bool
@@ -398,7 +399,7 @@ func probeWorkers(ctx context.Context, dagID string) map[string]workerReading {
 }
 
 func readWorker(ctx context.Context, channelId string, t *waveobj.TaskNode, run *waveobj.Run) workerReading {
-	r := workerReading{runID: t.RunID}
+	r := workerReading{runID: t.RunID, readTs: time.Now().UnixMilli()}
 	r.activity, r.tracked = lastActivityForRun(run)
 	if t.State != TaskState_Running && t.State != TaskState_Stalled {
 		return r
@@ -575,6 +576,12 @@ func workerAsking(ctx context.Context, run *waveobj.Run) bool {
 // read executing for 17 hours with nobody told. A run whose Approvals go to the human is left to the human, who can
 // still relaunch its lead. A lead idle at its prompt is alive, so a run waiting on one is never touched.
 func failRunIfLeadGone(ctx context.Context, dagID string) {
+	// an action at work on a task has stopped its worker and not started the next: that reads as nothing running, and
+	// the action ticks when it is done
+	if !taskActions.TryLock(dagID) {
+		return
+	}
+	defer taskActions.Unlock(dagID)
 	g, err := wstore.GetDag(ctx, dagID)
 	if err != nil || g.Status == DagStatus_Done || g.Status == DagStatus_Cancelled {
 		return

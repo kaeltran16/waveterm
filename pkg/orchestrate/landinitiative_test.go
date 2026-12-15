@@ -5,6 +5,7 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,7 +74,7 @@ func (f *initFixture) landedQuickRun(t *testing.T, completedTs int64) {
 
 func (f *initFixture) land(t *testing.T) *waveobj.RunLand {
 	t.Helper()
-	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch)
+	land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestLandInitiativeHoldsOnTheCheckout(t *testing.T) {
 
 func TestLandInitiativeRefusesABranchNoRunLandedOn(t *testing.T) {
 	f := newInitFixture(t)
-	if land, err := LandInitiative(f.ctx, "Coupon codes", f.branch); err == nil {
+	if land, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return nil }); err == nil {
 		t.Fatalf("land = %+v, want a refusal", land)
 	}
 	if !branchExists(f.project, f.branch) {
@@ -190,5 +191,25 @@ func TestLandInitiativeMergesABranchOnlyQuickRunsLandedOn(t *testing.T) {
 	}
 	if got := gitCmd(t, f.project, "rev-parse", "main^2"); got != tip {
 		t.Fatalf("main's merged parent %s, want the branch tip %s", got, tip)
+	}
+}
+
+// a merge whose outcome could not be saved keeps the branch, so the retry finds it merged instead of finding nothing
+func TestLandInitiativeRetriesAMergeThatWasNotSaved(t *testing.T) {
+	f := newInitFixture(t)
+	f.landedRun(t, "true", 1)
+	if _, err := LandInitiative(f.ctx, "Coupon codes", f.branch, func(*waveobj.RunLand) error { return errors.New("disk full") }); err == nil {
+		t.Fatal("a land that was not saved must report it")
+	}
+	merged := gitCmd(t, f.project, "rev-parse", "main")
+
+	if land := f.land(t); land.State != LandState_Landed || land.Commit != merged {
+		t.Fatalf("land = %+v, want landed at the first merge %s", land, merged)
+	}
+	if got := gitCmd(t, f.project, "rev-parse", "main"); got != merged {
+		t.Fatalf("the retry moved main from %s to %s", merged, got)
+	}
+	if branchExists(f.project, f.branch) {
+		t.Fatal("the initiative branch is still there after the saved land")
 	}
 }

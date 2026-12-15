@@ -429,12 +429,14 @@ func planReviewPrompt(g *waveobj.TaskGroup, tree string) string {
 const (
 	lightPackFileLines = 1000
 	lightPackLines     = 5000
+	lightPackFileBytes = 128 * 1024 // past any source file at the line cap: a minified bundle's lines are huge
 )
 
 // lightPackNewFile marks a Files-line path that is not in the tree yet; lightPackCut, with the lines left out and
 // the path, ends a file the caps cut.
 const (
 	lightPackNewFile = "(new: it does not exist yet)"
+	lightPackNotText = "(not shown: binary, or lines too long to read here)"
 	lightPackCut     = "[%d more lines left out: read the rest of %s from the tree]"
 )
 
@@ -487,7 +489,8 @@ func writeLightDesign(b *strings.Builder, g *waveobj.TaskGroup, tree string) {
 }
 
 // writeLightFiles writes each path's content from tree, at most lightPackFileLines lines a file and budget lines in
-// all; past a cap the path is named with how much was left out. A path not in the tree is listed as new.
+// all; past a cap the path is named with how much was left out. A path not in the tree is listed as new, and one that
+// is not readable text only named: a NUL in the prompt keeps the reviewer from starting at all.
 func writeLightFiles(b *strings.Builder, tree string, paths []string, budget int) {
 	if len(paths) == 0 {
 		b.WriteString("(none)\n")
@@ -505,10 +508,14 @@ func writeLightFiles(b *strings.Builder, tree string, paths []string, budget int
 		}
 		lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 		keep := min(len(lines), lightPackFileLines, max(budget, 0))
+		text := strings.Join(lines[:keep], "\n")
+		if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) || len(text) > lightPackFileBytes {
+			fmt.Fprintf(b, "--- %s %s\n", p, lightPackNotText)
+			continue
+		}
 		fmt.Fprintf(b, "--- %s\n", p)
-		for _, l := range lines[:keep] {
-			b.WriteString(l)
-			b.WriteByte('\n')
+		if keep > 0 {
+			b.WriteString(text + "\n")
 		}
 		budget -= keep
 		if keep < len(lines) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -515,13 +516,14 @@ func startLead(ctx context.Context, channelId, runId, wake string) error {
 // dag is mid-flight and given what the dead lead missed, not the run's first prompt: a lead that thinks it
 // is starting over re-dispatches work. A lead whose process still runs is not replaced: one given up on
 // is taken back and woken with what it missed, and any other is refused. A failed spawn leaves the lead
-// marked dead, so its judgment keeps going to the human.
+// marked dead, so its judgment keeps going to the human. A run failed because its lead was gone (failLeadGoneRun) goes
+// back to running with the new lead: nothing else can finish it.
 func RelaunchLead(ctx context.Context, channelId, runId string) error {
 	run, err := wstore.GetRun(ctx, channelId, runId)
 	if err != nil {
 		return fmt.Errorf("loading run: %w", err)
 	}
-	if run.DagORef == "" || jarvis.RunningPhaseIndex(*run) < 0 {
+	if run.DagORef == "" || (jarvis.RunningPhaseIndex(*run) < 0 && leadGonePhase(run) < 0) {
 		return fmt.Errorf("run %s has no running plan to hand to a lead", runId)
 	}
 	if leadStateFn(ctx, channelId, runId).Alive {
@@ -542,6 +544,16 @@ func RelaunchLead(ctx context.Context, channelId, runId string) error {
 	}
 	wakes.endRelaunch(ctx, channelId, runId, wake, err)
 	return err
+}
+
+// leadGonePhase is the orchestrate phase a lead that was gone left failed, -1 when the run has none to take up again.
+func leadGonePhase(run *waveobj.Run) int {
+	if run.Status == jarvis.RunStatus_Cancelled {
+		return -1
+	}
+	return slices.IndexFunc(run.Phases, func(p waveobj.RunPhase) bool {
+		return p.Kind == jarvis.PhaseKind_Orchestrate && p.State == jarvis.PhaseState_Failed
+	})
 }
 
 func (w *waker) beginRelaunch(channelId, runId string) ([]string, error) {
@@ -585,7 +597,8 @@ func replacementLeadWake(missed []string) string {
 	return b.String()
 }
 
-// clearLeadTab drops the run's stale lead tab oref, leaving the tab itself for the human to read. The tab's
+// clearLeadTab drops the run's stale lead tab oref, leaving the tab itself for the human to read, and puts a phase its
+// loss failed back to running. The tab's
 // block is disarmed first: the terminal's resync recreates any engine block of a run that is still going, so
 // opening the tab to read it would start the dead lead's session beside its replacement. A failed disarm
 // changes nothing, so the relaunch can be retried.
@@ -609,6 +622,13 @@ func clearLeadTab(ctx context.Context, run *waveobj.Run, channelId, runId string
 				}
 			}
 			r.Phases[i].WorkerOrefs = kept
+		}
+		if i := leadGonePhase(r); i >= 0 && jarvis.RunningPhaseIndex(*r) < 0 {
+			next, err := jarvis.ResumePhase(*r, i)
+			if err != nil {
+				return err
+			}
+			*r = next
 		}
 		return nil
 	})

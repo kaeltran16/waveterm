@@ -20,9 +20,10 @@ import (
 // deleteTab is deleteLeadTab's side effect, a seam so a test needs no live workspace.
 var deleteTab = wcore.DeleteTab
 
-// deleteLeadTab is the tab-deletion seam. Var so tests can stub it without a live workspace.
+// deleteLeadTab is the tab-deletion seam. Var so tests can stub it without a live workspace. Not recursive: an
+// emptied workspace keeps its window.
 var deleteLeadTab = func(ctx context.Context, workspaceId, tabId string) error {
-	_, err := deleteTab(ctx, workspaceId, tabId, true)
+	_, err := deleteTab(ctx, workspaceId, tabId, false)
 	return err
 }
 

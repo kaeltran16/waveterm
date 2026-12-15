@@ -736,6 +736,8 @@ func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing initiatives: %w", err)
 	}
+	gitCtx, cancel := context.WithTimeout(ctx, initiativeGitTimeout)
+	defer cancel()
 	var out []AttentionInitiative
 	for _, e := range efforts {
 		a := e.Autonomy
@@ -744,9 +746,7 @@ func gatherInitiatives(ctx context.Context) ([]AttentionInitiative, error) {
 		}
 		ini := AttentionInitiative{Effort: e}
 		if a.State == waveobj.EffortAuto_Review && (a.Merge == nil || a.Merge.State != landStateHeld) && a.Worktree != "" && a.Branch != "" {
-			gitCtx, cancel := context.WithTimeout(ctx, initiativeGitTimeout)
 			ini.Git = initiativeGitFacts(gitCtx, a)
-			cancel()
 		}
 		out = append(out, ini)
 	}

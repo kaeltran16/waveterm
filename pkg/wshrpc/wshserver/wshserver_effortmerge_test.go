@@ -28,12 +28,12 @@ func mergeInitiative(t *testing.T, state string, land *waveobj.RunLand) (string,
 	cleanupEffort(t, e.OID)
 	calls := 0
 	orig := landInitiative
-	landInitiative = func(_ context.Context, title, branch string) (*waveobj.RunLand, error) {
+	landInitiative = func(_ context.Context, title, branch string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 		calls++
 		if title != "Coupon codes" || branch != "wave/init-abcd1234" {
 			t.Errorf("landed %q titled %q, want the initiative's branch and title", branch, title)
 		}
-		return land, nil
+		return land, save(land)
 	}
 	t.Cleanup(func() { landInitiative = orig })
 	return e.OID, &calls

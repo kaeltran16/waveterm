@@ -245,6 +245,16 @@ func TestLightPackCutsAtItsCaps(t *testing.T) {
 			t.Fatalf("the cut must name the path and what was left out:\n%s", got[len(got)-300:])
 		}
 	})
+	t.Run("a file that is not readable text", func(t *testing.T) {
+		tree := t.TempDir()
+		writeTreeFile(t, tree, "icon.png", "PNG\x00\x01")
+		writeTreeFile(t, tree, "bundle.js", strings.Repeat("x", lightPackFileBytes+1))
+		var b strings.Builder
+		writeLightFiles(&b, tree, []string{"icon.png", "bundle.js"}, lightPackLines)
+		if got, want := b.String(), "--- icon.png "+lightPackNotText+"\n--- bundle.js "+lightPackNotText+"\n"; got != want {
+			t.Fatalf("got %q, want each file only named", got[:min(len(got), 200)])
+		}
+	})
 	t.Run("the pack's budget", func(t *testing.T) {
 		tree := t.TempDir()
 		writeTreeFile(t, tree, "a.go", numbered(30))

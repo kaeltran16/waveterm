@@ -405,3 +405,44 @@ func TestTheVerifierBriefTellsAnAmendedPlanFromAnAccept(t *testing.T) {
 		t.Fatalf("an amended plan's brief carries the findings and differs from an accept's:\n%s", amended)
 	}
 }
+
+// a stage that could not take its tree still gets its end review once its commands passed
+func TestAStageThatTookNoTreeStartsItsEndReviewAfterTheCommands(t *testing.T) {
+	useVerifier(t)
+	captureSpawns(t)
+	newFakeLead(t)
+	f := fastTrackFixture(t, passVerify, "", "")
+	owner, err := wstore.GetRun(f.ctx, f.channel, f.ownerID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := finalTree(f.ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+		cur.Final = &waveobj.FinalStage{State: FinalState_Checking, Round: 1, StartedTs: time.Now().UnixMilli()}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := WithDagMutation(f.dagID, func() error {
+		return recordFinalLocked(f.ctx, f.ctx, f.dagID, owner, finalResult{round: 1, tree: tree, commit: gitCmd(t, tree, "rev-parse", "HEAD")})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if er := f.dag(t).Final.EndReview; er == nil || er.RunID == "" {
+		t.Fatalf("end review = %+v, want one started", er)
+	}
+}
+
+// the killed wake says to write no fix plan, which would drop what the end review found
+func TestAFailedEndReviewMakesAKilledStageAFixRound(t *testing.T) {
+	for state, wantKilled := range map[string]bool{EndReviewState_Failed: false, EndReviewState_Passed: true} {
+		f := &waveobj.FinalStage{Detail: "Verify was killed", Killed: true, EndReview: &waveobj.FinalEndReview{State: state, Text: "x.go:3 is wrong"}}
+		applyEndReview(f)
+		if f.Killed != wantKilled {
+			t.Errorf("end review %s: killed = %v, want %v", state, f.Killed, wantKilled)
+		}
+	}
+}

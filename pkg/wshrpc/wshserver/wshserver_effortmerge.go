@@ -40,22 +40,21 @@ func (ws *WshServer) EffortMergeCommand(ctx context.Context, data wshrpc.Command
 	}
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestrate.LandTimeout)
 	defer cancel()
-	land, err := landInitiative(lctx, e.Title, a.Branch)
-	if err != nil {
-		return nil, err
-	}
-	if err := effortstore.Update(lctx, oid, func(cur *waveobj.Effort) error {
-		if cur.Autonomy == nil || cur.Autonomy.State != waveobj.EffortAuto_Review {
-			return fmt.Errorf("initiative %s left review while it merged", oid)
+	return landInitiative(lctx, e.Title, a.Branch, func(land *waveobj.RunLand) error {
+		err := effortstore.Update(lctx, oid, func(cur *waveobj.Effort) error {
+			if cur.Autonomy == nil || cur.Autonomy.State != waveobj.EffortAuto_Review {
+				return fmt.Errorf("initiative %s left review while it merged", oid)
+			}
+			cur.Autonomy.Merge = land
+			if land.State != orchestrate.LandState_Landed {
+				return nil
+			}
+			cur.Autonomy.State = waveobj.EffortAuto_Done
+			return jarvis.ApplyEffortOps(cur, []wshrpc.EffortOp{{Op: "setStatus", Status: "done"}}, "its branch merged into main", time.Now().UnixMilli())
+		})
+		if err != nil {
+			return fmt.Errorf("saving the merge of initiative %s: %w", oid, err)
 		}
-		cur.Autonomy.Merge = land
-		if land.State != orchestrate.LandState_Landed {
-			return nil
-		}
-		cur.Autonomy.State = waveobj.EffortAuto_Done
-		return jarvis.ApplyEffortOps(cur, []wshrpc.EffortOp{{Op: "setStatus", Status: "done"}}, "its branch merged into main", time.Now().UnixMilli())
-	}); err != nil {
-		return nil, fmt.Errorf("saving the merge of initiative %s: %w", oid, err)
-	}
-	return land, nil
+		return nil
+	})
 }

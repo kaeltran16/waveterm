@@ -37,7 +37,9 @@ const (
 	landStateHeld = "held"
 )
 
-const initiativeGitTimeout = 5 * time.Second
+// initiativeGitTimeout bounds the git reads of every review card together, well inside GetAttention's 5s rpc budget: past
+// it the cards show no facts, where the rpc timing out would drop the whole list.
+const initiativeGitTimeout = 2 * time.Second
 
 // InitiativeGit is what the review card reads off the initiative's branch: its own changes against main, and
 // when main was last merged into it (0 when never).
@@ -155,6 +157,8 @@ func initiativeGitFacts(ctx context.Context, a *waveobj.EffortAutonomy) Initiati
 	if err != nil || mainRef == "" {
 		return InitiativeGit{}
 	}
+	// the branch lands into the local one (orchestrate.InitiativeBase), which can be ahead of origin's
+	mainRef = strings.TrimPrefix(mainRef, "origin/")
 	var facts InitiativeGit
 	if numstat, err := gitOut(ctx, a.Worktree, "diff", "--numstat", mainRef+"..."+a.Branch); err == nil {
 		for _, f := range parseNumstatStatus(numstat, "") {
@@ -174,12 +178,19 @@ func lastSyncWithMain(ctx context.Context, cwd, mainRef, branch string) int64 {
 	if err != nil {
 		return 0
 	}
+	// every commit of the branch not in main, so a parent it lacks is in main: one call, where asking git per merge
+	// launched a process for each run that landed
+	own, err := gitOut(ctx, cwd, "rev-list", mainRef+".."+branch)
+	if err != nil {
+		return 0
+	}
+	notInMain := map[string]bool{}
+	for _, commit := range strings.Fields(own) {
+		notInMain[commit] = true
+	}
 	for _, line := range strings.Split(out, "\n") {
 		cols := strings.Fields(line)
-		if len(cols) < 3 {
-			continue
-		}
-		if _, err := gitOut(ctx, cwd, "merge-base", "--is-ancestor", cols[2], mainRef); err != nil {
+		if len(cols) < 3 || notInMain[cols[2]] {
 			continue
 		}
 		secs, err := strconv.ParseInt(cols[0], 10, 64)

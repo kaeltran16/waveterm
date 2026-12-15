@@ -185,6 +185,7 @@ type branchLand struct {
 	rerun string             // a failed re-run's lead-in: why Check and Verify ran again
 	retry string             // what lands it again once a hold is cleared
 	pre   *landReading       // the caller's reading before the claim, nil when the land reads it itself
+	keep  bool               // a landed branch and its tree stay, for a caller that saves the land before it removes them
 }
 
 // landReading is a land retry's reading of the checkout before it lands: each is git launches, and the land would
@@ -221,7 +222,9 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 	if commit := read.merged; commit != "" {
 		// no branch means mergedCommit read EndCommit, which the evidence seal uses instead of the tip
 		tip, _ := WorktreeHeadCommit(ctx, run.ProjectPath, run.ID)
-		removeLandedTree(ctx, run.ProjectPath, run.ID)
+		if !b.keep {
+			removeLandedTree(ctx, run.ProjectPath, run.ID)
+		}
 		return &waveobj.RunLand{State: LandState_Landed, Commit: commit, Tip: tip}
 	}
 	if b.hold != "" {
@@ -270,14 +273,21 @@ func landBranch(ctx context.Context, b *branchLand) *waveobj.RunLand {
 	if note := movedBaseNote(ctx, run, pre, checkedBase); note != "" {
 		land.Notes = append(land.Notes, note)
 	}
-	removeLandedTree(ctx, project, run.ID)
+	if !b.keep {
+		removeLandedTree(ctx, project, run.ID)
+	}
 	return land
 }
 
 // mergeShipped merges branch into the checkout as one --no-ff commit titled title that also deletes plans: a plan
 // is deleted once it ships, and deleting it in the merge spares the run a wrap-up commit undoing its snapshot.
-// A refused step leaves the checkout mid-merge, for mergeRefusal to abort.
+// A plan with unstaged edits in the checkout stays: one the branch left unchanged passes the land's overlap check, and
+// deleting it would lose edits git never held. A refused step leaves the checkout mid-merge, for mergeRefusal to abort.
 func mergeShipped(ctx context.Context, project, branch, title string, plans []string) error {
+	plans, err := withoutUnstagedEdits(ctx, project, plans)
+	if err != nil {
+		return err
+	}
 	if len(plans) == 0 {
 		_, err := git(ctx, project, "merge", "--no-ff", "-m", title, branch)
 		return err
@@ -286,8 +296,7 @@ func mergeShipped(ctx context.Context, project, branch, title string, plans []st
 		return err
 	}
 	// the paths are repo-relative and the project can be a subfolder of its repository; a plan the merge does
-	// not hold, such as one already deleted, is not an error. -f because the merge staged them, and it refuses
-	// to start over local edits, so nothing of the checkout's own is lost
+	// not hold, such as one already deleted, is not an error. -f because the merge staged them
 	args := []string{"rm", "-q", "-f", "--ignore-unmatch", "--"}
 	for _, p := range plans {
 		args = append(args, ":(top)"+filepath.ToSlash(p))
@@ -295,8 +304,23 @@ func mergeShipped(ctx context.Context, project, branch, title string, plans []st
 	if _, err := git(ctx, project, args...); err != nil {
 		return err
 	}
-	_, err := git(ctx, project, "commit", "-m", title)
+	_, err = git(ctx, project, "commit", "-m", title)
 	return err
+}
+
+// withoutUnstagedEdits is the paths, repo-relative, that have no unstaged edits in the checkout.
+func withoutUnstagedEdits(ctx context.Context, project string, paths []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	out, err := git(ctx, project, "diff", "--name-only", "--no-renames", "-z")
+	if err != nil {
+		return nil, fmt.Errorf("listing the checkout's unstaged edits: %w", err)
+	}
+	edited := strings.Split(out, "\x00")
+	return slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
+		return slices.Contains(edited, filepath.ToSlash(p))
+	}), nil
 }
 
 // shippedPlans are the repo-relative paths of g's plan and its fix rounds' plans, each committed on the run's

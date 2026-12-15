@@ -19,8 +19,10 @@ const initiativeRetry = "Merge on the initiative's card"
 // LandInitiative merges an initiative's branch (wave/init-<oid8>) into the project's default branch through the
 // run land: the same holds, re-run of Check and Verify, --no-ff merge and refusal reasons, then the branch's tree
 // and the branch are removed. Check and Verify are those of the newest planned run that landed on the branch, none
-// when only quick runs landed on it; a branch no run landed on is refused. title names the merge commit.
-func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand, error) {
+// when only quick runs landed on it; a branch no run landed on is refused. title names the merge commit. save records
+// the outcome, and the tree and branch go only after it: a retry of a land that was not saved reads the branch to find
+// it already merged.
+func LandInitiative(ctx context.Context, title, branch string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 	key, ok := strings.CutPrefix(branch, "wave/")
 	if !ok || key == "" {
 		return nil, fmt.Errorf("%q is not an initiative branch", branch)
@@ -58,14 +60,22 @@ func LandInitiative(ctx context.Context, title, branch string) (*waveobj.RunLand
 	if err != nil {
 		return nil, fmt.Errorf("finding where %s forked from %s: %w", branch, base, err)
 	}
-	return landBranch(ctx, &branchLand{
+	land := landBranch(ctx, &branchLand{
 		run: &waveobj.Run{ID: key, Goal: title, ProjectPath: project, LandPath: laneTree(ctx, project, key),
 			BaseBranch: base, BaseCommit: fork},
 		// no Final commit: Check and Verify always re-run on the whole initiative
 		g:     &waveobj.TaskGroup{OID: key, Title: title, Check: check, Verify: verify},
 		what:  branch,
 		retry: initiativeRetry,
-	}), nil
+		keep:  true,
+	})
+	if err := save(land); err != nil {
+		return nil, err
+	}
+	if land.State == LandState_Landed {
+		removeLandedTree(ctx, project, key)
+	}
+	return land, nil
 }
 
 // newestLandedRuns is the last run to land on branch, and the last with a plan (a quick run has none); each is nil

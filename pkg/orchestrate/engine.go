@@ -587,7 +587,7 @@ func scheduleLocked(ctx context.Context, dagID string, retried map[string]bool, 
 	// notices a headless child that stopped progressing). A stalled task whose worker works again goes back to
 	// running (revived); one whose child later completes still derives done (DeriveTaskStates).
 	now := time.Now().UnixMilli()
-	observeWorkers(ctx, g, runs, readings, now, &afterCommit)
+	observeWorkers(ctx, g, runs, readings, &afterCommit)
 	phases.mark("observe")
 	// review: apply verdicts, replace a reviewer that ended without one, spawn the missing ones. Before the
 	// task-done accounting below, so a pass is counted done in the tick that applied it.
@@ -798,10 +798,11 @@ func loadTaskRuns(ctx context.Context, g *waveobj.TaskGroup) (map[string]*waveob
 }
 
 // observeWorkers applies each task's worker reading (probeWorkers): its activity, CPU, told lines and progress, and
-// stalls it when it has gone quiet. It reads nothing itself, so the dag lock waits on no process, block or transcript.
+// stalls it when it has gone quiet. It reads nothing itself, so the dag lock waits on no process, block or transcript,
+// and it judges each worker as of its reading.
 // A task with no reading, or one read for an earlier attempt, is left for the next tick. The events it finds wait in
 // afterCommit for the dag's commit.
-func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, readings map[string]workerReading, now int64, afterCommit *[]func()) {
+func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*waveobj.Run, readings map[string]workerReading, afterCommit *[]func()) {
 	for i := range g.Tasks {
 		t := &g.Tasks[i]
 		if t.RunID == "" {
@@ -812,6 +813,7 @@ func observeWorkers(ctx context.Context, g *waveobj.TaskGroup, runs map[string]*
 		if !ok || r.runID != t.RunID || (observed && !r.live) {
 			continue
 		}
+		now := r.readTs
 		// a reboot leaves the child run running and its transcript frozen, with nothing to relaunch the worker,
 		// and so does an exit the hook lost: waiting out StallThreshold only delays the retry
 		if t.State == TaskState_Running && r.controllerGone && r.stillOpen {

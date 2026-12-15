@@ -627,6 +627,8 @@ func recordFinalLocked(ctx, spawnCtx context.Context, dagID string, owner *waveo
 		finishFinal(ctx, g, false, &afterCommit)
 	case !res.onStage:
 		f.State = FinalState_Verifying
+		// none yet when the stage could not take its tree (takeFinalTreeLocked): the fast track has no other review
+		startEndReview(ctx, spawnCtx, g, owner, time.Now().UnixMilli(), &afterCommit)
 		startVerifier(ctx, spawnCtx, g, owner, &afterCommit)
 	case held:
 		applyFinalVerdict(f, verdict)

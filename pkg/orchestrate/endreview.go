@@ -96,6 +96,8 @@ func applyEndReview(f *waveobj.FinalStage) {
 	er.Waiting, er.Judged = false, false
 	switch er.State {
 	case EndReviewState_Failed:
+		// these findings are real defects for a fix round, whatever killed the step beside them
+		f.Killed = false
 		block := endReviewDetail + er.Text
 		if f.Detail == "" {
 			f.Detail = block

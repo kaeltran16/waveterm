@@ -42,6 +42,9 @@ func TestCreateBranchChecksOutTheInitiativeBranchUnderTheRoot(t *testing.T) {
 	root := t.TempDir()
 	t.Cleanup(orchestrate.UseWorktreeRootForTest(root))
 	repo := commitRepo(t)
+	// the checkout is on a feature branch, whose commit must not land with the initiative
+	gitOut(t, repo, "switch", "-q", "-c", "feature-x")
+	gitOut(t, repo, "commit", "-q", "--allow-empty", "-m", "unfinished")
 	const oid = "3f81c2d4-0000-4000-8000-000000000001"
 	branch, tree, err := CreateBranch(context.Background(), repo, oid)
 	if err != nil {

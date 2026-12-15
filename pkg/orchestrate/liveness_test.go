@@ -938,6 +938,34 @@ func TestRunWithItsLeadAndWorkersGone(t *testing.T) {
 	}
 }
 
+// an action between stopping a stalled worker and starting the next leaves nothing running for a moment
+func TestLeadGoneWaitsForAnActionOnATask(t *testing.T) {
+	_, ctx, dag := seedGoneLeadRun(t, true, TaskState_Stalled, false)
+	wakes.runLocked(dag.ChannelId, dag.RunID).autoRelaunches = MaxAutoRelaunches
+	taskActions.Lock(dag.OID)
+	failRunIfLeadGone(ctx, dag.OID)
+	taskActions.Unlock(dag.OID)
+	run, err := wstore.GetRun(ctx, dag.ChannelId, dag.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jarvis.RunningPhaseIndex(*run) < 0 {
+		t.Fatalf("the run failed while an action held its task, status %s", run.Status)
+	}
+}
+
+// the tick can wait minutes on the dag lock after its reading, and a worker prompted meanwhile is working
+func TestAWorkerIsJudgedAsOfItsReading(t *testing.T) {
+	read := time.Now().Add(-2 * TurnEndedGrace).UnixMilli()
+	reading := workerReading{runID: "r", readTs: read, live: true, tracked: true, activity: read, cpuTs: read, turnEndedAt: read - 1000}
+	g := &waveobj.TaskGroup{Tasks: []waveobj.TaskNode{{ID: "t-0", RunID: "r", State: TaskState_Running}}}
+	var afterCommit []func()
+	observeWorkers(context.Background(), g, nil, map[string]workerReading{"t-0": reading}, &afterCommit)
+	if g.Tasks[0].State != TaskState_Running {
+		t.Fatalf("a worker read a second after its turn ended is %s, want running", g.Tasks[0].State)
+	}
+}
+
 // a human's relaunch after a failed automatic one gives the run back the automatic relaunches it has left
 func TestLeadGoneAfterAHumanRelaunchIsRelaunchedAgain(t *testing.T) {
 	f, ctx, dag := seedGoneLeadRun(t, true, TaskState_Stalled, false)
