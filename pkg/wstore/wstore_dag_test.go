@@ -5,6 +5,7 @@ package wstore
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -80,6 +81,52 @@ func TestCreateDagForRunReturnsExisting(t *testing.T) {
 	if created || second.OID != first.OID {
 		t.Fatalf("retry created=%v dag=%q, want false/%q", created, second.OID, first.OID)
 	}
+}
+
+func TestGetDagsByStatus(t *testing.T) {
+	ctx := context.Background()
+	channelID := uuid.NewString()
+	add := func(title, status string, updatedTs int64) string {
+		t.Helper()
+		id := uuid.NewString()
+		if err := AppendDag(ctx, &waveobj.TaskGroup{
+			OID: id, ID: id, RunID: uuid.NewString(), ChannelId: channelID, Title: title, Parallelism: 1, Status: status, UpdatedTs: updatedTs,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = DBDelete(context.Background(), waveobj.OType_Dag, id) })
+		return id
+	}
+	check := func(status string, want ...string) {
+		t.Helper()
+		got, err := GetDagsByStatus(ctx, status)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var titles []string
+		for _, dag := range got {
+			if dag.ChannelId == channelID {
+				titles = append(titles, dag.Title)
+			}
+		}
+		if !slices.Equal(titles, want) {
+			t.Fatalf("dags by status %q = %q, want %q, oldest update first", status, titles, want)
+		}
+	}
+	add("newest", "running", 3)
+	finishingID := add("finishing", "running", 1)
+	add("done", "done", 2)
+	// the same update time as "finishing": a tie keeps insert order
+	add("tied", "running", 1)
+	check("running", "finishing", "tied", "newest")
+	if err := UpdateDag(ctx, finishingID, func(dag *waveobj.TaskGroup) error {
+		dag.Status = "done"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("running", "tied", "newest")
+	check("done", "finishing", "done")
 }
 
 func TestGetDagsWithPendingCleanup(t *testing.T) {

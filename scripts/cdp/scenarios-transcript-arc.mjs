@@ -49,7 +49,9 @@ const FINAL_SHA = "3a7f1c2";
 const FINAL_SHA_LAST = "59c03d0";
 const CONFLICT_FILE = "frontend/app/view/boards/boards.tsx";
 const FAIL_LINE = "FAIL frontend/app/view/boards/boardsdraw.test.ts";
-const UNKNOWN_WAKE = "wake: the human reran the final stage of round 1; its failure was outside the code. Drop any fix plan for it.";
+// invented, never a line the engine sends: a real one gains a matcher and stops being unknown
+const UNKNOWN_WAKE_TEXT = "something the engine says now; no matcher knows this line.";
+const UNKNOWN_WAKE = `wake: ${UNKNOWN_WAKE_TEXT}`;
 const WAKE_ITEM_LINES = 3;
 // ~12 lines at the 736 px feed width
 const LONG_ITEM = Array.from({ length: 14 }, (_, i) => `t-${i + 2} landed on the lane and its suite passed after a retry of the flaky hit test.`).join(" ");
@@ -245,7 +247,7 @@ export const fixtures = {
     },
     unknownWake: {
         ctx: LEAD,
-        entries: [user(UNKNOWN_WAKE, T0), prose("Dropping the fix plan; waiting for the stage.", T0 + 5 * S)],
+        entries: [user(UNKNOWN_WAKE, T0), prose("Noted; nothing to do for it.", T0 + 5 * S)],
     },
     joinedMidTurn: {
         ctx: LEAD,
@@ -566,7 +568,7 @@ export const transcriptArc = {
             ok:
                 unknown?.kind === "wake" &&
                 JSON.stringify(unknown.parts) === JSON.stringify(["unknown"]) &&
-                hasAll(unknown.text, ["Arc woke the lead", "the human reran the final stage of round 1"]) &&
+                hasAll(unknown.text, ["Arc woke the lead", UNKNOWN_WAKE_TEXT]) &&
                 !unknown.inBubble,
             detail: JSON.stringify(unknown),
         });
