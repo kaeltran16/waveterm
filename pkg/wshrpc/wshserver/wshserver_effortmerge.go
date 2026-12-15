@@ -40,7 +40,8 @@ func (ws *WshServer) EffortMergeCommand(ctx context.Context, data wshrpc.Command
 	}
 	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orchestrate.LandTimeout)
 	defer cancel()
-	return landInitiative(lctx, e.Title, branch, func(land *waveobj.RunLand) error {
+	project := func() (string, error) { return initiativeProjectPath(e.Project) }
+	return landInitiative(lctx, e.Title, branch, project, func(land *waveobj.RunLand) error {
 		err := effortstore.Update(lctx, oid, func(cur *waveobj.Effort) error {
 			return saveMerge(cur, branch, land)
 		})

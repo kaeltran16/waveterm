@@ -5,9 +5,12 @@ package wshserver
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -28,7 +31,7 @@ func mergeInitiative(t *testing.T, state string, land *waveobj.RunLand) (string,
 	cleanupEffort(t, e.OID)
 	calls := 0
 	orig := landInitiative
-	landInitiative = func(_ context.Context, title, branch string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+	landInitiative = func(_ context.Context, title, branch string, _ func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 		calls++
 		if title != "Coupon codes" || branch != "wave/init-abcd1234" {
 			t.Errorf("landed %q titled %q, want the initiative's branch and title", branch, title)
@@ -157,14 +160,14 @@ func TestEffortMergeSettlesAfterMakeManual(t *testing.T) {
 			initiativeProjectPath = func(string) (string, error) { return c.project, nil }
 			oid, _ := mergeInitiative(t, waveobj.EffortAuto_Review, &waveobj.RunLand{State: orchestrate.LandState_Landed, Commit: "abc"})
 			land := landInitiative
-			landInitiative = func(ctx context.Context, title, branch string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+			landInitiative = func(ctx context.Context, title, branch string, project func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 				if _, err := leaveAutonomy(ctx, oid); err != nil {
 					t.Error(err)
 				}
 				if kept := mustEffort(t, oid).KeptBranch; (kept != nil) != c.wantKept {
 					t.Errorf("make manual kept %+v, want one: %v", kept, c.wantKept)
 				}
-				return land(ctx, title, branch, save)
+				return land(ctx, title, branch, project, save)
 			}
 			if _, err := (&WshServer{}).EffortMergeCommand(ctx, wshrpc.CommandEffortMergeData{EffortOID: oid}); err != nil {
 				t.Fatal(err)
@@ -184,5 +187,78 @@ func TestEffortMergeRefusesAManualInitiativeWithNoKeptBranch(t *testing.T) {
 	}
 	if _, err := (&WshServer{}).EffortMergeCommand(ctx, wshrpc.CommandEffortMergeData{EffortOID: oid}); err == nil || *calls != 0 {
 		t.Fatalf("err = %v after %d lands, want a refusal", err, *calls)
+	}
+}
+
+// a branch with only the conductor's own commits, which no run landed on, through the real land: a hold first, then
+// the merge
+func TestEffortMergeTakesABranchNoRunLandedOn(t *testing.T) {
+	ctx := context.Background()
+	for _, kept := range []bool{true, false} {
+		name := "in review"
+		if kept {
+			name = "kept"
+		}
+		t.Run(name, func(t *testing.T) {
+			e, branch, git := keptBranchEffort(t)
+			mustAct(t, handoffOn(t, e.OID, effortauto.Landing_Branch))
+			tree := mustEffort(t, e.OID).Autonomy.Worktree
+			mustAct(t, os.WriteFile(filepath.Join(tree, "own.txt"), []byte("own\n"), 0o644))
+			git("-C", tree, "add", ".")
+			git("-C", tree, "commit", "-q", "-m", "the conductor's own commit")
+			tip := git("rev-parse", branch)
+			if kept {
+				makeManual(t, e.OID)
+			} else {
+				mustAct(t, effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
+					s.Autonomy.State = waveobj.EffortAuto_Review
+					return nil
+				}))
+			}
+			merge := func() *waveobj.RunLand {
+				t.Helper()
+				land, err := (&WshServer{}).EffortMergeCommand(ctx, wshrpc.CommandEffortMergeData{EffortOID: e.OID})
+				mustAct(t, err)
+				return land
+			}
+			saved := func(s *waveobj.Effort) *waveobj.RunLand {
+				if kept {
+					return s.KeptBranch.Merge
+				}
+				return s.Autonomy.Merge
+			}
+
+			project, _ := initiativeProjectPath("")
+			mustAct(t, os.WriteFile(filepath.Join(project, "mine.txt"), []byte("mine\n"), 0o644))
+			git("add", "mine.txt")
+			const hold = "the checkout has staged changes"
+			if land := merge(); land.State != orchestrate.LandState_Held || land.Reason != hold {
+				t.Fatalf("land = %+v, want held with %q", land, hold)
+			}
+			if land := saved(mustEffort(t, e.OID)); land == nil || land.Reason != hold {
+				t.Fatalf("saved land = %+v, want the hold's reason", land)
+			}
+
+			git("rm", "-q", "-f", "mine.txt")
+			if land := merge(); land.State != orchestrate.LandState_Landed {
+				t.Fatalf("land = %+v, want landed", land)
+			}
+			if got := git("rev-parse", "main^2"); got != tip {
+				t.Fatalf("main merged %s, want the branch tip %s", got, tip)
+			}
+			if _, err := os.Stat(tree); !os.IsNotExist(err) || git("branch", "--list", branch) != "" {
+				t.Fatalf("the branch or its tree is still there: %v", err)
+			}
+			got := mustEffort(t, e.OID)
+			if !kept {
+				if got.Status != "done" || got.Autonomy.State != waveobj.EffortAuto_Done {
+					t.Fatalf("after the merge: status %s, autonomy %+v; want done", got.Status, got.Autonomy)
+				}
+				return
+			}
+			if n := len(got.Notes); got.KeptBranch != nil || got.Status == "done" || n == 0 || !strings.Contains(got.Notes[n-1].Text, branch) {
+				t.Fatalf("after the merge: kept %+v, status %s, notes %+v; want none kept, not done, the merge noted", got.KeptBranch, got.Status, got.Notes)
+			}
+		})
 	}
 }

@@ -462,7 +462,7 @@ func TestAHandoffAndAMergeExcludeEachOther(t *testing.T) {
 	var during error
 	orig := landInitiative
 	t.Cleanup(func() { landInitiative = orig })
-	landInitiative = func(_ context.Context, _, _ string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+	landInitiative = func(_ context.Context, _, _ string, _ func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 		lands++
 		land := &waveobj.RunLand{State: orchestrate.LandState_Held, Reason: "dirty"}
 		err := save(land)

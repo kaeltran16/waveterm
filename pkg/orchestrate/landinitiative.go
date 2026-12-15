@@ -20,10 +20,11 @@ const initiativeRetry = "Merge on the initiative's card"
 // LandInitiative merges an initiative's branch (wave/init-<oid8>) into the project's default branch through the
 // run land: the same holds, re-run of Check and Verify, --no-ff merge and refusal reasons, then the branch's tree
 // and the branch are removed. Check and Verify are those of the newest planned run that landed on the branch, none
-// when only quick runs landed on it; a branch no run landed on is refused. title names the merge commit. save records
-// the outcome, and the tree and branch go only after it: a retry of a land that was not saved reads the branch to find
-// it already merged.
-func LandInitiative(ctx context.Context, title, branch string, save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
+// when only quick runs or no run landed on it. The project is the newest landed run's; ownProject, the initiative's,
+// is read only when no run landed, so an initiative whose project is no longer registered still lands its runs' work.
+// title names the merge commit. save records the outcome, and the tree and branch go only after it: a retry of a land
+// that was not saved reads the branch to find it already merged.
+func LandInitiative(ctx context.Context, title, branch string, ownProject func() (string, error), save func(*waveobj.RunLand) error) (*waveobj.RunLand, error) {
 	key, ok := strings.CutPrefix(branch, "wave/")
 	if !ok || key == "" {
 		return nil, fmt.Errorf("%q is not an initiative branch", branch)
@@ -34,9 +35,6 @@ func LandInitiative(ctx context.Context, title, branch string, save func(*waveob
 	if err != nil {
 		return nil, err
 	}
-	if run == nil {
-		return nil, fmt.Errorf("no run has landed on %s, so it has nothing to merge", branch)
-	}
 	var check, verify string
 	if planned != nil {
 		g, err := wstore.GetDag(ctx, planned.DagORef)
@@ -45,11 +43,16 @@ func LandInitiative(ctx context.Context, title, branch string, save func(*waveob
 		}
 		check, verify = g.Check, g.Verify
 	}
-	ch, err := wstore.DBMustGet[*waveobj.Channel](ctx, run.ChannelOID)
-	if err != nil {
-		return nil, fmt.Errorf("loading the project of run %s: %w", run.ID, err)
+	var project string
+	if run != nil {
+		ch, err := wstore.DBMustGet[*waveobj.Channel](ctx, run.ChannelOID)
+		if err != nil {
+			return nil, fmt.Errorf("loading the project of run %s: %w", run.ID, err)
+		}
+		project = ch.ProjectPath
+	} else if project, err = ownProject(); err != nil {
+		return nil, fmt.Errorf("finding the project of %s, which no run has landed on: %w", branch, err)
 	}
-	project := ch.ProjectPath
 	if _, err := WorktreeHeadCommit(ctx, project, key); err != nil {
 		return nil, fmt.Errorf("reading %s: %w", branch, err)
 	}
