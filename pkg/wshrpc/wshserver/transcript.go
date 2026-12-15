@@ -227,6 +227,58 @@ func readTranscriptHead(path string, maxLines int) ([]string, error) {
 	return lines, nil
 }
 
+// imagePayloads are the two places a claude transcript line keeps an image: an image block's source, and the
+// copy of a tool result under toolUseResult.
+var imagePayloads = []struct{ object, payload, mime string }{
+	{`"source":{`, `"data":"`, `"media_type":"image/`},
+	{`"file":{`, `"base64":"`, `"type":"image/`},
+}
+
+// omitImageData empties the base64 image payloads in a transcript line and keeps every other byte. It scans
+// rather than parses because a screenshot line runs to MBs and is read again every few seconds. JSON quoted
+// inside a string never matches: its quotes are escaped.
+func omitImageData(line string) string {
+	for _, p := range imagePayloads {
+		line = emptyImagePayload(line, p.object, p.payload, p.mime)
+	}
+	return line
+}
+
+func emptyImagePayload(line, object, payload, mime string) string {
+	var out strings.Builder
+	kept, pos := 0, 0
+	for {
+		i := strings.Index(line[pos:], object)
+		if i < 0 {
+			break
+		}
+		pos += i + len(object)
+		// the keys read here all come before the object's first closing brace, and base64 holds none
+		end := strings.IndexByte(line[pos:], '}')
+		if end < 0 {
+			break
+		}
+		fields := line[pos : pos+end]
+		at := strings.Index(fields, payload)
+		if at < 0 || !strings.Contains(fields, mime) {
+			continue
+		}
+		start := pos + at + len(payload)
+		size := strings.IndexByte(line[start:], '"')
+		if size < 0 {
+			break
+		}
+		out.WriteString(line[kept:start])
+		kept = start + size
+		pos = kept
+	}
+	if kept == 0 {
+		return line
+	}
+	out.WriteString(line[kept:])
+	return out.String()
+}
+
 // transcriptTailer reads only the lines appended to a file since the last call.
 // It buffers a partial (non-newline-terminated) trailing line until its newline
 // arrives, and resets on truncation/rotation (size shrinks below the read offset).

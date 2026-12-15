@@ -38,6 +38,11 @@ func (ws *WshServer) GetAgentTranscriptCommand(ctx context.Context, data wshrpc.
 	if err != nil {
 		return nil, fmt.Errorf("reading agent transcript: %w", err)
 	}
+	if data.OmitImages {
+		for i, line := range lines {
+			lines[i] = omitImageData(line)
+		}
+	}
 	rtn := &wshrpc.CommandGetAgentTranscriptRtnData{Lines: lines}
 	// optional: the lines were read, so a stat lost to a race only leaves the staleness hint off
 	if info, err := os.Stat(path); err == nil {

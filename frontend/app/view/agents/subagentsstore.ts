@@ -166,7 +166,11 @@ export async function refreshSubagents(id: string, transcriptPath: string | unde
     try {
         const [subs, tr] = await Promise.all([
             readListing(transcriptPath),
-            RpcApi.GetAgentTranscriptCommand(TabRpcClient, { path: transcriptPath, maxlines: PARENT_TAIL_LINES }),
+            RpcApi.GetAgentTranscriptCommand(TabRpcClient, {
+                path: transcriptPath,
+                maxlines: PARENT_TAIL_LINES,
+                omitimages: true,
+            }),
         ]);
         if (loadSeq.get(id) !== seq) {
             return;

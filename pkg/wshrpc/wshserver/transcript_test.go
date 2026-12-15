@@ -5,6 +5,7 @@ package wshserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -699,5 +700,68 @@ func TestStreamTranscriptBacklogStartsAtTail(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no update after append")
+	}
+}
+
+func TestGetAgentTranscriptOmitImages(t *testing.T) {
+	// the base64 alphabet's symbols included, and long enough to span a read block
+	png := strings.Repeat("iVBORw0KGgo+/A", 10000) + "=="
+	// a screenshot line as Claude Code writes it, the payload once in the block and once under toolUseResult
+	screenshot := func(payload string) string {
+		return `{"type":"user","message":{"role":"user","content":[{"tool_use_id":"toolu_1","type":"tool_result","content":[` +
+			`{"type":"text","text":"a } b"},{"type":"image","source":{"type":"base64","data":"` + payload + `","media_type":"image/png"}}]}]},` +
+			`"toolUseResult":{"type":"image","file":{"base64":"` + payload + `","type":"image/png","originalSize":9,"dimensions":{"originalWidth":4}}},"uuid":"u1"}`
+	}
+	// the other key order, and two images in one line
+	pasted := func(payload string) string {
+		img := `{"type":"image","source":{"media_type":"image/jpeg","type":"base64","data":"` + payload + `"}}`
+		return `{"type":"user","message":{"content":[` + img + `,` + img + `]},"n":1.50}`
+	}
+	quoted, err := json.Marshal(screenshot("AAAA"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	same := func(line string) [2]string { return [2]string{line, line} }
+	// each line as written, then as it reads with omitimages
+	cases := [][2]string{
+		same(`{"type":"assistant","message":{"content":[{"type":"text","text":"plain \u003c <"}]},  "spaced": 1}`),
+		{screenshot(png), screenshot("")},
+		same(`{"type":"assistant","message":{"content":[{"type":"text","text":` + string(quoted) + `}]}}`),
+		same(`{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Write","input":{"content":` + string(quoted) + `}}]}}`),
+		{pasted(png), pasted("")},
+		same(`{"type":"user","message":{"content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"JVBERi0="}}]},` +
+			`"toolUseResult":{"type":"pdf","file":{"filePath":"a.pdf","base64":"JVBERi0="}}}`),
+		same(`{"type":"user","message":{"content":[{"type":"image","source":{"type":"url","url":"https://x/a.png"}}]}}`),
+		same(`{"cut":{"source":{"media_type":"image/png","data":"iVBO`),
+	}
+	var written, omitted []string
+	for _, c := range cases {
+		written = append(written, c[0])
+		omitted = append(omitted, c[1])
+	}
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	writeFile(t, path, strings.Join(written, "\n")+"\n")
+
+	for _, c := range []struct {
+		name string
+		data wshrpc.CommandGetAgentTranscriptData
+		want []string
+	}{
+		{"tail keeps images", wshrpc.CommandGetAgentTranscriptData{Path: path}, written},
+		{"tail omits images", wshrpc.CommandGetAgentTranscriptData{Path: path, OmitImages: true}, omitted},
+		{"head omits images", wshrpc.CommandGetAgentTranscriptData{Path: path, FromStart: true, OmitImages: true}, omitted},
+	} {
+		rtn, err := (&WshServer{}).GetAgentTranscriptCommand(context.Background(), c.data)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(rtn.Lines) != len(c.want) {
+			t.Fatalf("%s: got %d lines, want %d", c.name, len(rtn.Lines), len(c.want))
+		}
+		for i, got := range rtn.Lines {
+			if got != c.want[i] {
+				t.Errorf("%s: line %d = %.400q, want %.400q", c.name, i, got, c.want[i])
+			}
+		}
 	}
 }

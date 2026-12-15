@@ -1324,6 +1324,7 @@ declare global {
         path: string;
         maxlines?: number;
         fromstart?: boolean;
+        omitimages?: boolean;
     };
 
     // wshrpc.CommandGetAgentTranscriptRtnData
