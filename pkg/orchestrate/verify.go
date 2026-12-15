@@ -16,11 +16,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
-	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -637,7 +635,6 @@ func recordBatchVerifyLocked(ctx context.Context, dagID string, out batchOutcome
 			data["bisect"] = out.bisect
 		}
 		appendRunEvent(ctx, g.ChannelId, g.RunID, waveobj.RunEventKindTaskVerifyPassed, nil, data)
-		closeLandedChunks(ctx, g, id)
 	}
 	if failed == nil {
 		return nil
@@ -653,42 +650,6 @@ func recordBatchVerifyLocked(ctx context.Context, dagID string, out batchOutcome
 	appendRunEvent(ctx, g.ChannelId, g.RunID, waveobj.RunEventKindTaskVerifyFailed, nil, data)
 	PostWake(ctx, g.ChannelId, g.RunID, verifyFailedWake(out.failed, reason, verifyFailureLine(out.err)))
 	return nil
-}
-
-// closeLandedChunks marks the effort chunks of every task the merge that just passed Verify landed as done:
-// a lane lands as one squash commit recorded on its tip, and each task in it may name its own chunks. It
-// never fails the Verify or the merge, which already happened: a chunk it cannot close is logged with the
-// effort, chunk and task, and left for the human to close.
-func closeLandedChunks(ctx context.Context, g *waveobj.TaskGroup, tipID string) {
-	if g.EffortOID == "" {
-		return
-	}
-	commit := ""
-	if tip := taskByID(g, tipID); tip != nil && tip.RunID != "" {
-		if child, err := wstore.GetRun(ctx, g.ChannelId, tip.RunID); err == nil {
-			commit = child.EndCommit
-		}
-	}
-	landed := "landed"
-	if commit != "" {
-		landed += " " + commit
-	}
-	for _, id := range laneOf(g, tipID) {
-		task := taskByID(g, id)
-		if task == nil || task.State == TaskState_Skipped {
-			continue
-		}
-		for _, chunk := range task.Chunks {
-			note := fmt.Sprintf("%s (run %s, task %s)", landed, g.RunID, task.ID)
-			op := wshrpc.EffortOp{Op: "setChunkStatus", Chunk: chunk, Status: "done"}
-			err := effortstore.Update(ctx, g.EffortOID, func(e *waveobj.Effort) error {
-				return jarvis.ApplyEffortOps(e, []wshrpc.EffortOp{op}, note, time.Now().UnixMilli())
-			})
-			if err != nil {
-				log.Printf("dag %s task %s: closing chunk %q of effort %s: %v", g.OID, task.ID, chunk, g.EffortOID, err)
-			}
-		}
-	}
 }
 
 // resumeVerify restarts a batch's Verify the server lost: its tips were persisted verifying and nothing holds

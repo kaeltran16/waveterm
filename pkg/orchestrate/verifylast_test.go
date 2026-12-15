@@ -6,10 +6,13 @@ package orchestrate
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
 func TestFinalVerifyStandsInOnlyForTheLastMerge(t *testing.T) {
@@ -44,7 +47,7 @@ func TestFinalVerifyStandsInOnlyForTheLastMerge(t *testing.T) {
 
 // lastMergeFixture is a dag of two lanes with a Verify line, a chunk on each task, and t-0 landed and verified
 // while t-1 was still open. t-1 is finished: the next tick lands it as the dag's last merge.
-func lastMergeFixture(t *testing.T, verify func(dir string) error) (*mergeFixture, *planCalls, string) {
+func lastMergeFixture(t *testing.T, run func(command string) error) (*mergeFixture, *planCalls, string) {
 	t.Helper()
 	f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "first"}, {ID: "t-1", Label: "second"}})
 	f.land(t)
@@ -54,7 +57,7 @@ func lastMergeFixture(t *testing.T, verify func(dir string) error) (*mergeFixtur
 	f.taskChunks(t, "t-1", "second's")
 	f.finish(t, "t-0")
 	stubMerge(t, landedSha)
-	calls := stubPlanCommand(t, func(_ context.Context, dir, _ string) error { return verify(dir) })
+	calls := stubPlanCommand(t, func(_ context.Context, _, command string) error { return run(command) })
 	await := awaitVerify(t)
 	if err := Schedule(f.ctx, f.dagID); err != nil {
 		t.Fatal(err)
@@ -63,9 +66,7 @@ func lastMergeFixture(t *testing.T, verify func(dir string) error) (*mergeFixtur
 	if n := len(calls.in(f.landPath(t))); n != 1 || f.dag(t).Tasks[0].State != TaskState_Done {
 		t.Fatalf("setup: a merge with a task still open runs its own Verify, got %d runs and %s", n, f.dag(t).Tasks[0].State)
 	}
-	if c := chunkOf(t, f.ctx, effort, "first's"); c.Status != "done" {
-		t.Fatalf("setup: t-0's chunk closes on its own Verify, got %q", c.Status)
-	}
+	assertChunkOpen(t, f.ctx, effort, "first's", "its task merged and passed its own Verify")
 	f.finish(t, "t-1")
 	return f, calls, effort
 }
@@ -81,7 +82,7 @@ func mergedRow(lead *fakeLead, taskID string) map[string]any {
 
 func TestTheLastMergeLeavesItsVerifyToTheFinalStage(t *testing.T) {
 	lead := newFakeLead(t)
-	f, calls, effort := lastMergeFixture(t, func(string) error { return nil })
+	f, calls, _ := lastMergeFixture(t, func(string) error { return nil })
 
 	g := runFinal(t, f)
 
@@ -108,13 +109,58 @@ func TestTheLastMergeLeavesItsVerifyToTheFinalStage(t *testing.T) {
 			t.Fatalf("the last merge ran no Verify, got a %s row", kind)
 		}
 	}
-	c := chunkOf(t, f.ctx, effort, "second's")
-	want := "landed sha-1 (run " + g.RunID + ", task t-1)"
-	if c.Status != "done" || !strings.Contains(c.Notes[len(c.Notes)-1].Text, want) {
-		t.Fatalf("the last merge's chunk closes when the final Verify passes, got %q %+v", c.Status, c.Notes)
+}
+
+// a lane's merge and a final stage that passed are not the land: the branch can still be held or dropped
+func TestChunksStayOpenUntilTheRunLands(t *testing.T) {
+	newFakeLead(t)
+	const finalCmd = "final"
+	stageRan := make(chan struct{})
+	release := make(chan struct{})
+	// also on a failed assertion, or the blocked stage would hang the cleanup that waits for it
+	letGo := sync.OnceFunc(func() { close(release) })
+	defer letGo()
+	f, _, effort := lastMergeFixture(t, func(command string) error {
+		if command == finalCmd {
+			close(stageRan)
+			<-release
+		}
+		return nil
+	})
+	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+		cur.FinalCmd = finalCmd
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if g.Tasks[1].VerifyDeferred {
-		t.Fatal("the mark is cleared once the final Verify stood for the merge")
+	bothOpen := func(when string) {
+		t.Helper()
+		assertChunkOpen(t, f.ctx, effort, "first's", when)
+		assertChunkOpen(t, f.ctx, effort, "second's", when)
+	}
+	finalDone := awaitFinal(t)
+	if err := Schedule(f.ctx, f.dagID); err != nil {
+		t.Fatal(err)
+	}
+	<-stageRan
+	bothOpen("the final stage passed Verify and is still running")
+	letGo()
+	finalDone()
+	g := f.dag(t)
+	if g.Final.State != FinalState_Passed {
+		t.Fatalf("setup: the final stage passes, got %+v", g.Final)
+	}
+	bothOpen("the final stage passed and the run has not landed")
+
+	if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+		r.BaseBranch, r.Status = "main", jarvis.RunStatus_Done
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	land := f.landRun(t, false)
+	for label, task := range map[string]string{"first's": "t-0", "second's": "t-1"} {
+		assertChunkTicked(t, f.ctx, effort, label, "landed "+land.Commit+" (run "+f.ownerID+", task "+task+")")
 	}
 }
 
@@ -142,12 +188,10 @@ func TestAFailingFinalVerifyAfterASkippedOneBlocksTheRun(t *testing.T) {
 	if len(lead.sends) == 0 || lead.sends[len(lead.sends)-1] != want {
 		t.Fatalf("the lead is woken for a fix round, want %q, got %q", want, lead.sends)
 	}
-	if g.Tasks[1].State != TaskState_Done || !g.Tasks[1].VerifyDeferred {
-		t.Fatalf("the merge stays landed and still owed a Verify, got %s deferred=%v", g.Tasks[1].State, g.Tasks[1].VerifyDeferred)
+	if g.Tasks[1].State != TaskState_Done {
+		t.Fatalf("the merge stays landed, got %s", g.Tasks[1].State)
 	}
-	if c := chunkOf(t, f.ctx, effort, "second's"); c.Status != "pending" {
-		t.Fatalf("no Verify passed on the last merge, so its chunk stays open, got %q", c.Status)
-	}
+	assertChunkOpen(t, f.ctx, effort, "second's", "the final stage failed")
 
 	// the fix round's one merge is the dag's last again, and runs its own Verify as every fix-round merge does
 	failing.Store(false)
@@ -178,7 +222,5 @@ func TestAFailingFinalVerifyAfterASkippedOneBlocksTheRun(t *testing.T) {
 	if g.Final.Round != 2 || g.Final.State != FinalState_Passed {
 		t.Fatalf("round 2 passes, got %+v", g.Final)
 	}
-	if c := chunkOf(t, f.ctx, effort, "second's"); c.Status != "done" || g.Tasks[1].VerifyDeferred {
-		t.Fatalf("the chunk closes on the final Verify that passes, got %q deferred=%v", c.Status, g.Tasks[1].VerifyDeferred)
-	}
+	assertChunkOpen(t, f.ctx, effort, "second's", "the fix round passed and the run has not landed")
 }

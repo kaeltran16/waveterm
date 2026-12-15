@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
 
@@ -1085,4 +1087,197 @@ func TestABusyCheckoutHoldLandsOnceTheClaimIsFree(t *testing.T) {
 	if got := f.owner(t).Land; got == nil || got.State != LandState_Landed {
 		t.Fatalf("land = %+v, want landed once the claim was free", got)
 	}
+}
+
+// setTasks replaces the dag's tasks, each done and merged unless it carries a state.
+func (f *mergeFixture) setTasks(t *testing.T, tasks ...waveobj.TaskNode) {
+	t.Helper()
+	for i := range tasks {
+		if tasks[i].State == "" {
+			tasks[i].State, tasks[i].Merged = TaskState_Done, true
+		}
+	}
+	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+		cur.Tasks = tasks
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *mergeFixture) landedNote(commit, tasks string) string {
+	return "landed " + commit + " (run " + f.ownerID + ", " + tasks + ")"
+}
+
+func TestALandTicksTheChunksItsTasksBuilt(t *testing.T) {
+	failedFinal := &waveobj.FinalStage{State: FinalState_Failed, Round: 3, Detail: "Check failed"}
+	cases := []struct {
+		name  string
+		tasks []waveobj.TaskNode
+		final *waveobj.FinalStage // nil keeps the fixture's passed one
+		force bool
+		want  map[string]string // chunk label to the tasks its note names
+		open  []string
+	}{
+		{name: "each task's own chunk", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"one"}}, {ID: "t-1", Chunks: []string{"two"}}},
+			want: map[string]string{"one": "task t-0", "two": "task t-1"}, open: []string{"three"}},
+		{name: "one tick for a chunk two tasks name, by label and by number", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"two"}}, {ID: "t-1", Chunks: []string{"2", "two"}}},
+			want: map[string]string{"two": "tasks t-0, t-1"}},
+		{name: "a chunk a skipped task names too stays open", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"one", "two"}}, {ID: "t-1", Chunks: []string{"two"}, State: TaskState_Skipped}},
+			want: map[string]string{"one": "task t-0"}, open: []string{"two"}},
+		{name: "a finished task whose lane never merged did not land", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"one"}}, {ID: "t-1", Chunks: []string{"two"}, State: TaskState_Done}},
+			final: failedFinal, force: true, want: map[string]string{"one": "task t-0"}, open: []string{"two"}},
+		{name: "a forced land past a failed final stage", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"one"}}},
+			final: failedFinal, force: true, want: map[string]string{"one": "task t-0"}},
+		{name: "a chunk gone from the initiative costs only its own tick", tasks: []waveobj.TaskNode{{ID: "t-0", Chunks: []string{"renamed away", "one"}}},
+			want: map[string]string{"one": "task t-0"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := landFixture(t)
+			effort := f.effortFor(t, "one", "two", "three")
+			f.setTasks(t, c.tasks...)
+			if c.final != nil {
+				f.setFinal(t, c.final)
+			}
+
+			land := f.landRun(t, c.force)
+
+			if land.State != LandState_Landed {
+				t.Fatalf("land = %+v, want landed", land)
+			}
+			for label, tasks := range c.want {
+				assertChunkTicked(t, f.ctx, effort, label, f.landedNote(land.Commit, tasks))
+			}
+			for _, label := range c.open {
+				assertChunkOpen(t, f.ctx, effort, label, "the run landed")
+			}
+		})
+	}
+}
+
+// the human or the conductor can tick a chunk before the land does
+func TestALandLeavesADoneChunkAlone(t *testing.T) {
+	f, _ := landFixture(t)
+	effort := f.effortFor(t, "one")
+	f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"one"}})
+	if err := effortstore.Update(f.ctx, effort, func(e *waveobj.Effort) error {
+		return jarvis.ApplyEffortOps(e, []wshrpc.EffortOp{{Op: "setChunkStatus", Chunk: "one", Status: "done", Note: "by hand"}}, "", 1)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.landRun(t, false)
+
+	assertChunkTicked(t, f.ctx, effort, "one", "by hand")
+}
+
+func TestALandWithAnUnreadableInitiativeStillLands(t *testing.T) {
+	f, _ := landFixture(t)
+	effort := f.effortFor(t, "one")
+	f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"one"}})
+	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
+		cur.EffortOID = effort + "-gone"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if land := f.landRun(t, false); land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+}
+
+func TestAHeldLandTicksOnlyOnceARetryLands(t *testing.T) {
+	f, _ := landFixture(t)
+	effort := f.effortFor(t, "one")
+	f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"one"}})
+	writeFile(t, filepath.Join(f.project, "other.txt"), "another session's work\n")
+	gitCmd(t, f.project, "add", "other.txt")
+	if land := f.landRun(t, false); land.State != LandState_Held {
+		t.Fatalf("land = %+v, want held", land)
+	}
+	assertChunkOpen(t, f.ctx, effort, "one", "the land is held")
+
+	gitCmd(t, f.project, "commit", "-m", "another session's work")
+	retryHeldLands(f.ctx)
+	waitStages(t)
+
+	land := f.owner(t).Land
+	if land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want the retry to land", land)
+	}
+	assertChunkTicked(t, f.ctx, effort, "one", f.landedNote(land.Commit, "task t-0"))
+}
+
+func TestACancelledRunTicksNothing(t *testing.T) {
+	f, _ := landFixture(t)
+	effort := f.effortFor(t, "one")
+	f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"one"}})
+	if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+		r.Status = jarvis.RunStatus_Cancelled
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if land, err := LandRun(f.ctx, f.channel, f.ownerID, true); err == nil {
+		t.Fatalf("a cancelled run landed: %+v", land)
+	}
+	assertChunkOpen(t, f.ctx, effort, "one", "the run was cancelled")
+}
+
+// Arc can stop at any point between the merge and the save of the landed state, and a landed run never lands again
+func TestALandCutOffAfterItsMergeTicksOnce(t *testing.T) {
+	setup := func(t *testing.T) (*mergeFixture, string) {
+		f, tree := landFixture(t)
+		effort := f.effortFor(t, "one")
+		f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"one"}})
+		tip := gitCmd(t, tree, "rev-parse", "HEAD")
+		if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+			r.EndCommit = tip
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return f, effort
+	}
+	landTwice := func(t *testing.T, f *mergeFixture, effort, merge string) {
+		t.Helper()
+		for range 2 {
+			if land := f.landRun(t, false); land.State != LandState_Landed || land.Commit != merge {
+				t.Fatalf("land = %+v, want landed on the merge already made, %s", land, merge)
+			}
+			assertChunkTicked(t, f.ctx, effort, "one", f.landedNote(merge, "task t-0"))
+		}
+	}
+	t.Run("before the tick", func(t *testing.T) {
+		f, effort := setup(t)
+		gitCmd(t, f.project, "merge", "--no-ff", "-m", "the land's merge", "wave/"+f.ownerID)
+		if err := RemoveRunWorktree(f.ctx, f.project, f.ownerID); err != nil {
+			t.Fatal(err)
+		}
+		if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+			r.Land = &waveobj.RunLand{State: LandState_Pending}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		landTwice(t, f, effort, gitCmd(t, f.project, "rev-parse", "HEAD"))
+	})
+	t.Run("before the landed state was saved", func(t *testing.T) {
+		f, effort := setup(t)
+		ctx, stop := context.WithCancel(f.ctx)
+		orig := removeLandingTree
+		removeLandingTree = func(ctx context.Context, project, runID string) error {
+			err := orig(ctx, project, runID)
+			stop()
+			return err
+		}
+		restoreAfterStages(t, func() { removeLandingTree = orig })
+		if land, err := LandRun(ctx, f.channel, f.ownerID, false); err == nil {
+			t.Fatalf("setup: the landed state was saved: %+v", land)
+		}
+		merge := gitCmd(t, f.project, "rev-parse", "HEAD")
+		assertChunkTicked(t, f.ctx, effort, "one", f.landedNote(merge, "task t-0"))
+		landTwice(t, f, effort, merge)
+	})
 }

@@ -536,7 +536,7 @@ started** or **Verify passed** row for it. A failure then shows as a failed fina
 merged result"), which blocks the run and wakes the lead for a fix round as any final Verify failure does. It is
 not bisected and names no lane, because the final stage never does. A stage that ends before its Verify ran (it
 could not make its tree, Check failed, or you ended it) leaves that merge with no Verify at all: the stage's own
-failure or unverified reason says so, and the merge's chunks stay open until a later round's Verify passes.
+failure or unverified reason says so.
 
 Every other merge verifies as before:
 
@@ -1149,8 +1149,8 @@ beside all of them:
    unless Check already failed on the base at submit: then the stage goes on and reports it as unverified.
 2. **Verify**, the plan's Verify line with `ARC_VERIFY_CHANGED` unset, on the merged result (20-minute limit). A
    non-zero exit fails the stage. Each test it reports flaky in `ARC_VERIFY_FLAKY` becomes an unverified reason.
-   It is also the only Verify of the plan's last merge ([The last merge](#the-last-merge-skips-its-verify)),
-   whose chunks close when it passes.
+   It is also the only Verify of the plan's last merge ([The last merge](#the-last-merge-skips-its-verify)).
+   Passing ticks no chunk: a chunk is done when the run lands ([Who wraps up](#who-wraps-up)).
 3. **Final**, the plan's `**Final:**` command, in a POSIX shell with `ARC_FINAL_OUT` set to a fresh directory
    for its screenshots and reports (`<data dir>/final-shots/<dag>/<round>`, outside every tree). Exit 0 passes.
    Exit 3 means it could not verify, and its last output line becomes an unverified reason. Any other exit, or
@@ -1220,8 +1220,7 @@ when you want no fix round.
 **Could not verify.** In the final stage Check and Verify, like the Final command, may exit 3 when they cannot
 reach something they need, a service that is down or a tool that is not installed. The stage reads that as
 unverified, `Check `<cmd>` could not verify: <last output line>`, and goes on to the next step, instead of failing
-and handing the lead a fix round no code change could pass. A Verify that exits 3 closes none of the merges it
-stood for. At a merge point an exit 3 is still a failure.
+and handing the lead a fix round no code change could pass. At a merge point an exit 3 is still a failure.
 
 **Rerunning a failed stage.** When a stage failed on something outside the code and you fixed it, run it again
 from **Rerun final stage** (the run sheet, the Final verification pane, or the palette) or with
@@ -1425,7 +1424,7 @@ Done doesn't mean finished. The work after the last merge splits four ways:
 | Work | Whose job | On the backlog run |
 |---|---|---|
 | The run's report | **The lead's.** Its rules (`OrchestrationRules`, `leadprompt.go`) have it fix and commit what the landed tasks left behind in docs (a code defect is never a wrap-up commit: with a round left, round work goes to a round. Round work is what a worker can fix in the feature the run built or a file it changed, older issues and missing tests or scenario steps included), write the report to a file, and add each open issue as a pending chunk on the run's effort, the plan's `**Effort:**` line or else the one picked in the composer (creating one if the run has neither). Then it completes on its own with `wsh jarvis complete --report <file>`, without asking whether to. It asks you first only when a decision is needed: a failed verification or a deviation that needs your call. An unverified outcome never blocks completion. | Not written. The rules then said "write the report …, then `wsh jarvis complete`". The lead ran `complete` first, and the engine closed its tab before it could recover. The sandbox lead did the same. |
-| Closing the initiative's tracker chunks | **The engine's.** A task names its chunks with `**Chunk:**` lines after its Depends line, and the engine marks each done with the landed commit once the task's merge passes Verify (for the last merge, once the final stage's Verify passes). | The plan gave it to workers through a header line they never saw. The tracker read 3/16 with all 13 tasks landed. |
+| Closing the initiative's tracker chunks | **The engine's.** A task names its chunks with `**Chunk:**` lines after its Depends line, and when the run lands the engine marks each one done, once, with the land commit and every task that built it. A held land, a failed final stage or a cancelled run ticks nothing; a forced land ticks. A chunk that a skipped task names stays open, and one already done is left alone. A run with no landing tree ticks when its final stage ends passed or unverified. | The plan gave it to workers through a header line they never saw. The tracker read 3/16 with all 13 tasks landed. |
 | Merging the branch back | **The engine's** ([Landing back](#landing-back)); **yours** when a land is held. | The run landed on the project checkout's branch, and merging it was left to the human. |
 | Checking what the final stage could not, committing anything | **Yours.** The unverified item names what nothing checked. | Four fixes still need a live check once the branch is on `main` and running in the dev app. |
 
@@ -1477,7 +1476,7 @@ closed in `docs/open-issues.md` point here.
 
 Big efforts live as initiatives (`wsh effort`, the Brief's **Initiatives** region). A run's effort is the
 plan's `**Effort:**` line, else the effort picked in the composer, else one the goal names. A chunk closes when an agent runs
-`wsh effort chunk status <effort> "<chunk>" done --note "…"`, or when the engine lands a task that names it
+`wsh effort chunk status <effort> "<chunk>" done --note "…"`, or when the engine lands a run with a task that names it
 in a `**Chunk:**` line (see [Who wraps up](#who-wraps-up)). When a run finishes with a round left, its lead first sends the open issues
 inside the goal that a worker can fix to a round. It adds every other open issue as a pending chunk on the run's
 effort, and creates one when there is none. To show a run against a chunk, attach it:

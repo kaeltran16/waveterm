@@ -566,8 +566,7 @@ type TaskNode struct {
 	// VerifyStartedTs is when the task last moved to verifying (UnixMilli); the UI ticks elapsed from it.
 	VerifyStartedTs int64 `json:"verifystartedts,omitempty"`
 	// VerifyDeferred marks a lane tip whose merge ran no Verify of its own because it was the last to land: the
-	// final stage's Verify judges that same tree. Cleared when that Verify passes; the lane's chunks close when the
-	// run lands, not then.
+	// final stage's Verify judges that same tree.
 	VerifyDeferred bool `json:"verifydeferred,omitempty"`
 	// MergeError is why git refused this lane's squash merge, for a refusal that is not a conflict (a
 	// conflict leaves the tree mid-merge and is its own state). MergeFailures is the consecutive count
@@ -669,8 +668,8 @@ type TaskGroup struct {
 	// once in the header reaches every task instead of only whichever task happens to read the plan file.
 	Preamble string `json:"preamble,omitempty"`
 
-	// EffortOID is the effort tracker (jarvis.Plan.EffortOID) whose chunks the tasks' Chunks name. The engine
-	// marks those chunks done when the run lands, not when a task's merge passes Verify.
+	// EffortOID is the effort tracker (jarvis.Plan.EffortOID) whose chunks the tasks' Chunks name. When
+	// the run lands the engine marks those chunks done there.
 	EffortOID string `json:"effortoid,omitempty"`
 
 	// PlanPath and SpecPath are the plan a dag was submitted from and the spec it implements. A branch-landed

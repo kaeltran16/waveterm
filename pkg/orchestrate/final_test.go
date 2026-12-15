@@ -363,6 +363,58 @@ func TestANonGitDagIsUnverified(t *testing.T) {
 	}
 }
 
+// a run with no landing tree never lands, so its final stage's outcome is what ticks its chunks
+func TestTheFinalStageTicksTheChunksOfARunWithNoLand(t *testing.T) {
+	cases := []struct {
+		name   string
+		land   string
+		final  waveobj.FinalStage
+		want   string
+		ticked bool
+	}{
+		{"passed", "", waveobj.FinalStage{}, FinalState_Passed, true},
+		{"unverified", "", waveobj.FinalStage{Unverified: []string{"no tree"}}, FinalState_Unverified, true},
+		{"failed", "", waveobj.FinalStage{Detail: "Check failed"}, FinalState_Failed, false},
+		{"a run that lands waits for its land", "C:/tree", waveobj.FinalStage{}, FinalState_Passed, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			newFakeLead(t)
+			f := newMergeFixture(t, []waveobj.TaskNode{{ID: "t-0", Label: "a"}, {ID: "t-1", Label: "b"}})
+			effort := f.effortFor(t, "built", "half built")
+			f.setTasks(t, waveobj.TaskNode{ID: "t-0", Chunks: []string{"built", "half built"}},
+				waveobj.TaskNode{ID: "t-1", Chunks: []string{"half built"}, State: TaskState_Skipped})
+			if err := wstore.UpdateRun(f.ctx, f.channel, f.ownerID, func(r *waveobj.Run) error {
+				r.LandPath = c.land
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			g := f.dag(t)
+			g.Verify, g.Final = verifyCmd, &c.final
+			g.Final.State, g.Final.Round = FinalState_Verifying, 1
+			var afterCommit []func()
+
+			if err := settleFinalLocked(f.ctx, g, true, &afterCommit); err != nil {
+				t.Fatal(err)
+			}
+			for _, fn := range afterCommit {
+				fn()
+			}
+
+			if g.Final.State != c.want {
+				t.Fatalf("setup: the stage ends %s, want %s", g.Final.State, c.want)
+			}
+			assertChunkOpen(t, f.ctx, effort, "half built", "one of its tasks was skipped")
+			if !c.ticked {
+				assertChunkOpen(t, f.ctx, effort, "built", "the final stage ended "+c.want)
+				return
+			}
+			assertChunkTicked(t, f.ctx, effort, "built", "landed (run "+f.ownerID+", task t-0)")
+		})
+	}
+}
+
 func TestAFixRoundsStageKeepsItsRound(t *testing.T) {
 	f := finalFixture(t, passVerify, "", "")
 	if err := wstore.UpdateDag(f.ctx, f.dagID, func(cur *waveobj.TaskGroup) error {
