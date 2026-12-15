@@ -13,7 +13,7 @@ import { useAtomValue } from "jotai";
 import { MessageSquare, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { commentZonesAtom, type CommentZone } from "./diffcommentlayer";
+import { commentZonesAtom, DRAFT_FIELD_ID, type CommentZone } from "./diffcommentlayer";
 import { draftTitle, rangeLabel } from "./diffcommentmodel";
 import {
     activeCommentSourceAtom,
@@ -21,6 +21,10 @@ import {
     commentDraftAtom,
     commentStoreAtom,
     deleteComment,
+    disarmDraft,
+    draftFor,
+    escapeDraft,
+    typeInDraft,
     type CommentDraft,
     type PendingComment,
 } from "./diffcomments";
@@ -38,8 +42,8 @@ function closeDraft(): void {
 }
 
 function saveDraft(): void {
-    const draft = globalStore.get(commentDraftAtom);
     const source = globalStore.get(activeCommentSourceAtom);
+    const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
     if (draft == null || source == null || draft.note.trim() === "") {
         return;
     }
@@ -65,11 +69,17 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
                 saveDraft();
             } else if (e.key === "Escape") {
                 e.preventDefault();
-                closeDraft();
+                if (escapeDraft()) {
+                    closeDraft();
+                }
             }
         };
         el.addEventListener("keydown", onKey);
-        return () => el.removeEventListener("keydown", onKey);
+        return () => {
+            el.removeEventListener("keydown", onKey);
+            // a first Escape left behind by going away would let a later one drop the text without asking
+            disarmDraft();
+        };
     }, []);
 
     const title = draftTitle(draft.side, draft.start, draft.end);
@@ -77,22 +87,24 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
         <div data-diff-comment-draft className={cn(cardBox, "border-accent")}>
             <div className={cn(cardHeader, "px-[12px]")}>
                 <MessageSquare size={13} className="flex-none text-accent-soft" />
-                <label htmlFor="diff-comment-draft" className="text-[11.5px] font-semibold text-secondary">
+                <label htmlFor={DRAFT_FIELD_ID} className="text-[11.5px] font-semibold text-secondary">
                     {title}
                 </label>
             </div>
             <div className="px-[12px] pt-[10px]">
                 <textarea
-                    id="diff-comment-draft"
+                    id={DRAFT_FIELD_ID}
                     ref={ref}
                     rows={3}
                     value={draft.note}
-                    onChange={(e) => globalStore.set(commentDraftAtom, { ...draft, note: e.target.value })}
+                    onChange={(e) => typeInDraft(e.target.value)}
                     className="block w-full resize-none rounded-[6px] border border-edge-mid bg-surface px-[10px] py-[8px] text-[13px] leading-[1.5] text-ink-hi outline-2 outline-accent/35 focus:outline"
                 />
             </div>
             <div className="flex items-center gap-[8px] px-[12px] py-[10px]">
-                <span className="text-[11.5px] text-muted">Held until you send the review</span>
+                <span data-diff-comment-hint className="text-[11.5px] text-muted">
+                    {draft.escArmed ? "Esc again discards your text" : "Held until you send the review"}
+                </span>
                 <span className="flex-1" />
                 <button
                     onClick={closeDraft}
@@ -120,6 +132,7 @@ function CommentEditor({ draft }: { draft: CommentDraft }) {
 function PendingCard({ comment, sourceKey }: { comment: PendingComment; sourceKey: string }) {
     const edit = () =>
         globalStore.set(commentDraftAtom, {
+            sourceKey,
             path: comment.path,
             side: comment.side,
             start: comment.start,
@@ -224,7 +237,7 @@ export function DiffCommentZones() {
     const zones = useAtomValue(commentZonesAtom);
     const source = useAtomValue(activeCommentSourceAtom);
     const store = useAtomValue(commentStoreAtom);
-    const draft = useAtomValue(commentDraftAtom);
+    const draft = draftFor(useAtomValue(commentDraftAtom), source?.key);
     const comments = source == null ? [] : (store[source.key]?.comments ?? []);
     return (
         <>

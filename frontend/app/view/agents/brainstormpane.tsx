@@ -347,6 +347,7 @@ function Design({
                     {view === "design" ? (
                         <LineBar
                             agent={agent}
+                            path={s.path}
                             box={lineBox(f, check.kind === "pending")}
                             lock={lock}
                             carrying={pickCount(f, s.picks).picked}

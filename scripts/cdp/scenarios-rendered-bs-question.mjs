@@ -4,6 +4,8 @@
 // detail, the rank as a tag, the read with its pros and cons toggle, the dropped behind theirs); a pick sending the
 // pane's line, recorded as picked here; and the narrow column stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
 
+import { agentPage, focusAgent, makeTab } from "./agent-page-fixtures.mjs";
+
 const NAME = "rendered-bs-question";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
 const FAILED_REASON = "Arc restarted before the judge started.";
@@ -205,6 +207,12 @@ export default (kit) => {
             (r.compact
                 ? `Brainstorm ${topic} Open brainstorm Needs your input ${status}`
                 : `Brainstorm ${topic} Needs your input ${status} Open brainstorm`);
+    // the tab's judge record on the roster: the wait is drawn only while it reads
+    const judgeReads = (h, ctx, state) =>
+        h.ev(`(() => {
+            window.__cockpitRosterFixture?.patch(${JSON.stringify(ctx.agentId)}, { brainstormJudge: { state: "${state}", ts: Date.now() } });
+            return true;
+        })()`);
     const hintFor = (n) => `press 1–${n} to pick · or type your own answer below`;
 
     return [
@@ -252,6 +260,7 @@ export default (kit) => {
             });
 
             await step("Judging: the 5 approaches answerable, no Guess for me, the judge's status with its clock, and no waiting line under the card", async () => {
+                await judgeReads(h, ctx, "reading");
                 writeFile(ctx, JUDGING);
                 await drawn(h, `card?.querySelector("[data-rendered-bs-judge-status]") != null`);
                 const r = await readQ(h);
@@ -278,7 +287,9 @@ export default (kit) => {
             await step("the file rewritten to JudgePick swaps the list in the same card: each label over its own detail, Judge's pick on option 1 and the rank as a tag on the kept, the 2 dropped behind their toggle until it opens", async () => {
                 // the card node is marked, so its survival shows the list swapped inside it rather than a new card
                 await h.ev(`(() => { const c = ${CARD}; if (c) c.__rbsSame = true; return true; })()`);
+                // the file first: with the judge done and the old file, the card would leave for a poll
                 writeFile(ctx, JUDGE_PICK);
+                await judgeReads(h, ctx, "answered");
                 const swapped = await drawn(h, `card?.querySelector('[data-view-swap="judged"]') != null`);
                 const same = await h.ev(`${CARD}?.__rbsSame === true`);
                 const r = await readQ(h);
@@ -431,6 +442,61 @@ export default (kit) => {
                     r.hint === hintFor(3) &&
                     widened;
                 return [ok, { narrowed, widened, ...r }];
+            });
+
+            await step("an answer typed in the Brainstorm tab is still there after another agent and back, and after another pane tab and back", async () => {
+                const TYPED = "Queue them, but let a short one jump";
+                const FIELD = `${PANE}?.querySelector("[data-brainstorm-answer]")`;
+                const other = await makeTab(h, ctx, { label: "rbs-other", blockMeta: { view: "term", controller: null } });
+                await agentPage(
+                    h,
+                    `const D = await mod("app/view/agents/devmock.ts");
+                    const roster = globalStore.get(D.devMockAgentsAtom);
+                    const { brainstormFile, transcriptPath, ...plain } = roster[0];
+                    globalStore.set(D.devMockAgentsAtom, [...roster, { ...plain, id: ${JSON.stringify(other.tabId)}, blockId: ${JSON.stringify(other.blockId)}, name: "rbs-other" }]);
+                    const S = await mod("app/view/agents/brainstormstore.ts");
+                    S.openBrainstormAt(${JSON.stringify(ctx.agentId)}, {});
+                    S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, false);
+                    return true;`
+                );
+                const typed = await polishWaitFor(h, `${FIELD} != null`, kit.WAIT_MS);
+                await h.ev(`(() => {
+                    const el = ${FIELD};
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ${JSON.stringify(TYPED)});
+                    el.dispatchEvent(new Event("input", { bubbles: true }));
+                    return true;
+                })()`);
+                const value = () => h.ev(`${FIELD}?.value ?? null`);
+
+                await focusAgent(h, other.tabId);
+                const left = await polishWaitFor(h, `${PANE} == null`, kit.WAIT_MS);
+                await focusAgent(h, ctx.agentId);
+                await polishWaitFor(h, `${FIELD} != null`, kit.WAIT_MS);
+                await polishNap(300);
+                const afterAgent = await value();
+
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.openWorkspaceTab(${JSON.stringify(ctx.agentId)}, { kind: "session", section: "context" });
+                    return true;`
+                );
+                const away = await polishWaitFor(h, `${PANE} == null`, kit.WAIT_MS);
+                await h.ev(`document.querySelector('[data-workspace-tab="brainstorm"] [role="tab"]')?.click()`);
+                await polishWaitFor(h, `${FIELD} != null`, kit.WAIT_MS);
+                await polishNap(300);
+                const afterTab = await value();
+                await h.shot(SHOT(11, "answer-kept"));
+
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.closeWorkspaceTab(${JSON.stringify(ctx.agentId)}, "session");
+                    return true;`
+                );
+                const back = await closePaneTabs(h, ctx);
+                const ok = typed && left && afterAgent === TYPED && away && afterTab === TYPED && back;
+                return [ok, { typed, left, afterAgent, away, afterTab, back }];
             });
 
             await step("a pick sends its line: option 2 sends what the pane sends for it, recorded as picked here", async () => {

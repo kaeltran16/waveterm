@@ -1510,6 +1510,59 @@ export const diffComments = {
             );
             await h.shot("cdp-shots/diff-comments-deleted.png");
 
+            // what is typed is kept across a surface switch, and Esc asks before it drops it
+            const KEPT = "Say why the floor is there.";
+            const hintOf = () => h.ev(`${q(`${DRAFT} [data-diff-comment-hint]`)}?.textContent ?? ""`);
+            const valueIs = (v) => `${q(TEXTAREA)}?.value === ${JSON.stringify(v)}`;
+            const onThree = await plusOn(3);
+            if (onThree != null) await clickAt(onThree.plus.x, onThree.plus.mid);
+            await until(titleIs("Comment on line 3"), 3000);
+            await h.cdp("Input.insertText", { text: KEPT });
+            const keptTyped = await until(valueIs(KEPT), 3000);
+            await h.goto("cockpit");
+            const unmounted = await until(`!${q(DRAFT)}`, 5000);
+            await h.goto("files");
+            const back = await until(titleIs("Comment on line 3"), 10000);
+            const keptValue = await h.ev(`${q(TEXTAREA)}?.value ?? null`);
+            // asking for that line's comment again, as a reader does to get back into the box, used to empty it
+            await h.ev("document.activeElement?.blur?.()");
+            const againOnThree = await plusOn(3);
+            if (againOnThree != null) await clickAt(againOnThree.plus.x, againOnThree.plus.mid);
+            await sleep(400);
+            const reopened = await h.ev(
+                `JSON.stringify({ value: ${q(TEXTAREA)}?.value ?? null, focused: document.activeElement === ${q(TEXTAREA)} })`
+            );
+            await h.shot("cdp-shots/diff-comments-kept.png");
+            rec(
+                "4b. a comment typed on line 3 is still in its box after a switch to the Cockpit and back, and the + on that line goes back into it with its text",
+                onThree != null && keptTyped && unmounted && back && keptValue === KEPT && againOnThree != null && reopened === JSON.stringify({ value: KEPT, focused: true }),
+                `typed=${keptTyped} left=${unmounted} back=${back} value=${JSON.stringify(keptValue)} reopened=${reopened}`
+            );
+
+            await h.ev(`${q(TEXTAREA)}?.focus()`);
+            await key("Escape", "Escape", 27);
+            await sleep(300);
+            const escOnce = await h.ev(valueIs(KEPT));
+            const armedHint = await hintOf();
+            await h.shot("cdp-shots/diff-comments-esc-armed.png");
+            await h.cdp("Input.insertText", { text: "!" });
+            await until(valueIs(`${KEPT}!`), 3000);
+            const disarmedHint = await hintOf();
+            await key("Escape", "Escape", 27);
+            await sleep(300);
+            const escAfterTyping = await h.ev(valueIs(`${KEPT}!`));
+            await key("Escape", "Escape", 27);
+            const escTwice = await until(`!${q(DRAFT)}`, 3000);
+            rec(
+                "4c. one Esc over typed text keeps it and says a second one drops it; typing takes the first press back; a second Esc drops the comment",
+                escOnce &&
+                    armedHint === "Esc again discards your text" &&
+                    disarmedHint === "Held until you send the review" &&
+                    escAfterTyping &&
+                    escTwice,
+                `once=${escOnce} armed="${armedHint}" disarmed="${disarmedHint}" afterTyping=${escAfterTyping} twice=${escTwice}`
+            );
+
             const legacy = await openFile(LEGACY);
             const hinted = await until(`!!${q("[data-diff-split-hint]")}`, 5000);
             const hintText = await h.ev(`${q("[data-diff-split-hint]")}?.textContent ?? ""`);
@@ -1798,21 +1851,21 @@ export const diffComments = {
             );
             await h.shot("cdp-shots/diff-comments-ended.png");
 
-            // the page's own launch, with the claude block's meta recorded and swapped for a shell in ~ before it
-            // reaches wavesrv, so no agent starts; the tab it makes is closed in teardown
+            // the page's own launch, with the claude block's meta recorded and swapped for an unstarted shell in ~ before
+            // it reaches wavesrv, so no agent starts; the tab it makes is closed in teardown
             await h.ev(`(() => {
                 const c = window.TabRpcClient;
                 c.__dcOrig = c.wshRpcCall;
                 const call = c.wshRpcCall.bind(c);
                 window.__dcLaunch = { block: null, tab: null };
                 c.wshRpcCall = (command, data, opts) => {
-                    if (command === "setmeta" && data?.meta?.cmd === "claude") {
-                        window.__dcLaunch.block = data.meta;
-                        data = { ...data, meta: { view: "term", controller: "shell", "cmd:cwd": "~" } };
-                    } else if (command === "setmeta" && String(data?.oref ?? "").startsWith("tab:") && data?.meta?.["session:agent"]) {
-                        window.__dcLaunch.tab = data.oref.slice(4);
-                    }
-                    return call(command, data, opts);
+                    if (command !== "launchagenttab") return call(command, data, opts);
+                    window.__dcLaunch.block = data.blockmeta;
+                    const shell = { view: "term", controller: "shell", "cmd:cwd": "~" };
+                    return call(command, { ...data, blockmeta: shell, start: false }, opts).then((r) => {
+                        window.__dcLaunch.tab = r.tabid;
+                        return r;
+                    });
                 };
             })()`);
             await h.ev("document.activeElement?.blur?.()");

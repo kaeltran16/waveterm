@@ -9,9 +9,21 @@ import { DialogButton } from "@/app/modals/dialogbutton";
 import { ModalShell } from "@/app/modals/modalshell";
 import { formatChordString } from "@/util/keysym";
 import { cn } from "@/util/util";
+import { useAtomValue } from "jotai";
 import { X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+    clearFormDraft,
+    disarmForm,
+    escapeForm,
+    formDraftAtom,
+    formDraftKey,
+    formFields,
+    initialQuestion,
+    typeInForm,
+} from "./boarddrafts";
+import type { BoardFormRequest } from "./boardformrequest";
 import { AboutChip, RuntimeDot } from "./boardtalk";
 import { aboutLine } from "./boardtalkmodel";
 
@@ -25,13 +37,15 @@ const FIELD =
 const NAME_PLACEHOLDER = "Name this board";
 const QUESTION_PLACEHOLDER = "How does a run go from plan to landing?";
 const AGENT_QUESTION_PLACEHOLDER = "What did this agent change, and why?";
+const ESC_AGAIN = "Esc again discards your text";
 
 export interface BoardAskFormProps {
+    req: BoardFormRequest; // what opened the form: its typed text is kept under it, and a briefing's question starts it
     title: string; // "Ask something new" | "Ask a board about this" | "New board from <board>"
     about: { title: string; line: string; runtime?: string }; // runtime: the agent's runtime dot
     startsWith?: { summary: string | null; drawing: string | null; keep: string }; // handoff only
-    initialQuestion?: string;
     onAsk: (name: string, question: string) => Promise<void>; // a rejection shows its message in the form (moment 13)
+    onEscape: () => void; // the caller's, since it also takes Escape with the focus on a button
     onCancel: () => void;
 }
 
@@ -110,14 +124,16 @@ function ThingAbout({ about }: { about: BoardAskFormProps["about"] }) {
 
 // a name and a question, refused with "Type a name first" until the name has one; shared by the column form and
 // the New board dialog
-function useAskFields(onAsk: BoardAskFormProps["onAsk"], initialQuestion?: string) {
-    const [name, setName] = useState("");
-    const [question, setQuestion] = useState(initialQuestion ?? "");
+function useAskFields(req: BoardFormRequest, onAsk: BoardAskFormProps["onAsk"]) {
+    const draftKey = formDraftKey(req);
+    const { name, question, armed } = formFields(req, useAtomValue(formDraftAtom(draftKey)));
     const [error, setError] = useState<string | null>(null);
     // counts the refused tries, so each one nudges again
     const [refused, setRefused] = useState(0);
     const [busy, setBusy] = useState(false);
     const nameRef = useRef<HTMLInputElement>(null);
+    // a first Escape left behind by going away would let a later one drop the text without asking
+    useEffect(() => () => disarmForm(req), [draftKey]);
 
     const refuse = (message: string) => {
         setError(message);
@@ -136,6 +152,7 @@ function useAskFields(onAsk: BoardAskFormProps["onAsk"], initialQuestion?: strin
         setError(null);
         try {
             await onAsk(name.trim(), question.trim());
+            clearFormDraft(req);
         } catch (e) {
             refuse(e instanceof Error ? e.message : String(e));
         } finally {
@@ -143,26 +160,27 @@ function useAskFields(onAsk: BoardAskFormProps["onAsk"], initialQuestion?: strin
         }
     };
     const onNameChange = (value: string) => {
-        setName(value);
+        typeInForm(req, { name: value });
         if (error != null && value.trim() !== "") {
             setError(null);
         }
     };
-    return { name, onNameChange, question, setQuestion, error, refused, busy, nameRef, ask };
+    const setQuestion = (value: string) => typeInForm(req, { question: value });
+    return { name, onNameChange, question, setQuestion, armed, error, refused, busy, nameRef, ask };
 }
 
 export function BoardAskForm(props: BoardAskFormProps) {
-    const { title, about, startsWith } = props;
-    const { name, onNameChange, question, setQuestion, error, refused, busy, nameRef, ask } = useAskFields(
-        props.onAsk,
-        props.initialQuestion
+    const { req, title, about, startsWith } = props;
+    const { name, onNameChange, question, setQuestion, armed, error, refused, busy, nameRef, ask } = useAskFields(
+        req,
+        props.onAsk
     );
     const questionRef = useRef<HTMLTextAreaElement>(null);
     const nameId = useId();
     const questionId = useId();
     const fromThing = about.line !== aboutLine(undefined);
     // the field you type first: the question when the thing already says what the board is about, else its name
-    const focusQuestion = fromThing && !props.initialQuestion;
+    const focusQuestion = fromThing && !initialQuestion(req);
     useEffect(() => {
         (focusQuestion ? questionRef.current : nameRef.current)?.focus();
     }, []);
@@ -175,7 +193,7 @@ export function BoardAskForm(props: BoardAskFormProps) {
             // the form's Escape, not the surface's Escape-home
             e.preventDefault();
             e.stopPropagation();
-            props.onCancel();
+            props.onEscape();
         }
     };
 
@@ -233,7 +251,9 @@ export function BoardAskForm(props: BoardAskFormProps) {
                 )}
                 <FormError error={error} refused={refused} />
                 <div className="flex items-center gap-2">
-                    <span className="text-[11.5px] text-muted">Ctrl Enter asks · Esc cancels</span>
+                    <span data-board-form-hint className="text-[11.5px] text-muted">
+                        {armed ? ESC_AGAIN : "Ctrl Enter asks · Esc cancels"}
+                    </span>
                     <span className="flex-1" />
                     <button type="button" data-board-form-cancel onClick={props.onCancel} className={SMALL_BTN}>
                         Cancel
@@ -261,28 +281,36 @@ const DIALOG_FIELD =
 // New board from the empty state (B12): a project board, so there is no About to show; the footer names the project
 export function NewBoardDialog(props: {
     open: boolean;
+    channelId: string;
     project: string;
     onAsk: BoardAskFormProps["onAsk"];
     onClose: () => void;
 }) {
     return (
         <ModalShell open={props.open} onClose={props.onClose} className="flex w-[min(640px,93vw)] flex-col">
-            {/* mounted only while open, so each opening starts empty */}
+            {/* mounted only while open, so each opening starts on its fields */}
             {props.open ? <NewBoardDialogBody {...props} /> : null}
         </ModalShell>
     );
 }
 
 function NewBoardDialogBody({
+    channelId,
     project,
     onAsk,
     onClose,
 }: {
+    channelId: string;
     project: string;
     onAsk: BoardAskFormProps["onAsk"];
     onClose: () => void;
 }) {
-    const { name, onNameChange, question, setQuestion, error, refused, busy, nameRef, ask } = useAskFields(onAsk);
+    // the column form's own request, so the two share the project's new-board draft
+    const req: BoardFormRequest = { kind: "new", channelId };
+    const { name, onNameChange, question, setQuestion, armed, error, refused, busy, nameRef, ask } = useAskFields(
+        req,
+        onAsk
+    );
     const nameId = useId();
     const questionId = useId();
     const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
@@ -291,10 +319,21 @@ function NewBoardDialogBody({
             e.preventDefault();
             e.stopPropagation();
             void ask();
+        } else if (e.key === "Escape") {
+            // before ModalShell's window listener, which would close over typed text
+            e.stopPropagation();
+            if (escapeForm(req)) {
+                onClose();
+            }
         }
     };
+    const cancel = () => {
+        clearFormDraft(req);
+        onClose();
+    };
     return (
-        <div data-new-board-dialog onKeyDown={onKeyDown} className="flex min-h-0 flex-col">
+        // focusable, so a click on the dialog's own ground keeps its keys in here
+        <div data-new-board-dialog tabIndex={-1} onKeyDown={onKeyDown} className="flex min-h-0 flex-col outline-none">
             <div className="flex shrink-0 items-center gap-[10px] border-b border-border py-[13px] pl-[18px] pr-3">
                 <h2 className="m-0 flex-1 text-[15px] font-semibold text-primary">New board</h2>
                 <button
@@ -341,10 +380,16 @@ function NewBoardDialogBody({
                 <FormError error={error} refused={refused} />
             </div>
             <div className="flex shrink-0 items-center gap-3 border-t border-border px-[18px] py-[13px]">
-                <div className="min-w-0 flex-1 truncate text-[12px] text-muted">
-                    The drawer reads <span className="font-mono text-[11px] text-ink-hi">{project}</span>
+                <div data-board-form-hint className="min-w-0 flex-1 truncate text-[12px] text-muted">
+                    {armed ? (
+                        ESC_AGAIN
+                    ) : (
+                        <>
+                            The drawer reads <span className="font-mono text-[11px] text-ink-hi">{project}</span>
+                        </>
+                    )}
                 </div>
-                <DialogButton variant="secondary" hint="esc" data-board-form-cancel onClick={onClose}>
+                <DialogButton variant="secondary" hint="esc" data-board-form-cancel onClick={cancel}>
                     Cancel
                 </DialogButton>
                 <DialogButton
