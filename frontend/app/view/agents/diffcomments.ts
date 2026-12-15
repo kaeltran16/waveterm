@@ -288,20 +288,38 @@ function nearestBlock(lines: string[], quote: string[], from: number): number {
     return -1;
 }
 
-// The same object when nothing moved, so a caller can tell a real change from the poll's re-read.
-export function relocate(c: PendingComment, text: string): PendingComment {
+// where the quoted lines are in the text now, or null when they are gone
+function findLines(
+    c: Pick<PendingComment, "start" | "end" | "quote">,
+    text: string
+): { start: number; end: number } | null {
     const lines = splitLines(text);
     const found = text === "" || c.quote.length === 0 ? -1 : nearestBlock(lines, c.quote, c.start - 1);
     if (found < 0) {
-        return c.lost ? c : { ...c, lost: true };
+        return null;
     }
     const start = found + 1;
-    if (start === c.start && !c.lost) {
+    return { start, end: Math.min(start + (c.end - c.start), lines.length) };
+}
+
+// The same object when nothing moved, so a caller can tell a real change from the poll's re-read.
+export function relocate(c: PendingComment, text: string): PendingComment {
+    const range = findLines(c, text);
+    if (range == null) {
+        return c.lost ? c : { ...c, lost: true };
+    }
+    if (range.start === c.start && !c.lost) {
         return c;
     }
-    const moved = { ...c, start, end: Math.min(start + (c.end - c.start), lines.length) };
+    const moved = { ...c, ...range };
     delete moved.lost;
     return moved;
+}
+
+// A box whose lines are gone stays where it is, open with its text: only an added comment goes lost.
+function relocateDraft(d: CommentDraft, text: string): CommentDraft {
+    const range = findLines(d, text);
+    return range == null || range.start === d.start ? d : { ...d, ...range };
 }
 
 function commit(next: CommentStore): void {
@@ -489,30 +507,26 @@ export function discardBatch(key: string): void {
 }
 
 // Runs on every load of the open pair, including the working-tree poll's refresh every few seconds, so
-// anything but a real move must leave the atom and storage alone. A re-find is not a touch: `at` stays.
+// anything but a real move must leave the atoms and storage alone. A re-find is not a touch: a batch's `at`
+// and a box's `touched` stay.
 export function relocateComments(
     key: string,
     path: string,
     refs: DiffPairRefs,
     texts: { original: string; modified: string }
 ): void {
+    const pair = pairKey(refs);
+    const onPair = (c: PendingComment | CommentDraft) => c.path === path && pairKey(c.refs) === pair;
     const store = globalStore.get(commentStoreAtom);
     const batch = store[key];
-    if (batch == null) {
-        return;
-    }
-    const pair = pairKey(refs);
-    let changed = false;
-    const comments = batch.comments.map((c) => {
-        if (c.path !== path || pairKey(c.refs) !== pair) {
-            return c;
-        }
-        const next = relocate(c, texts[c.side]);
-        changed ||= next !== c;
-        return next;
-    });
-    if (changed) {
+    const comments = batch?.comments.map((c) => (onPair(c) ? relocate(c, texts[c.side]) : c));
+    if (comments?.some((c, i) => c !== batch.comments[i])) {
         commit({ ...store, [key]: { ...batch, comments } });
+    }
+    const drafts = globalStore.get(commentDraftsAtom);
+    const moved = drafts.map((d) => (d.sourceKey === key && onPair(d) ? relocateDraft(d, texts[d.side]) : d));
+    if (moved.some((d, i) => d !== drafts[i])) {
+        globalStore.set(commentDraftsAtom, moved);
     }
 }
 

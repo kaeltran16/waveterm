@@ -1292,10 +1292,10 @@ export const diffComments = {
                 })))`)
             );
         const draftTitle = () => h.ev(`${q(`${DRAFT} label`)}?.textContent ?? ""`);
-        // the first card's top sits just below line n's bottom: the zone hangs under the line, after its padding
-        const cardUnder = (side, n) => `(() => { ${DIFF_LINE_LIB}
+        // the first card's (or box's) top sits just below line n's bottom: the zone hangs under the line, after its padding
+        const cardUnder = (side, n, sel = "[data-diff-comment-card]") => `(() => { ${DIFF_LINE_LIB}
             const l = lineBox(${JSON.stringify(side)}, ${n});
-            const c = ${q("[data-diff-comment-card]")};
+            const c = ${q(sel)};
             if (!l || !c) return false;
             const gap = c.getBoundingClientRect().top - l.bottom;
             return gap >= -1 && gap < 20; })()`;
@@ -1662,6 +1662,36 @@ export const diffComments = {
                 `armed=${armedOne} dropped=${droppedOne} none=${noneOpen}`
             );
 
+            const policyPath = join(ctx.dir, "src", "retry", "policy.go");
+            const POLICY_MOVED = DC_POLICY_BOARD.replace("package retry\n", "package retry\n// retries are per job\n// budgets are per tenant\n");
+            const cardReads = (label) => `${q("[data-diff-comment-label]")}?.textContent === ${JSON.stringify(label)}`;
+            const FOLLOWS = "Say where the budget is read.";
+            const CARET = 4;
+            const typedFollows = await typeOn(3, FIRST, FOLLOWS);
+            await until(holds(FIRST, FOLLOWS), 3000);
+            await h.ev(`${q(TEXTAREA)}?.setSelectionRange(${CARET}, ${CARET})`);
+            writeFileSync(policyPath, POLICY_MOVED);
+            // the saved card moving says the poll has read the file
+            const polled = await until(cardReads("Lines 9–11"), 20000);
+            const FOLLOWED = "Comment on line 5";
+            const followed = await until(
+                `${boxCount(1)} && ${holds(FOLLOWED, FOLLOWS)} && ${focusIn(FOLLOWED)} && ${q(TEXTAREA)}.selectionStart === ${CARET} && ${cardUnder("modified", 5, DRAFT)}`,
+                3000
+            );
+            const whenMoved = await boxes();
+            const caretAt = await h.ev(`${q(TEXTAREA)}?.selectionStart ?? null`);
+            await h.shot("cdp-shots/diff-comments-draft-moved.png");
+            // the file and the boxes go back to what the steps below start from
+            writeFileSync(policyPath, DC_POLICY_BOARD);
+            const restored = await until(`${cardReads("Lines 7–9")} && ${holds(FIRST, FOLLOWS)}`, 20000);
+            await h.ev(`document.querySelectorAll(${JSON.stringify(`${DRAFT} button:first-of-type`)}).forEach((b) => b.click())`);
+            const followClosed = await until(boxCount(0), 3000);
+            rec(
+                "4g. two lines added above line 3 while its box is being typed in move the box under line 5 on the next poll, titled for it, with its text, focus and caret; taking them out moves it back",
+                typedFollows && polled && followed && restored && followClosed,
+                `typed=${typedFollows} polled=${polled} followed=${followed} caret=${caretAt} ${whenMoved} restored=${restored} closed=${followClosed}`
+            );
+
             const legacy = await openFile(LEGACY);
             const hinted = await until(`!!${q("[data-diff-split-hint]")}`, 5000);
             const hintText = await h.ev(`${q("[data-diff-split-hint]")}?.textContent ?? ""`);
@@ -1692,12 +1722,9 @@ export const diffComments = {
 
             await openFile(POLICY);
             const before = (await cards()).map((c) => c.label);
-            writeFileSync(
-                join(ctx.dir, "src", "retry", "policy.go"),
-                "package retry\n// retries are per job\n// budgets are per tenant\n\nfunc Budget() int {\n    return 8\n}\n\nfunc Floor() int {\n    return 1\n}\n"
-            );
+            writeFileSync(policyPath, POLICY_MOVED);
             // no refresh key: the working-tree poll reloads the open pair by itself
-            const moved = await until(`${q("[data-diff-comment-label]")}?.textContent === "Lines 9–11"`, 20000);
+            const moved = await until(cardReads("Lines 9–11"), 20000);
             const under11 = await until(cardUnder("modified", 11), 3000);
             const [after] = await cards();
             const line11 = await lineBox("modified", 11);
@@ -1738,7 +1765,7 @@ export const diffComments = {
 
             // a shell tab made a roster agent by the status report `wsh agentstatus` sends, its block's cwd the
             // temp repo; the shell is never shown, so it never starts there
-            writeFileSync(join(ctx.dir, "src", "retry", "policy.go"), DC_POLICY_BOARD);
+            writeFileSync(policyPath, DC_POLICY_BOARD);
             await openCanvasTerminal(h, ctx, DC_AGENT_TOPIC);
             await h.rpc("setmeta", { oref: `block:${ctx.blockId}`, meta: { "cmd:cwd": ctx.dir } });
             const reportAgent = (state) =>
@@ -1975,10 +2002,12 @@ export const diffComments = {
             ctx.launchedTabId = launch.tab;
             const task = launch.block?.["cmd:args"]?.at(-1) ?? "";
             const norm = (p) => String(p ?? "").replace(/\\/g, "/").toLowerCase();
-            // the agent's batch is keyed by its tab; the project's batch from step 8 holds the same note
-            const batchGone = Object.keys(
-                JSON.parse(await h.ev(`localStorage.getItem(${JSON.stringify(COMMENT_STORAGE_KEY)}) || "{}"`))
-            ).every((k) => !k.includes(ctx.tabId));
+            // the agent's batch is keyed by its tab; the project's batch from step 8 holds the same note. The app clears it
+            // only once it has loaded the new tab, after the launch above returned.
+            const batchGone = await until(
+                `Object.keys(JSON.parse(localStorage.getItem(${JSON.stringify(COMMENT_STORAGE_KEY)}) || "{}")).every((k) => !k.includes(${JSON.stringify(ctx.tabId)}))`,
+                10000
+            );
             rec(
                 `10b. Start agent with 1 comment launches claude in ${name}'s folder with the comment as its task, and the batch clears`,
                 launched &&

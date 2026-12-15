@@ -502,6 +502,54 @@ describe("relocateComments", () => {
         relocateComments("agent:a1", "src/a.go", REFS, texts("one\ntwo"));
         expect(globalStore.get(commentStoreAtom)["agent:a1"].comments[0].lost).toBeUndefined();
     });
+
+    const MOVED = "x\ny\none\ntwo\nthree";
+    const openBox = (over: Partial<CommentDraft> = {}): CommentDraft => {
+        const box = { ...draft(), id: "d1", openedNote: "", escArmed: true, touched: 3, ...over };
+        globalStore.set(commentDraftsAtom, [box]);
+        return box;
+    };
+
+    it("moves an open box with its lines, with no saved comment in the source, and writes nothing", () => {
+        const ls = mockLocalStorage();
+        const box = openBox();
+        relocateComments("agent:a1", "src/a.go", REFS, texts(MOVED));
+        expect(globalStore.get(commentDraftsAtom)).toEqual([{ ...box, start: 4, end: 5 }]);
+        expect(globalStore.get(commentStoreAtom)).toEqual({});
+        expect(ls.writes()).toBe(0);
+    });
+
+    it("finds an open box on its own side's text", () => {
+        openBox({ side: "original" });
+        relocateComments("agent:a1", "src/a.go", REFS, texts(MOVED, "x\ntwo\nthree\none"));
+        expect(globalStore.get(commentDraftsAtom)[0]).toMatchObject({ start: 2, end: 3 });
+        relocateComments("agent:a1", "src/a.go", REFS, texts("two\nthree", MOVED));
+        expect(globalStore.get(commentDraftsAtom)[0]).toMatchObject({ start: 4, end: 5 });
+    });
+
+    it("moves an edit to the same lines as its comment", () => {
+        mockLocalStorage();
+        const c = comment({ end: 3, quote: ["two", "three"] });
+        globalStore.set(commentStoreAtom, { "agent:a1": batch([c]) });
+        openBox({ editingId: c.id, openedNote: c.note });
+        relocateComments("agent:a1", "src/a.go", REFS, texts(MOVED));
+        expect(globalStore.get(commentStoreAtom)["agent:a1"].comments[0]).toMatchObject({ start: 4, end: 5 });
+        expect(globalStore.get(commentDraftsAtom)[0]).toMatchObject({ start: 4, end: 5 });
+    });
+
+    it.each<[string, Partial<CommentDraft>, string]>([
+        ["nothing moved", {}, "one\ntwo\nthree"],
+        ["its lines are gone", {}, "one\nthree"],
+        ["the file is emptied", {}, ""],
+        ["it is on another pair", { refs: OTHER_REFS }, MOVED],
+        ["it is on another path", { path: "src/b.go" }, MOVED],
+        ["it is on another source", { sourceKey: "agent:a2" }, MOVED],
+    ])("leaves the open boxes the same value when %s", (_name, over, text) => {
+        openBox(over);
+        const before = globalStore.get(commentDraftsAtom);
+        relocateComments("agent:a1", "src/a.go", REFS, texts(text));
+        expect(globalStore.get(commentDraftsAtom)).toBe(before);
+    });
 });
 
 describe("reading a batch", () => {
