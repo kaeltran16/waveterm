@@ -4,7 +4,7 @@
 // A Cockpit thumbnail: a session's header (runtime glyph, name, project, state chip, age), its transcript filled to
 // the area's top from the newest entries back with its structured ask under it, and a footer: its runs
 // (cockpittilefooter.tsx), or a lead's or a conductor's progress in files of their own. Read-only: every reply and
-// answer goes through the zoomed view.
+// answer goes through the zoomed view. A lead's footer brings back one that stopped (cockpitleadfooter.tsx).
 // A conductor of an autonomous initiative (conductortile.ts) is the exception: its tile names the initiative, reads
 // as the initiative stands, and acts on it (Pause, Resume, the check-in's answers).
 // The board places it (cockpitboard.tsx); it settles to each new rectangle and shakes when its slot is nudged. With

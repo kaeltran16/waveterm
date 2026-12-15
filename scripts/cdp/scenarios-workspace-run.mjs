@@ -2,7 +2,9 @@
 // 2026-11-18-run-tab-polish.md; boards Main and Done). The run and the lead that links it are the shared fixture's
 // (workspace-run-fixture.mjs).
 
-import { toolResult, toolUse, userText, writeTranscript } from "./agent-page-fixtures.mjs";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setRoster, toolResult, toolUse, userText, writeTranscript } from "./agent-page-fixtures.mjs";
 import { CTRL, polishNap, polishWaitFor } from "./scenarios-shared.mjs";
 import {
     ANSWERED_Q,
@@ -17,6 +19,7 @@ import {
     OPTIONS,
     page,
     PANE,
+    patchRun,
     pickView,
     QUESTION,
     QUESTION_HEADER,
@@ -24,6 +27,7 @@ import {
     reseed,
     RUN_ID,
     SETTLE_MS,
+    setWaits,
     SHORT_ID,
     stepper,
     T6_FAIL,
@@ -147,6 +151,57 @@ const readAsk = (h, id) =>
             tabDot: ${TAB_DOT} != null,
         };`
     );
+
+// the Plan review dialog's title (DOC_REVIEW_COPY in docreview.ts), which the server puts in the item's text
+const REVIEW_TITLE = "The plan review failed twice. Proceed as the lead proposes?";
+const LEAD_Q = "Which wording of the README line wins?";
+const LEAD_HAS_NOTE = "The lead has it. It comes to you if the lead asks or stops.";
+const STOP_WHY = "2 of 8 tasks done; the rest wait for a lead.";
+
+// the cards over the Tasks rows as drawn: the stopped agent's, the wait's with the row it sits under, and whether the
+// first drawn takes the waiting color
+const readCards = (h) =>
+    page(
+        h,
+        `const tab = document.querySelector("[data-workspace-run]");
+        const probe = document.createElement("span");
+        probe.className = "text-warning";
+        document.body.append(probe);
+        const warning = getComputedStyle(probe).color;
+        probe.remove();
+        const card = (el) => {
+            if (el == null) return null;
+            const note = el.querySelector("[data-wait-note]");
+            return {
+                head: flat(el.querySelector("[data-card-head]")),
+                text: flat(el),
+                note: flat(note),
+                warm: note != null && getComputedStyle(note).color === warning,
+                buttons: [...el.querySelectorAll("button")].map((b) => flat(b)),
+            };
+        };
+        const stopped = tab?.querySelector("[data-workspace-run-stopped]");
+        const wait = tab?.querySelector("[data-workspace-run-wait]");
+        return {
+            who: stopped?.dataset.workspaceRunStopped ?? null,
+            stopped: card(stopped),
+            wait: card(wait),
+            label: flat(wait?.querySelector("[data-wait-label]")),
+            at: wait?.closest("[data-workspace-run-task]")?.dataset.workspaceRunTask ?? "top",
+            text: flat(tab),
+        };`
+    );
+
+// the cards once ok holds for them, or as they stand after WAIT_MS: on a loaded machine a handled card is still folding
+// away when a fixed pause ends
+async function cardsWhen(h, ok) {
+    const end = Date.now() + WAIT_MS;
+    for (;;) {
+        const c = await readCards(h);
+        if (ok(c) || Date.now() > end) return c;
+        await polishNap(100);
+    }
+}
 
 // opens a task's row by a real click, and reads its body once the reveal settles; keepOpen leaves an open row as it is
 async function openTask(h, id, { keepOpen = false } = {}) {
@@ -578,6 +633,149 @@ export const workspaceRun = {
                 after.width === "5" &&
                 after.saveDisabled === true;
             return [ok, { head: head.view, before, dirty, after, sent }];
+        });
+
+        const askLead = (question) =>
+            setRoster(h, [{ ...ctx.lead, state: "asking", blockedMs: 60_000, ask: { oref: `block:${ctx.lead.blockId}`, ...question } }]);
+        const askItem = (text) => ({ key: `ask:block:${ctx.lead.blockId}`, kind: "ask", action: "Answer", text });
+        const ANSWER = `document.querySelector("[data-workspace-run] [data-wait-answer]")`;
+        const DIALOG = `document.querySelector("[data-doc-review]")`;
+
+        await step("answer from the card: in the lead's own pane a plan review's card reads the dialog's title and Answer opens the dialog over the surface; a question's card reads it, and Answer gives an expanded pane's place back to the transcript with its card", async () => {
+            await reseed(h, ctx, { now: ctx.now });
+            await pickView(h, "tasks");
+            const plan = join(ctx.dir, "plan.md");
+            writeFileSync(plan, "# Stats and dedupe\n\nOne task per package.\n");
+            await askLead({
+                askId: "fx-wr-review",
+                questions: [{ header: "Plan review", question: `${plan}\n- The dedupe task names no test.`, options: [{ label: "Accept all and proceed" }, { label: "Request changes" }] }],
+            });
+            await setWaits(h, ctx, [askItem(REVIEW_TITLE)]);
+            // the focused lead's review opens by itself once; closed, the card is the way back to it
+            const auto = await polishWaitFor(h, `${DIALOG} != null`, WAIT_MS);
+            await page(h, `const D = await mod("app/view/agents/docreview.ts"); globalStore.set(D.docReviewAtom, null); return true;`);
+            await polishWaitFor(h, `${DIALOG} == null`, WAIT_MS);
+            await polishNap(SETTLE_MS);
+            const review = await cardsWhen(h, (c) => c.label.includes(REVIEW_TITLE) && c.wait?.buttons.length === 1);
+            await h.shot(SHOT(17, "answer-review-card"));
+            const pressed = await clickAt(h, ANSWER);
+            const dialog = await polishWaitFor(h, `${DIALOG} != null`, WAIT_MS);
+            const surface = await page(h, `return globalStore.get(agentsModel().surfaceAtom);`);
+            await polishNap(SETTLE_MS);
+            await h.shot(SHOT(18, "answer-review-dialog"));
+            await page(h, `const D = await mod("app/view/agents/docreview.ts"); globalStore.set(D.docReviewAtom, null); return true;`);
+            await polishWaitFor(h, `${DIALOG} == null`, WAIT_MS);
+
+            await askLead({ askId: "fx-wr-question", questions: [{ header: "Wording", question: LEAD_Q, options: [{ label: "Mine" }, { label: "Theirs" }] }] });
+            await setWaits(h, ctx, [askItem(LEAD_Q)]);
+            await page(h, `W.setWorkspaceExpanded(${LEAD}, true); return true;`);
+            await polishNap(SETTLE_MS);
+            const question = await cardsWhen(h, (c) => c.label.includes(LEAD_Q));
+            await h.shot(SHOT(19, "answer-question-card"));
+            const asked = await clickAt(h, ANSWER);
+            await polishNap(SETTLE_MS);
+            const after = await page(
+                h,
+                `const center = [...document.querySelectorAll("[data-agent-center] *")].find((e) => e.children.length === 0 && e.textContent.trim() === ${JSON.stringify(LEAD_Q)});
+                const r = center?.getBoundingClientRect();
+                return { expanded: ws(${LEAD}).expanded, focused: globalStore.get(agentsModel().focusIdAtom) === ${LEAD}, side: globalStore.get(W.keyboardSideAtom),
+                    question: r != null && r.width > 0 && getComputedStyle(center).visibility === "visible" };`
+            );
+            await h.shot(SHOT(20, "answer-question-open"));
+            const ok =
+                auto &&
+                review.label.includes(REVIEW_TITLE) &&
+                JSON.stringify(review.wait?.buttons) === JSON.stringify(["Answer"]) &&
+                pressed &&
+                dialog &&
+                surface === "agent" &&
+                question.label.includes(LEAD_Q) &&
+                asked &&
+                !after.expanded &&
+                after.focused &&
+                after.side == null &&
+                after.question;
+            await setRoster(h, [ctx.lead]);
+            return [ok, { auto, review, pressed, dialog, surface, question, asked, after }];
+        });
+
+        await step("lead stopped: the card grows in saying Lead exited with Relaunch lead and Cancel run, whose it is and what is left standing, in place of the blocked wait", async () => {
+            const blocked = { key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", taskid: "t-6", text: "importer: Pocket export failed: verify" };
+            await setWaits(h, ctx, [blocked]);
+            const stood = (c) => c.who == null && c.at === "t-6";
+            const before = await cardsWhen(h, stood);
+            await page(
+                h,
+                `window.__wrCard = sampleFrames(() => document.querySelector("[data-workspace-run-stopped]")?.parentElement?.parentElement?.offsetHeight ?? null);
+                return true;`
+            );
+            await patchRun(h, ctx, { leaddown: { ts: Date.now() - 30_000, state: "exited" } });
+            await polishNap(SETTLE_MS);
+            const heights = await page(h, `window.__wrCard.stop(); const v = window.__wrCard.values; delete window.__wrCard; return v;`);
+            await setWaits(h, ctx, [{ key: `run-stopped:${RUN_ID}`, kind: "run-stopped", action: "Relaunch lead", text: "lead exited", why: STOP_WHY }, blocked]);
+            await polishNap(SETTLE_MS);
+            const stopped = (c) =>
+                c.who === "lead" &&
+                c.stopped.head === "Lead exited" &&
+                c.stopped.text.includes(STOP_WHY) &&
+                c.stopped.note === "Waits on you: this run has no conductor." &&
+                c.stopped.warm &&
+                JSON.stringify(c.stopped.buttons) === JSON.stringify(["Relaunch lead", "Cancel run"]) &&
+                c.wait == null;
+            const c = await cardsWhen(h, stopped);
+            await h.shot(SHOT(21, "lead-stopped"));
+            return [stood(before) && heights.length >= 3 && stopped(c), { before, heights, c }];
+        });
+
+        await step("lead restarting: the card reads Lead exited · restarting, muted, with no buttons, and nothing on the page waits on you though its dag is blocked", async () => {
+            await patchRun(h, ctx, { leaddown: { ts: Date.now() - 30_000, state: "exited", returning: true } });
+            await setWaits(h, ctx, [{ key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", taskid: "t-6", text: "importer: Pocket export failed: verify" }]);
+            await polishNap(SETTLE_MS);
+            const ok = (c) =>
+                c.who === "restarting" &&
+                c.stopped.head === "Lead exited · restarting" &&
+                c.stopped.buttons.length === 0 &&
+                !c.stopped.warm &&
+                c.wait == null &&
+                !/waits on you/i.test(c.text);
+            const c = await cardsWhen(h, ok);
+            await h.shot(SHOT(22, "lead-restarting"));
+            return [ok(c), c];
+        });
+
+        await step("worker stopped: a quick run's card reads Worker exited with Resume and Cancel run", async () => {
+            await patchRun(h, ctx, {
+                leaddown: null,
+                dagoref: "",
+                mode: "quick",
+                status: "blocked",
+                sessionid: "fx-wr-session",
+                phases: [{ state: "failed", workerorefs: [`tab:${ctx.leadId}`], donets: Date.now() - 45_000 }],
+            });
+            await setWaits(h, ctx, [{ key: `run-stopped:${RUN_ID}`, kind: "run-stopped", action: "Resume", text: "worker exited", why: "Its changes so far are still in the checkout." }]);
+            await polishNap(SETTLE_MS);
+            const ok = (c) =>
+                c.who === "worker" &&
+                c.stopped.head === "Worker exited" &&
+                c.stopped.warm &&
+                JSON.stringify(c.stopped.buttons) === JSON.stringify(["Resume", "Cancel run"]) &&
+                c.wait == null;
+            const c = await cardsWhen(h, ok);
+            await h.shot(SHOT(23, "worker-stopped"));
+            return [ok(c), c];
+        });
+
+        await step("the lead has the conflict: the blocked task's card says the lead has it, muted, not that it waits on you", async () => {
+            await reseed(h, ctx, { now: ctx.now });
+            await setWaits(h, ctx, [
+                { key: `dag-blocked:${DAG_ID}`, kind: "dag-blocked", action: "Review", taskid: "t-6", leadhas: true, text: "Merge of importer: Pocket export is blocked by a conflict and needs resolving." },
+            ]);
+            await polishNap(SETTLE_MS);
+            const ok = (c) => c.who == null && c.at === "t-6" && c.wait?.note === LEAD_HAS_NOTE && !c.wait.warm && c.wait.buttons.length === 0;
+            const c = await cardsWhen(h, ok);
+            await h.shot(SHOT(24, "lead-has-conflict"));
+            await setWaits(h, ctx, []);
+            return [ok(c), c];
         });
 
         // Done board

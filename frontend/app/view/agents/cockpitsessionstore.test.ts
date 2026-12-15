@@ -361,6 +361,35 @@ describe("a run lead's tile", () => {
     });
 });
 
+describe("a stopped agent's tile", () => {
+    const tilesOf = (r: Run, role: Lineage["roles"][string] | null, state: AgentVM["state"] = "idle") => {
+        const a: AgentVM = { id: "own", name: "own", task: "", state, runId: r.id };
+        WOS.updateWaveObject({ updatetype: "update", otype: "run", oid: r.id, obj: r });
+        const { model, setLineage } = fakeModel([a]);
+        setLineage({
+            roles: role ? { own: role } : {},
+            runs: role ? { [r.id]: runInfoOf(r.id, r, undefined, undefined) } : {},
+        });
+        stepCockpit(model);
+        return globalStore.get(cockpitViewAtomFor(model)).sessions.map((s) => s.agent.id);
+    };
+    const id = (n: number) => `5f0c1d2e-1a2b-4c3d-8e4f-5a6b7c8d9e1${n}`;
+    const obj = (n: number, over: Partial<Run>) => run(id(n), { otype: "run", ...over } as Partial<Run>);
+    const down = (returning: boolean) => ({ ts: 1, state: "exited", returning });
+    const failed = { status: "blocked", phases: [{ state: "failed" }] as RunPhase[] };
+
+    it.each<[string, Run, boolean, string[]]>([
+        ["an autonomous lead that is down", obj(0, { autonomous: true, leaddown: down(false) }), true, ["own"]],
+        ["an autonomous lead Arc is restarting", obj(1, { autonomous: true, leaddown: down(true) }), true, []],
+        ["a stopped quick worker, idle at first sight", obj(2, failed), false, ["own"]],
+        ["a live quick worker", obj(3, { phases: [{ state: "running" }] as RunPhase[] }), false, []],
+        ["a quick worker whose run is cancelled", obj(4, { ...failed, status: "cancelled" }), false, []],
+        ["a stopped stage session", obj(5, { ...failed, stagerole: "judge" }), false, []],
+    ])("%s", (_, r, leads, want) => {
+        expect(tilesOf(r, leads ? { kind: "lead", runId: r.id } : null)).toEqual(want);
+    });
+});
+
 describe("a conductor's tile", () => {
     const auto = [{ oref: "effort:e1", title: "Conductor mode", autonomy: { state: "auto", conductor: "tab:con" } }];
 

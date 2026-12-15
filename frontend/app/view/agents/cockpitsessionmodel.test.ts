@@ -13,9 +13,11 @@ import {
     keepUnchangedSessions,
     observeSessions,
     previewRuns,
+    runWaitOf,
     sessionState,
     stepWait,
     WAIT_TIMER_MS,
+    waitNote,
     waitVerdict,
     type ConductorRead,
     type RunWait,
@@ -42,6 +44,10 @@ const bgSub = { id: "s", type: "general", state: "working", background: true } a
 const initiative = (state: string): EffortSummary =>
     ({ oref: "effort:e1", title: "Conductor mode", autonomy: { state } }) as EffortSummary;
 const working = [{ id: "t-1", state: "running" }] as TaskNode[];
+const leadDown = (returning: boolean, over: Partial<Run> = {}) =>
+    run({ id: "r1", dagoref: "d", leaddown: { ts: NOW, state: "exited", returning }, ...over });
+// a quick run whose worker's process exited
+const workerDown = run({ id: "r1", status: "blocked", phases: [{ state: "failed" }] as RunPhase[] });
 const waitOn = (runId: string, owner: RunWait["owner"]) => ({ [runId]: { runId, owner } as RunWait });
 
 describe("sessionState", () => {
@@ -57,6 +63,16 @@ describe("sessionState", () => {
         ["an idle conductor once done", agent({}), [], [], "turn", { initiative: initiative("done") }],
         ["an idle lead before its run has a dag", agent({}), [], [], "turn", { lead: run({ id: "r" }) }],
         ["an idle lead once it has one", agent({}), [], [], "watching", { lead: run({ id: "r", dagoref: "d" }) }],
+        ["a stopped lead, though its run has a dag", agent({}), [], [], "turn", { lead: leadDown(false) }],
+        ["a stopped lead last seen working", agent({ state: "working" }), [], [], "turn", { lead: leadDown(false) }],
+        [
+            "a lead Arc is restarting before its run has a dag",
+            agent({}),
+            [],
+            [],
+            "watching",
+            { lead: leadDown(true, { dagoref: "" }) },
+        ],
     ])("%s", (_, a, tasks, subs, want, bound) => {
         expect(sessionState(a, tasks, subs, bound)).toBe(want);
     });
@@ -147,7 +163,7 @@ describe("cockpitView", () => {
         initiative: initiative(state),
         helpers,
     });
-    const led = (session: SessionState) => ({ agent: agent({ id: "l" }), state: session, lead: live });
+    const led = (session: SessionState, lead = live) => ({ agent: agent({ id: "l" }), state: session, lead });
     it.each<[string, SessionRow, Run[], Record<string, RunWait>, SessionState, Record<string, TaskGroup>?]>([
         ["auto, nothing at work", bound("auto", "watching"), [], {}, "watching"],
         ["auto with a live run", bound("auto", "watching"), [live], {}, "working"],
@@ -176,6 +192,16 @@ describe("cockpitView", () => {
         ["a lead whose run needs you", led("watching"), [live], waitOn("r1", "you"), "turn"],
         ["a lead in its own turn while its run needs you", led("working"), [live], waitOn("r1", "you"), "working"],
         ["a lead with an open question", led("asks"), [live], waitOn("r1", "you"), "asks"],
+        ["a stopped lead whose run needs you", led("turn", leadDown(false)), [], waitOn("r1", "you"), "turn"],
+        ["a stopped lead its conductor has", led("turn", leadDown(false)), [], waitOn("r1", "conductor"), "watching"],
+        [
+            "a lead Arc is restarting, its run needing you",
+            led("watching", leadDown(true)),
+            [],
+            waitOn("r1", "you"),
+            "watching",
+        ],
+        ["a stopped quick worker", led("turn", workerDown), [], waitOn("r1", "you"), "turn"],
     ])("tile state: %s", (_, row, runs, waits, want, taskGroups) => {
         const v = cockpitView({ sessions: [row], runs, waits, dags: taskGroups, sights: {}, loaded: true, now: NOW });
         expect(v.sessions.map((s) => s.state)).toEqual([want]);
@@ -279,6 +305,26 @@ describe("askSummary", () => {
             { question: "Restart now?", meta: "2 options · Space to answer" },
         ],
         ["one option", asking([q("Go?", 1)]), "asks", { question: "Go?", meta: "1 option · Space to answer" }],
+        [
+            "a plan review by its dialog's title",
+            agent({
+                state: "asking",
+                ask: {
+                    questions: [
+                        {
+                            header: "Plan review",
+                            question: "docs/plan.md\n- one open finding",
+                            options: [{ label: "Accept" }, { label: "Request changes" }],
+                        },
+                    ],
+                },
+            }),
+            "asks",
+            {
+                question: "The plan review failed twice. Proceed as the lead proposes?",
+                meta: "2 options · Space to answer",
+            },
+        ],
         ["a prose ask with no question", agent({ state: "asking" }), "asks", null],
         ["an empty question list", asking([]), "asks", null],
         ["a question left from a turn it has ended", { ...asking([q("Go?", 2)]), state: "idle" }, "asks", null],
@@ -465,6 +511,37 @@ describe("escalation", () => {
     it("lets a watchedMs set from outside decide at once", () => {
         const t = { ...walk([[0, live("watching")]]), watchedMs: WAIT_TIMER_MS };
         expect(waitVerdict(t, live("watching"))).toMatchObject({ owner: "you", why: "timer" });
+    });
+});
+
+describe("a run's wait", () => {
+    const item = (over: Partial<AttentionItem>) =>
+        ({ kind: "dag-blocked", key: "k", text: "t", ...over }) as AttentionItem;
+    const none: ConductorRead = { kind: "none" };
+    const watching: ConductorRead = { kind: "live", name: "det", state: "watching" };
+    const wait = (it_: AttentionItem, r: Run | undefined, read: ConductorRead) =>
+        runWaitOf(it_, "r1", r, stepWait(undefined, read, NOW), read)!;
+
+    it.each<[string, Run | undefined, string]>([
+        ["a stopped lead", leadDown(false), "Lead exited"],
+        ["a stopped lead whose plan waits for approval", leadDown(false, { status: "awaiting-review" }), "Lead exited"],
+        ["a stopped worker", workerDown, "Worker exited"],
+        ["a run not loaded", undefined, "Stopped"],
+    ])("names %s", (_, r, want) => {
+        expect(wait(item({ kind: "run-stopped" }), r, none).short).toBe(want);
+    });
+
+    it.each<[string, Partial<AttentionItem>, ConductorRead, string]>([
+        ["with no conductor", {}, none, "Waits on you: this run has no conductor."],
+        ["the lead has it", { leadhas: true }, none, "The lead has it. It comes to you if the lead asks or stops."],
+        [
+            "the lead has it, under a watching conductor",
+            { leadhas: true },
+            watching,
+            "det has it: it is Watching. This comes to you in 5 min if it doesn't act.",
+        ],
+    ])("notes whose it is: %s", (_, over, read, want) => {
+        expect(waitNote(wait(item(over), run({ id: "r1" }), read))).toBe(want);
     });
 });
 
