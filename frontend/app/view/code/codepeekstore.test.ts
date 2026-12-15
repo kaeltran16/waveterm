@@ -22,9 +22,9 @@ import type { AgentsViewModel } from "../agents/agents";
 import { MAX_VIEW_BYTES } from "./codeclassify";
 import {
     closePeek,
-    closePeekAt,
     codePeekAtom,
     codePeekFocusedAtom,
+    holdPeekAt,
     openPeek,
     openPeekInCode,
     setPeekMode,
@@ -341,24 +341,34 @@ describe("openPeek", () => {
     });
 });
 
-describe("closePeekAt", () => {
-    it("closes the card open on that place and path", async () => {
+describe("holdPeekAt", () => {
+    const at = { blockId: anchor.blockId, raw: "a.ts" };
+
+    it("of two holders at one place and path, the first to leave keeps the card and the last closes it", async () => {
+        const first = holdPeekAt({ ...at });
+        const second = holdPeekAt({ ...at });
         await openPeek({ ...anchor, raw: "a.ts", line: 3 });
         globalStore.set(codePeekFocusedAtom, true);
 
-        closePeekAt({ blockId: anchor.blockId, raw: "a.ts" });
+        first();
+        expect(globalStore.get(codePeekAtom)).toMatchObject(at);
 
+        second();
         expect(globalStore.get(codePeekAtom)).toBeNull();
         expect(globalStore.get(codePeekFocusedAtom)).toBe(false);
     });
 
-    it("leaves a card open on another place or path", async () => {
+    it("a holder at another place or path neither keeps the card nor closes it", async () => {
+        const letGo = holdPeekAt(at);
+        const elsewhere = [holdPeekAt({ ...at, raw: "b.ts" }), holdPeekAt({ ...at, blockId: "other" })];
         await openPeek({ ...anchor, raw: "a.ts", line: 3 });
 
-        closePeekAt({ blockId: anchor.blockId, raw: "b.ts" });
-        closePeekAt({ blockId: "other", raw: "a.ts" });
+        elsewhere[0]();
+        expect(globalStore.get(codePeekAtom)).toMatchObject(at);
 
-        expect(globalStore.get(codePeekAtom)).toMatchObject({ blockId: anchor.blockId, raw: "a.ts" });
+        letGo();
+        expect(globalStore.get(codePeekAtom)).toBeNull();
+        elsewhere[1]();
     });
 });
 

@@ -240,12 +240,24 @@ export function closePeek(): void {
     globalStore.set(codePeekFocusedAtom, false);
 }
 
-// closes the card only while it is the one open at that place and path, so a view leaving cannot close another's
-export function closePeekAt(at: Pick<CodePeek, "blockId" | "raw">): void {
-    const peek = globalStore.get(codePeekAtom);
-    if (peek != null && peek.blockId === at.blockId && peek.raw === at.raw) {
-        closePeek();
-    }
+type PeekPlace = Pick<CodePeek, "blockId" | "raw">;
+
+const samePlace = (a: PeekPlace, b: PeekPlace) => a.blockId === b.blockId && a.raw === b.raw;
+
+const peekHolders = new Set<PeekPlace>();
+
+// a view showing the card at that place and path, until it calls the returned release. The Agent surface and the
+// Cockpit zoom can show one at once, so the card closes only as the last of them leaves, and never another place's
+export function holdPeekAt({ blockId, raw }: PeekPlace): () => void {
+    const held: PeekPlace = { blockId, raw };
+    peekHolders.add(held);
+    return () => {
+        peekHolders.delete(held);
+        const peek = globalStore.get(codePeekAtom);
+        if (peek != null && samePlace(peek, held) && ![...peekHolders].some((h) => samePlace(h, held))) {
+            closePeek();
+        }
+    };
 }
 
 export function setPeekMode(mode: PeekMode): void {
