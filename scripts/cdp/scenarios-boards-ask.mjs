@@ -879,6 +879,10 @@ export const boardsAsk = {
             const about = await h.ev(text(`${TALK}?.querySelector("[data-board-about]")`));
             const questions = await h.ev(`${itemsOf("question")}.map((e) => e.textContent.replace(/\\s+/g, " ").trim())`);
             const cards = await h.ev(`[...(${TALK}?.querySelectorAll("[data-board-card]") ?? [])].map((e) => e.textContent.replace(/\\s+/g, " ").trim())`);
+            // its frameless shapes open as one drawing, Earlier drawings, and the facts count the row's drawings;
+            // the line is drawn only once the shapes have loaded
+            const factsWant = `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawn[1])}`;
+            await polishWaitFor(h, `${text(`${SURFACE}?.querySelector("[data-board-facts]")`)} === ${q(factsWant)}`, WAIT_MS);
             const facts = await h.ev(text(`${SURFACE}?.querySelector("[data-board-facts]")`));
             const ok =
                 about === `Aboutthe ${PROJECT} code` &&
@@ -886,8 +890,7 @@ export const boardsAsk = {
                 cards.length === 2 &&
                 cards[0] === `How a run landsdrew ${FIRST_DRAWING.length} shapes · ${talkTimeText(drawn[0])}Show` &&
                 cards[1] === `The merge queueadded ${SECOND_DRAWING.length} shapes · ${talkTimeText(drawn[1])}Show` &&
-                // its frameless shapes open as one drawing, Earlier drawings, and the facts count the row's drawings
-                facts === `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawn[1])}`;
+                facts === factsWant;
             return { ok, detail: q({ about, questions, cards, facts }) };
         });
 
