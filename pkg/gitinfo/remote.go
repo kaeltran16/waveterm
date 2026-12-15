@@ -7,11 +7,12 @@ package gitinfo
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 )
 
 // networkGitEnv keeps a network git command from opening a credential prompt or dialog: wavesrv has no
@@ -19,8 +20,8 @@ import (
 var networkGitEnv = []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"}
 
 func networkCmd(ctx context.Context, cwd string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", cwd}, args...)...)
-	cmd.Env = append(os.Environ(), networkGitEnv...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", cwd}, args...)...)
+	cmd.Env = append(cmd.Environ(), networkGitEnv...)
 	return cmd
 }
 
