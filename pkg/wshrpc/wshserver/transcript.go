@@ -68,19 +68,93 @@ var (
 	attachmentMark = []byte(`"attachment"`)
 )
 
-// how Claude Code starts an api-request* record
-var apiRequestStart = []byte(`{"type":"api-request`)
+const jsonSpace = " \t\r\n"
+
+// plainString reads the JSON string b starts with and returns what follows it. A string with an escape, or one
+// that does not end, is not read.
+func plainString(b []byte) (str, rest []byte, ok bool) {
+	if len(b) == 0 || b[0] != '"' {
+		return nil, nil, false
+	}
+	end := bytes.IndexByte(b[1:], '"') + 1
+	if end == 0 || bytes.IndexByte(b[1:end], '\\') >= 0 {
+		return nil, nil, false
+	}
+	return b[1:end], b[end+1:], true
+}
+
+// plainKey reads the next key of an object and returns the line from its value on. lead is the '{' or ',' before
+// the key.
+func plainKey(b []byte, lead byte) (key, value []byte, ok bool) {
+	b = bytes.TrimLeft(b, jsonSpace)
+	if len(b) == 0 || b[0] != lead {
+		return nil, nil, false
+	}
+	key, rest, ok := plainString(bytes.TrimLeft(b[1:], jsonSpace))
+	rest = bytes.TrimLeft(rest, jsonSpace)
+	if !ok || len(rest) == 0 || rest[0] != ':' {
+		return nil, nil, false
+	}
+	return key, bytes.TrimLeft(rest[1:], jsonSpace), true
+}
+
+// skipScalar returns what follows the string, number or literal b starts with. An object or an array is not
+// skipped: it can run to MBs.
+func skipScalar(b []byte) (rest []byte, ok bool) {
+	if len(b) == 0 || b[0] == '{' || b[0] == '[' {
+		return nil, false
+	}
+	if b[0] == '"' {
+		_, rest, ok = plainString(b)
+		return rest, ok
+	}
+	end := bytes.IndexByte(b, ',')
+	if end < 0 || !json.Valid(b[:end]) {
+		return nil, false
+	}
+	return b[end:], true
+}
+
+// keepsFromStart walks a record's top-level keys from the front to the first that decides whether it is kept, so
+// a record of MBs costs its first bytes. It leaves a record of any other shape undecided.
+func keepsFromStart(line []byte) (keep, decided bool) {
+	rest, lead := line, byte('{')
+	for {
+		key, value, ok := plainKey(rest, lead)
+		if !ok {
+			return false, false
+		}
+		switch string(key) {
+		case "type":
+			if bytes.HasPrefix(value, apiRequestMark) {
+				return false, true
+			}
+			typ, _, ok := plainString(value)
+			return true, ok && string(typ) != "attachment"
+		case "attachment":
+			key, value, ok := plainKey(value, '{')
+			if !ok || string(key) != "type" {
+				return false, false
+			}
+			typ, _, ok := plainString(value)
+			return false, ok && !keptAttachments[string(typ)]
+		}
+		if rest, ok = skipScalar(value); !ok {
+			return false, false
+		}
+		lead = ','
+	}
+}
 
 // keepsRecord reports whether a Claude Code record is one a reader uses: not an api-request* copy of a request,
-// nor an attachment outside keptAttachments. Only a line with one of their marks is parsed, for the record's own
-// type. A line that does not parse is kept.
+// nor an attachment outside keptAttachments. A record its start does not decide is searched for their marks, and
+// only one that has a mark is parsed. One that does not parse is kept.
 func keepsRecord(line []byte) bool {
+	if keep, decided := keepsFromStart(line); decided {
+		return keep
+	}
 	if !bytes.Contains(line, apiRequestMark) && !bytes.Contains(line, attachmentMark) {
 		return true
-	}
-	// these copies run to MBs, and a decode reads a line twice where a check reads it once
-	if bytes.HasPrefix(line, apiRequestStart) {
-		return !json.Valid(line)
 	}
 	var rec struct {
 		Type       string `json:"type"`
@@ -106,15 +180,25 @@ func keepsLine(path string, line []byte) bool {
 	return !strings.EqualFold(filepath.Ext(path), ".jsonl") || keepsRecord(line)
 }
 
-// keptLines splits data, read from the file at path, on newlines and returns the lines keepsLine keeps.
-func keptLines(path string, data []byte) []string {
-	var lines []string
+// keptLines splits data, read from the file at path, on newlines and returns the lines keepsLine keeps,
+// as parts of data.
+func keptLines(path string, data []byte) [][]byte {
+	var lines [][]byte
 	for ln := range bytes.SplitSeq(data, []byte{'\n'}) {
 		if keepsLine(path, ln) {
-			lines = append(lines, string(ln))
+			lines = append(lines, ln)
 		}
 	}
 	return lines
+}
+
+// lineStrings copies lines out of the block they were read in. No lines stay a nil slice.
+func lineStrings(lines [][]byte) []string {
+	var strs []string
+	for _, ln := range lines {
+		strs = append(strs, string(ln))
+	}
+	return strs
 }
 
 // readTranscriptLines returns all kept lines of the JSONL transcript at path, reading it whole: only
@@ -129,52 +213,41 @@ func readTranscriptLines(path string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read transcript: %w", err)
 	}
-	return keptLines(path, data), nil
+	return lineStrings(keptLines(path, data)), nil
 }
 
 // readTail reads back from the end of the first size bytes of f in doubling blocks until it holds n
-// kept lines that start on a line boundary, or the whole file. It returns that boundary and the bytes
+// kept lines that start on a line boundary, or the whole file. It returns that boundary and every kept line
 // from it on, so a tail read costs the tail, not the file: subagent transcripts reach tens of MB. An
 // unterminated last line counts, as in keptLines.
-func readTail(f *os.File, size int64, n int) (int64, []byte, error) {
-	var data []byte
+func readTail(f *os.File, size int64, n int) (int64, [][]byte, error) {
+	var kept [][]byte
+	// the end of a line whose start is in an earlier block
+	var cut []byte
 	pos := size
-	// the last counted bytes of data hold kept lines, so each block adds only the lines it completes
-	kept, counted := 0, 0
 	for block := int64(tailBlockSize); pos > 0; block *= 2 {
 		step := min(block, pos)
 		pos -= step
-		chunk := make([]byte, step+int64(len(data)))
-		if _, err := f.ReadAt(chunk[:step], pos); err != nil {
+		data := make([]byte, step+int64(len(cut)))
+		if _, err := f.ReadAt(data[:step], pos); err != nil {
 			return 0, nil, fmt.Errorf("read transcript: %w", err)
 		}
-		copy(chunk[step:], data)
-		data = chunk
-		if pos == 0 {
-			break
+		copy(data[step:], cut)
+		start := 0
+		if pos > 0 {
+			start = bytes.IndexByte(data, '\n') + 1
+			if start == 0 {
+				cut = data
+				continue
+			}
+			cut = data[:start-1]
 		}
-		start := bytes.IndexByte(data, '\n') + 1
-		if start == 0 {
-			continue
-		}
-		kept += countKeptLines(f.Name(), data[start:len(data)-counted])
-		counted = len(data) - start
-		if kept >= n {
-			return pos + int64(start), data[start:], nil
-		}
-	}
-	return 0, data, nil
-}
-
-// countKeptLines counts what keptLines would return, without building the strings.
-func countKeptLines(path string, data []byte) int {
-	count := 0
-	for ln := range bytes.SplitSeq(data, []byte{'\n'}) {
-		if keepsLine(path, ln) {
-			count++
+		kept = append(keptLines(f.Name(), data[start:]), kept...)
+		if len(kept) >= n {
+			return pos + int64(start), kept, nil
 		}
 	}
-	return count
+	return 0, kept, nil
 }
 
 // transcriptTailOffset is the line boundary readTail finds for the transcript at path as it is now.
@@ -195,12 +268,11 @@ func readTranscriptLastLines(path string, n int) ([]string, error) {
 		return nil, err
 	}
 	defer f.Close()
-	_, data, err := readTail(f, size, n)
+	_, lines, err := readTail(f, size, n)
 	if err != nil {
 		return nil, err
 	}
-	lines := keptLines(path, data)
-	return lines[max(0, len(lines)-n):], nil
+	return lineStrings(lines[max(0, len(lines)-n):]), nil
 }
 
 // gitBashPath turns the Git Bash path forms an agent's shell writes to (/tmp/..., /c/...) into Windows

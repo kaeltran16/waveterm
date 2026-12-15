@@ -662,21 +662,31 @@ func TestReadTailReadsTheTail(t *testing.T) {
 	}
 	defer f.Close()
 	size := int64(len(content))
+	// what readTail returned is every line of the file from off on that is not blank
+	sameLines := func(lines [][]byte, off int64) bool {
+		var want []string
+		for _, ln := range strings.Split(content[off:], "\n") {
+			if strings.TrimSpace(ln) != "" {
+				want = append(want, ln)
+			}
+		}
+		return reflect.DeepEqual(lineStrings(lines), want)
+	}
 	for _, n := range []int{1, 2, 50} {
-		off, data, err := readTail(f, size, n)
+		off, lines, err := readTail(f, size, n)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if off == 0 || content[off-1] != '\n' || string(data) != content[off:] {
-			t.Fatalf("n=%d: off %d is not a line boundary holding the rest of the file", n, off)
+		if off == 0 || content[off-1] != '\n' || len(lines) < n || !sameLines(lines, off) {
+			t.Fatalf("n=%d: off %d, %d lines: want a line boundary and every line from it on", n, off, len(lines))
 		}
 		// the last 50 lines are under 64 KB, so one or two blocks hold them
-		if len(data) > 2*tailBlockSize {
-			t.Errorf("n=%d: read %d bytes of a %d-byte file", n, len(data), size)
+		if size-off > 2*tailBlockSize {
+			t.Errorf("n=%d: read %d bytes of a %d-byte file", n, size-off, size)
 		}
 	}
-	if off, data, err := readTail(f, size, 100000); err != nil || off != 0 || string(data) != content {
-		t.Errorf("more lines than the file: off %d, %d bytes, err %v; want the whole file", off, len(data), err)
+	if off, lines, err := readTail(f, size, 100000); err != nil || off != 0 || !sameLines(lines, 0) {
+		t.Errorf("more lines than the file: off %d, %d lines, err %v; want the whole file", off, len(lines), err)
 	}
 }
 
@@ -812,6 +822,9 @@ func transcriptAnswers(t *testing.T, path string, n int) map[string][]string {
 
 func TestTranscriptDropsUnreadRecords(t *testing.T) {
 	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"plain"}]}}`
+	longMessage := `{"role":"assistant","content":[{"type":"text","text":"` + strings.Repeat("a, b } ", 20000) + `"}]}`
+	quoted, _ := json.Marshal(apiRequestLine + skillListingLine)
+	quotingMessage := `{"role":"user","content":` + string(quoted) + `}`
 	cases := []struct {
 		name string
 		file string
@@ -831,9 +844,17 @@ func TestTranscriptDropsUnreadRecords(t *testing.T) {
 		{"quoted api-request-blob", "t.jsonl", userLine(apiRequestBlobLine), true},
 		{"quoted attachment", "t.jsonl", userLine(skillListingLine), true},
 		{"nested copies", "t.jsonl", `{"type":"user","toolUseResult":{"rows":[` + apiRequestLine + `,` + skillListingLine + `]}}`, true},
-		{"user record with an attachment field", "t.jsonl", `{"attachment":{"type":"skill_listing"},"type":"user"}`, true},
-		{"api-request that does not parse", "t.jsonl", apiRequestBlobLine[:60], true},
-		{"attachment that does not parse", "t.jsonl", skillListingLine[:90], true},
+		{"user record with an attachment field", "t.jsonl", `{"attachment":{"type":"skill_listing"},"type":"user"}`, false},
+		{"api-request that does not parse", "t.jsonl", apiRequestBlobLine[:60], false},
+		{"attachment that does not parse", "t.jsonl", skillListingLine[:90], false},
+		{"queued_command that does not parse", "t.jsonl", queuedCommandLine[:90], true},
+		{"user record that does not parse", "t.jsonl", `{"parentUuid":"p1","isSidechain":false,"type":"user","message":{"role":"us`, true},
+		{"type after short fields", "t.jsonl", `{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"hi"}}`, true},
+		{"assistant type after its message", "t.jsonl", `{"parentUuid":"p1","isSidechain":false,"message":` + longMessage + `,"type":"assistant","uuid":"u1"}`, true},
+		{"api-request type after its message", "t.jsonl", `{"sessionId":"s1","message":` + longMessage + `,"type":"api-request-blob"}`, false},
+		{"user type after a message quoting records", "t.jsonl", `{"parentUuid":"p1","message":` + quotingMessage + `,"type":"user"}`, true},
+		{"attachment type before its attachment", "t.jsonl", `{"type":"attachment","attachment":{"type":"skill_listing"}}`, false},
+		{"kept attachment whose type is not first", "t.jsonl", `{"attachment":{"origin":{"type":"skill_listing"},"type":"queued_command"},"type":"attachment"}`, true},
 		{"pi message", "t.jsonl", `{"type":"message","id":"m1","message":{"role":"user","content":"hi"}}`, true},
 		{"codex payload", "t.jsonl", `{"timestamp":"2026-12-15T00:00:00Z","type":"response_item","payload":{"type":"message"}}`, true},
 		// a shell task's output peek shows the file as written
