@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -28,10 +29,10 @@ const (
 
 // runGit runs git in dir. A failure reads "git exited N, <git's first stderr line>", the words the section shows.
 func runGit(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", dir}, args...)...)
 	cmd.WaitDelay = gitWaitDelay
 	// a scan's status must not take the index lock a live run's git needs
-	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(cmd.Environ(), "GIT_OPTIONAL_LOCKS=0")
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()

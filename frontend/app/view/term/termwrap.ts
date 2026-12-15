@@ -37,6 +37,7 @@ import {
     handleOsc7Command,
     type ShellIntegrationStatus,
 } from "./osc-handlers";
+import { loadStoredOutput } from "./storedoutput";
 import { HoverDelayMs } from "./term-tooltip";
 import {
     findWrappedFileLinks,
@@ -118,7 +119,8 @@ export class TermWrap {
     serializeAddon: SerializeAddon;
     mainFileSubject: SubjectWithRef<WSFileEventData>;
     loaded: boolean;
-    heldData: Uint8Array[];
+    // live output arrived while the stored output loads
+    heldData: boolean;
     handleResize_debounced: () => void;
     hasResized: boolean;
     sendDataHandler: (data: string) => void;
@@ -319,7 +321,7 @@ export class TermWrap {
         });
         this.connectElem = connectElem;
         this.mainFileSubject = null;
-        this.heldData = [];
+        this.heldData = false;
         this.handleResize_debounced = debounce(50, this.handleResize.bind(this));
         this.terminal.open(this.connectElem);
 
@@ -760,13 +762,12 @@ export class TermWrap {
     handleNewFileSubjectData(msg: WSFileEventData) {
         if (msg.fileop == "truncate") {
             this.terminal.clear();
-            this.heldData = [];
+            this.heldData = false;
         } else if (msg.fileop == "append") {
-            const decodedData = base64ToArray(msg.data64);
             if (this.loaded) {
-                this.doTerminalWrite(decodedData, null);
+                this.doTerminalWrite(base64ToArray(msg.data64), null);
             } else {
-                this.heldData.push(decodedData);
+                this.heldData = true;
             }
         } else {
             console.log("bad fileop for terminal", msg);
@@ -824,13 +825,28 @@ export class TermWrap {
                 }
             }
         }
-        const { data: mainData, fileInfo: mainFile } = await fetchWaveFile(zoneId, TermFileName, ptyOffset);
-        console.log(
-            `terminal loaded cachefile:${cacheData?.byteLength ?? 0} main:${mainData?.byteLength ?? 0} bytes, ${Date.now() - startTs}ms`
+        let mainBytes = 0;
+        await loadStoredOutput(
+            {
+                read: async (offset) => {
+                    const { data, fileInfo } = await fetchWaveFile(zoneId, TermFileName, offset);
+                    return fileInfo == null ? null : { data, end: fileInfo.size };
+                },
+                write: (data) => {
+                    mainBytes += data.byteLength;
+                    return this.doTerminalWrite(data, null);
+                },
+                takeHeld: () => {
+                    const held = this.heldData;
+                    this.heldData = false;
+                    return held;
+                },
+            },
+            ptyOffset
         );
-        if (mainFile != null) {
-            await this.doTerminalWrite(mainData, null);
-        }
+        console.log(
+            `terminal loaded cachefile:${cacheData?.byteLength ?? 0} main:${mainBytes} bytes, ${Date.now() - startTs}ms`
+        );
     }
 
     // the status of the run an engine worker belongs to when a remount must not relaunch it (the run is over,

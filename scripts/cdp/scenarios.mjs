@@ -45,6 +45,7 @@ import sessionsPalette from "./scenarios-sessions-palette.mjs";
 import sessionsListStates from "./scenarios-sessions-list-states.mjs";
 import sessionsDetailStates from "./scenarios-sessions-detail-states.mjs";
 import sessionsPaletteResume from "./scenarios-sessions-palette-resume.mjs";
+import agentDirectStart from "./scenarios-agent-direct-start.mjs";
 import agentStartFailed from "./scenarios-agent-start-failed.mjs";
 import agentStreams from "./scenarios-agent-streams.mjs";
 import agentRelease from "./scenarios-agent-release.mjs";
@@ -385,6 +386,7 @@ export const SCENARIOS = [
     ...sessionsListStates(SESSIONS_KIT),
     ...sessionsDetailStates(SESSIONS_KIT),
     ...sessionsPaletteResume(SESSIONS_KIT),
+    ...agentDirectStart(SESSIONS_KIT),
     ...agentStartFailed(SESSIONS_KIT),
     ...agentStreams(SESSIONS_KIT),
     ...agentRelease(SESSIONS_KIT),
