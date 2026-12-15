@@ -308,6 +308,8 @@ type CommandGetAgentTranscriptData struct {
 	// FromStart reads the first MaxLines lines (head) instead of the last (tail); used to resolve
 	// Codex cwd, which lives only on the first-line session_meta record.
 	FromStart bool `json:"fromstart,omitempty"`
+	// OmitImages empties the base64 image payloads in each line, for a caller that reads no image
+	OmitImages bool `json:"omitimages,omitempty"`
 }
 
 type CommandGetAgentTranscriptRtnData struct {

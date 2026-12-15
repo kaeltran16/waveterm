@@ -127,6 +127,12 @@ function getFileSubject(zoneId: string, fileName: string): SubjectWithRef<WSFile
     return subject;
 }
 
+// looks the subject up without getFileSubject: an event never releases, so a reference taken here would keep the
+// subject, and the closed pane subscribed to it, alive
+function publishFileEvent(data: WSFileEventData) {
+    fileSubjects.get(data.zoneid + "|" + data.filename)?.next(data);
+}
+
 function handleWaveEvent(event: WaveEvent) {
     // console.log("handleWaveEvent", event);
     const subjects = waveEventSubjects.get(event.event);
@@ -150,6 +156,7 @@ function handleWaveEvent(event: WaveEvent) {
 export {
     getFileSubject,
     handleWaveEvent,
+    publishFileEvent,
     setWpsRpcClient,
     waveEventSubscribeSingle,
     waveEventUnsubscribe,

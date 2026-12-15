@@ -188,4 +188,12 @@ describe("WshClient.recvRpcMessage", () => {
         client.recvRpcMessage({ resid: "ghost", data: "v" }); // unknown resid -> discarded
         expect(msgFn).not.toHaveBeenCalled(); // the real open rpc was never touched
     });
+
+    // a logged object keeps its payload alive in the console's buffer
+    it("logs an unmatched response by its resid, without the message", () => {
+        const log = vi.spyOn(console, "log").mockImplementation(() => {});
+        new WshClient("tab:me").recvRpcMessage({ resid: "late-chunk", data: "payload", cont: true });
+        expect(log.mock.calls).toEqual([["rpc response generator not found", "late-chunk"]]);
+        log.mockRestore();
+    });
 });

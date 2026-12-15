@@ -332,6 +332,8 @@ export class TermViewModel implements ViewModel {
         this.termBPMUnsubFn?.();
         this.termCursorUnsubFn?.();
         this.termCursorBlinkUnsubFn?.();
+        // the block's cached fontsizeatom outlives this model and closes over it
+        this.termRef.current = null;
     }
 
     giveFocus(): boolean {

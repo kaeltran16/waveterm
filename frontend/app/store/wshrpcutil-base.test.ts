@@ -7,6 +7,7 @@ vi.mock("./ws", () => ({ addWSReconnectHandler: vi.fn(), initGlobalWS: vi.fn(), 
 vi.mock("@/app/store/wps", () => ({ setWpsRpcClient: vi.fn(), wpsReconnectHandler: vi.fn() }));
 vi.mock("@/util/endpoints", () => ({ getWSServerEndpoint: () => "" }));
 
+import { WshClient } from "./wshclient";
 import { sendRpcCommand, setDefaultRouter } from "./wshrpcutil-base";
 
 class FakeRouter {
@@ -69,20 +70,6 @@ describe("rpcResponseGenerator (via sendRpcCommand)", () => {
         expect(res.done).toBe(true);
         expect(router.sent.some((m) => m.reqid === "r3" && m.cancel === true)).toBe(true);
         expect(openRpcs.has("r3")).toBe(false);
-    });
-
-    it("sends a wire cancel on gen.return() even while parked awaiting the next chunk (quiet stream)", async () => {
-        const openRpcs = new Map<string, ClientRpcEntry>();
-        const gen = sendRpcCommand(openRpcs, { command: "x", reqid: "r5" });
-        openRpcs.get("r5")!.msgFn({ resid: "r5", data: "d1", cont: true });
-        await gen.next(false); // consume the first chunk -> generator yields "d1"
-        router.sent = [];
-        // drive one more next() that finds the queue empty -> the generator parks at `await
-        // signalPromise`, which never resolves for a quiet stream. return()'s own finally can't fire
-        // from here, so a finally-based cancel would be missed; assert the cancel goes out anyway.
-        void gen.next(false);
-        void gen.return(undefined); // card unmount
-        expect(router.sent.some((m) => m.reqid === "r5" && m.cancel === true)).toBe(true);
     });
 
     it("does not send a cancel when the stream completes naturally (no return() on normal end)", async () => {
@@ -158,14 +145,29 @@ describe("rpcResponseGenerator (via sendRpcCommand)", () => {
     });
 });
 
-describe("WshClient.wshRpcCall without a timeout", () => {
+describe("WshClient open rpcs", () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => vi.useRealTimers());
 
+    const cases: [string, Partial<RpcMessage>, { value?: any; error?: string }][] = [
+        ["data", { data: "v" }, { value: "v" }],
+        ["an error", { error: "boom" }, { error: "boom" }],
+        ["an empty final response", {}, { value: undefined }],
+    ];
+    it.each(cases)("holds no entry or timer after a one-shot call answered with %s", async (_what, answer, want) => {
+        const client = new WshClient("tab:me");
+        const call = client.wshRpcCall("x", {}, undefined);
+        const settled =
+            want.error != null ? expect(call).rejects.toThrow(want.error) : expect(call).resolves.toBe(want.value);
+        client.recvRpcMessage({ resid: router.sent[0].reqid, ...answer });
+        await settled;
+        expect(client.openRpcs.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
     // a lost response (a dropped link, a stale queued command) must not leave the call pending forever:
     // pollers gate on an in-flight flag and would never poll again
-    it("rejects once the client-side safety bound passes, without putting a timeout on the wire", async () => {
-        const { WshClient } = await import("./wshclient");
+    it("rejects an unanswered call at the client-side safety bound, without a timeout on the wire", async () => {
         const client = new WshClient("tab:me");
         const call = client.wshRpcCall("x", {}, undefined);
         const settled = expect(call).rejects.toThrow(/EC-TIME/);
@@ -173,5 +175,45 @@ describe("WshClient.wshRpcCall without a timeout", () => {
         await settled;
         expect(router.sent[0].timeout).toBeUndefined();
         expect(client.openRpcs.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("ends a parked stream's consumer on return() and drops a chunk that arrives late", async () => {
+        const client = new WshClient("tab:me");
+        const gen = client.wshRpcStream("x", {}, { timeout: 60000 });
+        const reqid = router.sent[0].reqid;
+        const got: string[] = [];
+        let finished = false;
+        const loop = (async () => {
+            for await (const chunk of gen) {
+                got.push(chunk);
+            }
+            finished = true;
+        })();
+        client.recvRpcMessage({ resid: reqid, data: "d1", cont: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(got).toEqual(["d1"]); // the loop is now parked on the next chunk
+
+        const returned = gen.return(undefined);
+        client.recvRpcMessage({ resid: reqid, data: "same tick", cont: true });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(finished).toBe(true);
+        await Promise.all([loop, returned]);
+        await gen.return(undefined);
+        client.recvRpcMessage({ resid: reqid, data: "late", cont: true });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(got).toEqual(["d1"]);
+        expect(router.sent.slice(1)).toEqual([{ reqid, cancel: true }]);
+        expect(client.openRpcs.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("holds no entry or timer for a stream returned before it was read", async () => {
+        const client = new WshClient("tab:me");
+        const gen = client.wshRpcStream("x", {}, { timeout: 60000 });
+        await gen.return(undefined);
+        expect(client.openRpcs.size).toBe(0);
+        expect(vi.getTimerCount()).toBe(0);
     });
 });

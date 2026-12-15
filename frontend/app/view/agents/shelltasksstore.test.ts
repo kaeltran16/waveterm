@@ -102,7 +102,10 @@ describe("refreshShellTasks", () => {
     it("reads the tail of the transcript and stores the running tasks it finds", async () => {
         transcript.mockResolvedValue({ lines: startWait });
         await refreshShellTasks("store1", "C:/tmp/store1.jsonl");
-        expect(transcript).toHaveBeenCalledWith({}, { path: "C:/tmp/store1.jsonl", maxlines: SHELL_TAIL_LINES });
+        expect(transcript).toHaveBeenCalledWith(
+            {},
+            { path: "C:/tmp/store1.jsonl", maxlines: SHELL_TAIL_LINES, omitimages: true }
+        );
         expect(globalStore.get(shellTasksByIdAtom).store1.map((t) => t.id)).toEqual(["bg1"]);
     });
 

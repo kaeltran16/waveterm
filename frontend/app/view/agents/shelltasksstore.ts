@@ -85,6 +85,7 @@ export async function refreshShellTasks(
         const tr = await RpcApi.GetAgentTranscriptCommand(TabRpcClient, {
             path: transcriptPath,
             maxlines: SHELL_TAIL_LINES,
+            omitimages: true,
         });
         if (loadSeq.get(id) !== seq) {
             return;

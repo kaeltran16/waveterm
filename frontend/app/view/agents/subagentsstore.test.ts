@@ -56,6 +56,10 @@ describe("subagent polling", () => {
         rpc.GetAgentTranscriptCommand.mockResolvedValue({ lines: spawnLines });
         await refreshSubagents("a1", "/t.jsonl");
         expect(rpc.GetSubagentsCommand).toHaveBeenCalledWith({}, { path: "/t.jsonl" }, { timeout: 30_000 });
+        expect(rpc.GetAgentTranscriptCommand).toHaveBeenCalledWith(
+            {},
+            { path: "/t.jsonl", maxlines: 1000, omitimages: true }
+        );
 
         rpc.GetSubagentsCommand.mockResolvedValue({ subagents: [file({ toolcount: 4 })] });
         await vi.advanceTimersByTimeAsync(SUBAGENT_POLL_MS);
