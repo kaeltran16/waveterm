@@ -247,6 +247,10 @@ async function cancelStopped(h, ctx) {
     const keptBefore = (await workspace()).includes(tabId);
     await h.shot(SHOT(2, "before-cancel"));
     const clicked = await clickWay(h, "[data-workspace-run-stopped]", "cancel");
+    // cancelling always asks first; the button's text ends in its key hint
+    const confirm = `[...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent.trim().startsWith("Cancel run"))`;
+    const asked = await polishWaitFor(h, `${confirm} != null`, SAYS_MS);
+    await h.ev(`${confirm}?.click()`);
     const status = await until(async () => ((await getRun(h, run)).status === "cancelled" ? "cancelled" : null), SAYS_MS);
     const itemGone = await until(async () => (await stoppedItem(h, run)) == null, SAYS_MS);
     const tabGone = await until(async () => !(await workspace()).includes(tabId), SAYS_MS);
@@ -255,8 +259,8 @@ async function cancelStopped(h, ctx) {
     const rowGone = await polishWaitFor(h, `document.querySelector('[data-agent-tree] [data-tree-agent="${tabId}"]') == null`, SAYS_MS);
     await h.shot(SHOT(2, "cancelled"));
     return {
-        ok: listed != null && offered === true && keptBefore && clicked && status === "cancelled" && itemGone === true && tabGone === true && cardGone === true && rowGone,
-        detail: { listed: listed?.text ?? null, offered, keptBefore, clicked, status, itemGone, tabGone, cardGone, rowGone },
+        ok: listed != null && offered === true && keptBefore && clicked && asked && status === "cancelled" && itemGone === true && tabGone === true && cardGone === true && rowGone,
+        detail: { listed: listed?.text ?? null, offered, keptBefore, clicked, asked, status, itemGone, tabGone, cardGone, rowGone },
     };
 }
 
@@ -341,7 +345,7 @@ export const STOPPED_AGENTS_SCENARIOS = [
                 "quick worker killed: the tree row, Cockpit tile (on your turn), Hub row, Waiting tray and run page each say worker exited and offer Resume; Resume on the run page brings it back in its tab, and all five clear",
                 quickWorkerKilled
             );
-            await step("cancel a stopped run: Cancel run on the run page ends it, its item goes and its kept tab closes", cancelStopped);
+            await step("cancel a stopped run: Cancel run on the run page asks, and confirming ends it, its item goes and its kept tab closes", cancelStopped);
             await step(
                 "lead killed: an Ask me run's five places say lead exited and offer Relaunch lead; from Hub's row it starts a new lead, the item goes and all five clear",
                 leadKilled
