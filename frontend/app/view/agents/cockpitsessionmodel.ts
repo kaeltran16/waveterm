@@ -9,6 +9,7 @@ import { runAutonomous } from "@/app/view/jarvis/runsettings";
 import { keepUnchanged } from "@/util/util";
 import { hasAnswerableAsk, type AgentEntry, type AgentState, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
+import { finalStageHold } from "./finalstage";
 import { bareEffortId } from "./initiativecards";
 import { samePath } from "./projectoverviewmodel";
 import { fmtClock } from "./runcompletion";
@@ -545,7 +546,8 @@ export function runStage(run: Run, digest: DagStatusDigest | undefined, now: num
         return final.step ? `Final failed · ${final.step}` : "Final failed";
     }
     if (final != null && final.state !== "passed" && final.state !== "unverified") {
-        return final.step ? `Final · ${final.step}` : "Final";
+        const doing = finalStageHold(final) ?? final.step;
+        return doing ? `Final · ${doing}` : "Final";
     }
     const counts = digest?.counts;
     if (counts != null && counts.total > 0) {

@@ -4,7 +4,7 @@
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import type { RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { describe, expect, it } from "vitest";
-import { hubTimeline, type TimelineEntry, type TimelineInput } from "./hubtimelinemodel";
+import { hubTimeline, unnamedLiveRuns, type TimelineEntry, type TimelineInput } from "./hubtimelinemodel";
 
 const NOW = new Date(2026, 11, 4, 15, 0, 0).getTime();
 const MIN = 60_000;
@@ -68,6 +68,7 @@ const input = (over: Partial<TimelineInput>): TimelineInput => ({
     seenTs: null,
     now: NOW,
     runWaits: {},
+    digests: {},
     ...over,
 });
 
@@ -180,6 +181,31 @@ describe("hubTimeline: runs", () => {
         expect(feed(input({ effort: e, runs: [r] }))).toEqual([
             { kind: "run", ts: at(60), runId: "r1", title: "Fix the race", state: "started", reason: null, chunk: 2 },
         ]);
+    });
+
+    it("words a pinned run from its digest, one no chunk names included, and as before without one", () => {
+        const named = effort([chunk("a", "active", { workrefs: [{ kind: "run", oref: "run:r1", ts: at(60) }] })]);
+        const runs = [run("r1"), run("loose"), run("unloaded")];
+        const held = { final: { state: "verifying", round: 1, held: "cpu" } } as DagStatusDigest;
+        const counting = { counts: { done: 1, total: 3 } } as DagStatusDigest;
+        const t = hubTimeline(input({ effort: named, runs, digests: { r1: counting, loose: held } }));
+        expect(t.pinned.map((p) => [p.id, p.chunk, p.state])).toEqual([
+            ["r1", 1, "Task 2 of 3"],
+            ["loose", null, "Final · waiting for CPU"],
+            ["unloaded", null, "Running"],
+        ]);
+    });
+
+    it("lists the initiative's live runs no chunk's work refs name, which nothing else loads a digest for", () => {
+        const named = effort([chunk("a", "active", { workrefs: [{ kind: "run", oref: "run:r1", ts: at(60) }] })]);
+        const runs = [
+            run("r1"),
+            run("loose"),
+            run("by-label", { conductoreffort: undefined, effortref: { effortoid: "e1", chunklabel: "a" } }),
+            run("over", { status: "failed" }),
+            run("other", { conductoreffort: "e2" }),
+        ];
+        expect(unnamedLiveRuns(named, runs).map((r) => r.id)).toEqual(["loose", "by-label"]);
     });
 
     it.each([

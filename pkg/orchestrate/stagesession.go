@@ -191,30 +191,30 @@ func JudgingSessionLost(ctx context.Context, channelId, runID string, startedTs,
 
 // tendStageSession keeps a stage's one session going for a tick: it replaces a lost session, and starts the
 // missing one, within MaxReviewRespawns. runID, startedTs and respawns are the stage's own bookkeeping. It
-// returns why the stage gives up on its session, or "" while one is working or the next tick retries. A session
-// starts only once the gate admits it: a refusal spends no respawn, and the gate's room hook ticks the run when room
-// frees. role and lens are the session's StageSession.Role and Lens, its own entry at the gate, so the digest and the
-// Final stage can tell whose hold it is. The session is built only when one is spawned; a builder error counts as a
-// spawn failure.
-func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, role, lens string, session func() (StageSession, error), runID *string, startedTs *int64, respawns *int, now int64, afterCommit *[]func()) string {
+// returns why the stage gives up on its session, or "" while one is working or the next tick retries, and held, the
+// resource the gate refused the session for ("" when it did not). A session starts only once the gate admits it: a
+// refusal spends no respawn, and the gate's room hook ticks the run when room frees. role and lens are the session's
+// StageSession.Role and Lens, its own entry at the gate, so the digest and the Final stage can tell whose hold it is.
+// The session is built only when one is spawned; a builder error counts as a spawn failure.
+func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner *waveobj.Run, role, lens string, session func() (StageSession, error), runID *string, startedTs *int64, respawns *int, now int64, afterCommit *[]func()) (reason, held string) {
 	if *runID != "" {
 		reason, final := stageSessionLost(ctx, g, *runID, *startedTs, now)
 		if reason == "" {
-			return ""
+			return "", ""
 		}
 		stopReviewer(ctx, g, *runID, afterCommit)
 		*runID = ""
 		if final || *respawns >= MaxReviewRespawns {
-			return reason
+			return reason, ""
 		}
 		*respawns++
 	}
-	claim, ok := memgate.TryAdmit(memgate.Request{
+	claim, short := memgate.TryAdmitOrWhy(memgate.Request{
 		Key: memgate.Key{Project: MemProjectKey(owner.ProjectPath), Role: memgate.RoleReviewer},
 		Tag: memgate.Tag{RunId: g.RunID, Role: role, Lens: lens},
 	})
-	if !ok {
-		return ""
+	if short != nil {
+		return "", short.Resource
 	}
 	// every failure below leaves it unbound; a started session's belongs to its job
 	defer claim.ReleaseIfUnbound()
@@ -225,11 +225,11 @@ func tendStageSession(ctx, spawnCtx context.Context, g *waveobj.TaskGroup, owner
 	}
 	if err != nil {
 		if *respawns >= MaxReviewRespawns {
-			return "it could not start: " + err.Error()
+			return "it could not start: " + err.Error(), ""
 		}
 		*respawns++
-		return ""
+		return "", ""
 	}
 	*runID, *startedTs = id, now
-	return ""
+	return "", ""
 }

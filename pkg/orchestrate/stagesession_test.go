@@ -8,6 +8,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -211,10 +212,10 @@ func TestTendStageSessionGivesUpAfterOneRespawn(t *testing.T) {
 	var startedTs int64
 	var respawns int
 	var afterCommit []func()
-	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
+	if reason, _ := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
 		t.Fatalf("the first failure is retried, got %q with %d respawns", reason, respawns)
 	}
-	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); !strings.Contains(reason, "could not start: no terminal") {
+	if reason, _ := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); !strings.Contains(reason, "could not start: no terminal") {
 		t.Fatalf("the second failure gives up, got %q", reason)
 	}
 }
@@ -229,10 +230,10 @@ func TestTendStageSessionCountsABuilderErrorAsASpawnFailure(t *testing.T) {
 	var startedTs int64
 	var respawns int
 	var afterCommit []func()
-	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
+	if reason, _ := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 1, &afterCommit); reason != "" || respawns != 1 {
 		t.Fatalf("the first builder error is retried, got %q with %d respawns", reason, respawns)
 	}
-	if reason := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); reason != "it could not start: no diff" {
+	if reason, _ := tendStageSession(ctx, ctx, dag, owner, "verifier", "", session, &runID, &startedTs, &respawns, 2, &afterCommit); reason != "it could not start: no diff" {
 		t.Fatalf("the second builder error gives up, got %q", reason)
 	}
 	if len(*calls) != 0 || runID != "" {
@@ -437,6 +438,81 @@ func TestStageSessionClaimIsBoundOrReleased(t *testing.T) {
 			}
 			if n := memgate.LiveClaimsForTest(); n != tc.wantLive {
 				t.Fatalf("the book holds %d claims after the tick, want %d", n, tc.wantLive)
+			}
+		})
+	}
+}
+
+// refuseUntilAdmitted makes the gate refuse every start, with the shortage short sets up, until the returned func runs.
+func refuseUntilAdmitted(t *testing.T, short func() (restore func())) (admit func()) {
+	t.Helper()
+	cleanBook(t)
+	t.Cleanup(releaseBoundClaims)
+	// an empty book always admits one
+	blocker, ok := memgate.TryAdmit(memgate.Request{Tag: memgate.Tag{Role: "test"}})
+	if !ok {
+		t.Fatal("an empty book must admit")
+	}
+	restore := short()
+	admit = sync.OnceFunc(func() {
+		restore()
+		blocker.Release()
+	})
+	t.Cleanup(admit)
+	return admit
+}
+
+// the final stage's two sessions each store the resource the gate held them for, and an admitted start clears it
+func TestAHeldFinalSessionStoresItsResourceUntilAdmitted(t *testing.T) {
+	noMemory := func() func() { return memgate.SetFreeForTest(func() (uint64, error) { return 0, nil }) }
+	noCores := func() func() { return memgate.SetCoresForTest(0) }
+	cases := []struct {
+		name, resource string
+		endReview      bool
+		short          func() (restore func())
+	}{
+		{"verifier on cpu", memgate.ResourceCPU, false, noCores},
+		{"verifier on memory", memgate.ResourceMemory, false, noMemory},
+		{"end review on cpu", memgate.ResourceCPU, true, noCores},
+		{"end review on memory", memgate.ResourceMemory, true, noMemory},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			useVerifier(t)
+			calls := captureSpawns(t)
+			newFakeLead(t)
+			// with no commands the tick that starts the round starts its sessions
+			fixture := finalFixture
+			if c.endReview {
+				fixture = fastTrackFixture
+			}
+			f := fixture(t, "", "", "")
+			admit := refuseUntilAdmitted(t, c.short)
+			// a second refused tick must spend nothing either
+			schedule(t, f.ctx, f.dagID)
+			schedule(t, f.ctx, f.dagID)
+
+			g := f.dag(t)
+			if g.Final.State != FinalState_Verifying || g.Final.VerifierRunID != "" || len(*calls) != 0 {
+				t.Fatalf("a refused stage waits with no session, got %+v after %d spawns", g.Final, len(*calls))
+			}
+			if g.Final.Held != c.resource || g.Final.Respawns != 0 {
+				t.Fatalf("the verifier's hold: got %q with %d respawns, want %q with none", g.Final.Held, g.Final.Respawns, c.resource)
+			}
+			if c.endReview {
+				if er := g.Final.EndReview; er == nil || er.Held != c.resource || er.Respawns != 0 || er.RunID != "" {
+					t.Fatalf("the end review's hold: got %+v, want held for %q with no respawn", er, c.resource)
+				}
+			}
+
+			admit()
+			schedule(t, f.ctx, f.dagID)
+			g = f.dag(t)
+			if g.Final.VerifierRunID == "" || g.Final.Held != "" {
+				t.Fatalf("an admitted verifier clears its hold, got run %q held %q", g.Final.VerifierRunID, g.Final.Held)
+			}
+			if er := g.Final.EndReview; c.endReview && (er.RunID == "" || er.Held != "") {
+				t.Fatalf("an admitted end review clears its hold, got %+v", er)
 			}
 		})
 	}

@@ -10,7 +10,7 @@
 // not parse yields no entry rather than a wrong one.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
-import { runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
+import { isLiveRun, runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { isTerminal } from "@/app/view/agents/runmodel";
 
 export type TimelineInput = {
@@ -21,6 +21,8 @@ export type TimelineInput = {
     seenTs: number | null;
     now: number;
     runWaits: Record<string, RunWait | null>;
+    // by run id; a run with none yet reads from its own record
+    digests: Record<string, DagStatusDigest>;
 };
 export type PinnedLine = {
     kind: "run" | "agent";
@@ -147,6 +149,13 @@ function calls(e: Effort): TimelineEntry[] {
 
 export const ofInitiative = (run: Run, effortOid: string) =>
     run.conductoreffort === effortOid || run.effortref?.effortoid === effortOid;
+
+/** Pure: the initiative's live runs no chunk's work refs name. The overview beside the timeline loads the digests of
+ *  those the refs name, so the timeline loads only these. */
+export function unnamedLiveRuns(e: Effort, runs: Run[]): Run[] {
+    return runs.filter((r) => ofInitiative(r, e.oid) && isLiveRun(r) && chunkOfRef(e, RUN_PREFIX + r.id) == null);
+}
+
 const runEnded = (run: Run) => isTerminal(run.status) && run.land?.state !== "pending";
 
 function runChunk(e: Effort, run: Run): number | null {
@@ -186,7 +195,7 @@ function runEntries(e: Effort, run: Run): TimelineEntry[] {
 
 function runPin(e: Effort, run: Run, i: TimelineInput): PinnedLine {
     const wait = i.runWaits[run.id] ?? null;
-    const face = runLineFace(run, runStage(run, undefined, i.now), wait);
+    const face = runLineFace(run, runStage(run, i.digests[run.id], i.now), wait);
     return {
         kind: "run",
         id: run.id,

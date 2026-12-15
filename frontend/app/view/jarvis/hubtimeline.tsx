@@ -6,19 +6,29 @@
 // entry (hubtimelinemodel.ts); this file only words and draws them. It reads the mark and never moves it.
 
 import { cardVariants, computeEntrances, initialEntranceState } from "@/app/element/motiontokens";
+import * as WOS from "@/app/store/wos";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { formatAgeShort } from "@/app/view/agents/agentsviewmodel";
 import type { RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { runIndexAtom, runWaitAtom } from "@/app/view/agents/cockpitsessionstore";
 import { plural } from "@/app/view/agents/cockpitsurfacemodel";
 import { fmtClock } from "@/app/view/agents/runcompletion";
+import type { RunInfo } from "@/app/view/agents/runlineage";
+import { runDigestsAtom, useRunDigests } from "@/app/view/agents/runlineagestore";
 import { cn } from "@/util/util";
 import { atom, useAtomValue } from "jotai";
 import { ArrowUpRight, Bot, MessagesSquare, Pause, Play, Workflow } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { briefingCursorAtom } from "./briefingstore";
-import { hubTimeline, ofInitiative, type HubTimeline, type PinnedLine, type TimelineEntry } from "./hubtimelinemodel";
+import {
+    hubTimeline,
+    ofInitiative,
+    unnamedLiveRuns,
+    type HubTimeline,
+    type PinnedLine,
+    type TimelineEntry,
+} from "./hubtimelinemodel";
 
 const TAB_PREFIX = "tab:";
 const SHORT_ID = 8;
@@ -83,16 +93,32 @@ function runsAtomFor(effortOid: string) {
     });
 }
 
+// what useRunDigests reads of the live runs the overview beside the timeline does not load digests for: each one's dag,
+// through the lineage when its lead is in the roster, else by its own dagoref
+function unnamedDigestReadsAtom(model: AgentsViewModel, effort: Effort) {
+    return atom((get) => {
+        const lineage = get(model.lineageAtom);
+        return unnamedLiveRuns(effort, get(runIndexAtom).runs).map((r) => {
+            const dag =
+                lineage.runs[r.id]?.dag ??
+                (r.dagoref ? get(WOS.getWaveObjectAtom<TaskGroup>(WOS.makeORef("dag", r.dagoref))) : undefined);
+            return { runId: r.id, channelId: r.channeloid ?? "", dag } as RunInfo;
+        });
+    });
+}
+
 export function useHubTimeline(model: AgentsViewModel, effort: Effort): HubTimeline {
     const { runs, runWaits } = useAtomValue(useMemo(() => runsAtomFor(effort.oid), [effort.oid]));
+    useRunDigests(useAtomValue(useMemo(() => unnamedDigestReadsAtom(model, effort), [model, effort])));
+    const digests = useAtomValue(runDigestsAtom);
     const workers = useAtomValue(model.agentsAtom);
     const seenTs = useAtomValue(briefingCursorAtom);
     const now = useAtomValue(model.structuralNowAtom);
     const conductor = effort.autonomy?.conductor;
     const conductorTab = conductor?.startsWith(TAB_PREFIX) ? conductor.slice(TAB_PREFIX.length) : null;
     return useMemo(
-        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, runWaits }),
-        [effort, runs, workers, conductorTab, seenTs, now, runWaits]
+        () => hubTimeline({ effort, runs, workers, conductorTab, seenTs, now, runWaits, digests }),
+        [effort, runs, workers, conductorTab, seenTs, now, runWaits, digests]
     );
 }
 

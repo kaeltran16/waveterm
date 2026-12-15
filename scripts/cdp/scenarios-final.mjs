@@ -714,6 +714,20 @@ async function fstShowEndReview(h, ctx, state) {
     );
     return { nudge };
 }
+// the States board's reviewing stage with its verifier's session held by the gate, or started: the hold is on the stage
+// alone, with no memory event. finalizing, so the tree's run line reads the stage; t-1 is still at work, so a tick
+// puts the dag back to running and the nudge seeds it again
+const FST_HELD_WORD = "waiting for CPU";
+const fstSeedHeldVerifier = (h, ctx, held) =>
+    seedDag(
+        h,
+        ctx,
+        (dag) => {
+            const { held: _held, verifierrunid: _run, ...final } = dag.final;
+            return { ...dag, status: "finalizing", final: { ...final, ...(held ? { held: "cpu" } : { verifierrunid: ctx.verifierRunId }) } };
+        },
+        (dag) => JSON.stringify([dag?.status ?? "", dag?.final?.state ?? "", dag?.final?.held ?? "", dag?.final?.verifierrunid ?? ""])
+    );
 const fstStates = (steps) => (steps ?? []).map((s) => s.state);
 const fstRepeat = (state, n) => Array(n).fill(state);
 const fstFlat = (text) => text.replace(/\s+/g, " ").trim();
@@ -831,6 +845,7 @@ const FST_LEAD_ROW = `(() => {
 })()`;
 // the Agent surface: the tree's row and slot, the stage's pane, the workspace pane and its Final tab (the stage's own
 // row has no rail), and in the details rail the lead's block or a live verifier's stage section
+const FST_STAGE_WORD = `(document.querySelector('${HUB_PANE_SEL} [data-workspace-run-stage="final"] [data-stage-word]')?.textContent ?? "").trim()`;
 const FST_AGENT = `(() => {
     ${FST_LIB}
     const tree = ${FST_TREE};
@@ -849,6 +864,7 @@ const FST_AGENT = `(() => {
         })),
         slot: slot?.getAttribute("data-final-slot") ?? null,
         strip: slot?.parentElement?.getAttribute("aria-label") ?? null,
+        lead: flat(${FST_LEAD_ROW}),
         fold: fold ? flat(fold) : null,
         pane: pane
             ? (() => {
@@ -1309,6 +1325,53 @@ export const finalStageScenario = {
             { row: a?.rows, pane: a?.pane?.steps, past: a?.pane?.past, node: d?.node, open: d?.peek?.open }
         );
         await shot("b4-reviewing-dag");
+        await rvCloseDag(h);
+
+        // the verifier's session held at the gate: the tree, the strip and the Tasks list read it from the stage
+        const heldSeed = await fstSeedHeldVerifier(h, ctx, true);
+        const heldStage = await fstAgent(
+            h,
+            (s) => s.rows[0].sub.includes(FST_HELD_WORD) && s.lead.includes(FST_HELD_WORD),
+            { nudge: heldSeed }
+        );
+        await shot("b4b-held-verifier");
+        const runTab = async (ok, nudge) => {
+            await h.goto("jarvis");
+            await polishWaitFor(h, `typeof window.__openAddress === "function"`, 5000);
+            await h.ev(`window.__openAddress(${JSON.stringify(`run:${ctx.runId}`)})`);
+            return fstUntil(h, FST_STAGE_WORD, ok, { nudge });
+        };
+        const heldTask = await runTab((w) => w === FST_HELD_WORD, heldSeed);
+        await shot("b4b-held-tasks");
+        const heldDag = await fstDag(h, ctx, (s) => s.peek.text.includes(`Verifier ${FST_HELD_WORD}`), { nudge: heldSeed });
+        await shot("b4b-held-dag");
+        await rvCloseDag(h);
+        const runSeed = await fstSeedHeldVerifier(h, ctx, false);
+        const ranTask = await fstUntil(h, FST_STAGE_WORD, (w) => w === "Verifier", { nudge: runSeed });
+        const ranStage = await fstAgent(
+            h,
+            (s) => s.rows[0].sub.startsWith("verifier reviewing") && s.lead.includes("verifying"),
+            { nudge: runSeed }
+        );
+        rec(
+            "B4b. the verifier's session held at the gate, with no memory event: the tree's final row, its run line and the strip's label, and the run tab's Tasks list read waiting for CPU and none says reviewing or verifying, and the DAG's Final peek says Verifier waiting for CPU, not when it starts; once the session runs the row reads verifier reviewing, the run line verifying and the Tasks list Verifier",
+            () =>
+                heldStage.rows[0].sub === `verifier ${FST_HELD_WORD}` &&
+                heldStage.lead.includes(`· ${FST_HELD_WORD}`) &&
+                !heldStage.lead.includes("verifying") &&
+                heldStage.strip.endsWith(`final verification ${FST_HELD_WORD}`) &&
+                heldTask === FST_HELD_WORD &&
+                heldDag.peek.text.includes(`Verifier ${FST_HELD_WORD}`) &&
+                !heldDag.peek.text.includes("Verifier starts") &&
+                /^verifier reviewing · 4m \d\ds$/.test(ranStage.rows[0].sub) &&
+                ranStage.lead.includes("· verifying") &&
+                ranStage.strip.endsWith("final verification running") &&
+                ranTask === "Verifier",
+            {
+                held: { row: heldStage?.rows, lead: heldStage?.lead, strip: heldStage?.strip, task: heldTask, peek: heldDag?.peek?.text },
+                ran: { row: ranStage?.rows, lead: ranStage?.lead, strip: ranStage?.strip, task: ranTask },
+            }
+        );
 
         // round 1's Final and Verify kept their output beside its ARC_FINAL_OUT (finalStepsDir), written before the
         // stage shows so the Final row opens on it

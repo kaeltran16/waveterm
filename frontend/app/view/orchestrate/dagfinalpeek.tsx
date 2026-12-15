@@ -17,7 +17,13 @@ import type { AgentsViewModel } from "../agents/agents";
 import type { AgentVM } from "../agents/agentsviewmodel";
 import { jumpToAgent } from "../agents/channelsprimitives";
 import { EndFinalForm } from "../agents/endfinalform";
-import { finalRowFocusId, isFinalStageId, type FinalStageView, type FinalTone } from "../agents/finalstage";
+import {
+    finalRowFocusId,
+    isFinalStageId,
+    verifierLine,
+    type FinalStageView,
+    type FinalTone,
+} from "../agents/finalstage";
 import { FinalOutcome, FinalOutput, FinalShotsLink, FinalStepList } from "../agents/finalstageviews";
 import { fmtDuration } from "../agents/runcompletion";
 import { useRunEventsState } from "../agents/runeventstore";
@@ -200,26 +206,6 @@ function VerifierSession({
             <ActivityLine agent={agent} nowAtom={model.nowAtom} className="-mt-1" />
         </>
     );
-}
-
-// where the verifier is while it has no session to show: when it starts, why it did not run, or how it ended
-function verifierLine(group: TaskGroup, view: FinalStageView): string {
-    const verifier = view.steps[view.steps.length - 1];
-    if (verifier.state === "notrun") {
-        // every step after the one the stage ended at did not run
-        const at = view.steps[view.steps.findIndex((s) => s.state === "notrun") - 1];
-        if (view.endedByYou) {
-            return `Verifier did not run: you ended the stage${at ? ` during ${at.label}` : ""}`;
-        }
-        return `Verifier did not run${at ? `: the stage ended at ${at.label}` : ""}`;
-    }
-    if (verifier.state !== "waiting") return `Verifier ${verifier.text}`;
-    if (view.state === "" && view.waitsOn.length > 0) {
-        return `Starts once every task has merged · waits on ${view.waitsOn.join(", ")}`;
-    }
-    if (group.finalcmd) return "Verifier starts after Final";
-    const beside = view.steps.filter((s) => s.key === "check" || s.key === "verify").map((s) => s.label);
-    return beside.length > 0 ? `Verifier starts alongside ${beside.join(" and ")}` : "Verifier starts with the stage";
 }
 
 // the current round's verifier session, when its tab is in the roster
