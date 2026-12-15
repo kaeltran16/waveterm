@@ -2,7 +2,8 @@
 // Judging, JudgePick, JudgeFailed and Answered boards, and HardCases' ten options; the header row, the body's
 // `Question N → <part>` meta line opening the pane at its part; the judged list drawn as the pane draws it (label over
 // detail, the rank as a tag, the read with its pros and cons toggle, the dropped behind theirs); a pick sending the
-// pane's line, recorded as picked here; and the narrow column stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
+// pane's line, recorded as picked here; an answer and a part's edit kept in the Brainstorm tab; and the narrow column
+// stacking the option rows. kit is scenarios-rendered-brainstorm.mjs's RBS_KIT.
 
 import { agentPage, focusAgent, makeTab } from "./agent-page-fixtures.mjs";
 
@@ -114,6 +115,14 @@ const ANSWERED = file({
         { kind: "question", n: 4, q: "Should a waiting verify show in the run's graph?", a: "Both", into: ["queue"] },
     ],
 });
+// the part the kept-edit steps edit, and the file once a check has left it a guess to confirm
+const EDITED = JUDGE_PICK.parts[0];
+const EDIT_TYPED = "Every run, and the Finals first";
+const IN_REVIEW = file({
+    parts: JUDGE_PICK.parts.map((p, i) => ({ ...p, state: i === 0 ? "guess" : "yours", body: `${p.title}: settled.` })),
+    history: HISTORY_2,
+    check: { yours: [], calls: [], answered: [], touched: [] },
+});
 
 export default (kit) => {
     const {
@@ -213,10 +222,59 @@ export default (kit) => {
             window.__cockpitRosterFixture?.patch(${JSON.stringify(ctx.agentId)}, { brainstormJudge: { state: "${state}", ts: Date.now() } });
             return true;
         })()`);
+    // a part's row in the Brainstorm tab, and its Edit box: what it holds, whether it has the focus, whether its row is
+    // open (null in the review, where the box sits outside the row's disclosure)
+    const editAt = (row) => `${PANE}?.querySelector('${row}')`;
+    const readEdit = (h, at) =>
+        h.ev(`(() => {
+            const el = ${at}?.querySelector("[data-brainstorm-edit]");
+            return {
+                value: el?.value ?? null,
+                focused: el != null && document.activeElement === el,
+                rowOpen: ${at}?.querySelector("[data-brainstorm-row-toggle]")?.getAttribute("aria-expanded") ?? null,
+            };
+        })()`);
+    const startEdit = async (h, at) => {
+        const edit = `[...(${at}?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim() === "Edit" && !b.disabled)`;
+        await polishWaitFor(h, `${edit} != null`, kit.WAIT_MS);
+        await h.ev(`${edit}?.click()`);
+        return polishWaitFor(h, `${at}?.querySelector("[data-brainstorm-edit]") != null`, kit.WAIT_MS);
+    };
+    const typeEdit = (h, at, text) =>
+        h.ev(`(() => {
+            const el = ${at}?.querySelector("[data-brainstorm-edit]");
+            if (!el) return false;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(el, ${JSON.stringify(text)});
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            return true;
+        })()`);
+    const escEdit = (h, at) =>
+        h.ev(`(() => {
+            const el = ${at}?.querySelector("[data-brainstorm-edit]");
+            el?.focus();
+            el?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+            return el != null;
+        })()`);
+    const openDesign = (h, ctx) =>
+        agentPage(
+            h,
+            `const S = await mod("app/view/agents/brainstormstore.ts");
+            S.openBrainstormAt(${JSON.stringify(ctx.agentId)}, {});
+            S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, true);
+            return true;`
+        );
+    const awayToAgent = async (h, ctx, other) => {
+        await focusAgent(h, other);
+        const left = await polishWaitFor(h, `${PANE} == null`, kit.WAIT_MS);
+        await focusAgent(h, ctx.agentId);
+        return left;
+    };
     const hintFor = (n) => `press 1–${n} to pick · or type your own answer below`;
 
     return [
         scenario(NAME, { noTab: true, file: FIRST }, async (h, ctx, step) => {
+            // the second agent the kept-text steps switch to
+            let otherTab = null;
             await step("FirstQuestion: the Started a brainstorm row (no Open) over question 1's card: the header, Question 1 → What counts, Guess for me and Skip the questions", async () => {
                 await waitCard(h, "question");
                 const r = await readQ(h);
@@ -448,6 +506,7 @@ export default (kit) => {
                 const TYPED = "Queue them, but let a short one jump";
                 const FIELD = `${PANE}?.querySelector("[data-brainstorm-answer]")`;
                 const other = await makeTab(h, ctx, { label: "rbs-other", blockMeta: { view: "term", controller: null } });
+                otherTab = other.tabId;
                 await agentPage(
                     h,
                     `const D = await mod("app/view/agents/devmock.ts");
@@ -497,6 +556,80 @@ export default (kit) => {
                 const back = await closePaneTabs(h, ctx);
                 const ok = typed && left && afterAgent === TYPED && away && afterTab === TYPED && back;
                 return [ok, { typed, left, afterAgent, away, afterTab, back }];
+            });
+
+            await step("an edit typed on a part in the Brainstorm tab is still open with its text after another agent and back, and after another pane tab and back; the box takes the focus only on Edit, and Esc closes it", async () => {
+                const at = editAt(`[data-brainstorm-part="${EDITED.id}"]`);
+                await openDesign(h, ctx);
+                const started = await startEdit(h, at);
+                const before = await readEdit(h, at);
+                await typeEdit(h, at, EDIT_TYPED);
+
+                const agent = await awayToAgent(h, ctx, otherTab);
+                await polishWaitFor(h, `${at}?.querySelector("[data-brainstorm-edit]") != null`, kit.WAIT_MS);
+                const afterAgent = await readEdit(h, at);
+
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.openWorkspaceTab(${JSON.stringify(ctx.agentId)}, { kind: "session", section: "context" });
+                    return true;`
+                );
+                const tab = await polishWaitFor(h, `${PANE} == null`, kit.WAIT_MS);
+                await h.ev(`document.querySelector('[data-workspace-tab="brainstorm"] [role="tab"]')?.click()`);
+                await polishWaitFor(h, `${at}?.querySelector("[data-brainstorm-edit]") != null`, kit.WAIT_MS);
+                const afterTab = await readEdit(h, at);
+                await h.shot(SHOT(12, "edit-kept"));
+
+                await escEdit(h, at);
+                const closed = await polishWaitFor(h, `${at} != null && ${at}.querySelector("[data-brainstorm-edit]") == null`, kit.WAIT_MS);
+                const afterEsc = await readEdit(h, at);
+                await agentPage(
+                    h,
+                    `const W = await mod("app/view/agents/workspacestore.ts");
+                    W.closeWorkspaceTab(${JSON.stringify(ctx.agentId)}, "session");
+                    return true;`
+                );
+                const kept = (e) => e.value === EDIT_TYPED && e.rowOpen === "true" && !e.focused;
+                const ok =
+                    started && before.value === EDITED.body && before.focused && agent && kept(afterAgent) && tab && kept(afterTab) && closed && afterEsc.rowOpen === "true";
+                return [ok, { started, before, agent, afterAgent, tab, afterTab, closed, afterEsc }];
+            });
+
+            await step("the check review's row of a part shows the edit started in the design, and keeps it over another agent and back; Esc closes it", async () => {
+                const inDesign = editAt(`[data-brainstorm-part="${EDITED.id}"]`);
+                const inReview = editAt(`[data-brainstorm-review-row="${EDITED.id}"]`);
+                const started = await startEdit(h, inDesign);
+                await typeEdit(h, inDesign, EDIT_TYPED);
+                writeFile(ctx, IN_REVIEW);
+                const shown = await polishWaitFor(h, `${inReview} != null`, kit.BS_POLL_WAIT_MS);
+                const shared = await readEdit(h, inReview);
+                const agent = await awayToAgent(h, ctx, otherTab);
+                await polishWaitFor(h, `${inReview} != null`, kit.WAIT_MS);
+                const back = await readEdit(h, inReview);
+                await h.shot(SHOT(13, "edit-in-review"));
+                await escEdit(h, inReview);
+                const closed = await polishWaitFor(h, `${inReview} != null && ${inReview}.querySelector("[data-brainstorm-edit]") == null`, kit.WAIT_MS);
+                await agentPage(
+                    h,
+                    `const S = await mod("app/view/agents/brainstormstore.ts");
+                    S.openBrainstormDesign(${JSON.stringify(ctx.agentId)}, false);
+                    return true;`
+                );
+                writeFile(ctx, JUDGE_PICK);
+                const closedPane = await closePaneTabs(h, ctx);
+                const card = await polishWaitFor(h, `${CARD}?.querySelector('[data-view-swap="judged"]') != null`, kit.BS_POLL_WAIT_MS);
+                const ok =
+                    started &&
+                    shown &&
+                    shared.value === EDIT_TYPED &&
+                    agent &&
+                    back.value === EDIT_TYPED &&
+                    !back.focused &&
+                    closed &&
+                    closedPane &&
+                    card;
+                return [ok, { started, shown, shared, agent, back, closed, closedPane, card }];
             });
 
             await step("a pick sends its line: option 2 sends what the pane sends for it, recorded as picked here", async () => {

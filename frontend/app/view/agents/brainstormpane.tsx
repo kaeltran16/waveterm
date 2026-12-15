@@ -20,6 +20,7 @@ import { useEffect, useRef, useState, type ReactNode, type RefObject } from "rea
 import type { AgentsViewModel } from "./agents";
 import { type AgentVM } from "./agentsviewmodel";
 import { Check, KickoffBar } from "./brainstormcheck";
+import { usePartEdit } from "./brainstormdraft";
 import {
     bodyBeyondGist,
     brainstormGoneText,
@@ -433,8 +434,6 @@ function DesignMain({
     const fresh = f.history.length === 0;
     const decisions = drawnDecisionParts(f);
     const notes = noteParts(f);
-    // a changed part opens on its own: what changed is what it asks you to read
-    const isOpen = (p: BrainstormPart) => opened[p.id] ?? partView(f, p) === "changed";
     // a part the agent adds arrives and pushes the rest down; the motion.div is AnimatePresence's direct child so a
     // removed part pops out of flow instead of leaving a gap
     const row = (p: BrainstormPart) => (
@@ -453,7 +452,7 @@ function DesignMain({
                 part={p}
                 lock={lock}
                 unseen={unseen.parts.includes(p.id)}
-                open={isOpen(p)}
+                opened={opened[p.id]}
                 setOpen={(open) => setOpen(p.id, open)}
             />
         </motion.div>
@@ -731,7 +730,7 @@ function PartRow({
     part,
     lock,
     unseen,
-    open,
+    opened,
     setOpen,
 }: {
     agent: AgentVM;
@@ -740,20 +739,22 @@ function PartRow({
     part: BrainstormPart;
     lock: EditLock;
     unseen: boolean;
-    open: boolean;
+    opened: boolean | undefined;
     setOpen: (open: boolean) => void;
 }) {
     const note = isNote(part);
     const view = partView(f, part);
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState("");
+    const { edit, pressed, start, type, cancel, sent } = usePartEdit(s.path, part.id);
+    const editing = edit != null;
+    // until the user opens or closes it: a changed part opens on its own, as what changed is what it asks you to
+    // read, and so does one with an edit open, which came back with the pane
+    const open = opened ?? (editing || view === "changed");
     const act = useAction();
     const locked = lock != null || act.busy;
     const title = lockTitle(lock);
     const send = (action: BrainstormAction) => act.run(() => sendBrainstorm(agent, action));
     const startEdit = () => {
-        setDraft(part.body);
-        setEditing(true);
+        start(part.body);
         setOpen(true);
     };
     const btn = (label: string, onClick: () => void, quiet = false) => (
@@ -908,24 +909,26 @@ function PartRow({
                             <textarea
                                 data-brainstorm-edit
                                 aria-label={`Edit ${part.title}`}
-                                autoFocus
+                                autoFocus={pressed}
                                 rows={3}
-                                value={draft}
-                                onChange={(e) => setDraft(e.target.value)}
+                                value={edit}
+                                onChange={(e) => type(e.target.value)}
                                 onKeyDown={(e) => {
                                     if (e.key === "Escape") {
                                         e.preventDefault();
                                         e.stopPropagation();
-                                        setEditing(false);
+                                        setOpen(true);
+                                        cancel();
                                         return;
                                     }
                                     onEnter(e, () => {
-                                        if (draft.trim() === "" || locked) {
+                                        if (edit.trim() === "" || locked) {
                                             return;
                                         }
-                                        void send({ kind: "edit", part: part.id, text: draft }).then((ok) => {
+                                        setOpen(true);
+                                        void send({ kind: "edit", part: part.id, text: edit }).then((ok) => {
                                             if (ok) {
-                                                setEditing(false);
+                                                sent(edit);
                                             }
                                         });
                                     });

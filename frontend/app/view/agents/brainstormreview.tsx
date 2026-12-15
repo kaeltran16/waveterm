@@ -13,6 +13,7 @@ import { motion } from "motion/react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
+import { usePartEdit } from "./brainstormdraft";
 import {
     answeredLine,
     checkReview,
@@ -256,8 +257,8 @@ function ReviewRowView({
     cursor: boolean;
     open: boolean;
 }) {
-    const [editing, setEditing] = useState(false);
-    const [draft, setDraft] = useState("");
+    const { edit, pressed, start, type, cancel, sent } = usePartEdit(s.path, row.id);
+    const editing = edit != null;
     const act = useAction();
     const working = f.working != null;
     const locked = working || act.busy;
@@ -267,10 +268,6 @@ function ReviewRowView({
     const expandable = row.action === "keep-restore" || row.view === "yours" || hasMockups(f, part, s.base);
     const send = (action: BrainstormAction) => act.run(() => sendBrainstorm(agent, action));
     const toggle = () => toggleReviewRow(agent.id, row.id);
-    const startEdit = () => {
-        setDraft(row.body);
-        setEditing(true);
-    };
     const stacks = row.action === "keep-restore" || row.action === "confirm";
     const under = cn(stacks && STACK_UNDER, NARROW_UNDER);
     const picked = shownPicks(s)[row.id];
@@ -311,7 +308,7 @@ function ReviewRowView({
                             type="button"
                             disabled={locked}
                             title={lockTitle}
-                            onClick={startEdit}
+                            onClick={() => start(row.body)}
                             className={QUIET_BTN}
                         >
                             Edit
@@ -411,34 +408,33 @@ function ReviewRowView({
                 </div>
             </PaneReveal>
             {editing ? (
-                // editing starts false, so this mounts only on the user's Edit
                 <motion.div
                     variants={viewFade}
-                    initial="initial"
+                    initial={pressed ? "initial" : false}
                     animate="animate"
                     className={cn(UNDER_COL, UNDER_BODY, under)}
                 >
                     <textarea
                         data-brainstorm-edit
                         aria-label={`Edit ${row.title}`}
-                        autoFocus
+                        autoFocus={pressed}
                         rows={3}
-                        value={draft}
-                        onChange={(e) => setDraft(e.target.value)}
+                        value={edit}
+                        onChange={(e) => type(e.target.value)}
                         onKeyDown={(e) => {
                             if (e.key === "Escape") {
                                 e.preventDefault();
                                 e.stopPropagation();
-                                setEditing(false);
+                                cancel();
                                 return;
                             }
                             onEnter(e, () => {
-                                if (draft.trim() === "" || locked) {
+                                if (edit.trim() === "" || locked) {
                                     return;
                                 }
-                                void send({ kind: "edit", part: row.id, text: draft }).then((ok) => {
+                                void send({ kind: "edit", part: row.id, text: edit }).then((ok) => {
                                     if (ok) {
-                                        setEditing(false);
+                                        sent(edit);
                                     }
                                 });
                             });
