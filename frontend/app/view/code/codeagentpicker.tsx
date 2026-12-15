@@ -8,23 +8,33 @@
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { useIsPresent } from "motion/react";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { focusCodeEditor } from "./codeviewer";
 
 const ROW_SELECTOR = "[data-code-agent-row], [data-code-agent-picker-empty]";
 
+// the opener ref of the list that has the focus to give back, null with no list open
+let focusHolder: RefObject<HTMLElement | null> | null = null;
+
 // The list takes the focus as it opens and gives it back as it closes. Presence rather than mounting: the
 // rows outlive the close by the popover's exit, and a key in that time is meant for what is underneath.
+// A list that opens over another takes over the other's opener, so the focus never goes back to a closed row.
 function useListFocus() {
     const present = useIsPresent();
     const listRef = useRef<HTMLDivElement>(null);
     const openerRef = useRef<HTMLElement | null>(null);
     useLayoutEffect(() => {
         if (present) {
-            openerRef.current = document.activeElement as HTMLElement | null;
+            openerRef.current =
+                focusHolder != null ? focusHolder.current : (document.activeElement as HTMLElement | null);
+            focusHolder = openerRef;
             listRef.current?.querySelector<HTMLElement>(ROW_SELECTOR)?.focus();
             return;
         }
+        if (focusHolder !== openerRef) {
+            return;
+        }
+        focusHolder = null;
         const opener = openerRef.current;
         if (opener === document.body) {
             (document.activeElement as HTMLElement | null)?.blur();
@@ -34,6 +44,15 @@ function useListFocus() {
             focusCodeEditor();
         }
     }, [present]);
+    // leaving Code takes an open list away without closing it
+    useLayoutEffect(
+        () => () => {
+            if (focusHolder === openerRef) {
+                focusHolder = null;
+            }
+        },
+        []
+    );
     return { present, listRef };
 }
 

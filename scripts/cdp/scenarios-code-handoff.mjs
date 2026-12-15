@@ -342,6 +342,29 @@ export const codeHandoff = {
         // before W3-59 the second press left it open
         await h.ev(ESCAPE);
 
+        // the list opens over the editor's focus when nothing clicks its button, and over the button's when a click does
+        const oneList = async (openSendList) => {
+            await caretInEditor(h);
+            await openSendList();
+            const opened = (await polishWaitFor(h, `!!${SEND_LINE} && document.activeElement?.matches("${LIST_ROWS}")`, 3000)) === true;
+            await press(h, "M", { modifiers: ALT | SHIFT });
+            const alone = (await polishWaitFor(h, `!${SEND_LINE} && !!${REVIEW_SEND}?.parentElement?.querySelector("${LIST_ROWS}")`, 3000)) === true;
+            const inReview = await h.ev(`${REVIEW_SEND}?.parentElement?.contains(document.activeElement) === true`);
+            const on = (await handoffState(h))?.focus;
+            await h.shot("cdp-shots/code-handoff-one-list.png");
+            await press(h, "Escape");
+            const closed = await listClosed(h);
+            const back = await handoffState(h);
+            return { ok: opened && alone && inReview && on === "first" && closed, opened, alone, inReview, on, closed, back };
+        };
+        const overButton = await oneList(() => clickOn(h, SEND));
+        const overEditor = await oneList(() => h.ev(`${SEND}?.click()`));
+        rec(
+            "Alt+Shift+M over Send to agent's list leaves only the review list, on its first row, and Esc gives the focus back to where it started",
+            overButton.ok && overButton.back?.focus === "send" && overEditor.ok && inEditor(overEditor.back),
+            JSON.stringify({ overButton, overEditor })
+        );
+
         await clickOn(h, SEND);
         const walk = [(await handoffState(h))?.focus];
         for (const key of ["ArrowDown", "ArrowDown", "ArrowUp"]) {

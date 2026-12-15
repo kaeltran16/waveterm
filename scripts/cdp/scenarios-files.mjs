@@ -1426,15 +1426,22 @@ export const diffComments = {
             const hovered = await plusOn(3);
             const onLine3 = hovered != null && Math.abs(hovered.plus.mid - hovered.line.mid) < 4;
             await h.shot("cdp-shots/diff-comments-plus.png");
+            await h.ev(`(() => { const w = { errors: [] }; w.on = (e) => w.errors.push(String(e.message));
+                window.addEventListener("error", w.on); window.__plusErrors = w; })()`);
             if (hovered != null) await clickAt(hovered.plus.x, hovered.plus.mid);
             const drafted = await until(titleIs("Comment on line 3"), 3000);
+            // Monaco rethrows a listener's error from a timer, so one set after the draft shows runs behind it
+            const plusErrors = JSON.parse(
+                await h.ev(`new Promise((r) => setTimeout(r)).then(() => { const w = window.__plusErrors; delete window.__plusErrors;
+                    window.removeEventListener("error", w.on); return JSON.stringify(w.errors); })`)
+            );
             await h.shot("cdp-shots/diff-comments-draft-line3.png");
             await key("Escape", "Escape", 27);
             const cancelled = await until(`!${q(DRAFT)}`, 3000);
             rec(
-                "1. hovering line 3 of src/retry/policy.go shows the +; clicking it opens a draft titled Comment on line 3, and Esc cancels it",
-                picked && opened && onLine3 && drafted && cancelled,
-                `picked=${picked} opened=${opened} plus=${JSON.stringify(hovered)} drafted=${drafted} cancelled=${cancelled}`
+                "1. hovering line 3 of src/retry/policy.go shows the +; clicking it opens a draft titled Comment on line 3 with no window error, and Esc cancels it",
+                picked && opened && onLine3 && drafted && plusErrors.length === 0 && cancelled,
+                `picked=${picked} opened=${opened} plus=${JSON.stringify(hovered)} drafted=${drafted} cancelled=${cancelled} errors=${JSON.stringify(plusErrors)}`
             );
 
             const selected = await selectLines("modified", 7, 9);
