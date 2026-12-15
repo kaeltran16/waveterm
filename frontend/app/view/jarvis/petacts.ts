@@ -12,6 +12,7 @@
 // type-only, so the purity above holds: petvoice.ts is itself pure, so PetEventSource adds no impure
 // dependency either
 import { parseAddress } from "./address";
+import { FINAL_FAILED_HOLD } from "./landhold";
 import type { PetEventSource } from "./petvoice";
 
 // Where an escort lands; every landing is an address that goes through openAddress.
@@ -21,7 +22,9 @@ export type PetAct =
     | { id: string; verb: "open"; label: string; target: PetTarget }
     // land: true dismisses the run's held land instead of acknowledging its unverified outcome
     | { id: string; verb: "ack"; label: string; channelId: string; runId: string; land?: boolean }
-    | { id: string; verb: "land"; label: string; channelId: string; runId: string };
+    | { id: string; verb: "land"; label: string; channelId: string; runId: string }
+    // starts an agent on the held land
+    | { id: string; verb: "fix-land"; label: string; runId: string };
 
 // pkg/jarvis/attention.go AttentionRunUnverified, AttentionRunLandHeld
 const RUN_UNVERIFIED_KIND = "run-unverified";
@@ -50,9 +53,10 @@ export interface PetActState {
 
 // Two kinds a button settles. An unverified run: acknowledging it is the whole resolution, the same in-place
 // Acknowledge the Brief's queue offers, with the Open escort after it for reading the run first. A held land:
-// retrying it is the resolution once its reason is cleared (a branch merged by hand lands at once), and
-// Dismiss is the way out for a branch that will never land. Everything else needs a written answer or a
-// picked option, neither of which is a button, so the escort alone covers it.
+// retrying it is the resolution once its reason is cleared (a branch merged by hand lands at once), Fix with
+// agent starts an agent to clear it, and Dismiss is the way out for a branch that will never land. A failed final
+// stage is never cleared by a retry, so there the agent takes the retry's place. Everything else needs a
+// written answer or a picked option, neither of which is a button, so the escort alone covers it.
 export function actsForAttention(item: AttentionItem): PetAct[] {
     const scanOref = item ? workflowScanOref(item) : null;
     if (scanOref != null) {
@@ -80,8 +84,10 @@ export function actsForAttention(item: AttentionItem): PetAct[] {
     }
     if (item.kind === RUN_LAND_HELD_KIND && item.channelid) {
         const run = { channelId: item.channelid, runId: item.runid };
+        const retry: PetAct = { id: `${item.key}:land`, verb: "land", label: "Retry land", ...run };
         return [
-            { id: `${item.key}:land`, verb: "land", label: "Retry land", ...run },
+            ...(item.reason === FINAL_FAILED_HOLD ? [] : [retry]),
+            { id: `${item.key}:fix`, verb: "fix-land", label: "Fix with agent", runId: item.runid },
             { id: `${item.key}:dismiss`, verb: "ack", label: "Dismiss", land: true, ...run },
             escort,
         ];

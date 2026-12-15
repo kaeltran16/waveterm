@@ -1074,9 +1074,13 @@ export const jarvisPeek = {
             JSON.stringify({ key, kind, source: `cdp ${kind}`, text: "x", action, waitingsince: Date.now() - 90000, channelid: "", runid: `cdp-${kind}`, phaseidx: 0, ...over });
         const SCAN_KEY = "workflow-scan:cdp-scan";
         const UNVERIFIED_KEY = "run-unverified:cdp-unverified";
+        const CONFLICT_KEY = "run-land-held:cdp-conflict";
+        const FAILED_KEY = "run-land-held:cdp-failed";
         await h.ev(`localStorage.setItem(${JSON.stringify(JARVIS_PEEK_DEV_ITEMS_KEY)}, JSON.stringify([
             ${waitingItem("workflow-scan", SCAN_KEY, "Decide", { oref: "workflowscan:cdp-scan", runid: "cdp-scan" })},
             ${waitingItem("run-unverified", UNVERIFIED_KEY, "Review", { channelid: "cdp-channel" })},
+            ${waitingItem("run-land-held", CONFLICT_KEY, "Review", { channelid: "cdp-channel", runid: "cdp-conflict", reason: "the merge conflicts with main" })},
+            ${waitingItem("run-land-held", FAILED_KEY, "Review", { channelid: "cdp-channel", runid: "cdp-failed", reason: "the final stage failed" })},
         ]))`);
         await h.ev(`document.querySelector('[aria-label="Jarvis condition"]')?.focus()`);
         await press("Enter", "Enter", 13);
@@ -1108,6 +1112,28 @@ export const jarvisPeek = {
                 toned(kindRows.unverified, "bg-warning") &&
                 /^\d+ runs or questions waiting$/.test(kindRows.title),
             JSON.stringify({ rowsShown, kindRows })
+        );
+
+        // the run does not exist, so the press is refused before any agent starts
+        const heldActs = (key) => h.ev(`(() => {
+            const row = document.querySelector(${JSON.stringify(rowSel(key))});
+            const acts = [...(row?.querySelectorAll('[data-pet-act]') ?? [])];
+            return { labels: acts.map((b) => b.textContent.trim()), fits: row != null && row.scrollWidth <= row.clientWidth };
+        })()`);
+        const conflictActs = await heldActs(CONFLICT_KEY);
+        const failedActs = await heldActs(FAILED_KEY);
+        await h.ev(`document.querySelector('[data-pet-peek] [data-pet-act="${FAILED_KEY}:fix"]')?.click()`);
+        const refused = await polishWaitFor(h, `document.querySelector(${JSON.stringify(rowSel(FAILED_KEY) + " .text-error")}) != null`, 8000);
+        await h.ev(`document.querySelector(${JSON.stringify(rowSel(FAILED_KEY))})?.scrollIntoView({ block: "nearest" })`);
+        await h.shot("cdp-shots/jarvis-peek-held-land.png");
+        rec(
+            "12b. a held land offers an agent, which takes Retry's place after a failed final stage; a refused start says so on the row",
+            JSON.stringify(conflictActs.labels) === JSON.stringify(["Fix with agent", "Dismiss", "Open", "Retry land"]) &&
+                JSON.stringify(failedActs.labels) === JSON.stringify(["Dismiss", "Open", "Fix with agent"]) &&
+                conflictActs.fits &&
+                failedActs.fits &&
+                refused === true,
+            JSON.stringify({ conflictActs, failedActs, refused })
         );
 
         const decideClicked = await h.ev(`(() => {

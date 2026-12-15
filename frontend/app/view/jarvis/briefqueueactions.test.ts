@@ -48,6 +48,7 @@ function fakeDeps(fail = false, land: RunLand = { state: "landed" }) {
         openLine: vi.fn(),
         openChunk: vi.fn(),
         settle: vi.fn(),
+        fixLand: rpc(),
         openReport: vi.fn(),
         launch: () => ({ workspaceid: "ws-1", runtime: "claude" }),
     };
@@ -236,6 +237,15 @@ describe("a held land's row", () => {
         await actOnQueue(deps, held, line(null), act("land-run"));
         expect(deps.undo.error).toHaveBeenCalledWith("refused");
         expect(deps.undo.notify).not.toHaveBeenCalled();
+    });
+
+    it("Fix with agent starts on the row's run, and a refused start reports through undo.error", async () => {
+        const deps = fakeDeps();
+        await actOnQueue(deps, held, line(null), act("fix-land"));
+        expect(deps.fixLand).toHaveBeenCalledWith("r1");
+        const refused = fakeDeps(true);
+        await actOnQueue(refused, held, line(null), act("fix-land"));
+        expect(refused.undo.error).toHaveBeenCalledWith("refused");
     });
 
     it("Dismiss acks with land: true", async () => {

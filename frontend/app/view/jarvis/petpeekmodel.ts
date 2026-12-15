@@ -19,10 +19,10 @@ export interface PeekRow {
     detail: string | null;
     waitingsince: number;
     // the row's button, labelled with the item's own verb: an unverified run's in-place ack, a held land's
-    // retry, otherwise the escort. null when nothing is addressable behind the item.
+    // retry or its agent, otherwise the escort. null when nothing is addressable behind the item.
     primary: PetAct | null;
     // the acts beside the button: the escort, so settling a row in place does not cost the way to read it
-    // first, and a held land's Dismiss
+    // first, and a held land's agent and Dismiss
     links: PetAct[];
 }
 
@@ -76,8 +76,8 @@ function answerInAgent(item: AttentionItem, agents: ReadonlyArray<AgentVM>): Pet
 
 export function queueRows(items: AttentionItem[], agents: ReadonlyArray<AgentVM> = []): PeekRow[] {
     return (items ?? []).map((item) => {
-        // actsForAttention returns [] with no runid, [ack, escort] for an unverified run, [land, dismiss,
-        // escort] for a held land, [escort] otherwise
+        // actsForAttention returns [] with no runid, [ack, escort] for an unverified run, [land, fix, dismiss,
+        // escort] for a held land (fix in place of land after a failed final stage), [escort] otherwise
         const [first, ...links] = actsForAttention(item);
         return {
             key: item.key,
@@ -156,6 +156,9 @@ export function rowPeekTarget(row: PeekRow | undefined): PetTarget | null {
 export function enterHintLabel(act: PetAct | null): string {
     if (act?.verb === "ack") {
         return "acknowledge";
+    }
+    if (act?.verb === "fix-land") {
+        return "fix with agent";
     }
     return act?.verb === "land" ? "retry land" : "open";
 }

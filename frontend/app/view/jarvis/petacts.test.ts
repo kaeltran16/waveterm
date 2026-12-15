@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
+import { FINAL_FAILED_HOLD } from "./landhold";
 import { actsForAttention, actsForEvent, workflowScanOref } from "./petacts";
 
 function gate(): AttentionItem {
@@ -48,14 +49,18 @@ describe("actsForAttention", () => {
         ]);
     });
 
-    it("retries or dismisses a held land in place, and still escorts to its run", () => {
+    it("retries a held land, hands it to an agent or dismisses it, and still escorts to its run", () => {
         const held = { ...gate(), kind: "run-land-held", key: "run-land-held:run1" } as AttentionItem;
         expect(actsForAttention(held)).toEqual([
             { id: "run-land-held:run1:land", verb: "land", label: "Retry land", channelId: "ch1", runId: "run1" },
+            { id: "run-land-held:run1:fix", verb: "fix-land", label: "Fix with agent", runId: "run1" },
             { id: "run-land-held:run1:dismiss", verb: "ack", label: "Dismiss", land: true, channelId: "ch1", runId: "run1" }, // prettier-ignore
             { id: "run-land-held:run1:open", verb: "open", label: "Open", target: { kind: "oref", ref: "run:run1" } },
         ]);
         expect(actsForAttention({ ...held, channelid: "" } as AttentionItem).map((a) => a.verb)).toEqual(["open"]);
+        // a retry never clears a failed final stage, so the agent leads
+        const failed = { ...held, reason: FINAL_FAILED_HOLD } as AttentionItem;
+        expect(actsForAttention(failed).map((a) => a.label)).toEqual(["Fix with agent", "Dismiss", "Open"]);
     });
 
     it("escorts an unverified run that names no channel, since the ack needs one", () => {

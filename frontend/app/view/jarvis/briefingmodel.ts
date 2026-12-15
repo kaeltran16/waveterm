@@ -8,6 +8,7 @@
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { initiativeCard, type InitiativeCardWord } from "./autonomymodel";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
+import { FINAL_FAILED_HOLD } from "./landhold";
 
 export const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -163,6 +164,8 @@ export interface QueueRow {
     // is written), and the card's detail line
     initiative?: { effortOid: string; report: string };
     subline?: string;
+    // a held land's bare reason: which of its buttons can clear it
+    holdReason?: string;
 }
 // parked: the chunk's initiative is the conductor's, which parks a chunk by blocking it
 export type QueueChunk = {
@@ -270,6 +273,7 @@ export function buildAttentionQueue(input: {
             runId: a.runid || null,
             taskId: a.taskid ?? "",
             retry: a.retry === true,
+            holdReason: a.kind === RUN_LAND_HELD_KIND ? a.reason : undefined,
         };
     });
     // blocked chunks and blocked records are attention the server's attention leg never sees. They follow
@@ -400,6 +404,7 @@ export type QueueAct = {
         | "Unblock"
         | "Done"
         | "Retry land"
+        | "Fix with agent"
         | "Dismiss"
         | "Keep going"
         | "Stop"
@@ -414,6 +419,7 @@ export type QueueAct = {
         | "unblock-chunk"
         | "done-chunk"
         | "land-run"
+        | "fix-land"
         | "dismiss-land"
         | "keep-going"
         | "stop-initiative"
@@ -450,9 +456,10 @@ const CHUNK_ACTS: QueueAct[] = [
     { label: "Done", kind: "done-chunk" },
 ];
 
-// a held land is landed again or dismissed in place, the verbs the pet offers for the same item (petacts.ts)
+// a held land is landed again, handed to an agent or dismissed, the verbs the pet offers for the same item (petacts.ts)
 const LAND_ACTS: QueueAct[] = [
     { label: "Retry land", kind: "land-run" },
+    { label: "Fix with agent", kind: "fix-land" },
     { label: "Dismiss", kind: "dismiss-land" },
 ];
 
@@ -470,7 +477,7 @@ export function queueActions(row: QueueRow): QueueAct[] {
         return [];
     }
     if (row.wireKind === RUN_LAND_HELD_KIND && row.channelId !== "" && row.runId != null) {
-        return LAND_ACTS;
+        return row.holdReason === FINAL_FAILED_HOLD ? LAND_ACTS.filter((a) => a.kind !== "land-run") : LAND_ACTS;
     }
     return [queueAction(row)];
 }

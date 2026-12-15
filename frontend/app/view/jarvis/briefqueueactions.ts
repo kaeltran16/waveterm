@@ -27,6 +27,8 @@ export type QueueActionDeps = {
     openChunk: (effortOref: string, label: string) => void;
     // hides (on) or restores (off) a chunk's waiting row ahead of the snapshot (settledChunksAtom)
     settle: (key: string, on: boolean) => void;
+    // starts an agent on a run's held land, or goes to the one already on it
+    fixLand: (runId: string) => Promise<void>;
     // opens an initiative's report file
     openReport: (path: string) => void;
     // where a conductor starts: the cockpit's workspace and the launcher's runtime
@@ -49,8 +51,8 @@ export function openQueueRow(deps: Pick<QueueActionDeps, "openLine" | "openChunk
     }
 }
 
-// Retry acts on the exact task the server named, Unblock and Done on the row's chunk, Retry land and Dismiss
-// on its run, an orphaned worker's Acknowledge on its tab, and anything else opens the row
+// Retry acts on the exact task the server named, Unblock and Done on the row's chunk, Retry land, Fix with agent and
+// Dismiss on its run, an orphaned worker's Acknowledge on its tab, and anything else opens the row
 export async function actOnQueue(
     deps: QueueActionDeps,
     q: QueueRow,
@@ -134,6 +136,14 @@ export async function actOnQueue(
                         ? `Landed · ${name}`
                         : ["Still held", result?.reason].filter(Boolean).join(" · ")
                 );
+            } catch (e) {
+                deps.undo.error(message(e));
+            }
+            return;
+        // the launch goes to its agent, which says it started
+        case "fix-land":
+            try {
+                await deps.fixLand(q.runId!);
             } catch (e) {
                 deps.undo.error(message(e));
             }

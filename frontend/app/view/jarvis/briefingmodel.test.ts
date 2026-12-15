@@ -27,6 +27,7 @@ import {
 import { initiativeLine, queueLine } from "./briefrows";
 import { chunkKey } from "./briefundo";
 import type { EffortCardModel } from "./effortmodel";
+import { FINAL_FAILED_HOLD } from "./landhold";
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -1581,12 +1582,15 @@ describe("queueActions", () => {
     const labels = (r: QueueRow) => queueActions(r).map((a) => a.label);
 
     // F8: the queue offers the verbs the pet offers for the same item
-    it("offers Retry land and Dismiss for a held land with a channel and a run", () => {
+    it("offers Retry land, Fix with agent and Dismiss for a held land with a channel and a run", () => {
         expect(queueActions(rowOf(item({ kind: "run-land-held", key: "l1" })))).toEqual([
             { label: "Retry land", kind: "land-run" },
+            { label: "Fix with agent", kind: "fix-land" },
             { label: "Dismiss", kind: "dismiss-land" },
         ]);
         expect(labels(rowOf(item({ kind: "run-land-held", key: "l2", runid: "" })))).toEqual(["Open"]);
+        const failed = item({ kind: "run-land-held", key: "l3", reason: FINAL_FAILED_HOLD });
+        expect(labels(rowOf(failed))).toEqual(["Fix with agent", "Dismiss"]);
     });
 
     // F9: a row with nowhere to go draws no button rather than a dead Open

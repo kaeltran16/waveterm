@@ -129,7 +129,7 @@ describe("waitingTray", () => {
         expect(t.groups.map((g) => g.items[0].acts.map((a) => a.label).join(" "))).toEqual([
             "Retry",
             "Open",
-            "Retry land Dismiss",
+            "Retry land Fix with agent Dismiss",
             "Acknowledge",
             "Open",
             "Acknowledge",

@@ -156,6 +156,7 @@ import {
 } from "./jarvisstore";
 import { persistedSubjectAtom } from "./jarvissubjectstore";
 import { JiraCheckDialog } from "./jiracheckdialog";
+import { fixLand } from "./landfix";
 import { openOrPeek, openOrPeekAddress, openTarget } from "./openref";
 import { LAND_TIMEOUT_MS } from "./petactrun";
 import { dismissPetBubble } from "./petstore";
@@ -702,6 +703,10 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
             openChunk(oref, label);
         },
         settle: settleChunk,
+        fixLand: async (runId) => {
+            await fixLand(model, runId);
+            setTrayOpen(false);
+        },
         openReport: (path) => {
             setTrayOpen(false);
             fireAndForget(() => openFileInCode(model, path));

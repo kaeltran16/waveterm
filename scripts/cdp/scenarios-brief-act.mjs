@@ -500,9 +500,9 @@ export const briefAct = {
         await h.shot("cdp-shots/brief-act-13-held-land.png");
         await releaseRpc(h, "AckRunCommand");
         steps.push({
-            step: "13. F8: a held land offers Retry land and Dismiss, and Dismiss acks the land",
+            step: "13. F8: a held land offers Retry land, Fix with agent and Dismiss, and Dismiss acks the land",
             ok:
-                JSON.stringify(waiting.heldActs) === JSON.stringify(["Retry land", "Dismiss"]) &&
+                JSON.stringify(waiting.heldActs) === JSON.stringify(["Retry land", "Fix with agent", "Dismiss"]) &&
                 dismissed.acks.length === 1 &&
                 dismissed.acks[0].land === true &&
                 dismissed.acks[0].runid === "r-review-held" &&

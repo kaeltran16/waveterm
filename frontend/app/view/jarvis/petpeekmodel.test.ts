@@ -227,10 +227,11 @@ describe("queueRows — a held land retries or dismisses in place", () => {
     const HELD = item({ kind: "run-land-held", key: "run-land-held:" + RUN, text: "The run's branch was not merged back: the merge conflicts with main" }); // prettier-ignore
 
     // the button used to be an Open labelled "Review", so nothing on the row could clear it
-    it("puts the retry on the button under its own name, with Dismiss and the escort beside it", () => {
+    it("puts the retry on the button under its own name, with the agent, Dismiss and the escort beside it", () => {
         const row = queueRows([HELD])[0];
         expect(row.primary).toMatchObject({ verb: "land", label: "Retry land", channelId: CH, runId: RUN });
         expect(row.links).toMatchObject([
+            { verb: "fix-land", label: "Fix with agent", runId: RUN },
             { verb: "ack", label: "Dismiss", land: true, channelId: CH, runId: RUN },
             { verb: "open", target: { kind: "oref", ref: `run:${RUN}` } },
         ]);

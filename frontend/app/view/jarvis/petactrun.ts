@@ -12,6 +12,7 @@ import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { loadAttention } from "@/app/view/agents/attentionstore";
+import { fixLand } from "./landfix";
 import { isPeekableAddress, openAddress, openOrPeekAddress, type OpenGesture } from "./openref";
 import { closePeek } from "./peekstore";
 import type { PetAct, PetActState } from "./petacts";
@@ -87,6 +88,18 @@ async function land(act: Extract<PetAct, { verb: "land" }>): Promise<void> {
     }
 }
 
+// The launch lands on its agent, so the peek closes as an escort's does, and only once it started.
+async function fix(model: AgentsViewModel, act: Extract<PetAct, { verb: "fix-land" }>): Promise<void> {
+    setActState(act.id, { status: "running" });
+    try {
+        await fixLand(model, act.runId);
+        setActState(act.id, { status: "done" });
+        closePeek();
+    } catch (e) {
+        setActState(act.id, { status: "error", text: errText(e) });
+    }
+}
+
 export async function runAct(model: AgentsViewModel, act: PetAct, gesture?: OpenGesture): Promise<void> {
     if (act.verb === "ack") {
         await ack(act);
@@ -94,6 +107,10 @@ export async function runAct(model: AgentsViewModel, act: PetAct, gesture?: Open
     }
     if (act.verb === "land") {
         await land(act);
+        return;
+    }
+    if (act.verb === "fix-land") {
+        await fix(model, act);
         return;
     }
     await escort(model, act, gesture);
