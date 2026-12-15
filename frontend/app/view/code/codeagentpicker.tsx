@@ -16,25 +16,51 @@ const ROW_SELECTOR = "[data-code-agent-row], [data-code-agent-picker-empty]";
 // the opener ref of the list that has the focus to give back, null with no list open
 let focusHolder: RefObject<HTMLElement | null> | null = null;
 
+// a list that opens over another takes over the other's opener, so the focus never goes back to a closed row
+function holdFocus(openerRef: RefObject<HTMLElement | null>) {
+    openerRef.current = focusHolder != null ? focusHolder.current : (document.activeElement as HTMLElement | null);
+    focusHolder = openerRef;
+}
+
+// false when a list opened since has taken the opener over
+function releaseFocus(openerRef: RefObject<HTMLElement | null>): boolean {
+    if (focusHolder !== openerRef) {
+        return false;
+    }
+    focusHolder = null;
+    return true;
+}
+
+// For a list that leaves the focus where it is (the review's comments): it only keeps the opener, for an agent
+// list that opens over it. Returns the call that opens it, made before the state changes: in an effect it would
+// come after the agent list it replaces had already moved the focus.
+export function useListOpener(open: boolean): () => void {
+    const openerRef = useRef<HTMLElement | null>(null);
+    // an agent list replacing this one has taken over by now: its effect runs first, as a child's
+    useLayoutEffect(() => {
+        if (!open) {
+            releaseFocus(openerRef);
+        }
+    }, [open]);
+    useLayoutEffect(() => () => void releaseFocus(openerRef), []);
+    return () => holdFocus(openerRef);
+}
+
 // The list takes the focus as it opens and gives it back as it closes. Presence rather than mounting: the
 // rows outlive the close by the popover's exit, and a key in that time is meant for what is underneath.
-// A list that opens over another takes over the other's opener, so the focus never goes back to a closed row.
 function useListFocus() {
     const present = useIsPresent();
     const listRef = useRef<HTMLDivElement>(null);
     const openerRef = useRef<HTMLElement | null>(null);
     useLayoutEffect(() => {
         if (present) {
-            openerRef.current =
-                focusHolder != null ? focusHolder.current : (document.activeElement as HTMLElement | null);
-            focusHolder = openerRef;
+            holdFocus(openerRef);
             listRef.current?.querySelector<HTMLElement>(ROW_SELECTOR)?.focus();
             return;
         }
-        if (focusHolder !== openerRef) {
+        if (!releaseFocus(openerRef)) {
             return;
         }
-        focusHolder = null;
         const opener = openerRef.current;
         if (opener === document.body) {
             (document.activeElement as HTMLElement | null)?.blur();
@@ -45,14 +71,7 @@ function useListFocus() {
         }
     }, [present]);
     // leaving Code takes an open list away without closing it
-    useLayoutEffect(
-        () => () => {
-            if (focusHolder === openerRef) {
-                focusHolder = null;
-            }
-        },
-        []
-    );
+    useLayoutEffect(() => () => void releaseFocus(openerRef), []);
     return { present, listRef };
 }
 

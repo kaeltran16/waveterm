@@ -121,7 +121,7 @@ import { boardOwnsEscapeAtom, runBoardEscape } from "@/app/view/boards/boardstor
 import { toggleBlame } from "@/app/view/code/codeblamestore";
 import { closePeek, codePeekFocusedAtom, openPeekInCode } from "@/app/view/code/codepeekstore";
 import { projectComments } from "@/app/view/code/codereview";
-import { codeReviewsAtom, codeReviewSendOpenAtom, startComment } from "@/app/view/code/codereviewstore";
+import { codeReviewOpenListAtom, codeReviewsAtom, startComment } from "@/app/view/code/codereviewstore";
 import { codeSearchModeAtom } from "@/app/view/code/codesearchstore";
 import {
     caretWord,
@@ -2520,13 +2520,14 @@ export function buildCodeBindings(model: AgentsViewModel): Binding[] {
             keys: "Alt:Shift:m",
             group: "Code",
             label: "Send the review",
+            once: true,
             when: (ctx) => ctx.surface === "code" && !ctx.modalOpen,
             run: () => {
                 const project = globalStore.get(codeProjectAtom);
                 if (project == null || projectComments(globalStore.get(codeReviewsAtom), project.path).length === 0) {
                     return false; // no review to send, and so no toolbar to open it in
                 }
-                globalStore.set(codeReviewSendOpenAtom, (open) => !open);
+                globalStore.set(codeReviewOpenListAtom, (list) => (list === "send" ? null : "send"));
             },
         },
         {

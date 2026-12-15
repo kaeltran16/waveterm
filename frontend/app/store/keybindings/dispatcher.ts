@@ -141,9 +141,13 @@ export function deriveKeyContext(): KeyContext {
 }
 
 // Walks the candidates top layer first; returns whether the key should be consumed. `false` declines to the
-// next candidate, TO_PAGE stops the walk unconsumed, anything else consumes.
-function runCandidates(candidates: Binding[], ctx: KeyContext): boolean {
+// next candidate, TO_PAGE stops the walk unconsumed, anything else consumes. A repeat stops at a `once` binding,
+// consumed, so it reaches neither a lower layer nor the page.
+function runCandidates(candidates: Binding[], ctx: KeyContext, repeat: boolean): boolean {
     for (const binding of candidates) {
+        if (repeat && binding.once) {
+            return true;
+        }
         const result = binding.run(ctx);
         if (result === TO_PAGE) {
             return false;
@@ -182,7 +186,7 @@ export function handleWaveEvent(waveEvent: WaveKeyboardEvent): boolean {
             if (leader != null) {
                 setLeader(null);
             }
-            return runCandidates(result.candidates, ctx);
+            return runCandidates(result.candidates, ctx, waveEvent.repeat);
         }
         default:
             return false;

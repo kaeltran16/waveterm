@@ -20,6 +20,8 @@ const ALT_SHIFT_M = `window.dispatchEvent(new KeyboardEvent('keydown', { key: 'M
 
 const CARET_LINE = 5;
 const LIST_ROWS = `[data-code-agent-row], [data-code-agent-picker-empty]`;
+// a closing list keeps its rows through its exit, inert
+const REVIEW_SEND_OPEN = `!!${REVIEW_SEND}?.parentElement?.querySelector(":not([inert]) > [data-code-agent-row]")`;
 const ALT = 1; // CDP Input.dispatchKeyEvent modifier bitmask
 const SHIFT = 8;
 const KEYS = {
@@ -32,11 +34,13 @@ const KEYS = {
 };
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// a real key, so it goes where the focus is; `repeats` holds it down for that many auto-repeats
-async function press(h, name, { modifiers = 0, repeats = 0 } = {}) {
+// a real key, so it goes where the focus is; `repeats` holds it down for that many auto-repeats, with
+// `onDown` run after each of them and after the press itself
+async function press(h, name, { modifiers = 0, repeats = 0, onDown } = {}) {
     const { text, ...key } = KEYS[name];
     for (let i = 0; i <= repeats; i++) {
         await h.cdp("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...key, text, modifiers, autoRepeat: i > 0 });
+        await onDown?.();
     }
     await h.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...key, modifiers });
     await nap(100);
@@ -65,6 +69,8 @@ function handoffState(h) {
             if (el?.matches("[data-code-agent-picker-empty]")) return "empty";
             if (el === ${SEND}) return "send";
             if (el === ${REVIEW_SEND}) return "review-send";
+            if (el === ${REVIEW_COUNT}) return "review-count";
+            if (el?.closest("[data-code-review-list]")) return "comment";
             return el?.tagName ?? null;
         };
         return {
@@ -342,6 +348,75 @@ export const codeHandoff = {
         // before W3-59 the second press left it open
         await h.ev(ESCAPE);
 
+        await caretInEditor(h);
+        const held = [];
+        await press(h, "M", { modifiers: ALT | SHIFT, repeats: 5, onDown: async () => held.push(await h.ev(REVIEW_SEND_OPEN)) });
+        const released = await h.ev(REVIEW_SEND_OPEN);
+        const afterHold = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-held.png");
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        const heldClosed = await listClosed(h);
+        const afterHeldClose = await handoffState(h);
+        rec(
+            "holding Alt+Shift+M opens the list once and it stays open, and the next press closes it",
+            held.length === 6 && held.every((open) => open === true) && released === true && afterHold?.focus === "first" && heldClosed && inEditor(afterHeldClose),
+            JSON.stringify({ held, released, afterHold, heldClosed, afterHeldClose })
+        );
+        if (!heldClosed) await press(h, "Escape");
+
+        const commentsClosed = async () => (await polishWaitFor(h, `!${REVIEW_LIST}`, 3000)) === true;
+        // a list a failed step left open would fail the steps after it too
+        const closeLeftovers = async () => {
+            for (let i = 0; i < 2 && (await h.ev(`!!${REVIEW_LIST} || document.querySelector("${LIST_ROWS}") != null`)); i++) {
+                await press(h, "Escape");
+                await polishWaitFor(h, `!${REVIEW_LIST} && document.querySelector("${LIST_ROWS}") == null`, 1000);
+            }
+        };
+        const overComments = async (openComments) => {
+            await caretInEditor(h);
+            await openComments();
+            const opened = (await polishWaitFor(h, `!!${REVIEW_LIST}`, 3000)) === true;
+            const from = (await handoffState(h))?.focus;
+            await press(h, "M", { modifiers: ALT | SHIFT });
+            const alone = (await polishWaitFor(h, `!${REVIEW_LIST} && ${REVIEW_SEND_OPEN}`, 3000)) === true;
+            const on = (await handoffState(h))?.focus;
+            await h.shot("cdp-shots/code-handoff-over-comments.png");
+            await press(h, "Escape");
+            const closed = (await listClosed(h)) && (await commentsClosed());
+            const back = await handoffState(h);
+            await closeLeftovers();
+            return { ok: opened && alone && on === "first" && closed, opened, from, alone, on, closed, back };
+        };
+        const fromEditor = await overComments(() => h.ev(`${REVIEW_COUNT}?.click()`));
+        const fromRow = await overComments(async () => {
+            await clickOn(h, REVIEW_COUNT);
+            await polishWaitFor(h, `!!${REVIEW_LIST}`, 3000);
+            await press(h, "Tab");
+        });
+        rec(
+            "Alt+Shift+M over the comment list leaves only the send list, on its first row, and Esc gives the focus back to where it was before the comment list",
+            fromEditor.ok && fromEditor.from === "editor" && inEditor(fromEditor.back) && fromRow.ok && fromRow.from === "comment" && fromRow.back?.focus === "review-count",
+            JSON.stringify({ fromEditor, fromRow })
+        );
+
+        await caretInEditor(h);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        await press(h, "Tab", { modifiers: SHIFT });
+        await press(h, "Tab", { modifiers: SHIFT });
+        const onCount = (await handoffState(h))?.focus;
+        await press(h, "Enter");
+        const onlyComments = (await polishWaitFor(h, `!!${REVIEW_LIST} && document.querySelector("${LIST_ROWS}") == null`, 3000)) === true;
+        const overSend = await handoffState(h);
+        await h.shot("cdp-shots/code-handoff-comments-over-send.png");
+        await press(h, "Escape");
+        const noneOpen = (await listClosed(h)) && (await commentsClosed());
+        rec(
+            "opening the comment list from its button closes the send list and keeps the focus on the button",
+            onCount === "review-count" && onlyComments && overSend?.focus === "review-count" && noneOpen,
+            JSON.stringify({ onCount, onlyComments, overSend, noneOpen })
+        );
+        await closeLeftovers();
+
         // the list opens over the editor's focus when nothing clicks its button, and over the button's when a click does
         const oneList = async (openSendList) => {
             await caretInEditor(h);
@@ -411,6 +486,19 @@ export const codeHandoff = {
             "a review sent from its button, which goes away with the bar, leaves the focus in the editor",
             clickSent && afterClickSend?.sentTo === "second-block,first-block" && inEditor(afterClickSend),
             JSON.stringify({ clickSent, afterClickSend })
+        );
+
+        await seedComments(h, comment);
+        await polishWaitFor(h, `!!${REVIEW_COUNT}`, 3000);
+        await clickOn(h, REVIEW_COUNT);
+        await press(h, "M", { modifiers: ALT | SHIFT });
+        await press(h, "Enter");
+        const countSent = (await polishWaitFor(h, `${REVIEW_COUNT} == null`, 3000)) === true;
+        const afterCountSend = await handoffState(h);
+        rec(
+            "a review sent over the comment list, whose button goes away with the bar, leaves the focus in the editor",
+            countSent && afterCountSend?.sentTo === "second-block,first-block,first-block" && inEditor(afterCountSend),
+            JSON.stringify({ countSent, afterCountSend })
         );
         return steps;
     },

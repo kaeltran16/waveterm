@@ -45,7 +45,11 @@ export const codeCommentDraftAtom = atom<CommentDraft | null>(null) as Primitive
 // a draft names its file by relative path only: another checkout of the same repository has that path too, and
 // would take the draft (anchor and lines read from this one's file) as its own
 globalStore.sub(codeProjectAtom, () => globalStore.set(codeCommentDraftAtom, null));
-export const codeReviewSendOpenAtom = atom<boolean>(false) as PrimitiveAtom<boolean>;
+// The review bar's open list. One value for both, so opening either closes the other.
+export const codeReviewOpenListAtom = atom<"comments" | "send" | null>(null) as PrimitiveAtom<
+    "comments" | "send" | null
+>;
+export const codeReviewSendOpenAtom = atom((get) => get(codeReviewOpenListAtom) === "send");
 // A comment asked for outside the source editor: the view switches to Source, and the viewer starts the
 // comment once the editor has mounted and its caret can be read (consumePendingComment).
 export const codeCommentPendingAtom = atom<boolean>(false) as PrimitiveAtom<boolean>;
