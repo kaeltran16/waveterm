@@ -9,9 +9,11 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { FoldChip } from "@/app/view/agents/agenttree";
 import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
 import { runAtom } from "@/app/view/agents/channelsstore";
+import { openAsk } from "@/app/view/agents/openask";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { confirmCancelRun } from "@/app/view/agents/runactions";
-import { leadAsker, leadWorker, liveWorkers } from "@/app/view/agents/runmodel";
+import { leadAsker, leadWorker, runLiveWorkers } from "@/app/view/agents/runmodel";
+import { RunWayBack } from "@/app/view/agents/runwayback";
 import { cn } from "@/util/util";
 import { atom, useAtomValue, type Atom } from "jotai";
 import { CornerDownRight } from "lucide-react";
@@ -167,6 +169,7 @@ export function RunRowView({
     focused,
     fresh,
     selected,
+    wayBack,
     onOpenSheet,
     onOpenChunk,
     onAnswer,
@@ -178,6 +181,8 @@ export function RunRowView({
     focused: boolean;
     fresh: boolean;
     selected: boolean;
+    // a run's RunWayBack, which draws nothing until its lead or worker stops
+    wayBack: React.ReactNode;
     onOpenSheet?: (e: React.MouseEvent) => void;
     onOpenChunk: () => void;
     onAnswer: () => void;
@@ -238,6 +243,14 @@ export function RunRowView({
                     <span className="flex-none whitespace-nowrap">
                         {[face.meta, face.elapsed].filter(Boolean).join(" · ")}
                     </span>
+                    {face.downWords !== "" ? (
+                        <span
+                            data-jarvis-run-down
+                            className={cn("flex-none whitespace-nowrap font-semibold", TONE_TEXT[face.stateTone])}
+                        >
+                            {face.downWords}
+                        </span>
+                    ) : null}
                     {line.fold != null ? (
                         <FoldChip
                             label={line.fold.label}
@@ -270,8 +283,9 @@ export function RunRowView({
                     ) : null}
                 </div>
             </div>
-            {/* a run starting to ask, or ending, brings its control in or out with a fade rather than a cut */}
-            <div className="flex flex-none justify-end gap-1">
+            {/* a run starting to ask, stopping or ending brings its control in or out with a fade rather than a cut */}
+            <div className="flex min-w-0 items-start justify-end gap-1">
+                {wayBack}
                 <AnimatePresence initial={false}>
                     {face.asking ? (
                         <motion.button
@@ -338,18 +352,21 @@ export function BriefRunRow({
     focused: boolean;
     fresh: boolean;
     selected: boolean;
-    onOpenSheet?: (e?: React.MouseEvent) => void; // the answer button opens the sheet with no gesture
+    onOpenSheet?: (e?: React.MouseEvent) => void; // Answer and Open fall back to the sheet with no gesture
     onOpenChunk: (effortOref: string, chunk: string) => void;
 }) {
     const run = useAtomValue((line.runOid ? runAtom(line.runOid) : NO_RUN) as Atom<Run | undefined>);
     const agents = useAtomValue(model.agentsAtom);
+    const lineage = useAtomValue(model.lineageAtom);
     const projects = useAtomValue(projectsAtom);
     const index = useAtomValue(briefEffortIndexAtom);
-    const asking = run != null ? leadAsker(run, agents) != null : line.state === "asking";
+    const asker = run != null ? leadAsker(run, agents) : agents.find((a) => a.id === line.agentId);
+    // a dead lead's task workers still run, so a cancel counts them too
+    const liveCount = run != null ? runLiveWorkers(run, agents, lineage).length : 0;
     const face = runRowFace({
         line,
         run,
-        asking,
+        asking: run != null ? asker != null : line.state === "asking",
         project: projectName(run?.projectpath ?? "", projects),
         effort: run?.effortref != null ? index.get(run.effortref.effortoid) : undefined,
     });
@@ -360,28 +377,29 @@ export function BriefRunRow({
             focused={focused}
             fresh={fresh}
             selected={selected}
+            wayBack={
+                line.runOid != null ? (
+                    <RunWayBack
+                        channelId={run?.channeloid ?? ""}
+                        runId={line.runOid}
+                        stopped={face.down}
+                        liveCount={liveCount}
+                    />
+                ) : null
+            }
             onOpenSheet={onOpenSheet}
             onOpenChunk={() => onOpenChunk(face.effortOref, face.chunk)}
-            onAnswer={() => {
-                if (face.answer === "agent" && line.agentId != null) {
-                    jumpToAgent(model, line.agentId);
-                } else if (face.answer === "sheet") {
-                    onOpenSheet?.();
-                }
-            }}
+            onAnswer={() => (asker != null ? openAsk(model, asker) : onOpenSheet?.())}
             onOpenAgent={() => {
                 const worker = run != null ? leadWorker(run, agents) : undefined;
                 const id = worker?.id ?? line.agentId;
-                if (id == null) {
-                    briefUndo.notify("No live session to open.");
-                    return;
+                if (id != null) {
+                    jumpToAgent(model, id);
+                } else {
+                    onOpenSheet?.();
                 }
-                jumpToAgent(model, id);
             }}
-            onStop={() =>
-                run != null &&
-                confirmCancelRun(run.channeloid ?? "", run.id, liveWorkers(run, agents).length, briefUndo.error)
-            }
+            onStop={() => run != null && confirmCancelRun(run.channeloid ?? "", run.id, liveCount, briefUndo.error)}
         />
     );
 }

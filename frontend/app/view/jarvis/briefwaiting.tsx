@@ -4,15 +4,20 @@
 // The Waiting tray: everything waiting on you, grouped by kind, in a popover under the toolbar's chip.
 
 import { cardVariants, MOTION } from "@/app/element/motiontokens";
+import type { AgentsViewModel } from "@/app/view/agents/agents";
+import { runAtom } from "@/app/view/agents/channelsstore";
 import { bindChildAsks, childAsksAtom } from "@/app/view/agents/childaskstore";
+import { runLiveWorkers } from "@/app/view/agents/runmodel";
 import { questionOrder } from "@/app/view/agents/runrail";
+import { runStopped } from "@/app/view/agents/runstopped";
+import { RunWayBack } from "@/app/view/agents/runwayback";
 import { cn } from "@/util/util";
-import { useAtomValue } from "jotai";
+import { useAtomValue, type Atom } from "jotai";
 import { Infinity as ConductorMark } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect } from "react";
 import { INITIATIVE_CHECKIN_KIND } from "./autonomymodel";
-import type { QueueAct } from "./briefingmodel";
+import { RUN_STOPPED_KIND, type QueueAct, type QueueRow } from "./briefingmodel";
 import type { TrayRows } from "./briefnav";
 import { keyOf, NoMatch } from "./briefprimitives";
 import { CURSOR_RING, cursorAttrs, MONO_FAINT, MONO_META, REGION_LABEL, TONE_TEXT } from "./briefstyle";
@@ -33,6 +38,7 @@ const ENTRY = {
 } as const;
 
 export function WaitingTrayView({
+    model,
     rows,
     entering,
     fresh,
@@ -41,6 +47,7 @@ export function WaitingTrayView({
     onAct,
     onAckAll,
 }: {
+    model: AgentsViewModel;
     // what the filter keeps of the tray
     rows: TrayRows;
     entering: Set<string>;
@@ -106,6 +113,7 @@ export function WaitingTrayView({
                                     className="flex-none"
                                 >
                                     <TrayRow
+                                        model={model}
                                         item={item}
                                         focused={cursor === item.line.id}
                                         fresh={fresh.has(keyOf(item.line))}
@@ -149,13 +157,31 @@ function useRunQuestion(run: TrayItem["run"]): string {
     return questionOrder(asks)[0]?.questions[0]?.question ?? "";
 }
 
+// the item is what the last poll said; the live run takes the buttons away as soon as it is back
+function StoppedRunActs({ model, queue }: { model: AgentsViewModel; queue: QueueRow }) {
+    const run = useAtomValue(runAtom(queue.runId) as Atom<Run | undefined>);
+    const agents = useAtomValue(model.agentsAtom);
+    const lineage = useAtomValue(model.lineageAtom);
+    return (
+        <RunWayBack
+            channelId={queue.channelId}
+            runId={queue.runId}
+            stopped={runStopped(run)}
+            liveCount={run != null ? runLiveWorkers(run, agents, lineage).length : 0}
+            cancel
+        />
+    );
+}
+
 function TrayRow({
+    model,
     item,
     focused,
     fresh,
     onOpen,
     onAct,
 }: {
+    model: AgentsViewModel;
     item: TrayItem;
     focused: boolean;
     fresh: boolean;
@@ -251,6 +277,9 @@ function TrayRow({
                         </button>
                     ))}
                 </span>
+            ) : null}
+            {item.queue?.wireKind === RUN_STOPPED_KIND && item.queue.runId != null ? (
+                <StoppedRunActs model={model} queue={item.queue} />
             ) : null}
         </div>
     );

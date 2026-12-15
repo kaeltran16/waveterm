@@ -46,6 +46,7 @@ function fakeDeps(fail = false, land: RunLand = { state: "landed" }) {
         },
         undo: { notify: vi.fn(), error: vi.fn() },
         openLine: vi.fn(),
+        openAsk: vi.fn(),
         openChunk: vi.fn(),
         settle: vi.fn(),
         fixLand: rpc(),
@@ -94,8 +95,41 @@ describe("actOnQueue", () => {
         expect(deps.rpc.dagAction).not.toHaveBeenCalled();
     });
 
-    // F2: a direct agent's ask answers on the Agent surface, through the same open path as every row
-    it("opens a channel-less agent ask on its tab from its Answer act", async () => {
+    // a run's ask and a direct agent's both go to the question; only with the asker gone does a row open its target
+    it.each<[string, Partial<AttentionItem>, string | null, string]>([
+        ["a run's ask", { channelid: "ch1", runid: "r1" }, "t1", "Answer"],
+        ["a direct agent's ask", { oref: "tab:t1" }, "t1", "Answer"],
+        ["a run's ask whose agent left", { channelid: "ch1", runid: "r1", key: "ask:block:gone" }, null, "Open"],
+    ])("answers %s, from its button and from the row", async (_, over, agentId, label) => {
+        const q = buildAttentionQueue({
+            attention: [
+                {
+                    kind: "ask",
+                    key: "ask:block:b1",
+                    source: "N1 box upgrade",
+                    text: "Which line wins?",
+                    action: "Answer",
+                    phaseidx: 0,
+                    waitingsince: 0,
+                    ...over,
+                },
+            ],
+            efforts: [],
+            agents: [{ id: "t1", name: "lead", blockId: "b1" }],
+        })[0]!;
+        const acts = queueActions(q);
+        expect(acts.map((a) => a.label)).toEqual([label]);
+        const byButton = fakeDeps();
+        await actOnQueue(byButton, q, queueLine(q, 0), acts[0]);
+        const byRow = fakeDeps();
+        openQueueRow(byRow, q, queueLine(q, 0));
+        for (const deps of [byButton, byRow]) {
+            expect(deps.openAsk.mock.calls).toEqual(agentId != null ? [[agentId]] : []);
+            expect(deps.openLine).toHaveBeenCalledTimes(agentId != null ? 0 : 1);
+        }
+    });
+
+    it("opens a channel-less agent ask on its tab when the roster holds no block for it", async () => {
         const deps = fakeDeps();
         const q = buildAttentionQueue({
             attention: [

@@ -23,6 +23,8 @@ export type QueueActionDeps = {
     };
     undo: Pick<UndoOps, "notify" | "error">;
     openLine: (target: LineTarget) => void;
+    // opens an agent's question where it is answered (openask.ts)
+    openAsk: (agentId: string) => void;
     // lands the initiative's plan on the chunk with its notes open
     openChunk: (effortOref: string, label: string) => void;
     // hides (on) or restores (off) a chunk's waiting row ahead of the snapshot (settledChunksAtom)
@@ -41,11 +43,17 @@ const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 // what retires the attention item
 const ORPHAN_MARK_CLEARED = { "agent:orphaned": null, "agent:orphananswer": null } as MetaType;
 
-// what a row's click opens: a blocked chunk lands on itself in its initiative's plan, anything else on
-// the row's target
-export function openQueueRow(deps: Pick<QueueActionDeps, "openLine" | "openChunk">, q: QueueRow, line: BriefLine) {
+// what a row's click opens: a blocked chunk lands on itself in its initiative's plan, an ask on its question, anything
+// else on the row's target
+export function openQueueRow(
+    deps: Pick<QueueActionDeps, "openLine" | "openAsk" | "openChunk">,
+    q: QueueRow,
+    line: BriefLine
+) {
     if (q.chunk != null) {
         deps.openChunk(q.chunk.effortOref, q.chunk.label);
+    } else if (q.agentId != null) {
+        deps.openAsk(q.agentId);
     } else if (line.target != null) {
         deps.openLine(line.target);
     }

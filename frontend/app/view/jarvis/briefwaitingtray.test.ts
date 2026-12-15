@@ -65,10 +65,11 @@ const tray = (i: {
     efforts?: ReturnType<typeof effort>[];
     blockers?: BlockerRow[];
     runs?: RunRow[];
+    agents?: Parameters<typeof buildAttentionQueue>[0]["agents"];
 }) => {
     const efforts = i.efforts ?? [];
     return waitingTray({
-        queue: buildAttentionQueue({ attention: i.attention ?? [], efforts, blockers: i.blockers }),
+        queue: buildAttentionQueue({ attention: i.attention ?? [], efforts, blockers: i.blockers, agents: i.agents }),
         runs: i.runs ?? [],
         efforts,
         projects: PROJECTS,
@@ -99,9 +100,10 @@ describe("waitingTray", () => {
     it("gives every other kind its own group, in the order its first row has", () => {
         const t = tray({
             attention: [
+                item("run-stopped", "s1", { action: "Relaunch lead" }),
                 item("dag-blocked", "f1", { retry: true, taskid: "t-1" }),
                 item("dag-blocked", "b1"),
-                item("ask", "a1"),
+                item("ask", "a1", { key: "ask:block:b-a1" }),
                 item("run-land-held", "l1"),
                 item("ask", "a2"),
                 unverified("u1"),
@@ -112,9 +114,11 @@ describe("waitingTray", () => {
             blockers: [{ oref: "dossier:d1", objective: "record", blockers: "x", project: null, ts: NOW - 9 * DAY }],
             efforts: [effort("e1", [blockedChunk("chunk", { since: NOW - DAY })])],
             runs: [run("r1")],
+            agents: [{ id: "t-a1", name: "lead", blockId: "b-a1" }],
         });
         // a run the server lists as blocked shares the group, which moves down to the blocked chunks
         expect(t.groups.map((g) => [g.label, g.items.length])).toEqual([
+            ["Stopped runs", 1],
             ["Failed", 1],
             ["Asks", 2],
             ["Held lands", 1],
@@ -127,8 +131,10 @@ describe("waitingTray", () => {
             ["Blocked chunks", 1],
         ]);
         expect(t.groups.map((g) => g.items[0].acts.map((a) => a.label).join(" "))).toEqual([
+            // its way back and Cancel run are the shared control's (RunWayBack)
+            "",
             "Retry",
-            "Open",
+            "Answer",
             "Retry land Fix with agent Dismiss",
             "Acknowledge",
             "Open",
@@ -139,7 +145,9 @@ describe("waitingTray", () => {
             "Unblock Done",
         ]);
         // one unverified run needs no acknowledge-all
-        expect(t.groups[3].ack).toBe(0);
+        expect(t.groups.find((g) => g.id === "unverified").ack).toBe(0);
+        // the second ask's agent left the roster, so its button opens the run
+        expect(t.groups.find((g) => g.id === "ask").items[1].acts).toEqual([{ label: "Open", kind: "open" }]);
     });
 
     it("adds only the blocked orchestrator runs the server does not list", () => {
@@ -173,6 +181,28 @@ describe("waitingTray", () => {
         });
         // a run stored before the state time reads by its creation
         expect(old).toMatchObject({ run: { oid: "old", channelId: "" }, age: "2d" });
+    });
+
+    it("lists a stopped run once, beside its own blocked task", () => {
+        const t = tray({
+            attention: [
+                item("run-stopped", "r1", { text: "lead exited", why: "2 of 5 tasks done.", action: "Relaunch lead" }),
+                item("dag-blocked", "r1", { retry: true, taskid: "t-1" }),
+                item("run-stopped", "gone", { text: "worker exited", action: "Open" }),
+            ],
+            runs: [run("r1"), run("gone")],
+        });
+        expect(t.stats).toBe("2 stopped · 1 failed · oldest 1h");
+        expect(t.groups.map((g) => [g.label, g.items.map((i) => i.acts.map((a) => a.label).join(" "))])).toEqual([
+            // with no session to resume, the run's page is all the server offers
+            ["Stopped runs", ["", "Open"]],
+            ["Failed", ["Retry"]],
+        ]);
+        expect(t.groups[0].items[0]).toMatchObject({
+            kind: "stopped",
+            title: "lead exited",
+            reason: "2 of 5 tasks done.",
+        });
     });
 
     it("titles an unverified run by its goal and drops the server's wrapping from the reason", () => {

@@ -5,6 +5,7 @@
 // ordering, exact worker suppression, window filtering, wording and navigation normalization happens
 // here; React components do not reinterpret wire kinds inline.
 
+import { askAgent } from "@/app/cockpit/palette-needs";
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { initiativeCard, type InitiativeCardWord } from "./autonomymodel";
 import { buildEffortCard, type EffortCardModel } from "./effortmodel";
@@ -142,6 +143,8 @@ export interface QueueRow {
     ts: number | null;
     action: string | null;
     nav: QueueNav | null;
+    // the roster agent whose question this is: opening the row opens the question, not nav
+    agentId?: string;
     tone: QueueTone;
     // The initiative this waiting thing belongs to: the effort's title joined here from the list the
     // Brief already holds, plus the chunk the run executes. The server sends the oid and the chunk and
@@ -200,6 +203,7 @@ const WORKFLOW_SCAN_KIND = "workflow-scan";
 const ASK_KIND = "ask";
 const TAB_OREF_PREFIX = "tab:";
 const ANSWER_ACTION = "Answer";
+const OPEN_ACTION = "Open";
 
 // A direct agent's ask names no channel, only the agent's tab (pkg/jarvis/attention.go); the oref on any
 // other item means something else (a workflow scan's), so only the tab: prefix makes it an agent's.
@@ -231,8 +235,9 @@ export function buildAttentionQueue(input: {
     attention: AttentionItem[];
     efforts: EffortCardModel[];
     blockers?: BlockerRow[];
-    // the live roster: an agent's ask is named by the agent the Runs row names, not the server's fallback word
-    agents?: { id: string; name: string }[];
+    // the live roster: an ask is answered at its agent, and a direct agent's is named by the agent the Runs row
+    // names, not the server's fallback word
+    agents?: Pick<AgentVM, "id" | "name" | "blockId">[];
 }): QueueRow[] {
     // an effort the Brief is not holding (archived, or another project's) resolves to no title; the
     // chunk label still names the work, so the row keeps it rather than dropping the attribution.
@@ -261,6 +266,7 @@ export function buildAttentionQueue(input: {
             // agent's ask lands on its agent instead.
             action: tab != null ? ANSWER_ACTION : channelId !== "" ? a.action : null,
             nav: queueNav(a, channelId),
+            agentId: askAgent(a, (input.agents ?? []) as AgentVM[])?.id,
             tone: a.kind === "dag-blocked" ? "error" : "asking",
             attrib:
                 a.effortoid != null && a.effortoid !== ""
@@ -366,12 +372,23 @@ function initiativeRow(a: AttentionItem, effort: EffortCardModel | undefined): Q
 
 const RUN_UNVERIFIED_KIND = "run-unverified";
 const RUN_LAND_HELD_KIND = "run-land-held";
+// a run whose lead or worker stopped and nothing brings back by itself (pkg/jarvis/attention.go)
+export const RUN_STOPPED_KIND = "run-stopped";
 
-// The one source of a row's kind word: the design's four (design L1010-1013), plus the two run states and the
+// The one source of a row's kind word: the design's four (design L1010-1013), plus the three run states and the
 // orphaned worker, which name what is waiting better than "blocked" does. Every wire kind reads as one of them.
 export function queueKindLabel(
     row: QueueRow
-): "ask" | "failed" | "blocked" | "workflow scan" | "unverified" | "land held" | "orphaned" | InitiativeCardWord {
+):
+    | "ask"
+    | "failed"
+    | "blocked"
+    | "stopped"
+    | "workflow scan"
+    | "unverified"
+    | "land held"
+    | "orphaned"
+    | InitiativeCardWord {
     const card = initiativeCard(row.wireKind);
     if (card != null) {
         return card.word;
@@ -384,6 +401,8 @@ export function queueKindLabel(
             return "ask";
         case "dag-blocked":
             return row.retry ? "failed" : "blocked";
+        case RUN_STOPPED_KIND:
+            return "stopped";
         case RUN_UNVERIFIED_KIND:
             return "unverified";
         case RUN_LAND_HELD_KIND:
@@ -431,10 +450,10 @@ export type QueueAct = {
 };
 
 // What the row's button does in place (design L1598-1609). Retry needs the exact task the server named;
-// without it the row opens its run rather than guessing one. An agent's ask opens its agent, which is where
-// it is answered, so its open reads as the Runs row's Answer.
+// without it the row opens its run rather than guessing one. An ask opens where it is answered, so its open reads
+// as the Runs row's Answer; one whose agent left the roster only opens its run.
 export function queueAction(row: QueueRow): QueueAct {
-    if (row.wireKind === ASK_KIND && row.channelId === "" && row.nav?.kind === "oref") {
+    if (row.agentId != null || (row.wireKind === ASK_KIND && row.channelId === "" && row.nav?.kind === "oref")) {
         return { label: "Answer", kind: "open" };
     }
     if (row.wireKind === "dag-blocked" && row.retry && row.taskId !== "" && row.runId != null) {
@@ -464,7 +483,8 @@ const LAND_ACTS: QueueAct[] = [
 ];
 
 // every button a row carries, in order. A row with no chunk and nowhere to open carries none: its Open
-// would do nothing, so the row stays static info.
+// would do nothing, so the row stays static info. A stopped run's way back and Cancel run are the shared control's
+// (RunWayBack, which the tray draws beside these), so it lists only the Open of a run with nothing to resume.
 export function queueActions(row: QueueRow): QueueAct[] {
     if (row.chunk != null) {
         return CHUNK_ACTS;
@@ -478,6 +498,9 @@ export function queueActions(row: QueueRow): QueueAct[] {
     }
     if (row.wireKind === RUN_LAND_HELD_KIND && row.channelId !== "" && row.runId != null) {
         return row.holdReason === FINAL_FAILED_HOLD ? LAND_ACTS.filter((a) => a.kind !== "land-run") : LAND_ACTS;
+    }
+    if (row.wireKind === RUN_STOPPED_KIND && row.action !== OPEN_ACTION) {
+        return [];
     }
     return [queueAction(row)];
 }
@@ -519,6 +542,7 @@ export const KIND_PLURAL: Record<ReturnType<typeof queueKindLabel>, string> = {
     ask: "asks",
     failed: "failed",
     blocked: "blocked",
+    stopped: "stopped",
     "workflow scan": "workflow scans",
     unverified: "unverified",
     "land held": "held lands",

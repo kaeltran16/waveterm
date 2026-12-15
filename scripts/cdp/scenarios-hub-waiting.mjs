@@ -4,7 +4,15 @@
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
+import {
+    arrangeStoppedRun,
+    cancelStoppedRun,
+    leaveHub,
+    leaveStoppedHub,
+    openHub,
+    readAnswerLanding,
+    showStoppedHub,
+} from "./scenarios-hub-shared.mjs";
 import {
     arrangeFixtureRun,
     closeWaitingTray,
@@ -289,6 +297,100 @@ async function allClearStep(h) {
     };
 }
 
+const STOPPED_HEAD = "2 stopped · 1 failed · 2 asks";
+
+async function stoppedRunStep(h, ctx) {
+    const fx = await showStoppedHub(h, ctx);
+    await openWaitingTray(h);
+    const got = await lookEval(h, `${TRAY_LIB}
+        const fx = ${JSON.stringify(fx)};
+        await until(() => trayEl()?.querySelectorAll("[data-way-back]").length >= 4, 4000);
+        await nap(300);
+        const read = (r) => ({
+            kind: part(r, "kind"),
+            title: part(r, "title"),
+            reason: part(r, "reason"),
+            where: part(r, "where"),
+            buttons: [...(r?.querySelectorAll("button") ?? [])].map(flat),
+        });
+        const all = rows().map(read);
+        const t = trayEl()?.parentElement.getBoundingClientRect();
+        return {
+            stats: flat(trayEl()?.querySelector("[data-jarvis-waiting-stats]")),
+            groups: [...(trayEl()?.querySelectorAll("[data-jarvis-waiting-group]") ?? [])].map(flat),
+            lead: all.filter((r) => r.where.includes(fx.leadDown.title)),
+            worker: all.filter((r) => r.where.includes(fx.workerGone.title)),
+            inside: [...(trayEl()?.querySelectorAll("[data-way-back]") ?? [])].every(
+                (b) => b.getBoundingClientRect().right <= t.right
+            ),
+        };
+    `);
+    await h.shot("cdp-shots/hub-waiting-9-stopped.png");
+    const [stopped, failed] = got.lead;
+    return {
+        step: "stopped run",
+        ok:
+            got.stats.startsWith(STOPPED_HEAD) &&
+            JSON.stringify(got.groups) === JSON.stringify(["Stopped runs2", "Failed1", "Asks2"]) &&
+            // its failed task stays beside it, and no second row says only that the run is blocked
+            got.lead.length === 2 &&
+            stopped.kind === "stopped" &&
+            stopped.title === "lead exited" &&
+            stopped.reason.startsWith("2 of 5 tasks done.") &&
+            stopped.buttons.join() === "Relaunch lead,Cancel run" &&
+            failed.buttons.join() === "Retry" &&
+            got.worker.length === 1 &&
+            got.worker[0].buttons.join() === "Resume,Cancel run" &&
+            got.inside,
+        detail: JSON.stringify(got),
+    };
+}
+
+// the button, the row's own click and Enter each end on the question
+async function answerStep(h) {
+    const fx = await lookEval(h, `${TRAY_LIB} return (await mod("app/view/jarvis/briefingfixtures.ts")).HUB_STOPPED;`);
+    const landed = {};
+    const open = async (how, title, act) => {
+        await h.goto("jarvis");
+        await openWaitingTray(h);
+        const label = await lookEval(h, `${TRAY_LIB}
+            await until(() => row(${JSON.stringify(title)}) != null, 4000);
+            const r = row(${JSON.stringify(title)});
+            const label = flat(r?.querySelector("[data-jarvis-queue-act]"));
+            ${act}
+            return label;
+        `);
+        landed[how] = { label, ...(await readAnswerLanding(h, title)) };
+        await h.shot(`cdp-shots/hub-waiting-10-answer-${how}.png`);
+        await lookEval(h, `${TRAY_LIB}
+            globalStore.set((await mod("app/view/agents/docreview.ts")).docReviewAtom, null);
+            await nap(400);
+        `);
+    };
+    await open("button", fx.review.title, `r?.querySelector("[data-jarvis-queue-act]")?.click();`);
+    await open("row", fx.question.title, `r?.click();`);
+    await open(
+        "enter",
+        fx.question.title,
+        `for (let i = 0; i < rows().length && !r.matches('[data-jarvis-brief-cursor="true"]'); i++) await press("j", "KeyJ");
+         await press("Enter", "Enter");`
+    );
+    const review = landed.button;
+    const onQuestion = (l) =>
+        l.label === "Answer" && !l.onHub && l.header && fx.askOptions.every((o) => l.options.some((t) => t.includes(o)));
+    return {
+        step: "answer from the tray",
+        ok:
+            review.label === "Answer" &&
+            review.review.includes("The plan review failed twice") &&
+            review.onHub &&
+            !review.runTab &&
+            onQuestion(landed.row) &&
+            onQuestion(landed.enter),
+        detail: JSON.stringify(landed),
+    };
+}
+
 export const hubWaiting = {
     name: "hub-waiting",
     surface: "jarvis",
@@ -296,6 +398,7 @@ export const hubWaiting = {
         const ctx = { cwd: mkdtempSync(join(tmpdir(), "verify-hub-waiting-")) };
         try {
             await arrangeFixtureRun(h, ctx, "hub-waiting", "hub-waiting lead");
+            await arrangeStoppedRun(h, ctx, "hub-waiting");
         } catch (e) {
             ctx.arrangeError = String(e?.message ?? e);
         }
@@ -341,12 +444,16 @@ export const hubWaiting = {
         steps.push(await actStep(h));
         steps.push(await filterStep(h));
         steps.push(await allClearStep(h));
+        steps.push(await stoppedRunStep(h, ctx));
+        steps.push(await answerStep(h));
         return steps;
     },
     async teardown(h, ctx) {
         await releaseRpc(h, "AckRunCommand").catch(() => {});
         await closeWaitingTray(h).catch(() => {});
         await unseed(h).catch(() => {});
+        await leaveStoppedHub(h, ctx).catch(() => {});
+        await cancelStoppedRun(h, ctx).catch((e) => console.error(`hub-waiting teardown: ${e?.message ?? e}`));
         await leaveHub(h).catch(() => {});
         await teardownFixtureRun(h, ctx, "hub-waiting");
     },
