@@ -21,6 +21,7 @@ import {
     polishWaitFor,
     setInputExpr,
     setPageRoster,
+    timeText,
     waitForProjectInConfig,
 } from "./scenarios-shared.mjs";
 
@@ -31,7 +32,12 @@ const WAIT_MS = 15_000;
 const SEC = 1000;
 const MIN = 60 * SEC;
 const q = JSON.stringify;
-const HHMM = String.raw`\d\d:\d\d`;
+// a time as Boards writes one (boardtalkmodel.ts talkTime): "09:05" today, else the day alone, "15 Dec"
+function talkTimeText(ts) {
+    const d = new Date(ts);
+    if (d.toDateString() === new Date().toDateString()) return timeText(ts);
+    return `${d.getDate()} ${d.toLocaleDateString("en-US", { month: "short" })}`;
+}
 
 const AGENT_ID = "f0a0b0c0-0000-4000-8000-00000000b0a5";
 const AGENT_NAME = `claude · ${PROJECT}`;
@@ -724,13 +730,14 @@ export const boardsAsk = {
                 talk.includes("press Edit") &&
                 canvas.startsWith("Nothing on this board yet") &&
                 canvas.includes("Press Edit") &&
-                new RegExp(`^empty · created ${HHMM}$`).test(facts) &&
+                facts === `empty · created ${talkTimeText(ctx.boards.empty.createdts)}` &&
                 name === EMPTY_BOARD;
             return { ok, detail: q({ started, talk, canvas, facts, name }) };
         });
 
         await run("4. B1 talk: About, and two drawn questions on wavesrv, each a card with no words", async () => {
             const now = Date.now();
+            const drawn = [now - 39 * MIN, now - 19 * MIN];
             const made = await makeBoard(h, ctx, TALK_BOARD, {
                 drawings: [FIRST_DRAWING, SECOND_DRAWING],
                 talk: ({ ids, byLabel }) => ({
@@ -738,12 +745,12 @@ export const boardsAsk = {
                         {
                             id: "t1", ts: now - 40 * MIN, question: "How does a run land?", on: "wavesrv",
                             selectedids: [byLabel.wavesrv], state: "answered", route: "draw",
-                            title: "How a run lands", added: FIRST_DRAWING.length, shapeids: ids[0], answeredts: now - 39 * MIN,
+                            title: "How a run lands", added: FIRST_DRAWING.length, shapeids: ids[0], answeredts: drawn[0],
                         },
                         {
                             id: "t2", ts: now - 20 * MIN, question: "Where do merges wait?", on: "wavesrv",
                             selectedids: [byLabel.wavesrv], state: "answered", route: "draw",
-                            title: "The merge queue", added: SECOND_DRAWING.length, shapeids: ids[1], answeredts: now - 19 * MIN,
+                            title: "The merge queue", added: SECOND_DRAWING.length, shapeids: ids[1], answeredts: drawn[1],
                         },
                     ],
                 }),
@@ -759,10 +766,10 @@ export const boardsAsk = {
                 about === `Aboutthe ${PROJECT} code` &&
                 q(questions) === q(["How does a run land?on wavesrv", "Where do merges wait?on wavesrv"]) &&
                 cards.length === 2 &&
-                new RegExp(`^How a run landsdrew ${FIRST_DRAWING.length} shapes · ${HHMM}Show$`).test(cards[0]) &&
-                new RegExp(`^The merge queueadded ${SECOND_DRAWING.length} shapes · ${HHMM}Show$`).test(cards[1]) &&
+                cards[0] === `How a run landsdrew ${FIRST_DRAWING.length} shapes · ${talkTimeText(drawn[0])}Show` &&
+                cards[1] === `The merge queueadded ${SECOND_DRAWING.length} shapes · ${talkTimeText(drawn[1])}Show` &&
                 // its frameless shapes open as one drawing, Earlier drawings, and the facts count the row's drawings
-                new RegExp(`^1 drawing · ${START_SHAPES} shapes · drawn ${HHMM}$`).test(facts);
+                facts === `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawn[1])}`;
             return { ok, detail: q({ about, questions, cards, facts }) };
         });
 
@@ -885,9 +892,10 @@ export const boardsAsk = {
                     gapTo(pt(arrow.points.at(-1)), arrow.endBinding?.elementId),
                 ];
                 return { shapes: ids.size, acked: ${q(ack?.shapeids ?? [])}.every((id) => ids.has(id)), arrowGaps };`);
+            const landedTs = await page(h, `return fx.talks[${q(id)}].turns.find((t) => t.id === ${q(turnId)}).answeredts;`);
             // the counts roll (moment 12); read them once settled
-            const factsWant = `^2 drawings · ${START_SHAPES + FED_ANSWER.length} shapes · drawn ${HHMM}$`;
-            await polishWaitFor(h, `new RegExp(${q(factsWant)}).test(${text(`${SURFACE}?.querySelector("[data-board-facts]")`)})`, WAIT_MS);
+            const factsWant = `2 drawings · ${START_SHAPES + FED_ANSWER.length} shapes · drawn ${talkTimeText(landedTs)}`;
+            await polishWaitFor(h, `${text(`${SURFACE}?.querySelector("[data-board-facts]")`)} === ${q(factsWant)}`, WAIT_MS);
             const factsAfter = await h.ev(text(`${SURFACE}?.querySelector("[data-board-facts]")`));
             const lastCard = await h.ev(text(`${TALK}?.querySelector('[data-board-card="${turnId}"]')`));
             await h.shot(SHOT("B1", "talk"));
@@ -908,8 +916,8 @@ export const boardsAsk = {
                 landed.arrowGaps?.length === 2 &&
                 landed.arrowGaps.every((g) => g != null && g > 0 && g < ARROW_END_MAX_GAP) &&
                 landed.shapes === START_SHAPES + FED_ANSWER.length &&
-                new RegExp(factsWant).test(factsAfter) &&
-                new RegExp(`^Retrying a landingadded ${FED_ANSWER.length} shapes · ${HHMM}Show$`).test(lastCard) &&
+                factsAfter === factsWant &&
+                lastCard === `Retrying a landingadded ${FED_ANSWER.length} shapes · ${talkTimeText(landedTs)}Show` &&
                 undone.gone &&
                 undone.shapes === START_SHAPES;
             return { ok, detail: q({ ack, landed, factsAfter, lastCard, undone }) };
@@ -991,9 +999,10 @@ export const boardsAsk = {
         });
 
         await run("7. B6 failed: Couldn't answer with the reason and Nothing on the board changed; Retry asks again for that turn", async () => {
+            const failedTs = Date.now() - 2 * MIN;
             const made = await makeBoard(h, ctx, FAILED_BOARD, {
                 talk: () => ({
-                    turns: [{ id: "f1", ts: Date.now() - 3 * MIN, question: "Which merge goes first?", state: "failed", reason: FAIL_REASON, answeredts: Date.now() - 2 * MIN }],
+                    turns: [{ id: "f1", ts: failedTs - MIN, question: "Which merge goes first?", state: "failed", reason: FAIL_REASON, answeredts: failedTs }],
                 }),
             });
             ctx.boards.failed = made.info;
@@ -1004,7 +1013,7 @@ export const boardsAsk = {
             await polishWaitFor(h, `!!window.__boardsAskFx?.calls.retry?.length`, 5000);
             const retry = await calls(h, "retry");
             const ok =
-                new RegExp(`^Couldn't answer${HHMM}The drawer's reply was not JSON\\. Nothing on the board changed\\. Retry asks the same question again\\.Retry$`).test(failed) &&
+                failed === `Couldn't answer${talkTimeText(failedTs)}The drawer's reply was not JSON. Nothing on the board changed. Retry asks the same question again.Retry` &&
                 retry.length === 1 &&
                 retry[0].turnid === "f1" &&
                 retry[0].boardid === made.info.id;
@@ -1013,6 +1022,7 @@ export const boardsAsk = {
 
         await run("8. B7 new info: the briefing and the drawer's question; New board from this opens the form on the briefing with no drawing; Keep it here records keep", async () => {
             const now = Date.now();
+            const briefedTs = now - 5 * MIN;
             const made = await makeBoard(h, ctx, BRIEFED_BOARD, {
                 drawings: [FIRST_DRAWING],
                 talk: ({ ids }) => ({
@@ -1022,7 +1032,7 @@ export const boardsAsk = {
                             title: "What lands a run", added: FIRST_DRAWING.length, shapeids: ids[0], answeredts: now - 29 * MIN,
                         },
                         {
-                            id: "r2", ts: now - 5 * MIN, briefing: BRIEFING, state: "asks", answeredts: now - 4 * MIN,
+                            id: "r2", ts: briefedTs, briefing: BRIEFING, state: "asks", answeredts: now - 4 * MIN,
                             reply: "This briefing is about the rerun path, not the landing this board explains.",
                         },
                     ],
@@ -1056,7 +1066,7 @@ export const boardsAsk = {
             const choice = await calls(h, "choice");
             const kept = await h.ev(text(`${itemsOf("asks")}[0]`));
             const ok =
-                new RegExp(`^${BRIEFING.from}sent a briefing · ${HHMM}${BRIEFING.text}Ask: ${BRIEFING.ask}$`).test(briefing) &&
+                briefing === `${BRIEFING.from}sent a briefing · ${talkTimeText(briefedTs)}${BRIEFING.text}Ask: ${BRIEFING.ask}` &&
                 asks.includes("New board from this") &&
                 asks.includes("Keep it here") &&
                 form.title === "Ask something new" &&
@@ -1095,6 +1105,7 @@ export const boardsAsk = {
                 }));
                 const list = globalStore.get(B.boardListAtom(fx.channelId))?.boards ?? [];
                 return {
+                    emptyTs: list.find((b) => b.id === ${q(ctx.boards.empty?.id)})?.activets,
                     first: p?.querySelector("button")?.hasAttribute("data-board-ask-new") ?? false,
                     askNew: (p?.querySelector("[data-board-ask-new]")?.textContent ?? "").trim(),
                     firstGroup: p?.querySelector("[data-board-switcher-group]") === g,
@@ -1119,7 +1130,7 @@ export const boardsAsk = {
                 row(ctx.boards.asks)?.mark === "asks" &&
                 row(ctx.boards.failed)?.mark === "failed" &&
                 row(ctx.boards.slow)?.mark === null &&
-                new RegExp(`^${EMPTY_BOARD}${HHMM}0 questions · the ${PROJECT} code$`).test(row(ctx.boards.empty)?.text ?? "");
+                row(ctx.boards.empty)?.text === `${EMPTY_BOARD}${talkTimeText(pop.emptyTs)}0 questions · the ${PROJECT} code`;
             await h.ev(`${SWITCHER}?.click()`);
             await polishWaitFor(h, `!${POPOVER}`, 3000);
             return { ok, detail: q(pop) };
@@ -1259,6 +1270,8 @@ export const boardsAsk = {
                 fixtureAgent(CODEX_ID, `codex · ${PROJECT}`, "codex", ctx.cwd),
             ]);
             const now = Date.now();
+            const drawnTs = now - 19 * MIN;
+            const repliedTs = now - 8 * MIN;
             const made = await makeBoard(h, ctx, ROUTED_BOARD, {
                 drawings: [FIRST_DRAWING, SECOND_DRAWING],
                 talk: ({ ids, byLabel }) => ({
@@ -1272,11 +1285,11 @@ export const boardsAsk = {
                         {
                             id: "r2", ts: now - 20 * MIN, question: "Open the merge up.", on: "wavesrv", selectedids: [byLabel.wavesrv],
                             state: "answered", route: "draw", title: "The merge queue", added: SECOND_DRAWING.length,
-                            shapeids: ids[1], answeredts: now - 19 * MIN,
+                            shapeids: ids[1], answeredts: drawnTs,
                         },
                         {
                             id: "r3", ts: now - 10 * MIN, question: "Why does wavesrv own the orchestrator?", state: "forwarded", route: "agent",
-                            forward: { state: "replied", tabid: AGENT_ID, title: AGENT_NAME, runtime: "claude", sentts: now - 10 * MIN, reply: AGENT_REPLY, replyts: now - 8 * MIN },
+                            forward: { state: "replied", tabid: AGENT_ID, title: AGENT_NAME, runtime: "claude", sentts: now - 10 * MIN, reply: AGENT_REPLY, replyts: repliedTs },
                         },
                         {
                             id: "r4", ts: now - 2 * MIN, question: "Who restarts a crashed worker?", state: "forwarded", route: "agent",
@@ -1347,10 +1360,10 @@ export const boardsAsk = {
             const dialogClosed = await polishWaitFor(h, `!${NEW_AGENT}`, 5000);
 
             const ok =
-                new RegExp(`^The merge queueadded ${SECOND_DRAWING.length} shapes · ${HHMM}Show$`).test(seen.card) &&
+                seen.card === `The merge queueadded ${SECOND_DRAWING.length} shapes · ${talkTimeText(drawnTs)}Show` &&
                 seen.drawn === `${seen.card}Send to the agent` &&
                 q(seen.reroutes) === q({ r2: "Send to the agent", r3: "Draw instead", r4: "Draw instead" }) &&
-                new RegExp(`^${AGENT_NAME} answered · ${HHMM}$`).test(seen.replied.line) &&
+                seen.replied.line === `${AGENT_NAME} answered · ${talkTimeText(repliedTs)}` &&
                 seen.replied.reply === AGENT_REPLY &&
                 seen.replied.open === AGENT_ID &&
                 seen.needs.state === "needsagent" &&
@@ -1360,7 +1373,7 @@ export const boardsAsk = {
                 q(seen.askButtons) === q(["Ask"]) &&
                 seen.placeholder === "Ask the board" &&
                 seen.chip === `Agent${AGENT_NAME}` &&
-                new RegExp(`^1 drawing · ${START_SHAPES} shapes · drawn ${HHMM}$`).test(seen.facts) &&
+                seen.facts === `1 drawing · ${START_SHAPES} shapes · drawn ${talkTimeText(drawnTs)}` &&
                 q(reroute.map((r) => [r.boardid, r.turnid])) === q([[made.info.id, "r2"], [made.info.id, "r3"]]) &&
                 q(picker) === q([{ id: AGENT_ID, current: "true" }, { id: PI_ID, current: "false" }]) &&
                 setagent.length === 1 &&

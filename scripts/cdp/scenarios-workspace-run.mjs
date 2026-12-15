@@ -3,7 +3,7 @@
 // (workspace-run-fixture.mjs).
 
 import { toolResult, toolUse, userText, writeTranscript } from "./agent-page-fixtures.mjs";
-import { CTRL, polishNap, polishWaitFor } from "./scenarios-shared.mjs";
+import { CTRL, polishNap, polishWaitFor, timeText } from "./scenarios-shared.mjs";
 import {
     ANSWERED_Q,
     arrange,
@@ -149,6 +149,15 @@ const readAsk = (h, id) =>
             optionButtons: [...(box?.querySelectorAll("button") ?? [])].map((b) => flat(b)).filter((t) => ${JSON.stringify(OPTIONS)}.some((o) => t.includes(o))).length,
             tabDot: ${TAB_DOT} != null,
         };`
+    );
+
+// when the seeded run's event of that kind happened to a task
+const taskEventTs = (h, kind, taskId) =>
+    page(
+        h,
+        `const E = await mod("app/view/agents/runeventstore.ts");
+        const events = globalStore.get(E.runEventsAtom(${JSON.stringify(RUN_ID)}));
+        return events.find((e) => e.kind === ${JSON.stringify(kind)} && JSON.parse(e.detail).taskid === ${JSON.stringify(taskId)}).ts;`
     );
 
 // opens a task's row by a real click, and reads its body once the reveal settles; keepOpen leaves an open row as it is
@@ -325,6 +334,7 @@ export const workspaceRun = {
 
         await step("t-1 opens to its summary, two files with counts, review passed · merged, Open agent and Open changes; Open changes opens the Changes tab", async () => {
             const b = await openTask(h, "t-1");
+            const mergedTs = await taskEventTs(h, "task-merged", "t-1");
             await h.shot(SHOT(4, "t1-open"));
             const opened = await clickAt(h, `document.querySelector('[data-workspace-run-task="t-1"] [data-open-changes]')`);
             await polishNap(SETTLE_MS);
@@ -342,7 +352,7 @@ export const workspaceRun = {
                 b.expanded === "true" &&
                 b.lead === T1_LEAD &&
                 JSON.stringify(b.files) === JSON.stringify(T1_FILES) &&
-                /^review passed · merged \d\d:\d\d$/.test(b.merged) &&
+                b.merged === `review passed · merged ${timeText(mergedTs)}` &&
                 b.openAgent &&
                 b.openChanges &&
                 opened &&
@@ -354,10 +364,11 @@ export const workspaceRun = {
 
         await step("t-1 lists asked · answered by the lead with its question", async () => {
             const b = await openTask(h, "t-1", { keepOpen: true });
+            const answeredTs = await taskEventTs(h, "child-answered", "t-1");
             const ok =
                 b.expanded === "true" &&
                 b.asked.length === 1 &&
-                /^asked · answered by the lead \d\d:\d\d$/.test(b.asked[0][0]) &&
+                b.asked[0][0] === `asked · answered by the lead ${timeText(answeredTs)}` &&
                 b.asked[0][1] === ANSWERED_Q;
             return [ok, { expanded: b.expanded, asked: b.asked }];
         });

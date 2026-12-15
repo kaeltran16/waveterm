@@ -69,6 +69,7 @@ const runRef = (r) => ({ kind: "run", oref: `run:${r.oid}`, ts: r.createdts });
 const note = (ts, text) => ({ ts, text, author: "agent" });
 const chunk = (label, status, over = {}) => ({ label, status, updatedts: Date.now(), ...over });
 const parkedAt = (now) => now - 30 * MIN;
+const wakeAt = (now) => now + 25 * MIN;
 
 function effortOf(f, now, { chunks, events, autonomy }) {
     return {
@@ -91,7 +92,7 @@ function effortOf(f, now, { chunks, events, autonomy }) {
 function mainChunks(f, now) {
     return [
         ...f.landed.map((r, i) => chunk(LANDED_TITLES[i], "done", { workrefs: [runRef(r)] })),
-        chunk(LIVE_TITLE, "active", { workrefs: [runRef(f.live)], wakets: now + 25 * MIN }),
+        chunk(LIVE_TITLE, "active", { workrefs: [runRef(f.live)], wakets: wakeAt(now) }),
         chunk(WORKER_CHUNK, "active", {
             workrefs: [{ kind: "agent", oref: `agent:${WORKER}`, ts: now - 8 * MIN }],
             notes: [note(now - 7 * MIN, `Put the flake logs to a worker. Why: ${WHY}`)],
@@ -421,7 +422,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     !i.waiting &&
                     b.line.tone === "watching" &&
                     b.line.text === `Watching run ${N.live} and worker ${N.worker}` &&
-                    /^wakes \d\d:\d\d$/.test(b.line.time ?? "") &&
+                    b.line.time === `wakes ${timeText(wakeAt(now))}` &&
                     b.line.badge === "auto" &&
                     b.standing === "status" &&
                     b.staleNote === null &&
@@ -435,7 +436,7 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     b.sections.join(",") === "waits,working,feed" &&
                     b.cards.length === 1 &&
                     b.cards[0].kind === "parked" &&
-                    /since \d\d:\d\d/.test(b.cards[0].text) &&
+                    b.cards[0].text.includes(`since ${timeText(parkedAt(now))}`) &&
                     b.work.map((w) => w.kind).join(",") === "agent,run" &&
                     b.work.find((w) => w.kind === "run").bar &&
                     b.work.find((w) => w.kind === "run").text.includes(`#${N.live}`) &&

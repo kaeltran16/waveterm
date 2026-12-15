@@ -24,9 +24,7 @@ const LIST_SETTLE_MS = 300;
 // the boards' samples (.superpowers/design/judge-verdict): C3-PlanDiff's 10:10 partly verdict, C3-Disagrees' 09:38
 // one, and C3-NoEdits' agrees verdict whose edits all keep
 const SUBJECT = "What I found";
-// today, since a time from another day carries its date
 const JUDGED_TS = dayTime(0, 10, 10);
-const AT = "10:10";
 // the other-day steps' verdict
 const YESTERDAY_TS = dayTime(-1, 14, 2);
 const TOKENS = 29_000;
@@ -392,7 +390,7 @@ const judgeWorking = judgeScenario("judge-working", async (h, ctx, step) => {
             shown &&
             w.active === "judge" &&
             r.where === "tab" &&
-            r.subject === `Judging the agent's proposal at ${AT}: ${SUBJECT}` &&
+            r.subject === `Judging the agent's proposal at ${timeText(JUDGED_TS)}: ${SUBJECT}` &&
             /^Opus · 0:4\d$/.test(r.elapsed) &&
             r.pick?.state === "active" &&
             /^29k tokens · 0:4\d$/.test(r.pick.facts) &&
@@ -440,7 +438,7 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
             v.chip === VERDICT.headline &&
             v.why === VERDICT.why &&
             v.count === "3 unverified · 8 held" &&
-            v.subject === `The agent's proposal at ${AT}: ${SUBJECT}` &&
+            v.subject === `The agent's proposal at ${timeText(JUDGED_TS)}: ${SUBJECT}` &&
             v.direction === "Different direction" &&
             v.diffstat === "+3 −1 ~2" &&
             eq(v.edits.map((e) => e.kind), ["change", "drop", "change", "add", "add", "add"]) &&
@@ -619,7 +617,7 @@ const judgeVerdict = judgeScenario("judge-verdict", async (h, ctx, step) => {
         const ok =
             shown &&
             eq(v.order, VERDICT_PARTS) &&
-            v.subject === "The agent's proposal at 09:38: Yes, but only in one place." &&
+            v.subject === `The agent's proposal at ${timeText(DISAGREES_TS)}: Yes, but only in one place.` &&
             v.diffstat === "+1 −3" &&
             v.count === "3 wrong · 3 held" &&
             eq(v.edits.map((e) => e.kind), ["drop", "drop", "drop", "keep", "add"]) &&
@@ -967,7 +965,7 @@ const judgeCard = judgeScenario(
             await showCard(h, "j1");
             await h.shot(SHOT("judge-card", "compact-sent"));
             const ok =
-                v.subject === `Proposal at ${AT}: ${SUBJECT}` &&
+                v.subject === `Proposal at ${timeText(JUDGED_TS)}: ${SUBJECT}` &&
                 v.direction === "" &&
                 v.diffstat === "+3 −1 ~2" &&
                 eq(v.edits.map((e) => e.sign), ["~", "−", "~", "+", "+", "+"]) &&

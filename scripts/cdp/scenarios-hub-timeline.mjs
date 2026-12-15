@@ -136,20 +136,23 @@ function working(f, now) {
     return effortOf(f.work, now, { chunks, events, autonomy: { state: "auto", baseline: 7 } });
 }
 
+// when each of PARKED was parked
+const parkedAt = (now) => [now - 30 * MIN, now - 25 * MIN];
+
 // board HubPaused: paused by you, two chunks parked, the paused entry on the feed
 function paused(f, now) {
-    const parkedAt = [now - 30 * MIN, now - 25 * MIN];
+    const parked = parkedAt(now);
     const chunks = [
         chunk("Reproduce the flake", "done"),
         chunk("Attention cards in Hub", "done"),
         chunk(PAUSED_RUN_TITLE, "active", { workrefs: [runRef(f.pausedRun)] }),
         ...PARKED.map((label, i) =>
-            chunk(label, "blocked", { notes: [note(parkedAt[i], "marked blocked · Needs your call before it goes on.")] })
+            chunk(label, "blocked", { notes: [note(parked[i], "marked blocked · Needs your call before it goes on.")] })
         ),
         chunk("Docs for the attention cards", "pending"),
     ];
     const events = [
-        ...PARKED.map((label, i) => ({ ts: parkedAt[i], kind: "chunk-status", label })),
+        ...PARKED.map((label, i) => ({ ts: parked[i], kind: "chunk-status", label })),
         { ts: now - 18 * MIN, kind: "auto-paused" },
     ];
     return effortOf(f.paused, now, { chunks, events, autonomy: { state: "paused", pausedfrom: "auto", pausedts: now - 18 * MIN, baseline: 6 } });
@@ -419,27 +422,28 @@ export const HUB_TIMELINE_SCENARIOS = [
                     const entry = body.querySelector('[data-hub-timeline-entry="paused"]');
                     entry?.scrollIntoView({ block: "center" });
                     const cell = entry?.querySelector("span[title]");
-                    const today = [...body.querySelectorAll('[data-hub-timeline-entry="parked"] span[title]')].map(flat);
+                    const parked = [...body.querySelectorAll('[data-hub-timeline-entry="parked"] span[title]')].map(flat);
                     const right = body.getBoundingClientRect().right;
                     return {
                         band: flat(body.querySelector("[data-jarvis-autonomy-band-text]")?.nextElementSibling),
                         entry: flat(cell),
                         uncut: uncut(cell),
-                        today,
+                        parked,
                         overflow: [...body.querySelectorAll("*")].some((el) => el.getBoundingClientRect().right > right + 1),
                     };`
                 );
                 await h.shot(SHOT(5, "paused-yesterday"));
                 await seedDetail(h, [e]);
                 const want = timeText(at);
+                // the feed is newest first
+                const wantParked = parkedAt(ctx.now).reverse().map(timeText);
                 const ok =
                     got.band === want &&
                     got.entry === want &&
                     got.uncut &&
-                    got.today.length === PARKED.length &&
-                    got.today.every((t) => /^\d\d:\d\d$/.test(t)) &&
+                    JSON.stringify(got.parked) === JSON.stringify(wantParked) &&
                     !got.overflow;
-                return [ok, { want, ...got }];
+                return [ok, { want, wantParked, ...got }];
             });
 
             await step(`${NAME}: alone-600`, async () => {
