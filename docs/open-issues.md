@@ -93,11 +93,13 @@ Performance (audit 2026-12-01):
 
 Orchestrator:
 
-- **Plan-skill bench: more picks** (2026-11-16, rewritten 12-15) — it ran twice, and its tooling works
-  (`scripts/bench/README.md`). 11-17, 3 picks: blind review tied 1-1 and `plan` had more rework, so the rule chose
-  `writing-plans`. 11-27, after `ded37cf8e` fixed `arc:plan`, 1 pick: `plan` won the blind review and had no rework,
-  but the rule needs wins on 2 picks. `arc:plan` stays the default meanwhile. Revive to settle it: one more pick on
-  the fixed skill, in `~/arc-bench/plan-skill-2026-11-27`.
+- **Plan-skill bench: switch the default to `writing-plans`?** (2026-11-16, rewritten 12-15) — the bench is done and
+  its rule picks `writing-plans`; the setting (`run:planskill`) still ships `plan` until the user decides. 11-17, 3
+  picks: blind review tied 1-1 and `plan` had more rework. 11-27 and 12-15, 2 picks after `ded37cf8e` fixed
+  `arc:plan`: each arm passed Final round 1 once, but `plan` had 3 failed Final rounds to 1, so the rework term fails
+  whatever the 12-15 blind review and mutation scores say, and those were not run. Caveat: the 12-15 `plan` arm
+  planned 4 tasks, so it took the fast track with no per-task review (about 9,100 added lines), and its Final never
+  passed. Every pick was a large feature; small runs were not compared.
 - **DAG liveness batching (M1)** — 42.7 ms per running task per 30 s tick on 191 session files; build
   the per-schedule snapshot only when the corpus nears ~3,000 files.
 - **Automated board rendering** for the final verifier — revive when a verdict misses a layout defect a
