@@ -3065,7 +3065,34 @@ export default function (_kit) {
                     return [ok, { before, clicked, landed, after, moved }];
                 });
 
-                // last: the reload drops the fixture roster, and from here A is read off the live one
+                // marks the card's second option and sends it, and returns the answer calls made. A has no pty to answer
+                // into, so the call is caught in the page
+                const answerSecond = async () => {
+                    await agentPage(
+                        h,
+                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
+                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
+                        return true;`
+                    );
+                    try {
+                        await pressOnSurface(h, "2");
+                        await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
+                        await pressOnSurface(h, "Enter");
+                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
+                        return await h.ev("window.__renderedAnswer?.calls ?? []");
+                    } finally {
+                        await agentPage(
+                            h,
+                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
+                            delete window.__renderedAnswer;
+                            return true;`
+                        );
+                    }
+                };
+
+                // last two: the reload drops the fixture roster, and from here A is read off the live one
                 await step("rendered: ask after a reload — with a question open on A the app reloads: A still reads asking in the tree and the header, its card shows the question and its options, and 2 answers it", async () => {
                     const rtn = await h.rpc("ask", { oref: aOref, questions: [ASK_QUESTION] });
                     ctx.askRaised = true;
@@ -3103,30 +3130,7 @@ export default function (_kit) {
                         };`
                     );
                     await h.shot(SHOT(33, "ask-reloaded"));
-                    // the reload dropped every earlier patch of the call; A still has no pty to answer into
-                    await agentPage(
-                        h,
-                        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
-                        window.__renderedAnswer = { orig: RpcApi.AnswerAgentCommand, calls: [] };
-                        RpcApi.AnswerAgentCommand = async (_c, data) => { window.__renderedAnswer.calls.push(data); };
-                        return true;`
-                    );
-                    let calls;
-                    try {
-                        await pressOnSurface(h, "2");
-                        await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
-                        await pressOnSurface(h, "Enter");
-                        await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
-                        calls = await h.ev("window.__renderedAnswer?.calls ?? []");
-                    } finally {
-                        await agentPage(
-                            h,
-                            `const { RpcApi } = await mod("app/store/wshclientapi.ts");
-                            if (window.__renderedAnswer) RpcApi.AnswerAgentCommand = window.__renderedAnswer.orig;
-                            delete window.__renderedAnswer;
-                            return true;`
-                        );
-                    }
+                    const calls = await answerSecond();
                     await h.shot(SHOT(33, "ask-reloaded-answered"));
                     const ok =
                         listed &&
@@ -3144,6 +3148,73 @@ export default function (_kit) {
                         calls[0].askid === rtn.askid &&
                         JSON.stringify(calls[0].answers) === JSON.stringify([{ selectedindexes: [1] }]);
                     return [ok, { focused: seen.focused, listed, raised: rtn.askid, seen, calls }];
+                });
+
+                await step("rendered: ask beside a running tool — with a question open on A a working status 3s newer than it arrives: A still reads asking in the tree and the header and 2 answers its card; once the transcript closes the question the next working status takes the card away and A reads working", async () => {
+                    const rtn = await h.rpc("ask", { oref: aOref, questions: [ASK_QUESTION] });
+                    ctx.askRaised = true;
+                    const append = (...lines) => appendFileSync(ctx.aPath, lines.join("\n") + "\n");
+                    // one turn that asks and reads at once: the read has its result, the question does not
+                    append(
+                        toolUse("toolu_ask_beside", "AskUserQuestion", { questions: [ASK_QUESTION] }),
+                        toolUse("toolu_read_beside", "Read", { file_path: "C:/fx/a.go" }),
+                        toolResult("toolu_read_beside", "package a")
+                    );
+                    const raised = await agentPage(
+                        h,
+                        `const { getAgentAskAtom } = await mod("app/view/agents/agentaskstore.ts");
+                        const askAtom = getAgentAskAtom(${J(aOref)});
+                        await until(() => globalStore.get(askAtom)?.askid === ${J(rtn.askid)}, 5000);
+                        return globalStore.get(askAtom)?.ts ?? null;`
+                    );
+                    await wait(`${ASK} != null && !(${ASK}.textContent ?? "").includes("Answered")`);
+                    // a working status stamped at least 3s after the ask, and A as the page reads it once that landed
+                    const work = async () => {
+                        ctx.lastTs = Math.max(ctx.lastTs ?? 0, raised + 3_000);
+                        const ts = await publishStatus(h, ctx, ctx.aBlock, { state: "working", hook: "PostToolUse", model: MODEL_ID, transcriptpath: ctx.aPath }, 1);
+                        return agentPage(
+                            h,
+                            `const { getAgentStatusAtom } = await mod("app/view/agents/session-models/agentstatusstore.ts");
+                            return await until(() => globalStore.get(getAgentStatusAtom(${J(aOref)}))?.ts === ${ts}, 5000);`
+                        );
+                    };
+                    const read = () =>
+                        agentPage(
+                            h,
+                            `const { getAgentAskAtom } = await mod("app/view/agents/agentaskstore.ts");
+                            return {
+                                held: globalStore.get(getAgentAskAtom(${J(aOref)}))?.askid ?? null,
+                                tree: flat(document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.aId}"]')),
+                                pill: flat(document.querySelector("[data-agent-header] [data-agent-state-pill]")),
+                                card: flat(${ASK}),
+                            };`
+                        );
+                    const landed = await work();
+                    // answering waits for the card, so the read after it is of a page that drew the status
+                    const calls = await answerSecond();
+                    const open = await read();
+                    await h.shot(SHOT(34, "ask-beside-tool"));
+                    append(toolResult("toolu_ask_beside", "The user doesn't want to proceed with this tool use.", { isError: true }));
+                    const landedOver = await work();
+                    const gone = await wait(`${ASK} == null && !(document.querySelector("[data-agent-header] [data-agent-state-pill]")?.textContent ?? "asking").includes("asking")`);
+                    const over = await read();
+                    await h.shot(SHOT(34, "ask-over"));
+                    const ok =
+                        raised != null &&
+                        landed &&
+                        open.held === rtn.askid &&
+                        open.tree.includes("asking") &&
+                        open.pill.includes("asking") &&
+                        open.card.includes(`Answered: ${ASK_QUESTION.options[1].label}`) &&
+                        calls.length === 1 &&
+                        calls[0].askid === rtn.askid &&
+                        JSON.stringify(calls[0].answers) === JSON.stringify([{ selectedindexes: [1] }]) &&
+                        landedOver &&
+                        gone &&
+                        over.held == null &&
+                        !over.tree.includes("asking") &&
+                        over.pill.includes("working");
+                    return [ok, { raised: rtn.askid, landed, open, calls, landedOver, gone, over }];
                 });
                 return steps;
             },

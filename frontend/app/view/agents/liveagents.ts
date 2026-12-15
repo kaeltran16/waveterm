@@ -18,7 +18,7 @@ import { cockpitSeedAtom, loadedTabIdsAtom } from "@/app/view/agents/session-mod
 import { sessionSidebarViewModelAtom } from "@/app/view/agents/session-models/sessionsidebarmodel";
 import { flattenVisualOrder } from "@/app/view/agents/session-models/sessionviewmodel";
 import { atom, type Atom, type PrimitiveAtom } from "jotai";
-import { agentVMFromInput, askingCount, deriveTerminalVMs, isAskStale, withAsk, type AgentEntry, type AgentVM } from "./agentsviewmodel";
+import { agentVMFromInput, askingCount, deriveTerminalVMs, withAsk, type AgentEntry, type AgentVM } from "./agentsviewmodel";
 import { getAgentAskAtom } from "./agentaskstore";
 import { fetchPreviousInfo } from "./previousinfo";
 import { registeredProjectFor } from "./projectlabel";
@@ -82,9 +82,9 @@ export const liveAgentBaseAtom: Atom<AgentVM[]> = atom((get) => {
             now
         );
         vm.usage = get(getAgentUsageAtom(row.termBlockOref));
-        const ask = get(getAgentAskAtom(row.termBlockOref));
-        const effectiveAsk = ask && !isAskStale(ask.ts, status.ts, status.state) ? ask : null;
-        agents.push(withAsk(vm, effectiveAsk, now));
+        // an open question outranks a working status: tools the agent called beside it still run, and only the
+        // server, which reads the transcript, knows when it is over
+        agents.push(withAsk(vm, get(getAgentAskAtom(row.termBlockOref)), now));
     }
     return agents;
 });
