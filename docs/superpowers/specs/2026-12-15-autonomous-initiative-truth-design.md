@@ -36,6 +36,9 @@ Every new stored field is optional. A record without it reads and behaves as it 
 - The initiative's tab in Hub shows the kept branch with Merge whenever the field is set, and the hold's reason when a merge
   was held. Merge goes through `EffortMergeCommand` and the same land. A landed one clears the field and notes it on the
   initiative; it does not mark a manual initiative done.
+- Merge takes a branch no run has landed on, with the conductor's own commits only: the project comes from the initiative, and
+  no plan means no Check or Verify to run again, as for a branch only quick runs landed on. Why: Make manual keeps such a
+  branch, so a refusal would show a Merge that can never work.
 - **A merge and a hand off of one initiative exclude each other, and the second is refused with the reason.** One try-lock per
   initiative in the server is held by a merge from before it reads the initiative until the branch and tree are removed, and by
   a hand off from before it takes the branch until the record is saved. Why: a merge runs for minutes (Check, Verify) and ends by
@@ -53,8 +56,8 @@ Every new stored field is optional. A record without it reads and behaves as it 
 ## 4. Waiting for room
 
 - A start refused by the CPU or memory gate is a typed error carrying the short resource and what was asked for (project and
-  role). When the caller is the initiative's conductor, it is recorded as `Autonomy.GateWait`. A worker's refused start is
-  not: the worker tells its conductor.
+  role). When the caller is the initiative's conductor, it is recorded as `Autonomy.GateWait`. A message of the conductor's
+  that has to start its stopped worker again is such a start. A worker's refused start is not: the worker tells its conductor.
 - The conductor's minute tick asks the gate, without taking a claim, whether it would admit that start. When it would, Arc
   clears the wait and owes `initiative: room to start: CPU is free` (or `memory is free`). Once a minute is enough, and it
   needs no new loop. Like a chunk wake it fires only in `auto`, and waits through a pause.
@@ -68,11 +71,12 @@ Every new stored field is optional. A record without it reads and behaves as it 
 - Only one wait is kept, the latest. If an earlier, larger start is still refused on the retry, it waits again.
 - While a wait is set in `auto`, the initiative reads "waiting for CPU" or "waiting for memory": Hub's row and band whatever
   the session does; the Conductor tab, the tree's row and the Cockpit tile when the session is neither working nor asking.
+  A tile that says it is your turn keeps saying so: what you can act on comes before what nobody can.
 - A press the user makes (Run autonomously, Resume) is refused as today: nothing waits behind it.
 - A final stage whose verifier or end review the gate holds records the resource on the stage (`Held`), written where the
   session is refused and cleared where it is admitted. The views read it only while the stage runs and that session has not
   started, so one left on a stage that failed or that a human ended says nothing. Why on the record: the tree, the strip and Hub read no events. They
-  say "waiting for CPU"; the figures stay where events are read.
+  say "waiting for CPU"; the figures stay where events are read. The Run section's headline says it too.
 
 ## 5. What the user tells a conductor's worker
 
@@ -100,7 +104,10 @@ Every new stored field is optional. A record without it reads and behaves as it 
 - The report answers "Did it do what I asked?": "Stopped" after a stop, else "Yes" when every clause is met, "Partly" when
   some are, "No" when none is. Under it, "N of M done clauses met", then the count of other readings.
 - The waiting item says the same: "done line met" only when every clause is met and nothing stopped it; otherwise that it was
-  stopped, and N of M clauses met. With no report data it says "finished". The done card on a main landing follows the rule.
+  stopped, and N of M clauses met. With no report data it says "stopped" after a stop, else "finished". The done card on a main
+  landing follows the rule.
+- "What's left?" counts every chunk that is neither done nor skipped, not only the deferred ones, and says "Nothing" only when
+  there is none. The band is not green for an initiative that was stopped.
 - Finish records `Autonomy.NoCommits` when the branch has no commit main lacks (git unreadable: not set). Merge is then never
   the primary button: in the waiting card, the band and the report. Where it was the only primary one, Report takes its place.
 
