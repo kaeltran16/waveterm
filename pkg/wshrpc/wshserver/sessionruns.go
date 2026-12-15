@@ -7,9 +7,12 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"path"
+	"path/filepath"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wconfig"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -110,12 +113,81 @@ func runsBySession(ctx context.Context, ids []string) (map[string]*waveobj.Run, 
 	return out, nil
 }
 
-// linkSessionsToRuns stamps each session an orchestrator run launched with its place in that run, and a
-// brainstorm's one-shot builder check or judge with its own run and stage role.
+// projectNames names the project a folder belongs to, looking each distinct folder up once. Its counterpart for what
+// the frontend names itself is projectLabel in frontend/app/view/agents/projectlabel.ts, which follows the same rule
+// but cannot read a worktree's .git file.
+type projectNames struct {
+	registered map[string]string // projectKey of a registered path -> the project's name
+	channels   map[string]string // channel oid -> its project path
+	byFolder   map[string]string
+}
+
+// loadProjectNames reads the registry and the channels. A failed read is logged and names fall back to the rest.
+func loadProjectNames(ctx context.Context) *projectNames {
+	p := &projectNames{registered: map[string]string{}, channels: map[string]string{}, byFolder: map[string]string{}}
+	m, cerrs := wconfig.ReadWaveHomeConfigFile(wconfig.ProjectsFile)
+	if len(cerrs) > 0 {
+		log.Printf("sessions: reading the registered projects: %v", cerrs[0])
+	}
+	for name := range m {
+		key := projectKey(m.GetMap(name).GetString("path", ""))
+		// of two projects at one path the frontend takes the first by name, the order the registry is sent in
+		if cur, ok := p.registered[key]; key != "" && (!ok || name < cur) {
+			p.registered[key] = name
+		}
+	}
+	chans, err := wstore.GetChannelsShared(ctx)
+	if err != nil {
+		log.Printf("sessions: loading the channels that name runs' projects: %v", err)
+	}
+	for _, ch := range chans {
+		p.channels[ch.OID] = ch.ProjectPath
+	}
+	return p
+}
+
+// nameOf is the registered project whose path is or contains folder, the most specific winning, else the one that
+// contains the main checkout of the linked worktree folder lies in, else the folder's own name.
+func (p *projectNames) nameOf(folder string) string {
+	if folder == "" {
+		return ""
+	}
+	if name, ok := p.byFolder[folder]; ok {
+		return name
+	}
+	name := p.registeredFor(folder)
+	if name == "" {
+		name = p.registeredFor(mainRepoPath(folder))
+	}
+	if name == "" {
+		name = filepath.Base(folder)
+	}
+	p.byFolder[folder] = name
+	return name
+}
+
+func (p *projectNames) registeredFor(folder string) string {
+	for key := projectKey(folder); ; {
+		if name, ok := p.registered[key]; ok {
+			return name
+		}
+		parent := path.Dir(key)
+		if parent == key {
+			return ""
+		}
+		key = parent
+	}
+}
+
+// linkSessionsToRuns names each session's project and stamps each session an orchestrator run launched with its place
+// in that run, and a brainstorm's one-shot builder check or judge with its own run and stage role. A session of any
+// run belongs to the project of the run's channel: the run's tree can be outside the repo, or gone.
 func linkSessionsToRuns(ctx context.Context, sessions []wshrpc.SessionActivity) error {
+	projects := loadProjectNames(ctx)
 	ids := make([]string, 0, len(sessions))
-	for _, s := range sessions {
+	for i, s := range sessions {
 		ids = append(ids, s.ID)
+		sessions[i].ProjectName = projects.nameOf(s.ProjectPath)
 	}
 	bySession, err := runsBySession(ctx, ids)
 	if err != nil {
@@ -126,6 +198,9 @@ func linkSessionsToRuns(ctx context.Context, sessions []wshrpc.SessionActivity) 
 		run := bySession[sessions[i].ID]
 		if run == nil {
 			continue
+		}
+		if name := projects.nameOf(projects.channels[run.ChannelOID]); name != "" {
+			sessions[i].ProjectName = name
 		}
 		var dag *waveobj.TaskGroup
 		if run.DagORef != "" {

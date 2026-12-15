@@ -12,6 +12,7 @@
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { runLineFace, runStage, type RunWait } from "@/app/view/agents/cockpitsessionmodel";
 import { isTerminal } from "@/app/view/agents/runmodel";
+import { plainSummary } from "./briefrows";
 
 export type TimelineInput = {
     effort: Effort;
@@ -180,7 +181,7 @@ function runEntries(e: Effort, run: Run): TimelineEntry[] {
         return [started];
     }
     const ts = run.completedts || run.statusts || run.createdts;
-    const reason = run.land?.reason || firstLine(run.report);
+    const reason = run.land?.reason || plainSummary(run.report ?? "") || null;
     return [started, { ...base, ts, state: runEndState(run), reason }];
 }
 

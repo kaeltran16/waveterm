@@ -99,6 +99,13 @@ describe("conductorReport", () => {
         });
     });
 
+    it("dates a finish read on a later day", () => {
+        const now = new Date(2026, 11, 9, 8, 0).getTime();
+        expect(conductorReport({ effort: effort(data()), map: OK, now })!.header.meta).toBe(
+            "Finished Dec 8 11:41 · 47m"
+        );
+    });
+
     it.each([
         ["done", "Yes", "ok"],
         ["review", "Yes", "ok"],

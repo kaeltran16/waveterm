@@ -7,9 +7,10 @@
 
 import { formatTokens } from "./agentsviewmodel";
 import { prettyModel } from "./modellabel";
-import { fmtClock, fmtDuration } from "./runcompletion";
+import { fmtDuration } from "./runcompletion";
 import { detailOf } from "./runtimeline";
 import { summarizeUsage } from "./runusage";
+import { eventTime } from "./sessionstime";
 import { formatDuration } from "./tooldetail";
 import { usd } from "./usagestats";
 import { taskDots, type RowDot } from "./workspaceruntabmodel";
@@ -26,6 +27,7 @@ export interface TaskTabInput {
     child?: Run;
     usage?: UsageRow[];
     events: RunEvent[];
+    now: number;
 }
 
 export interface TaskAskView {
@@ -41,7 +43,7 @@ export interface TaskReviewView {
     key: string;
     round: number;
     passed: boolean;
-    // the verdict's clock time; "" when only the task's own verdict is known
+    // when the verdict was given; "" when only the task's own verdict is known
     time: string;
     note: string;
 }
@@ -112,7 +114,7 @@ function ownEvents(events: RunEvent[], taskId: string): { e: RunEvent; d: EventD
 }
 
 // a task-forwarded between the question and its answer put it with you, else the lead answered it
-function askedLead(own: { e: RunEvent; d: EventDetail }[]): TaskAskView[] {
+function askedLead(own: { e: RunEvent; d: EventDetail }[], now: number): TaskAskView[] {
     return own
         .filter(({ e, d }) => e.kind === "child-ask" && d.askid)
         .map(({ e: ask, d }) => {
@@ -127,13 +129,13 @@ function askedLead(own: { e: RunEvent; d: EventDetail }[]): TaskAskView[] {
                 key: ask.id,
                 question: d.question ?? "",
                 answer: answered.d.answer ?? "",
-                meta: `${forwarded ? "you" : "lead"} ${fmtClock(answered.e.ts)}`,
+                meta: `${forwarded ? "you" : "lead"} ${eventTime(answered.e.ts, now)}`,
             };
         });
 }
 
 // only a failed review records its round, so a pass is one round past the failures before it
-function reviewRounds(task: TaskNode, own: { e: RunEvent; d: EventDetail }[]): TaskReviewView[] {
+function reviewRounds(task: TaskNode, own: { e: RunEvent; d: EventDetail }[], now: number): TaskReviewView[] {
     const cards: TaskReviewView[] = [];
     let failed = 0;
     for (const { e, d } of own) {
@@ -145,7 +147,7 @@ function reviewRounds(task: TaskNode, own: { e: RunEvent; d: EventDetail }[]): T
             failed++;
         }
         const round = passed ? failed + 1 : (d.round ?? failed);
-        cards.push({ key: e.id, round, passed, time: fmtClock(e.ts), note: d.note ?? "" });
+        cards.push({ key: e.id, round, passed, time: eventTime(e.ts, now), note: d.note ?? "" });
     }
     if (cards.length > 0) {
         return cards.reverse();
@@ -186,8 +188,8 @@ export function taskTabView(input: TaskTabInput): TaskTabView {
         },
         meta: metaLine(input),
         brief: { text: task.description ?? "", links: briefLinks(task, dag) },
-        asked: askedLead(own),
-        review: reviewRounds(task, own),
+        asked: askedLead(own, input.now),
+        review: reviewRounds(task, own, input.now),
         verify: verifyAtMerge(dag, own),
         changes: ev ? { files: plural(ev.files?.length ?? 0, "file"), adds: ev.addtotal, dels: ev.deltotal } : null,
     };

@@ -20,8 +20,8 @@ import { plural } from "./cockpitsurfacemodel";
 import { ambientSlideOf, own, TileBar, TONE_TEXT, type TileFooterProps } from "./cockpittilefooter";
 import { chunkParts } from "./conductortile";
 import { bareEffortId } from "./initiativecards";
-import { fmtClock } from "./runcompletion";
 import { runDigestsAtom } from "./runlineagestore";
+import { eventTime } from "./sessionstime";
 
 const LINE_PX = 20;
 // a stage reads quieter than a run line's, except when it is yours or failed
@@ -104,7 +104,7 @@ export function ConductorFooter({ session, now, openTab, narrow }: TileFooterPro
                           </span>
                           {!narrow && m.next.wake != null ? (
                               <span data-footer-meta className="shrink-0">
-                                  wakes at {fmtClock(m.next.wake)}
+                                  wakes {eventTime(m.next.wake, now)}
                               </span>
                           ) : null}
                       </>

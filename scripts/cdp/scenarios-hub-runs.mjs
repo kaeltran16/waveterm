@@ -1,14 +1,23 @@
 // hub-runs: Runs at full width with time in state and the chunk link (boards RunsPolished and
 // RunsPolishedStaleOpen of the Hub polish plan, docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub"
 // fixture with its Run objects seeded into the page.
+import { randomUUID } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { addInitTreeRun, dropNamedProject, INIT_FOLDER, makeNamedProject } from "./named-project-fixture.mjs";
 import { leaveHub, openHub, scrollToRegion } from "./scenarios-hub-shared.mjs";
-import { lookEval } from "./scenarios-shared.mjs";
+import { lookEval, setInputExpr } from "./scenarios-shared.mjs";
 
 const MIN_WIDTH = 1384;
 const MIN_DIRECT_AGENTS = 3;
 const OLD_QUICK_RUNS = 2;
 // three orchestrator runs and four direct agents; the two week-old quick runs are behind the fold
 const LIVE_ROWS = 7;
+// a finished run whose summary opens with a bare label, as a lead's plain report does
+const LABELLED_RUN = "Summarise the labelled report";
+const LABELLED_SUMMARY = "Tasks:\n- t-1: per-host counters\n- t-2: stats page";
+const LABELLED_LINE = "t-1: per-host counters";
 const AGENT_TASKS = ["nest workers under their lead", "polish the composer", "probe", "pick the first tenant"];
 
 // A row's meta and chunk link read the live Run, which no backend holds for a fixture oid. The page's object cache
@@ -168,13 +177,100 @@ async function staleOpenStep(h) {
     };
 }
 
+// the hub fixture with one more shipped run, put back after: briefingfixtures.ts holds the rows other scenarios count
+async function labelledSummaryStep(h) {
+    const show = (seed) => lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const fix = BRIEFING_FIXTURES.hub;
+        const snap = fix.load.snapshot;
+        const [first, ...rest] = snap.state.projects;
+        const run = {
+            project: first.project, runoid: "r-hub-sh-labelled", goal: ${JSON.stringify(LABELLED_RUN)}, mode: "orchestrator",
+            summary: ${JSON.stringify(LABELLED_SUMMARY)}, completedts: snap.queryStartedAt - 1000, hasreport: true,
+        };
+        const kept = (first.shipped ?? []).filter((s) => s.runoid !== run.runoid);
+        const projects = [{ ...first, shipped: ${seed} ? [run, ...kept] : kept }, ...rest];
+        globalStore.set(briefingFixtureAtom, null);
+        BRIEFING_FIXTURES.hub = { ...fix, load: { ...fix.load, snapshot: { ...snap, state: { ...snap.state, projects } } } };
+        globalStore.set(briefingFixtureAtom, "hub");
+        await nap(600);
+    `);
+    const read = () => lookEval(h, `
+        const row = () => [...document.querySelectorAll("[data-jarvis-history] [data-jarvis-brief-row]")].find((r) => flat(r).includes(${JSON.stringify(LABELLED_RUN)}));
+        if (document.querySelector("[data-jarvis-history]") == null) document.querySelector('[data-jarvis-behind="history"]')?.click();
+        await until(() => row() != null, 5000);
+        row()?.scrollIntoView({ block: "center" });
+        await nap(300);
+        return { row: row() != null, lines: [...(row()?.children[1]?.children ?? [])].map(flat) };
+    `);
+    let got;
+    try {
+        await show(true);
+        got = await read();
+        await h.shot("cdp-shots/hub-runs-4-history-labelled.png");
+    } finally {
+        await show(false);
+    }
+    return {
+        step: "History reads a finished run's first line of prose under its title, not the label its summary opens with",
+        ok: got.row && got.lines[0] === LABELLED_RUN && got.lines[1] === LABELLED_LINE,
+        detail: JSON.stringify(got),
+    };
+}
+
+const LIVE_GOAL = "Port the importer on the initiative branch";
+const DONE_GOAL = "Ship the exporter on the initiative branch";
+
+// W2-51: a run a conductor starts works in its initiative's tree, whose folder named its project in Runs and History.
+// Live data, not the hub fixture: the work state is what files a run under its channel's project.
+async function initTreeStep(h, ctx) {
+    await leaveHub(h);
+    const project = (ctx.project = {
+        name: `verify-tally-${randomUUID().slice(0, 8)}`,
+        cwd: mkdtempSync(join(tmpdir(), "verify-hub-runs-")),
+    });
+    await makeNamedProject(h, project);
+    await addInitTreeRun(h, project, LIVE_GOAL);
+    await addInitTreeRun(h, project, DONE_GOAL, (r) => ({
+        ...r,
+        status: "done",
+        completedts: Date.now(),
+        evidence: { summary: "The exporter ships." },
+    }));
+    await lookEval(h, `await (await mod("app/view/jarvis/briefingstore.ts")).loadBriefingAsync();`);
+    const row = (sel, goal) => `[...document.querySelectorAll('${sel}')].find((r) => flat(r).includes(${JSON.stringify(goal)}))`;
+    const RUN = row('[data-jarvis-brief-region="sessions"] [data-jarvis-brief-row="session"]', LIVE_GOAL);
+    const PAST = row("[data-jarvis-history] [data-jarvis-brief-row]", DONE_GOAL);
+    const read = () => lookEval(h, `
+        if (document.querySelector("[data-jarvis-history]") == null) document.querySelector('[data-jarvis-behind="history"]')?.click();
+        const shown = await until(() => ${RUN} != null && ${PAST} != null, 5000);
+        await nap(600);
+        return { shown, run: flat(${RUN}), past: flat(${PAST}) };
+    `);
+    const open = await read();
+    await h.shot("cdp-shots/hub-runs-5-init-tree.png");
+    const FILTER = `document.querySelector("[data-jarvis-brief-filter]")`;
+    await h.ev(setInputExpr(FILTER, project.name));
+    const filtered = await read();
+    await h.shot("cdp-shots/hub-runs-6-init-tree-filtered.png");
+    await h.ev(setInputExpr(FILTER, ""));
+    const named = (text) => text.includes(project.name) && !text.includes(INIT_FOLDER);
+    return {
+        step: "a run in an initiative's tree shows its project's name in Runs and in History, and both stay when that name is typed in the filter",
+        ok: open.shown && named(open.run) && named(open.past) && filtered.shown && named(filtered.run) && named(filtered.past),
+        detail: JSON.stringify({ name: project.name, open, filtered }),
+    };
+}
+
 export const hubRuns = {
     name: "hub-runs",
     surface: "jarvis",
     async arrange() {
         return {};
     },
-    async assert(h) {
+    async assert(h, ctx) {
         const steps = [];
         await seedRuns(h);
         const f = await openHub(h);
@@ -208,10 +304,13 @@ export const hubRuns = {
         });
         steps.push(await polishedStep(h));
         steps.push(await staleOpenStep(h));
+        steps.push(await labelledSummaryStep(h));
+        steps.push(await initTreeStep(h, ctx));
         return steps;
     },
-    async teardown(h) {
+    async teardown(h, ctx) {
         await leaveHub(h);
+        if (ctx.project) await dropNamedProject(h, ctx.project);
     },
 };
 

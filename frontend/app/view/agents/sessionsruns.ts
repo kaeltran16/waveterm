@@ -219,6 +219,8 @@ export interface RunViewInput {
     run?: Run;
     dag?: TaskGroup;
     digest?: DagStatusDigest;
+    // the run's project (runProject), "" until the run has loaded
+    project?: string;
     // the lead's roster agent, when live: whether it sits at its prompt
     leadAtPrompt?: boolean;
 }
@@ -384,7 +386,7 @@ export function runView(input: RunViewInput): RunView {
     return {
         runId: group.runId,
         title: run || dag ? runTitle(run, dag) : (lead?.task ?? "Orchestrator run"),
-        project: basename(run?.projectpath) || lead?.projectname || "",
+        project: input.project || lead?.projectname || "",
         plan: basename(dag?.planpath),
         runtime: run?.runtime || lead?.runtime || "claude",
         live: group.live,

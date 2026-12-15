@@ -282,6 +282,47 @@ func TestFetchWorkStateKeysAndFiltersProjects(t *testing.T) {
 	}
 }
 
+// a run in an engine tree (an initiative's here) is filed under its channel's project, in every list the Hub reads
+func TestFetchWorkStateFilesARunUnderItsChannelsProject(t *testing.T) {
+	const initTree = "C:/arc-wt/init-5b9a027d"
+	live := &waveobj.Run{OID: "live", Status: "executing", ProjectPath: initTree, CreatedTs: 200}
+	done := &waveobj.Run{OID: "done", Status: "done", ProjectPath: initTree, CreatedTs: 100, CompletedTs: 900,
+		Evidence: &waveobj.RunEvidence{Summary: "shipped"}}
+	seams := emptyLegs()
+	seams.getChannels = func(ctx context.Context) ([]*waveobj.Channel, error) {
+		return []*waveobj.Channel{{OID: "c1", ProjectPath: "/p/one"}}, nil
+	}
+	seams.getChannelRuns = func(ctx context.Context, id string) ([]*waveobj.Run, error) {
+		return []*waveobj.Run{live, done}, nil
+	}
+	seams.gatherAttention = func(ctx context.Context, chans []*waveobj.Channel, runsByChannel map[string][]*waveobj.Run) ([]wshrpc.AttentionItem, error) {
+		return []wshrpc.AttentionItem{{Kind: "ask", RunId: "live", WaitingSince: 300}}, nil
+	}
+	defer SetFetchSeamsForTest(seams)()
+	st, err := FetchWorkState(context.Background(), "", 0)
+	if err != nil {
+		t.Fatalf("FetchWorkState: %v", err)
+	}
+	if len(st.Projects) != 1 || st.Projects[0].Project != "/p/one" {
+		t.Fatalf("projects = %+v, want only /p/one", st.Projects)
+	}
+	p := st.Projects[0]
+	if len(p.Active) != 2 || len(p.Shipped) != 1 || len(p.Events) != 3 || len(p.Delta) != 4 {
+		t.Fatalf("got %d active, %d shipped, %d events, %d delta, want 2, 1, 3, 4", len(p.Active), len(p.Shipped), len(p.Events), len(p.Delta))
+	}
+	for _, it := range p.Active {
+		if it.Project != "/p/one" {
+			t.Errorf("active %s: project %s, want /p/one", it.Kind, it.Project)
+		}
+	}
+	if p.Shipped[0].Project != "/p/one" {
+		t.Errorf("shipped: project %s, want /p/one", p.Shipped[0].Project)
+	}
+	if live.ProjectPath != initTree || done.ProjectPath != initTree {
+		t.Errorf("the shared runs were changed: %s, %s", live.ProjectPath, done.ProjectPath)
+	}
+}
+
 func TestFetchWorkStateAttentionErrorAndVolatile(t *testing.T) {
 	ctx := context.Background()
 	seamsErr := emptyLegs()

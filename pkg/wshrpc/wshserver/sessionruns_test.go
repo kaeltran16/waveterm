@@ -7,11 +7,14 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
+	"github.com/wavetermdev/waveterm/pkg/wconfig"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
 )
@@ -205,6 +208,85 @@ func TestLinkConductorWorkers(t *testing.T) {
 	for i := range want {
 		if sessions[i].ConductorEffort != want[i].ConductorEffort || sessions[i].ConductorWorker != want[i].ConductorWorker {
 			t.Errorf("session %q: got %q/%v, want %q/%v", want[i].ID, sessions[i].ConductorEffort, sessions[i].ConductorWorker, want[i].ConductorEffort, want[i].ConductorWorker)
+		}
+	}
+}
+
+// registerProject registers name at dir for the length of the test.
+func registerProject(t *testing.T, name, dir string) {
+	t.Helper()
+	if err := wconfig.SetProjectConfigValue(name, waveobj.MetaMapType{"path": dir}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := wconfig.DeleteProjectConfigValue(name); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+// linkedWorktree makes a folder outside repo whose .git file names repo as its main checkout.
+func linkedWorktree(t *testing.T, repo string) string {
+	t.Helper()
+	tree := filepath.Join(t.TempDir(), "5dc36f8e")
+	if err := os.MkdirAll(filepath.Join(tree, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitdir := filepath.ToSlash(filepath.Join(repo, ".git", "worktrees", "5dc36f8e"))
+	if err := os.WriteFile(filepath.Join(tree, ".git"), []byte("gitdir: "+gitdir+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return tree
+}
+
+func TestLinkSessionsToRunsNamesTheProject(t *testing.T) {
+	ctx := context.Background()
+	repo := filepath.Join(t.TempDir(), "ux-scratch-1")
+	registerProject(t, "tally", repo)
+	registerProject(t, "tally-docs", filepath.Join(repo, "docs"))
+	ch, err := wstore.CreateChannel(ctx, "an old channel name", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := filepath.Join(t.TempDir(), "arc-wt")
+	initTree := filepath.Join(gone, "init-5b9a027d")
+	runs := []waveobj.Run{
+		{Mode: "orchestrator", SessionId: "npl-lead", ProjectPath: repo},
+		{Mode: "orchestrator", SessionId: "npl-init", ProjectPath: initTree},
+		{Mode: "quick", SessionId: "npl-quick", ProjectPath: initTree},
+	}
+	for _, run := range runs {
+		run.ID = uuid.NewString()
+		if err := wstore.AppendRun(ctx, ch.OID, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct{ name, id, cwd, want string }{
+		{"a registered name that differs from the folder", "npl-1", repo, "tally"},
+		{"a nested folder", "npl-2", filepath.Join(repo, "pkg", "api"), "tally"},
+		{"the most specific project wins", "npl-3", filepath.Join(repo, "docs", "guide"), "tally-docs"},
+		{"a sibling that shares the folder's prefix", "npl-4", repo + "-old", "ux-scratch-1-old"},
+		{"a run's session in a run tree that is gone", "npl-lead", filepath.Join(gone, "5dc36f8e"), "tally"},
+		{"a run's session in an initiative tree", "npl-init", initTree, "tally"},
+		{"a quick run's session in an initiative tree", "npl-quick", initTree, "tally"},
+		{"a worktree outside the repo with no run", "npl-5", linkedWorktree(t, repo), "tally"},
+		{"a folder inside that worktree", "npl-6", filepath.Join(linkedWorktree(t, repo), "pkg"), "tally"},
+		{"an unregistered folder", "npl-7", filepath.Join(gone, "scratch"), "scratch"},
+		{"a worktree of an unregistered repo", "npl-8", linkedWorktree(t, filepath.Join(gone, "other")), "5dc36f8e"},
+	}
+	sessions := make([]wshrpc.SessionActivity, len(cases))
+	for i, c := range cases {
+		sessions[i] = wshrpc.SessionActivity{ID: c.id, ProjectPath: c.cwd, ProjectName: filepath.Base(c.cwd)}
+	}
+	if err := linkSessionsToRuns(ctx, sessions); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range cases {
+		if sessions[i].ProjectName != c.want {
+			t.Errorf("%s: %s is named %q, want %q", c.name, c.cwd, sessions[i].ProjectName, c.want)
+		}
+		if sessions[i].ProjectPath != c.cwd {
+			t.Errorf("%s: the raw cwd %s became %s", c.name, c.cwd, sessions[i].ProjectPath)
 		}
 	}
 }

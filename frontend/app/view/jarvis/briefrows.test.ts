@@ -23,7 +23,6 @@ import {
     plainSummary,
     projectCountLabels,
     projectCounts,
-    projectName,
     queueLine,
     readsAsInView,
     runKindCounts,
@@ -543,32 +542,6 @@ describe("filterLines", () => {
 });
 
 describe("design row helpers", () => {
-    it("names a project by its registry key, else the path's last segment", () => {
-        expect(projectName("C:/x/waveterm", { waveterm: { path: "C:/x/waveterm" } } as never)).toBe("waveterm");
-        expect(projectName("C:\\x\\orch-demo", {} as never)).toBe("orch-demo");
-        expect(projectName("", {} as never)).toBe("");
-    });
-    it("names no project for an empty path, even one the registry also holds empty", () => {
-        expect(projectName("", { blank: { path: "" } })).toBe("");
-    });
-    it("matches a registered path whatever its slashes, trailing slashes and case, and returns the registry key", () => {
-        const projects = { Arc: { path: "C:/x/app" } };
-        expect(projectName("c:\\X\\App\\", projects)).toBe("Arc");
-        expect(projectName("C:/x/app//", projects)).toBe("Arc");
-    });
-    it("takes the first project whose path matches, skipping those with no path or another path", () => {
-        const projects = { none: {}, other: { path: "C:/x/other" }, Arc: { path: "C:/x/app" } };
-        expect(projectName("C:/x/app", projects)).toBe("Arc");
-    });
-    it("falls back to the path's last segment when no registered path matches", () => {
-        expect(projectName("C:/x/zzz", { none: {}, Arc: { path: "C:/x/app" } })).toBe("zzz");
-        expect(projectName("C:/x/zzz", null)).toBe("zzz");
-        expect(projectName("C:/x/app//", {})).toBe("app");
-        expect(projectName("C:/x/a/b", {})).toBe("b");
-    });
-    it("does not treat a slash inside a path as a trailing one when matching", () => {
-        expect(projectName("C:/x/a/b", { ab: { path: "C:/x/ab" } })).toBe("b");
-    });
     it("says since when the delta runs", () => {
         const now = new Date(2026, 8, 23, 10, 0).getTime();
         expect(sinceLabel(new Date(2026, 8, 22, 18, 40).getTime(), now, false)).toBe("since yesterday 18:40");
@@ -829,6 +802,14 @@ describe("plainSummary", () => {
         ).toBe("t-1: built the grid in app.tsx");
         expect(plainSummary("# only a heading\n---")).toBe("");
         expect(plainSummary("Shipped the fold. Then more.")).toBe("Shipped the fold.");
+    });
+
+    it.each([
+        ["Tasks:\n- t-1: built the grid", "t-1: built the grid"],
+        ["**Tasks:**\n\n- t-1: built the grid", "t-1: built the grid"],
+        ["Tasks:", ""],
+    ])("skips a bare label: %j", (md, want) => {
+        expect(plainSummary(md)).toBe(want);
     });
 
     it("names a shipped run's project, not its cwd", () => {

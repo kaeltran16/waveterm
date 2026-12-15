@@ -11,6 +11,7 @@ import { formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalStageId, finalStageView } from "./finalstage";
 import { sessionIdFromTranscript } from "./launch";
+import { runProject } from "./projectlabel";
 import { planReviewLensTitle } from "./runtimeline";
 
 // a stage session judges the whole run rather than one task: its plan reviewer, its final verifier
@@ -24,7 +25,7 @@ export interface RunInfo {
     runId: string;
     channelId: string;
     title: string;
-    // the lead's project, or the run's checkout for a run with no lead in the roster
+    // its channel's project (runProject)
     project: string;
     // whether the run has ever had a lead session, so a run with none in the roster can say which it is
     leadStarted?: boolean;
@@ -69,24 +70,21 @@ export const NO_LINEAGE: Lineage = { roles: {}, runs: {} };
 
 const TAB_OREF_PREFIX = "tab:";
 
-function lastPathSegment(path: string | undefined): string {
-    return (path ?? "").split(/[\\/]/).filter(Boolean).pop() ?? "";
-}
-
-// runInfoOf is a run as the tree, the header and the brainstorm's Run step show it, from the lead's run, its dag and
-// the engine's digest.
+// runInfoOf is a run as the tree, the header and the brainstorm's Run step show it, from the lead's run, its dag, the
+// engine's digest and its project's name.
 export function runInfoOf(
     runId: string,
     leadRun: Run | undefined,
     dag: TaskGroup | undefined,
-    digest: DagStatusDigest | undefined
+    digest: DagStatusDigest | undefined,
+    project: string
 ): RunInfo {
     const role = runRoleOf(leadRun, dag, leadRun?.taskid);
     return {
         runId,
         channelId: leadRun?.channeloid || "",
         title: runTitle(leadRun, dag),
-        project: lastPathSegment(leadRun?.projectpath),
+        project,
         leadStarted: (leadRun?.phases ?? []).some((p) => (p.workerorefs ?? []).length > 0),
         status: leadRun?.status,
         landPath: leadRun?.landpath,
@@ -138,6 +136,8 @@ export interface LineageReads {
     dag(id: string): TaskGroup | undefined; // by the dag's bare id, as a run's dagoref holds it
     block(id: string): Block | undefined;
     digests: Record<string, DagStatusDigest>;
+    channelPath(id: string): string | undefined; // the project path of a channel
+    projects: Record<string, { path?: string }>;
 }
 
 // dagTaskRoleOf places a run from a dag already in view: a lead's dag names each task's current run and reviewer.
@@ -179,8 +179,9 @@ export function lineageOf(
             continue;
         }
         const leadRun = role.kind === "lead" ? run : reads.run(leadRunId);
-        const info = runInfoOf(leadRunId, leadRun, dag, reads.digests[leadRunId]);
-        runs[leadRunId] = { ...info, channelId: info.channelId || run.channeloid || "" };
+        const channelId = leadRun?.channeloid || run.channeloid || "";
+        const project = runProject(leadRun, reads.channelPath(channelId), reads.projects);
+        runs[leadRunId] = { ...runInfoOf(leadRunId, leadRun, dag, reads.digests[leadRunId], project), channelId };
     }
     // after the loop, so a tab is placed whichever side of its lead it sits in the roster
     const conducted: Record<string, string> = {};
@@ -270,7 +271,7 @@ export function runAgentOf<T extends { id: string; runId?: string }>(
 }
 
 // agentProject is the project an agent is shown under. A worker's or stage session's own is an engine tree, so
-// it reads its lead's, else its run's checkout.
+// it reads its lead's, else its run's.
 export function agentProject(lineage: Lineage, agents: AgentVM[], agent: AgentVM): string {
     const role = lineage.roles[agent.id];
     if (role == null || role.kind === "lead") {

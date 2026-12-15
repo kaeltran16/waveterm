@@ -45,15 +45,17 @@ export function TaskTab({ model, agent, tab }: TaskTabProps) {
             </div>
         );
     }
-    return <TaskTabBody agent={agent} run={run} dag={run.dag} task={task} />;
+    return <TaskTabBody model={model} agent={agent} run={run} dag={run.dag} task={task} />;
 }
 
 function TaskTabBody({
+    model,
     agent,
     run,
     dag,
     task,
 }: {
+    model: AgentsViewModel;
     agent: AgentVM | null;
     run: RunInfo;
     dag: TaskGroup;
@@ -62,6 +64,7 @@ function TaskTabBody({
     const child = useAtomValue(useMemo(() => (task.runid ? runAtom(task.runid) : NO_CHILD), [task.runid]));
     const events = useRunEvents(run.runId, run.channelId);
     const usage = useRunUsage(run.channelId, run.runId);
+    const now = useAtomValue(model.structuralNowAtom);
     const v = taskTabView({
         task,
         dag,
@@ -69,6 +72,7 @@ function TaskTabBody({
         child,
         usage: usage?.rows,
         events,
+        now,
     });
     // reopens Changes when it was closed, else activates it with its selection kept
     const openChanges = agent ? () => openWorkspaceTab(agent.id, { kind: "changes", selected: null }) : null;

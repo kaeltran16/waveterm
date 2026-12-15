@@ -336,6 +336,8 @@ describe("buildAgentTree with a quick judge", () => {
                 dag: () => undefined,
                 block: () => undefined,
                 digests: {},
+                channelPath: () => undefined,
+                projects: {},
             })
         );
     const shape = (rows: AgentTreeRow[]) =>
@@ -478,6 +480,8 @@ describe("buildAgentTree with run lineage", () => {
             dag: (id) => (id === "dag-1" ? (dag as TaskGroup) : undefined),
             block: () => undefined,
             digests: {},
+            channelPath: () => undefined,
+            projects: {},
         });
         expect(shape(buildAgentTree(agents, loaded))).toEqual(["group:waveterm:2:0", "lead:run-1:1", "worker:t-1:w1"]);
     });

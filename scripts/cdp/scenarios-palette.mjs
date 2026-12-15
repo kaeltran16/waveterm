@@ -665,6 +665,7 @@ export const paletteActions = {
         );
 
         steps.push(await paletteOpensFinishedDag(h, ctx));
+        steps.push(...(await paletteRunsAcrossProjects(h, ctx)));
         return steps;
     },
     async teardown(h, ctx) {
@@ -672,7 +673,10 @@ export const paletteActions = {
         await h.cdp("Emulation.clearDeviceMetricsOverride", {}).catch((e) => {
             console.error(`palette-actions teardown: clear the viewport override failed: ${e?.message ?? e}`);
         });
-        await teardownFixtureRun(h, ctx, "palette-actions");
+        await teardownFixtureRun(h, ctx, "palette-actions", {
+            what: "delete the order projects",
+            fn: () => dropRunProjects(h, ctx.runProjects ?? []),
+        });
     },
 };
 
@@ -746,6 +750,124 @@ async function paletteOpensFinishedDag(h, ctx) {
     } catch (e) {
         return { step, ok: false, detail: String(e?.message ?? e) };
     }
+}
+
+async function dropRunProjects(h, projects) {
+    for (const p of projects) {
+        for (const runid of p.runIds) await h.rpc("cancelrun", { channelid: p.channelId, runid });
+        await h.rpc("deletechannel", { channelid: p.channelId });
+        rmSync(p.cwd, { recursive: true, force: true });
+    }
+}
+
+// the palette's run reads reject for one channel only, as a project whose read runs out of time does
+const failRunsOf = (h, channelId) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        window.__runsRead ??= RpcApi.ListChannelRunsCommand;
+        RpcApi.ListChannelRunsCommand = (client, data, opts) =>
+            data?.channelid === ${JSON.stringify(channelId)}
+                ? Promise.reject(new Error("context deadline exceeded"))
+                : window.__runsRead.call(RpcApi, client, data, opts);
+    `);
+const releaseRunsRead = (h) =>
+    lookEval(h, `
+        const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        if (window.__runsRead) RpcApi.ListChannelRunsCommand = window.__runsRead;
+        delete window.__runsRead;
+    `);
+
+// W4-2 and W4-10: runs of two projects whose ages interleave (a, then b, then a again), each held in planning by
+// deferstart. Their goals share a tag no other step's query matches.
+async function paletteRunsAcrossProjects(h, ctx) {
+    const steps = [];
+    const rec = (step, ok, detail) => steps.push({ step, ok, detail: JSON.stringify(detail) });
+    const tag = ctx.stamp.replace("palacts", "palorder");
+    const alertText = `(${PALETTE}?.querySelector('[role="alert"]')?.textContent ?? '')`;
+    // the fixture runs the Runs scope lists with no query, top first, and what its alert says. rows held from an earlier
+    // open show before the new read answers, so waitAlert waits for that too
+    const listRuns = async (ok, waitAlert = false) => {
+        await openPalette(h);
+        await h.ev(setInputExpr(PALETTE_INPUT, "r:"));
+        let seen = null;
+        await paletteStateWhen(
+            h,
+            (s) => {
+                const rows = s.groups.filter((g) => g.label === "Runs").flatMap((g) => g.rows);
+                const order = rows.map((r) => r.match(new RegExp(`${tag}-(\\w+)`))?.[1]).filter(Boolean);
+                seen = { token: s.token, order, top: rows[0] ?? null };
+                return s.token === "Runs" && ok(order);
+            },
+            8000
+        );
+        if (waitAlert) await polishWaitFor(h, `${alertText} !== ''`, 5000);
+        else await polishNap(300);
+        return { ...seen, alert: await h.ev(alertText) };
+    };
+    try {
+        const [ws] = await h.rpc("workspacelist", null);
+        ctx.runProjects = [];
+        for (const name of ["a", "b"]) {
+            const cwd = mkdtempSync(join(tmpdir(), `verify-palette-order-${name}-`));
+            const ch = await h.rpc("createchannel", { name: `${tag}-${name}`, projectpath: cwd });
+            ctx.runProjects.push({ cwd, channelId: ch.oid, runIds: [] });
+        }
+        const [a, b] = ctx.runProjects;
+        for (const [p, what] of [[a, "oldest"], [b, "middle"], [a, "newest"]]) {
+            const { run } = await h.rpc("createrun", {
+                channelid: p.channelId,
+                workspaceid: ws.workspacedata.oid,
+                goal: `${tag}-${what} do nothing, stop immediately`,
+                runtime: "claude",
+                mode: "orchestrator",
+                deferstart: true,
+            });
+            p.runIds.push(run.id);
+            await polishNap(50);
+        }
+        await polishReload(h);
+
+        const ordered = await listRuns((o) => o.length === 3);
+        await h.shot("cdp-shots/palette-actions-runs-newest.png");
+        rec(
+            "7. Runs with no query lists newest first across projects",
+            ordered.order.join(",") === "newest,middle,oldest" && (ordered.top ?? "").includes(`${tag}-newest`) && ordered.alert === "",
+            ordered
+        );
+
+        // a project never read before: a reload drops what the palette holds
+        await polishReload(h);
+        await failRunsOf(h, a.channelId);
+        const missing = await listRuns((o) => o.length === 1);
+        await h.shot("cdp-shots/palette-actions-runs-failed.png");
+        rec(
+            "8. a project whose runs cannot be read is named, and the other projects' runs still list",
+            missing.order.join(",") === "middle" &&
+                missing.alert === `Couldn’t read the runs of #${tag}-a, so they are not listed.`,
+            missing
+        );
+
+        // then read once, and failing again after one of its runs changed: its earlier rows stay, and are named as old
+        await releaseRunsRead(h);
+        const back = await listRuns((o) => o.length === 3);
+        await failRunsOf(h, a.channelId);
+        await h.rpc("cancelrun", { channelid: a.channelId, runid: a.runIds.pop() });
+        const stale = await listRuns((o) => o.length === 3, true);
+        await h.shot("cdp-shots/palette-actions-runs-stale.png");
+        rec(
+            "9. a project that keeps its earlier runs after a failed refresh is named as out of date, and a read that lands clears it",
+            back.order.length === 3 &&
+                back.alert === "" &&
+                stale.order.join(",") === "newest,middle,oldest" &&
+                stale.alert === `Couldn’t refresh the runs of #${tag}-a, so the ones listed may be out of date.`,
+            { back, stale }
+        );
+    } catch (e) {
+        rec("7. runs were made in two projects and listed", false, String(e?.message ?? e));
+    } finally {
+        await releaseRunsRead(h).catch((e) => console.error(`palette-actions: put the runs read back failed: ${e?.message ?? e}`));
+    }
+    return steps;
 }
 
 // --- palette-scope-indicator: the active scope's bar slides between tabs
@@ -1832,7 +1954,7 @@ export const paletteNotes = {
 };
 
 // --- palette-review-fixes: the palette half of the 2026-11-05 palette and settings review (F1, F3, F4, F10, F11)
-// Engine children reach the palette through the real loadAllRuns: GetChannelRunsCommand is stubbed in the page for the
+// Engine children reach the palette through the real loadAllRuns: ListChannelRunsCommand is stubbed in the page for the
 // fixture channel only, so the merge that drops them is the one the app runs. The teardown's reload removes the stub.
 const REVIEW_NARROW_VIEWPORT = { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false };
 const REVIEW_ACCENT = "#66d9ef";
@@ -1896,8 +2018,8 @@ export const paletteReviewFixes = {
             ];
             await lookEval(h, `
                 const { RpcApi } = await mod("app/store/wshclientapi.ts");
-                const orig = RpcApi.GetChannelRunsCommand;
-                RpcApi.GetChannelRunsCommand = (client, data, opts) =>
+                const orig = RpcApi.ListChannelRunsCommand;
+                RpcApi.ListChannelRunsCommand = (client, data, opts) =>
                     data?.channelid === ${JSON.stringify(ctx.channelId)}
                         ? Promise.resolve({ runs: ${JSON.stringify(fixture)} })
                         : orig.call(RpcApi, client, data, opts);

@@ -21,7 +21,8 @@
 // run, whose dag and digest are seeded, one by the agent it started, one not yet worked), the paused one none in
 // progress and the check-in one only chunks that wake later. Its steps: main (Now and Next at a wide tile beside a
 // lead's and an ordinary one), paused (Nothing in progress, no working part), wake (Next with its wake), narrow (the
-// short counts, no stage or wake, long names cut on one line), selected (the footer unchanged), open-initiative (a
+// short counts, no stage or wake, long names cut on one line), other-day (a wake and a pause name their day),
+// selected (the footer unchanged), open-initiative (a
 // click on the chunk count zooms with the initiative tab and no Run tab), waits-on-you and flash (the run's wait turning yours, the
 // footer washing once), chunk-lands (the next chunk slides up into Now as the count rolls and the bar eases),
 // reduced-motion (the same changes land at once, and no wash).
@@ -29,7 +30,7 @@
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, restoreRoster, setRoster, settledTurnCount } from "./agent-page-fixtures.mjs";
 import { VIEW_WIDE } from "./scenarios-cockpit-thumbs.mjs";
-import { releaseRpc } from "./scenarios-shared.mjs";
+import { dayTime, releaseRpc, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const NAME = "auto-tile";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -311,12 +312,6 @@ const READ_BOARD = `(() => ({
 const read = (h) => h.ev(READ);
 const readBoard = (h) => h.ev(READ_BOARD);
 const waitTiles = (h, test) => agentPage(h, `return until(() => { const b = ${READ}; return (${test})(b); }, ${WAIT_MS});`);
-// a tile's age counts on the board's clock (structuralNowAtom), which ticks apart from the fixture's now, so an age
-// may read one minute short
-const clock = (ts) => {
-    const d = new Date(ts);
-    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-};
 
 // the waiting color (--color-warning) as computed
 const WARNING_RGB = "rgb(230, 180, 80)";
@@ -527,7 +522,7 @@ export const AUTO_TILE_SCENARIOS = [
             const pe = eff(ID.paused);
             const pf = mb[ID.paused]?.cf;
             rec(
-                "paused: the Paused chip with its age, Resume in the header, and the card 'Paused by you at <time>' naming the live run that finishes; with no chunk in progress its footer reads 'Nothing in progress', '3/8 chunks', its next chunk and '1 run', and its bar has no working part",
+                "paused: the Paused chip with its age, Resume in the header, and the card 'Paused by you <time>' naming the live run that finishes; with no chunk in progress its footer reads 'Nothing in progress', '3/8 chunks', its next chunk and '1 run', and its bar has no working part",
                 pf?.now?.label === "Nothing in progress" &&
                     pf.now.meta == null &&
                     pf.count === `${pe.done}/${pe.total} chunks` &&
@@ -538,12 +533,14 @@ export const AUTO_TILE_SCENARIOS = [
                     !mb[ID.paused].bar.parts.some((p) => p.dot === "working") &&
                     paused?.conductor === "paused" &&
                     paused.chip === "Paused" &&
+                    // the age counts on the board's clock (structuralNowAtom), which ticks apart from the fixture's
+                    // now, so it may read one minute short
                     /^1[78]m$/.test(paused.age) &&
                     !paused.scan &&
                     paused.control?.kind === "resume" &&
                     paused.control.text === "Resume" &&
                     paused.card?.kind === "paused" &&
-                    paused.card.title === `Paused by you at ${clock(pe.autonomy.pausedts)}` &&
+                    paused.card.title === `Paused by you ${timeText(pe.autonomy.pausedts)}` &&
                     paused.card.detail === `Run ${RUN.paused.slice(0, 8)} finishes; nothing new starts until you resume.`,
                 JSON.stringify({ paused, pf })
             );
@@ -567,10 +564,10 @@ export const AUTO_TILE_SCENARIOS = [
             const cf = mb[ID.checkin]?.cf;
             const wakets = ce.chunks.find((c) => c.label === CHUNK.thresholds).wakets;
             rec(
-                "wake: with nothing in progress and every chunk left waiting on a wake, Now reads 'Nothing in progress' and Next the chunk that wakes first, 'wakes at <time>'",
+                "wake: with nothing in progress and every chunk left waiting on a wake, Now reads 'Nothing in progress' and Next the chunk that wakes first, 'wakes <time>'",
                 cf?.now?.label === "Nothing in progress" &&
                     cf.next?.label === CHUNK.thresholds &&
-                    cf.next.meta === `wakes at ${clock(wakets)}` &&
+                    cf.next.meta === `wakes ${timeText(wakets)}` &&
                     cf.count === `${ce.done}/${ce.total} chunks` &&
                     footerSized(mb[ID.checkin]),
                 JSON.stringify(cf)
@@ -741,6 +738,32 @@ export const AUTO_TILE_SCENARIOS = [
 
             // wide tiles from here to reduced-motion, so the footer's stage shows
             await h.cdp("Emulation.setDeviceMetricsOverride", VIEW_MAIN);
+            // other-day: a wake four days off in the footer, whole, and a pause from yesterday on the card
+            const farWake = dayTime(4, 3, 0);
+            const pausedAt = dayTime(-1, 9, 31);
+            await setEffort(
+                ID.checkin,
+                `(e) => ({ ...e, chunks: e.chunks.map((c) => (c.wakets ? { ...c, wakets: c.label === ${JSON.stringify(CHUNK.thresholds)} ? ${farWake} : ${farWake + 60 * MIN} } : c)) })`
+            );
+            await setEffort(ID.paused, `(e) => ({ ...e, autonomy: { ...e.autonomy, pausedts: ${pausedAt} } })`);
+            await waitTiles(h, `(b) => b[${JSON.stringify(ID.checkin)}]?.w >= ${NARROW_TILE_PX} && b[${JSON.stringify(ID.checkin)}].cf?.next?.meta != null`);
+            await agentPage(h, `await nap(300); return true;`);
+            const od = await read(h);
+            const wakeWhole = await agentPage(
+                h,
+                `${UNCUT_LIB}
+                return uncut(document.querySelector('[data-cockpit-thumb="${ID.checkin}"] [data-footer-line="next"] [data-footer-meta]'));`
+            );
+            await h.shot(SHOT(16, "other-day"));
+            for (const id of [ID.checkin, ID.paused]) await setEffort(id, `() => (${JSON.stringify(eff(id))})`);
+            rec(
+                "other-day: a wake four days away reads 'wakes Dec 19 03:00' in the footer, whole, and a tile paused yesterday reads 'Paused by you Dec 14 09:31'",
+                od[ID.checkin]?.cf?.next?.meta === `wakes ${timeText(farWake)}` &&
+                    od[ID.checkin].cf.next.label === CHUNK.thresholds &&
+                    wakeWhole &&
+                    od[ID.paused]?.card?.title === `Paused by you ${timeText(pausedAt)}`,
+                JSON.stringify({ next: od[ID.checkin]?.cf?.next, wakeWhole, card: od[ID.paused]?.card })
+            );
             // words: the working conductor ends its turn; its live run and the agent it started still work
             const patch = (id, over) =>
                 agentPage(

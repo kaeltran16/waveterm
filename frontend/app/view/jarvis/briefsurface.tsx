@@ -431,12 +431,13 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     );
     const drawnCards = useMemo(() => groups.groups.flatMap((g) => g.rows.map((r) => r.card)), [groups]);
     const [runKind, setRunKind] = useAtom(briefRunKindAtom);
+    const projects = useAtomValue(projectsAtom);
     const sessions = useMemo(
         () =>
             model_ == null
                 ? { rows: [], more: 0 }
-                : sessionWindow(runKindLegs(model_, runKind), sessionsOpen || filtering, Date.now()),
-        [model_, sessionsOpen, runKind, filtering]
+                : sessionWindow(runKindLegs(model_, runKind), sessionsOpen || filtering, Date.now(), projects),
+        [model_, sessionsOpen, runKind, filtering, projects]
     );
     // the chips count what the head's "N live" counts; the stale fold states the rest. While filtering, each
     // counts its live lines the filter keeps, of every kind, since the chips are how you switch kind.
@@ -446,11 +447,11 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
         if (model_ == null || !filtering) {
             return { total: total.all, labels: kindLabels(total, null) };
         }
-        const live = sessionWindow(model_, true, now)
+        const live = sessionWindow(model_, true, now, projects)
             .rows.map((r) => sessionLine(r, now))
             .filter((l) => !l.stale);
         return { total: total.all, labels: kindLabels(total, lineKindCounts(filterLines(live, query))) };
-    }, [model_, filtering, query]);
+    }, [model_, filtering, query, projects]);
     // moment 1: which rows are new to YOU. Excludes History deliberately: its own group label already says
     // which of its rows are since your last visit.
     const freshInitiatives = useMemo(
@@ -519,7 +520,6 @@ export function BriefSurface({ model }: { model: AgentsViewModel }) {
     }, []);
     // History folds a run into its initiative by title and names a row's project
     const effortIndex = useAtomValue(briefEffortIndexAtom);
-    const projects = useAtomValue(projectsAtom);
     const projectList = useAtomValue(projectListAtom);
     const behind = useMemo(
         () =>

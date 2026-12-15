@@ -128,6 +128,7 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
                         <TimelineFeed
                             effortId={effort.oid}
                             timeline={timeline}
+                            now={now}
                             paused={effort.autonomy?.state === PAUSED}
                             actions={actions}
                         />

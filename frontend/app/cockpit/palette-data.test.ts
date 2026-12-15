@@ -3,14 +3,14 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: { GetChannelRunsCommand: vi.fn() } }));
+vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: { ListChannelRunsCommand: vi.fn() } }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
 vi.mock("@/app/view/agents/runeventstore", () => ({ ensureRunEvents: vi.fn() }));
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { ensureRunEvents } from "@/app/view/agents/runeventstore";
-import { allRunsAtom, loadAllRuns, mergeChannelRuns, palettePickChannel } from "./palette-data";
+import { allRunsAtom, loadAllRuns, mergeChannelRuns, palettePickChannel, runsFailedAtom } from "./palette-data";
 
 describe("mergeChannelRuns", () => {
     const r = (id: string) => ({ id }) as Run;
@@ -35,20 +35,33 @@ describe("mergeChannelRuns", () => {
         const out = mergeChannelRuns([], ["a"], new Map([["a", runs]]));
         expect(out.map((p) => p.run.id)).toEqual(["lead", "quick"]);
     });
+    it("lists newest first across projects, a kept project's runs among them", () => {
+        const at = (id: string, createdts: number) => ({ id, createdts }) as Run;
+        const prev = [
+            { channelId: "kept", run: at("k-5", 5) },
+            { channelId: "kept", run: at("k-2", 2) },
+        ];
+        const fresh = new Map([
+            ["a", [at("a-4", 4), at("a-1", 1)]],
+            ["b", [at("b-6", 6), at("b-3", 3)]],
+        ]);
+        const out = mergeChannelRuns(prev, ["a", "kept", "b"], fresh);
+        expect(out.map((p) => p.run.id)).toEqual(["b-6", "k-5", "a-4", "b-3", "k-2", "a-1"]);
+    });
 });
 
 // the module remembers the channel version it read each channel's runs at, so each test names its own channels
 describe("loadAllRuns", () => {
     const ch = (oid: string, version = 1) => ({ oid, version }) as Channel;
     const runIds = () => globalStore.get(allRunsAtom).map((p) => p.run.id);
-    const readChannelIds = () => vi.mocked(RpcApi.GetChannelRunsCommand).mock.calls.map((c) => c[1].channelid);
+    const readChannelIds = () => vi.mocked(RpcApi.ListChannelRunsCommand).mock.calls.map((c) => c[1].channelid);
     beforeEach(() => {
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockReset();
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockReset();
     });
 
     it("a superseded load writes nothing, even when it answers first", async () => {
         const pending: ((runs: Run[]) => void)[] = [];
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockImplementation(
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockImplementation(
             () => new Promise((resolve) => pending.push((runs) => resolve({ runs } as any)))
         );
         globalStore.set(allRunsAtom, []);
@@ -62,33 +75,53 @@ describe("loadAllRuns", () => {
         expect(runIds()).toEqual(["fresh"]);
     });
     it("reads again only a channel whose version moved, and a run started there is listed", async () => {
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockImplementation(
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockImplementation(
             async (_c, { channelid }) => ({ runs: [{ id: `${channelid}-1` } as Run] }) as any
         );
         await loadAllRuns([ch("v-a"), ch("v-b")]);
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockClear();
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockClear();
         await loadAllRuns([ch("v-a"), ch("v-b")]);
         expect(readChannelIds()).toEqual([]);
 
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockResolvedValue({
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockResolvedValue({
             runs: [{ id: "v-b-1" } as Run, { id: "v-b-2" } as Run],
         } as any);
         await loadAllRuns([ch("v-a"), ch("v-b", 2)]);
         expect(readChannelIds()).toEqual(["v-b"]);
         expect(runIds()).toEqual(["v-a-1", "v-b-1", "v-b-2"]);
     });
-    it("keeps a failed channel's runs and reads it again next time", async () => {
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockResolvedValue({ runs: [{ id: "f-1" } as Run] } as any);
+    it("asks for every top-level run, with no limit and no bound", async () => {
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockResolvedValue({ runs: [] } as any);
+        await loadAllRuns([ch("q")]);
+        expect(vi.mocked(RpcApi.ListChannelRunsCommand).mock.calls.map((c) => c[1])).toEqual([{ channelid: "q" }]);
+    });
+    it("keeps a failed channel's runs, names it until it is read, and reads it again next time", async () => {
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockResolvedValue({ runs: [{ id: "f-1" } as Run] } as any);
         await loadAllRuns([ch("f")]);
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockRejectedValue(new Error("down"));
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockRejectedValue(new Error("down"));
         await loadAllRuns([ch("f", 2)]);
         expect(runIds()).toEqual(["f-1"]);
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockClear();
+        expect(globalStore.get(runsFailedAtom)).toEqual(["f"]);
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockReset();
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockResolvedValue({ runs: [{ id: "f-2" } as Run] } as any);
         await loadAllRuns([ch("f", 2)]);
         expect(readChannelIds()).toEqual(["f"]);
+        expect(runIds()).toEqual(["f-2"]);
+        expect(globalStore.get(runsFailedAtom)).toEqual([]);
+    });
+    it("lists the other channels' runs when one that was never read fails", async () => {
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockImplementation(async (_c, { channelid }) => {
+            if (channelid === "n-bad") {
+                throw new Error("down");
+            }
+            return { runs: [{ id: `${channelid}-1` } as Run] } as any;
+        });
+        await loadAllRuns([ch("n-bad"), ch("n-ok")]);
+        expect(runIds()).toEqual(["n-ok-1"]);
+        expect(globalStore.get(runsFailedAtom)).toEqual(["n-bad"]);
     });
     it("loads the events of every unfinished run, which Relaunch reads", async () => {
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockResolvedValue({
+        vi.mocked(RpcApi.ListChannelRunsCommand).mockResolvedValue({
             runs: [
                 { id: "live", status: "executing" } as Run,
                 { id: "over", status: "done" } as Run,

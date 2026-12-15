@@ -40,9 +40,9 @@ import {
     type WaitCard,
     type WorkLine,
 } from "./initiativeoverviewmodel";
-import { fmtClock } from "./runcompletion";
 import type { RunInfo } from "./runlineage";
 import { runDigestsAtom, useRunDigests } from "./runlineagestore";
+import { eventTime } from "./sessionstime";
 import { openWorkRef } from "./workrefnav";
 import { heldTo } from "./workspaceinitiativemodel";
 import { HeldToFold } from "./workspacekickoff";
@@ -432,7 +432,7 @@ export function WaitCardView({
                     kind={card.kind}
                     title="Paused"
                     sub=""
-                    time={card.since ? fmtClock(card.since) : ""}
+                    time={card.since ? eventTime(card.since, now) : ""}
                     text="Runs already going keep going. Nothing new starts until you resume."
                 >
                     <div className="flex gap-1.5">
@@ -448,7 +448,7 @@ export function WaitCardView({
                     kind={card.kind}
                     title="Parked"
                     sub={chunkAt(card.n, card.chunk)}
-                    time={card.since ? `since ${fmtClock(card.since)}` : ""}
+                    time={card.since ? `since ${eventTime(card.since, now)}` : ""}
                     text={card.text}
                 >
                     <CardLink onClick={() => onNotes(card.n)}>Open its notes</CardLink>

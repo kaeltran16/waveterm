@@ -25,8 +25,10 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { AgentsViewModel } from "./agents";
 import type { AgentVM } from "./agentsviewmodel";
 import { formatAge, formatTokens } from "./agentsviewmodel";
+import { runProject } from "./projectlabel";
+import { projectsAtom } from "./projectsstore";
 import type { RunInfo } from "./runlineage";
-import { runDigestsAtom, useRunDigests } from "./runlineagestore";
+import { channelPathAtom, runDigestsAtom, useRunDigests } from "./runlineagestore";
 import { runtimeMeta } from "./runtimemeta";
 import {
     groupByRecency,
@@ -202,13 +204,15 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
     const runObjsAtom = useMemo(
         () =>
             atom((get) => {
-                const out: Record<string, { run?: Run; dag?: TaskGroup }> = {};
+                const projects = get(projectsAtom);
+                const out: Record<string, { run?: Run; dag?: TaskGroup; project: string }> = {};
                 for (const id of runIdsKey.split(",").filter(Boolean)) {
                     const run = get(WOS.getWaveObjectAtom<Run>(WOS.makeORef("run", id)));
                     const dag = run?.dagoref
                         ? get(WOS.getWaveObjectAtom<TaskGroup>(WOS.makeORef("dag", run.dagoref)))
                         : undefined;
-                    out[id] = { run, dag };
+                    const project = runProject(run, get(channelPathAtom(run?.channeloid)), projects);
+                    out[id] = { run, dag, project };
                 }
                 return out;
             }),
@@ -227,6 +231,7 @@ export function SessionsSurface({ model }: { model: AgentsViewModel }) {
                     run: o?.run,
                     dag: o?.dag,
                     digest: digests[group.runId],
+                    project: o?.project,
                     leadAtPrompt: leadAgent?.atPrompt,
                 });
                 return {
