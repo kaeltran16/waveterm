@@ -894,6 +894,124 @@ func TestAgentsStoppedWorkerReadFromItsMeta(t *testing.T) {
 	}
 }
 
+// the roster and a channel's run list read through the shared cache: an unchanged row is the object already held, and a
+// write or a delete shows on the very next read
+func TestAgentRosterReadsThroughTheSharedCache(t *testing.T) {
+	ctx := context.Background()
+	ws := &WshServer{}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	base := uuid.NewString()
+	older := &waveobj.Channel{OID: base + "-older", Name: "older", ProjectPath: "/" + base + "/older", CreatedTs: 10}
+	newer := &waveobj.Channel{OID: base + "-newer", Name: "newer", ProjectPath: "/" + base + "/newer", CreatedTs: 20}
+	block := &waveobj.Block{OID: uuid.NewString()}
+	tab := &waveobj.Tab{OID: uuid.NewString(), Name: "helper", BlockIds: []string{block.OID},
+		Meta: waveobj.MetaMapType{agentworker.MetaParentTab: uuid.NewString(), waveobj.MetaKey_SessionAgent: "claude"}}
+	for _, obj := range []waveobj.WaveObj{older, newer, block, tab} {
+		must(wstore.DBInsert(ctx, obj))
+	}
+	// out of createdts order, with a tie
+	runIds := []string{base + "-late", base + "-tie2", base + "-tie1"}
+	for i, ts := range []int64{30, 20, 20} {
+		run := waveobj.Run{ID: runIds[i], Status: "executing", CreatedTs: ts}
+		if i == 0 {
+			run.ProjectPath = older.ProjectPath
+			run.Phases = []waveobj.RunPhase{{WorkerOrefs: []string{"tab:" + tab.OID}}}
+		}
+		must(wstore.AppendRun(ctx, older.OID, run))
+	}
+
+	type read struct {
+		runs, listed []*waveobj.Run
+		chans        []*waveobj.Channel
+		tab          *waveobj.Tab
+		row          *wshrpc.AgentInfo
+	}
+	// only this test's rows: the package's tests share one store
+	readAll := func() read {
+		t.Helper()
+		facts, err := loadAgentRosterFacts(ctx)
+		must(err)
+		var r read
+		for _, run := range facts.Runs {
+			if strings.HasPrefix(run.OID, base) {
+				r.runs = append(r.runs, run)
+			}
+		}
+		for _, ch := range facts.Channels {
+			if strings.HasPrefix(ch.OID, base) {
+				r.chans = append(r.chans, ch)
+			}
+		}
+		for _, tf := range facts.Tabs {
+			if tf.Tab.OID == tab.OID {
+				r.tab = tf.Tab
+			}
+		}
+		listed, err := ws.GetChannelRunsCommand(ctx, wshrpc.CommandGetChannelRunsData{ChannelId: older.OID})
+		must(err)
+		r.listed = listed.Runs
+		list, err := ws.AgentsListCommand(ctx)
+		must(err)
+		if i := slices.IndexFunc(list.Agents, func(a wshrpc.AgentInfo) bool { return a.TabId == tab.OID }); i >= 0 {
+			r.row = &list.Agents[i]
+		}
+		return r
+	}
+	idsOf := func(runs []*waveobj.Run) []string {
+		ids := []string{}
+		for _, r := range runs {
+			ids = append(ids, r.OID)
+		}
+		return ids
+	}
+
+	first := readAll()
+	if got := idsOf(first.runs); !slices.Equal(got, runIds) {
+		t.Errorf("roster runs = %v, want them as inserted: %v", got, runIds)
+	}
+	if got, want := idsOf(first.listed), []string{runIds[1], runIds[2], runIds[0]}; !slices.Equal(got, want) {
+		t.Errorf("channel runs = %v, want oldest first with a tie as inserted: %v", got, want)
+	}
+	if len(first.chans) != 2 || first.chans[0].OID != newer.OID || first.chans[1].OID != older.OID {
+		t.Fatalf("roster channels = %+v, want the newer one first", first.chans)
+	}
+	if first.row == nil || first.row.Name != "helper" || first.row.RunId != runIds[0] || first.row.Project != "older" {
+		t.Fatalf("row = %+v, want helper on run %s in older", first.row, runIds[0])
+	}
+
+	again := readAll()
+	if !slices.Equal(again.runs, first.runs) || !slices.Equal(again.listed, first.listed) ||
+		!slices.Equal(again.chans, first.chans) || again.tab != first.tab {
+		t.Error("a second read with no write between decoded unchanged rows again")
+	}
+
+	must(wstore.UpdateRun(ctx, older.OID, runIds[0], func(r *waveobj.Run) error { r.Status = "done"; return nil }))
+	must(wstore.DBUpdateFn(ctx, tab.OID, func(tb *waveobj.Tab) { tb.Name = "renamed" }))
+	must(wstore.DBUpdateFn(ctx, older.OID, func(ch *waveobj.Channel) { ch.Name = "moved" }))
+	changed := readAll()
+	if changed.runs[0].Status != "done" || changed.listed[2].Status != "done" {
+		t.Errorf("run status = %q in the roster, %q in the list, want done", changed.runs[0].Status, changed.listed[2].Status)
+	}
+	if changed.row == nil || changed.row.Name != "renamed" || changed.row.Project != "moved" {
+		t.Errorf("row = %+v, want renamed in moved", changed.row)
+	}
+
+	must(wstore.DeleteChannel(ctx, older.OID))
+	gone := readAll()
+	if len(gone.runs) != 0 || len(gone.listed) != 0 || len(gone.chans) != 1 || gone.row == nil || gone.row.RunId != "" {
+		t.Errorf("after the channel's delete: runs %v, listed %v, channels %+v, row %+v", idsOf(gone.runs), idsOf(gone.listed), gone.chans, gone.row)
+	}
+	must(wstore.DBDelete(ctx, waveobj.OType_Tab, tab.OID))
+	if left := readAll(); left.tab != nil || left.row != nil {
+		t.Errorf("a deleted tab is still in the roster: %+v", left.row)
+	}
+}
+
 func TestAgentsSendToAWorker(t *testing.T) {
 	cases := []struct {
 		name       string

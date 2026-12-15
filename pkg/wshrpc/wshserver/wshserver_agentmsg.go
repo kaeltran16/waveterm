@@ -47,6 +47,8 @@ type agentTabFacts struct {
 	ParentTab    string // the parent's tab id, for a worker an agent started
 }
 
+// agentRosterFacts holds tabs, runs and channels shared with every other reader (wstore's Shared readers): never
+// modify one.
 type agentRosterFacts struct {
 	Tabs     []agentTabFacts
 	Runs     []*waveobj.Run
@@ -137,15 +139,15 @@ func loadPromptBlock(ctx context.Context, blockId string) (promptBlock, error) {
 }
 
 func readAgentRosterFacts(ctx context.Context) (*agentRosterFacts, error) {
-	tabs, err := wstore.DBGetAllObjsByType[*waveobj.Tab](ctx, waveobj.OType_Tab)
+	tabs, err := wstore.GetAllTabsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading tabs: %w", err)
 	}
-	runs, err := wstore.DBGetAllObjsByType[*waveobj.Run](ctx, waveobj.OType_Run)
+	runs, err := wstore.GetAllRunsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading runs: %w", err)
 	}
-	chans, err := wstore.GetChannels(ctx)
+	chans, err := wstore.GetChannelsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading channels: %w", err)
 	}
