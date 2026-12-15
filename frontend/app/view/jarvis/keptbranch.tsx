@@ -69,7 +69,7 @@ function KeptBranchBar({ oid, title, view }: { oid: string; title: string; view:
                     type="button"
                     disabled={busy}
                     data-hub-kept-branch-merge
-                    title="Re-runs Check and Verify, then merges the branch into main"
+                    title="Merges the branch into main, after its last plan's Check and Verify if a planned run landed on it"
                     onClick={merge}
                     className={cn(SMALL_BTN, "flex-none font-mono disabled:cursor-default disabled:opacity-50")}
                 >
