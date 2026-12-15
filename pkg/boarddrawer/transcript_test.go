@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 func TestRemoveSessionDeletesOnlyThatSession(t *testing.T) {
@@ -47,5 +49,27 @@ func TestRemoveSessionDeletesOnlyThatSession(t *testing.T) {
 	}
 	if err := RemoveSession(kept[:8]); err == nil {
 		t.Error("a partial id is not a session id")
+	}
+}
+
+func TestRemoveSessionRefusedInAnIsolatedApp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	const session = "3595fa34-f5da-4c1b-a060-ece3231792c3"
+	path := filepath.Join(home, ".claude", "projects", "C--repo", session+".jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveSession(session); err == nil {
+		t.Error("RemoveSession = nil, want a refusal")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("the transcript was deleted from the real claude home: %v", err)
 	}
 }

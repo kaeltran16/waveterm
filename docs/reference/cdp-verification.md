@@ -66,6 +66,12 @@ A worktree's dev app run beside the main checkout's needs its own everything:
   socket path at 108 bytes);
 - its own `CARGO_TARGET_DIR` and `dist/bin` instead of the junctions, which a build writes through into the
   main checkout;
-- `ARC_DEV_NO_GLOBAL_INSTALL=1`, which keeps it from installing its hooks and `~/.arc/bin/wsh` over yours.
+- `ARC_DEV_NO_GLOBAL_INSTALL=1`, which keeps it from installing its hooks and `~/.arc/bin/wsh` over yours, and
+  its wavesrv from writing in `~/.claude`, `~/.codex` and `~/.pi` (`pkg/harness/homewrite.go`): the skills and
+  instructions sync and Manage only report what they would do, and an account or API-key switch, a user-scope skill
+  toggle, a memory change, a transcript clear and a file edit there are refused with `isolated app:`. Without it,
+  the sync each agent launch runs deletes every Arc-managed skill the app's own vault lacks. It does not cover what
+  the agents it starts write themselves (transcripts), nor `~/.claude.json`, where wavesrv still marks a worker's
+  folder as trusted. A `CLAUDE_CONFIG_DIR` outside those folders stays writable.
 
 `scripts/cdp/final-verify.mjs` does all of it; then `CDP_PORT=<port> task verify:ui`.

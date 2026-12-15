@@ -17,7 +17,7 @@ import (
 )
 
 // useAgentSyncHome points the agentsync RPCs at a temp home and vault, with no shipped skills to seed,
-// and runs outside a snapshot unless the test sets one.
+// and runs as a normal app unless the test makes it a snapshot or an isolated one.
 func useAgentSyncHome(t *testing.T) agentsync.Paths {
 	t.Helper()
 	home := t.TempDir()
@@ -27,6 +27,7 @@ func useAgentSyncHome(t *testing.T) agentsync.Paths {
 	defaultPaths = func() agentsync.Paths { return p }
 	t.Cleanup(func() { defaultPaths = old })
 	t.Setenv(wavebase.ArcSnapshotVarName, "")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "")
 	return p
 }
 
@@ -94,26 +95,80 @@ func TestAgentSyncAdoptFailureKeepsThePlan(t *testing.T) {
 	}
 }
 
-func TestAgentSyncAdoptDryRunUnderSnapshot(t *testing.T) {
-	p := useAgentSyncHome(t)
-	src := harnessSkill(t, p, "graphify")
-	t.Setenv(wavebase.ArcSnapshotVarName, "1")
+func TestAgentSyncAdoptDryRunInAnIsolatedApp(t *testing.T) {
+	for _, env := range []string{wavebase.ArcSnapshotVarName, wavebase.DevNoGlobalInstallVarName} {
+		t.Run(env, func(t *testing.T) {
+			p := useAgentSyncHome(t)
+			src := harnessSkill(t, p, "graphify")
+			t.Setenv(env, "1")
 
-	rtn, err := (&WshServer{}).AgentSyncAdoptCommand(context.Background(), wshrpc.CommandAgentSyncAdoptData{Apply: true})
-	if err != nil {
-		t.Fatal(err)
+			rtn, err := (&WshServer{}).AgentSyncAdoptCommand(context.Background(), wshrpc.CommandAgentSyncAdoptData{Apply: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !rtn.DryRun {
+				t.Fatalf("reply = %+v, want DryRun", rtn)
+			}
+			if len(rtn.Moves) != 1 {
+				t.Fatalf("moves = %+v, want what an apply would move", rtn.Moves)
+			}
+			if _, err := os.Stat(src); err != nil {
+				t.Fatalf("the skill left the harness folder: %v", err)
+			}
+			if _, err := os.Stat(p.SkillsRoot); !os.IsNotExist(err) {
+				t.Error("the vault skills root was created")
+			}
+		})
 	}
-	if !rtn.DryRun {
-		t.Fatalf("reply = %+v, want DryRun under a snapshot", rtn)
+}
+
+// a steering write then an apply, as Setup's save and an agent launch do, over a home holding a skill Arc wrote
+// that this app's vault lacks
+func TestAgentSyncApplyLeavesTheHomesOfAnIsolatedApp(t *testing.T) {
+	cases := []struct {
+		name, env string
+		untouched bool
+	}{
+		{"a normal app syncs", "", false},
+		{"no global install", wavebase.DevNoGlobalInstallVarName, true},
+		{"snapshot", wavebase.ArcSnapshotVarName, true},
 	}
-	if len(rtn.Moves) != 1 {
-		t.Fatalf("moves = %+v, want what an apply would move", rtn.Moves)
-	}
-	if _, err := os.Stat(src); err != nil {
-		t.Fatalf("a snapshot moved the skill: %v", err)
-	}
-	if _, err := os.Stat(p.SkillsRoot); !os.IsNotExist(err) {
-		t.Error("a snapshot created the vault skills root")
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := useAgentSyncHome(t)
+			skill := harnessSkill(t, p, "mine")
+			writeAgentSyncFile(t, filepath.Join(filepath.Dir(skill), ".arc-managed"), "canonical: elsewhere\n")
+			steering := filepath.Join(p.Home, ".claude", "CLAUDE.md")
+			writeAgentSyncFile(t, steering, "my rules\n")
+			if c.env != "" {
+				t.Setenv(c.env, "1")
+			}
+
+			ws := &WshServer{}
+			if _, err := ws.AgentSyncSteeringWriteCommand(context.Background(), wshrpc.CommandAgentSyncSteeringWriteData{Content: "shared rules\n"}); err != nil {
+				t.Fatal(err)
+			}
+			rtn, err := ws.AgentSyncApplyCommand(context.Background(), wshrpc.CommandAgentSyncApplyData{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rtn.Actions) != 2 {
+				t.Errorf("actions = %+v, want the steering write and the skill removal", rtn.Actions)
+			}
+			if _, err := os.Stat(skill); (err == nil) != c.untouched {
+				t.Errorf("skill stat = %v, want it kept = %v", err, c.untouched)
+			}
+			got, err := os.ReadFile(steering)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (string(got) == "my rules\n") != c.untouched {
+				t.Errorf("steering file = %q, want it untouched = %v", got, c.untouched)
+			}
+			if doc, err := os.ReadFile(p.SteeringDoc); err != nil || string(doc) != "shared rules\n" {
+				t.Errorf("the app's own vault doc = %q, %v", doc, err)
+			}
+		})
 	}
 }
 

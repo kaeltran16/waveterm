@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/secretstore"
 	"github.com/wavetermdev/waveterm/pkg/util/fileutil"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -352,6 +353,9 @@ func SwitchClaudeAccount(uuid string) error {
 // writeClaudeCredentials sets claudeAiOauth in the credentials file, keeping every other key, and
 // returns a func that puts the file back as it was.
 func writeClaudeCredentials(path string, oauth json.RawMessage) (func() error, error) {
+	if err := harness.RefuseHomeWrite(path); err != nil {
+		return nil, err
+	}
 	perm := fs.FileMode(0o600)
 	if st, err := os.Stat(path); err == nil {
 		perm = st.Mode().Perm()

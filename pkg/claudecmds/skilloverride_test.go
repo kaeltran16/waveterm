@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 )
 
 func writeSettings(t *testing.T, path, content string) {
@@ -114,6 +116,27 @@ func TestSkillOverrideUserOnDropsBothEntries(t *testing.T) {
 	}
 	if got, want := readSettings(t, localSettings(cwd)), "{\"skillOverrides\": {}}"; got != want {
 		t.Errorf("local settings:\n got %q\nwant %q", got, want)
+	}
+}
+
+func TestSkillOverrideUserScopeRefusedInAnIsolatedApp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	user := filepath.Join(home, ".claude", "settings.json")
+	writeSettings(t, user, "{}")
+	cwd := t.TempDir()
+	writeSettings(t, localSettings(cwd), "{\"skillOverrides\": {\"skim\": \"on\"}}")
+	if err := SetSkillOverride(cwd, "skim", "user", false); err == nil || !strings.Contains(err.Error(), user) {
+		t.Errorf("err = %v, want a refusal naming %s", err, user)
+	}
+	if got := readSettings(t, user); got != "{}" {
+		t.Errorf("user settings = %q, want them untouched", got)
+	}
+	if got, want := readSettings(t, localSettings(cwd)), "{\"skillOverrides\": {\"skim\": \"on\"}}"; got != want {
+		t.Errorf("local settings = %q, want %q: the refused half left the other applied", got, want)
 	}
 }
 

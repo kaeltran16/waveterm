@@ -146,6 +146,31 @@ func TestSnapshotAllowsFileWriteInsideBase(t *testing.T) {
 	wantRefusal(t, "remote uri", wshclient.FileWriteCommand(client, fileData(remote), nil), "otherhost")
 }
 
+func TestIsolatedAppRefusesFileChangesInHarnessHomes(t *testing.T) {
+	useSnapshotBase(t, false)
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	client := fileRpcClient(t)
+	mine := filepath.Join(home, ".claude", "CLAUDE.md")
+	repo := filepath.Join(home, "repo", "a.md")
+	for what, err := range map[string]error{
+		"write":     wshclient.FileWriteCommand(client, fileData(mine), nil),
+		"tilde":     wshclient.FileWriteCommand(client, fileData("~/.claude/CLAUDE.md"), nil),
+		"local uri": wshclient.FileWriteCommand(client, fileData("wsh://local/"+filepath.ToSlash(mine)), nil),
+		"delete":    wshclient.FileDeleteCommand(client, wshrpc.CommandDeleteFileData{Path: mine}, nil),
+		"move out":  wshclient.FileMoveCommand(client, wshrpc.CommandFileCopyData{SrcUri: mine, DestUri: repo}, nil),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "isolated app:") {
+			t.Errorf("%s: err = %v, want the isolated app's refusal", what, err)
+		}
+	}
+	if err := wshclient.FileWriteCommand(client, fileData(repo), nil); err != nil && strings.Contains(err.Error(), "isolated app:") {
+		t.Errorf("a write outside the harness homes was refused: %v", err)
+	}
+}
+
 func TestSnapshotRefusesAgentPromptOutsideScratch(t *testing.T) {
 	base := useSnapshotBase(t, true)
 	ws := &WshServer{}

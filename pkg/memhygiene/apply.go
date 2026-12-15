@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -104,6 +105,11 @@ func Apply(change wshrpc.MemChange, backupRoot string, now time.Time) (applyID s
 	if err != nil {
 		return "", "", fmt.Errorf("applying %s %q: %w", change.Kind, change.Title, err)
 	}
+	for _, path := range plan.order {
+		if err := harness.RefuseHomeWrite(path); err != nil {
+			return "", "", err
+		}
+	}
 	applyID, err = applyNewID(now)
 	if err != nil {
 		return "", "", err
@@ -149,6 +155,11 @@ func Undo(backupRoot, applyID string) (conflict string, err error) {
 	manifest, err := applyReadManifest(dir)
 	if err != nil {
 		return "", err
+	}
+	for _, f := range manifest.Files {
+		if err := harness.RefuseHomeWrite(f.Path); err != nil {
+			return "", err
+		}
 	}
 	reversed := map[string]applyWrite{}
 	for _, f := range manifest.Files {

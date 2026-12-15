@@ -39,8 +39,9 @@ pub fn data_base_for(base: &Path, is_dev: bool) -> PathBuf {
 // through this, since two wavesrv on one data dir fight over its wave.lock. packaged builds ignore it.
 pub const DEV_DATA_DIR_ENV: &str = "ARC_DEV_DATA_DIR";
 
-// a debug build with this set leaves the user's global agent hooks alone: install-agent-hooks copies the
-// launching wsh to ~/.arc/bin, which every hook runs.
+// a debug build with this set leaves the user's global agent setup alone. the shell skips install-agent-hooks, which
+// copies the launching wsh to ~/.arc/bin, which every hook runs; wavesrv inherits it and writes nothing in the harness
+// homes (pkg/harness/homewrite.go).
 pub const DEV_NO_GLOBAL_INSTALL_ENV: &str = "ARC_DEV_NO_GLOBAL_INSTALL";
 
 pub fn dev_data_base(default: PathBuf, is_dev: bool, override_dir: Option<OsString>) -> PathBuf {

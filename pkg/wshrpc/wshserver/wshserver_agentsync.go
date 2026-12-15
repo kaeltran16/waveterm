@@ -9,7 +9,7 @@ import (
 	"os"
 
 	"github.com/wavetermdev/waveterm/pkg/agentsync"
-	"github.com/wavetermdev/waveterm/pkg/wavebase"
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -33,8 +33,8 @@ func (ws *WshServer) AgentSyncStatusCommand(ctx context.Context) (*wshrpc.Comman
 }
 
 func (ws *WshServer) AgentSyncApplyCommand(ctx context.Context, data wshrpc.CommandAgentSyncApplyData) (*wshrpc.CommandAgentSyncApplyRtnData, error) {
-	// a snapshot's vault is a copy, and applying it would write the harness homes the user's real agents read
-	actions, err := agentsync.Apply(defaultPaths(), data.DryRun || wavebase.IsSnapshot())
+	// an isolated app applies a vault of its own, which would remove from the real homes every skill it lacks
+	actions, err := agentsync.Apply(defaultPaths(), data.DryRun || harness.HomesReadOnly())
 	if err != nil {
 		return nil, fmt.Errorf("syncing harness config: %w", err)
 	}
@@ -46,11 +46,11 @@ func (ws *WshServer) AgentSyncApplyCommand(ctx context.Context, data wshrpc.Comm
 }
 
 func (ws *WshServer) AgentSyncAdoptCommand(ctx context.Context, data wshrpc.CommandAgentSyncAdoptData) (*wshrpc.CommandAgentSyncAdoptRtnData, error) {
-	// adopting moves skills out of the real harness homes, which a snapshot must leave alone
-	snapshot := wavebase.IsSnapshot()
-	plan, err := agentsync.Adopt(defaultPaths(), data.Apply && !snapshot, data.Keep, data.Skip)
+	// adopting moves skills out of the harness homes
+	readOnly := harness.HomesReadOnly()
+	plan, err := agentsync.Adopt(defaultPaths(), data.Apply && !readOnly, data.Keep, data.Skip)
 	rtn := &wshrpc.CommandAgentSyncAdoptRtnData{
-		Moves: skillMoves(plan.Moves), Unresolved: plan.Unresolved, DryRun: data.Apply && snapshot,
+		Moves: skillMoves(plan.Moves), Unresolved: plan.Unresolved, DryRun: data.Apply && readOnly,
 	}
 	if err != nil {
 		// a partial plan is data the caller must see, not just an error string
@@ -73,6 +73,7 @@ func (ws *WshServer) AgentSyncSteeringReadCommand(ctx context.Context) (*wshrpc.
 }
 
 func (ws *WshServer) AgentSyncSteeringWriteCommand(ctx context.Context, data wshrpc.CommandAgentSyncSteeringWriteData) (*wshrpc.CommandAgentSyncSteeringWriteRtnData, error) {
+	// not gated on harness.HomesReadOnly: this writes only the app's own vault, and the apply projects it from there
 	res, err := agentsync.WriteSteering(defaultPaths(), data.Content, data.BaseMtime)
 	if err != nil {
 		return nil, fmt.Errorf("writing the shared steering doc: %w", err)

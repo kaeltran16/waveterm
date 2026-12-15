@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentobserve"
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/usagestats"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
@@ -233,6 +234,12 @@ func (s *scanner) probeRunTranscripts(item wshrpc.StorageItem) (wshrpc.StorageIt
 
 // removeRunTranscripts keeps the folders' usage, then deletes them; a failed keep deletes nothing.
 func removeRunTranscripts(ctx context.Context, fresh wshrpc.StorageItem) error {
+	// an isolated app's store knows none of the user's runs, so all of them read as left over to it
+	for _, path := range fresh.Paths {
+		if err := harness.RefuseHomeWrite(path); err != nil {
+			return err
+		}
+	}
 	if err := keepTranscriptDirs(ctx, fresh.Paths); err != nil {
 		return fmt.Errorf("keeping its usage before clearing: %w", err)
 	}

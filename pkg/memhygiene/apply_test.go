@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
 
@@ -313,6 +314,31 @@ func TestUndoRestores(t *testing.T) {
 		t.Fatalf("Undo = %q, %v", conflict, err)
 	}
 	applyTestExpect(t, before)
+}
+
+func TestApplyAndUndoRefusedInAnIsolatedApp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".claude", "projects", "C--proj", "memory")
+	idx, a, b := filepath.Join(dir, "MEMORY.md"), filepath.Join(dir, "a.md"), filepath.Join(dir, "b.md")
+	writeFile(t, idx, "- [A](a.md) — a\n- [B](b.md) — b\n")
+	writeFile(t, a, "a\n")
+	writeFile(t, b, "b\n")
+	backupRoot := t.TempDir()
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "")
+	dropA := wshrpc.MemOp{Folder: dir, Memories: []string{"a.md"}, IndexRemove: []string{"- [A](a.md) — a"}}
+	applied := applyTestRun(t, applyTestChange(t, "delete", dropA, a, idx), backupRoot)
+
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	dropB := wshrpc.MemOp{Folder: dir, Memories: []string{"b.md"}, IndexRemove: []string{"- [B](b.md) — b"}}
+	if _, _, err := Apply(applyTestChange(t, "delete", dropB, b, idx), backupRoot, applyTestNow); err == nil {
+		t.Error("Apply wrote a memory folder in the real claude home")
+	}
+	if _, err := Undo(backupRoot, applied); err == nil {
+		t.Error("Undo wrote a memory folder in the real claude home")
+	}
+	applyTestExpect(t, map[string]string{idx: "- [B](b.md) — b\n", a: "", b: "b\n"})
 }
 
 func TestUndoConflictWritesNothing(t *testing.T) {
