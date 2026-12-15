@@ -352,7 +352,7 @@ export function initiativeOverview(i: OverviewInput): InitiativeOverview {
         progress: `${doneCount} of ${plural(e.chunks.length, "chunk")} done`,
         live: liveLine(i, done),
         word: done ? null : autonomyWord(a?.state),
-        branch: a?.branch || e.project || null,
+        branch: a?.branch || e.keptbranch?.branch || e.project || null,
         bar: barOf(e.chunks, long),
         cards: cardsOf(i, rows),
         report: done ? { summary: a.summary ?? "", path: a.report ?? null } : null,

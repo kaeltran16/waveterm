@@ -110,6 +110,62 @@ async function closeConductor(h, oid, closed) {
     await seedPlans(h, true);
 }
 
+// the fixture's initiative with no conductor, as Make manual leaves one whose branch is not on main
+const KEPT_OID = "auto-plain";
+const KEPT_BRANCH = "wave/init-5d1f0c3a";
+const HOLD = "the checkout is on feature-x, not main";
+
+// puts the manual initiative in the detail cache with its kept branch and the last merge's outcome (null for none)
+const keepBranch = (h, merge) =>
+    lookEval(h, `
+        const { AUTONOMY_PLANS, AUTONOMY_FIXTURE } = ${FIXTURES};
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        const cache = new Map(globalStore.get(effortDetailAtom));
+        cache.set("effort:${KEPT_OID}", {
+            ...AUTONOMY_PLANS[0],
+            oid: "${KEPT_OID}",
+            title: AUTONOMY_FIXTURE.ordinary,
+            autonomy: undefined,
+            keptbranch: { branch: "${KEPT_BRANCH}", worktree: "C:/wt/init-5d1f0c3a", keptts: Date.now(), merge: ${JSON.stringify(merge)} ?? undefined },
+        });
+        globalStore.set(effortDetailAtom, cache);
+    `);
+
+const dropKept = (h) =>
+    lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+        (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", "initiative:${KEPT_OID}");
+        const cache = new Map(globalStore.get(effortDetailAtom));
+        cache.delete("effort:${KEPT_OID}");
+        globalStore.set(effortDetailAtom, cache);
+    `);
+
+// opens the manual initiative's tab from its row and reads its header, and its kept branch once any hold has grown in
+const openKept = (h, title) =>
+    lookEval(h, `
+        ${TAB_OF}
+        const title = ${JSON.stringify(title)};
+        const row = () => [...document.querySelectorAll('[data-jarvis-brief-row="initiative"]')].find((el) => flat(el).includes(title));
+        if (tabOf(title) == null) row()?.click();
+        await until(() => tabOf(title) != null, 4000);
+        await nap(700);
+        const tab = tabOf(title);
+        if (tab == null) return null;
+        const bar = tab.querySelector("[data-hub-kept-branch]");
+        const hold = bar?.querySelector("[data-hub-kept-branch-hold]") ?? null;
+        const merge = bar?.querySelector("[data-hub-kept-branch-merge]");
+        return {
+            band: tab.querySelector("[data-jarvis-autonomy-band]") != null,
+            header: flat(tab.querySelector("[data-overview-branch]")),
+            text: flat(bar),
+            hold: hold == null ? null : flat(hold),
+            holdHeight: hold?.getBoundingClientRect().height ?? 0,
+            merge: merge != null && !merge.disabled,
+        };
+    `);
+
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 export const autoPlan = {
@@ -363,11 +419,55 @@ export const autoPlan = {
             ok: [checkinMenus.tab, checkinMenus.row].every((m) => pauseItems(m).length === 0 && m.includes("Archive")),
             detail: JSON.stringify(checkinMenus),
         });
+
+        // 12. a manual initiative with a kept branch: its tab names the branch with Merge, and Merge sends it, with the
+        // RPC caught and answering a hold
+        await keepBranch(h, null);
+        const kept = await openKept(h, fx.ordinary);
+        await h.shot("cdp-shots/auto-plan-12-kept.png");
+        const merged = await lookEval(h, `
+            const { RpcApi } = await mod("app/store/wshclientapi.ts");
+            (window.__heldRpc ??= {}).EffortMergeCommand ??= RpcApi.EffortMergeCommand;
+            const sent = [];
+            RpcApi.EffortMergeCommand = async (_client, data) => {
+                sent.push(data);
+                return { state: "held", reason: ${JSON.stringify(HOLD)} };
+            };
+            document.querySelector("[data-hub-kept-branch] [data-hub-kept-branch-merge]")?.click();
+            const toasts = () => [...document.querySelectorAll("[data-jarvis-brief-toast]")].map(flat);
+            await until(() => toasts().some((t) => t.startsWith("Merge held")), 3000);
+            return { sent, toasts: toasts() };
+        `);
+        await releaseRpc(h, "EffortMergeCommand");
+        steps.push({
+            step: "12. a manual initiative's tab shows its kept branch with Merge and names it in the header; Merge sends the merge for that initiative",
+            ok:
+                kept?.band === false &&
+                kept.header === KEPT_BRANCH &&
+                kept.text.includes("not merged") &&
+                kept.text.includes(KEPT_BRANCH) &&
+                kept.merge === true &&
+                kept.hold === null &&
+                same(merged?.sent, [{ effortoid: KEPT_OID }]),
+            detail: JSON.stringify({ kept, merged }),
+        });
+
+        // 13. the hold arrives on the record, as the server's write brings it: its line grows under the branch
+        await keepBranch(h, { state: "held", reason: HOLD });
+        const held = await openKept(h, fx.ordinary);
+        await h.shot("cdp-shots/auto-plan-13-held.png");
+        steps.push({
+            step: "13. a held merge of the kept branch shows its reason, with Merge still there to press",
+            ok: held?.hold === `Merge held: ${HOLD}` && held.holdHeight > 0 && held.merge === true,
+            detail: JSON.stringify(held),
+        });
         return steps;
     },
     async teardown(h) {
         await releaseRpc(h, "EffortAutoCommand").catch(() => {});
         await releaseRpc(h, "EffortMutateCommand").catch(() => {});
+        await releaseRpc(h, "EffortMergeCommand").catch(() => {});
+        await dropKept(h).catch(() => {});
         // Hub's tabs outlive the surface, so the fixture's close before it goes
         await lookEval(
             h,

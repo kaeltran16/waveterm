@@ -937,7 +937,8 @@ type Effort struct {
 	Jira *EffortJira `json:"jira,omitempty"`
 	// Autonomy is the autonomous mode's record; nil for an ordinary initiative.
 	Autonomy *EffortAutonomy `json:"autonomy,omitempty"`
-	// KeptBranch is the branch an initiative's close kept instead of landing, with the merge that did not land.
+	// KeptBranch is the conductor's branch Make manual kept because its work is not on main, with the last merge that
+	// did not land. A hand off on the branch landing or a merge that landed clears it.
 	KeptBranch *EffortKeptBranch `json:"keptbranch,omitempty"`
 	CreatedTs  int64             `json:"createdts"`
 	UpdatedTs  int64             `json:"updatedts"`

@@ -46,9 +46,12 @@ func TestCreateBranchChecksOutTheInitiativeBranchUnderTheRoot(t *testing.T) {
 	gitOut(t, repo, "switch", "-q", "-c", "feature-x")
 	gitOut(t, repo, "commit", "-q", "--allow-empty", "-m", "unfinished")
 	const oid = "3f81c2d4-0000-4000-8000-000000000001"
-	branch, tree, err := CreateBranch(context.Background(), repo, oid)
+	branch, tree, created, err := CreateBranch(context.Background(), repo, oid)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !created {
+		t.Fatal("a new branch reads as taken up, so a failed hand off would leave it")
 	}
 	t.Cleanup(func() { gitOut(t, repo, "worktree", "remove", "--force", tree) })
 	if branch != "wave/init-3f81c2d4" || tree != filepath.Join(root, "init-3f81c2d4") {
@@ -60,7 +63,11 @@ func TestCreateBranchChecksOutTheInitiativeBranchUnderTheRoot(t *testing.T) {
 	if got, want := gitOut(t, tree, "rev-parse", "HEAD"), gitOut(t, repo, "rev-parse", "main"); got != want {
 		t.Fatalf("the branch starts at %s, want main's head %s", got, want)
 	}
-	if _, _, err := CreateBranch(context.Background(), t.TempDir(), oid); err == nil {
+	// a second call has the branch already: it takes the same one up and says so
+	if b, tr, created, err := CreateBranch(context.Background(), repo, oid); err != nil || created || b != branch || tr != tree {
+		t.Fatalf("again = %s %s created %v, %v; want %s %s taken up", b, tr, created, err, branch, tree)
+	}
+	if _, _, _, err := CreateBranch(context.Background(), t.TempDir(), oid); err == nil {
 		t.Fatal("a project that is not a repository got a branch")
 	}
 }

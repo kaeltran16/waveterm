@@ -6,6 +6,7 @@ package orchestrate
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
@@ -73,7 +74,11 @@ func LandInitiative(ctx context.Context, title, branch string, save func(*waveob
 		return nil, err
 	}
 	if land.State == LandState_Landed {
-		removeLandedTree(ctx, project, key)
+		if err := removeLandingTree(ctx, project, key); err != nil {
+			log.Printf("%s landed; removing its tree: %v; retrying the directory until it is let go of", branch, err)
+			// the directory only: a hand off may have made the branch and a tree again by the time of a retry
+			go retryLandTreeRemoval(project, key, removeLeftovers)
+		}
 	}
 	return land, nil
 }

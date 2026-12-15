@@ -33,6 +33,7 @@ import { workOnInitiative } from "./initiativeworkaction";
 import { hubInitiativeEditAtom, openHubTab } from "./jarvisstore";
 import { footerPosted, jiraPostOpenAtom } from "./jirapost";
 import { JiraPostDialog } from "./jirapostdialog";
+import { KeptBranch } from "./keptbranch";
 import { openTarget } from "./openref";
 import { ALWAYS_REFETCH } from "./peek/peekeffort";
 import { TicketBar } from "./ticketbarview";
@@ -114,6 +115,8 @@ function Loaded({ model, effort, tab }: { model: AgentsViewModel; effort: Effort
                         }
                     />
                 ) : null}
+                {/* keyed, so another initiative's bar neither fades into this one nor shares its pressed Merge */}
+                <KeptBranch key={effort.oid} effort={effort} />
                 {conducted ? <ParkedCards oref={oref} cards={o.cards} /> : null}
                 <PinnedLines pinned={timeline.pinned} now={now} actions={actions} />
                 <ViewSwitch

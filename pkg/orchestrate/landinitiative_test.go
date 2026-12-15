@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
@@ -211,5 +212,51 @@ func TestLandInitiativeRetriesAMergeThatWasNotSaved(t *testing.T) {
 	}
 	if branchExists(f.project, f.branch) {
 		t.Fatal("the initiative branch is still there after the saved land")
+	}
+}
+
+// a land that could not delete the tree's directory retries it in the background; a hand off may have the same branch
+// and a new tree by then, which the retry must leave alone
+func TestLandInitiativeRetryLeavesABranchTakenSince(t *testing.T) {
+	every := landTreeRetryEvery
+	landTreeRetryEvery = time.Millisecond
+	f := newInitFixture(t)
+	f.landedRun(t, "true", 1)
+	var again string
+	orig := removeLandingTree
+	removeLandingTree = func(ctx context.Context, project, key string) error {
+		if again != "" {
+			return orig(ctx, project, key)
+		}
+		// what a held directory leaves: the tree unregistered, the branch deleted, the directory there
+		gitCmd(t, project, "worktree", "remove", "--force", f.tree)
+		gitCmd(t, project, "branch", "-D", f.branch)
+		if err := os.MkdirAll(f.tree, 0o755); err != nil {
+			t.Error(err)
+		}
+		var err error
+		if again, err = CreateRunWorktree(ctx, project, key, "main"); err != nil {
+			t.Error(err)
+		}
+		return errors.New("the directory is held by a process")
+	}
+	restoreAfterStages(t, func() { removeLandingTree, landTreeRetryEvery = orig, every })
+
+	if land := f.land(t); land.State != LandState_Landed {
+		t.Fatalf("land = %+v, want landed", land)
+	}
+	for deadline := time.Now().Add(backgroundWorkTimeout); ; time.Sleep(time.Millisecond) {
+		if _, err := os.Stat(again); err != nil {
+			t.Fatalf("the retry removed the tree made since: %v", err)
+		}
+		if _, err := os.Stat(f.tree); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the directory the land left behind was never removed")
+		}
+	}
+	if !branchExists(f.project, f.branch) {
+		t.Fatal("the retry deleted the branch made since")
 	}
 }

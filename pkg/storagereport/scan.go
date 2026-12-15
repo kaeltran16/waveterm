@@ -591,6 +591,9 @@ func treeDirKey(root, name string) string {
 	return ""
 }
 
+// keptBranchState is the EffortState of a branch its initiative keeps (Effort.KeptBranch), whatever its autonomy
+const keptBranchState = "kept"
+
 // fillInitiative sets the initiative fields of an init-<oid8> tree or branch from its stored effort. An effort
 // store it cannot read leaves the item unreadable rather than clearable.
 func (s *scanner) fillInitiative(item *wshrpc.StorageItem, key string) {
@@ -606,7 +609,7 @@ func (s *scanner) fillInitiative(item *wshrpc.StorageItem, key string) {
 			s.initiativesErr = err
 		}
 		for _, e := range all {
-			if e.Autonomy != nil {
+			if e.Autonomy != nil || e.KeptBranch != nil {
 				s.initiatives[orchestrate.InitiativeKey(e.OID)] = e
 			}
 		}
@@ -616,7 +619,10 @@ func (s *scanner) fillInitiative(item *wshrpc.StorageItem, key string) {
 		return
 	}
 	if e, ok := s.initiatives[orchestrate.InitiativeKey(oid8)]; ok {
-		item.EffortOID, item.EffortState = e.OID, e.Autonomy.State
+		item.EffortOID, item.EffortState = e.OID, keptBranchState
+		if e.KeptBranch == nil {
+			item.EffortState = e.Autonomy.State
+		}
 	}
 }
 

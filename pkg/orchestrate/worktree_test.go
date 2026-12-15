@@ -471,6 +471,99 @@ func TestEnsureRunWorktreeRebuildsWhatAnInterruptedAddLeft(t *testing.T) {
 	}
 }
 
+// a branch an earlier hand off left is taken up as it stands, whatever became of its tree
+func TestTakeUpWorktree(t *testing.T) {
+	ctx := context.Background()
+	const key = "init-3f81c2d4"
+	cases := []struct {
+		name     string
+		lose     func(t *testing.T, dir, wt string)
+		sameTree bool
+	}{
+		{"its tree is on disk", func(t *testing.T, _, wt string) {
+			writeFile(t, filepath.Join(wt, "unsaved.txt"), "unsaved\n")
+		}, true},
+		{"its tree was removed", func(t *testing.T, dir, wt string) { gitCmd(t, dir, "worktree", "remove", "--force", wt) }, false},
+		{"its tree was deleted and is still registered", func(t *testing.T, _, wt string) {
+			if err := os.RemoveAll(wt); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := newGitRepo(t)
+			if wt, found, err := TakeUpWorktree(ctx, dir, key); err != nil || found || wt != "" {
+				t.Fatalf("with no branch: %q, %v, %v; want nothing found", wt, found, err)
+			}
+			wt, err := CreateRunWorktree(ctx, dir, key, templateBase(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			commitOnBranch(t, wt, "feature.txt", "feature\n")
+			tip := gitCmd(t, dir, "rev-parse", "wave/"+key)
+			c.lose(t, dir, wt)
+
+			got, found, err := TakeUpWorktree(ctx, dir, key)
+			if err != nil || !found {
+				t.Fatalf("take up: %v, found %v", err, found)
+			}
+			if c.sameTree {
+				if got != wt {
+					t.Fatalf("took up %s, want the branch's tree %s", got, wt)
+				}
+				if _, err := os.Stat(filepath.Join(wt, "unsaved.txt")); err != nil {
+					t.Fatalf("the tree's uncommitted work is gone: %v", err)
+				}
+			}
+			if on, head := gitCmd(t, got, "rev-parse", "--abbrev-ref", "HEAD"), gitCmd(t, got, "rev-parse", "HEAD"); on != "wave/"+key || head != tip {
+				t.Fatalf("the tree is on %s at %s, want wave/%s at %s", on, head, key, tip)
+			}
+		})
+	}
+	// git has the branch checked out in the project's own checkout, which is no tree to give a conductor
+	t.Run("checked out in the project", func(t *testing.T) {
+		dir := newGitRepo(t)
+		gitCmd(t, dir, "switch", "-q", "-c", "wave/"+key)
+		if wt, _, err := TakeUpWorktree(ctx, dir, key); err == nil {
+			t.Fatalf("took up the project's checkout %s", wt)
+		}
+	})
+}
+
+func TestBranchAhead(t *testing.T) {
+	ctx := context.Background()
+	const branch = "wave/init-3f81c2d4"
+	cases := []struct {
+		name    string
+		arrange func(t *testing.T, dir string)
+		want    bool
+		wantErr bool
+	}{
+		{"no branch", func(*testing.T, string) {}, false, false},
+		{"an empty branch", func(t *testing.T, dir string) { gitCmd(t, dir, "branch", branch) }, false, false},
+		{"commits main lacks", func(t *testing.T, dir string) { gitCmd(t, dir, "branch", branch, templateFeature(t)) }, true, false},
+		{"merged", func(t *testing.T, dir string) {
+			gitCmd(t, dir, "branch", branch, templateFeature(t))
+			gitCmd(t, dir, "merge", "-q", "--no-ff", "-m", "merge", branch)
+		}, false, false},
+		{"git cannot be read", func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, ".git")); err != nil {
+				t.Fatal(err)
+			}
+		}, false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := newGitRepo(t)
+			c.arrange(t, dir)
+			if got, err := BranchAhead(ctx, dir, branch); got != c.want || (err != nil) != c.wantErr {
+				t.Fatalf("BranchAhead = %v, %v; want %v, an error %v", got, err, c.want, c.wantErr)
+			}
+		})
+	}
+}
+
 func TestRemoveWorktreeDirKeepsTheBranch(t *testing.T) {
 	dir := newGitRepo(t)
 	base := templateBase(t)

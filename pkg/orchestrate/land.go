@@ -457,7 +457,7 @@ var removeLandingTree = RemoveRunWorktree
 func removeLandedTree(ctx context.Context, project, runID string) {
 	if err := removeLandingTree(ctx, project, runID); err != nil {
 		log.Printf("run %s landed; removing its landing tree: %v; retrying until its lead lets go of it", runID, err)
-		go retryLandTreeRemoval(project, runID)
+		go retryLandTreeRemoval(project, runID, removeLandingTree)
 	}
 }
 
@@ -501,11 +501,11 @@ var (
 // retryLandTreeRemoval removes a landed run's tree once its lead lets go of it. The land runs as the lead
 // completes, while the tree is still its working directory, and on Windows only the lead's exit frees it. A lead
 // that keeps its session past the retries leaves the tree to SweepWorktreeRoot.
-func retryLandTreeRemoval(project, runID string) {
+func retryLandTreeRemoval(project, runID string, remove func(ctx context.Context, project, key string) error) {
 	var err error
 	for range landTreeRetryAttempts {
 		time.Sleep(landTreeRetryEvery)
-		if err = removeLandingTree(context.Background(), project, runID); err == nil {
+		if err = remove(context.Background(), project, runID); err == nil {
 			return
 		}
 	}

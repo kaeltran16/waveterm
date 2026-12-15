@@ -18,6 +18,7 @@ import (
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
 	"github.com/wavetermdev/waveterm/pkg/memroots"
+	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
@@ -47,6 +48,23 @@ func tabOpCtx(ctx context.Context) (context.Context, context.CancelFunc) {
 // startLock makes one press at a time start an initiative's conductor, its first or the one replacing a closed one,
 // from reading that it has none to recording the new one.
 var startLock sync.Mutex
+
+// branchOps names what is changing an initiative's branch, by its oid: a hand off or a merge. A merge runs for
+// minutes and ends by removing the tree a hand off in between would have given a new conductor.
+var branchOps sync.Map
+
+const (
+	branchOp_Handoff = "a hand off of the initiative is running"
+	branchOp_Merge   = "the initiative's branch is being merged"
+)
+
+// claimBranch takes the initiative's branch for op, or refuses with the op that has it. It never waits.
+func claimBranch(oid, op string) (release func(), err error) {
+	if running, taken := branchOps.LoadOrStore(oid, op); taken {
+		return nil, fmt.Errorf("EC-AUTO-BUSY: %s; try again once it ends", running)
+	}
+	return func() { branchOps.Delete(oid) }, nil
+}
 
 // initiativeProjectPath is the folder of an initiative's project; a var so tests point it at a temp repository.
 var initiativeProjectPath = func(name string) (string, error) {
@@ -302,9 +320,15 @@ func launchConductor(ctx context.Context, oid, workspaceId string) (*wshrpc.Comm
 	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
 }
 
-// handoffAutonomy ends the kickoff: it saves the kickoff file, makes the initiative branch on the branch landing,
-// and puts the initiative in auto with its chunk total as the check-in baseline.
+// handoffAutonomy ends the kickoff: it saves the kickoff file, makes the initiative branch on the branch landing, or
+// takes up the one an earlier hand off left, and puts the initiative in auto with its chunk total as the check-in
+// baseline.
 func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*wshrpc.CommandEffortMutateRtnData, error) {
+	release, err := claimBranch(data.EffortOID, branchOp_Handoff)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	e, err := effortstore.Get(ctx, data.EffortOID)
 	if err != nil {
 		return nil, err
@@ -314,16 +338,18 @@ func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*w
 		return nil, err
 	}
 	var project, branch, tree string
+	var created bool
 	if data.Landing == effortauto.Landing_Branch {
 		if project, err = initiativeProjectPath(e.Project); err != nil {
 			return nil, err
 		}
-		if branch, tree, err = effortauto.CreateBranch(ctx, project, e.OID); err != nil {
+		if branch, tree, created, err = effortauto.CreateBranch(ctx, project, e.OID); err != nil {
 			return nil, err
 		}
 	}
 	undoBranch := func() {
-		if tree == "" {
+		// one it took up holds landed work
+		if !created {
 			return
 		}
 		if rerr := effortauto.RemoveBranch(ctx, project, e.OID); rerr != nil {
@@ -339,6 +365,9 @@ func handoffAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*w
 	rtn, err := applyAutonomy(ctx, e.OID, effortauto.Action_Handoff, facts, func(s *waveobj.Effort) error {
 		s.Autonomy.Kickoff, s.Autonomy.Branch, s.Autonomy.Worktree = path, branch, tree
 		s.Autonomy.Done, s.Autonomy.NotDoing, s.Autonomy.FailedIf = data.Done, data.NotDoing, data.FailedIf
+		if branch != "" {
+			s.KeptBranch = nil
+		}
 		return nil
 	})
 	if err != nil {
@@ -405,15 +434,24 @@ func standingAutonomy(ctx context.Context, data wshrpc.CommandEffortAutoData) (*
 
 // leaveAutonomy makes an autonomous initiative ordinary again, from any state: it drops the record, with the lines
 // owed to the conductor, then closes the conductor's tab. Its workers keep running, and a branch landing's branch
-// and worktree stay on disk.
+// and worktree stay on disk, recorded as KeptBranch unless all its commits are on main.
 func leaveAutonomy(ctx context.Context, oid string) (*wshrpc.CommandEffortMutateRtnData, error) {
+	e, err := effortstore.Get(ctx, oid)
+	if err != nil {
+		return nil, goneAsState(err)
+	}
+	nothingKept := branchOnMain(ctx, e)
 	var conductorORef string
 	var updated *waveobj.Effort
 	// a conductor mid-start records its tab under this lock; dropping the record meanwhile would leave it unrecorded
 	startLock.Lock()
-	err := effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
+	err = effortstore.Update(ctx, oid, func(e *waveobj.Effort) error {
 		if e.Autonomy == nil {
 			return fmt.Errorf("%w: the initiative is not autonomous", effortauto.ErrState)
+		}
+		// a branch handed off since git was read is kept: its work was not looked at
+		if a := e.Autonomy; a.Branch != "" && a.Branch != nothingKept {
+			e.KeptBranch = &waveobj.EffortKeptBranch{Branch: a.Branch, Worktree: a.Worktree, KeptTs: time.Now().UnixMilli(), Merge: a.Merge}
 		}
 		conductorORef, e.Autonomy, updated = e.Autonomy.Conductor, nil, e
 		// only a conductor is woken, so a wake left set would show as pending and never fire
@@ -436,6 +474,29 @@ func leaveAutonomy(ctx context.Context, oid string) (*wshrpc.CommandEffortMutate
 		return nil, fmt.Errorf("the initiative is no longer autonomous, but its conductor's tab stays open: %w", err)
 	}
 	return &wshrpc.CommandEffortMutateRtnData{Effort: updated}, nil
+}
+
+// branchOnMain is the branch of e's conductor when main has all its commits, or when it is gone; "" when main lacks
+// some, git cannot say, or it has none.
+func branchOnMain(ctx context.Context, e *waveobj.Effort) string {
+	if e.Autonomy == nil || e.Autonomy.Branch == "" {
+		return ""
+	}
+	// Arc merged it itself, which needs no git to say
+	if m := e.Autonomy.Merge; m != nil && m.State == orchestrate.LandState_Landed {
+		return e.Autonomy.Branch
+	}
+	project, err := initiativeProjectPath(e.Project)
+	if err == nil {
+		var ahead bool
+		if ahead, err = orchestrate.BranchAhead(ctx, project, e.Autonomy.Branch); err == nil && !ahead {
+			return e.Autonomy.Branch
+		}
+	}
+	if err != nil {
+		log.Printf("effort %s: reading whether main has the commits of %s, so it is recorded as kept: %v", e.OID, e.Autonomy.Branch, err)
+	}
+	return ""
 }
 
 // closeConductorTab closes a "tab:<id>"; a conductor whose tab is already closed ("" or in no workspace) needs nothing.

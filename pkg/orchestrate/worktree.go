@@ -418,18 +418,65 @@ func EnsureRunWorktree(ctx context.Context, projectPath, runID, baseCommit strin
 			log.Printf("worktree %s left behind, checking wave/%s out at a fresh path: %v", wt, runID, err)
 		}
 	}
-	// a registration whose directory is already gone makes the add refuse
-	if _, err := gitLocked(ctx, projectPath, "worktree", "prune"); err != nil {
-		return "", "", false, fmt.Errorf("pruning worktrees: %w", err)
-	}
-	wt, err := claimLaneTreeDir(projectPath, runID)
+	wt, err := checkOutBranch(ctx, projectPath, runID)
 	if err != nil {
-		return "", "", false, fmt.Errorf("checking out worktree from wave/%s: %w", runID, err)
-	}
-	if _, err := addWorktree(ctx, projectPath, wt, "wave/"+runID); err != nil {
-		return "", "", false, fmt.Errorf("checking out worktree from wave/%s: %w", runID, err)
+		return "", "", false, err
 	}
 	return wt, head, true, nil
+}
+
+// checkOutBranch links a new worktree on the existing branch wave/<key>.
+func checkOutBranch(ctx context.Context, projectPath, key string) (string, error) {
+	// a registration whose directory is already gone makes the add refuse
+	if _, err := gitLocked(ctx, projectPath, "worktree", "prune"); err != nil {
+		return "", fmt.Errorf("pruning worktrees: %w", err)
+	}
+	wt, err := claimLaneTreeDir(projectPath, key)
+	if err != nil {
+		return "", fmt.Errorf("checking out worktree from wave/%s: %w", key, err)
+	}
+	if _, err := addWorktree(ctx, projectPath, wt, "wave/"+key); err != nil {
+		return "", fmt.Errorf("checking out worktree from wave/%s: %w", key, err)
+	}
+	return wt, nil
+}
+
+// TakeUpWorktree returns a tree of wave/<key> when that branch exists: the one it is checked out in as it stands,
+// uncommitted changes included, else a new one on the branch. found is false when there is no branch. One checked
+// out in the project's own checkout is an error: that is the human's, not a tree to give away.
+func TakeUpWorktree(ctx context.Context, projectPath, key string) (wt string, found bool, err error) {
+	found, err = gitAsk(ctx, projectPath, "show-ref", "--verify", "-q", "refs/heads/wave/"+key)
+	if err != nil {
+		return "", false, fmt.Errorf("looking for wave/%s: %w", key, err)
+	}
+	if !found {
+		return "", false, nil
+	}
+	wt = laneTree(ctx, projectPath, key)
+	// only a linked tree's .git is a file
+	if fi, serr := os.Lstat(filepath.Join(wt, ".git")); serr == nil && fi.Mode().IsRegular() && worktreeOnBranch(ctx, wt, key) {
+		return wt, true, nil
+	}
+	if wt, err = checkOutBranch(ctx, projectPath, key); err != nil {
+		return "", false, err
+	}
+	return wt, true, nil
+}
+
+// BranchAhead reports whether branch has commits the project's default branch lacks. A branch that does not exist
+// has none.
+func BranchAhead(ctx context.Context, projectPath, branch string) (bool, error) {
+	ref := "refs/heads/" + branch
+	exists, err := gitAsk(ctx, projectPath, "show-ref", "--verify", "-q", ref)
+	if err != nil || !exists {
+		return false, err
+	}
+	base, err := InitiativeBase(ctx, projectPath)
+	if err != nil {
+		return false, err
+	}
+	lacks, err := git(ctx, projectPath, "rev-list", "-n", "1", "refs/heads/"+base+".."+ref)
+	return lacks != "", err
 }
 
 // checkLandingTree refuses a run whose landing tree is no longer its wave/<runId> checkout. git run in a

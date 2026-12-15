@@ -374,8 +374,14 @@ describe("initiativeOverview: header", () => {
         expect(initiativeOverview(input(e, { runs, agents })).live).toBe(live);
     });
 
-    it("falls back to the project for the branch", () => {
-        expect(initiativeOverview(input(effort([chunk("A", "active")]))).branch).toBe("waveterm");
+    const keptbranch: EffortKeptBranch = { branch: "arc/kept", keptts: NOW };
+    it.each<[string, Partial<Effort>, string]>([
+        ["the conductor's branch", { autonomy: { state: "auto", branch: "arc/live" }, keptbranch }, "arc/live"],
+        ["the kept branch of a manual initiative", { autonomy: undefined, keptbranch }, "arc/kept"],
+        ["the kept branch beside a conductor on main", { keptbranch }, "arc/kept"],
+        ["the project with neither", {}, "waveterm"],
+    ])("names %s", (_name, over, want) => {
+        expect(initiativeOverview(input(effort([chunk("A", "active")], {}, over))).branch).toBe(want);
     });
 });
 

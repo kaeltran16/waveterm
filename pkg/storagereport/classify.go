@@ -20,7 +20,7 @@ func runFinished(status string) bool {
 }
 
 // initiativeLive: the item is an autonomous initiative's tree or branch, which its conductor's runs build on until
-// the initiative is done
+// the initiative is done, or one an initiative keeps because its work is not on main
 func initiativeLive(item *wshrpc.StorageItem) bool {
 	return item.EffortState != "" && item.EffortState != waveobj.EffortAuto_Done
 }
