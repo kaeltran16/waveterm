@@ -1156,7 +1156,7 @@ export default function (_kit) {
                     );
                 };
                 const ASK = `${RV}?.querySelector("[data-rendered-ask]")`;
-                await step("rendered: Asking — the card sits in the column under Needs your input; 2 answers it; a typed line would answer it, so Send stays live and names what it answers", async () => {
+                await step("rendered: Asking — the card sits in the column under Needs your input; 1 marks it, the hint says Enter sends, and Enter answers it; a typed line would answer it, so Send stays live and names what it answers", async () => {
                     const patched = await raiseAsk([ASK_QUESTION]);
                     await wait(`${ASK} != null`);
                     const card = await h.ev(`(() => {
@@ -1199,14 +1199,18 @@ export default function (_kit) {
                         return true;`
                     );
                     let answered;
+                    const askHint = `flat(${ASK}?.querySelector("[data-ask-hint]"))`;
                     try {
-                        await pressOnSurface(h, "2");
-                        const picked = await wait(`${ASK}?.querySelector('[data-ask-option="1"][data-picked]') != null`, 2000);
+                        const hintBefore = await h.ev(`(() => { ${flatJs} return ${askHint}; })()`);
+                        await pressOnSurface(h, "1");
+                        const picked = await wait(`${ASK}?.querySelector('[data-ask-option="0"][data-picked]') != null`, 2000);
+                        const hintMarked = await h.ev(`(() => { ${flatJs} return ${askHint}; })()`);
+                        const sentByDigit = await h.ev(`(window.__renderedAnswer?.calls.length ?? 0)`);
                         await pressOnSurface(h, "Enter");
                         await wait(`(window.__renderedAnswer?.calls.length ?? 0) > 0`, 3000);
                         answered = await h.ev(`(() => {
                             ${flatJs}
-                            return { picked: ${picked}, calls: window.__renderedAnswer?.calls ?? [], text: flat(${ASK}) };
+                            return { picked: ${picked}, hintBefore: ${JSON.stringify(hintBefore)}, hintMarked: ${JSON.stringify(hintMarked)}, sentByDigit: ${sentByDigit}, calls: window.__renderedAnswer?.calls ?? [], text: flat(${ASK}) };
                         })()`);
                     } finally {
                         await agentPage(
@@ -1231,9 +1235,13 @@ export default function (_kit) {
                         box.sendDisabled === false &&
                         box.notice === "" &&
                         box.answers === "Answers Claude's question" &&
+                        // the digit only marks: the hint names the Enter that sends, before the mark and after it
+                        /Enter to send/.test(answered.hintBefore) &&
+                        answered.hintMarked === "press Enter to send" &&
+                        answered.sentByDigit === 0 &&
                         answered.picked &&
                         answered.calls.length === 1 &&
-                        sent === JSON.stringify([{ selectedindexes: [1] }]) &&
+                        sent === JSON.stringify([{ selectedindexes: [0] }]) &&
                         answered.text.includes("Answered");
                     return [ok, { patched, card, box, answered }];
                 });
@@ -1304,14 +1312,20 @@ export default function (_kit) {
                     })()`);
                     await showCard("[data-rendered-ask]");
                     await h.shot(SHOT(9, "multi-question"));
+                    // the open first tab: a digit there marks, and it is the last open one, so Enter then sends
+                    await h.ev(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.click()`);
+                    await wait(`${ASK}?.querySelectorAll('[role="tab"]')[0]?.getAttribute("aria-selected") === "true"`);
+                    const openHint = await h.ev(`(() => { ${flatJs} return flat(${ASK}?.querySelector("[data-ask-hint]")); })()`);
                     const ok =
                         patched &&
                         JSON.stringify(seen.tabs.map((t) => t.label)) === JSON.stringify(MULTI_QUESTIONS.map((q) => q.header)) &&
                         seen.tabs[1]?.selected === "true" &&
                         seen.boxes === MULTI_QUESTIONS[1].options.length &&
                         seen.checked === 2 &&
-                        seen.hint.startsWith("1/2 answered");
-                    return [ok, { patched, ...seen }];
+                        // the marked tab is active and the other is open, so Enter goes there rather than sending
+                        seen.hint === "1/2 answered · Enter goes to the next open question" &&
+                        openHint === `1/2 answered · press 1–${MULTI_QUESTIONS[0].options.length} to mark, then Enter to send`;
+                    return [ok, { patched, ...seen, openHint }];
                 });
 
                 await step("rendered: MultiQuestion — a line typed in the box answers the active tab and, the other answered, sends both", async () => {

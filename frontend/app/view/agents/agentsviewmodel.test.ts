@@ -1131,30 +1131,116 @@ describe("deriveTerminalVMs", () => {
 });
 
 describe("answerHint", () => {
-    const q = (multiSelect = false): AgentAskQuestion => ({
+    const q = (multiSelect = false, options = 2): AgentAskQuestion => ({
         question: "Q?",
-        options: [{ label: "a" }, { label: "b" }],
+        options: Array.from({ length: options }, (_, i) => ({ label: `o${i}` })),
         multiSelect,
     });
-    it("empty when no questions", () => {
-        expect(answerHint([], {}, true)).toBe("");
-    });
-    it("single single-select, numbered: prompts 1–N or click, N the option count up to 9", () => {
-        expect(answerHint([q()], {}, true)).toBe("Press 1–2 or click to answer");
-        const twelve = { question: "Q?", options: Array.from({ length: 12 }, (_, i) => ({ label: `o${i}` })) };
-        expect(answerHint([twelve], {}, true)).toBe("Press 1–9 or click to answer");
-    });
-    it("single single-select, not numbered: prompts click only", () => {
-        expect(answerHint([q()], {}, false)).toBe("Click to answer");
-    });
-    it("single multi-select: press Enter to submit", () => {
-        expect(answerHint([q(true)], {}, true)).toBe("press Enter to submit");
-    });
-    it("multi question single-select: shows answered progress", () => {
-        expect(answerHint([q(), q()], { 0: new Set([1]) }, true)).toBe("1/2 answered");
-    });
-    it("multi question with a multi-select: progress + Enter", () => {
-        expect(answerHint([q(), q(true)], { 0: new Set([0]) }, true)).toBe("1/2 answered · press Enter to submit");
+    const one = new Set([0]);
+    // a digit marks and Enter sends, so the hint must name the Enter; a click on a single-select option still sends
+    type Row = [string, AgentAskQuestion[], Record<number, Set<number>>, Record<number, string>, boolean, number, string];
+    it.each<Row>([
+        ["no questions", [], {}, {}, true, 0, ""],
+        [
+            "one question, nothing marked",
+            [q()],
+            {},
+            {},
+            true,
+            0,
+            "Press 1–2 to mark, then Enter to send, or click to answer",
+        ],
+        [
+            "one question, more than nine options names 9",
+            [q(false, 12)],
+            {},
+            {},
+            true,
+            0,
+            "Press 1–9 to mark, then Enter to send, or click to answer",
+        ],
+        [
+            "one question, one option names 1",
+            [q(false, 1)],
+            {},
+            {},
+            true,
+            0,
+            "Press 1 to mark, then Enter to send, or click to answer",
+        ],
+        ["one question, not numbered", [q()], {}, {}, false, 0, "Click to answer"],
+        ["one multi-select, nothing marked", [q(true)], {}, {}, true, 0, "Press 1–2 to mark, then Enter to send"],
+        ["one multi-select, not numbered", [q(true)], {}, {}, false, 0, "Click to mark, then Enter to send"],
+        ["one question, an option marked", [q()], { 0: one }, {}, true, 0, "press Enter to send"],
+        ["one question, an own answer typed", [q()], {}, { 0: "my own answer" }, true, 0, "press Enter to send"],
+        [
+            "one question, whitespace is no answer",
+            [q()],
+            {},
+            { 0: "   " },
+            true,
+            0,
+            "Press 1–2 to mark, then Enter to send, or click to answer",
+        ],
+        ["several, none answered, active open", [q(), q(false, 3)], {}, {}, true, 1, "0/2 answered · press 1–3 to mark"],
+        ["several, none answered, not numbered", [q(), q()], {}, {}, false, 0, "0/2 answered · click to mark"],
+        [
+            "several, part answered, active open: a digit marks, Enter does not send yet",
+            [q(), q(), q()],
+            { 0: one },
+            {},
+            true,
+            1,
+            "1/3 answered · press 1–2 to mark",
+        ],
+        [
+            "several, part answered, active open is the last open one: Enter sends",
+            [q(), q()],
+            { 0: one },
+            {},
+            true,
+            1,
+            "1/2 answered · press 1–2 to mark, then Enter to send",
+        ],
+        [
+            "several, part answered, active answered: Enter goes on, it does not send",
+            [q(), q(), q()],
+            { 0: one },
+            {},
+            true,
+            0,
+            "1/3 answered · Enter goes to the next open question",
+        ],
+        [
+            "several, part answered by typed text, active answered",
+            [q(), q()],
+            {},
+            { 0: "my own answer" },
+            true,
+            0,
+            "1/2 answered · Enter goes to the next open question",
+        ],
+        [
+            "several, a multi-select marked and active, another open",
+            [q(), q(true)],
+            { 1: one },
+            {},
+            true,
+            1,
+            "1/2 answered · Enter goes to the next open question",
+        ],
+        ["several, all answered", [q(), q()], { 0: one, 1: one }, {}, true, 0, "2/2 answered · press Enter to send"],
+        [
+            "several, all answered mixing a mark and text",
+            [q(), q()],
+            { 0: one },
+            { 1: "typed" },
+            true,
+            1,
+            "2/2 answered · press Enter to send",
+        ],
+    ])("%s", (_name, questions, selections, texts, numbered, active, hint) => {
+        expect(answerHint(questions, selections, numbered, texts, active)).toBe(hint);
     });
 });
 
@@ -1170,31 +1256,6 @@ describe("nextUnansweredQuestion", () => {
         expect(nextUnansweredQuestion(qs, { 1: new Set([0]) }, {}, 0)).toBe(-1);
         expect(nextUnansweredQuestion(qs, {}, { 1: "my own answer" }, 0)).toBe(-1);
         expect(nextUnansweredQuestion(qs, {}, { 1: "   " }, 0)).toBe(1);
-    });
-});
-
-describe("answerHint with typed text", () => {
-    const one = [{ question: "a", options: [{ label: "x" }] }] as AgentAskQuestion[];
-    const two = [
-        { question: "a", options: [{ label: "x" }] },
-        { question: "b", options: [{ label: "y" }] },
-    ] as AgentAskQuestion[];
-    it("counts a question answered by typed text, and says Enter sends when any question has text", () => {
-        expect(answerHint(two, {}, true, { 0: "my own answer" })).toBe("1/2 answered · press Enter to send");
-    });
-    it("counts nothing answered when no question has a selection or text", () => {
-        expect(answerHint(two, {}, true)).toBe("0/2 answered");
-    });
-    it("counts every question with a selection", () => {
-        expect(answerHint(two, { 0: new Set([0]), 1: new Set([0]) }, true)).toBe("2/2 answered");
-    });
-    it("does not count whitespace-only text as an answer or as typed", () => {
-        expect(answerHint(one, {}, true, { 0: "   " })).toBe("Press 1 or click to answer");
-        expect(answerHint(two, {}, true, { 0: "   " })).toBe("0/2 answered");
-    });
-    it("says Enter sends once an answer is typed", () => {
-        expect(answerHint(one, {}, true, { 0: "my own answer" })).toBe("press Enter to send");
-        expect(answerHint(one, {}, true, {})).toBe("Press 1 or click to answer");
     });
 });
 
