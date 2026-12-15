@@ -4,7 +4,9 @@
 package wshserver
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -78,6 +80,7 @@ func TestARefusedStartIsRecordedForTheConductorAlone(t *testing.T) {
 	const (
 		byConductor, byWorker, byAgent, byUser = "the conductor", "its worker", "an ordinary agent", "the user"
 		aWorker, aQuickRun, aGoalRun           = "a worker", "a quick run", "a goal run"
+		itsStopped, anothersStopped            = "its stopped worker with a message", "another's stopped worker with a message"
 		cpu, memory                            = memgate.ResourceCPU, memgate.ResourceMemory
 		worker, lead                           = memgate.RoleWorker, memgate.RoleLead
 	)
@@ -86,44 +89,70 @@ func TestARefusedStartIsRecordedForTheConductorAlone(t *testing.T) {
 		short     string // "" = the gate admits it
 		had       string // the role an earlier refusal waits for
 		want      string // the role waited for after, "" = no wait
+		state     string // the initiative's state, "" = auto
+		broken    bool   // the gate admits it and its process does not start
 	}{
-		{byConductor, aWorker, cpu, "", worker},
-		{byConductor, aWorker, memory, "", worker},
-		{byConductor, aQuickRun, cpu, "", worker},
-		{byConductor, aQuickRun, memory, "", worker},
-		{byConductor, aGoalRun, memory, "", lead},
-		{byWorker, aQuickRun, memory, "", ""},
-		{byWorker, aWorker, cpu, "", ""},
-		{byAgent, aWorker, memory, "", ""},
-		{byAgent, aQuickRun, cpu, "", ""},
-		{byUser, aQuickRun, memory, "", ""},
-		{byConductor, aWorker, "", worker, ""},
-		{byConductor, aQuickRun, "", worker, ""},
-		{byConductor, aGoalRun, "", worker, worker},
-		{byWorker, aQuickRun, "", worker, worker},
+		{by: byConductor, start: aWorker, short: cpu, want: worker},
+		{by: byConductor, start: aWorker, short: memory, want: worker},
+		{by: byConductor, start: aQuickRun, short: cpu, want: worker},
+		{by: byConductor, start: aQuickRun, short: memory, want: worker},
+		{by: byConductor, start: aGoalRun, short: memory, want: lead},
+		{by: byWorker, start: aQuickRun, short: memory},
+		{by: byWorker, start: aWorker, short: cpu},
+		{by: byAgent, start: aWorker, short: memory},
+		{by: byAgent, start: aQuickRun, short: cpu},
+		{by: byUser, start: aQuickRun, short: memory},
+		{by: byConductor, start: aWorker, had: worker},
+		{by: byConductor, start: aQuickRun, had: worker},
+		{by: byConductor, start: aGoalRun, had: worker, want: worker},
+		{by: byWorker, start: aQuickRun, had: worker, want: worker},
+		{by: byConductor, start: itsStopped, short: cpu, want: worker},
+		{by: byConductor, start: itsStopped, short: memory, want: worker},
+		{by: byConductor, start: itsStopped, short: memory, want: worker, state: waveobj.EffortAuto_Paused},
+		{by: byConductor, start: itsStopped, short: memory, state: waveobj.EffortAuto_Stopped},
+		{by: byConductor, start: itsStopped, had: worker},
+		{by: byConductor, start: itsStopped, had: lead, want: lead},
+		{by: byConductor, start: itsStopped, broken: true},
+		{by: byConductor, start: itsStopped, broken: true, had: worker, want: worker},
+		{by: byConductor, start: anothersStopped, short: cpu},
+		{by: byWorker, start: itsStopped, short: cpu},
+		{by: byWorker, start: itsStopped, short: memory},
+		{by: byWorker, start: itsStopped, had: worker, want: worker},
+		{by: byUser, start: itsStopped, short: cpu},
+		{by: byUser, start: itsStopped, short: memory},
+		{by: byUser, start: itsStopped, had: worker, want: worker},
 	} {
-		name := strings.Join([]string{tc.by, "starts", tc.start, "short on", tc.short, "waiting for", tc.had}, " ")
+		name := strings.Join([]string{tc.by, "starts", tc.start, "short on", tc.short, "waiting for", tc.had, tc.state}, " ")
+		if tc.broken {
+			name += " broken"
+		}
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			t.Cleanup(memgate.SetStoreDirForTest(t.TempDir()))
-			t.Cleanup(agentworker.SetStartForTest(func(context.Context, string, string) error { return nil }))
+			t.Cleanup(agentworker.SetStartForTest(func(context.Context, string, string) error {
+				if tc.broken {
+					return errors.New("no terminal")
+				}
+				return nil
+			}))
 			stubRunServer(t, "pi", nil)
 			ws := newLaunchWorkspace(t)
 			ch := designChannel(t, "gate-wait")
 			project := orchestrate.MemProjectKey(ch.ProjectPath)
-			e := autoEffort(t, waveobj.EffortAutonomy{State: waveobj.EffortAuto_Auto}, 1)
+			e := autoEffort(t, waveobj.EffortAutonomy{State: cmp.Or(tc.state, waveobj.EffortAuto_Auto)}, 1)
 			tab := func(meta waveobj.MetaMapType) (tabId, blockId string) {
 				meta["session:agent"] = "pi"
 				tabId, blockId, err := jarvis.OpenAgentTab(ctx, jarvis.AgentTabSpec{WorkspaceId: ws.OID, TabName: "agent", TabMeta: meta,
-					BlockMeta: waveobj.MetaMapType{waveobj.MetaKey_View: "term", waveobj.MetaKey_Controller: "cmd", waveobj.MetaKey_CmdCwd: ch.ProjectPath}})
+					BlockMeta: waveobj.MetaMapType{waveobj.MetaKey_View: "term", waveobj.MetaKey_Controller: "cmd", waveobj.MetaKey_CmdCwd: ch.ProjectPath,
+						agentworker.MetaSessionId: "s1", "agent:baseargs": []string{}}})
 				if err != nil {
 					t.Fatal(err)
 				}
 				return tabId, blockId
 			}
-			conductorTab, block := tab(waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + e.OID})
+			sender, block := tab(waveobj.MetaMapType{waveobj.MetaKey_SessionConductor: "effort:" + e.OID})
 			if err := effortstore.Update(ctx, e.OID, func(s *waveobj.Effort) error {
-				s.Autonomy.Conductor = "tab:" + conductorTab
+				s.Autonomy.Conductor = "tab:" + sender
 				if tc.had != "" {
 					s.Autonomy.GateWait = &waveobj.EffortGateWait{Resource: cpu, Project: project, Role: tc.had, Ts: 1}
 				}
@@ -133,20 +162,30 @@ func TestARefusedStartIsRecordedForTheConductorAlone(t *testing.T) {
 			}
 			switch tc.by {
 			case byWorker:
-				_, block = tab(waveobj.MetaMapType{agentworker.MetaParentTab: conductorTab})
+				sender, block = tab(waveobj.MetaMapType{agentworker.MetaParentTab: sender})
 			case byAgent:
 				_, block = tab(waveobj.MetaMapType{})
 			case byUser:
 				block = ""
 			}
+			parent := sender
+			if tc.start == anothersStopped {
+				parent, _ = tab(waveobj.MetaMapType{agentworker.MetaParentTab: sender})
+			}
+			stoppedTab, stoppedBlock := tab(waveobj.MetaMapType{agentworker.MetaParentTab: parent})
 			if tc.short != "" {
 				shortOn(t, tc.short)
 			}
 
 			var err error
-			if tc.start == aWorker {
+			switch {
+			case tc.start == aWorker:
 				_, err = (&WshServer{}).AgentsStartCommand(ctx, wshrpc.CommandAgentsStartData{FromORef: "block:" + block, Prompt: "task"})
-			} else {
+			case tc.by == byUser && tc.start == itsStopped:
+				err = (&WshServer{}).AgentPromptCommand(ctx, wshrpc.CommandAgentPromptData{BlockId: stoppedBlock, Text: "go on", Person: true})
+			case tc.start == itsStopped || tc.start == anothersStopped:
+				_, err = (&WshServer{}).AgentsSendCommand(ctx, wshrpc.CommandAgentsSendData{FromORef: "block:" + block, Tab: stoppedTab, Text: "go on"})
+			default:
 				data := wshrpc.CommandCreateRunData{ChannelId: ch.OID, WorkspaceId: ws.OID, Goal: "a chunk", Runtime: "pi", Mode: jarvis.RunMode_Quick, OriginBlockId: block}
 				if tc.start == aGoalRun {
 					data.Mode = jarvis.RunMode_Orchestrator
@@ -157,7 +196,10 @@ func TestARefusedStartIsRecordedForTheConductorAlone(t *testing.T) {
 				_, err = (&WshServer{}).CreateRunCommand(ctx, data)
 			}
 			refusal := map[string]string{cpu: "cpu is busy", memory: "memory is short"}[tc.short]
-			if (err != nil) != (tc.short != "") || (err != nil && !strings.Contains(err.Error(), refusal)) {
+			if tc.broken {
+				refusal = "no terminal"
+			}
+			if (err != nil) != (refusal != "") || (err != nil && !strings.Contains(err.Error(), refusal)) {
 				t.Fatalf("err = %v, want %q", err, refusal)
 			}
 			w := mustEffort(t, e.OID).Autonomy.GateWait
