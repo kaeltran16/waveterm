@@ -36,6 +36,14 @@ the agent exiting.
    `session:brainstorm`. One unreadable read is taken for an agent mid-write; the second in a row
    shows "Arc could not read the latest brainstorm.json" over the last good contents.
 
+**A conductor's kickoff also attaches at its turn's end.** The hook sees only a write, so a conductor that
+asks again about a kickoff file it wrote in an earlier session would show no form. When a conductor's turn
+ends while its initiative is in `kickoff`, the server (`attachKickoffForm` in `pkg/conductor/kickoffform.go`)
+looks through `.superpowers/brainstorm/*/brainstorm.json` under the session's directory for files whose
+`kickoff.effort` is the initiative and sets `session:brainstorm` to the newest. The poller attaches it from
+that meta, as after a restart. A session's start is not a turn's end, and a file that does not parse is tried
+again at the next one.
+
 **Agents a run starts are left out.** `pkg/jarvis` sets `ARC_RUN_AGENT=1` in the environment of every
 agent an Arc run launches (`jarvis.RunAgentEnv`). The session-start context hook adds nothing for them,
 and the skill tells them not to use it: a lead routes every question through AskUserQuestion or
