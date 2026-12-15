@@ -6,6 +6,7 @@
 
 import { PaneReveal } from "@/app/element/panereveal";
 import { TickNumber } from "@/app/element/ticknumber";
+import { datedChars } from "@/app/view/agents/sessionstime";
 import { cn } from "@/util/util";
 import { atom, useSetAtom, type PrimitiveAtom } from "jotai";
 import { Check, Flag, ScrollText, Workflow, type LucideIcon } from "lucide-react";
@@ -155,16 +156,19 @@ export function BehindHistory({
     const noMatch =
         filtering && rows.since.length + rows.earlierToday.length + rows.days.flatMap((d) => d.lines).length === 0;
     // a burst of moves shares a minute: the clock prints once, on its first row
-    const list = (lines: BriefLine[]) =>
-        lines.map((l, i) => (
+    const list = (lines: BriefLine[]) => {
+        const dated = datedChars(lines.map((l) => l.age));
+        return lines.map((l, i) => (
             <HistoryRow
                 key={l.id}
                 line={l}
+                dated={dated}
                 clock={i > 0 && lines[i - 1].age === l.age ? "" : l.age}
                 focused={cursor === l.id}
                 onOpen={onOpen}
             />
         ));
+    };
     return (
         <div
             role="region"
@@ -283,12 +287,15 @@ function Outcome({ outcome, className }: { outcome: Exclude<HistoryOutcome, null
 function HistoryRow({
     line,
     clock,
+    dated,
     focused,
     onOpen,
 }: {
     line: BriefLine;
     // "" when the row above printed the same minute
     clock: string;
+    // the characters the list's times need once one carries its date, null when all are today's
+    dated: number | null;
     focused: boolean;
     onOpen: OpenLine;
 }) {
@@ -303,14 +310,21 @@ function HistoryRow({
             title={tip}
             onClick={opens ? (e) => onOpen(line.target, e) : undefined}
             className={cn(
-                "grid flex-none grid-cols-[40px_minmax(0,1fr)_auto] items-start gap-x-2.5 rounded-[9px] border-b border-edge-faint px-[11px] pb-[9px] pt-2 hover:bg-surface-hover",
+                "grid flex-none items-start gap-x-2.5 rounded-[9px] border-b border-edge-faint px-[11px] pb-[9px] pt-2 hover:bg-surface-hover",
                 // under 420px the outcome column goes and the outcome leads the meta line, so the title keeps its width
-                "@max-[420px]/history:grid-cols-[34px_minmax(0,1fr)]",
+                dated == null
+                    ? "grid-cols-[40px_minmax(0,1fr)_auto] @max-[420px]/history:grid-cols-[34px_minmax(0,1fr)]"
+                    : "grid-cols-[auto_minmax(0,1fr)_auto] @max-[420px]/history:grid-cols-[auto_minmax(0,1fr)]",
                 opens ? "cursor-pointer" : "cursor-default",
                 focused && CURSOR_RING
             )}
         >
-            <span className="pt-0.5 font-mono text-[11px] text-muted">{clock}</span>
+            <span
+                style={dated != null ? { width: `${dated}ch` } : undefined}
+                className="pt-0.5 font-mono text-[11px] whitespace-nowrap text-muted"
+            >
+                {clock}
+            </span>
             <span className="flex min-w-0 flex-col gap-[3px]">
                 <span className="flex min-w-0 items-center gap-[7px]">
                     <Icon size={14} strokeWidth={1.8} className="flex-none text-ink-mid" aria-label={mark} />

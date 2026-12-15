@@ -20,6 +20,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/agentsessions"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wcore"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
@@ -632,7 +633,7 @@ func docDiff(ctx context.Context, oldText, newText, name string) (string, error)
 		}
 	}
 	// relative paths keep the temp dir out of the headers
-	cmd := exec.CommandContext(ctx, "git", "diff", "--no-index", "--no-color", "--no-ext-diff", "round1/"+name, "round2/"+name)
+	cmd := gitexe.Command(ctx, "diff", "--no-index", "--no-color", "--no-ext-diff", "round1/"+name, "round2/"+name)
 	cmd.Dir, cmd.WaitDelay = dir, gitWaitDelay
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

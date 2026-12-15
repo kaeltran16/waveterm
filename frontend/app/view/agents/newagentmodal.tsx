@@ -179,6 +179,11 @@ export function NewAgentModal({ model }: { model: AgentsViewModel }) {
         }
     }, [open, selectedProject]);
     const pickRuntime = (r: Runtime) => {
+        // re-picking the ticked runtime must not reset the command the user typed
+        if (r === runtime) {
+            setFlagMenuOpen(false);
+            return;
+        }
         setRuntime(r);
         setStartup(runtimeStartupCommand(r));
         setFlagMenuOpen(false);

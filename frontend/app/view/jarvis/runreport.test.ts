@@ -106,6 +106,37 @@ describe("parseRunReport", () => {
         expect(r?.lead).toBe("lead line");
         expect(r?.sections[0].items.map((i) => i.text)).toEqual(["real"]);
     });
+    it.each([
+        [
+            "the lead's plain report: a label, its tasks, decisions and an open issue",
+            [
+                "Tasks:",
+                "- t-1: per-host counters",
+                "- t-2: stats page",
+                "- t-3: dedupe",
+                "- t-4: docs",
+                "- t-5: cleanup",
+                "",
+                "Decisions: skipped the retry of t-4, its failure was on the base.",
+                "Open issues: the stats page has no empty state.",
+            ].join("\n"),
+        ],
+        ["a second line before the first heading", "lead\nmore\n## Landed\n- a"],
+        ["a list before the first heading", "- a\n## Landed\n- b"],
+        ["text under a heading", "## Landed\nAll of it.\n- a"],
+        ["text after a section's list", "## Landed\n- a\n\nAnd one more thing."],
+        ["indented text with no item above it", "## Landed\n  All of it."],
+        ["a table", "## Landed\n| a | b |\n|---|---|\n| 1 | 2 |"],
+        ["a numbered list", "## Landed\n1. a\n2. b"],
+        ["another bullet marker", "## Landed\n* a"],
+        ["a nested list", "## Landed\n- a\n  - b"],
+        ["a deeper heading", "## Landed\n### Backend\n- a"],
+        ["a second title", "# One\n## Landed\n- a\n# Two"],
+        ["a code block", "## Landed\n- a\n```\n- b\n```"],
+        ["a code block inside an item", "## Landed\n- a\n  ```sh\n  ls\n  ```"],
+    ])("has no sections when a line fits none: %s", (_, md) => {
+        expect(parseRunReport(md).sections).toBeNull();
+    });
     it("a blank report is no report", () => {
         expect(parseRunReport("  \n")).toBeNull();
         expect(parseRunReport("# only a title").sections).toEqual([]);

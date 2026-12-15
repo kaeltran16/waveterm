@@ -99,6 +99,13 @@ describe("conductorReport", () => {
         });
     });
 
+    it("dates a finish read on a later day", () => {
+        const now = new Date(2026, 11, 9, 8, 0).getTime();
+        expect(conductorReport({ effort: effort(data()), map: OK, now })!.header.meta).toBe(
+            "Finished Dec 8 11:41 · 47m"
+        );
+    });
+
     // the waiting card draws the same cases (pkg/jarvis attentioninitiative_test.go) and must agree on the counts
     const STOPPED = { stoppedts: FINISH - MIN };
     it.each<[string, string[], Partial<EffortAutonomy>, string, string, string]>([

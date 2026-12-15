@@ -599,7 +599,7 @@ export function AnswerBar({
 
     if (card) {
         const idx = Math.max(0, Math.min(activeQuestion ?? 0, questions.length - 1));
-        const hint = answerHint(questions, selections, !!numbered, texts ?? {});
+        const hint = answerHint(questions, selections, !!numbered, texts ?? {}, idx);
         return frame(
             <>
                 {questions.length > 1 ? (
@@ -687,7 +687,7 @@ export function AnswerBar({
     }
 
     const idx = Math.max(0, Math.min(activeQuestion ?? 0, questions.length - 1));
-    const hint = answerHint(questions, selections, !!numbered, texts ?? {});
+    const hint = answerHint(questions, selections, !!numbered, texts ?? {}, idx);
     return frame(
         <>
             {dismissControl}

@@ -32,6 +32,7 @@ import {
     type WorkingRow,
 } from "./conductortabmodel";
 import { OnScreenContext } from "./railgit";
+import { datedChars } from "./sessionstime";
 import { openWorkRef } from "./workrefnav";
 import type { WorkspaceTab } from "./workspacemodel";
 import { cardKey, ReportCard, useOverview, WaitCardView } from "./workspaceoverview";
@@ -423,6 +424,7 @@ function feedKeys(rows: FeedRow[]): string[] {
 function Feed({ feed, actions }: { feed: ConductorFeed; actions: Actions }) {
     const keys = feedKeys(feed.rows);
     const swap = useOffscreenSwapKey(keys.join("|"));
+    const dated = datedChars(feed.rows.map((r) => r.clock));
     return (
         <section aria-label="Since you looked" data-conductor-section="feed" className="flex flex-none flex-col">
             <div className={SECTION_HEAD}>
@@ -446,9 +448,19 @@ function Feed({ feed, actions }: { feed: ConductorFeed; actions: Actions }) {
                             initial="initial"
                             animate="animate"
                             exit="exit"
-                            className="grid grid-cols-[40px_12px_minmax(0,1fr)_auto] gap-x-[10px] px-2 py-[7px]"
+                            className={cn(
+                                "grid gap-x-[10px] px-2 py-[7px]",
+                                dated == null
+                                    ? "grid-cols-[40px_12px_minmax(0,1fr)_auto]"
+                                    : "grid-cols-[auto_12px_minmax(0,1fr)_auto]"
+                            )}
                         >
-                            <span className="pt-[2px] font-mono text-[10.5px] text-muted">{r.clock}</span>
+                            <span
+                                style={dated != null ? { width: `${dated}ch` } : undefined}
+                                className="pt-[2px] font-mono text-[10.5px] whitespace-nowrap text-muted"
+                            >
+                                {r.clock}
+                            </span>
                             <span className="pt-[5px]">
                                 <span aria-hidden className={cn("block h-2 w-2 rounded-full", FEED_DOT[r.tone])} />
                             </span>

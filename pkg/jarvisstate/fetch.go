@@ -58,6 +58,25 @@ func SetFetchSeamsForTest(s fetchSeams) func() {
 	return func() { defaultSeams = old }
 }
 
+// underProject is runs as the ledger files them: under their channel's project path. A run's own path can be an engine
+// tree (an initiative's), which names no project and is removed when it lands. The shared runs are left as they are, so
+// only a run whose path differs is copied.
+func underProject(runs []*waveobj.Run, projectPath string) []*waveobj.Run {
+	if projectPath == "" {
+		return runs
+	}
+	out := make([]*waveobj.Run, len(runs))
+	for i, r := range runs {
+		if r.ProjectPath != projectPath {
+			filed := *r
+			filed.ProjectPath = projectPath
+			r = &filed
+		}
+		out[i] = r
+	}
+	return out
+}
+
 // FetchWorkState fetches every ledger leg and derives the per-project work state. Each leg's read
 // failure degrades that leg to empty and is reported in Sources — the "never ran vs ran and found
 // nothing" discipline applied to the ledger; a leg failure never fails the whole query.
@@ -78,7 +97,7 @@ func FetchWorkState(ctx context.Context, projectFilter string, sinceMs int64) (w
 				continue
 			}
 			runsByChannel[ch.OID] = cr
-			runs = append(runs, cr...)
+			runs = append(runs, underProject(cr, ch.ProjectPath)...)
 		}
 	}
 	st.Sources.Runs = runsHealthy

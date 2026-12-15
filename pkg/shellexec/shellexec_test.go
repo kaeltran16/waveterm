@@ -6,8 +6,11 @@ package shellexec
 import (
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/wavetermdev/waveterm/pkg/util/shellutil"
 )
 
 func TestEnsureWshOnPath(t *testing.T) {
@@ -54,6 +57,25 @@ func TestEnsureWshOnPath(t *testing.T) {
 		ensureWshOnPath(ecmd)
 		if got := getPath(ecmd.Env); got != bin {
 			t.Fatalf("PATH = %q, want %q", got, bin)
+		}
+	})
+
+	t.Run("reaches the PATH a block sets over Path", func(t *testing.T) {
+		if runtime.GOOS != "windows" {
+			t.Skip("Path and PATH are one variable only on Windows")
+		}
+		ecmd := &exec.Cmd{Env: []string{"WAVETERM_WSHBINDIR=" + bin, "Path=/usr/bin"}}
+		shellutil.UpdateCmdEnv(ecmd, map[string]string{"PATH": "/block/bin"})
+		ensureWshOnPath(ecmd)
+		// of two entries with one name, a process gets the last
+		var seen string
+		for _, kv := range ecmd.Env {
+			if name, val, _ := strings.Cut(kv, "="); strings.EqualFold(name, "PATH") {
+				seen = val
+			}
+		}
+		if want := bin + sep + "/block/bin"; seen != want {
+			t.Fatalf("PATH = %q, want %q", seen, want)
 		}
 	})
 }

@@ -211,12 +211,14 @@ describe("hubTimeline: runs", () => {
     it.each([
         ["landed", { status: "done", land: { state: "landed" } }, "landed", null],
         ["held", { status: "done", land: { state: "held", reason: "main moved" } }, "held", "main moved"],
+        ["failed", { status: "failed", report: "# Verify failed on pkg/x\n\nmore" }, "failed", "more"],
         [
-            "failed",
-            { status: "failed", report: "# Verify failed on pkg/x\n\nmore" },
-            "failed",
-            "Verify failed on pkg/x",
+            "labelled",
+            { status: "done", report: "Tasks:\n- t-1: per-host counters\n- t-2: stats page" },
+            "landed",
+            "t-1: per-host counters",
         ],
+        ["label-only", { status: "done", report: "Tasks:" }, "landed", null],
         ["cancelled", { status: "cancelled" }, "cancelled", null],
         ["done without landing", { status: "done", land: { state: "skipped" } }, "done", null],
     ])("ends a %s run with its state and reason, unpinned", (_, over, state, reason) => {

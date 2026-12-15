@@ -90,6 +90,8 @@ describe("lineageOf", () => {
         dag: (id: string) => (id === "dag-1" ? dag : undefined),
         block: (): Block => undefined,
         digests: {},
+        channelPath: (id: string) => (id === "ch-1" ? "C:/dev/ux-scratch-1" : undefined),
+        projects: { tally: { path: "C:\\dev\\ux-scratch-1" } },
     });
     const lead = { id: "lead", runId: "lead-run" };
     const worker = { id: "w", runId: "child-run" };
@@ -104,6 +106,16 @@ describe("lineageOf", () => {
     it("places it the same once its run loads", () => {
         const childRun = { oid: "child-run", dagoref: "dag-1", mode: "quick" } as Run;
         expect(lineageOf([lead, worker], reads([leadRun, childRun])).roles.w).toEqual(workerRole);
+    });
+
+    // W1-28: a run with no lead tab grouped under its folder's name, apart from the project's other agents
+    it("puts a run with no lead tab under its channel's registered project, whatever tree it runs in", () => {
+        const at = (projectpath: string) => {
+            const run = { ...leadRun, channeloid: "ch-1", projectpath } as Run;
+            return lineageOf([worker], reads([run, { oid: "child-run", dagoref: "dag-1" } as Run])).runs["lead-run"];
+        };
+        expect(at("C:\\dev\\ux-scratch-1").project).toBe("tally");
+        expect(at("C:\\arc-wt\\init-5b9a027d").project).toBe("tally");
     });
 
     it("leaves a tab no dag in view names as a plain agent", () => {
@@ -663,7 +675,7 @@ describe("runInfoOf", () => {
             phases: [{ workerorefs: ["run:w", "tab:lead-tab"] }],
         } as unknown as Run;
         const digest = { dagversion: 3 } as DagStatusDigest;
-        expect(runInfoOf("r-1", lead, dag, digest)).toEqual({
+        expect(runInfoOf("r-1", lead, dag, digest, "arc")).toEqual({
             runId: "r-1",
             channelId: "ch-1",
             title: "Ship it",
@@ -684,40 +696,40 @@ describe("runInfoOf", () => {
     it("names the lead by the run's plan title before the dag loads, else by its tab name", () => {
         const agent = { name: "make the live-run fixes" };
         const lead = { oid: "r-4", goal: "make the live-run fixes" } as Run;
-        const titled = runInfoOf("r-4", { ...lead, title: "Live fixes" }, undefined, undefined);
+        const titled = runInfoOf("r-4", { ...lead, title: "Live fixes" }, undefined, undefined, "");
         expect(titled).toMatchObject({ title: "Live fixes", planTitled: true });
         expect(leadDisplayName(agent, titled)).toBe("Live fixes");
-        const untitled = runInfoOf("r-4", lead, undefined, undefined);
+        const untitled = runInfoOf("r-4", lead, undefined, undefined, "");
         expect(untitled.planTitled).toBe(false);
         expect(leadDisplayName(agent, untitled)).toBe("make the live-run fixes");
     });
 
     it("carries the lead run's worker route, for the footer before a dag exists", () => {
         const lead = { oid: "r-3", workerroute: { runtime: "claude", model: "claude-haiku-5-5" } } as unknown as Run;
-        expect(runInfoOf("r-3", lead, undefined, undefined).workerRoute).toEqual({
+        expect(runInfoOf("r-3", lead, undefined, undefined, "").workerRoute).toEqual({
             runtime: "claude",
             model: "claude-haiku-5-5",
         });
-        expect(runInfoOf("r-2", undefined, undefined, undefined).workerRoute).toBeUndefined();
+        expect(runInfoOf("r-2", undefined, undefined, undefined, "").workerRoute).toBeUndefined();
     });
 
     it("carries the initiative whose conductor started the run", () => {
         const lead = { oid: "r-5", conductoreffort: "e-1" } as Run;
-        expect(runInfoOf("r-5", lead, undefined, undefined).conductorEffort).toBe("e-1");
-        expect(runInfoOf("r-7", { oid: "r-7" } as Run, undefined, undefined).conductorEffort).toBeUndefined();
+        expect(runInfoOf("r-5", lead, undefined, undefined, "").conductorEffort).toBe("e-1");
+        expect(runInfoOf("r-7", { oid: "r-7" } as Run, undefined, undefined, "").conductorEffort).toBeUndefined();
     });
 
     // a run tab's Open DAG lands on the task, as the run sheet's "Open in the run's DAG" did
     it("carries the task a child run works, stamped on it when the dag no longer links it", () => {
         const dag = { id: "d-1", runid: "lead", tasks: [{ id: "t-1", runid: "w-now" }] } as unknown as TaskGroup;
         const stale = { oid: "w-old", dagoref: "d-1", taskid: "t-1" } as Run;
-        expect(runInfoOf("w-old", stale, dag, undefined).taskId).toBe("t-1");
-        expect(runInfoOf("w-now", { oid: "w-now", dagoref: "d-1" } as Run, dag, undefined).taskId).toBe("t-1");
-        expect(runInfoOf("lead", { oid: "lead", dagoref: "d-1" } as Run, dag, undefined).taskId).toBeUndefined();
+        expect(runInfoOf("w-old", stale, dag, undefined, "").taskId).toBe("t-1");
+        expect(runInfoOf("w-now", { oid: "w-now", dagoref: "d-1" } as Run, dag, undefined, "").taskId).toBe("t-1");
+        expect(runInfoOf("lead", { oid: "lead", dagoref: "d-1" } as Run, dag, undefined, "").taskId).toBeUndefined();
     });
 
     it("reads a run it has not loaded as an untitled run with no base", () => {
-        const info = runInfoOf("r-2", undefined, undefined, undefined);
+        const info = runInfoOf("r-2", undefined, undefined, undefined, "");
         expect(info).toMatchObject({ runId: "r-2", channelId: "", title: "Orchestrator run", project: "" });
         expect(info.base).toBeUndefined();
         expect(info.leadStarted).toBe(false);

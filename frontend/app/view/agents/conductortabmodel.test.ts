@@ -168,6 +168,18 @@ describe("conductorTab: the state line", () => {
             { tone: "watching", text: "Watching 2 runs and 3 workers", time: null },
         ],
         ["idle with its wake", wake, { tone: "idle", text: "Idle", time: "wakes 14:30" }],
+        [
+            "idle with a wake days away: its date too",
+            {
+                effort: effort({}, [chunk("Bench", "deferred", { wakets: new Date(2026, 11, 19, 3, 0).getTime() })]),
+            },
+            { tone: "idle", text: "Idle", time: "wakes Dec 19 03:00" },
+        ],
+        [
+            "asking you since yesterday",
+            { conductor: agent("con", "asking", { blockedMs: 15 * 60 * MIN }) },
+            { tone: "asks", text: "Asks you", time: "since Dec 6 23:00" },
+        ],
         ["idle with no wake", {}, { tone: "idle", text: "Idle", time: null }],
     ])("%s", (_, over, want) => {
         const { tone, text, time } = conductorTab(input(over)).line;
@@ -365,6 +377,14 @@ describe("conductorTab: since you looked", () => {
             ["12:20", "Conductor", "The tests need the live collector.", 2],
         ]);
         expect([feed.newCount, feed.seenClock, feed.more]).toEqual([5, "12:15", 0]);
+    });
+
+    it("dates an entry and a seen mark from another day, and leaves today's as clocks", () => {
+        const yesterday = (h: number, m: number) => new Date(2026, 11, 6, h, m).getTime();
+        const seenTs = yesterday(21, 5);
+        const entries = [call(at(9, 0), "today"), call(yesterday(22, 30), "yesterday")];
+        const feed = conductorTab(input({ timeline: timeline(entries, seenTs), seenTs })).feed;
+        expect([feed.rows.map((r) => r.clock), feed.seenClock]).toEqual([["09:00", "Dec 6 22:30"], "Dec 6 21:05"]);
     });
 
     it("tones a run by how it ended", () => {

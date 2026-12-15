@@ -273,6 +273,32 @@ export function runRows(
     });
 }
 
+function nameProjects(labels: string[]): string {
+    const names = [...new Set(labels)].map((l) => `#${l}`);
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+}
+
+// what the run rows leave out or show stale, when a project's runs could not be read; undefined when every read landed
+export function runsReadError(
+    failed: string[],
+    runs: ProjectRun[],
+    channels: Channel[] | null,
+    projects: Record<string, ProjectKeywords>
+): string | undefined {
+    const listed = new Set(runs.map((p) => p.channelId));
+    const down = (channels ?? []).filter((c) => failed.includes(c.oid));
+    const labelsOf = (list: Channel[]) => list.map((c) => channelProjectLabel(c, projects));
+    const missing = labelsOf(down.filter((c) => !listed.has(c.oid)));
+    const old = labelsOf(down.filter((c) => listed.has(c.oid)));
+    const lines = [
+        missing.length > 0 ? `Couldn’t read the runs of ${nameProjects(missing)}, so they are not listed.` : "",
+        old.length > 0
+            ? `Couldn’t refresh the runs of ${nameProjects(old)}, so the ones listed may be out of date.`
+            : "",
+    ].filter(Boolean);
+    return lines.length > 0 ? lines.join(" ") : undefined;
+}
+
 function needsIcon(row: NeedsRow): LucideIcon {
     if (row.item.kind === "workflow-scan") {
         return ScanSearch;

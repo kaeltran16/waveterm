@@ -71,15 +71,6 @@ func (ws *WshServer) GetChannelsCommand(ctx context.Context) (*wshrpc.CommandGet
 	return &wshrpc.CommandGetChannelsRtnData{Channels: chans}, nil
 }
 
-func (ws *WshServer) GetChannelRunsCommand(ctx context.Context, data wshrpc.CommandGetChannelRunsData) (*wshrpc.CommandGetChannelRunsRtnData, error) {
-	runs, err := wstore.GetChannelRunsShared(ctx, data.ChannelId)
-	if err != nil {
-		return nil, fmt.Errorf("getting channel runs: %w", err)
-	}
-	runs, _ = withoutBrainstormSessions(runs)
-	return &wshrpc.CommandGetChannelRunsRtnData{Runs: runs}, nil
-}
-
 func (ws *WshServer) GetChannelRunChangesCommand(ctx context.Context, data wshrpc.CommandGetChannelRunChangesData) (*wshrpc.CommandGetChannelRunChangesRtnData, error) {
 	ids, runs, err := wstore.GetChannelRunChanges(ctx, data.ChannelId, data.Known)
 	if err != nil {
@@ -94,10 +85,10 @@ func (ws *WshServer) GetChannelRunChangesCommand(ctx context.Context, data wshrp
 	return &wshrpc.CommandGetChannelRunChangesRtnData{RunIds: ids, Runs: runs}, nil
 }
 
-// ListChannelRunsCommand is GetChannelRunsCommand for a caller that prints the newest few: it reads only the
-// runs it returns, which on a channel of thousands of runs is what keeps it from timing out.
+// ListChannelRunsCommand reads only the runs it returns, which on a channel of thousands of runs is what keeps it from
+// timing out: a caller asks for the runs it shows.
 func (ws *WshServer) ListChannelRunsCommand(ctx context.Context, data wshrpc.CommandListChannelRunsData) (*wshrpc.CommandGetChannelRunsRtnData, error) {
-	filter := wstore.RunListFilter{SkipStageRoles: jarvis.BrainstormSessionRoles}
+	filter := wstore.RunListFilter{SkipStageRoles: jarvis.BrainstormSessionRoles, CreatedFrom: data.From, CreatedTo: data.To}
 	if !data.Tasks {
 		filter.DagOwnerMode = jarvis.RunMode_Orchestrator
 	}

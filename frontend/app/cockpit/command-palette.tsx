@@ -37,7 +37,7 @@ import {
     type StartAction,
 } from "./palette-actionrows";
 import { PaletteErrorBand, PaletteFooter, PaletteScopeTabs, PaletteSearchBar } from "./palette-chrome";
-import { allRunsAtom, loadAllRuns, palettePickChannel } from "./palette-data";
+import { allRunsAtom, loadAllRuns, palettePickChannel, runsFailedAtom } from "./palette-data";
 import { loadPaletteEntities, paletteEffortsAtom } from "./palette-entities";
 import { fileScopeGroups } from "./palette-files";
 import { ALL_KIND_ORDER, capGroups } from "./palette-groups";
@@ -56,6 +56,7 @@ import {
     noteRows,
     notesInAll,
     runRows,
+    runsReadError,
     sessionRows,
     sessionSearchRows,
     startRows,
@@ -97,6 +98,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     const channel = useAtomValue(activeChannelAtom);
     const channels = useAtomValue(channelsAtom);
     const runs = useAtomValue(allRunsAtom);
+    const runsFailed = useAtomValue(runsFailedAtom);
     const attention = useAtomValue(attentionAtom);
     const recentProjects = useAtomValue(recentProjectsAtom);
     const projectRows = useAtomValue(projectListAtom);
@@ -222,6 +224,9 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
     );
     const agentItems = useMemo(() => agentRows(agents, deps), [agents, model]);
     const runItems = useMemo(() => runRows(runs, channels, projects, deps), [runs, channels, projects, model]);
+    // said where runs are listed: the Runs scope, and All once a query reaches past Recent
+    const listsRuns = atTop && (nav.scope === "runs" || (nav.scope === "all" && q !== ""));
+    const runsError = listsRuns ? runsReadError(runsFailed, runs, channels, projects) : undefined;
     const needs = useMemo(() => needsRows(attention, agents), [attention, agents]);
     const needsGrouped = useMemo(() => needsGroups(needs), [needs]);
     const needsByKey = useMemo(() => new Map(needs.map((r) => [`needs:${r.item.key}`, r])), [needs]);
@@ -541,7 +546,7 @@ export function CommandPalette({ model }: { model: AgentsViewModel }) {
                             inputRef.current?.focus();
                         }}
                     />
-                    <PaletteErrorBand error={paletteError ?? sessionSearch.error} />
+                    <PaletteErrorBand error={paletteError ?? sessionSearch.error ?? runsError} />
                     {notesSplit ? (
                         <PaletteNotesView
                             rows={flat}

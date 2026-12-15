@@ -254,7 +254,7 @@ func ticketedEffort(ctx context.Context, oid string) (*waveobj.Effort, string, e
 
 // jiraFinishers is, per chunk of the initiative, the newest landed run that worked it.
 func jiraFinishers(ctx context.Context, effortOID string) (map[string]jira.Finisher, error) {
-	runs, err := wstore.DBGetAllObjsByType[*waveobj.Run](ctx, waveobj.OType_Run)
+	runs, err := wstore.GetAllRunsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading runs for the progress comment: %w", err)
 	}

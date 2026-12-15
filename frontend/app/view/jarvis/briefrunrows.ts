@@ -7,6 +7,7 @@
 // Pure: no React.
 
 import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
+import { projectLabel } from "@/app/view/agents/projectlabel";
 import {
     ACTIVE_CAP,
     mergeActiveWork,
@@ -154,13 +155,16 @@ export function runRowFace(i: {
 // The Sessions region's rows. Blockers are not among them: they wait on you, so they join the queue
 // (buildAttentionQueue). Stale runs leave before the cap: capped first, a window full of week-quiet runs
 // drew nothing but the fold, and its "+N more" only fed the fold. The live rows still cap per kind, as the
-// legs always did, and the stale ones follow them, drawn only while the fold is open.
+// legs always did, and the stale ones follow them, drawn only while the fold is open. A run's project is named
+// here: the work state gives its path, and the Hub's filter reads the line.
 export function sessionWindow(
     legs: { activeRuns: RunRow[]; directAgents: AgentRow[] },
     open: boolean,
-    now: number
+    now: number,
+    projects: Record<string, { path?: string }>
 ): { rows: ActiveWorkRow[]; more: number } {
-    const merged = mergeActiveWork({ activeRuns: legs.activeRuns, blockers: [], directAgents: legs.directAgents });
+    const activeRuns = legs.activeRuns.map((r) => ({ ...r, project: projectLabel(r.project, projects) }));
+    const merged = mergeActiveWork({ activeRuns, blockers: [], directAgents: legs.directAgents });
     const live = merged.filter((r) => !isStale(r, now));
     const perKind = new Map<string, number>();
     const shown = live.filter((r) => {

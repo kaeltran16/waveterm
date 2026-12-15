@@ -117,7 +117,15 @@ describe("initiativeOverview: a row's marker and aside", () => {
             "",
         ],
         ["pending", chunk("A", "pending"), {}, {}, "ring", ""],
-        ["deferred: its wake", chunk("A", "deferred", { wakets: WAKE }), {}, {}, "ring", "wakes at 14:20"],
+        ["deferred: its wake", chunk("A", "deferred", { wakets: WAKE }), {}, {}, "ring", "wakes 14:20"],
+        [
+            "deferred to another day: its wake's date too",
+            chunk("A", "deferred", { wakets: new Date(2026, 11, 19, 3, 0).getTime() }),
+            {},
+            {},
+            "ring",
+            "wakes Dec 19 03:00",
+        ],
         [
             "done: first work ref to its newest chunk-done",
             chunk("A", "done", { workrefs: [runRef("r2", NOW - 2 * 60 * MIN), runRef("r1", NOW - 3 * 60 * MIN)] }),

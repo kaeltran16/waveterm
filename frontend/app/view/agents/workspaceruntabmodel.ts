@@ -11,7 +11,6 @@ import { formatElapsed } from "@/app/view/orchestrate/dagdigest";
 import { formatTokens, type AgentEntry } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
 import { finalStageHold, finalStageView, type FinalStageView } from "./finalstage";
-import { fmtClock } from "./runcompletion";
 import {
     formatLeft,
     PLAN_REVIEWER_ROLE,
@@ -26,6 +25,7 @@ import { runElapsedMs } from "./runrail";
 import { STRIP_MAX } from "./runstrip";
 import { detailOf } from "./runtimeline";
 import { summarizeUsage } from "./runusage";
+import { eventTime } from "./sessionstime";
 import { layoutTranscript, type LayoutItem, type Step } from "./transcriptlayout";
 import { usd } from "./usagestats";
 
@@ -455,14 +455,14 @@ function taskEvents(events: RunEvent[], taskId: string, kind: string): RunEvent[
 }
 
 // "review passed · merged HH:MM" from the task's last merge, "" with none
-function mergedLine(events: RunEvent[], taskId: string): string {
+function mergedLine(events: RunEvent[], taskId: string, now: number): string {
     const merges = taskEvents(events, taskId, "task-merged");
     if (merges.length === 0) {
         return "";
     }
     const at = Math.max(...merges.map((e) => e.ts));
     const reviewed = taskEvents(events, taskId, "task-review-passed").some((e) => e.ts <= at);
-    return [reviewed ? "review passed" : "", `merged ${fmtClock(at)}`].filter(Boolean).join(" · ");
+    return [reviewed ? "review passed" : "", `merged ${eventTime(at, now)}`].filter(Boolean).join(" · ");
 }
 
 function dependsLine(task: TaskNode, td: DagTaskDigest | undefined): string {
@@ -526,14 +526,14 @@ export function taskBody(task: TaskNode, ctx: TaskBodyContext): TaskBodyView {
         files,
         asked: (answeredAsks(ctx.events)[task.id] ?? []).map((a) => ({
             key: a.key,
-            line: `asked · answered by ${a.by} ${fmtClock(a.answeredTs)}`,
+            line: `asked · answered by ${a.by} ${eventTime(a.answeredTs, ctx.now)}`,
             question: a.question,
         })),
         reviewer:
             task.state === "reviewing" && task.reviewspawnedts
                 ? `reviewer started ${formatElapsed(Math.max(0, ctx.now - task.reviewspawnedts))} ago`
                 : "",
-        merged: task.merged && !verifying ? mergedLine(ctx.events, task.id) : "",
+        merged: task.merged && !verifying ? mergedLine(ctx.events, task.id, ctx.now) : "",
         failure: failed ? task.verifyoutput || task.verifyerror || task.mergeerror || "" : "",
         deciding: failed && ctx.live,
         depends: NOT_STARTED.has(task.state) ? dependsLine(task, td) : "",

@@ -13,7 +13,7 @@ import { formatAge, formatAgeShort, type AgentVM } from "./agentsviewmodel";
 import { plural } from "./cockpitsurfacemodel";
 import { fmtElapsed } from "./dagcards";
 import type { InitiativeOverview, WaitCard } from "./initiativeoverviewmodel";
-import { fmtClock } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 
 export type ConductorTabInput = {
     effort: Effort;
@@ -100,10 +100,11 @@ const STATE_TONE: Record<string, FeedTone> = {
 const STATE_VERB: Record<string, string> = { done: "finished" };
 
 const shortId = (id: string) => id.slice(0, SHORT_ID);
-const sinceClock = (ago: number | undefined, now: number) => (ago != null ? `since ${fmtClock(now - ago)}` : null);
-const wakeClock = (e: Effort) => {
+const sinceClock = (ago: number | undefined, now: number) =>
+    ago != null ? `since ${eventTime(now - ago, now)}` : null;
+const wakeClock = (e: Effort, now: number) => {
     const wake = nextWake(e.chunks);
-    return wake != null ? `wakes ${fmtClock(wake)}` : null;
+    return wake != null ? `wakes ${eventTime(wake, now)}` : null;
 };
 
 function watchingText(pinned: PinnedLine[], workers: AgentVM[]): string {
@@ -137,9 +138,9 @@ function lineOf(i: ConductorTabInput): ConductorLine {
     }
     const gate = gateWaitText(a);
     if (gate != null) {
-        return { tone: "idle", text: capitalize(gate), time: `since ${fmtClock(a!.gatewait!.ts)}`, word };
+        return { tone: "idle", text: capitalize(gate), time: `since ${eventTime(a!.gatewait!.ts, i.now)}`, word };
     }
-    const time = wakeClock(i.effort);
+    const time = wakeClock(i.effort, i.now);
     if (i.timeline.pinned.length > 0) {
         return { tone: "watching", text: watchingText(i.timeline.pinned, i.workers), time, word };
     }
@@ -266,8 +267,8 @@ function runSpan(e: Extract<TimelineEntry, { kind: "run" }>, t: HubTimeline): st
     return start != null && e.ts > start.ts ? fmtElapsed(e.ts - start.ts) : null;
 }
 
-function feedRow(e: FeedEntry, t: HubTimeline): FeedRow {
-    const base = { kind: e.kind, ts: e.ts, clock: fmtClock(e.ts), chunk: e.chunk };
+function feedRow(e: FeedEntry, t: HubTimeline, now: number): FeedRow {
+    const base = { kind: e.kind, ts: e.ts, clock: eventTime(e.ts, now), chunk: e.chunk };
     switch (e.kind) {
         case "call":
             return { ...base, tone: "live", who: CONDUCTOR, text: e.text, why: e.why };
@@ -313,9 +314,9 @@ function feedRow(e: FeedEntry, t: HubTimeline): FeedRow {
 function feedOf(i: ConductorTabInput): ConductorFeed {
     const entries = i.timeline.fresh.filter(isFeedEntry);
     return {
-        rows: entries.slice(0, FEED_MAX).map((e) => feedRow(e, i.timeline)),
+        rows: entries.slice(0, FEED_MAX).map((e) => feedRow(e, i.timeline, i.now)),
         newCount: entries.length,
-        seenClock: i.seenTs != null ? fmtClock(i.seenTs) : null,
+        seenClock: i.seenTs != null ? eventTime(i.seenTs, i.now) : null,
         more: Math.max(0, entries.length - FEED_MAX),
     };
 }

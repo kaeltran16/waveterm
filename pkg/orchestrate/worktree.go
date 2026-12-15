@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
@@ -43,7 +44,7 @@ func gitRaw(ctx context.Context, dir string, args ...string) (string, error) {
 			return "", fmt.Errorf("git %v: %w", args, err)
 		}
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := gitexe.Command(ctx, append([]string{"-C", dir}, args...)...)
 	// without it the call waits for the pipe, not the process: a descendant git left behind (a hook, a helper)
 	// holds the pipe open past git's exit and past the context, and most callers hold a dag lock
 	cmd.WaitDelay = gitWaitDelay

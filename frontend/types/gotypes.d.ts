@@ -1381,11 +1381,6 @@ declare global {
         runs: Run[];
     };
 
-    // wshrpc.CommandGetChannelRunsData
-    type CommandGetChannelRunsData = {
-        channelid: string;
-    };
-
     // wshrpc.CommandGetChannelRunsRtnData
     type CommandGetChannelRunsRtnData = {
         runs: Run[];
@@ -2012,6 +2007,8 @@ declare global {
         channelid: string;
         limit?: number;
         tasks?: boolean;
+        from?: number;
+        to?: number;
     };
 
     // wshrpc.CommandListDetachedEdgesData

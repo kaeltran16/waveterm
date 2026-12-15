@@ -1245,6 +1245,14 @@ describe("finalTabView", () => {
         expect(failed.slice(0, 2)).toEqual(["round 1", "3s"]);
     });
 
+    it("reads a round's start as a clock today and with its date from a later day", () => {
+        const local = (day: number, h: number, m: number) => new Date(2026, 11, day, h, m).getTime();
+        const group = dag({ state: "waiting", round: 1, startedts: local(14, 9, 31) });
+        const startOn = (now: number) => finalTabView(group, [], now, { round: null }).meta.split(" · ").at(-1);
+        expect(startOn(local(14, 10, 0))).toBe("09:31");
+        expect(startOn(local(15, 10, 0))).toBe("Dec 14 09:31");
+    });
+
     it("leads a failed round with why it failed, then screenshots, verifier and verified, its meta naming the commit", () => {
         const v = finalTabView(twoRounds(), events, NOW, { ...input, round: 1 });
         expect(v.order).toEqual(["why", "shots", "verifier", "verified", "changes"]);

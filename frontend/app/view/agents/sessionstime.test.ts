@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { eventTime, ranLabel, startedLabel } from "./sessionstime";
+import { datedChars, eventTime, ranLabel, startedLabel } from "./sessionstime";
 
 const NOW = new Date(2026, 10, 4, 15, 30).getTime();
 
@@ -16,6 +16,12 @@ describe("sessionstime", () => {
         expect(eventTime(new Date(2026, 10, 4, 9, 13).getTime(), NOW)).toBe("09:13");
         expect(eventTime(new Date(2026, 10, 3, 23, 59).getTime(), NOW)).toBe("Nov 3 23:59");
         expect(eventTime(new Date(2025, 10, 4, 9, 13).getTime(), NOW)).toBe("Nov 4 2025 09:13");
+    });
+
+    it("datedChars is the longest time's length once one carries a date, else null", () => {
+        expect(datedChars(["09:13", "23:59"])).toBeNull();
+        expect(datedChars([])).toBeNull();
+        expect(datedChars(["09:13", "Nov 13 23:59", "Nov 3 08:00"])).toBe(12);
     });
 
     it("ranLabel", () => {

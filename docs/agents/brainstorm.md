@@ -229,7 +229,7 @@ agents behave the same.
   that finished while Arc was down is delivered); one without is set to `failed`, "Arc restarted
   before the builder started."
 - **Runs it hides.** A `builder-check` run is not a run to the user: it is left out of
-  `GetChannelRunsCommand` / `GetChannelRunChangesCommand`, `wsh runs list`, attention items and the
+  `ListChannelRunsCommand` / `GetChannelRunChangesCommand`, `wsh runs list`, attention items and the
   session tree's run rows, and its done step makes no seal. The reviewer's tab stays a solo session
   in the roster.
 
@@ -311,7 +311,7 @@ to the judge**). The judge rides the builder check's machinery.
   delivered); one without, or one whose tab no longer holds a brainstorm, is set to `failed` and the
   agent gets the failure line.
 - **Runs it hides.** A `brainstorm-judge` run is hidden wherever a `builder-check` run is
-  (`jarvis.IsBrainstormSession`): left out of `GetChannelRunsCommand` / `GetChannelRunChangesCommand`,
+  (`jarvis.IsBrainstormSession`): left out of `ListChannelRunsCommand` / `GetChannelRunChangesCommand`,
   `wsh runs list`, attention items and the session tree's run rows, and its done step makes no seal.
   Usage still counts it under `brainstorm-judge`.
 - **The tree row.** In the Agent tree the judge's tab is a "Judge" row nested under the brainstorming

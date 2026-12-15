@@ -8,6 +8,7 @@ import { chunkParts, conductorsByTab, conductorTile, type ConductorTileModel } f
 
 const NOW = new Date(2026, 11, 2, 15, 0, 0).getTime();
 const PAUSED_AT = new Date(2026, 11, 2, 14, 21, 0).getTime();
+const PAUSED_YESTERDAY = new Date(2026, 11, 1, 9, 31, 0).getTime();
 const CHECKIN_AT = NOW - 4 * 60_000;
 const RUN_A = "77a0c1d2-1a2b-4c3d-8e4f-5a6b7c8d9e01";
 const RUN_B = "3b90e4f5-1a2b-4c3d-8e4f-5a6b7c8d9e02";
@@ -51,7 +52,7 @@ describe("conductorTile", () => {
                 control: "resume",
                 card: {
                     kind: "paused",
-                    title: "Paused by you at 14:21",
+                    title: "Paused by you 14:21",
                     detail: "Run 77a0c1d2 finishes; nothing new starts until you resume.",
                 },
             },
@@ -66,7 +67,7 @@ describe("conductorTile", () => {
                 control: "resume",
                 card: {
                     kind: "paused",
-                    title: "Paused by you at 14:21",
+                    title: "Paused by you 14:21",
                     detail: "Runs 77a0c1d2 and 3b90e4f5 finish; nothing new starts until you resume.",
                 },
             },
@@ -81,7 +82,22 @@ describe("conductorTile", () => {
                 control: "resume",
                 card: {
                     kind: "paused",
-                    title: "Paused by you at 14:21",
+                    title: "Paused by you 14:21",
+                    detail: "Nothing new starts until you resume.",
+                },
+            },
+        ],
+        [
+            "paused on another day: its date too",
+            { state: "paused", pausedts: PAUSED_YESTERDAY },
+            [],
+            {
+                word: null,
+                since: PAUSED_YESTERDAY,
+                control: "resume",
+                card: {
+                    kind: "paused",
+                    title: "Paused by you Dec 1 09:31",
                     detail: "Nothing new starts until you resume.",
                 },
             },
@@ -105,12 +121,12 @@ describe("conductorTile", () => {
         ["review: waits on the merge", { state: "review" }, [], { ...none, word: "Review" }],
         ["done", { state: "done" }, [], { ...none, word: "Done" }],
     ])("%s", (_, autonomy, runs, want) => {
-        const t = conductorTile(effort(autonomy), runs, { state: "idle" }, "watching");
+        const t = conductorTile(effort(autonomy), runs, { state: "idle" }, "watching", NOW);
         expect({ word: t.word, since: t.since, control: t.control, card: t.card }).toEqual(want);
     });
 
     it("names the initiative and its project", () => {
-        const t = conductorTile(effort({}), [], { state: "idle" }, "watching");
+        const t = conductorTile(effort({}), [], { state: "idle" }, "watching", NOW);
         expect([t.title, t.project]).toEqual(["Conductor mode", "waveterm"]);
     });
 
@@ -143,7 +159,7 @@ describe("conductorTile", () => {
             "Usage limit",
         ],
     ])("a refused start, %s", (_, autonomy, session, state, word) => {
-        const t = conductorTile(effort(autonomy), [], session, state);
+        const t = conductorTile(effort(autonomy), [], session, state, NOW);
         expect([t.word, t.control]).toEqual([word, "pause"]);
     });
 });

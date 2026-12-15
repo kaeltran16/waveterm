@@ -45,6 +45,7 @@ import {
     notesFor,
     notesInAll,
     runRows,
+    runsReadError,
     sessionRows,
     sessionSearchRows,
     startRows,
@@ -311,6 +312,34 @@ describe("runRows", () => {
     it("shows a finished run's lifecycle word, muted", () => {
         const [r] = runRows([{ channelId: "c1", run: run({}) }], [], {}, deps);
         expect(r.status).toEqual({ label: "done", tone: "muted" });
+    });
+});
+
+describe("runsReadError", () => {
+    const channels = [channel("c1", "C:/src/waveterm"), channel("c2", "C:/src/sota"), channel("c3", "C:/src/atlas")];
+    const held = (channelId: string) => ({ channelId, run: { id: "r" } as Run });
+    const MISSING = "Couldn’t read the runs of #waveterm, so they are not listed.";
+    const OLD = "Couldn’t refresh the runs of #sota, so the ones listed may be out of date.";
+    it.each([
+        ["no project failed", [], [held("c2")], undefined],
+        ["a failed project with no earlier runs", ["c1"], [held("c2")], MISSING],
+        ["a failed project that keeps its earlier runs", ["c2"], [held("c2")], OLD],
+        ["one of each", ["c1", "c2"], [held("c2")], `${MISSING} ${OLD}`],
+        [
+            "several with none listed",
+            ["c1", "c3"],
+            [],
+            "Couldn’t read the runs of #waveterm and #atlas, so they are not listed.",
+        ],
+        ["a channel that is gone", ["c9"], [], undefined],
+    ])("names %s", (_name, failed, runs, want) => {
+        expect(
+            runsReadError(failed, runs, channels, {
+                ...projects,
+                sota: { path: "C:/src/sota" },
+                atlas: { path: "C:/src/atlas" },
+            })
+        ).toBe(want);
     });
 });
 

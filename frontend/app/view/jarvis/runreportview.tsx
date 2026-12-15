@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // A finished run's report, structured (design L508-537): the lead line, then each section with its count,
-// a commit hash that opens its diff, and the task tag. "raw markdown" shows the file as filed.
+// a commit hash that opens its diff, and the task tag. A report the sections cannot hold whole renders as markdown
+// instead. "raw markdown" shows the file as filed.
 
 import { viewFade } from "@/app/element/motiontokens";
 import { openRunDiff } from "@/app/view/agents/agentdiffnav";
 import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { InlineMarkdown } from "@/app/view/agents/inlinemarkdown";
+import { MarkdownMessage } from "@/app/view/agents/markdownmessage";
 import { SectionLabel } from "@/app/view/agents/sectionlabel";
 import { cn, fireAndForget } from "@/util/util";
 import { ArrowUpRight } from "lucide-react";
@@ -40,14 +42,19 @@ export const RunReportView = memo(function RunReportView({
     if (report == null) {
         return null;
     }
+    const structured = report.sections != null;
+    const face = structured ? "structured" : "markdown";
     return (
         <div data-jarvis-run-report className={cn("flex flex-col", compact ? "gap-2.5" : "gap-3.5 pt-4")}>
             <div className="flex items-center gap-2.5">
                 <SectionLabel>run report</SectionLabel>
-                <span className="min-w-0 truncate font-mono text-[10.5px] text-muted">{report.title}</span>
+                {/* the markdown face opens with the title itself */}
+                <span className="min-w-0 truncate font-mono text-[10.5px] text-muted">
+                    {structured ? report.title : ""}
+                </span>
                 <span className="flex-1" />
                 <button type="button" onClick={() => setRaw(!raw)} className={cn(LINK, "flex-none")}>
-                    {raw ? "structured" : "raw markdown"}
+                    {raw ? (structured ? "structured" : "rendered") : "raw markdown"}
                 </button>
                 <button
                     type="button"
@@ -60,7 +67,7 @@ export const RunReportView = memo(function RunReportView({
                     copy
                 </button>
             </div>
-            {report.lead !== "" ? (
+            {structured && report.lead !== "" ? (
                 <div className="break-words font-mono text-[11px] leading-[1.55] text-secondary">
                     <InlineMarkdown text={report.lead} />
                 </div>
@@ -69,11 +76,11 @@ export const RunReportView = memo(function RunReportView({
                 one was (no exit, so the two never stack) */}
             <AnimatePresence initial={false} mode="wait">
                 <motion.div
-                    key={raw ? "raw" : "structured"}
+                    key={raw ? "raw" : face}
                     variants={viewFade}
                     initial="initial"
                     animate="animate"
-                    data-jarvis-run-report-face={raw ? "raw" : "structured"}
+                    data-jarvis-run-report-face={raw ? "raw" : face}
                     className={cn("flex flex-col", compact ? "gap-2.5" : "gap-3.5")}
                 >
                     {raw ? (
@@ -82,7 +89,14 @@ export const RunReportView = memo(function RunReportView({
                         </pre>
                     ) : (
                         <>
-                            {report.sections.map((sec) => (
+                            {structured ? null : (
+                                <MarkdownMessage
+                                    text={run.report ?? ""}
+                                    breaks
+                                    className="min-w-0 break-words text-[12.5px] leading-[1.55] text-ink-hi"
+                                />
+                            )}
+                            {report.sections?.map((sec) => (
                                 <div key={sec.heading} className="flex flex-col gap-0.5">
                                     <div className="flex items-center gap-2 pb-1">
                                         <SectionLabel>{sec.heading}</SectionLabel>

@@ -33,6 +33,7 @@ type CommandOptsType struct {
 	Cwd         string                    `json:"cwd,omitempty"`
 	ShellPath   string                    `json:"shellPath,omitempty"`
 	ShellOpts   []string                  `json:"shellOpts,omitempty"`
+	Argv        []string                  `json:"argv,omitempty"` // cmd:shell=false: the program and its args, which cmdStr holds quoted for the shell
 	SwapToken   *shellutil.TokenSwapEntry `json:"swapToken,omitempty"`
 	ForceJwt    bool                      `json:"forcejwt,omitempty"`
 	BlockId     string                    `json:"-"` // registers the shell's job as owned by this block
@@ -98,7 +99,7 @@ func checkCwd(cwd string) error {
 
 // ensureWshOnPath prepends WAVETERM_WSHBINDIR to the command's PATH so `wsh` is resolvable.
 // Interactive shells get this from the rc-file shell integration, but a forced-JWT agent runs as
-// `shell -c "..."` which skips that bootstrap — leaving wsh off PATH so hook-driven tools that shell
+// `shell -c "..."`, or with no shell at all, which skips that bootstrap — leaving wsh off PATH so hook-driven tools that shell
 // out to `wsh` (e.g. the external agent-status reporter) silently fail and the cockpit never
 // receives agent status. Idempotent: a no-op if the bin dir is already on PATH.
 func ensureWshOnPath(ecmd *exec.Cmd) {
@@ -126,6 +127,44 @@ func ensureWshOnPath(ecmd *exec.Cmd) {
 		}
 	}
 	ecmd.Env = append(ecmd.Env, "PATH="+binDir)
+}
+
+// makeDirectCmd is cmdOpts.Argv as a command of its own, with the environment and directory of shellCmd, the shell
+// that would otherwise run it; nil when the shell must. A shell around an agent's .exe is a PowerShell of about 20 MB
+// for the agent's whole life. `pwsh -c` also ran the user's profile and put its own install dir on PATH. Neither is
+// carried over: the profile only sets an output style here, and a pwsh found on PATH is on the program's PATH already.
+func makeDirectCmd(shellCmd *exec.Cmd, cmdOpts CommandOptsType) *exec.Cmd {
+	if len(cmdOpts.Argv) == 0 || len(cmdOpts.ShellOpts) > 0 {
+		return nil
+	}
+	exe := resolveDirectExe(cmdOpts.Argv[0], shellCmd.Env, shellCmd.Dir)
+	if exe == "" {
+		return nil
+	}
+	return &exec.Cmd{
+		Path: exe,
+		Args: append([]string{exe}, cmdOpts.Argv[1:]...),
+		Env:  shellCmd.Env,
+		Dir:  shellCmd.Dir,
+	}
+}
+
+// startDirectInJob starts cmd with no shell around it. The program runs only once it is in its job, so no child it
+// starts can be outside and outlive the block. On an error nothing of the try is left.
+func startDirectInJob(cmd *exec.Cmd, size pty.Winsize, isShell bool, blockId string) (CmdWrap, error) {
+	cmdPty, resume, err := startDirect(cmd, size)
+	if err != nil {
+		return CmdWrap{}, err
+	}
+	cw := wrapInJob(cmd, cmdPty, isShell)
+	if err := resume(); err != nil {
+		cw.Wait() // for the ended process: closes the job and the exit handle
+		return CmdWrap{}, err
+	}
+	// not before the resume: the close of a registered job releases the block's memory claim, which the shell's
+	// try still needs
+	cw.registerJob(blockId)
+	return cw, nil
 }
 
 func StartLocalShellProc(logCtx context.Context, termSize waveobj.TermSize, cmdStr string, cmdOpts CommandOptsType, connName string) (*ShellProc, error) {
@@ -230,7 +269,7 @@ func StartLocalShellProc(logCtx context.Context, termSize waveobj.TermSize, cmdS
 	}
 	shellutil.UpdateCmdEnv(ecmd, envToAdd)
 	if cmdOpts.ForceJwt {
-		// Agents launch non-interactively (shell -c), skipping the rc integration that adds wsh to
+		// Agents launch non-interactively (shell -c, or no shell), skipping the rc integration that adds wsh to
 		// PATH; do it here so hook-driven tools can find wsh and report status to the cockpit.
 		ensureWshOnPath(ecmd)
 	}
@@ -242,11 +281,22 @@ func StartLocalShellProc(logCtx context.Context, termSize waveobj.TermSize, cmdS
 		return nil, fmt.Errorf("invalid term size: %v", termSize)
 	}
 	shellutil.AddTokenSwapEntry(cmdOpts.SwapToken)
-	cmdPty, err := pty.StartWithSize(ecmd, &pty.Winsize{Rows: uint16(termSize.Rows), Cols: uint16(termSize.Cols)})
-	if err != nil {
-		return nil, err
+	winSize := pty.Winsize{Rows: uint16(termSize.Rows), Cols: uint16(termSize.Cols)}
+	var cmdWrap CmdWrap
+	if directCmd := makeDirectCmd(ecmd, cmdOpts); directCmd != nil {
+		cmdWrap, err = startDirectInJob(directCmd, winSize, isShell, cmdOpts.BlockId)
+		if err != nil {
+			// the shell's own try puts the error in the terminal
+			log.Printf("starting %s without a shell failed, starting it through %s: %v", directCmd.Path, shellPath, err)
+		}
 	}
-	cmdWrap := MakeCmdWrap(ecmd, cmdPty, isShell, cmdOpts.BlockId)
+	if cmdWrap.Cmd == nil {
+		cmdPty, err := pty.StartWithSize(ecmd, &winSize)
+		if err != nil {
+			return nil, err
+		}
+		cmdWrap = MakeCmdWrap(ecmd, cmdPty, isShell, cmdOpts.BlockId)
+	}
 	return &ShellProc{Cmd: cmdWrap, ConnName: connName, CloseOnce: &sync.Once{}, DoneCh: make(chan any)}, nil
 }
 

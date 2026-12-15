@@ -7,11 +7,11 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strings"
 
+	"github.com/wavetermdev/waveterm/pkg/util/gitexe"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
@@ -108,7 +108,7 @@ func CommitCounts(ctx context.Context, projects map[string]string, jiraProject s
 	counts := make(map[string]int, len(projects))
 	for name, path := range projects {
 		counts[name] = 0
-		out, err := exec.CommandContext(ctx, "git", "-C", path, "log", "-n", fmt.Sprint(commitScanDepth), "--format=%s").Output()
+		out, err := gitexe.Command(ctx, "-C", path, "log", "-n", fmt.Sprint(commitScanDepth), "--format=%s").Output()
 		if err != nil {
 			log.Printf("jira: counting %s commits in project %s (%s): %v\n", key, name, path, err)
 			continue

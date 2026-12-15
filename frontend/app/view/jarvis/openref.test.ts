@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const rpc = vi.hoisted(() => ({
     GetDossierCommand: vi.fn(),
     ListTaskDossiersCommand: vi.fn(),
-    GetChannelRunsCommand: vi.fn(),
+    ListChannelRunsCommand: vi.fn(),
     GetChannelRunChangesCommand: vi.fn(),
     GetChannelMessagesCommand: vi.fn(),
     SetChannelReadCommand: vi.fn(),
@@ -122,11 +122,18 @@ function deferred<T>() {
     return { promise, resolve, reject };
 }
 
+// a channel's run list as the server answers it: newest first, under the limit
+function serveRuns(runs: { id: string; createdts: number }[]) {
+    rpc.ListChannelRunsCommand.mockImplementation(async (_client: unknown, data: CommandListChannelRunsData) => ({
+        runs: [...runs].sort((a, b) => b.createdts - a.createdts).slice(0, data.limit || undefined),
+    }));
+}
+
 beforeEach(() => {
     vi.resetAllMocks();
     objects.clear();
     loadAndPin.mockImplementation((oref: string) => Promise.resolve(objects.get(oref) ?? null));
-    rpc.GetChannelRunsCommand.mockResolvedValue({ runs: [] });
+    rpc.ListChannelRunsCommand.mockResolvedValue({ runs: [] });
     rpc.GetChannelRunChangesCommand.mockResolvedValue({ runids: [], runs: [] });
     rpc.GetChannelMessagesCommand.mockResolvedValue({ messages: [] });
     rpc.SetChannelReadCommand.mockResolvedValue(undefined);
@@ -190,11 +197,29 @@ describe("run and channel landings", () => {
     ])("lands a channel on the run it %s", async (_name, runId, runs, active) => {
         const model = makeModel();
         objects.set("channel:c1", { oid: "c1" });
-        rpc.GetChannelRunsCommand.mockResolvedValue({ runs });
+        serveRuns(runs);
         expect(await openTarget(model, { kind: "channel", channelId: "c1", runId })).toEqual({ ok: true });
         expect(hubPane().active).toBe(active);
         expect(hubPane().tabs).toHaveLength(2);
         expect(globalStore.get(model.surfaceAtom)).toBe("jarvis");
+    });
+
+    it("reads only the channel's newest run, the engine's task runs among them", async () => {
+        objects.set("channel:c1", { oid: "c1" });
+        serveRuns([{ id: "r-new", createdts: 2 }]);
+        await openTarget(makeModel(), { kind: "channel", channelId: "c1" });
+        expect(rpc.ListChannelRunsCommand.mock.calls.map((c) => c[1])).toEqual([
+            { channelid: "c1", limit: 1, tasks: true },
+        ]);
+    });
+
+    it("says why when the channel's newest run cannot be read", async () => {
+        const model = makeModel();
+        objects.set("channel:c1", { oid: "c1" });
+        rpc.ListChannelRunsCommand.mockRejectedValue(new Error("runs store unavailable"));
+        expect(await openTarget(model, { kind: "channel", channelId: "c1" })).toMatchObject({ ok: false });
+        expect(hubPane().tabs).toEqual([]);
+        expect(pushToast).toHaveBeenCalledTimes(1);
     });
 
     // the pane is only its strip beside an index under its minimum, so an open shows over the index
@@ -260,7 +285,7 @@ describe("run and channel landings", () => {
             reason: "unavailable",
             message: "That channel no longer exists",
         });
-        expect(rpc.GetChannelRunsCommand).not.toHaveBeenCalled();
+        expect(rpc.ListChannelRunsCommand).not.toHaveBeenCalled();
     });
 
     it("names the target when a load throws", async () => {
@@ -833,7 +858,7 @@ describe("a newer open", () => {
         expect(await first).toEqual({ ok: false, reason: "superseded", message: "" });
         expect(globalStore.get(model.surfaceAtom)).toBe("agent");
         expect(hubPane().tabs).toEqual([]);
-        expect(rpc.GetChannelRunsCommand).not.toHaveBeenCalled();
+        expect(rpc.ListChannelRunsCommand).not.toHaveBeenCalled();
         expect(pushToast).not.toHaveBeenCalled();
     });
 
@@ -1355,12 +1380,10 @@ const LOADABLE: PeekCase[] = [
         arrange: () => {
             objects.set("channel:c1", { oid: "c1" });
             objects.set("run:r-new", { oid: "r-new", channeloid: "c1" });
-            rpc.GetChannelRunsCommand.mockResolvedValue({
-                runs: [
-                    { id: "r-old", createdts: 1 },
-                    { id: "r-new", createdts: 2 },
-                ],
-            });
+            serveRuns([
+                { id: "r-old", createdts: 1 },
+                { id: "r-new", createdts: 2 },
+            ]);
         },
         target: { kind: "channel", channelId: "c1" },
         shown: { kind: "run", runId: "r-new" },
@@ -1497,7 +1520,7 @@ describe("peek", () => {
         objects.set("channel:c1", { oid: "c1" });
         expect(await peekTarget(model, { kind: "channel", channelId: "c1", runId: "r1" })).toEqual({ ok: true });
         expect(globalStore.get(peekItemAtom)?.target).toEqual({ kind: "run", runId: "r1" });
-        expect(rpc.GetChannelRunsCommand).not.toHaveBeenCalled();
+        expect(rpc.ListChannelRunsCommand).not.toHaveBeenCalled();
     });
 
     it("a failed peek over an item already shown puts that item back", async () => {

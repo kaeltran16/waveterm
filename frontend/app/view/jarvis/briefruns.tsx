@@ -9,15 +9,17 @@ import type { AgentsViewModel } from "@/app/view/agents/agents";
 import { FoldChip } from "@/app/view/agents/agenttree";
 import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
 import { runAtom } from "@/app/view/agents/channelsstore";
+import { runProject } from "@/app/view/agents/projectlabel";
 import { projectsAtom } from "@/app/view/agents/projectsstore";
 import { confirmCancelRun } from "@/app/view/agents/runactions";
+import { channelPathAtom } from "@/app/view/agents/runlineagestore";
 import { leadAsker, leadWorker, liveWorkers } from "@/app/view/agents/runmodel";
 import { cn } from "@/util/util";
 import { atom, useAtomValue, type Atom } from "jotai";
 import { CornerDownRight } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { couldNotRead, keyOf, LegMissing, MoreControl, NoMatch, Region, runKindFilter } from "./briefprimitives";
-import { kindFilterShown, projectName, type BriefLine, type LineTarget, type RunKindFilter } from "./briefrows";
+import { kindFilterShown, type BriefLine, type LineTarget, type RunKindFilter } from "./briefrows";
 import { runRowFace, type RunRowFace } from "./briefrunrows";
 import {
     CURSOR_RING,
@@ -344,13 +346,14 @@ export function BriefRunRow({
     const run = useAtomValue((line.runOid ? runAtom(line.runOid) : NO_RUN) as Atom<Run | undefined>);
     const agents = useAtomValue(model.agentsAtom);
     const projects = useAtomValue(projectsAtom);
+    const channelPath = useAtomValue(channelPathAtom(run?.channeloid));
     const index = useAtomValue(briefEffortIndexAtom);
     const asking = run != null ? leadAsker(run, agents) != null : line.state === "asking";
     const face = runRowFace({
         line,
         run,
         asking,
-        project: projectName(run?.projectpath ?? "", projects),
+        project: runProject(run, channelPath, projects),
         effort: run?.effortref != null ? index.get(run.effortref.effortoid) : undefined,
     });
     return (

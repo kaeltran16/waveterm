@@ -21,6 +21,8 @@ const NOW = new Date(2026, 11, 2, 15, 0).getTime();
 const NOTE: EffortLastNote = { ts: NOW - 2 * MIN, text: "started Pause gate on run and worker starts" };
 const PAUSED_AT = new Date(2026, 11, 2, 14, 21).getTime();
 const RESETS_AT = new Date(2026, 11, 2, 18, 40).getTime();
+const YESTERDAY = new Date(2026, 11, 1, 9, 31).getTime();
+const TOMORROW = new Date(2026, 11, 3, 2, 0).getTime();
 
 const GATE: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW - 3 * MIN };
 
@@ -54,6 +56,14 @@ describe("autonomyFace", () => {
             { lastnote: NOTE, finishing: ["run 77a0"], wake: null, now: NOW }
         );
         expect(face).toEqual({ state: word, tone, mark, who, when, text });
+    });
+
+    it.each([
+        ["a pause", { state: "paused", pausedts: YESTERDAY }, "Dec 1 09:31"],
+        ["a usage reset", { state: "usage", usageresetts: TOMORROW }, "resets Dec 3 02:00"],
+        ["a pause with no time kept", { state: "paused" }, ""],
+    ])("dates %s on another day", (_, a, when) => {
+        expect(autonomyFace(a, { finishing: [], wake: null, now: NOW })?.when).toBe(when);
     });
 
     it("says nothing new starts alone when nothing is finishing", () => {
@@ -260,6 +270,13 @@ describe("autonomyBand", () => {
         expect(band.controls.map((c) => [c.label, c.kind, c.primary === true])).toEqual(controls);
     });
 
+    it.each([
+        ["a pause", { state: "paused", pausedts: YESTERDAY }, "Dec 1 09:31"],
+        ["a usage reset", { state: "usage", usageresetts: TOMORROW }, "resets Dec 3 02:00"],
+    ])("dates %s on another day", (_, a, when) => {
+        expect(autonomyBand(a, base).when).toBe(when);
+    });
+
     it("says nothing new starts alone when a paused initiative has nothing finishing", () => {
         const band = autonomyBand({ state: "paused", pausedts: PAUSED_AT }, { ...base, finishing: [] });
         expect(band.text).toBe("Paused by you. Nothing new starts.");
@@ -416,19 +433,26 @@ describe("chunkWorkers", () => {
             null,
         ],
     ] as const)("%s", (_name, c, events, want) => {
-        const got = chunkWorkers(effort([c], [...events], { state: "auto", handoffts: HANDOFF }), stages);
+        const got = chunkWorkers(effort([c], [...events], { state: "auto", handoffts: HANDOFF }), stages, NOW);
         expect(got.get("c") ?? null).toEqual(want);
+    });
+
+    it("dates a chunk added on another day", () => {
+        const added = [{ ts: ADDED, kind: "chunk-added", label: "c" }];
+        const e = effort([chunk("c", "pending")], added, { state: "auto", handoffts: HANDOFF });
+        expect(chunkWorkers(e, stages, TOMORROW).get("c")?.text).toBe("added Dec 2 14:02");
     });
 
     it("names no worker on an initiative outside the mode", () => {
         const c = chunk("c", "active", { workrefs: [{ kind: "run", oref: "run:8e1f0000-live", ts: 1 }] });
-        expect(chunkWorkers(effort([c], []), stages).size).toBe(0);
+        expect(chunkWorkers(effort([c], []), stages, NOW).size).toBe(0);
     });
 
     it("marks nothing as added before the hand-off", () => {
         const got = chunkWorkers(
             effort([chunk("c", "pending")], [{ ts: ADDED, kind: "chunk-added", label: "c" }], { state: "kickoff" }),
-            stages
+            stages,
+            NOW
         );
         expect(got.get("c")).toBeUndefined();
     });

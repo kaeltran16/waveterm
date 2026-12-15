@@ -1,7 +1,7 @@
 // hub-layout: the Hub as one column with the Behind you line (boards Hub and BehindA of the Hub polish plan,
 // docs/superpowers/plans/2026-12-03-hub-polish.md), on the "hub" fixture.
 import { leaveHub, openHub } from "./scenarios-hub-shared.mjs";
-import { HUB_PANE_SEL, lookEval, MODELS_VIEWPORT } from "./scenarios-shared.mjs";
+import { dayTime, HUB_PANE_SEL, lookEval, MODELS_VIEWPORT, timeText, UNCUT_LIB } from "./scenarios-shared.mjs";
 
 const MIN_WIDTH = 1384;
 const MIN_EARLIER_DAYS = 5;
@@ -17,6 +17,13 @@ const EARLIER_TODAY = 2;
 const SINCE_ROWS = 7;
 const DAY_COUNTS = [2, 2, 1, 1, 2, 1];
 const LATEST = "chose a stored state time over deriving it";
+// a run finished yesterday (HUB_SHIPPED), listed under its day until the cursor is set before it
+const OTHER_DAY_RUN = "r-hub-sh-day1";
+// pane widths on either side of History's 420px step, and its clock column at each while every row is today's
+const WIDE_PANE = 600;
+const NARROW_PANE = 380;
+const CLOCK_COL = { wide: 40, narrow: 34 };
+const WIDTH_KEY = "hub.workspace.width";
 
 // the line's parts by data-jarvis-behind, plus History's shape: the rest tab of Hub's pane
 const BEHIND_LIB = `
@@ -164,6 +171,86 @@ async function historyStep(h) {
     };
 }
 
+// the since rows' time cells at a pane width
+const readTimes = (h, width) =>
+    lookEval(h, `${BEHIND_LIB} ${UNCUT_LIB}
+        const { hubWorkspaceWidthAtom } = await mod("app/view/agents/workspacestore.ts");
+        globalStore.set(hubWorkspaceWidthAtom, ${width});
+        await until(() => Math.abs((historyEl()?.getBoundingClientRect().width ?? 0) - ${width}) <= 4, 3000);
+        await nap(400);
+        return rows().map((row) => {
+            const cell = row.firstElementChild;
+            return {
+                title: flat(row),
+                time: flat(cell),
+                width: Math.round(cell.getBoundingClientRect().width),
+                scroll: cell.scrollWidth,
+                client: cell.clientWidth,
+                uncut: cell.textContent === "" || uncut(cell),
+            };
+        });
+    `);
+
+const restoreOtherDay = (h) =>
+    lookEval(h, `
+        const prev = window.__hubLayoutPrev;
+        if (prev == null) return false;
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const { hubWorkspaceWidthAtom } = await mod("app/view/agents/workspacestore.ts");
+        BRIEFING_FIXTURES.hub.load = prev.load;
+        globalStore.set(hubWorkspaceWidthAtom, prev.width);
+        if (prev.stored == null) localStorage.removeItem("${WIDTH_KEY}");
+        else localStorage.setItem("${WIDTH_KEY}", prev.stored);
+        delete window.__hubLayoutPrev;
+        return true;
+    `);
+
+// last looked three evenings back, so runs of two other days sit among today's in Since you looked
+async function otherDayStep(h) {
+    const day = await lookEval(h, `${BEHIND_LIB}
+        const { hubWorkspaceWidthAtom } = await mod("app/view/agents/workspacestore.ts");
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const load = BRIEFING_FIXTURES.hub.load;
+        window.__hubLayoutPrev = { load, width: globalStore.get(hubWorkspaceWidthAtom), stored: localStorage.getItem("${WIDTH_KEY}") };
+        const run = load.snapshot.state.projects.flatMap((p) => p.shipped ?? []).find((s) => s.runoid === "${OTHER_DAY_RUN}");
+        return { ts: run.completedts, goal: run.goal };
+    `);
+    const today = { wide: await readTimes(h, WIDE_PANE), narrow: await readTimes(h, NARROW_PANE) };
+    await lookEval(h, `
+        const { globalStore } = await mod("app/store/jotaiStore.ts");
+        const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
+        const { BRIEFING_FIXTURES } = await mod("app/view/jarvis/briefingfixtures.ts");
+        const { load } = window.__hubLayoutPrev;
+        BRIEFING_FIXTURES.hub.load = { ...load, snapshot: { ...load.snapshot, actualCursor: ${dayTime(-3, 18, 0)} } };
+        globalStore.set(briefingFixtureAtom, "empty");
+        await nap(100);
+        globalStore.set(briefingFixtureAtom, "hub");
+        await until(() => document.querySelector("[data-jarvis-history-group='Since you looked']") != null, 5000);
+    `);
+    const wide = await readTimes(h, WIDE_PANE);
+    await h.shot("cdp-shots/hub-layout-6-other-day-wide.png");
+    const narrow = await readTimes(h, NARROW_PANE);
+    await h.shot("cdp-shots/hub-layout-6-other-day-narrow.png");
+    await restoreOtherDay(h);
+    const want = timeText(day.ts);
+    const dated = (list) => list.find((r) => r.title.includes(day.goal));
+    const whole = (list) => list.every((r) => r.uncut && r.scroll <= r.client);
+    return {
+        step: "Since you looked, a row from another day: its date, uncut in the wide and the narrow pane; a list of today's keeps its clock column",
+        ok:
+            today.wide.length > 0 &&
+            today.wide.every((r) => r.width === CLOCK_COL.wide) &&
+            today.narrow.every((r) => r.width === CLOCK_COL.narrow) &&
+            dated(wide)?.time === want &&
+            dated(narrow)?.time === want &&
+            wide.some((r) => /^\d\d:\d\d$/.test(r.time)) &&
+            whole(wide) &&
+            whole(narrow),
+        detail: JSON.stringify({ want, today: [today.wide[0], today.narrow[0]], wide, narrow }),
+    };
+}
+
 async function nothingNewStep(h) {
     const got = await lookEval(h, `${BEHIND_LIB}
         const { briefingFixtureAtom } = await mod("app/view/jarvis/briefingstore.ts");
@@ -223,10 +310,12 @@ export const hubLayout = {
         steps.push(await columnStep(h));
         steps.push(await lineStep(h));
         steps.push(await historyStep(h));
+        steps.push(await otherDayStep(h));
         steps.push(await nothingNewStep(h));
         return steps;
     },
     async teardown(h) {
+        await restoreOtherDay(h);
         await leaveHub(h);
     },
 };

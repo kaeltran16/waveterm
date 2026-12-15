@@ -22,7 +22,8 @@ import {
     type OpenChangesTarget,
 } from "./workspaceruntabmodel";
 
-const NOW = Date.UTC(2026, 10, 17, 14, 31, 0);
+// local and after taskBody's 16:20, so its times are today's in any zone
+const NOW = new Date(2026, 10, 17, 16, 31).getTime();
 const MIN = 60_000;
 const RUN_ID = "7f3a91c2-0b4d-4e6f-8a1b-2c3d4e5f6a7b";
 const PLAN = "docs/superpowers/plans/2026-11-17-stats-dedupe.md";
@@ -575,6 +576,12 @@ describe("taskBody", () => {
         expect(body.changes).toBeNull();
         const t2 = taskBody(byId("t-2", { state: "done" }), ctx());
         expect(t2.merged).toBe("merged 16:20");
+    });
+
+    it("dates a merge and an answer read on a later day", () => {
+        const body = taskBody(byId("t-1"), ctx({ now: new Date(2026, 10, 18, 9, 0).getTime() }));
+        expect(body.merged).toBe("review passed · merged Nov 17 16:20");
+        expect(body.asked[0].line).toBe("asked · answered by the lead Nov 17 16:19");
     });
 
     it("a merged task verifying: the Verify sentence and its running Ran step, timed from verifystartedts", () => {

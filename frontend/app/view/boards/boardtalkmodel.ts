@@ -483,6 +483,21 @@ function lastActive(boards: BoardInfo[]): number {
     return Math.max(0, ...boards.map((b) => b.activets || b.createdts));
 }
 
+// the project Boards shows; a picked one can have no channel on the page, and its first board makes one at its path
+export interface BoardsProject {
+    name: string;
+    path?: string;
+    channel?: Channel;
+}
+
+// a project picked in the switcher is the one shown, channel or not; only "All projects" follows another's channel
+export function boardsProject(filter: string, rows: BoardsProject[], followed: Channel | null): BoardsProject | null {
+    if (filter !== "all") {
+        return rows.find((r) => r.name === filter) ?? null;
+    }
+    return followed != null ? { name: followed.name, channel: followed } : null;
+}
+
 // the project whose board was active last, for "All projects" with no project to follow; null when none has a board
 export function latestBoardChannel(lists: { channelId: string; boards: BoardInfo[] }[]): string | null {
     let latest: { channelId: string; ts: number } | null = null;

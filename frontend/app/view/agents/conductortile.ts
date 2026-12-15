@@ -10,7 +10,7 @@ import { capitalize, gateWaitText } from "@/app/view/jarvis/autonomymodel";
 import type { AgentVM } from "./agentsviewmodel";
 import { shortRunId } from "./brainstormrunmodel";
 import { inTurn, isLiveRun, type SessionState } from "./cockpitsessionmodel";
-import { fmtClock } from "./runcompletion";
+import { eventTime } from "./sessionstime";
 import type { RowDot } from "./workspaceruntabmodel";
 
 const TAB_PREFIX = "tab:";
@@ -82,7 +82,8 @@ export function conductorTile(
     effort: EffortSummary,
     runs: Run[],
     session: Pick<AgentVM, "state" | "booting">,
-    state: SessionState
+    state: SessionState,
+    now: number
 ): ConductorTileModel {
     const a = effort.autonomy;
     const gate = inTurn(session) || session.state === "asking" || state === "turn" ? null : gateWaitText(a);
@@ -105,7 +106,7 @@ export function conductorTile(
                 control: "resume",
                 card: {
                     kind: "paused",
-                    title: `Paused by you at ${fmtClock(a.pausedts ?? 0)}`,
+                    title: a.pausedts ? `Paused by you ${eventTime(a.pausedts, now)}` : "Paused by you",
                     detail: pausedDetail(runs),
                 },
             };
