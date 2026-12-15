@@ -46,6 +46,7 @@ import { setupUiClient } from "./uiclient";
 import { NotificationToasts } from "./notificationtoasts";
 import { ResMonPopover } from "./resmonpopover";
 import { startResMonPolling } from "./resmonstore";
+import { trackWindowSight } from "./windowsight";
 
 const AgentsBlockId = "cockpit-agents";
 
@@ -97,6 +98,7 @@ function CockpitBody({ waveEnv }: { waveEnv: WaveEnv }) {
     useEffect(() => subscribeEffortUpdates(model), [model]);
     useEffect(() => setRecordSurfaceReader(() => globalStore.get(model.surfaceAtom)), [model]);
     useEffect(() => startResMonPolling(), []);
+    useEffect(() => trackWindowSight(), []);
     // Kill the native browser context menu app-wide so it never leaks on elements without a themed
     // handler (e.g. navrail items). Themed menus (ContextMenuModel) render via portal and are
     // unaffected — preventDefault only suppresses the native menu. Native stays only inside editable

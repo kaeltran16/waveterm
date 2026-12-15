@@ -7,6 +7,7 @@
 // (the Rendered view) also draws the agent's running background subagents: named on their own line while it is idle,
 // a chip at the working line's end while it works.
 
+import { outOfSightAtom } from "@/app/cockpit/windowsight";
 import { CrossFade } from "@/app/element/crossfade";
 import { composerReveal } from "@/app/element/motiontokens";
 import { PaneReveal } from "@/app/element/panereveal";
@@ -58,9 +59,10 @@ const SHIMMER_STYLE: CSSProperties = {
 };
 
 /** Spins the glyph and sweeps the shimmer as motion values, so a frame re-renders nothing. Still under reduced
- *  motion, and with no verb to draw. */
+ *  motion, with no verb to draw, and while the window is out of sight, where it keeps the pose it had. */
 function useSpinnerMotion(verbLength: number | null) {
     const reduce = useAtomValue(atoms.prefersReducedMotionAtom);
+    const outOfSight = useAtomValue(outOfSightAtom);
     const phase = useMotionValue(0);
     const shimmer = useMotionValue(SHIMMER_OFF);
     const glyph = useTransform(phase, (p) => glyphPose(p).glyph);
@@ -68,7 +70,8 @@ function useSpinnerMotion(verbLength: number | null) {
     const scale = useTransform(phase, (p) => glyphPose(p).scale);
     const animated = verbLength != null && !reduce;
     useEffect(() => {
-        if (!animated) {
+        // stopped, not paused: motion's pause() keeps its frame loop running
+        if (!animated || outOfSight) {
             return;
         }
         const sweep = shimmerSweep(verbLength);
@@ -79,7 +82,7 @@ function useSpinnerMotion(verbLength: number | null) {
             spin.stop();
             shine.stop();
         };
-    }, [animated, verbLength, phase, shimmer]);
+    }, [animated, outOfSight, verbLength, phase, shimmer]);
     return { animated, glyph, rotate, scale, shimmer };
 }
 
