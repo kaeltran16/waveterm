@@ -262,7 +262,7 @@ async function stoppedSteps(h, ctx, rec) {
     const closed = await h.ev(stoppedRow(RUN_ROW));
     await h.shot(SHOT(8, "stopped-lead-closed"));
     const closedClick = await clickWayBack(h, RUN_ROW, "relaunch-lead");
-    const unfolded = await h.ev(`${ROW(s.workerTab)} != null`);
+    const unfolded = await h.ev(`${RUN_ROW}?.querySelector("[aria-expanded]")?.getAttribute("aria-expanded") === "true"`);
     rec(
         "8. stopped lead with its tab closed: the run's own row says the same, keeps its progress, and Relaunch lead sends without folding the row or moving the focus",
         closed?.word === "lead exited" &&
