@@ -229,6 +229,7 @@ import { motionBriefControls } from "./scenarios-motion-brief-controls.mjs";
 import { motionBrainstorm } from "./scenarios-motion-brainstorm.mjs";
 import { motionLens } from "./scenarios-motion-lens.mjs";
 import { motionAgent } from "./scenarios-motion-agent.mjs";
+import { windowOutOfSight } from "./scenarios-window-sight.mjs";
 import { motionDiff } from "./scenarios-motion-diff.mjs";
 import { motionCode } from "./scenarios-motion-code.mjs";
 import { SESSIONS_KIT } from "./scenarios-shared.mjs";
@@ -319,6 +320,7 @@ export const SCENARIOS = [
     motionBrainstorm,
     motionLens,
     motionAgent,
+    windowOutOfSight,
     motionDiff,
     motionCode,
     narrationFeed,
