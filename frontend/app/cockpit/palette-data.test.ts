@@ -5,11 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/app/store/wshclientapi", () => ({ RpcApi: { GetChannelRunsCommand: vi.fn() } }));
 vi.mock("@/app/store/wshrpcutil", () => ({ TabRpcClient: {} }));
-vi.mock("@/app/view/agents/runeventstore", () => ({ ensureRunEvents: vi.fn() }));
 
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
-import { ensureRunEvents } from "@/app/view/agents/runeventstore";
 import { allRunsAtom, loadAllRuns, mergeChannelRuns, palettePickChannel } from "./palette-data";
 
 describe("mergeChannelRuns", () => {
@@ -86,18 +84,6 @@ describe("loadAllRuns", () => {
         vi.mocked(RpcApi.GetChannelRunsCommand).mockClear();
         await loadAllRuns([ch("f", 2)]);
         expect(readChannelIds()).toEqual(["f"]);
-    });
-    it("loads the events of every unfinished run, which Relaunch reads", async () => {
-        vi.mocked(RpcApi.GetChannelRunsCommand).mockResolvedValue({
-            runs: [
-                { id: "live", status: "executing" } as Run,
-                { id: "over", status: "done" } as Run,
-                { id: "worker", status: "executing", taskid: "1" } as Run,
-            ],
-        } as any);
-        vi.mocked(ensureRunEvents).mockClear();
-        await loadAllRuns([ch("e")]);
-        expect(vi.mocked(ensureRunEvents).mock.calls).toEqual([["live", "e"]]);
     });
 });
 

@@ -1,10 +1,9 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 //
-// A run lead's mark on its agent tree row, a task row's cursor key, and the run palette's conditions on a run's
-// dials and its lead. Pure: no React, no Wave runtime.
+// A run lead's mark on its agent tree row, a task row's cursor key, and the run palette's condition on a run's
+// dials. Pure: no React, no Wave runtime.
 
-import { relaunchLeadAction } from "../orchestrate/relaunchlead";
 import type { AgentVM } from "./agentsviewmodel";
 import { leadStandingBy, runEngineBusy, runFinished, type RunInfo } from "./runlineage";
 import { runComplete } from "./runmodel";
@@ -50,10 +49,4 @@ export function leadMark(run: RunInfo, lead: AgentVM | undefined): { tone: LeadM
 /** Pure: an engine run's dials (worker parallelism) can change until it finishes. */
 export function runAdjustable(run: Pick<RunInfo, "dag" | "status">): boolean {
     return run.dag != null && !runFinished(run);
-}
-
-/** Pure: the lead cannot take wakes. The newest wake failure stands until a lead is launched after it. */
-export function isLeadDown(events: RunEvent[]): boolean {
-    const failed = events.filter((e) => e.kind === "lead-wake-failed").sort((a, b) => b.ts - a.ts)[0];
-    return failed != null && relaunchLeadAction(failed, events, false) != null;
 }

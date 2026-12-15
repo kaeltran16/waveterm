@@ -11,18 +11,18 @@ import type { AgentVM } from "@/app/view/agents/agentsviewmodel";
 import { steerWorker } from "@/app/view/agents/channelactions";
 import { jumpToAgent } from "@/app/view/agents/channelsprimitives";
 import { setRunParallelism } from "@/app/view/agents/leadcardactions";
-import { isLeadDown, runAdjustable } from "@/app/view/agents/leadcardmodel";
+import { runAdjustable } from "@/app/view/agents/leadcardmodel";
 import {
     cancellingRunIdsAtom,
     confirmCancelRun,
     endFinalStage,
+    relaunchLead,
     rerunFinalStage,
     resumeRun,
     stopRunWorker,
     type FinalEndOutcome,
 } from "@/app/view/agents/runactions";
 import { clampParallelism, MAX_PARALLELISM } from "@/app/view/agents/runconfig";
-import { runEventsAtom } from "@/app/view/agents/runeventstore";
 import { leadDisplayName, type Lineage, type RunInfo } from "@/app/view/agents/runlineage";
 import {
     cancelSurvivors,
@@ -32,6 +32,7 @@ import {
     leadAsker,
     runLiveWorkers,
 } from "@/app/view/agents/runmodel";
+import { runStopped } from "@/app/view/agents/runstopped";
 import { runSteerLead } from "@/app/view/jarvis/briefcomposertarget";
 import { openTarget } from "@/app/view/jarvis/openref";
 import { runAutonomous, settingsChangePayload, sheetFace } from "@/app/view/jarvis/runsettings";
@@ -54,14 +55,12 @@ export interface RunThing {
     steerLead?: AgentVM; // the lead the run composer steers
     liveCount: number; // sizes the cancel confirmation
     survivors: AgentVM[]; // a cancelled run's workers still running
-    leadDown: boolean;
     cancelling: boolean;
     resumePhase: number; // the phase the blocked card resumes
     agents: AgentVM[]; // steerWorker resolves the lead's terminal from the roster
 }
 
 export interface RunThingExtra {
-    events?: RunEvent[];
     cancelling?: boolean;
 }
 
@@ -75,7 +74,6 @@ export function buildRunThing(p: ProjectRun, agents: AgentVM[], lineage: Lineage
         steerLead: runSteerLead(run, agents),
         liveCount: runLiveWorkers(run, agents, lineage).length,
         survivors: cancelSurvivors(run, agents),
-        leadDown: isLeadDown(extra.events ?? []),
         cancelling: extra.cancelling ?? false,
         resumePhase: currentPhaseIndex(run),
         agents,
@@ -209,14 +207,8 @@ const RUN_ACTIONS: ThingAction<RunThing>[] = [
         id: "run:relaunch",
         label: "Relaunch the lead",
         group: "steer",
-        applies: (t) => t.leadDown,
-        run: (t) =>
-            RpcApi.DagActionCommand(TabRpcClient, {
-                channelid: t.channelId,
-                runid: t.run.id,
-                taskid: "",
-                action: "relaunch-lead",
-            }),
+        applies: (t) => runStopped(t.run)?.wayBack === "relaunch-lead",
+        run: (t) => relaunchLead(t.channelId, t.run.id),
     },
     {
         id: "run:resume",
@@ -273,10 +265,7 @@ export const RUN_KIND: ThingKindDef<RunThing> = {
         return get(allRunsAtom).map((p) => ({
             key: `run:${p.run.id}`,
             title: p.run.goal || "(untitled run)",
-            thing: buildRunThing(p, agents, lineage, {
-                events: get(runEventsAtom(p.run.id)),
-                cancelling: cancelling.has(p.run.id),
-            }),
+            thing: buildRunThing(p, agents, lineage, { cancelling: cancelling.has(p.run.id) }),
         }));
     },
 };

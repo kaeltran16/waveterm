@@ -11,6 +11,7 @@ import { formatAgeShort, projectOf, type AgentVM } from "./agentsviewmodel";
 import type { BuilderCheckRecord } from "./brainstormmodel";
 import { finalStageId, finalStageView } from "./finalstage";
 import { sessionIdFromTranscript } from "./launch";
+import { runStopped, type StoppedAgent } from "./runstopped";
 import { planReviewLensTitle } from "./runtimeline";
 
 // a stage session judges the whole run rather than one task: its plan reviewer, its final verifier
@@ -47,6 +48,8 @@ export interface RunInfo {
     // the tabs the run's phases name: its current lead's. A relaunch drops the dead lead's tab from them but leaves
     // it open, still stamped with the run, for the human to read
     leadTabIds?: string[];
+    // the run's own agent, when it stopped with the run unfinished
+    stopped?: StoppedAgent;
     dag?: TaskGroup;
     digest?: DagStatusDigest;
 }
@@ -100,6 +103,7 @@ export function runInfoOf(
             .flatMap((p) => p.workerorefs ?? [])
             .filter((o) => o.startsWith(TAB_OREF_PREFIX))
             .map((o) => o.slice(TAB_OREF_PREFIX.length)),
+        stopped: runStopped(leadRun) ?? undefined,
         dag,
         digest,
     };

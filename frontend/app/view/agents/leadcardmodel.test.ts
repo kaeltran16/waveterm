@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
-import { isLeadDown, leadMark, runAdjustable } from "./leadcardmodel";
+import { leadMark, runAdjustable } from "./leadcardmodel";
 import type { RunInfo } from "./runlineage";
 
 function task(id: string, state: string, over: Partial<TaskNode> = {}): TaskNode {
@@ -27,37 +27,6 @@ function runInfo(tasks: TaskNode[], digest?: Partial<DagStatusDigest>): RunInfo 
         digest: digest as DagStatusDigest | undefined,
     };
 }
-
-function ev(kind: string, ts: number, detail?: object): RunEvent {
-    return {
-        id: `${kind}-${ts}`,
-        runid: "R",
-        channelid: "C",
-        ts,
-        kind,
-        detail: detail ? JSON.stringify(detail) : undefined,
-    };
-}
-
-describe("isLeadDown", () => {
-    it("is down after a wake failure until a lead launches again", () => {
-        expect(isLeadDown([])).toBe(false);
-        expect(isLeadDown([ev("lead-wake-failed", 10)])).toBe(true);
-        expect(isLeadDown([ev("lead-wake-failed", 10), ev("lead-launched", 20)])).toBe(false);
-        expect(isLeadDown([ev("lead-launched", 5), ev("lead-wake-failed", 10)])).toBe(true);
-    });
-    it("goes by the newest wake failure, whatever order the events arrive in", () => {
-        expect(isLeadDown([ev("lead-wake-failed", 10), ev("lead-launched", 15), ev("lead-wake-failed", 20)])).toBe(
-            true
-        );
-        expect(isLeadDown([ev("lead-wake-failed", 20), ev("lead-launched", 15), ev("lead-wake-failed", 10)])).toBe(
-            true
-        );
-    });
-    it("is not thrown off by a newer event of another kind", () => {
-        expect(isLeadDown([ev("lead-launched", 5), ev("lead-wake-failed", 10), ev("task-done", 30)])).toBe(true);
-    });
-});
 
 describe("leadMark", () => {
     const leadOf = (over: Partial<AgentVM> = {}) => ({ id: "l", name: "lead", state: "working", ...over }) as AgentVM;

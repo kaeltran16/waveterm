@@ -123,6 +123,18 @@ export async function resumeRun(channelId: string, runId: string, phaseIdx: numb
     });
 }
 
+// a relaunch starts the new lead's process before it returns, which outlasts the default 5s
+const RELAUNCH_LEAD_TIMEOUT_MS = 60_000;
+
+// Start a new lead for a dag run whose lead is down; the backend refuses, with the reason, one that is still running.
+export function relaunchLead(channelId: string, runId: string): Promise<void> {
+    return RpcApi.DagActionCommand(
+        TabRpcClient,
+        { channelid: channelId, runid: runId, taskid: "", action: "relaunch-lead" },
+        { timeout: RELAUNCH_LEAD_TIMEOUT_MS }
+    );
+}
+
 // as long as `wsh runs` waits on a cancel (runsCancelTimeoutMs): a cancel stops each live worker gracefully, and the
 // deadline also ends the server's own work, so the default 5s cut a busy cancel off halfway
 const RUN_STOP_TIMEOUT_MS = 60_000;
