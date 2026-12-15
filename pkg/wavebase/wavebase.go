@@ -119,6 +119,15 @@ func IsSnapshot() bool {
 	return os.Getenv(ArcSnapshotVarName) == "1"
 }
 
+// DevNoGlobalInstallVarName is src-tauri/src/paths.rs's DEV_NO_GLOBAL_INSTALL_ENV: it marks an isolated dev app (the
+// final stage's, or a second one beside the user's), which must leave the user's global agent setup alone. wavesrv
+// inherits it from a debug shell; a packaged shell drops it.
+const DevNoGlobalInstallVarName = "ARC_DEV_NO_GLOBAL_INSTALL"
+
+func NoGlobalInstall() bool {
+	return os.Getenv(DevNoGlobalInstallVarName) != ""
+}
+
 // SnapshotBaseDir is the snapshot's own folder (arc-snap), the data dir's parent: it holds the copied store, the
 // vault copy and the scratch dir.
 func SnapshotBaseDir() string {
@@ -134,17 +143,17 @@ func SnapshotScratchDir() string {
 // SnapshotMayStart is whether a process may start in cwd. Every cwd the copied store holds is a real checkout
 // that a live agent or run of the user's owns, so a snapshot app allows only its scratch dir.
 func SnapshotMayStart(cwd string) bool {
-	return !IsSnapshot() || pathInside(SnapshotScratchDir(), cwd)
+	return !IsSnapshot() || PathInside(SnapshotScratchDir(), cwd)
 }
 
 // SnapshotMayWrite is whether a file write or delete may touch path: a snapshot app keeps to its own folder.
 func SnapshotMayWrite(path string) bool {
-	return !IsSnapshot() || pathInside(SnapshotBaseDir(), path)
+	return !IsSnapshot() || PathInside(SnapshotBaseDir(), path)
 }
 
-// pathInside is whether path is dir or under it. A relative path is never inside: it resolves against
+// PathInside is whether path is dir or under it. A relative path is never inside: it resolves against
 // wavesrv's own cwd, which says nothing about where the caller meant.
-func pathInside(dir, path string) bool {
+func PathInside(dir, path string) bool {
 	if !filepath.IsAbs(path) {
 		return false
 	}

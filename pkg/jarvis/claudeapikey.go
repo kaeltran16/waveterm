@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/util/fileutil"
 	"github.com/wavetermdev/waveterm/pkg/util/shellutil"
 	"github.com/wavetermdev/waveterm/pkg/wavebase"
@@ -40,8 +41,6 @@ const (
 	anthropicVersion            = "2023-06-01"
 	// the API's error bodies are small JSON; this only bounds a misbehaving proxy
 	maxAnthropicErrorBody = 64 * 1024
-	// devNoGlobalInstallEnv is src-tauri/src/paths.rs's DEV_NO_GLOBAL_INSTALL_ENV, which wavesrv inherits
-	devNoGlobalInstallEnv = "ARC_DEV_NO_GLOBAL_INSTALL"
 )
 
 // Package vars so tests never touch the real wsh, config dir or network.
@@ -53,10 +52,10 @@ var (
 )
 
 // defaultClaudeHelperWsh is the stable ~/.arc/bin copy every hook runs. A dev app started with
-// devNoGlobalInstallEnv never installs that copy (and must not lean on one another Arc left), so it names
+// wavebase.DevNoGlobalInstallVarName never installs that copy (and must not lean on one another Arc left), so it names
 // its own wsh instead, as resolveHookWsh does when no stable copy exists.
 func defaultClaudeHelperWsh() string {
-	if os.Getenv(devNoGlobalInstallEnv) != "" {
+	if wavebase.NoGlobalInstall() {
 		if own, err := shellutil.GetLocalWshBinaryPath(wavebase.WaveVersion, runtime.GOOS, runtime.GOARCH); err == nil {
 			return own
 		}
@@ -195,6 +194,9 @@ func (s *claudeSettings) hasArcHelper() bool {
 
 // write writes the object back atomically, with the 2-space indent Claude Code uses.
 func (s *claudeSettings) write() error {
+	if err := harness.RefuseHomeWrite(s.path); err != nil {
+		return err
+	}
 	out, err := json.MarshalIndent(s.obj, "", "  ")
 	if err != nil {
 		return fmt.Errorf("encoding %s: %w", s.path, err)

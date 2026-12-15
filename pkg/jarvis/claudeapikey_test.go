@@ -450,7 +450,7 @@ func TestSwitchToApiKeyDevNoGlobalInstallUsesOwnWsh(t *testing.T) {
 	f := withClaudeApiKeyFiles(t, "", "")
 	f.store[ClaudeApiKeySecretName] = testApiKey
 	_, own := withHelperWshHome(t, false, true)
-	t.Setenv(devNoGlobalInstallEnv, "1")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
 	if err := SwitchToClaudeApiKey(); err != nil {
 		t.Fatal(err)
 	}
@@ -466,7 +466,7 @@ func TestSwitchToApiKeyNormalInstallNeedsStableWsh(t *testing.T) {
 	f := withClaudeApiKeyFiles(t, "", "")
 	f.store[ClaudeApiKeySecretName] = testApiKey
 	stable, _ := withHelperWshHome(t, false, true)
-	t.Setenv(devNoGlobalInstallEnv, "")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "")
 	err := SwitchToClaudeApiKey()
 	if err == nil || !strings.Contains(err.Error(), stable) {
 		t.Fatalf("err = %v, want a refusal naming %s", err, stable)
@@ -476,12 +476,36 @@ func TestSwitchToApiKeyNormalInstallNeedsStableWsh(t *testing.T) {
 	}
 }
 
+// with no CLAUDE_CONFIG_DIR of its own, the same dev app would switch the user's real agents.
+func TestSwitchInAnIsolatedAppLeavesTheRealHome(t *testing.T) {
+	creds, cfg := liveFiles("r1")
+	f := withClaudeApiKeyFiles(t, creds, cfg)
+	f.store[ClaudeApiKeySecretName] = testApiKey
+	saveAccount(t, f.store, uuidB, "b@example.com", "rb", dayFromNow(30), 1)
+	// the fixture keeps the credentials and settings in <temp home>/.claude
+	home := filepath.Dir(filepath.Dir(f.credPath))
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	for what, err := range map[string]error{"api key": SwitchToClaudeApiKey(), "account": SwitchClaudeAccount(uuidB)} {
+		if err == nil || !strings.Contains(err.Error(), filepath.Dir(f.credPath)) {
+			t.Errorf("%s switch: err = %v, want a refusal naming the claude home", what, err)
+		}
+	}
+	if _, err := os.Stat(f.settingsPath); !os.IsNotExist(err) {
+		t.Errorf("a refused switch wrote settings: stat err = %v", err)
+	}
+	if readBytes(t, f.credPath) != creds || readBytes(t, f.cfgPath) != cfg {
+		t.Error("a refused switch changed the live login")
+	}
+}
+
 // the dev fallback still refuses when its own wsh is missing too.
 func TestSwitchToApiKeyDevNoGlobalInstallNeedsOwnWsh(t *testing.T) {
 	f := withClaudeApiKeyFiles(t, "", "")
 	f.store[ClaudeApiKeySecretName] = testApiKey
 	_, own := withHelperWshHome(t, true, false)
-	t.Setenv(devNoGlobalInstallEnv, "1")
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
 	err := SwitchToClaudeApiKey()
 	if err == nil || !strings.Contains(err.Error(), own) {
 		t.Fatalf("err = %v, want a refusal naming %s", err, own)

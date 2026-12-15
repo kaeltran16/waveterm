@@ -41,11 +41,14 @@ live.
 - refuse Jira writes; reads and the search POST go through (`pkg/jira/client.go`);
 - run agent sync (launch-time steering and skills) and skill adoption as dry runs, since both would write the
   real harness homes in `~` (`wshserver_agentsync.go`);
+- refuse a Claude account or API-key switch, a user-scope skill toggle and a run-transcript clear in `~/.claude`
+  (`pkg/harness/homewrite.go`; these errors start `isolated app:`, since any app with `ARC_DEV_NO_GLOBAL_INSTALL`
+  gives them);
 - refuse the Memory tab's Check (it calls a model), a row's Apply and a did line's Undo (they write the real
   memory folders and repo settings); Keep, Leave out and Bring back write only the copied state and go through
   (`wshserver_memhygiene.go`).
 
-Every refusal is an error starting `snapshot store:` that names the path and the allowed folder, shown by the
+Every other refusal is an error starting `snapshot store:` that names the path and the allowed folder, shown by the
 action that hit it (a toast for a launch, the pane's or review bar's error line). A refused process start is
 also logged in `arc-snap\data\waveapp.log` (`snapshot store: not starting a process`); a copied terminal
 opened in a real checkout opens on its old scrollback.

@@ -1290,7 +1290,7 @@ junctions first. It builds with `task dev:prep`, then starts the app through `np
 the slot's `wave-tauri.exe` was built from the same `src-tauri` files and `tauri.final.json` (a stamp beside the exe
 records which): then it starts Vite and that exe directly, with `ARC_DEV_APP_PATH` pointing the exe at this tree's
 `dist`, and skips the cargo build a new tree path otherwise forces. It sets `ARC_DEV_NO_GLOBAL_INSTALL`, so the run's branch installs no agent hooks or
-`~/.arc/bin/wsh`. Three final stages run at once, one per build slot (`BUILD_SLOTS`), since a stage runs the
+`~/.arc/bin/wsh`, and its wavesrv writes nothing in `~/.claude`, `~/.codex` or `~/.pi`. Three final stages run at once, one per build slot (`BUILD_SLOTS`), since a stage runs the
 `wave-tauri.exe` it builds in its slot's target dir; a fourth waits for a slot (`ARC_FINAL_LOCK_WAIT_MS`, default
 10 minutes) and then exits 3. It stops only the processes it started. It exits 3 with a reason when the app does not
 come up within its boot budget (`ARC_FINAL_BOOT_MS`, default 10 minutes). Otherwise it exits with verify.mjs's

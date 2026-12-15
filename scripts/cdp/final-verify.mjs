@@ -2,7 +2,10 @@
 // app from that tree, runs verify.mjs against it, and copies the shots and contact sheet into ARC_FINAL_OUT, with a
 // shots.json manifest at its top.
 // A dev app from the main checkout is usually running, so this one shares nothing it uses: its own CDP and Vite
-// ports, WebView2 profile, store, cargo target dir and dist/bin, and it installs no global agent hooks or skills.
+// ports, WebView2 profile, store, cargo target dir and dist/bin. ARC_DEV_NO_GLOBAL_INSTALL keeps it from installing
+// agent hooks or ~/.arc/bin/wsh, and its wavesrv from writing in the real ~/.claude, ~/.codex and ~/.pi: no skills or
+// instructions sync, account switch or transcript clear reaches them (pkg/harness/homewrite.go). The agents it starts
+// still write their own transcripts there, and wavesrv a worker's folder trust in ~/.claude.json.
 // Exit 0 passes, verify.mjs's nonzero code fails, and EXIT_UNVERIFIED with the reason as the last stdout line means
 // the UI could not be checked at all.
 //
@@ -11,7 +14,8 @@
 // --same-page passes on to verify.mjs, which then runs the scenarios in one page with no reload between them.
 //
 // --isolate-claude-config gives the dev app CLAUDE_CONFIG_DIR=<store>/claude, so a scenario that switches claude's
-// credential writes there and never into the user's real ~/.claude. Without it the env passes through unchanged.
+// credential writes there. Without it the env passes through unchanged, and a switch that would write the user's real
+// ~/.claude is refused.
 //
 // The app starts in two steps: `task dev:prep` builds the backend into the tree's dist/bin, then the slot's exe runs
 // against it. A debug exe is tied to the tree it was built in, so cargo rebuilds it for every new tree (~0.5-2.5 min);

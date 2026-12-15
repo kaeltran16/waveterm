@@ -59,6 +59,10 @@ fn spawn_wavesrv(
         // fill and deadlock it.
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
+    // a debug build's wavesrv inherits this; a packaged app ignores it, so its wavesrv must not see one either
+    if !cfg!(debug_assertions) {
+        cmd.env_remove(paths::DEV_NO_GLOBAL_INSTALL_ENV);
+    }
     // wavesrv is a console-subsystem exe. A GUI (no-console) parent spawning it without this
     // flag makes Windows pop a separate console window for it — and closing that window sends
     // CTRL_CLOSE_EVENT, killing wavesrv and the whole backend. Run it with no console.

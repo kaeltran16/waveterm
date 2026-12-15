@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/canvasserve"
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/memroots"
 	"github.com/wavetermdev/waveterm/pkg/remote/connparse"
 	"github.com/wavetermdev/waveterm/pkg/remote/fileshare/wshfs"
@@ -23,7 +24,7 @@ import (
 )
 
 func (ws *WshServer) FileCreateCommand(ctx context.Context, data wshrpc.FileData) error {
-	if err := snapshotRefusesFile(ctx, fileDataPath(data)); err != nil {
+	if err := refuseFileChange(ctx, fileDataPath(data)); err != nil {
 		return err
 	}
 	data.Data64 = ""
@@ -35,14 +36,14 @@ func (ws *WshServer) FileCreateCommand(ctx context.Context, data wshrpc.FileData
 }
 
 func (ws *WshServer) FileMkdirCommand(ctx context.Context, data wshrpc.FileData) error {
-	if err := snapshotRefusesFile(ctx, fileDataPath(data)); err != nil {
+	if err := refuseFileChange(ctx, fileDataPath(data)); err != nil {
 		return err
 	}
 	return wshfs.Mkdir(ctx, data.Info.Path)
 }
 
 func (ws *WshServer) FileDeleteCommand(ctx context.Context, data wshrpc.CommandDeleteFileData) error {
-	if err := snapshotRefusesFile(ctx, data.Path); err != nil {
+	if err := refuseFileChange(ctx, data.Path); err != nil {
 		return err
 	}
 	return wshfs.Delete(ctx, data)
@@ -57,7 +58,7 @@ func (ws *WshServer) CanvasServeCommand(ctx context.Context, designDir string) (
 }
 
 func (ws *WshServer) FileWriteCommand(ctx context.Context, data wshrpc.FileData) error {
-	if err := snapshotRefusesFile(ctx, fileDataPath(data)); err != nil {
+	if err := refuseFileChange(ctx, fileDataPath(data)); err != nil {
 		return err
 	}
 	return wshfs.PutFile(ctx, data)
@@ -69,11 +70,29 @@ func (ws *WshServer) FileReadCommand(ctx context.Context, data wshrpc.FileData) 
 
 func (ws *WshServer) FileMoveCommand(ctx context.Context, data wshrpc.CommandFileCopyData) error {
 	for _, uri := range []string{data.SrcUri, data.DestUri} {
-		if err := snapshotRefusesFile(ctx, uri); err != nil {
+		if err := refuseFileChange(ctx, uri); err != nil {
 			return err
 		}
 	}
 	return wshfs.Move(ctx, data)
+}
+
+// refuseFileChange is why this app may not change uri, nil when it may.
+func refuseFileChange(ctx context.Context, uri string) error {
+	if err := snapshotRefusesFile(ctx, uri); err != nil {
+		return err
+	}
+	if !harness.HomesReadOnly() {
+		return nil
+	}
+	conn, err := connparse.ParseURIAndReplaceCurrentHost(ctx, uri)
+	if err != nil {
+		return fmt.Errorf("resolving %q: %w", uri, err)
+	}
+	if conn.Host != wshrpc.LocalConnName {
+		return nil
+	}
+	return harness.RefuseHomeWrite(wavebase.ExpandHomeDirSafe(conn.Path))
 }
 
 // snapshotRefusesFile is why a snapshot app may not change uri, nil when it may. A wshfs path may be a

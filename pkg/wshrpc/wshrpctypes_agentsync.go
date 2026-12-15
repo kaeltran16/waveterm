@@ -77,7 +77,7 @@ type AgentSyncSkillMove struct {
 type CommandAgentSyncAdoptRtnData struct {
 	Moves      []AgentSyncSkillMove `json:"moves,omitempty"`
 	Unresolved []string             `json:"unresolved,omitempty"`
-	// DryRun is true when nothing was moved (a snapshot).
+	// DryRun is true when nothing was moved (a snapshot or an isolated dev app).
 	DryRun bool `json:"dryrun,omitempty"`
 	// Error is why an apply failed partway; Moves and Unresolved are then the plan it was applying. It rides in
 	// the reply because an rpc error reply carries no data.

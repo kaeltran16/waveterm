@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/wavetermdev/waveterm/pkg/harness"
 )
 
 const transcriptExt = ".jsonl"
@@ -44,6 +45,9 @@ var RemoveSession = func(sessionId string) error {
 	}
 	var errs []error
 	for _, f := range files {
+		if err := harness.RefuseHomeWrite(f); err != nil {
+			return err
+		}
 		errs = append(errs, os.Remove(f), os.RemoveAll(strings.TrimSuffix(f, transcriptExt)))
 	}
 	return errors.Join(errs...)

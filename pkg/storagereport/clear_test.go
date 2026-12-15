@@ -18,6 +18,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/wavetermdev/waveterm/pkg/orchestrate"
 	"github.com/wavetermdev/waveterm/pkg/usagestats"
+	"github.com/wavetermdev/waveterm/pkg/wavebase"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -490,6 +491,22 @@ func TestClearRunTranscriptsDeletesNothingWhenKeepingFails(t *testing.T) {
 	for _, p := range row.Paths {
 		if !exists(p) {
 			t.Fatalf("%s was deleted though its usage was not kept", p)
+		}
+	}
+}
+
+func TestClearRunTranscriptsRefusedInAnIsolatedApp(t *testing.T) {
+	env := useScanEnv(t)
+	t.Setenv("USERPROFILE", env.home)
+	t.Setenv("HOME", env.home)
+	t.Setenv(wavebase.DevNoGlobalInstallVarName, "1")
+	row, _ := leftOverRunTranscripts(t, env)
+	if _, err := clearItem(context.Background(), row, false, ""); err == nil {
+		t.Error("clear = nil, want a refusal")
+	}
+	for _, p := range row.Paths {
+		if !exists(p) {
+			t.Errorf("%s was deleted from the real claude home", p)
 		}
 	}
 }

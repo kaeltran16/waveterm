@@ -14,6 +14,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/wavetermdev/waveterm/pkg/harness"
 	"github.com/wavetermdev/waveterm/pkg/memhygiene"
 )
 
@@ -130,6 +131,9 @@ func editSkillOverride(path, skill, state string) error {
 			return fmt.Errorf("reading %s: %w", path, err)
 		}
 		if nowMissing == missing && (missing || bytes.Equal(now, before)) {
+			if err := harness.RefuseHomeWrite(path); err != nil {
+				return err
+			}
 			return memhygiene.WriteAtomic(path, out)
 		}
 	}
