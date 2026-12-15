@@ -260,11 +260,30 @@ func TestAskAndEscalationCarryTheWorkerRunsInitiative(t *testing.T) {
 			t.Fatalf("%s lost its worker run's attribution: %+v", it.Kind, it)
 		}
 	}
-	if esc.Why != "Jarvis escalated this instead of answering it; worker-3 is paused until it is decided." {
+	if esc.Why != "Jarvis escalated this instead of answering it; its worker is paused until it is decided." {
 		t.Fatalf("escalation why-line: %q", esc.Why)
 	}
-	if ask.Why != "worker-3 is paused until you answer." {
+	if ask.Why != "Its worker is paused until you answer." {
 		t.Fatalf("ask why-line: %q", ask.Why)
+	}
+}
+
+func TestAskWhyNamesTheAgentThatWaits(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		run        waveobj.Run
+	}{
+		{"lead", "Its lead is paused until you answer.", waveobj.Run{Mode: RunMode_Orchestrator}},
+		{"quick worker", "Its worker is paused until you answer.", waveobj.Run{Mode: RunMode_Quick}},
+		{"task worker", "t-1 · build is paused until you answer.", waveobj.Run{TaskId: "t-1", DagORef: "dag-1"}},
+	} {
+		run := c.run
+		run.ID, run.Phases = "r1", []waveobj.RunPhase{{State: PhaseState_Running, WorkerOrefs: []string{"tab:w"}}}
+		in := withAsk(attentionFor(nil, &run), "tab:w", "")
+		in.AskWorker = map[string]string{"block:asker": "t-1 · build"}
+		if got := BuildAttention(in); len(got) != 1 || got[0].Why != c.want {
+			t.Errorf("%s: items = %+v, want why %q", c.name, got, c.want)
+		}
 	}
 }
 
@@ -323,12 +342,19 @@ func TestBlockedReviewFailedOutranksAMerge(t *testing.T) {
 }
 
 func TestBlockedFailedTaskNamesItsFailureNotACount(t *testing.T) {
-	items := BuildAttention(AttentionInput{Dags: []*waveobj.TaskGroup{{
-		ID: "d1", RunID: "r1", ChannelId: "c1", Status: "blocked", Failures: 1,
-		Tasks: []waveobj.TaskNode{{ID: "t-1", State: "failed", LastFailureKind: "exited"}},
-	}}})
-	if items[0].Text != "t-1 failed: exited" || !strings.Contains(items[0].Why, "wsh jarvis dag retry t-1") || strings.Contains(items[0].Text, "consecutive") {
-		t.Fatalf("got %q / %q", items[0].Text, items[0].Why)
+	for kind, want := range map[string]string{
+		"setup":                  "t-1 failed: setup",
+		"worker-exit-unreported": "t-1 failed: its process exited",
+		// stored before a killed worker had a kind of its own
+		"unknown": "t-1 failed: its process exited",
+	} {
+		items := BuildAttention(AttentionInput{Dags: []*waveobj.TaskGroup{{
+			ID: "d1", RunID: "r1", ChannelId: "c1", Status: "blocked", Failures: 1,
+			Tasks: []waveobj.TaskNode{{ID: "t-1", State: "failed", LastFailureKind: kind}},
+		}}})
+		if items[0].Text != want || !strings.Contains(items[0].Why, "wsh jarvis dag retry t-1") {
+			t.Errorf("%s: got %q / %q, want %q", kind, items[0].Text, items[0].Why, want)
+		}
 	}
 }
 
@@ -362,14 +388,16 @@ func TestBlockedMergeNamesWhereToFixIt(t *testing.T) {
 				Tasks: []waveobj.TaskNode{{ID: "t-2", State: state}},
 			}},
 		})
-		if len(items) != 1 {
+		got := itemsOfKind(items, AttentionDagBlocked)
+		if len(got) != 1 {
 			t.Fatalf("items = %+v, want the one blocked dag", items)
 		}
-		return items[0].Why
+		return got[0].Why
 	}
 	tree := "/p/.waveterm/worktrees/r1"
-	landed := &waveobj.Run{ID: "r1", ProjectPath: "/p", LandPath: tree}
-	checkout := &waveobj.Run{ID: "r2", ProjectPath: "/p"}
+	down := &waveobj.RunLeadDown{Ts: 1, State: "exited"}
+	landed := &waveobj.Run{ID: "r1", ProjectPath: "/p", LandPath: tree, LeadDown: down}
+	checkout := &waveobj.Run{ID: "r2", ProjectPath: "/p", LeadDown: down}
 	if why := blocked(landed, "blocked-merge"); !strings.Contains(why, "Resolve the conflict in "+tree+",") {
 		t.Fatalf("why = %q, want it to name the landing tree", why)
 	}
