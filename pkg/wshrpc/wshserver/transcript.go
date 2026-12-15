@@ -48,19 +48,76 @@ func openTranscript(path string) (*os.File, int64, error) {
 	return f, info.Size(), nil
 }
 
-// nonEmptyLines splits data on newlines and drops blank lines.
-func nonEmptyLines(data string) []string {
+// keptAttachments are the attachment types a reader of a transcript answer uses; every other one is dropped
+var keptAttachments = map[string]bool{
+	// the only trace of a message or a task notification that reached the agent mid-turn
+	"queued_command": true,
+	// a text the arc mod joined to the turn
+	"plugin_note": true,
+	// a SessionStart hook's result can be the first record with a timestamp, minutes before the first prompt, and
+	// the session diff starts from it (agentsessionstart.ts)
+	"hook_success":            true,
+	"hook_cancelled":          true,
+	"hook_non_blocking_error": true,
+}
+
+// what every api-request* and attachment record holds. JSON quoted in a string never matches attachmentMark: its
+// quotes are escaped
+var (
+	apiRequestMark = []byte(`"api-request`)
+	attachmentMark = []byte(`"attachment"`)
+)
+
+// how Claude Code starts an api-request* record
+var apiRequestStart = []byte(`{"type":"api-request`)
+
+// keepsRecord reports whether a Claude Code record is one a reader uses: not an api-request* copy of a request,
+// nor an attachment outside keptAttachments. Only a line with one of their marks is parsed, for the record's own
+// type. A line that does not parse is kept.
+func keepsRecord(line []byte) bool {
+	if !bytes.Contains(line, apiRequestMark) && !bytes.Contains(line, attachmentMark) {
+		return true
+	}
+	// these copies run to MBs, and a decode reads a line twice where a check reads it once
+	if bytes.HasPrefix(line, apiRequestStart) {
+		return !json.Valid(line)
+	}
+	var rec struct {
+		Type       string `json:"type"`
+		Attachment struct {
+			Type string `json:"type"`
+		} `json:"attachment"`
+	}
+	if json.Unmarshal(line, &rec) != nil {
+		return true
+	}
+	if rec.Type == "attachment" {
+		return keptAttachments[rec.Attachment.Type]
+	}
+	return !strings.HasPrefix(rec.Type, "api-request")
+}
+
+// keepsLine is the one rule for which lines of the file at path an answer holds and a window counts. Records are
+// dropped from a .jsonl alone: a shell task's output is read here too, and its peek shows the file as written.
+func keepsLine(path string, line []byte) bool {
+	if len(bytes.TrimSpace(line)) == 0 {
+		return false
+	}
+	return !strings.EqualFold(filepath.Ext(path), ".jsonl") || keepsRecord(line)
+}
+
+// keptLines splits data, read from the file at path, on newlines and returns the lines keepsLine keeps.
+func keptLines(path string, data []byte) []string {
 	var lines []string
-	for _, ln := range strings.Split(data, "\n") {
-		if strings.TrimSpace(ln) == "" {
-			continue
+	for ln := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if keepsLine(path, ln) {
+			lines = append(lines, string(ln))
 		}
-		lines = append(lines, ln)
 	}
 	return lines
 }
 
-// readTranscriptLines returns all non-empty lines of the JSONL transcript at path, reading it whole: only
+// readTranscriptLines returns all kept lines of the JSONL transcript at path, reading it whole: only
 // Pi's full-history read needs every line.
 func readTranscriptLines(path string) ([]string, error) {
 	f, _, err := openTranscript(path)
@@ -72,16 +129,18 @@ func readTranscriptLines(path string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read transcript: %w", err)
 	}
-	return nonEmptyLines(string(data)), nil
+	return keptLines(path, data), nil
 }
 
 // readTail reads back from the end of the first size bytes of f in doubling blocks until it holds n
-// non-empty lines that start on a line boundary, or the whole file. It returns that boundary and the bytes
+// kept lines that start on a line boundary, or the whole file. It returns that boundary and the bytes
 // from it on, so a tail read costs the tail, not the file: subagent transcripts reach tens of MB. An
-// unterminated last line counts, as in nonEmptyLines.
+// unterminated last line counts, as in keptLines.
 func readTail(f *os.File, size int64, n int) (int64, []byte, error) {
 	var data []byte
 	pos := size
+	// the last counted bytes of data hold kept lines, so each block adds only the lines it completes
+	kept, counted := 0, 0
 	for block := int64(tailBlockSize); pos > 0; block *= 2 {
 		step := min(block, pos)
 		pos -= step
@@ -94,25 +153,26 @@ func readTail(f *os.File, size int64, n int) (int64, []byte, error) {
 		if pos == 0 {
 			break
 		}
-		if nl := bytes.IndexByte(data, '\n'); nl >= 0 && countNonEmptyLines(data[nl+1:]) >= n {
-			return pos + int64(nl) + 1, data[nl+1:], nil
+		start := bytes.IndexByte(data, '\n') + 1
+		if start == 0 {
+			continue
+		}
+		kept += countKeptLines(f.Name(), data[start:len(data)-counted])
+		counted = len(data) - start
+		if kept >= n {
+			return pos + int64(start), data[start:], nil
 		}
 	}
 	return 0, data, nil
 }
 
-// countNonEmptyLines counts what nonEmptyLines would return, without building the strings.
-func countNonEmptyLines(data []byte) int {
+// countKeptLines counts what keptLines would return, without building the strings.
+func countKeptLines(path string, data []byte) int {
 	count := 0
-	for len(data) > 0 {
-		end := bytes.IndexByte(data, '\n')
-		if end < 0 {
-			end = len(data)
-		}
-		if len(bytes.TrimSpace(data[:end])) > 0 {
+	for ln := range bytes.SplitSeq(data, []byte{'\n'}) {
+		if keepsLine(path, ln) {
 			count++
 		}
-		data = data[min(end+1, len(data)):]
 	}
 	return count
 }
@@ -128,7 +188,7 @@ func transcriptTailOffset(path string, n int) (int64, error) {
 	return off, err
 }
 
-// readTranscriptLastLines returns the last n (> 0) non-empty lines of the transcript at path.
+// readTranscriptLastLines returns the last n (> 0) kept lines of the transcript at path.
 func readTranscriptLastLines(path string, n int) ([]string, error) {
 	f, size, err := openTranscript(path)
 	if err != nil {
@@ -139,7 +199,7 @@ func readTranscriptLastLines(path string, n int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines := nonEmptyLines(string(data))
+	lines := keptLines(path, data)
 	return lines[max(0, len(lines)-n):], nil
 }
 
@@ -183,7 +243,7 @@ func nativeReadPath(path string) string {
 	return path
 }
 
-// readTranscriptTail returns the last maxLines non-empty lines of the transcript at path.
+// readTranscriptTail returns the last maxLines kept lines of the transcript at path.
 // maxLines == 0 keeps the default tail size; a negative maxLines returns every line (the
 // full-history read Pi alone requests — its parent-linked active branch can't be reconstructed
 // from a bounded tail).
@@ -197,7 +257,7 @@ func readTranscriptTail(path string, maxLines int) ([]string, error) {
 	return readTranscriptLastLines(path, maxLines)
 }
 
-// readTranscriptHead returns the first maxLines non-empty lines of the transcript at path. Codex's
+// readTranscriptHead returns the first maxLines kept lines of the transcript at path. Codex's
 // cwd lives only on the first-line session_meta record, so the head read resolves cwd for Codex
 // sessions too long to fit the tail (see docs/deferred.md, Files surface).
 func readTranscriptHead(path string, maxLines int) ([]string, error) {
@@ -213,9 +273,9 @@ func readTranscriptHead(path string, maxLines int) ([]string, error) {
 	r := bufio.NewReaderSize(f, tailBlockSize)
 	var lines []string
 	for len(lines) < maxLines {
-		ln, err := r.ReadString('\n')
-		if trimmed := strings.TrimSuffix(ln, "\n"); strings.TrimSpace(trimmed) != "" {
-			lines = append(lines, trimmed)
+		ln, err := r.ReadBytes('\n')
+		if trimmed := bytes.TrimSuffix(ln, []byte{'\n'}); keepsLine(path, trimmed) {
+			lines = append(lines, string(trimmed))
 		}
 		if err == io.EOF {
 			break
@@ -279,7 +339,7 @@ func emptyImagePayload(line, object, payload, mime string) string {
 	return out.String()
 }
 
-// transcriptTailer reads only the lines appended to a file since the last call.
+// transcriptTailer reads only the kept lines appended to a file since the last call.
 // It buffers a partial (non-newline-terminated) trailing line until its newline
 // arrives, and resets on truncation/rotation (size shrinks below the read offset).
 // The transcript is append-only JSONL; the projection tolerates the rare malformed
@@ -323,9 +383,8 @@ func (t *transcriptTailer) readNew(path string) ([]string, error) {
 		if buf[i] != '\n' {
 			continue
 		}
-		line := strings.TrimRight(string(buf[start:i]), "\r")
-		if strings.TrimSpace(line) != "" {
-			lines = append(lines, line)
+		if line := bytes.TrimRight(buf[start:i], "\r"); keepsLine(path, line) {
+			lines = append(lines, string(line))
 		}
 		start = i + 1
 	}

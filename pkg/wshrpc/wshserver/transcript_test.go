@@ -765,3 +765,140 @@ func TestGetAgentTranscriptOmitImages(t *testing.T) {
 		}
 	}
 }
+
+// records as Claude Code writes them: an attachment's own type follows its attachment object
+const (
+	apiRequestLine     = `{"type":"api-request","sessionId":"s1","params":{"model":"m"},"keep":[]}`
+	apiRequestBlobLine = `{"type":"api-request-blob","sessionId":"s1","hash":"h","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}`
+	skillListingLine   = `{"parentUuid":"p1","isSidechain":false,"attachment":{"type":"skill_listing","content":"a { b"},"type":"attachment","uuid":"a1","cwd":"C:\\w"}`
+	queuedCommandLine  = `{"parentUuid":"p1","isSidechain":false,"attachment":{"type":"queued_command","prompt":"go \u003c on","commandMode":"prompt"},"type":"attachment",  "n":1.50}`
+	pluginNoteLine     = `{"parentUuid":"p1","isSidechain":false,"agentId":"g1","attachment":{"type":"plugin_note","plugin":"arc","content":["x"]},"type":"attachment"}`
+)
+
+func userLine(text string) string {
+	quoted, _ := json.Marshal(text)
+	return `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":` + string(quoted) + `}]}}`
+}
+
+// the lines both commands answer with: an unlimited and a bounded read agree with a stream's backlog
+func transcriptAnswers(t *testing.T, path string, n int) map[string][]string {
+	t.Helper()
+	answers := map[string][]string{}
+	for name, data := range map[string]wshrpc.CommandGetAgentTranscriptData{
+		"tail": {Path: path, MaxLines: n},
+		"head": {Path: path, MaxLines: n, FromStart: true},
+		"full": {Path: path, MaxLines: -1},
+	} {
+		rtn, err := (&WshServer{}).GetAgentTranscriptCommand(context.Background(), data)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		answers[name] = rtn.Lines
+	}
+	for name, tail := range map[string]int{"backlog": n, "full backlog": -1} {
+		ctx, cancel := context.WithCancel(context.Background())
+		ch := (&WshServer{}).StreamAgentTranscriptCommand(ctx, wshrpc.CommandStreamAgentTranscriptData{Path: path, TailLines: tail})
+		first := <-ch
+		cancel()
+		for range ch {
+		}
+		if first.Error != nil {
+			t.Fatalf("%s: %v", name, first.Error)
+		}
+		answers[name] = first.Response.Lines
+	}
+	return answers
+}
+
+func TestTranscriptDropsUnreadRecords(t *testing.T) {
+	assistant := `{"type":"assistant","message":{"content":[{"type":"text","text":"plain"}]}}`
+	cases := []struct {
+		name string
+		file string
+		line string
+		kept bool
+	}{
+		{"api-request", "t.jsonl", apiRequestLine, false},
+		{"api-request-blob", "t.jsonl", apiRequestBlobLine, false},
+		{"api-request-shape", "t.jsonl", `{"type":"api-request-shape","shape":{}}`, false},
+		{"api-request type not first", "t.jsonl", `{"sessionId":"s1", "type": "api-request-route"}`, false},
+		{"unread attachment", "t.jsonl", skillListingLine, false},
+		{"attachment quoting a kept one", "t.jsonl", `{"attachment":{"type":"edited_text_file","content":{"type":"queued_command"}},"type":"attachment"}`, false},
+		{"attachment of no type", "t.jsonl", `{"attachment":{"content":"x"},"type":"attachment"}`, false},
+		{"queued_command", "t.jsonl", queuedCommandLine, true},
+		{"plugin_note", "t.jsonl", pluginNoteLine, true},
+		{"session start hook", "t.jsonl", `{"attachment":{"type":"hook_success","hookEvent":"SessionStart"},"type":"attachment","timestamp":"2026-12-15T00:00:00Z"}`, true},
+		{"quoted api-request-blob", "t.jsonl", userLine(apiRequestBlobLine), true},
+		{"quoted attachment", "t.jsonl", userLine(skillListingLine), true},
+		{"nested copies", "t.jsonl", `{"type":"user","toolUseResult":{"rows":[` + apiRequestLine + `,` + skillListingLine + `]}}`, true},
+		{"user record with an attachment field", "t.jsonl", `{"attachment":{"type":"skill_listing"},"type":"user"}`, true},
+		{"api-request that does not parse", "t.jsonl", apiRequestBlobLine[:60], true},
+		{"attachment that does not parse", "t.jsonl", skillListingLine[:90], true},
+		{"pi message", "t.jsonl", `{"type":"message","id":"m1","message":{"role":"user","content":"hi"}}`, true},
+		{"codex payload", "t.jsonl", `{"timestamp":"2026-12-15T00:00:00Z","type":"response_item","payload":{"type":"message"}}`, true},
+		// a shell task's output peek shows the file as written
+		{"shell output of a record", "task.output", apiRequestLine, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), c.file)
+			writeFile(t, path, assistant+"\n"+c.line+"\n"+assistant+"\n")
+			want := []string{assistant, assistant}
+			if c.kept {
+				want = []string{assistant, c.line, assistant}
+			}
+			for name, got := range transcriptAnswers(t, path, 10) {
+				if !reflect.DeepEqual(got, want) {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
+
+// the window counts kept lines: readers learn that the file holds more from how many lines come back
+func TestTranscriptWindowCountsKeptLines(t *testing.T) {
+	var b strings.Builder
+	var kept []string
+	// the padding puts dropped records across several read blocks
+	blob := `{"type":"api-request-blob","message":"` + strings.Repeat("z", 9000) + `"}` + "\n"
+	for i := range 60 {
+		line := fmt.Sprintf(`{"type":"assistant","n":%d}`, i)
+		kept = append(kept, line)
+		b.WriteString(blob + skillListingLine + "\n" + line + "\n" + strings.Repeat(apiRequestLine+"\n", 3))
+	}
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	writeFile(t, path, b.String())
+	for _, n := range []int{1, 7, 59, 60, 61, 200} {
+		last, first := kept[max(0, len(kept)-n):], kept[:min(n, len(kept))]
+		want := map[string][]string{"tail": last, "backlog": last, "head": first, "full": kept, "full backlog": kept}
+		for name, got := range transcriptAnswers(t, path, n) {
+			if !reflect.DeepEqual(got, want[name]) {
+				t.Errorf("%s %d: got %d lines, want %d", name, n, len(got), len(want[name]))
+			}
+		}
+	}
+}
+
+// a transcript of dropped records alone is an empty answer, and the stream goes on to the next kept line
+func TestTranscriptOfDroppedRecordsOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	writeFile(t, path, apiRequestLine+"\n"+skillListingLine+"\n")
+	for name, got := range transcriptAnswers(t, path, 5) {
+		if len(got) != 0 {
+			t.Errorf("%s = %q, want no lines", name, got)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ch, done := runTranscriptStream(ctx, path)
+	if first := <-ch; first.Error != nil || len(first.Response.Lines) != 0 {
+		t.Fatalf("backlog = %+v, want empty", first)
+	}
+	appendFile(t, path, apiRequestBlobLine+"\n"+queuedCommandLine+"\n"+skillListingLine+"\n"+pluginNoteLine+"\n")
+	got := collectTranscriptLines(t, ch, done, 2, 5*time.Second)
+	if want := []string{queuedCommandLine, pluginNoteLine}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("live lines = %q, want %q", got, want)
+	}
+}
