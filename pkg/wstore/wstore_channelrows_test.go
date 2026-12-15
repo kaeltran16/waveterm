@@ -6,10 +6,15 @@ package wstore
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jmoiron/sqlx"
+	dbfs "github.com/wavetermdev/waveterm/db"
+	"github.com/wavetermdev/waveterm/pkg/util/migrateutil"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 )
 
@@ -33,6 +38,77 @@ func TestChannelRowSchemaExists(t *testing.T) {
 		if got != name {
 			t.Fatalf("expected %s %q to exist, sqlite_master returned %q", kind, name, got)
 		}
+	}
+}
+
+// An expression index serves only a query that spells the same expression, so a drift in either one brings the
+// full scan back without any wrong answer to show for it.
+func TestStatusLookupsUseTheirIndex(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		index string
+		query string
+		args  []any
+	}{
+		{"runs by one status", "idx_run_status", runsWhereInQuery("status", 1), []any{"executing"}},
+		{"runs by several statuses", "idx_run_status", runsWhereInQuery("status", 2), []any{"executing", "planning"}},
+		{"runs by land state", "idx_run_landstate", runsByLandStateQuery, []any{"held"}},
+		{"dags by status", "idx_dag_status", dagsByStatusQuery, []any{"running"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps, err := WithReadTxRtn(context.Background(), func(tx *TxWrap) ([]string, error) {
+				var rows []struct {
+					Id      int    `db:"id"`
+					Parent  int    `db:"parent"`
+					NotUsed int    `db:"notused"`
+					Detail  string `db:"detail"`
+				}
+				tx.Select(&rows, "EXPLAIN QUERY PLAN "+tc.query, tc.args...)
+				var details []string
+				for _, row := range rows {
+					details = append(details, row.Detail)
+				}
+				return details, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := strings.Join(steps, "\n")
+			if !strings.Contains(plan, "USING INDEX "+tc.index+" ") || strings.Contains(plan, "SCAN") {
+				t.Fatalf("want a search through %s and no scan, got plan:\n%s", tc.index, plan)
+			}
+		})
+	}
+}
+
+func TestStatusIndexMigrationAddsAndDropsOnlyItsIndexes(t *testing.T) {
+	db, err := sqlx.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(t.TempDir(), "migrate.db"))+"?mode=rwc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	m, err := migrateutil.MakeMigrate("wstore", db.DB, dbfs.WStoreMigrationFS, "migrations-wstore")
+	if err != nil {
+		t.Fatal(err)
+	}
+	schemaAt := func(version uint) []string {
+		t.Helper()
+		if err := m.Migrate(version); err != nil {
+			t.Fatalf("migrate to %d: %v", version, err)
+		}
+		var names []string
+		if err := db.Select(&names, "SELECT type || ' ' || name FROM sqlite_master ORDER BY name"); err != nil {
+			t.Fatal(err)
+		}
+		return names
+	}
+	before, up, down := schemaAt(28), schemaAt(29), schemaAt(28)
+	added := slices.DeleteFunc(slices.Clone(up), func(name string) bool { return slices.Contains(before, name) })
+	if want := []string{"index idx_dag_status", "index idx_run_landstate", "index idx_run_status"}; !slices.Equal(added, want) {
+		t.Fatalf("the migration added %v, want %v", added, want)
+	}
+	if !slices.Equal(down, before) {
+		t.Fatalf("schema after the down migration = %v, want what it was before the up: %v", down, before)
 	}
 }
 
@@ -508,6 +584,50 @@ func TestGetRunCandidatesByWorker(t *testing.T) {
 	if none, err := GetRunCandidatesByWorker(ctx, ""); err != nil || len(none) != 0 {
 		t.Fatalf("an empty oref must match nothing, got %+v err=%v", none, err)
 	}
+}
+
+func TestGetRunsByLandState(t *testing.T) {
+	ctx := context.Background()
+	ch, err := CreateChannel(ctx, "runs-by-land-state", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	retriedID := uuid.NewString()
+	for _, r := range []waveobj.Run{
+		{ID: retriedID, Goal: "retried", Land: &waveobj.RunLand{State: "held"}},
+		{ID: uuid.NewString(), Goal: "landed", Land: &waveobj.RunLand{State: "landed"}},
+		{ID: uuid.NewString(), Goal: "held", Land: &waveobj.RunLand{State: "held"}},
+		{ID: uuid.NewString(), Goal: "no land"},
+	} {
+		if err := AppendRun(ctx, ch.OID, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(state string, want ...string) {
+		t.Helper()
+		got, err := GetRunsByLandState(ctx, state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var goals []string
+		for _, r := range got {
+			if r.ChannelOID == ch.OID {
+				goals = append(goals, r.Goal)
+			}
+		}
+		if !slices.Equal(goals, want) {
+			t.Fatalf("runs by land state %q = %q, want %q in insert order", state, goals, want)
+		}
+	}
+	check("held", "retried", "held")
+	if err := UpdateRun(ctx, ch.OID, retriedID, func(r *waveobj.Run) error {
+		r.Land = &waveobj.RunLand{State: "landed"}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check("held", "held")
+	check("landed", "retried", "landed")
 }
 
 func TestGetRunReadsRow(t *testing.T) {

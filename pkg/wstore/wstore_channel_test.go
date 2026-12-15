@@ -135,28 +135,44 @@ func TestGetRunsByStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// interleaved, so a result grouped by status is not in insert order
+	planningID := uuid.NewString()
 	for _, r := range []waveobj.Run{
-		{ID: uuid.NewString(), Goal: "executing", Status: "executing"},
-		{ID: uuid.NewString(), Goal: "planning", Status: "planning"},
+		{ID: uuid.NewString(), Goal: "executing 1", Status: "executing"},
+		{ID: planningID, Goal: "planning", Status: "planning"},
+		{ID: uuid.NewString(), Goal: "executing 2", Status: "executing"},
 		{ID: uuid.NewString(), Goal: "done", Status: "done"},
 	} {
 		if err := AppendRun(ctx, ch.OID, r); err != nil {
 			t.Fatal(err)
 		}
 	}
-	got, err := GetRunsByStatus(ctx, "executing", "planning")
-	if err != nil {
-		t.Fatal(err)
-	}
-	goals := map[string]bool{}
-	for _, r := range got {
-		if r.ChannelOID == ch.OID {
-			goals[r.Goal] = true
+	check := func(want []string, statuses ...string) {
+		t.Helper()
+		got, err := GetRunsByStatus(ctx, statuses...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var goals []string
+		for _, r := range got {
+			if r.ChannelOID == ch.OID {
+				goals = append(goals, r.Goal)
+			}
+		}
+		if !slices.Equal(goals, want) {
+			t.Fatalf("runs by status %v = %q, want %q in insert order", statuses, goals, want)
 		}
 	}
-	if len(goals) != 2 || !goals["executing"] || !goals["planning"] {
-		t.Fatalf("want the executing and planning runs only, got %v", goals)
+	check([]string{"executing 1", "planning", "executing 2"}, "executing", "planning")
+	check([]string{"executing 1", "executing 2"}, "executing")
+	if err := UpdateRun(ctx, ch.OID, planningID, func(r *waveobj.Run) error {
+		r.Status = "done"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
+	check(nil, "planning")
+	check([]string{"planning", "done"}, "done")
 	if none, err := GetRunsByStatus(ctx); err != nil || len(none) != 0 {
 		t.Fatalf("no statuses: want nothing, got %v %v", none, err)
 	}

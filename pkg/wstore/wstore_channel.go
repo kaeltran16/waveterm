@@ -435,19 +435,27 @@ func GetStageRunDurations(ctx context.Context, role string) ([]int64, error) {
 	})
 }
 
+// idx_run_landstate serves this only while its expression matches the index's
+const runsByLandStateQuery = `SELECT oid, version, data FROM db_run WHERE json_extract(data, '$.land.state') = ?`
+
 // GetRunsByLandState returns the runs whose land (Run.Land.State) is state, across channels. Pure read (read pool).
 func GetRunsByLandState(ctx context.Context, state string) ([]*waveobj.Run, error) {
-	return selectRuns(ctx, `SELECT oid, version, data FROM db_run WHERE json_extract(data, '$.land.state') = ?`, state)
+	return selectRuns(ctx, runsByLandStateQuery, state)
 }
 
 // selectRunsWhereIn selects the runs whose top-level json field is any of values.
 func selectRunsWhereIn(ctx context.Context, field string, values []string) ([]*waveobj.Run, error) {
-	marks := strings.TrimSuffix(strings.Repeat("?,", len(values)), ",")
 	args := make([]any, len(values))
 	for i, v := range values {
 		args[i] = v
 	}
-	return selectRuns(ctx, `SELECT oid, version, data FROM db_run WHERE json_extract(data, '$.`+field+`') IN (`+marks+`)`, args...)
+	return selectRuns(ctx, runsWhereInQuery(field, len(values)), args...)
+}
+
+// ORDER BY rowid: read through an index, an IN of several values returns rows grouped by value.
+func runsWhereInQuery(field string, count int) string {
+	marks := strings.TrimSuffix(strings.Repeat("?,", count), ",")
+	return `SELECT oid, version, data FROM db_run WHERE json_extract(data, '$.` + field + `') IN (` + marks + `) ORDER BY rowid`
 }
 
 // DefaultChannelMessageLimit bounds a message-window fetch. Generous default per the design (true
