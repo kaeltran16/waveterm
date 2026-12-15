@@ -163,6 +163,52 @@ export const autoHub = {
             detail: JSON.stringify(sent),
         });
 
+        // 4. the initiative whose start the CPU gate refused: its row and its band wait for CPU, and Pause stays
+        const gated = await lookEval(h, `
+            const fx = ${FIXTURE};
+            const { AUTONOMY_PLANS } = await mod("app/view/jarvis/briefingfixtures.ts");
+            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            // a fixture oid is in no store, so its tab reads the detail cache
+            const key = "effort:" + fx.gatedOid;
+            const plan = AUTONOMY_PLANS.find((e) => e.oid === fx.gatedOid);
+            if (plan != null) globalStore.set(effortDetailAtom, (prev) => new Map(prev).set(key, plan));
+            const row = () => ${rowsExpr}.find((el) => flat(el).includes(fx.gated));
+            row()?.scrollIntoView({ block: "center" });
+            row()?.click();
+            const band = () => document.querySelector('[data-hub-initiative="' + fx.gatedOid + '"] [data-jarvis-autonomy-band]');
+            await until(() => band() != null, 4000);
+            await nap(700);
+            return {
+                row: { state: row()?.querySelector("[data-jarvis-initiative-state]")?.dataset.jarvisInitiativeState ?? null,
+                    line: flat(row()?.querySelector("[data-jarvis-autonomy-line]")) },
+                band: { text: flat(band()?.querySelector("[data-jarvis-autonomy-band-text]")),
+                    controls: [...(band()?.querySelectorAll("[data-jarvis-autonomy-control]") ?? [])].map((b) => b.dataset.jarvisAutonomyControl) },
+            };
+        `);
+        await h.shot("cdp-shots/auto-hub-4-waiting-for-cpu.png");
+        steps.push({
+            step: "4. an auto initiative whose start was refused: its row reads waiting and the conductor waiting for CPU, its band Waiting for CPU with Pause still there",
+            ok:
+                gated.row.state === "waiting" &&
+                gated.row.line.startsWith("conductor") &&
+                gated.row.line.endsWith("waiting for CPU") &&
+                gated.band.text === "Waiting for CPU" &&
+                JSON.stringify(gated.band.controls) === JSON.stringify(["pause"]),
+            detail: JSON.stringify(gated),
+        });
+        await lookEval(h, `
+            const fx = ${FIXTURE};
+            const { effortDetailAtom } = await mod("app/view/jarvis/effortstore.ts");
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            (await mod("app/view/agents/workspacestore.ts")).closeWorkspaceTab("hub", "initiative:" + fx.gatedOid);
+            globalStore.set(effortDetailAtom, (prev) => {
+                const next = new Map(prev);
+                next.delete("effort:" + fx.gatedOid);
+                return next;
+            });
+        `);
+
         await setFixture(h, null);
         return steps;
     },

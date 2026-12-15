@@ -6,7 +6,7 @@
 // live work (Working now) and the fresh feed (Since you looked), both from Hub's Timeline model. It reads the seen
 // mark and never moves it.
 
-import { autonomyFace, nextWake } from "@/app/view/jarvis/autonomymodel";
+import { autonomyFace, capitalize, gateWaitText, nextWake } from "@/app/view/jarvis/autonomymodel";
 import { chunkTone, type ChunkTone } from "@/app/view/jarvis/effortmodel";
 import type { HubTimeline, PinnedLine, TimelineEntry } from "@/app/view/jarvis/hubtimelinemodel";
 import { formatAge, formatAgeShort, type AgentVM } from "./agentsviewmodel";
@@ -124,13 +124,20 @@ function watchingText(pinned: PinnedLine[], workers: AgentVM[]): string {
 }
 
 function lineOf(i: ConductorTabInput): ConductorLine {
-    const word = autonomyFace(i.effort.autonomy, { finishing: [], wake: null, now: i.now })?.state ?? null;
+    const a = i.effort.autonomy;
+    // the badge is the mode's own word: the line says what the conductor waits for
+    const mode = a != null ? { ...a, gatewait: undefined } : undefined;
+    const word = autonomyFace(mode, { finishing: [], wake: null, now: i.now })?.state ?? null;
     const c = i.conductor;
     if (c.state === "asking") {
         return { tone: "asks", text: "Asks you", time: sinceClock(c.blockedMs, i.now), word };
     }
     if (c.state === "working") {
         return { tone: "working", text: c.activity || "Working", time: sinceClock(c.activeMs, i.now), word };
+    }
+    const gate = gateWaitText(a);
+    if (gate != null) {
+        return { tone: "idle", text: capitalize(gate), time: `since ${fmtClock(a!.gatewait!.ts)}`, word };
     }
     const time = wakeClock(i.effort);
     if (i.timeline.pinned.length > 0) {

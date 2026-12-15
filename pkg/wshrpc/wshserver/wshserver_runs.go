@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
 	"github.com/wavetermdev/waveterm/pkg/effortstore"
 	"github.com/wavetermdev/waveterm/pkg/gitinfo"
@@ -434,8 +435,10 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 	// an autonomous initiative's conductor, or its worker: gated on the initiative's state, and shaped to the mode
 	// before anything below reads the effort, mode or worktree
 	var conductorEffort, brakeEffort string
+	fromConductor := false // the conductor itself, not a worker of its
 	if data.OriginBlockId != "" {
-		effortOID, autonomy, err := conductorInitiative(ctx, waveobj.MakeORef(waveobj.OType_Block, data.OriginBlockId).String())
+		originORef := waveobj.MakeORef(waveobj.OType_Block, data.OriginBlockId).String()
+		effortOID, autonomy, err := conductorInitiative(ctx, originORef)
 		if err != nil {
 			return nil, err
 		}
@@ -444,6 +447,7 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		}
 		if autonomy != nil {
 			conductorEffort = effortOID
+			fromConductor = isConductorBlock(ctx, autonomy, originORef)
 		} else if brakeEffort, err = gateConductorRunAgent(ctx, data.OriginBlockId); err != nil {
 			return nil, err
 		}
@@ -641,7 +645,11 @@ func (ws *WshServer) createRun(ctx context.Context, data wshrpc.CommandCreateRun
 		if engineLaunch {
 			role = memgate.RoleLead
 		}
-		if claim, err = agentworker.AdmitRun(projectPath, run.ID, role); err != nil {
+		claim, err = agentworker.AdmitRun(projectPath, run.ID, role)
+		if fromConductor {
+			conductor.NoteStart(ctx, conductorEffort, agentworker.StartKey(projectPath, role), err)
+		}
+		if err != nil {
 			return nil, err
 		}
 		// every failure below leaves it unbound; a started session's belongs to its job

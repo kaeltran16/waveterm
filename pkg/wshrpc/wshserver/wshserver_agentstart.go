@@ -8,7 +8,9 @@ import (
 	"fmt"
 
 	"github.com/wavetermdev/waveterm/pkg/agentworker"
+	"github.com/wavetermdev/waveterm/pkg/conductor"
 	"github.com/wavetermdev/waveterm/pkg/effortauto"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 	"github.com/wavetermdev/waveterm/pkg/wstore"
@@ -32,14 +34,31 @@ func (ws *WshServer) AgentsStartCommand(ctx context.Context, data wshrpc.Command
 	if block.Meta.GetString("agent:runid", "") != "" || ownerRun(facts.Runs, tab.OID) != nil {
 		return nil, fmt.Errorf("a run's agent cannot start workers: runs delegate through their plan")
 	}
-	_, autonomy, err := conductorInitiative(ctx, data.FromORef)
+	effortOID, autonomy, err := conductorInitiative(ctx, data.FromORef)
 	if err != nil {
 		return nil, err
 	}
 	if err := effortauto.GateStart(autonomy); err != nil {
 		return nil, err
 	}
-	return agentworker.Start(ctx, data)
+	rtn, err := agentworker.Start(ctx, data)
+	if isConductorBlock(ctx, autonomy, data.FromORef) {
+		var started memgate.Key
+		if err == nil {
+			started = agentworker.StartKey(rtn.Cwd, memgate.RoleWorker)
+		}
+		conductor.NoteStart(ctx, effortOID, started, err)
+	}
+	return rtn, err
+}
+
+// isConductorBlock reports a block ("block:<id>") that is the conductor's own, not a worker's under it.
+func isConductorBlock(ctx context.Context, a *waveobj.EffortAutonomy, blockORef string) bool {
+	if a == nil {
+		return false
+	}
+	tab := tabOfBlock(ctx, blockORef)
+	return tab != "" && tab == a.Conductor
 }
 
 // closeWorker closes a worker's tab. A var so tests need no store.

@@ -103,6 +103,8 @@ const input = (over: Partial<ConductorTabInput> = {}): ConductorTabInput => ({
     ...over,
 });
 
+const GATE: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: at(13, 52) };
+
 describe("conductorTab: the state line", () => {
     const wake = { effort: effort({}, [chunk("Bench", "deferred", { wakets: at(14, 30) })]) };
     it.each<[string, Partial<ConductorTabInput>, { tone: string; text: string; time: string | null }]>([
@@ -125,6 +127,27 @@ describe("conductorTab: the state line", () => {
             "watching a run and a worker by chunk, with its wake",
             { ...wake, timeline: timeline([], null, [pinRun("r1", 2, NOW), pinAgent("w1", 3, NOW)]) },
             { tone: "watching", text: "Watching run 2 and worker 3", time: "wakes 14:30" },
+        ],
+        [
+            "its start refused: waits for room since then, over the work it watches and its wake",
+            {
+                effort: effort({ gatewait: GATE }, wake.effort.chunks),
+                timeline: timeline([], null, [pinRun("r1", 2, NOW)]),
+            },
+            { tone: "idle", text: "Waiting for CPU", time: "since 13:52" },
+        ],
+        [
+            "its start refused, in its turn",
+            {
+                effort: effort({ gatewait: GATE }),
+                conductor: agent("con", "working", { activeMs: 12 * MIN, activity: "Read the run report" }),
+            },
+            { tone: "working", text: "Read the run report", time: "since 13:48" },
+        ],
+        [
+            "its start refused, asking you",
+            { effort: effort({ gatewait: GATE }), conductor: agent("con", "asking", { blockedMs: 5 * MIN }) },
+            { tone: "asks", text: "Asks you", time: "since 13:55" },
         ],
         [
             "watching work no chunk names",

@@ -162,7 +162,8 @@ func oweRestart(ctx context.Context, oid, blockId string) bool {
 	return true
 }
 
-// sessionTick owes the chunk wakes that fell due and the chunk job lines held for auto, retries refused restarts,
+// sessionTick owes the chunk wakes that fell due, the chunk job lines held for auto and the room a refused start waited
+// for, retries refused restarts,
 // restarts conductors owed lines after an Arc start, owes an idle conductor its sweep, and stops idle ones. A held
 // job line whose initiative settled goes down the plain chain.
 func sessionTick(ctx context.Context) {
@@ -179,6 +180,7 @@ func sessionTick(ctx context.Context) {
 			if a := e.Autonomy; a != nil && (a.Conductor != "" || replaceable(e)) && a.State != waveobj.EffortAuto_Done && hostedHere(ctx, a) {
 				oweDueWakes(ctx, e)
 				oweJobLines(ctx, e, owedJobs)
+				settleGateWait(ctx, e)
 				tickSession(ctx, e)
 			}
 		}
@@ -234,8 +236,10 @@ func tickSession(ctx context.Context, e *waveobj.Effort) {
 	if !running && !oweRestart(ctx, oid, s.blockId) {
 		return
 	}
-	// the person's held lines are work given to it, as owed lines are
-	if running && e.Autonomy.State == waveobj.EffortAuto_Auto && len(e.Autonomy.Pending) == 0 && len(e.Autonomy.PersonHeld) == 0 {
+	// the person's held lines are work given to it, as owed lines are; while the gate refuses its start, the sweep an
+	// idle line asks for could only be refused again
+	if running && e.Autonomy.State == waveobj.EffortAuto_Auto && len(e.Autonomy.Pending) == 0 && len(e.Autonomy.PersonHeld) == 0 &&
+		e.Autonomy.GateWait == nil {
 		// before the idle stop below: the line is delivered first, and the sweep it starts is a turn
 		oweIdle(ctx, oid, s, st)
 	}

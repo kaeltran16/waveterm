@@ -589,10 +589,11 @@ const keylessFirst = keylessRun(KEYLESS_RUN_GOAL, NOW - 2 * HOUR);
 
 // "autonomy": initiatives the conductor drives, in each state Hub draws (board Main of the autonomous
 // initiatives plan). Waiting holds the four initiative cards and a chunk the conductor parked; Initiatives
-// holds an auto row with the conductor's latest move, a paused row with a run finishing, and an ordinary row
-// that offers Run autonomously.
+// holds an auto row with the conductor's latest move, one whose start the CPU gate refused, a paused row with a run
+// finishing, and an ordinary row that offers Run autonomously.
 export const AUTONOMY_FIXTURE = {
     auto: "Conductor mode",
+    gated: "Ingest lag replay",
     paused: "Cockpit polish follow-ups",
     checkin: "Detector rules",
     review: "Consumer lag alerts",
@@ -602,6 +603,7 @@ export const AUTONOMY_FIXTURE = {
     parked: "DEV smoke of the packaged app",
     latest: "started Pause gate on run and worker starts",
     checkinOid: "auto-checkin",
+    gatedOid: "auto-gated",
 };
 const autoEffort = (
     oid: string,
@@ -686,6 +688,21 @@ const AUTONOMY_EFFORTS: EffortSummary[] = [
             conductor: "tab:fixture-conductor",
         },
         { ts: NOW - 2 * MIN, text: AUTONOMY_FIXTURE.latest }
+    ),
+    autoEffort(
+        AUTONOMY_FIXTURE.gatedOid,
+        AUTONOMY_FIXTURE.gated,
+        3 * MIN,
+        chunksOf(2, 4),
+        {
+            state: "auto",
+            baseline: 6,
+            landing: "main",
+            handoffts: HANDOFF,
+            conductor: "tab:fixture-gated",
+            gatewait: { resource: "cpu", project: REVIEW_PROJECT, role: "worker", ts: NOW - 7 * MIN },
+        },
+        { ts: NOW - 9 * MIN, text: "sized the replay worker" }
     ),
     autoEffort(
         "auto-paused",

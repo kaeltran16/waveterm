@@ -53,6 +53,15 @@ export function nextWake(chunks: { status: string; wakets?: number }[]): number 
 // an auto initiative whose idle conductor's tab was closed: Arc opens a new one for the next event
 const waiting = (a: EffortAutonomy) => a.state === "auto" && !a.conductor && !!a.workspace;
 
+const RESOURCE_NAMES: Record<string, string> = { cpu: "CPU" };
+
+// what an auto initiative waits for at the CPU and memory gate, null when nothing it asked to start was refused; a
+// record outside auto keeps its wait, which shows once it is back
+export function gateWaitText(a: EffortAutonomy | undefined): string | null {
+    const resource = a?.state === "auto" ? a.gatewait?.resource : undefined;
+    return resource ? `waiting for ${RESOURCE_NAMES[resource] ?? resource}` : null;
+}
+
 const wakeText = (wake: number | null, now: number) =>
     wake != null ? `next wake ${eventTime(wake, now)}` : "no wake date set";
 
@@ -72,6 +81,17 @@ export function autonomyFace(
     if (a.state === "usage") {
         const resets = hhmm(a.usageresetts);
         return { ...look, who: "usage limit", when: resets !== "" ? `resets ${resets}` : "", text: NOTHING_STARTS };
+    }
+    const gate = gateWaitText(a);
+    if (gate != null) {
+        return {
+            state: "waiting",
+            tone: "muted",
+            mark: null,
+            who: "conductor",
+            when: formatAge(i.now - a.gatewait!.ts),
+            text: gate,
+        };
     }
     if (waiting(a)) {
         return {
@@ -169,7 +189,7 @@ export type AutonomyBand = {
 const PAUSE: BandControl = { label: "Pause", kind: "pause" };
 const REPORT: BandControl = { label: "Report", kind: "report" };
 
-const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function pausedText(finishing: string[]): string {
     if (finishing.length === 0) {
@@ -196,11 +216,16 @@ export function autonomyBand(
         when: i.latest?.when ?? "",
     });
     const report = a.report ? [REPORT] : [];
+    const gate = gateWaitText(a);
     const face = ((): Pick<AutonomyBand, "tone" | "mark" | "text" | "when" | "controls"> => {
         switch (a.state) {
             case "kickoff":
                 return { tone: "live", mark: "live", ...latest("Kickoff with you"), controls: [PAUSE] };
             case "auto":
+                if (gate != null) {
+                    const when = formatAge(i.now - a.gatewait!.ts);
+                    return { tone: "muted", mark: "dot", text: capitalize(gate), when, controls: [PAUSE] };
+                }
                 if (waiting(a)) {
                     const text = `Waiting, conductor tab closed: ${wakeText(i.wake, i.now)}`;
                     return { tone: "muted", mark: "dot", text, when: "", controls: [PAUSE] };
@@ -269,7 +294,7 @@ export function autonomyBand(
         }
     })();
     const meta: string[] = [];
-    if (a.state === "auto" && i.wake != null && !waiting(a)) {
+    if (a.state === "auto" && i.wake != null && (gate != null || !waiting(a))) {
         meta.push(wakeText(i.wake, i.now));
     }
     if ((a.baseline ?? 0) > 0) {

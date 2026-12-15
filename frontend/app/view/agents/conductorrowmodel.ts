@@ -4,6 +4,7 @@
 // A conductor's agent tree row: its compass mark, the word beside its title when it wants you, and the line under
 // it, per the initiative's autonomy state. The tree's ParentRow draws them (conductorrow.tsx). Pure: no React.
 
+import { gateWaitText } from "@/app/view/jarvis/autonomymodel";
 import type { AgentVM } from "./agentsviewmodel";
 
 type MarkTone = "accent" | "warning" | "muted" | "success";
@@ -12,7 +13,8 @@ export type ConductorRowView = {
     // tone names are LEAD_MARK_CLASS keys
     mark: { tone: MarkTone; pulse: boolean };
     word?: { text: string; tone: "warning" };
-    // done: the line leads with a check; detail is the active chunk, too long for the row, so its tooltip
+    // done: the line leads with a check; detail is its tooltip: the active chunk, too long for the row, or the chunk
+    // count a wait for room stands in for
     line: { text: string; tone: "muted" | "warning" | "success"; done: boolean; detail?: string };
     // tinted like an asking row
     tint: boolean;
@@ -80,5 +82,10 @@ export function conductorRow(
     if (state === "paused" || state === "usage" || state === "stopped" || state === "review") {
         return { mark: STILL_MUTED, line: chunksLine(effort), tint: false };
     }
-    return { mark: sessionMark(session, runsLive), line: chunksLine(effort), tint: false };
+    // a conductor at rest with a start refused waits for room; at work, its row reads as ever
+    const gate = session.state === "working" || session.state === "asking" ? null : gateWaitText(effort.autonomy);
+    const chunks = chunksLine(effort);
+    const line: ConductorRowView["line"] =
+        gate != null ? { text: gate, tone: "muted", done: false, detail: chunks.text } : chunks;
+    return { mark: sessionMark(session, runsLive), line, tint: false };
 }

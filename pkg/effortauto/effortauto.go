@@ -7,6 +7,7 @@
 package effortauto
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/wavetermdev/waveterm/pkg/brainstormcheck"
 	"github.com/wavetermdev/waveterm/pkg/jarvis"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/waveobj"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -146,7 +148,7 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 		a.State, a.Baseline, a.CheckInTs = waveobj.EffortAuto_Auto, f.Chunks, 0
 		return Line("check-in: " + checkInKeepGoing), nil
 	case Action_Stop:
-		a.State = waveobj.EffortAuto_Stopped
+		a.State, a.GateWait = waveobj.EffortAuto_Stopped, nil
 		return Line("check-in: " + checkInStop), nil
 	case Action_Finish:
 		if f.ReportData != nil {
@@ -157,7 +159,7 @@ func Apply(a *waveobj.EffortAutonomy, action string, f Facts) (string, error) {
 			r.Ts = f.Now
 			a.ReportData = r
 		}
-		a.State = waveobj.EffortAuto_Done
+		a.State, a.GateWait = waveobj.EffortAuto_Done, nil
 		if a.Landing == Landing_Branch {
 			a.State = waveobj.EffortAuto_Review
 		}
@@ -436,6 +438,21 @@ func DueWakes(a *waveobj.EffortAutonomy, chunks []waveobj.EffortChunk, now int64
 		}
 	}
 	return lines
+}
+
+// roomNames are the resources the gate refuses on as the conductor's line names them.
+var roomNames = map[string]string{memgate.ResourceCPU: "CPU", memgate.ResourceMemory: "memory"}
+
+// DueRoom clears the gate wait of an auto initiative once fits says the gate would admit the start it waits on, and
+// returns the line owed for it, "" while it waits on. In any other state it waits on, like a chunk's wake. The
+// conductor's own wait owes no line: its retry is the start.
+func DueRoom(a *waveobj.EffortAutonomy, fits func(*waveobj.EffortGateWait) bool) string {
+	if a == nil || a.State != waveobj.EffortAuto_Auto || a.GateWait == nil || a.GateWait.Own || !fits(a.GateWait) {
+		return ""
+	}
+	resource := a.GateWait.Resource
+	a.GateWait = nil
+	return Line("room to start: " + cmp.Or(roomNames[resource], resource) + " is free")
 }
 
 // GateStart refuses a start by the conductor or its workers outside auto; an ordinary initiative (nil) is not gated.

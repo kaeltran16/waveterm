@@ -146,6 +146,12 @@ func (s seeded) status(t *testing.T, state, hook string, at time.Time) {
 	NoteStatus(context.Background(), &data)
 }
 
+// publish publishes the conductor's status alone, so only the tick acts on it.
+func (s seeded) publish(t *testing.T, state string) {
+	t.Helper()
+	wps.Broker.Publish(blockcontroller.AgentStatusEvent(s.blockId, state, "claude", time.Now().UnixMilli()))
+}
+
 func (s seeded) ended(t *testing.T) {
 	t.Helper()
 	ev := blockcontroller.AgentStatusEvent(s.blockId, baseds.AgentState_Idle, "claude", time.Now().UnixMilli())

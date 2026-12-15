@@ -91,7 +91,8 @@ function arcWakes({ initiative, lead }: Pick<SessionRow, "initiative" | "lead">)
     return (auto != null && auto !== "kickoff" && auto !== "done") || !!lead?.dagoref;
 }
 
-export const inTurn = (agent: AgentVM): boolean => agent.state === "working" || !!agent.booting;
+export const inTurn = (agent: Pick<AgentVM, "state" | "booting">): boolean =>
+    agent.state === "working" || !!agent.booting;
 
 export function sessionState(
     agent: AgentVM,

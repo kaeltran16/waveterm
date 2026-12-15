@@ -769,6 +769,29 @@ export const AUTO_TILE_SCENARIOS = [
             const asWatching = (await read(h))[ID.work];
             const turnWatching = await settledTurnCount(h, WAIT_MS);
             await h.shot(SHOT(5, "words-watching"));
+            // waits: a start of its was refused for memory. At rest the chip says so; in a turn the tile reads Working
+            const setGateWait = (gatewait) =>
+                agentPage(
+                    h,
+                    `const D = await mod("app/view/agents/devmock.ts");
+                    globalStore.set(D.devMockEffortsAtom, (prev) => prev.map((e) => e.autonomy?.conductor !== "tab:${ID.work}" ? e
+                        : { ...e, autonomy: { ...e.autonomy, gatewait: ${JSON.stringify(gatewait)} } }));
+                    return true;`
+                );
+            await setGateWait({ resource: "memory", project: "waveterm", role: "worker", ts: Date.now() - MIN });
+            const waitsShown = await workTile(`(t) => t?.chip === "Waiting for memory"`);
+            const asWaiting = (await read(h))[ID.work];
+            await h.shot(SHOT(5, "waits-memory"));
+            await patch(ID.work, { state: "working", activeMs: MIN });
+            const waitsActing = await workTile(`(t) => t?.chip === "Working"`);
+            await patch(ID.work, { state: "idle", idleSince: Date.now() - MIN, activeMs: undefined });
+            await setGateWait(null);
+            const waitsOver = await workTile(`(t) => t?.chip === "Watching"`);
+            rec(
+                "waits: an idle auto conductor whose start was refused for memory reads Waiting for memory with Pause still there, Working while its own turn runs, and Watching once nothing waits",
+                waitsShown && asWaiting.control?.kind === "pause" && waitsActing && waitsOver,
+                JSON.stringify({ asWaiting, waitsActing, waitsOver })
+            );
             // a run of its waits on it, and its 5 minutes run out: the wait is yours. Each frame from here counts the
             // times the conductor's footer starts its wash
             await agentPage(h, WATCH_FLASH);

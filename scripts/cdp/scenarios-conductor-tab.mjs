@@ -6,7 +6,7 @@
 // a fixture oid fails, and a failed refetch keeps the cached entry). The seen mark is set 100 minutes back, so two
 // landings, the live run's start, the call with its why and the answered ask are fresh; teardown puts it back.
 //
-// Steps: main, stale, none, open-work, chunk-link, hub, zoom, paused, done, strip.
+// Steps: main, waits, stale, none, open-work, chunk-link, hub, zoom, paused, done, strip.
 
 import { SCENARIOS as COCKPIT_FIXTURES } from "../cockpit-fixtures/scenarios.mjs";
 import { agentPage, focusAgent, pinDefaultView, restoreDefaultView, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
@@ -440,6 +440,27 @@ export const CONDUCTOR_TAB_SCENARIOS = [
                     b.foot.includes("The plan is on the Initiative tab.") &&
                     b.foot.includes("Open in Hub");
                 return [ok, o];
+            });
+
+            await step("waits: with a start refused for CPU, the idle conductor's line reads 'Waiting for CPU' with its time, the badge still auto; in its turn the line is its activity again", async () => {
+                const e = main(f, now);
+                const gatewait = { resource: "cpu", project: "waveterm", role: "worker", ts: now - 6 * MIN };
+                await seedDetail(h, { ...e, autonomy: { ...e.autonomy, gatewait } });
+                const drawn = await waitRead(h, `(o) => o.body?.line.text === "Waiting for CPU"`);
+                await settle(h);
+                const o = await read(h);
+                await h.shot(SHOT(2, "waits"));
+                await roster(h, f, { [COND]: { state: "working", activity: "Reading the gate run", activeMs: 2 * MIN } });
+                // a new roster restarts the fixture block's controller, whose start error reads the conductor as idle
+                await agentPage(h, `await nap(1500); return true;`);
+                await clearStartErrors(h, f);
+                const acting = await waitRead(h, `(o) => o.body?.line.tone === "working" && o.body.line.text === "Reading the gate run"`);
+                await roster(h, f);
+                await agentPage(h, `await nap(1500); return true;`);
+                await clearStartErrors(h, f);
+                const line = o?.body?.line;
+                const ok = drawn && line.tone === "idle" && /^since \d\d:\d\d$/.test(line.time ?? "") && line.badge === "auto" && acting;
+                return [ok, { drawn, line, acting }];
             });
 
             await step("stale: a status older than its newest events dims its headline and points and shows its note first; the parked card stays, so the dot stays amber", async () => {

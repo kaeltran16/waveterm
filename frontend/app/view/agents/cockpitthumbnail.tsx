@@ -500,7 +500,7 @@ function CockpitThumbnailInner({
         : undefined;
     const live = useAtomValue(entriesAtomFor(agent.id));
     const initiative = session.initiative;
-    const cond = initiative != null ? conductorTile(initiative, runs) : null;
+    const cond = initiative != null ? conductorTile(initiative, runs, agent) : null;
     const shownState: TileFace = cond?.card?.kind === "paused" ? "paused" : state;
     const face = STATE_FACE[shownState];
     const ask = askSummary(session);

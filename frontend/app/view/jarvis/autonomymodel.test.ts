@@ -21,6 +21,8 @@ const NOTE: EffortLastNote = { ts: NOW - 2 * MIN, text: "started Pause gate on r
 const PAUSED_AT = new Date(2026, 11, 2, 14, 21).getTime();
 const RESETS_AT = new Date(2026, 11, 2, 18, 40).getTime();
 
+const GATE: EffortGateWait = { resource: "cpu", project: "c:\\arc", role: "worker", ts: NOW - 3 * MIN };
+
 describe("autonomyFace", () => {
     it("is absent on an initiative outside the mode", () => {
         expect(autonomyFace(undefined, { lastnote: NOTE, finishing: [], wake: null, now: NOW })).toBeNull();
@@ -73,6 +75,27 @@ describe("autonomyFace", () => {
         const closed = { state: "auto", workspace: "ws-1" };
         const face = autonomyFace(closed, { lastnote: NOTE, finishing: [], wake, now: NOW });
         expect([face?.state, face?.mark, face?.text]).toEqual(["waiting", null, text]);
+    });
+
+    it.each([
+        ["cpu", {}, "waiting for CPU"],
+        ["memory", {}, "waiting for memory"],
+        // a refused replacement of a closed conductor waits for room, not for its next wake
+        ["cpu", { workspace: "ws-1", conductor: undefined }, "waiting for CPU"],
+    ])("a start refused on %s waits for room, over the latest move", (resource, extra, text) => {
+        const face = autonomyFace(
+            { state: "auto", conductor: "tab:t1", gatewait: { ...GATE, resource }, ...extra },
+            { lastnote: NOTE, finishing: [], wake: null, now: NOW }
+        );
+        expect(face).toEqual({ state: "waiting", tone: "muted", mark: null, who: "conductor", when: "3m", text });
+    });
+
+    it("says nothing of a refused start outside auto", () => {
+        const face = autonomyFace(
+            { state: "paused", pausedts: PAUSED_AT, gatewait: GATE },
+            { finishing: [], wake: null, now: NOW }
+        );
+        expect([face?.state, face?.text]).toEqual(["paused", "nothing new starts"]);
     });
 
     it("says the kickoff is with you before the conductor has written a note", () => {
@@ -182,6 +205,13 @@ describe("autonomyBand", () => {
             { pausedts: PAUSED_AT },
             ["muted", "paused", "Paused by you. Run 77a0 finishes; nothing new starts.", "14:21"],
             [["Resume", "resume", true]],
+        ],
+        ["auto", { gatewait: GATE }, ["muted", "dot", "Waiting for CPU", "3m"], [["Pause", "pause", false]]],
+        [
+            "auto",
+            { gatewait: { ...GATE, resource: "memory" }, workspace: "ws-1" },
+            ["muted", "dot", "Waiting for memory", "3m"],
+            [["Pause", "pause", false]],
         ],
         [
             "usage",
