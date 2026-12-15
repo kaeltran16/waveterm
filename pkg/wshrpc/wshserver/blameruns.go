@@ -132,7 +132,7 @@ func runsForCommits(ctx context.Context, cwd string, shas []string) (map[string]
 	for _, sha := range shas {
 		want[sha] = true
 	}
-	runs, err := wstore.DBGetAllObjsByType[*waveobj.Run](ctx, waveobj.OType_Run)
+	runs, err := wstore.GetAllRunsShared(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading runs: %w", err)
 	}

@@ -5,6 +5,8 @@ package wshserver
 
 import (
 	"context"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -162,5 +164,81 @@ func TestRunsForCommitsNoFFCachesLanded(t *testing.T) {
 	assertCredit(t, dir, run.ID, []string{b1, b2}, nil)
 	if calls != first {
 		t.Fatalf("the second call reran git for a landed run: %d calls, want %d", calls, first)
+	}
+}
+
+// sharedRunsUnchanged notes every shared run as it is now; the func it returns fails t if one was changed since.
+func sharedRunsUnchanged(t *testing.T) func() {
+	t.Helper()
+	runs, err := wstore.GetAllRunsShared(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encode := func(run *waveobj.Run) string {
+		data, err := waveobj.ToJson(run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := make([]string, len(runs))
+	for i, run := range runs {
+		before[i] = encode(run)
+	}
+	return func() {
+		t.Helper()
+		for i, run := range runs {
+			if after := encode(run); after != before[i] {
+				t.Errorf("shared run %s was changed:\n%s\nwant\n%s", run.OID, after, before[i])
+			}
+		}
+	}
+}
+
+// of two runs credited with one commit the last one written has it, whatever their ids or created times, and
+// a run written just before the call counts
+func TestRunsForCommitsTieAndFreshRun(t *testing.T) {
+	t.Parallel()
+	dir, base, b1, b2, _, merge := noFFFixture(t)
+	for i, idPrefix := range []string{"zzzzzzzz-", "aaaaaaaa-"} {
+		run := landedRun(base, b2, merge)
+		run.ID = idPrefix + run.ID
+		run.CreatedTs = int64(10 - i)
+		seedBlameRun(t, dir, run)
+		unchanged := sharedRunsUnchanged(t)
+		assertCredit(t, dir, run.ID, []string{b1, b2}, nil)
+		unchanged()
+	}
+}
+
+// not parallel: it measures the process's allocations
+func TestRunReadersDoNotDecodeUnchangedRuns(t *testing.T) {
+	ctx := context.Background()
+	const reportBytes = 8 << 20
+	run := &waveobj.Run{OID: uuid.NewString(), Report: strings.Repeat("x", reportBytes)}
+	run.ID = run.OID
+	if err := wstore.DBInsert(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { wstore.DBDelete(context.Background(), waveobj.OType_Run, run.OID) })
+	dir := t.TempDir()
+	for name, read := range map[string]func() error{
+		"runsForCommits": func() error { _, err := runsForCommits(ctx, dir, nil); return err },
+		"jiraFinishers":  func() error { _, err := jiraFinishers(ctx, "no-effort"); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := read(); err != nil {
+				t.Fatal(err)
+			}
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			if err := read(); err != nil {
+				t.Fatal(err)
+			}
+			runtime.ReadMemStats(&after)
+			if got := after.TotalAlloc - before.TotalAlloc; got >= reportBytes {
+				t.Fatalf("a second read allocated %d bytes: it decoded the %d-byte run again", got, reportBytes)
+			}
+		})
 	}
 }
