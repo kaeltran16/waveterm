@@ -105,16 +105,17 @@ function jsonDeepEqual(v1: any, v2: any): boolean {
 }
 
 // next, with each item equal to prev's item of the same key replaced by prev's object, so a reader memoized on
-// identity re-renders only the items that changed
+// identity re-renders only the items that changed. With nothing added, dropped, moved or changed it is prev itself
 function keepUnchanged<T>(prev: T[] | undefined, next: T[], key: (item: T) => string): T[] {
     if (prev == null) {
         return next;
     }
     const held = new Map(prev.map((item) => [key(item), item]));
-    return next.map((item) => {
+    const kept = next.map((item) => {
         const old = held.get(key(item));
         return old !== undefined && jsonDeepEqual(old, item) ? old : item;
     });
+    return kept.length === prev.length && kept.every((item, i) => item === prev[i]) ? prev : kept;
 }
 
 function makeIconClass(icon: string, fw: boolean, opts?: { spin?: boolean; defaultIcon?: string }): string {

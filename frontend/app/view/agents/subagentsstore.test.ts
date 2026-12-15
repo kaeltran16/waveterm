@@ -99,6 +99,74 @@ describe("subagent polling", () => {
     });
 });
 
+describe("an unchanged re-read", () => {
+    const read = async (...files: SubagentFileInfo[]) => {
+        // a fresh parse each time, as the rpc delivers it
+        rpc.GetSubagentsCommand.mockResolvedValue({ subagents: structuredClone(files) });
+        rpc.GetAgentTranscriptCommand.mockResolvedValue({ lines: spawnLines });
+        await refreshSubagents("a1", "/t.jsonl");
+        return globalStore.get(subagentsByIdAtom);
+    };
+    const call = { name: "Bash", input: { command: "ls" }, startedatms: 5 };
+
+    it("leaves the map as it is, notifies no subscriber, and polls on", async () => {
+        vi.useFakeTimers();
+        const before = await read(file({ currentcall: call }));
+        const notified = vi.fn();
+        const unsub = globalStore.sub(subagentsByIdAtom, notified);
+
+        expect(await read(file({ currentcall: call }))).toBe(before);
+        rpc.GetSubagentsCommand.mockClear();
+        rpc.GetSubagentsCommand.mockImplementation(async () => ({ subagents: [file({ currentcall: { ...call } })] }));
+        await vi.advanceTimersByTimeAsync(SUBAGENT_POLL_MS * 3);
+
+        expect(rpc.GetSubagentsCommand).toHaveBeenCalledTimes(3);
+        expect(globalStore.get(subagentsByIdAtom)).toBe(before);
+        expect(notified).not.toHaveBeenCalled();
+        unsub();
+    });
+
+    it("keeps the unchanged children's objects in a list where one changed", async () => {
+        const c2 = file({ agentid: "c2", firstprompt: "run the tests" });
+        const before = (await read(file({}), c2)).a1;
+        const after = (await read(file({}), { ...c2, toolcount: 4 })).a1;
+        expect(after).not.toBe(before);
+        expect(after[0]).toBe(before[0]);
+        expect([before[1].toolCount, after[1].toolCount]).toEqual([3, 4]);
+    });
+
+    it("stores a child that came or went", async () => {
+        const c2 = file({ agentid: "c2", firstprompt: "run the tests" });
+        await read(file({}));
+        expect((await read(file({}), c2)).a1.map((s) => s.id)).toEqual(["c1", "c2"]);
+        expect((await read(c2)).a1.map((s) => s.id)).toEqual(["c2"]);
+    });
+
+    const base = file({ tooluseid: "other", agenttype: "Explore", description: "old", currentcall: call });
+    it.each<[keyof SubagentVM, Partial<SubagentFileInfo>, unknown]>([
+        ["type", { agenttype: "Plan" }, "Plan"],
+        ["state", { done: true }, "done"],
+        ["background", { background: true }, true],
+        ["transcriptPath", { transcriptpath: "/t/new.jsonl" }, "/t/new.jsonl"],
+        ["toolUseId", { tooluseid: "another" }, "another"],
+        ["description", { description: "new" }, "new"],
+        ["startedAtMs", { startedatms: 2 }, 2],
+        ["endedAtMs", { endedatms: 9 }, 9],
+        ["toolCount", { toolcount: 4 }, 4],
+        [
+            "currentCall",
+            { currentcall: { ...call, input: { command: "pwd" } } },
+            expect.objectContaining({ command: "pwd" }),
+        ],
+        ["currentCall", { currentcall: { ...call, startedatms: 6 } }, expect.objectContaining({ ts: 6 })],
+        ["currentCall", { currentcall: undefined }, undefined],
+    ])("stores a changed %s: %o", async (field, change, want) => {
+        const before = await read(base);
+        expect(before.a1[0][field]).not.toEqual(want);
+        expect((await read({ ...base, ...change })).a1[0][field]).toEqual(want);
+    });
+});
+
 describe("openSubagent", () => {
     it("focuses the child under its parent", () => {
         openSubagent("p1", { id: "c1", type: "Explore", state: "working", transcriptPath: "/c1.jsonl" });

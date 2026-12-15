@@ -10,6 +10,7 @@ import { pushToast } from "@/app/cockpit/notificationstore";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { keepUnchanged } from "@/util/util";
 import { atom, type PrimitiveAtom } from "jotai";
 import type { AgentVM } from "./agentsviewmodel";
 import { extractShellTasks, outputTail, SHELL_TAIL_LINES, shellKillNote, type ShellTask } from "./shelltasks";
@@ -38,6 +39,7 @@ const OUTPUT_TAIL_LINES = 1000;
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 const loadSeq = new Map<string, number>();
 
+// every reader subscribes to the whole map, so a re-read that changed nothing must not write it
 function setList(id: string, list: ShellTask[] | null): void {
     const cur = globalStore.get(shellTasksByIdAtom);
     if (list == null || list.length === 0) {
@@ -48,7 +50,10 @@ function setList(id: string, list: ShellTask[] | null): void {
         globalStore.set(shellTasksByIdAtom, rest);
         return;
     }
-    globalStore.set(shellTasksByIdAtom, { ...cur, [id]: list });
+    const next = keepUnchanged(cur[id], list, (item) => item.id);
+    if (next !== cur[id]) {
+        globalStore.set(shellTasksByIdAtom, { ...cur, [id]: next });
+    }
 }
 
 function clearDebounce(id: string): void {

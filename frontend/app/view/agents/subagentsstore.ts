@@ -11,6 +11,7 @@
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
+import { keepUnchanged } from "@/util/util";
 import { atom, type PrimitiveAtom } from "jotai";
 import { getProcExitAtom } from "./agentcontrollerstore";
 import type { SubagentVM } from "./session-models/sessionviewmodel";
@@ -57,6 +58,7 @@ export function openSubagent(parentId: string, sub: SubagentVM): void {
     });
 }
 
+// most readers subscribe to the whole map, so a re-read that changed nothing must not write it
 function setList(id: string, list: SubagentVM[] | null): void {
     const cur = globalStore.get(subagentsByIdAtom);
     if (list == null || list.length === 0) {
@@ -67,7 +69,10 @@ function setList(id: string, list: SubagentVM[] | null): void {
         globalStore.set(subagentsByIdAtom, rest);
         return;
     }
-    globalStore.set(subagentsByIdAtom, { ...cur, [id]: list });
+    const next = keepUnchanged(cur[id], list, (item) => item.id);
+    if (next !== cur[id]) {
+        globalStore.set(subagentsByIdAtom, { ...cur, [id]: next });
+    }
 }
 
 function clearPoll(id: string): void {
