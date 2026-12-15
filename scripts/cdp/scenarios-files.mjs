@@ -1337,17 +1337,32 @@ export const diffComments = {
             await drag({ x: a.textLeft + 2, y: a.mid }, { x: b.textLeft + 300, y: b.mid });
             return h.ev(`!!document.activeElement?.closest('[data-diff-pane] .editor.${side}')`);
         };
-        // The first move onto a freshly opened pair can reach Monaco without an onMouseMove the layer sees, and
-        // the line can shift a row while the diff settles; a user's pointer keeps moving, so this re-measures and
-        // moves a few pixels on until the + shows (steps 9a and 11 failed on a single hover).
+        // the + and line n, once two reads agree and both sit on one row; null when they never do
+        const settledPlus = async (n) => {
+            let last = null;
+            for (let waited = 0; waited < 3000; waited += 250) {
+                const now = { plus: await rectOf("[data-diff-comment-plus]"), line: await lineBox("modified", n) };
+                const sameRow = now.plus != null && now.line != null && Math.abs(now.plus.mid - now.line.mid) < 4;
+                if (sameRow && JSON.stringify(now) === JSON.stringify(last)) return now;
+                last = now;
+                await sleep(250);
+            }
+            return null;
+        };
+        // Where to click line n's +. A removed line is drawn above its added one only once the diff is computed, so a
+        // line measured before then moves down a row with its + and the click misses both (step 11's likely miss): the
+        // change counter in the header is the diff being in. The first move onto a freshly opened pair can also reach Monaco
+        // without an onMouseMove the layer sees; a user's pointer keeps moving, so this re-measures and moves a few
+        // pixels on until the + shows (steps 9a and 11 failed on a single hover).
         const plusOn = async (n) => {
+            if (!(await until(`!!${q("[data-diff-nav]")}`))) return null;
             for (let attempt = 0; attempt < PLUS_HOVER_TRIES; attempt++) {
-                const l = await lineBox("modified", n);
+                const l = await settledLineBox("modified", n);
                 if (l == null) return null;
                 await hover(l.textLeft + 40 + attempt * 3, l.mid);
-                if (await until(`!!${q("[data-diff-comment-plus]")}`, 1500)) {
-                    return { plus: await rectOf("[data-diff-comment-plus]"), line: l };
-                }
+                if (!(await until(`!!${q("[data-diff-comment-plus]")}`, 1500))) continue;
+                const settled = await settledPlus(n);
+                if (settled != null) return settled;
             }
             return null;
         };

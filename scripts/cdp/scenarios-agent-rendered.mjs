@@ -37,6 +37,8 @@ const NAME = "agent-rendered";
 const KEYPROBE = fileURLToPath(new URL("./fixtures/keyprobe.mjs", import.meta.url));
 const MODEL_ID = "claude-opus-5-5";
 const WAIT_MS = 10_000;
+// a reloaded page reads the live roster back after it has booted, late on a loaded machine
+const ROSTER_WAIT_MS = 30_000;
 const PROBE_BOOT_MS = 20_000;
 const PROBE_SETTLE_MS = 1_000;
 const PROBE_WAIT_MS = 5_000;
@@ -584,7 +586,8 @@ export default function (_kit) {
                     await h.goto("agent");
                     // a new tab's block comes with a shell controller and setmeta merges, so A drops it by name: with no
                     // controller every key sent to A fails
-                    const a = await makeTab(h, ctx, { label: `rendered-a-${tag}`, blockMeta: { view: "term", controller: null } });
+                    ctx.aName = `rendered-a-${tag}`;
+                    const a = await makeTab(h, ctx, { label: ctx.aName, blockMeta: { view: "term", controller: null } });
                     // the cwd is ~, not the temp dir, which the probe would keep locked past teardown. An agent
                     // session's block is deleted 2s after its process exits unless it keeps on exit
                     const p = await makeTab(h, ctx, {
@@ -3054,15 +3057,25 @@ export default function (_kit) {
                     // alone reads as working
                     await publishStatus(h, ctx, ctx.aBlock, { state: "waiting", model: MODEL_ID, transcriptpath: ctx.aPath }, 1);
                     await h.reload();
-                    await focusAgent(h, ctx.aId);
                     const TREE = `document.querySelector('[data-agent-tree] [data-tree-agent="${ctx.aId}"]')`;
-                    const listed = await wait(`${TREE} != null && ${RV} != null`);
+                    const TITLE = `document.querySelector("[data-agent-header] [data-agent-title-row] > span")`;
+                    // focused before the roster has A, the surface falls back to the first agent it has and focuses
+                    // that one for good
+                    await h.goto("agent");
+                    const inTree = await wait(`${TREE} != null`, ROSTER_WAIT_MS);
+                    await focusAgent(h, ctx.aId);
+                    const inHeader = await wait(`${TITLE}?.title === ${J(ctx.aName)}`);
+                    const listed = inTree && (await wait(`${RV} != null`));
                     await wait(`${ASK} != null`);
                     const seen = await agentPage(
                         h,
                         `const { liveAgentsAtom } = await mod("app/view/agents/liveagents.ts");
                         const live = globalStore.get(liveAgentsAtom).find((a) => a.id === ${J(ctx.aId)});
                         return {
+                            focused: {
+                                isA: globalStore.get(agentsModel().focusIdAtom) === ${J(ctx.aId)},
+                                header: ${TITLE}?.title ?? null,
+                            },
                             state: live?.state ?? null,
                             askId: live?.ask?.askId ?? null,
                             tree: flat(${TREE}),
@@ -3099,6 +3112,8 @@ export default function (_kit) {
                     await h.shot(SHOT(33, "ask-reloaded-answered"));
                     const ok =
                         listed &&
+                        inHeader &&
+                        seen.focused.isA &&
                         seen.state === "asking" &&
                         seen.askId === rtn.askid &&
                         seen.tree.includes("asking") &&
@@ -3110,7 +3125,7 @@ export default function (_kit) {
                         calls[0].oref === aOref &&
                         calls[0].askid === rtn.askid &&
                         JSON.stringify(calls[0].answers) === JSON.stringify([{ selectedindexes: [1] }]);
-                    return [ok, { listed, raised: rtn.askid, seen, calls }];
+                    return [ok, { focused: seen.focused, listed, raised: rtn.askid, seen, calls }];
                 });
                 return steps;
             },

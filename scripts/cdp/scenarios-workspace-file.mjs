@@ -28,6 +28,8 @@ import { git, polishNap, polishWaitFor } from "./scenarios-shared.mjs";
 const NAME = "workspace-file";
 const VIEWPORT = { width: 1600, height: 950, deviceScaleFactor: 1, mobile: false };
 const WAIT_MS = 10_000;
+// the first card also loads Monaco: with the machine at 100% CPU it landed 0.7 s past WAIT_MS
+const FIRST_LOAD_MS = 30_000;
 // longer than a tab's entrance and the card's view swap
 const SETTLE_MS = 700;
 const STATS_REL = "internal/stats/stats.go";
@@ -198,11 +200,11 @@ export const workspaceFile = {
                 return true;
             })()`);
         // the card once its editor has drawn the cited line as the active one
-        const landedOn = (line) =>
+        const landedOn = (line, ms = WAIT_MS) =>
             polishWaitFor(
                 h,
                 `(${CARD})?.querySelector(".line-numbers.active-line-number")?.textContent.trim() === ${JSON.stringify(String(line))}`,
-                WAIT_MS
+                ms
             );
         const facts = () =>
             page(
@@ -241,7 +243,7 @@ export const workspaceFile = {
 
         await step("a click on path:line in a reply opens a File tab named by its base name, in Source, the cited line highlighted and in view (File board)", async () => {
             const clicked = await clickLink(ctx.stats);
-            const landed = await landedOn(STATS_LINE);
+            const landed = await landedOn(STATS_LINE, FIRST_LOAD_MS);
             await polishNap(SETTLE_MS);
             const f = await facts();
             const ok =

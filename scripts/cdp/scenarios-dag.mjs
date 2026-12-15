@@ -235,19 +235,21 @@ export const dagLifecycle = {
         // reads a boot-primed snapshot the same way the subjects column did), and open the region's
         // overflow first: Sessions caps at ACTIVE_CAP and this DAG adds a parent plus its children.
         await polishReload(h);
-        // the overflow is expanded in the same loop as the row is looked for: on a loaded machine the region renders
-        // after a separate short "more" retry gave up, and the run then sat past the cap for every try
-        const runClicked = await h.ev(`(async () => {
-            for (let i = 0; i < 30; i++) {
+        // the overflow is expanded in the same wait as the row is looked for: on a loaded machine the region renders
+        // after a separate short "more" retry gave up, and the run then sat past the cap for every try. Polled from
+        // here, since one evaluate this long would pass attach.mjs's command timeout
+        const runClicked = await polishWaitFor(
+            h,
+            `(() => {
                 const row = [...document.querySelectorAll('[data-jarvis-brief-row="session"]')]
                     .find((x) => (x.textContent || '').includes(${JSON.stringify(parentGoal)}));
                 if (row) { row.click(); return true; }
                 [...document.querySelectorAll('[data-jarvis-brief-more="more"]')]
                     .find((b) => b.closest('[data-jarvis-brief-region="sessions"]'))?.click();
-                await new Promise((r) => setTimeout(r, 500));
-            }
-            return false;
-        })()`);
+                return false;
+            })()`,
+            30000
+        );
         const sessionRows = await h.ev(
             `[...document.querySelectorAll('[data-jarvis-brief-row="session"]')].map((x) => (x.textContent || '').slice(0, 60))`
         );
@@ -258,7 +260,17 @@ export const dagLifecycle = {
         const openClicked = await clickRetry(
             `[...document.querySelectorAll('button')].find((x) => (x.textContent || '').includes('Open DAG'))`
         );
-        await h.ev("new Promise((r) => setTimeout(r, 1200))");
+        // its nodes and heading, at full opacity so the shot and the rects below are not of its entrance
+        await polishWaitFor(
+            h,
+            `(() => {
+                const modal = document.querySelector('[data-dag-modal-kind]');
+                return modal != null && getComputedStyle(modal).opacity === '1' &&
+                    modal.querySelectorAll('.react-flow__node').length >= 3 &&
+                    modal.querySelector('#dag-modal-heading')?.textContent === 'Route DAG';
+            })()`,
+            15000
+        );
         const modalKindAfterOpen = await h.ev(
             `(() => (document.querySelector('[data-dag-modal-kind]') || {}).getAttribute?.('data-dag-modal-kind') || null)()`
         );
@@ -344,7 +356,9 @@ export const dagLifecycle = {
         );
 
         // aria-pressed mirrors the card's selected border (DagCardNode)
-        const escSelection = await h.ev(`(async () => {
+        const escSelection = await lookEval(h, `
+            const { globalStore } = await mod("app/store/jotaiStore.ts");
+            const { dagModalStateAtom } = await mod("app/view/orchestrate/dagmodalstate.ts");
             const pressed = () => document.querySelectorAll('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])[aria-pressed="true"]').length;
             const card = document.querySelector('[data-dag-modal-kind] [data-dag-node]:not([data-dag-node="final"])');
             if (!card) return { card: null };
@@ -356,16 +370,16 @@ export const dagLifecycle = {
             const selectedBefore = pressed();
             const peekBefore = peek();
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            await new Promise((r) => setTimeout(r, 300));
+            await until(() => pressed() === 0 && !document.querySelector('[data-dag-task-peek]'), 5000);
             return {
                 card: id,
                 selectedBefore,
                 peekBefore,
                 selectedAfter: pressed(),
                 peekAfter: !!document.querySelector('[data-dag-task-peek]'),
-                modalOpen: !!document.querySelector('[data-dag-modal-kind]'),
-            };
-        })()`);
+                // a closing modal stays in the DOM through its exit, so the state is read too
+                modalOpen: !!document.querySelector('[data-dag-modal-kind]') && globalStore.get(dagModalStateAtom) != null,
+            };`);
         rec(
             "5d. A click opens the node's peek, and Esc clears the selection and the peek before closing",
             escSelection.selectedBefore === 1 &&
@@ -425,12 +439,12 @@ export const dagLifecycle = {
 
         // escape dismisses the modal (the modal state machine refuses close while launching, which is
         // not in play here; the Close button and backdrop click share the same path)
-        const esc = await h.ev(`(async () => {
+        // pressed once, so a lost Esc fails here
+        const esc = await h.ev(`(() => {
             window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-            await new Promise((r) => setTimeout(r, 300));
             return true;
         })()`);
-        const modalGone = await h.ev(`(() => !document.querySelector('[data-dag-modal-kind]'))()`);
+        const modalGone = await polishWaitFor(h, `!document.querySelector('[data-dag-modal-kind]')`, 5000);
         rec("6. Escape -> modal closes, no cockpit takeover", modalGone === true, JSON.stringify({ esc, modalGone }));
 
         // one DAG cancellation command owns the parent, children, and worker shutdown.
