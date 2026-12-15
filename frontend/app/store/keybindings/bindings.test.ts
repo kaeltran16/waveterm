@@ -1864,6 +1864,7 @@ describe("Resource Manager popover bindings", () => {
         ready: true,
         ts: 0,
         cpu: 0,
+        machinecpu: 0,
         mem: 0,
         totalmem: 0,
         busycpu: false,

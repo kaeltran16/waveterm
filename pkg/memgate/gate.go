@@ -58,11 +58,15 @@ type Holder struct {
 
 // Shortfall is what a refusal reports: the free memory the gate saw, the request's estimate, and the claims that
 // hold memory, largest first. Resource is the one that was short (ResourceMemory or ResourceCPU); the millicore
-// fields are the free and needed cores when it was ResourceCPU.
+// fields are the free and needed cores when it was ResourceCPU, and Cores the machine's logical cores.
+// OutsideMillicores is the CPU used outside Arc's registered jobs (agents and runs), from the reading the gate decided
+// on: Arc's own app is in no job, so it counts here.
 type Shortfall struct {
 	Free, Need                     uint64
 	Resource                       string
 	FreeMillicores, NeedMillicores uint64
+	OutsideMillicores              uint64
+	Cores                          int
 	Holders                        []Holder
 }
 
@@ -160,12 +164,13 @@ var freeMem = func() (uint64, error) {
 // tests can stand in for the machine.
 var (
 	logicalCores = runtime.NumCPU
-	busyCPU      = readBusyCPU
+	busyCPU      = ReadBusyCPU
 	// cpuUnlimited makes free cores read as unlimited: SetFreeForTest's callers predate the CPU gate
 	cpuUnlimited bool
 )
 
-func readBusyCPU() (time.Duration, error) {
+// ReadBusyCPU is the machine's cumulative busy CPU time over every core.
+func ReadBusyCPU() (time.Duration, error) {
 	ts, err := cpu.Times(false)
 	if err != nil {
 		return 0, err
@@ -255,8 +260,10 @@ func fitsLocked(need, needMc uint64) (Shortfall, bool) {
 	if s.Free < need {
 		return s, false
 	}
-	if freeMc, ok := freeCoresLocked(now()); ok && freeMc < needMc {
+	t := now()
+	if freeMc, ok := freeCoresLocked(t); ok && freeMc < needMc {
 		s.Resource, s.FreeMillicores, s.NeedMillicores = ResourceCPU, freeMc, needMc
+		s.OutsideMillicores, s.Cores = outsideLocked(t), logicalCores()
 		return s, false
 	}
 	return s, true
@@ -585,6 +592,19 @@ func SetCoresForTest(n int) (restore func()) {
 		book.mu.Lock()
 		defer book.mu.Unlock()
 		logicalCores, cpuUnlimited = old, oldUnlimited
+	}
+}
+
+// SetOutsideForTest makes the CPU used outside Arc's jobs read millicores, until the loop's next samples.
+func SetOutsideForTest(millicores uint64) (restore func()) {
+	book.mu.Lock()
+	defer book.mu.Unlock()
+	old := loop.outside
+	loop.outside = []cpuSample{{now(), millicores}}
+	return func() {
+		book.mu.Lock()
+		defer book.mu.Unlock()
+		loop.outside = old
 	}
 }
 

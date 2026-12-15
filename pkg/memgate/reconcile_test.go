@@ -875,6 +875,9 @@ func TestOutsideLoadReducesFreeCores(t *testing.T) {
 	if why == nil || why.Resource != ResourceCPU || why.FreeMillicores != 3000 {
 		t.Fatalf("shortfall %+v, want cpu with 8 - 3 outside - 2 for the worker = 3000 millicores free", why)
 	}
+	if why.OutsideMillicores != 3000 || why.Cores != 8 {
+		t.Fatalf("shortfall %+v, want it to name 3000 millicores used outside the jobs, of 8 cores", why)
+	}
 }
 
 func TestRoomHookOnCPURateDrop(t *testing.T) {

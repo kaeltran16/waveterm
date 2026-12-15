@@ -57,6 +57,7 @@ const snap = (cpu: number): ResMonSnapshotData => ({
     ready: true,
     ts: cpu,
     cpu,
+    machinecpu: cpu,
     mem: 1,
     totalmem: 2,
     busycpu: false,

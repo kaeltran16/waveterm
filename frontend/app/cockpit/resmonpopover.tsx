@@ -28,6 +28,7 @@ import {
     memberCommand,
     memberLineId,
     procLineId,
+    readout,
     rowLabel,
     subtreeSize,
     viewHeader,
@@ -446,6 +447,7 @@ export function ResMonPopover({ model }: { model: AgentsViewModel }) {
 
     const loading = snap == null || !snap.ready;
     const views = useAtomValue(resmonViewsAtom);
+    const totals = readout(snap);
     const empty = views.every((v) => v.kind === "arc");
     const now = snap?.ts || Date.now();
 
@@ -462,10 +464,18 @@ export function ResMonPopover({ model }: { model: AgentsViewModel }) {
                     style={{ maxHeight: anchor.maxHeight }}
                     className="flex w-[700px] flex-col overflow-hidden rounded-[10px] border border-edge-mid bg-surface-raised shadow-popover outline-none"
                 >
-                    <div className="flex items-baseline gap-2.5 px-3.5 pb-2.5 pt-3">
+                    <div className="flex items-baseline gap-2.5 px-3.5 pt-3">
                         <span className="text-[13.5px] font-semibold text-primary">Resource Manager</span>
                         {!loading && <span className="text-[11.5px] text-muted">{viewsSummary(views)}</span>}
                         <span className="ml-auto text-[11.5px] text-muted">updated every 2s</span>
+                    </div>
+                    <div data-resmon-totals="" className="flex gap-4 px-3.5 pb-2.5 pt-1 text-[12px] text-muted">
+                        <span>
+                            Arc and its agents <span className="font-mono text-primary">{totals.cpu}</span> CPU
+                        </span>
+                        <span>
+                            Whole machine <span className="font-mono text-primary">{totals.machine}</span> CPU
+                        </span>
                     </div>
                     {loading ? (
                         <div

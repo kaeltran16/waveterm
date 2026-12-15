@@ -45,15 +45,16 @@ type ResMonGroup struct {
 }
 
 type ResMonSnapshotData struct {
-	Supported bool          `json:"supported"` // false off Windows: the readout hides
-	Ready     bool          `json:"ready"`     // false until a second sample gives CPU deltas
-	Ts        int64         `json:"ts"`
-	Cpu       float64       `json:"cpu"` // sum over every group
-	Mem       int64         `json:"mem"`
-	TotalMem  int64         `json:"totalmem"`
-	BusyCpu   bool          `json:"busycpu"`
-	BusyMem   bool          `json:"busymem"`
-	Groups    []ResMonGroup `json:"groups"`
+	Supported  bool          `json:"supported"` // false off Windows: the readout hides
+	Ready      bool          `json:"ready"`     // false until a second sample gives CPU deltas
+	Ts         int64         `json:"ts"`
+	Cpu        float64       `json:"cpu"`        // sum over every group
+	MachineCpu float64       `json:"machinecpu"` // the whole machine's, Arc included: never below Cpu; -1 = unavailable
+	Mem        int64         `json:"mem"`
+	TotalMem   int64         `json:"totalmem"`
+	BusyCpu    bool          `json:"busycpu"` // judged on Cpu, not MachineCpu
+	BusyMem    bool          `json:"busymem"`
+	Groups     []ResMonGroup `json:"groups"`
 }
 
 type CommandResMonKillData struct {

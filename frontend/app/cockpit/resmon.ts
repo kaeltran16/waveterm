@@ -76,7 +76,8 @@ export function busyWords(s: ResMonSnapshotData): string | null {
 export function readout(s: ResMonSnapshotData | null): {
     visible: boolean;
     ready: boolean;
-    cpu: string;
+    cpu: string; // Arc and its agents
+    machine: string; // the whole machine, Arc included
     mem: string;
     busy: string | null;
     aria: string;
@@ -87,6 +88,7 @@ export function readout(s: ResMonSnapshotData | null): {
             visible,
             ready: false,
             cpu: UNAVAILABLE,
+            machine: UNAVAILABLE,
             mem: UNAVAILABLE,
             busy: null,
             aria: "Resource Manager: reading processes",
@@ -95,8 +97,11 @@ export function readout(s: ResMonSnapshotData | null): {
     const cpu = fmtCpu(s.cpu, 0);
     const mem = fmtMem(s.mem);
     const busy = busyWords(s);
-    const aria = `Resource Manager: Arc and its agents use ${cpu} CPU and ${mem}` + (busy ? `, ${busy}` : "");
-    return { visible, ready: true, cpu, mem, busy, aria };
+    const machine = fmtCpu(s.machinecpu, 0);
+    const arcWords = `Arc and its agents use ${cpu} CPU and ${mem}` + (busy ? `, ${busy}` : "");
+    const machineWords =
+        s.machinecpu < 0 ? "The whole machine's CPU is unavailable" : `The whole machine uses ${machine} CPU`;
+    return { visible, ready: true, cpu, machine, mem, busy, aria: `Resource Manager: ${arcWords}. ${machineWords}` };
 }
 
 // one member of a view: a backend group (one job owner) with its core processes folded into one line

@@ -129,6 +129,7 @@ const snap = (extra: Partial<ResMonSnapshotData> = {}): ResMonSnapshotData => ({
     ready: true,
     ts: 1,
     cpu: 61.4,
+    machinecpu: 90.4,
     mem: 7.4 * 1024 * MB,
     totalmem: 32 * 1024 * MB,
     busycpu: false,
@@ -187,20 +188,50 @@ describe("busy and readout", () => {
         expect(busyWords(snap({ busymem: true }))).toBe("high memory");
         expect(busyWords(snap({ busycpu: true, busymem: true }))).toBe("high CPU and memory");
     });
-    it("reads `Arc –` before any snapshot and before the first CPU delta", () => {
-        for (const s of [null, snap({ ready: false, busycpu: true })]) {
+    it("reads – for Arc and the machine before any snapshot and before the first CPU delta", () => {
+        for (const s of [null, snap({ ready: false, busycpu: true, cpu: 0, machinecpu: 0 })]) {
             const r = readout(s);
-            expect(r).toMatchObject({ visible: true, ready: false, cpu: "–", mem: "–", busy: null });
+            expect(r).toMatchObject({
+                visible: true,
+                ready: false,
+                cpu: "–",
+                machine: "–",
+                mem: "–",
+                busy: null,
+            });
         }
     });
     it("hides when unsupported", () => {
         expect(readout(snap({ supported: false })).visible).toBe(false);
         expect(readout(snap({ supported: false, ready: false })).visible).toBe(false);
     });
-    it("reads integer CPU and memory when ready, with the busy words in the aria label", () => {
-        const r = readout(snap({ busycpu: true }));
-        expect(r).toMatchObject({ visible: true, ready: true, cpu: "61%", mem: "7.4 GB", busy: "high CPU" });
-        expect(r.aria).toBe("Resource Manager: Arc and its agents use 61% CPU and 7.4 GB, high CPU");
+    it.each([
+        [
+            "both figures",
+            {},
+            { cpu: "61%", machine: "90%", mem: "7.4 GB", busy: null },
+            "Resource Manager: Arc and its agents use 61% CPU and 7.4 GB. The whole machine uses 90% CPU",
+        ],
+        [
+            "the busy words with Arc's figures, not the machine's",
+            { busycpu: true },
+            { cpu: "61%", machine: "90%", mem: "7.4 GB", busy: "high CPU" },
+            "Resource Manager: Arc and its agents use 61% CPU and 7.4 GB, high CPU. The whole machine uses 90% CPU",
+        ],
+        [
+            "a machine figure that cannot be read",
+            { machinecpu: -1 },
+            { cpu: "61%", machine: "–", mem: "7.4 GB", busy: null },
+            "Resource Manager: Arc and its agents use 61% CPU and 7.4 GB. The whole machine's CPU is unavailable",
+        ],
+        [
+            "an idle machine as a real 0",
+            { cpu: 0, machinecpu: 0 },
+            { cpu: "0%", machine: "0%", mem: "7.4 GB", busy: null },
+            "Resource Manager: Arc and its agents use 0% CPU and 7.4 GB. The whole machine uses 0% CPU",
+        ],
+    ])("reads when ready: %s", (_name, extra, want, aria) => {
+        expect(readout(snap(extra))).toEqual({ visible: true, ready: true, ...want, aria });
     });
 });
 
