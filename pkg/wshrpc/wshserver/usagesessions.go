@@ -36,6 +36,7 @@ type usageDir struct {
 	owners       map[string]*waveobj.Run
 	roots        map[string]string
 	projectNames map[string]string // projectKey -> registered name
+	channelPaths map[string]string // channel oid -> its project path
 	tabEfforts   map[string]string // "<harness>:<session id>" -> effort oid; nil until first needed
 }
 
@@ -58,9 +59,10 @@ func usageSessions(ctx context.Context, metas []usagestats.SessionMeta) ([]wshrp
 	}
 	d := &usageDir{
 		dags: map[string]*waveobj.TaskGroup{}, owners: map[string]*waveobj.Run{}, roots: map[string]string{},
-		projectNames: map[string]string{},
+		projectNames: map[string]string{}, channelPaths: map[string]string{},
 	}
 	for _, ch := range chans {
+		d.channelPaths[ch.OID] = ch.ProjectPath
 		// newest first, so the newest of a project's duplicate channels names it, as ChannelAtPath picks
 		if key := projectKey(ch.ProjectPath); key != "" && d.projectNames[key] == "" {
 			d.projectNames[key] = ch.Name
@@ -72,6 +74,10 @@ func usageSessions(ctx context.Context, metas []usagestats.SessionMeta) ([]wshrp
 		if run := bySession[m.Session]; run != nil && runHarness(m.Harness) {
 			if err := d.link(ctx, &s, run); err != nil {
 				return nil, err
+			}
+			// over the run's own path, which can be an initiative's tree: outside the repo, and gone once it lands
+			if p := d.channelPaths[run.ChannelOID]; p != "" {
+				s.Project = p
 			}
 		} else {
 			s.Effort = d.tabEffort(ctx, s.Harness, s.Session)
