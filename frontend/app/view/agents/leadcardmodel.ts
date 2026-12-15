@@ -26,15 +26,16 @@ export const LEAD_MARK_CLASS: Record<LeadMarkTone, string> = {
 
 /** Pure: a run's Workflow mark on its agent tree row: green only when the run is complete. The
  *  pulse is the lead's own work; a lead that is down or standing by while the engine works leaves the mark accent
- *  and still, so the run does not read as stopped. A lead that failed to start keeps the mark, in the error tone. */
+ *  and still, so the run does not read as stopped. A lead that failed to start, or stopped with nothing bringing it
+ *  back, keeps the mark in the error tone, whatever state the roster last had for it. */
 export function leadMark(run: RunInfo, lead: AgentVM | undefined): { tone: LeadMarkTone; pulse: boolean } {
     if (runComplete(run)) {
         return { tone: "success", pulse: false };
     }
-    if (lead?.startError != null) {
+    if (lead?.startError != null || run.stopped?.returning === false) {
         return { tone: "error", pulse: false };
     }
-    if (lead == null || leadStandingBy(lead, run)) {
+    if (lead == null || run.stopped != null || leadStandingBy(lead, run)) {
         return { tone: runEngineBusy(run) ? "accent" : "muted", pulse: false };
     }
     if (lead.state === "working") {

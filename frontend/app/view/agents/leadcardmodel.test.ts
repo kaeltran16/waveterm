@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import { leadMark, runAdjustable } from "./leadcardmodel";
 import type { RunInfo } from "./runlineage";
+import type { StoppedAgent } from "./runstopped";
 
 function task(id: string, state: string, over: Partial<TaskNode> = {}): TaskNode {
     return { id, label: `Task ${id}`, state, ...over } as TaskNode;
@@ -87,6 +88,25 @@ describe("leadMark", () => {
             tone: "accent",
             pulse: true,
         });
+    });
+    const down = (returning: boolean, tasks: TaskNode[]): RunInfo => ({
+        ...runInfo(tasks),
+        stopped: { who: "lead", word: "lead exited", returning, since: 1, wayBack: null, phaseIdx: 0 } as StoppedAgent,
+    });
+    // the roster can still hold a dead lead's last state
+    it.each(["working", "asking", "idle"] as const)("is error and still for a lead down while %s", (state) => {
+        expect(leadMark(down(false, [task("t-1", "running")]), leadOf({ state }))).toEqual({
+            tone: "error",
+            pulse: false,
+        });
+    });
+    it("is error for a down lead whose tab is closed", () => {
+        expect(leadMark(down(false, [task("t-1", "running")]), undefined)).toEqual({ tone: "error", pulse: false });
+    });
+    it("is still and follows the engine while Arc restarts the lead", () => {
+        const lead = leadOf({ state: "working" });
+        expect(leadMark(down(true, [task("t-1", "running")]), lead)).toEqual({ tone: "accent", pulse: false });
+        expect(leadMark(down(true, [task("t-1", "failed")]), lead)).toEqual(MUTED);
     });
 });
 

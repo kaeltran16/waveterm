@@ -5,13 +5,24 @@
 // The roster is a fixture of [] beside one real plain terminal tab; the booting and
 // duplicated tabs are pending launches with no agent controller, so nothing an agent runs is started. The duplicate
 // runs `node -e ""`, which exits at once.
+// Then stopped agents: a held orchestrator run no engine tick dispatches and a deferred quick run, seeded as the engine
+// leaves them when the lead or worker exits. The page's own RpcApi answers the ways back, so none reaches the engine.
 
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentPage, closeTabs, focusAgent, makeTab, restoreRoster, setRoster } from "./agent-page-fixtures.mjs";
-import { setInputExpr, waveService } from "./scenarios-shared.mjs";
+import {
+    arrangeHeldRun,
+    fstWriteRun,
+    heldStandIn,
+    polishWaitFor,
+    seedHeldRun,
+    setInputExpr,
+    teardownHeldRuns,
+    waveService,
+} from "./scenarios-shared.mjs";
 
 const NAME = "agent-tree";
 const SHOT = (n, what) => `cdp-shots/${NAME}-${n}-${what}.png`;
@@ -70,6 +81,237 @@ const terminalFromModal = (h, restore) =>
         const focusId = globalStore.get(model.focusIdAtom);
         return { label, surface, picked, closed, error: closed ? null : flat(modal()), focusId: focusId !== before ? focusId : null };`
     );
+
+// --- stopped agents -----------------------------------------------------------------------------------------------
+const RUN_TITLE = "Move the retry loop out of the fetcher and into the queue";
+const QUICK_TITLE = "Rename every column flag the report command takes";
+const STOPPED_TASKS = [
+    { id: "t-1", label: "port the retry loop" },
+    { id: "t-2", label: "add the backoff" },
+];
+
+const RUN_ROW = `document.querySelector('[data-agent-tree] [data-tree-row="run"]')`;
+// what a row says about its stopped agent, with its colors read as the tokens they are
+const stoppedRow = (row) => `(() => {
+    const row = ${row};
+    if (!row) return null;
+    const flat = (el) => (el?.textContent ?? "").replace(/\\s+/g, " ").trim();
+    const probe = document.createElement("span");
+    document.body.appendChild(probe);
+    const tones = Object.fromEntries(["warning", "muted", "error", "accent"].map((t) => {
+        probe.style.color = "var(--color-" + t + ")";
+        return [getComputedStyle(probe).color, t];
+    }));
+    probe.remove();
+    const toneOf = (el) => (el ? (tones[getComputedStyle(el).color] ?? "other") : null);
+    const word = row.querySelector("[data-tree-run-stopped]");
+    const title = word?.parentElement.firstElementChild;
+    const mark = row.querySelector("svg.lucide-workflow");
+    const box = row.getBoundingClientRect();
+    return {
+        text: flat(row),
+        word: word ? flat(word) : null,
+        tone: toneOf(word),
+        wordWhole: word ? word.scrollWidth <= word.clientWidth : null,
+        titleClipped: title ? title.scrollWidth > title.clientWidth : null,
+        mark: toneOf(mark),
+        pulses: mark?.classList.contains("pulse-dot") ?? null,
+        dot: row.querySelector("[data-tree-stopped-dot]") != null,
+        wayBack: [...row.querySelectorAll("[data-way-back]")].map(flat),
+        inside: [...row.querySelectorAll("[data-way-back]")].every((b) => b.getBoundingClientRect().right <= box.right),
+    };
+})()`;
+
+// answers the two ways back on the page and keeps what each sent
+const stubWaysBack = (h) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        window.__wayBackCalls = [];
+        RpcApi.DagActionCommand = async (_client, data) => void window.__wayBackCalls.push(data);
+        RpcApi.AdvanceRunCommand = async (_client, data) => void window.__wayBackCalls.push(data);
+        return true;`
+    );
+// each stub is an own property over the class's method, so deleting it restores the method
+const restoreWaysBack = (h) =>
+    agentPage(
+        h,
+        `const { RpcApi } = await mod("app/store/wshclientapi.ts");
+        delete RpcApi.DagActionCommand;
+        delete RpcApi.AdvanceRunCommand;
+        return true;`
+    );
+
+// clicks the row's way back and reads what it sent and what is focused after
+const clickWayBack = (h, row, which) =>
+    agentPage(
+        h,
+        `window.__wayBackCalls = [];
+        ${row}?.querySelector('[data-way-back="${which}"]')?.click();
+        await until(() => window.__wayBackCalls.length > 0, 2000);
+        await nap(200);
+        return { sent: window.__wayBackCalls, focusId: globalStore.get(agentsModel().focusIdAtom) };`
+    );
+
+async function arrangeStopped(h, ctx) {
+    const run = await arrangeHeldRun(h, ctx, { key: "tree-stopped", title: RUN_TITLE, tasks: STOPPED_TASKS });
+    const child = await heldStandIn(h, run, "t-1");
+    const doneChild = await heldStandIn(h, run, "t-2");
+    await seedHeldRun(h, run, {
+        "t-1": { state: "running", runid: child, spawnedts: Date.now() - 60_000 },
+        "t-2": { state: "done", merged: true, runid: doneChild },
+    });
+    const quick = await h.rpc("createrun", {
+        channelid: run.channelId,
+        workspaceid: run.ws,
+        goal: QUICK_TITLE,
+        runtime: "claude",
+        mode: "quick",
+        deferstart: true,
+    });
+    // teardownHeldRuns cancels it with the stand-ins
+    run.children.quick = quick.run.id;
+    const noController = { view: "term", controller: null };
+    const lead = await makeTab(h, ctx, { label: "stopped lead", blockMeta: noController });
+    const worker = await makeTab(h, ctx, { label: "stopped lead's worker", blockMeta: noController });
+    const quickTab = await makeTab(h, ctx, { label: "stopped quick worker", blockMeta: noController });
+    const agent = (made, name, runId, extra = {}) => ({
+        id: made.tabId,
+        blockId: made.blockId,
+        name,
+        project: "waveterm",
+        task: name,
+        agent: "claude",
+        model: "opus",
+        state: "idle",
+        idleSince: Date.now(),
+        runId,
+        ...extra,
+    });
+    return {
+        run,
+        quickId: quick.run.id,
+        leadTab: lead.tabId,
+        workerTab: worker.tabId,
+        quickTab: quickTab.tabId,
+        lead: agent(lead, RUN_TITLE, run.runId),
+        worker: agent(worker, STOPPED_TASKS[0].label, child, { state: "working", idleSince: undefined, activeMs: 60_000 }),
+        quick: agent(quickTab, QUICK_TITLE, quick.run.id),
+    };
+}
+
+async function stoppedSteps(h, ctx, rec) {
+    const s = await arrangeStopped(h, ctx);
+    const { run } = s;
+    const detail = (v) => JSON.stringify(v);
+    const leadDown = (down) => fstWriteRun(h, run.runId, ({ leaddown: _, ...r }) => ({ ...r, status: "executing", ...(down ? { leaddown: down } : {}) }));
+    const exited = { ts: Date.now() - 60_000, state: "exited", reason: "its process is not running" };
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const relaunch = { channelid: run.channelId, runid: run.runId, taskid: "", action: "relaunch-lead" };
+    await stubWaysBack(h);
+    await setRoster(h, [s.lead, s.worker, s.quick]);
+    await focusAgent(h, s.workerTab);
+    const LEAD = ROW(s.leadTab);
+
+    await leadDown(exited);
+    await polishWaitFor(h, `${LEAD}?.querySelector("[data-way-back]") != null`, WAIT_MS);
+    await agentPage(h, `await nap(300); return true;`);
+    const lead = await h.ev(stoppedRow(LEAD));
+    await h.shot(SHOT(6, "stopped-lead"));
+    const clicked = await clickWayBack(h, LEAD, "relaunch-lead");
+    await leadDown(null);
+    const back = await polishWaitFor(h, `${LEAD} != null && ${LEAD}.querySelector("[data-tree-run-stopped], [data-way-back]") == null`, WAIT_MS);
+    const after = await h.ev(stoppedRow(LEAD));
+    rec(
+        "6. stopped lead: its row says lead exited in the warning tone over a clipped title, its mark is error and still, Relaunch lead sends once and leaves the focus where it was, and both go when the lead is back",
+        lead?.word === "lead exited" &&
+            lead.tone === "warning" &&
+            lead.wordWhole &&
+            lead.titleClipped &&
+            lead.mark === "error" &&
+            lead.pulses === false &&
+            same(lead.wayBack, ["Relaunch lead"]) &&
+            lead.inside &&
+            same(clicked.sent, [relaunch]) &&
+            clicked.focusId === s.workerTab &&
+            back &&
+            after.mark !== "error",
+        detail({ lead, clicked, back, after })
+    );
+
+    await leadDown({ ...exited, returning: true });
+    await polishWaitFor(h, `${LEAD}?.querySelector("[data-tree-run-stopped]") != null`, WAIT_MS);
+    await agentPage(h, `await nap(300); return true;`);
+    const restarting = await h.ev(stoppedRow(LEAD));
+    await h.shot(SHOT(7, "restarting-lead"));
+    rec(
+        "7. restarting lead: while Arc relaunches it the row says lead exited · restarting, muted, with no button, and the mark is not error",
+        restarting?.word === "lead exited · restarting" &&
+            restarting.tone === "muted" &&
+            restarting.wordWhole &&
+            restarting.wayBack.length === 0 &&
+            restarting.mark !== "error" &&
+            restarting.pulses === false,
+        detail(restarting)
+    );
+
+    await leadDown(exited);
+    await setRoster(h, [s.worker, s.quick]);
+    await polishWaitFor(h, `${RUN_ROW}?.querySelector("[data-way-back]") != null`, WAIT_MS);
+    await agentPage(h, `await nap(600); return true;`);
+    const closed = await h.ev(stoppedRow(RUN_ROW));
+    await h.shot(SHOT(8, "stopped-lead-closed"));
+    const closedClick = await clickWayBack(h, RUN_ROW, "relaunch-lead");
+    const unfolded = await h.ev(`${ROW(s.workerTab)} != null`);
+    rec(
+        "8. stopped lead with its tab closed: the run's own row says the same, keeps its progress, and Relaunch lead sends without folding the row or moving the focus",
+        closed?.word === "lead exited" &&
+            closed.tone === "warning" &&
+            closed.wordWhole &&
+            closed.titleClipped &&
+            closed.mark === "error" &&
+            closed.text.includes("1/2 done") &&
+            !closed.text.includes("lead closed") &&
+            same(closed.wayBack, ["Relaunch lead"]) &&
+            same(closedClick.sent, [relaunch]) &&
+            closedClick.focusId === s.workerTab &&
+            unfolded,
+        detail({ closed, closedClick, unfolded })
+    );
+
+    const QUICK = ROW(s.quickTab);
+    const quickRun = (over) =>
+        fstWriteRun(h, s.quickId, (r) => ({
+            ...r,
+            sessionid: "arc-verify-stopped-quick",
+            phases: [{ ...r.phases[0], state: "failed", donets: Date.now() - 60_000 }],
+            ...over,
+        }));
+    await quickRun({ status: "blocked" });
+    await polishWaitFor(h, `${QUICK}?.querySelector("[data-way-back]") != null`, WAIT_MS);
+    await agentPage(h, `await nap(300); return true;`);
+    const quick = await h.ev(stoppedRow(QUICK));
+    await h.shot(SHOT(9, "stopped-quick-worker"));
+    const resumed = await clickWayBack(h, QUICK, "resume");
+    await quickRun({ sessionid: "" });
+    const onlyCancel = await polishWaitFor(h, `(${stoppedRow(QUICK)})?.wayBack.join() === "Cancel run"`, WAIT_MS);
+    await quickRun({ status: "done" });
+    const finished = await polishWaitFor(h, `${QUICK} != null && ${QUICK}.querySelector("[data-tree-run-stopped], [data-way-back]") == null`, WAIT_MS);
+    rec(
+        "9. stopped quick worker: its row says worker exited with an error dot, Resume sends for its phase and leaves the focus, Cancel run takes its place when no session is left, and a finished run's worker says none of it",
+        quick?.word === "worker exited" &&
+            quick.tone === "warning" &&
+            quick.wordWhole &&
+            quick.titleClipped &&
+            quick.dot &&
+            same(quick.wayBack, ["Resume"]) &&
+            same(resumed.sent, [{ channelid: run.channelId, runid: s.quickId, phaseidx: 0, action: "resume" }]) &&
+            resumed.focusId === s.workerTab &&
+            onlyCancel &&
+            finished,
+        detail({ quick, resumed, onlyCancel, finished })
+    );
+}
 
 export default function (_kit) {
     return [
@@ -310,6 +552,11 @@ export default function (_kit) {
                     quoted.cmd === "node" && JSON.stringify(quoted.args) === JSON.stringify(["-e", "void 0; void 1"]),
                     JSON.stringify(quoted)
                 );
+                try {
+                    await stoppedSteps(h, ctx, rec);
+                } catch (e) {
+                    rec("stopped agents", false, String(e?.message ?? e));
+                }
                 return steps;
             },
             // best-effort, so one failed step does not strand the rest
@@ -321,7 +568,9 @@ export default function (_kit) {
                         console.error(`${NAME} teardown: ${what} failed: ${e?.message ?? e}`);
                     }
                 };
+                await step("restore the ways back", () => restoreWaysBack(h));
                 await step("close the tabs", () => closeTabs(h, ctx));
+                await step("end the held run", () => teardownHeldRuns(h, ctx, NAME));
                 await step("restore the roster", () => restoreRoster(h));
                 await step("restore the scope and recent projects", () =>
                     agentPage(
