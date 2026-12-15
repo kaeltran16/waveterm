@@ -59,7 +59,7 @@ func SetNoticeOwed(ctx context.Context, blockId string, owed bool) error {
 // Admit asks the gate for a session started in cwd as role (memgate.RoleWorker for an agent's worker,
 // memgate.RoleLead for a lead, which is never refused on cores), without waiting: a refusal is an error that names the
 // short resource (memory, or cpu when only cores are short), how much of it is free, what the session needs and, for
-// memory, who holds it, and leaves no claim. It is sized on the same learned peaks and cores as a run's session of
+// memory, who holds it or, for cpu, how much is used outside Arc's agents and runs, and leaves no claim. It is sized on the same learned peaks and cores as a run's session of
 // that role in the same project, and the loop may pause it.
 func Admit(cwd, tabId, role string) (*memgate.Claim, error) {
 	return admit(cwd, memgate.Tag{Role: role, TabId: tabId})
@@ -86,7 +86,8 @@ func shortError(s *memgate.Shortfall, role string) error {
 	if s.Resource == memgate.ResourceCPU {
 		// the holders are listed by memory, so naming them would blame sessions that may use no cpu
 		need := strings.TrimSuffix(needFigure(float64(s.NeedMillicores)/1000), ".0")
-		return fmt.Errorf("cpu is busy: %.1f cores free, the %s needs %s", float64(s.FreeMillicores)/1000, role, need)
+		return fmt.Errorf("cpu is busy: %.1f of %d cores free (%.1f used outside Arc's agents and runs), the %s needs %s",
+			float64(s.FreeMillicores)/1000, s.Cores, float64(s.OutsideMillicores)/1000, role, need)
 	}
 	short := fmt.Sprintf("memory is short: %s free, the %s needs %s GB", gigabytes(s.Free), role, needFigure(float64(s.Need)/(1<<30)))
 	if len(s.Holders) == 0 {

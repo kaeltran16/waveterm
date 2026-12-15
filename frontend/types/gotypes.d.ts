@@ -3906,6 +3906,7 @@ declare global {
         ready: boolean;
         ts: number;
         cpu: number;
+        machinecpu: number;
         mem: number;
         totalmem: number;
         busycpu: boolean;

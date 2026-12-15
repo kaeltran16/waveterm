@@ -1,8 +1,8 @@
 // Copyright 2026, Command Line Inc.
 // SPDX-License-Identifier: Apache-2.0
 
-// The Resource Manager's footer readout: Arc's whole CPU and memory at a glance, and the door to the popover.
-// Drawn in the global footer, which the popover anchors to.
+// The Resource Manager's footer readout: Arc's whole CPU and memory beside the machine's CPU, and the door to the
+// popover. Drawn in the global footer, which the popover anchors to.
 
 import { cn } from "@/util/util";
 import { useAtom, useAtomValue } from "jotai";
@@ -62,9 +62,13 @@ export function ResMonReadout({ className }: { className?: string }) {
                 </>
             ) : (
                 <span className="text-muted">
-                    Arc <span className="font-mono">–</span>
+                    Arc <span className="font-mono">{r.cpu}</span>
                 </span>
             )}
+            {/* the busy warning judges Arc's own use, so the machine's figure stays out of its colour */}
+            <span className={cn("border-l border-edge-strong pl-[7px]", busy ? "text-ink-mid" : "text-muted")}>
+                Machine <span className={cn("font-mono", r.ready && "text-primary")}>{r.machine}</span> CPU
+            </span>
         </button>
     );
 }

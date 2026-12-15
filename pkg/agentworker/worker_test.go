@@ -114,7 +114,7 @@ func TestAdmitSizesAndTagsByRole(t *testing.T) {
 	}
 }
 
-// beside a starting worker that reserves the machine's one core and 3.5 GB
+// beside a starting worker that reserves one core and 3.5 GB
 func TestAdmitOnShortCoresOrMemory(t *testing.T) {
 	const unlimited = ^uint64(0)
 	for _, tc := range []struct {
@@ -123,16 +123,20 @@ func TestAdmitOnShortCoresOrMemory(t *testing.T) {
 		free       uint64
 		peak       uint64 // learned, 0 = the role's default
 		millicores uint64 // learned, 0 = the role's default
+		cores      int
+		outside    uint64 // millicores used outside Arc's agents and runs
 		want       string // the whole refusal; "" = admitted
 	}{
-		{"worker, cores short", memgate.RoleWorker, unlimited, 0, 0, "cpu is busy: 0.0 cores free, the worker needs 1"},
-		{"worker that needs little, cores short", memgate.RoleWorker, unlimited, 0, 40, "cpu is busy: 0.0 cores free, the worker needs under 0.1"},
-		{"lead, cores short", memgate.RoleLead, unlimited, 0, 0, ""},
-		{"lead that needs little, memory short", memgate.RoleLead, 0, 20 << 20, 0, "memory is short: 0.0 GB free, the lead needs under 0.1 GB; held by worker tab-held (3.5 GB)"},
+		{"worker, cores short", memgate.RoleWorker, unlimited, 0, 0, 1, 0, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs 1"},
+		{"worker, cores short to load outside", memgate.RoleWorker, unlimited, 0, 900, 12, 10400, "cpu is busy: 0.6 of 12 cores free (10.4 used outside Arc's agents and runs), the worker needs 0.9"},
+		{"worker that needs little, cores short", memgate.RoleWorker, unlimited, 0, 40, 1, 0, "cpu is busy: 0.0 of 1 cores free (0.0 used outside Arc's agents and runs), the worker needs under 0.1"},
+		{"lead, cores short", memgate.RoleLead, unlimited, 0, 0, 1, 0, ""},
+		{"lead that needs little, memory short", memgate.RoleLead, 0, 20 << 20, 0, 1, 500, "memory is short: 0.0 GB free, the lead needs under 0.1 GB; held by worker tab-held (3.5 GB)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setFree := isolateGate(t)
-			t.Cleanup(memgate.SetCoresForTest(1))
+			t.Cleanup(memgate.SetCoresForTest(tc.cores))
+			t.Cleanup(memgate.SetOutsideForTest(tc.outside))
 			holder, err := Admit(t.TempDir(), "tab-held", memgate.RoleWorker)
 			if err != nil {
 				t.Fatalf("an empty book must admit: %v", err)

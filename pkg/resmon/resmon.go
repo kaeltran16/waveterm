@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/shirou/gopsutil/v4/mem"
+	"github.com/wavetermdev/waveterm/pkg/memgate"
 	"github.com/wavetermdev/waveterm/pkg/util/jobobject"
 	"github.com/wavetermdev/waveterm/pkg/wshrpc"
 )
@@ -28,6 +29,14 @@ const (
 	// resolving an agent tab scans every run row (~85 ms on a 1,500-run store), so a snapshot reuses an owner's
 	// info for this long; a job never changes owner, only a tab rename waits on it
 	ownerInfoTTL = 30 * time.Second
+
+	cpuUnavailable = -1
+)
+
+// vars so tests can stand in for the clock and the machine
+var (
+	clock   = time.Now
+	busyCPU = memgate.ReadBusyCPU
 )
 
 // OwnerInfo is what the server knows about an owner that the registry does not.
@@ -70,10 +79,12 @@ type sample struct {
 	jobs     []jobobject.LiveJob
 	rootTs   map[rootKey]int64
 	totalMem int64
-	busyCpu  bool
-	busyMem  bool
-	hostPid  int
-	selfPid  int
+	// the whole machine's share of all cores over the tick; cpuUnavailable when it could not be read
+	machineCpu float64
+	busyCpu    bool
+	busyMem    bool
+	hostPid    int
+	selfPid    int
 }
 
 // tickState is owned by one sampler goroutine: CPU-time marks for deltas, the command-line cache, the
@@ -87,6 +98,9 @@ type tickState struct {
 	cmdlines map[procId]string
 	rootTs   map[rootKey]int64
 	busy     busyState
+
+	machineBusy     time.Duration // the machine's cumulative busy CPU time at lastWall, if haveMachineBusy
+	haveMachineBusy bool
 }
 
 func newTickState() *tickState {
@@ -100,10 +114,28 @@ func newTickState() *tickState {
 	}
 }
 
+// readMachineCpu is the machine's busy share of all cores since the last tick; cpuUnavailable without two readings in a
+// row, since a delta across a failed one would not be this tick's.
+func (st *tickState) readMachineCpu(now time.Time) float64 {
+	busy, err := busyCPU()
+	if err != nil && (st.haveMachineBusy || st.lastWall.IsZero()) {
+		log.Printf("resmon: reading the machine's cpu: %v", err) // once per streak, not every tick
+	}
+	prev, had := st.machineBusy, st.haveMachineBusy
+	st.machineBusy, st.haveMachineBusy = busy, err == nil
+	wallDelta := now.Sub(st.lastWall)
+	if err != nil || !had || wallDelta <= 0 || busy < prev {
+		return cpuUnavailable
+	}
+	// the two clocks are read apart, so a full machine can come out just past 100
+	return min(100, float64(busy-prev)*100/float64(wallDelta)/float64(st.cores))
+}
+
 // tick takes one sample: one process table read, the live jobs, then times, memory and create time for the
 // tracked pids only.
 func (st *tickState) tick() *sample {
-	now := time.Now()
+	now := clock()
+	machineCpu := st.readMachineCpu(now)
 	table, err := readTable()
 	if err != nil {
 		log.Printf("resmon: reading the process table: %v", err)
@@ -186,7 +218,7 @@ func (st *tickState) tick() *sample {
 	}
 	s := &sample{
 		ts: now.UnixMilli(), ready: ready, procs: procs, arcRows: arcRows, jobs: jobs, rootTs: rootTs,
-		totalMem: totalMem, hostPid: st.hostPid, selfPid: st.selfPid,
+		totalMem: totalMem, machineCpu: machineCpu, hostPid: st.hostPid, selfPid: st.selfPid,
 	}
 	// busy counts every group, so it groups without labels: owner info changes no total
 	cpu, memUsed := sumTotals(buildGroups(procs, arcRows, s.jobViews(nil), st.hostPid, st.selfPid))
@@ -286,24 +318,30 @@ func (c *ownerCache) resolveAll(ctx context.Context, resolve Resolver, jobs []jo
 // Snapshot returns the latest sample grouped by owner; Ready is false until a second tick gives CPU deltas.
 func Snapshot(ctx context.Context, resolve Resolver) wshrpc.ResMonSnapshotData {
 	if !supported {
-		return wshrpc.ResMonSnapshotData{Groups: []wshrpc.ResMonGroup{}}
+		return wshrpc.ResMonSnapshotData{MachineCpu: cpuUnavailable, Groups: []wshrpc.ResMonGroup{}}
 	}
 	s := latestSample()
 	if s == nil {
-		return wshrpc.ResMonSnapshotData{Supported: true, Ts: time.Now().UnixMilli(), Groups: []wshrpc.ResMonGroup{}}
+		return wshrpc.ResMonSnapshotData{Supported: true, Ts: time.Now().UnixMilli(), MachineCpu: cpuUnavailable, Groups: []wshrpc.ResMonGroup{}}
 	}
 	owners := snapshotOwners.resolveAll(ctx, resolve, s.jobs, time.Now())
 	groups := buildGroups(s.procs, s.arcRows, s.jobViews(func(o jobobject.Owner) OwnerInfo { return owners[o] }), s.hostPid, s.selfPid)
 	cpu, memUsed := sumTotals(groups)
+	machineCpu := s.machineCpu
+	if machineCpu != cpuUnavailable {
+		// the process times are read after the machine's, so when Arc is nearly all the load its sum can pass it
+		machineCpu = max(machineCpu, cpu)
+	}
 	return wshrpc.ResMonSnapshotData{
-		Supported: true,
-		Ready:     s.ready,
-		Ts:        s.ts,
-		Cpu:       cpu,
-		Mem:       memUsed,
-		TotalMem:  s.totalMem,
-		BusyCpu:   s.busyCpu,
-		BusyMem:   s.busyMem,
-		Groups:    groups,
+		Supported:  true,
+		Ready:      s.ready,
+		Ts:         s.ts,
+		Cpu:        cpu,
+		MachineCpu: machineCpu,
+		Mem:        memUsed,
+		TotalMem:   s.totalMem,
+		BusyCpu:    s.busyCpu,
+		BusyMem:    s.busyMem,
+		Groups:     groups,
 	}
 }

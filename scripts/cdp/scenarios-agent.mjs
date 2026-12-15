@@ -1673,6 +1673,8 @@ const RESMON_MIB = 1024 * 1024;
 // the snapshot's totals: the canvas's 60.6% and 7.4 GiB
 const RESMON_TOTAL_CPU = 60.6;
 const RESMON_TOTAL_MEM = 7945689498;
+// the whole machine's, over Arc's
+const RESMON_MACHINE_CPU = 90.4;
 const RESMON_FOOTER = `document.querySelector('[data-hints-footer]')`;
 const RESMON_POPOVER = `document.querySelector('[data-resmon-popover]')`;
 // the window where the footer's chips wrapped out of the bar (visual revisit F2)
@@ -1767,6 +1769,7 @@ function resmonFixture(now = Date.now()) {
         ready: true,
         ts: now,
         cpu: RESMON_TOTAL_CPU,
+        machinecpu: RESMON_MACHINE_CPU,
         mem: RESMON_TOTAL_MEM,
         totalmem: 32 * 1024 * RESMON_MIB,
         busycpu: false,
@@ -1837,6 +1840,29 @@ const resmonReadoutText = (scope) => `(() => {
     const r = ${resmonReadout(scope)};
     return r ? [...r.children].filter((c) => c.tagName === 'SPAN').map((c) => c.textContent.trim()).join(' ') : null;
 })()`;
+// el's text, and whether it draws on one line with nothing cut: no text run wraps, and all sit on the same line
+// inside el
+const resmonOneLine = (el) => `(() => {
+    const el = ${el};
+    if (!el) return null;
+    const box = el.getBoundingClientRect();
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const rects = [];
+    while (walk.nextNode()) {
+        if (!walk.currentNode.data.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(walk.currentNode);
+        rects.push(...range.getClientRects());
+    }
+    const eps = 0.5;
+    return {
+        text: [...el.children].filter((c) => c.tagName === 'SPAN').map((c) => c.textContent.trim()).join(' '),
+        oneLine: rects.length > 0 && Math.max(...rects.map((r) => r.top)) < Math.min(...rects.map((r) => r.bottom)),
+        whole: el.scrollWidth <= el.clientWidth && rects.every((r) => r.left >= box.left - eps && r.right <= box.right + eps),
+        width: Math.round(box.width),
+    };
+})()`;
+const RESMON_TOTALS = `document.querySelector('[data-resmon-popover] [data-resmon-totals]')`;
 const resmonGroupButton = (key, text) =>
     `[...document.querySelectorAll('[data-resmon-popover] [data-resmon-group="${key}"] button')].find((b) => b.textContent.trim() === ${JSON.stringify(text)})`;
 const resmonConfirmButton = (text) =>
@@ -2026,8 +2052,10 @@ export const resmonFooter = {
             };
         })()`);
         await shot("1-rest");
-        rec("1. Agent at rest: the readout ends the footer and reads Arc 61% CPU · 7.4 GB",
-            rest.last && rest.text === "Arc 61% CPU · 7.4 GB", JSON.stringify(rest));
+        rec("1. Agent at rest: the readout ends the footer and reads Arc's 61% CPU and 7.4 GB, then Machine 90% CPU",
+            rest.last && rest.text === "Arc 61% CPU · 7.4 GB Machine 90% CPU", JSON.stringify(rest));
+        const line = await h.ev(resmonOneLine(resmonReadout(RESMON_FOOTER)));
+        rec("1c. the readout shows both figures on one line, nothing cut", line?.oneLine && line.whole, JSON.stringify(line));
 
         const wide = await h.ev(RESMON_CHIP_FIT);
         rec("1a. 1600x950 Agent: every footer chip lies wholly inside the footer, none dropped",
@@ -2049,7 +2077,7 @@ export const resmonFooter = {
             narrow.chips.every((c) => c.inside || c.dropped) &&
                 narrow.chips.some((c) => c.dropped) &&
                 narrow.readout?.fits === true &&
-                (narrow.text ?? "").endsWith("GB"),
+                (narrow.text ?? "").endsWith("Machine 90% CPU"),
             JSON.stringify(narrow));
 
         await h.cdp("Emulation.setDeviceMetricsOverride", RESMON_NARROW);
@@ -2166,14 +2194,15 @@ export const resmonFooter = {
             const text = await h.ev(resmonReadoutText(RESMON_FOOTER));
             await shot(`${n}-busy`);
             rec(`${n}. ${Object.keys(flags).join(" + ")}: the readout shows ${words}`,
-                text === `Arc 61% CPU · 7.4 GB ${words}`, text);
+                text === `Arc 61% CPU · 7.4 GB ${words} Machine 90% CPU`, text);
         }
 
         await resmonSet(h, null);
         await resmonNap(200);
         const pending = await h.ev(resmonReadoutText(RESMON_FOOTER));
         await shot("10-pending");
-        rec("10. pinned null: the readout shows Arc –", pending === "Arc –", pending);
+        rec("10. pinned null: the readout shows – for Arc and for the machine",
+            pending === "Arc – Machine – CPU", pending);
 
         await resmonSet(h, { ...resmonFixture(), supported: false });
         await resmonNap(200);
@@ -2218,6 +2247,10 @@ export const resmonMain = {
             /cleanup round\s*Run · 1 command · 4 processes/.test(s1.groups[3].header);
         rec("1. click the readout: 700px, bottom-right; Arc first, then by CPU, every view collapsed; one view per run, not per worker",
             ok1, JSON.stringify({ width: s1?.width, right: s1?.right, bottom: s1?.bottom, readoutTop, groups: s1?.groups }));
+        const totals = await h.ev(resmonOneLine(RESMON_TOTALS));
+        rec("1c. the popover's header shows Arc's CPU and the whole machine's on one line, nothing cut",
+            totals?.text === "Arc and its agents 61% CPU Whole machine 90% CPU" && totals.oneLine && totals.whole,
+            JSON.stringify(totals));
 
         const hot = resmonFixture();
         hot.groups.find((g) => g.key === "job:7716").cpu = 99;
@@ -2362,6 +2395,16 @@ export const resmonStates = {
         await shot("1-loading");
         rec("1. pinned null: the loading body",
             s1?.status.includes("Reading agent processes…") && s1.groups.length === 0, JSON.stringify(s1?.status));
+
+        await resmonSet(h, { ...resmonFixture(), machinecpu: -1 });
+        await resmonNap(200);
+        const footer1a = await h.ev(resmonReadoutText(RESMON_FOOTER));
+        const header1a = await h.ev(resmonOneLine(RESMON_TOTALS));
+        await shot("1a-machine-unavailable");
+        rec("1a. ready, the machine's CPU unavailable: the footer and the popover's header show – for it beside Arc's 61%",
+            footer1a === "Arc 61% CPU · 7.4 GB Machine – CPU" &&
+                header1a?.text === "Arc and its agents 61% CPU Whole machine – CPU",
+            JSON.stringify({ footer: footer1a, header: header1a }));
 
         await resmonSet(h, { ...resmonFixture(), groups: [resmonArcGroup(Date.now())] });
         await resmonNap(200);
