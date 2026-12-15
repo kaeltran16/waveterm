@@ -26,6 +26,9 @@ import {
     seedDag,
     teardownFixtureRun,
     waitForDispatch,
+    arrangeHeldRun,
+    seedHeldRun,
+    teardownHeldRuns,
 } from "./scenarios-shared.mjs";
 import {
     RV_WIDE,
@@ -461,6 +464,7 @@ export const dagLifecycle = {
             JSON.stringify({ owner: repeatedOwner && repeatedOwner.status, dag: repeatedDag.status })
         );
 
+        await dagLifecycleCancelAsks(h, ctx, rec);
         await dagLifecycleWaysIn(h, ctx, rec, runId, g.id);
         return steps;
     },
@@ -476,6 +480,7 @@ export const dagLifecycle = {
         await h.cdp("Emulation.clearDeviceMetricsOverride").catch((e) => {
             console.error(`dag-lifecycle teardown: clear the viewport override failed: ${e?.message ?? e}`);
         });
+        await teardownHeldRuns(h, ctx, "dag-lifecycle");
         try {
             await deleteChannelWorkerBlocks(h, ctx.channelId);
         } catch (e) {
@@ -493,6 +498,46 @@ export const dagLifecycle = {
         }
     },
 };
+
+// a confirm on the modal stack, above the DAG modal; its cancel button also carries its "esc" key hint
+const CANCEL_KEEP = `[...(d?.querySelectorAll("button") ?? [])].find((b) => b.textContent.trim().startsWith("Keep running"))`;
+const CANCEL_CONFIRM = `[...document.querySelectorAll('[role="dialog"]')].find((d) => !d.closest("[data-dag-modal-kind]") && ${CANCEL_KEEP} != null)`;
+
+// W1-57 at 1600x950: the graph header's Cancel on a run with every task merged and no worker live (a held run, so no
+// model ever starts) asks first, and Keep running leaves the run running. It used to end the run on the click.
+async function dagLifecycleCancelAsks(h, ctx, rec) {
+    await h.cdp("Emulation.setDeviceMetricsOverride", RV_WIDE);
+    const run = await arrangeHeldRun(h, ctx, {
+        key: "cancel-asks",
+        title: "verify dag-lifecycle: cancel asks",
+        tasks: [{ id: "t-1", label: "noop" }],
+    });
+    await seedHeldRun(h, run, { "t-1": { state: "done", merged: true } }, { status: "finalizing" });
+    await polishReload(h);
+    const opened = await rvOpenDag(h, run.runId);
+    const cancelShown = await polishWaitFor(h, `!!${RV_MODAL}?.querySelector("[data-dag-cancel]")`, 5000);
+    await h.ev(`${RV_MODAL}?.querySelector("[data-dag-cancel]")?.click()`);
+    const asked = await polishWaitFor(h, `!!${CANCEL_CONFIRM}`, 3000);
+    const message = await h.ev(`(${CANCEL_CONFIRM}?.textContent ?? "").replace(/\\s+/g, " ").trim()`);
+    await h.shot("cdp-shots/dag-lifecycle-cancel-asks.png");
+    await h.ev(`((d) => ${CANCEL_KEEP})(${CANCEL_CONFIRM})?.click()`);
+    const dismissed = await polishWaitFor(h, `!${CANCEL_CONFIRM}`, 3000);
+    // a cancel that went through anyway would land within this
+    await polishNap(1500);
+    const status = (await h.rpc("dagstatus", { channelid: run.channelId, runid: run.runId })).group?.status;
+    const ownerStatus = (await channelRuns(h, run.channelId)).find((r) => r.id === run.runId)?.status;
+    rec(
+        "8a. W1-57: the DAG header's Cancel, with every task merged and no worker live, asks first, and Keep running leaves the run running",
+        opened &&
+            cancelShown &&
+            asked &&
+            dismissed &&
+            status === "finalizing" &&
+            ownerStatus !== "cancelled",
+        JSON.stringify({ opened, cancelShown, asked, message, dismissed, status, ownerStatus })
+    );
+    await rvCloseDag(h);
+}
 
 // the line under the graph header naming the owner run's route
 const RV_ROUTE = `(([...(${RV_MODAL}?.querySelectorAll("span") ?? [])].find((s) => s.textContent.trim().startsWith("Run route ·"))?.textContent) ?? "").replace(/\\s+/g, " ").trim()`;

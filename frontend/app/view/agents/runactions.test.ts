@@ -329,26 +329,12 @@ describe("cancelRun", () => {
 });
 
 describe("confirmCancelRun", () => {
-    it("cancels directly when no workers are live", async () => {
-        cancelRunCommand.mockResolvedValueOnce(undefined);
-
-        confirmCancelRun("channel-1", "run-1", 0);
-
-        expect(pushModal).not.toHaveBeenCalled();
-        await vi.waitFor(() =>
-            expect(cancelRunCommand).toHaveBeenCalledWith(
-                expect.anything(),
-                { channelid: "channel-1", runid: "run-1" },
-                expect.anything()
-            )
-        );
-    });
-
     it("a refused cancel reaches onError", async () => {
         cancelRunCommand.mockRejectedValueOnce(new Error("worker would not stop"));
         const onError = vi.fn();
 
         confirmCancelRun("channel-1", "run-1", 0, onError);
+        pushModal.mock.calls[0][1].onConfirm();
 
         await vi.waitFor(() => expect(onError).toHaveBeenCalledWith("worker would not stop"));
     });
@@ -368,15 +354,17 @@ describe("confirmCancelRun", () => {
         cancelRunCommand.mockRejectedValueOnce(new Error("worker would not stop"));
 
         confirmCancelRun("channel-1", "run-1", 0);
+        pushModal.mock.calls[0][1].onConfirm();
 
         await vi.waitFor(() => expect(log).toHaveBeenCalledWith("fireAndForget error", expect.any(Error)));
         log.mockRestore();
     });
 
     it.each([
+        [0, "Cancel this run? It stops here, and work on its branch that has not landed stays there."],
         [1, "Stop 1 running worker and cancel this run? Completed phases, transcripts, and artifacts are kept."],
         [2, "Stop 2 running workers and cancel this run? Completed phases, transcripts, and artifacts are kept."],
-    ])("confirms before stopping %i live worker(s)", async (liveCount, message) => {
+    ])("confirms before cancelling with %i live worker(s)", async (liveCount, message) => {
         cancelRunCommand.mockResolvedValueOnce(undefined);
 
         confirmCancelRun("channel-1", "run-1", liveCount);
