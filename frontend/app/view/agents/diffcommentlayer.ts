@@ -17,16 +17,17 @@ import type * as MonacoTypes from "monaco-editor";
 import { commentableSide, removedOnlyHunks, selectedLines } from "./diffcommentmodel";
 import {
     activeCommentSourceAtom,
-    commentDraftAtom,
+    commentDraftsAtom,
     commentsOnPair,
     commentStoreAtom,
-    draftFor,
+    draftsFor,
     openDraftAt,
     pairKey,
     quoteLines,
+    type CommentDraft,
     type CommentSide,
 } from "./diffcomments";
-import { diffPairAtom } from "./diffcontentstore";
+import { diffPairAtom, type DiffPair } from "./diffcontentstore";
 
 type Monaco = typeof MonacoTypes;
 type CodeEditor = MonacoTypes.editor.IStandaloneCodeEditor;
@@ -38,6 +39,7 @@ export interface CommentZone {
     kind: "card" | "draft" | "hint";
     side: CommentSide;
     commentId?: string;
+    draftId?: string;
 }
 
 // whether the pane is drawing two editors, published by the pane: split also needs the pane's width
@@ -53,7 +55,9 @@ const HINT_ORDINAL = 10001;
 // the zone's height until the ResizeObserver reports the card's own
 const GUESS_PX: Record<CommentZone["kind"], number> = { card: 80, draft: 150, hint: 26 };
 
-export const DRAFT_FIELD_ID = "diff-comment-draft";
+export function draftFieldId(draftId: string): string {
+    return `diff-comment-draft-${draftId}`;
+}
 
 // Monaco listens for these on the editor's DOM, in the bubble phase
 const STOPPED_EVENTS = ["keydown", "keyup", "keypress", "mousedown", "pointerdown"];
@@ -76,7 +80,7 @@ function openDraft(side: CommentSide, start: number, end: number): boolean {
     if (pair == null || source == null || !commentableSide(side, globalStore.get(commentSplitAtom))) {
         return false;
     }
-    openDraftAt({
+    const draftId = openDraftAt({
         sourceKey: source.key,
         path: pair.path,
         side,
@@ -87,7 +91,7 @@ function openDraft(side: CommentSide, start: number, end: number): boolean {
         note: "",
     });
     // a draft already open on these lines does not remount, so it takes no focus by itself
-    document.getElementById(DRAFT_FIELD_ID)?.focus({ preventScroll: true });
+    document.getElementById(draftFieldId(draftId))?.focus({ preventScroll: true });
     return true;
 }
 
@@ -96,6 +100,7 @@ interface ZoneSpec {
     side: CommentSide;
     afterLine: number;
     commentId?: string;
+    draftId?: string;
 }
 
 interface PlacedZone {
@@ -103,6 +108,12 @@ interface PlacedZone {
     id: string;
     delegate: MonacoTypes.editor.IViewZone;
     ro: ResizeObserver;
+}
+
+function draftsOnPair(pair: DiffPair, sourceKey: string | undefined): CommentDraft[] {
+    return draftsFor(globalStore.get(commentDraftsAtom), sourceKey).filter(
+        (d) => d.path === pair.path && pairKey(d.refs) === pairKey(pair.refs)
+    );
 }
 
 // what should be drawn on the open pair right now, by zone key
@@ -114,7 +125,6 @@ function wantedZones(diff: MonacoTypes.editor.IStandaloneDiffEditor): Map<string
         return want;
     }
     const split = globalStore.get(commentSplitAtom);
-    const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
     const comments =
         source == null ? [] : commentsOnPair(globalStore.get(commentStoreAtom)[source.key], pair.path, pair.refs);
     for (const c of comments) {
@@ -122,16 +132,17 @@ function wantedZones(diff: MonacoTypes.editor.IStandaloneDiffEditor): Map<string
             want.set(`card:${c.id}`, { kind: "card", side: c.side, afterLine: c.end, commentId: c.id });
         }
     }
-    // an edit opens in its card's own zone
-    const editingDrawn = draft?.editingId != null && want.has(`card:${draft.editingId}`);
-    if (
-        draft != null &&
-        !editingDrawn &&
-        draft.path === pair.path &&
-        pairKey(draft.refs) === pairKey(pair.refs) &&
-        commentableSide(draft.side, split)
-    ) {
-        want.set("draft", { kind: "draft", side: draft.side, afterLine: draft.end });
+    for (const draft of draftsOnPair(pair, source?.key)) {
+        // an edit opens in its card's own zone
+        const editingDrawn = draft.editingId != null && want.has(`card:${draft.editingId}`);
+        if (!editingDrawn && commentableSide(draft.side, split)) {
+            want.set(`draft:${draft.id}`, {
+                kind: "draft",
+                side: draft.side,
+                afterLine: draft.end,
+                draftId: draft.id,
+            });
+        }
     }
     if (!split) {
         for (const line of removedOnlyHunks(diff.getLineChanges() ?? [], pair.modified === "")) {
@@ -258,14 +269,20 @@ export function mountCommentLayer(diff: MonacoTypes.editor.IStandaloneDiffEditor
             }
         });
         ro.observe(inner);
-        const zone: CommentZone = { key, node: inner, kind: spec.kind, side: spec.side, commentId: spec.commentId };
+        const zone: CommentZone = {
+            key,
+            node: inner,
+            kind: spec.kind,
+            side: spec.side,
+            commentId: spec.commentId,
+            draftId: spec.draftId,
+        };
         placed.set(key, { zone, id, delegate, ro });
     };
 
     const drawRanges = () => {
         const pair = globalStore.get(diffPairAtom);
         const source = globalStore.get(activeCommentSourceAtom);
-        const draft = draftFor(globalStore.get(commentDraftAtom), source?.key);
         const split = globalStore.get(commentSplitAtom);
         const marked: Record<CommentSide, MonacoTypes.editor.IModelDeltaDecoration[]> = { modified: [], original: [] };
         const mark = (side: CommentSide, start: number, end: number) => {
@@ -280,9 +297,7 @@ export function mountCommentLayer(diff: MonacoTypes.editor.IStandaloneDiffEditor
             commentsOnPair(globalStore.get(commentStoreAtom)[source.key], pair.path, pair.refs).forEach((c) =>
                 mark(c.side, c.start, c.end)
             );
-            if (draft != null && draft.path === pair.path && pairKey(draft.refs) === pairKey(pair.refs)) {
-                mark(draft.side, draft.start, draft.end);
-            }
+            draftsOnPair(pair, source.key).forEach((d) => mark(d.side, d.start, d.end));
         }
         sides.forEach((s) => ranges[s].set(marked[s]));
     };
@@ -372,7 +387,7 @@ export function mountCommentLayer(diff: MonacoTypes.editor.IStandaloneDiffEditor
             })
         );
     }
-    const unsubs = [diffPairAtom, commentStoreAtom, commentDraftAtom, activeCommentSourceAtom, commentSplitAtom].map(
+    const unsubs = [diffPairAtom, commentStoreAtom, commentDraftsAtom, activeCommentSourceAtom, commentSplitAtom].map(
         (a) => globalStore.sub(a, reconcile)
     );
     reconcile();

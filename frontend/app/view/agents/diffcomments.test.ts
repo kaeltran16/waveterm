@@ -5,19 +5,22 @@ import { globalStore } from "@/app/store/jotaiStore";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentVM } from "./agentsviewmodel";
 import {
+    activeCommentSourceAtom,
     addComment,
     batchSourceFor,
     batchSummary,
+    closeDraft,
     COMMENT_STORAGE_KEY,
-    commentDraftAtom,
+    commentDraftsAtom,
     commentsOnPair,
     commentStoreAtom,
     countsByPath,
     deleteComment,
     disarmDraft,
     discardBatch,
-    draftFor,
+    draftsFor,
     escapeDraft,
+    lastDraft,
     MAX_COMMENT_BATCHES,
     MAX_QUOTE_LINES,
     openDraftAt,
@@ -28,11 +31,13 @@ import {
     relocate,
     relocateComments,
     removeComments,
+    saveDraft,
     sentNoteAtom,
     typeInDraft,
     type BatchSource,
     type CommentBatch,
     type CommentDraft,
+    type NewDraft,
     type PendingComment,
 } from "./diffcomments";
 import type { DiffPairRefs } from "./diffcontent";
@@ -60,7 +65,7 @@ const batch = (comments: PendingComment[], over: Partial<CommentBatch> = {}): Co
     comments,
     ...over,
 });
-const draft = (over: Partial<CommentDraft> = {}): CommentDraft => ({
+const draft = (over: Partial<CommentDraft> = {}): NewDraft => ({
     sourceKey: SOURCE.key,
     path: "src/a.go",
     side: "modified",
@@ -90,7 +95,8 @@ function mockLocalStorage(): { data: Record<string, string>; writes: () => numbe
 
 function reset(): void {
     globalStore.set(commentStoreAtom, {});
-    globalStore.set(commentDraftAtom, null);
+    globalStore.set(commentDraftsAtom, []);
+    globalStore.set(activeCommentSourceAtom, null);
     globalStore.set(sentNoteAtom, {});
 }
 
@@ -596,56 +602,118 @@ describe("batchSourceFor", () => {
     });
 });
 
-describe("the open draft", () => {
-    const open = () => globalStore.get(commentDraftAtom);
+describe("the open drafts", () => {
+    const OTHER_LINES = { start: 5, end: 5 };
+    const open = () => globalStore.get(commentDraftsAtom);
+    const notes = () => open().map((d) => d.note);
+    const openTyped = (note: string, over: Partial<CommentDraft> = {}): string => {
+        const id = openDraftAt(draft({ note: "", ...over }));
+        typeInDraft(id, note);
+        return id;
+    };
 
-    it("shows only under the source it was opened on", () => {
-        const d = draft();
-        expect(draftFor(d, SOURCE.key)).toBe(d);
-        expect(draftFor(d, "agent:a2")).toBeNull();
-        expect(draftFor(d, undefined)).toBeNull();
-        expect(draftFor(null, SOURCE.key)).toBeNull();
+    it("are each shown only under the source they were opened on", () => {
+        openTyped("on a1");
+        openTyped("on a2", { sourceKey: "agent:a2" });
+        expect(draftsFor(open(), SOURCE.key).map((d) => d.note)).toEqual(["on a1"]);
+        expect(draftsFor(open(), "agent:a2").map((d) => d.note)).toEqual(["on a2"]);
+        expect(draftsFor(open(), "agent:a3")).toEqual([]);
+        expect(draftsFor(open(), undefined)).toEqual([]);
     });
 
-    it("keeps its text when the same lines are commented on again", () => {
-        openDraftAt(draft({ note: "" }));
-        typeInDraft("half a comment");
-        openDraftAt(draft({ note: "" }));
-        expect(open()?.note).toBe("half a comment");
+    it("stay one, with its text, when the same lines are commented on again", () => {
+        const id = openTyped("half a comment");
+        expect(openDraftAt(draft({ note: "" }))).toBe(id);
+        expect(notes()).toEqual(["half a comment"]);
     });
 
     it.each<[string, Partial<CommentDraft>]>([
-        ["other lines", { start: 5, end: 5 }],
+        ["other lines", OTHER_LINES],
         ["the other side", { side: "original" }],
         ["another file", { path: "src/b.go" }],
         ["another pair", { refs: OTHER_REFS }],
         ["another source", { sourceKey: "agent:a2" }],
-    ])("gives way to a new one on %s", (_name, over) => {
-        openDraftAt(draft({ note: "half a comment" }));
+        ["a saved comment", { editingId: "c1", note: "why" }],
+    ])("keep typed text and drop an empty box when %s opens", (_name, over) => {
+        openTyped("half a comment");
+        openDraftAt(draft({ note: "", start: 9, end: 9 }));
         openDraftAt(draft({ note: "", ...over }));
-        expect(open()).toMatchObject({ note: "", ...over });
+        expect(open()).toHaveLength(2);
+        expect(open()[0]).toMatchObject({ note: "half a comment", start: 2, end: 3 });
+        expect(open()[1]).toMatchObject({ note: "", ...over });
+    });
+
+    it("drop an edit still on its saved note when another opens, and keep a changed one", () => {
+        openDraftAt(draft({ note: "why", editingId: "c1" }));
+        const changed = openDraftAt(draft({ note: "why", editingId: "c2" }));
+        expect(open().map((d) => d.editingId)).toEqual(["c2"]);
+        typeInDraft(changed, "why not");
+        openDraftAt(draft({ note: "", ...OTHER_LINES }));
+        expect(notes()).toEqual(["why not", ""]);
+    });
+
+    it("name the one last opened or typed in, of those still open", () => {
+        const last = () => lastDraft(open())?.id;
+        expect(last()).toBeUndefined();
+        const a = openTyped("a");
+        const b = openTyped("b", OTHER_LINES);
+        expect(last()).toBe(b);
+        typeInDraft(a, "a, again");
+        expect(last()).toBe(a);
+        openDraftAt(draft({ note: "", ...OTHER_LINES }));
+        expect(last()).toBe(b);
+        closeDraft(b);
+        expect(last()).toBe(a);
+    });
+
+    it("close one at a time", () => {
+        openTyped("a");
+        closeDraft(openTyped("b", OTHER_LINES));
+        expect(notes()).toEqual(["a"]);
+    });
+
+    it("are added one at a time, on their own source and with something typed", () => {
+        mockLocalStorage();
+        const a = openTyped("a");
+        const b = openTyped("b", OTHER_LINES);
+        const blank = openTyped(" ", { start: 9, end: 9 });
+        globalStore.set(activeCommentSourceAtom, { ...SOURCE, key: "agent:a2" });
+        expect(saveDraft(a)).toBe(false);
+        globalStore.set(activeCommentSourceAtom, SOURCE);
+        expect(saveDraft(blank)).toBe(false);
+        expect(saveDraft(b)).toBe(true);
+        expect(notes()).toEqual(["a", " "]);
+        expect(globalStore.get(commentStoreAtom)[SOURCE.key].comments).toMatchObject([{ note: "b", ...OTHER_LINES }]);
     });
 
     it.each<[string, Partial<CommentDraft>]>([
         ["nothing typed", { note: "" }],
         ["only spaces", { note: " \n" }],
         ["an edited comment's own text", { note: "why", editingId: "c1" }],
-    ])("closes on one Escape over %s", (_name, over) => {
-        globalStore.set(commentStoreAtom, { [SOURCE.key]: batch([comment()]) });
-        openDraftAt(draft(over));
-        expect(escapeDraft()).toBe(true);
-        expect(open()).toBeNull();
+    ])("close on one Escape over %s", (_name, over) => {
+        expect(escapeDraft(openDraftAt(draft(over)))).toBe(true);
+        expect(open()).toEqual([]);
     });
 
-    it("keeps typed text on the first Escape and drops it on the second; typing or leaving takes the first back", () => {
-        openDraftAt(draft({ note: "half" }));
-        expect(escapeDraft()).toBe(false);
-        expect(open()).toMatchObject({ note: "half", escArmed: true });
-        typeInDraft("half a");
-        expect(escapeDraft()).toBe(false);
-        disarmDraft();
-        expect(escapeDraft()).toBe(false);
-        expect(escapeDraft()).toBe(true);
-        expect(open()).toBeNull();
+    it("keep typed text on the first Escape and drop it on the second; typing or leaving takes the first back", () => {
+        const id = openTyped("half");
+        expect(escapeDraft(id)).toBe(false);
+        expect(open()[0]).toMatchObject({ note: "half", escArmed: true });
+        typeInDraft(id, "half a");
+        expect(escapeDraft(id)).toBe(false);
+        disarmDraft(id);
+        expect(escapeDraft(id)).toBe(false);
+        expect(escapeDraft(id)).toBe(true);
+        expect(open()).toEqual([]);
+    });
+
+    it("count Escape per box", () => {
+        const a = openTyped("a");
+        const b = openTyped("b", OTHER_LINES);
+        expect(escapeDraft(a)).toBe(false);
+        expect(escapeDraft(b)).toBe(false);
+        disarmDraft(b);
+        expect(escapeDraft(a)).toBe(true);
+        expect(open()).toMatchObject([{ note: "b", escArmed: false }]);
     });
 });

@@ -1585,6 +1585,83 @@ export const diffComments = {
                 `once=${escOnce} armed="${armedHint}" disarmed="${disarmedHint}" afterTyping=${escAfterTyping} twice=${escTwice}`
             );
 
+            // two boxes at once: each is found by its title, and its label must lead to its own field
+            const FIRST = "Comment on line 3";
+            const SECOND = "Comment on line 5";
+            const boxOf = (title) => `[...document.querySelectorAll(${JSON.stringify(DRAFT)})].find((b) => {
+                const l = b.querySelector("label"); return l?.textContent === ${JSON.stringify(title)} && l.control === b.querySelector("textarea"); })`;
+            const holds = (title, note) => `(${boxOf(title)})?.querySelector("textarea").value === ${JSON.stringify(note)}`;
+            const focusIn = (title) => `document.activeElement === (${boxOf(title)})?.querySelector("textarea")`;
+            const boxCount = (n) => `document.querySelectorAll(${JSON.stringify(DRAFT)}).length === ${n}`;
+            const boxes = () =>
+                h.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(DRAFT)})].map((b) => ({ title: b.querySelector("label").textContent,
+                    value: b.querySelector("textarea").value, focused: b.contains(document.activeElement) })))`);
+            const typeOn = async (n, title, note) => {
+                const at = await plusOn(n);
+                if (at != null) await clickAt(at.plus.x, at.plus.mid);
+                const focused = await until(focusIn(title), 3000);
+                if (focused) await h.cdp("Input.insertText", { text: note });
+                return focused;
+            };
+            const ONE = "The floor belongs in config.";
+            const TWO = "Name the incident here.";
+            const typedOne = await typeOn(3, FIRST, ONE);
+            const typedTwo = await typeOn(5, SECOND, TWO);
+            const bothOpen = await until(`${boxCount(2)} && ${holds(FIRST, ONE)} && ${holds(SECOND, TWO)} && ${focusIn(SECOND)}`, 3000);
+            const whenBoth = await boxes();
+            await h.shot("cdp-shots/diff-comments-two-drafts.png");
+            await ctrlEnter();
+            const LINE5 = `[...document.querySelectorAll("[data-diff-comment-card]")].find((c) => c.querySelector("[data-diff-comment-label]").textContent === "Line 5")`;
+            const addedSecond = await until(`${boxCount(1)} && ${holds(FIRST, ONE)} && (${LINE5})?.querySelector("[data-diff-comment-note]").textContent === ${JSON.stringify(TWO)}`, 3000);
+            rec(
+                "4d. with a comment typed on line 3, the + on line 5 opens a second box and both hold their text; adding the second leaves the first open with its text",
+                typedOne && typedTwo && bothOpen && addedSecond,
+                `typed=${typedOne}/${typedTwo} both=${bothOpen} ${whenBoth} added=${addedSecond} ${await boxes()}`
+            );
+
+            await h.ev(`(${LINE5})?.querySelector("[data-diff-comment-delete]").click()`);
+            await until(`!(${LINE5})`, 3000);
+            const retypedTwo = await typeOn(5, SECOND, TWO);
+            // its box is open, so the + goes back into it, at the end of its text
+            const backInOne = await typeOn(3, FIRST, " Not here.");
+            const ONE_MORE = `${ONE} Not here.`;
+            const typedLast = await until(`${holds(FIRST, ONE_MORE)} && ${holds(SECOND, TWO)}`, 3000);
+            await h.goto("cockpit");
+            const bothLeft = await until(boxCount(0), 5000);
+            await h.goto("files");
+            const bothBack = await until(
+                `${boxCount(2)} && ${holds(FIRST, ONE_MORE)} && ${holds(SECOND, TWO)} && ${focusIn(FIRST)}`,
+                10000
+            );
+            const whenBack = await boxes();
+            // the ring is on the box with the focus, and on no other
+            const ringed = await h.ev(`JSON.stringify([...document.querySelectorAll(${JSON.stringify(TEXTAREA)})]
+                .filter((t) => getComputedStyle(t).boxShadow.includes("2px"))
+                .map((t) => t === document.activeElement))`);
+            await h.shot("cdp-shots/diff-comments-two-drafts-back.png");
+            rec(
+                "4e. with both boxes typed in, line 3's last, a switch to the Cockpit and back leaves both open with their text and the focus, with its ring, in line 3's",
+                retypedTwo && backInOne && typedLast && bothLeft && bothBack && ringed === "[true]",
+                `typed=${retypedTwo}/${backInOne}/${typedLast} left=${bothLeft} back=${bothBack} ringed=${ringed} ${whenBack}`
+            );
+
+            const hintIs = (title, text) => `(${boxOf(title)})?.querySelector("[data-diff-comment-hint]").textContent === ${JSON.stringify(text)}`;
+            await key("Escape", "Escape", 27);
+            const armedOne = await until(
+                `${hintIs(FIRST, "Esc again discards your text")} && ${hintIs(SECOND, "Held until you send the review")}`,
+                3000
+            );
+            await key("Escape", "Escape", 27);
+            const droppedOne = await until(`${boxCount(1)} && ${holds(SECOND, TWO)}`, 3000);
+            // Cancel is the first button; a box a failed step left open goes too, so the steps below start from none
+            await h.ev(`document.querySelectorAll(${JSON.stringify(`${DRAFT} button:first-of-type`)}).forEach((b) => b.click())`);
+            const noneOpen = await until(boxCount(0), 3000);
+            rec(
+                "4f. two presses of Esc in one box drop it and leave the other with its text, which its own Cancel closes",
+                armedOne && droppedOne && noneOpen,
+                `armed=${armedOne} dropped=${droppedOne} none=${noneOpen}`
+            );
+
             const legacy = await openFile(LEGACY);
             const hinted = await until(`!!${q("[data-diff-split-hint]")}`, 5000);
             const hintText = await h.ev(`${q("[data-diff-split-hint]")}?.textContent ?? ""`);
