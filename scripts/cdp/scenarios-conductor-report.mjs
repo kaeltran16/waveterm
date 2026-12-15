@@ -8,7 +8,7 @@
 // surface the openers land on reads a real range.
 //
 // Steps: 1-5 main, 6-9 branch, 10 hub, 11 initiative tab, 12 main with no commits recorded, 13 a branch stopped before
-// anything was built.
+// anything was built, 14 a branch stopped with two chunks open.
 
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
@@ -887,6 +887,29 @@ export const CONDUCTOR_REPORT_SCENARIOS = [
                     o.footer.merge &&
                     !o.footer.mergePrimary;
                 return [ok, { asked, footer: o.footer }];
+            });
+
+            await step("14. branch: stopped with two chunks open and two deferred: What's left? reads 2 chunks open in the plain tone, 2 follow-ups under it, and lists the open two first by name and number", async () => {
+                const summary = "Stopped with the merge still to do.";
+                const stopped = branchEffort(f, now, { stoppedts: now - 10 * MIN, summary });
+                const open = { 6: "active", 7: "pending" };
+                stopped.chunks = stopped.chunks.map((c, i) => ({ ...c, status: open[i] ?? c.status }));
+                await seedDetail(h, stopped);
+                await showBranch();
+                const drawn = await waitRead(h, `(o) => o.inConductorTab && o.badge === "review" && o.summary === ${JSON.stringify(summary)}`);
+                await openQuestion(h, "left");
+                const o = await read(h);
+                await h.shot(SHOT(14, "left-open"));
+                await seedDetail(h, branchEffort(f, now));
+                const left = o.questions.find((x) => x.key === "left");
+                const lines = left.lines.map((l) => l.text.replace(/\s+/g, ""));
+                const ok =
+                    drawn &&
+                    left.answer === "2 chunks open" &&
+                    left.tone === "plain" &&
+                    left.sub === "2 follow-ups" &&
+                    lines.join("|") === "Re-measure#7|Merge#8|Canvaspoller#9|Kickoffscenarios#10";
+                return [ok, left];
             });
 
             return steps;

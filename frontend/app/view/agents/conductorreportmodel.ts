@@ -63,6 +63,7 @@ const SHORT_ID = 8;
 const MINUS = "−";
 const DONE_STATE = "done";
 const DEFERRED = "deferred";
+const SKIPPED = "skipped";
 const LANDED = "landed";
 const HELD = "held";
 const GUARD_OK = "ok";
@@ -253,9 +254,11 @@ function took(c: Ctx): ReportQuestion {
 
 function left(c: Ctx): ReportQuestion {
     const notes = c.d.left ?? [];
-    const deferred = c.e.chunks.map((ch, k) => ({ ch, n: k + 1 })).filter((x) => x.ch.status === DEFERRED);
+    const chunks = c.e.chunks.map((ch, k) => ({ status: ch.status, n: k + 1 }));
+    const open = chunks.filter((x) => ![DONE_STATE, SKIPPED, DEFERRED].includes(x.status));
+    const deferred = chunks.filter((x) => x.status === DEFERRED);
     const lines = [
-        ...deferred.map(({ n }) => line(c.nameOf(n), "plain", [`#${n}`])),
+        ...[...open, ...deferred].map(({ n }) => line(c.nameOf(n), "plain", [`#${n}`])),
         ...notes.map((x) => line(x.text, x.warn ? "warn" : "plain", x.refs)),
     ];
     if (lines.length === 0) {
@@ -263,6 +266,16 @@ function left(c: Ctx): ReportQuestion {
     }
     // a warn note is the user's to act on, not a follow-up the initiative left
     const count = deferred.length + notes.filter((x) => !x.warn).length;
+    if (open.length > 0) {
+        return {
+            key: "left",
+            question: "What's left?",
+            answer: `${plural(open.length, "chunk")} open`,
+            tone: "plain",
+            sub: count > 0 ? plural(count, "follow-up") : (notes[0]?.text ?? ""),
+            lines,
+        };
+    }
     return {
         key: "left",
         question: "What's left?",

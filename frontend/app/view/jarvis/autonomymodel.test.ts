@@ -13,6 +13,7 @@ import {
     nextWake,
     runStages,
     spentSoFar,
+    type AutonomyBand,
 } from "./autonomymodel";
 
 const MIN = 60_000;
@@ -298,9 +299,21 @@ describe("autonomyBand", () => {
         }
     });
 
+    const HELD = { merge: { state: "held", reason: "Verify failed" } };
+    it.each<[string, string, Partial<EffortAutonomy>, AutonomyBand["tone"]]>([
+        ["in review", "review", {}, "ok"],
+        ["in review, stopped", "review", { stoppedts: 1 }, "muted"],
+        ["held", "review", HELD, "ok"],
+        ["held, stopped", "review", { ...HELD, stoppedts: 1 }, "muted"],
+        ["done", "done", {}, "ok"],
+        ["done, stopped", "done", { stoppedts: 1 }, "muted"],
+    ])("is green only when nothing stopped it: %s", (_name, state, extra, tone) => {
+        expect(autonomyBand({ state, ...extra }, base).tone).toBe(tone);
+    });
+
     it.each([
         ["in review", {}],
-        ["held", { merge: { state: "held", reason: "Verify failed" } }],
+        ["held", HELD],
     ])("makes Report the primary control with no commits to merge, %s", (_name, extra) => {
         const band = autonomyBand({ state: "review", report: "C:/v/r.md", nocommits: true, ...extra }, base);
         expect(band.controls).toEqual([

@@ -320,19 +320,48 @@ describe("conductorReport", () => {
             ]);
         });
 
-        it("says deferred, out of scope with no note", () => {
-            const l = left([chunk("A", "deferred"), chunk("B", "deferred")], []);
-            expect([l.answer, l.sub]).toEqual(["2 follow-ups", "deferred, out of scope"]);
+        it("lists the open chunks by name and number first, and counts the follow-ups under the answer", () => {
+            const e = effort(
+                data({
+                    chunks: [{ n: 4, name: "Report" }],
+                    left: [{ text: "reaches Arc at the next build", warn: true }],
+                }),
+                STOPPED,
+                [chunk("A", "done"), chunk("Lock costs", "deferred"), chunk("Merge", "blocked"), chunk("D", "active")]
+            );
+            const l = q(report(e), "left");
+            expect([l.answer, l.tone, l.sub]).toEqual(["2 chunks open", "plain", "1 follow-up"]);
+            expect(l.lines.map((x) => [x.text, x.tone, x.refs.map((r) => r.text)])).toEqual([
+                ["Merge", "plain", ["#3"]],
+                ["Report", "plain", ["#4"]],
+                ["Lock costs", "plain", ["#2"]],
+                ["reaches Arc at the next build", "warn", []],
+            ]);
         });
 
-        it("answers 0 follow-ups in amber when only warn notes are left", () => {
-            const l = left([chunk("A", "done")], [{ text: "run tauri:build", warn: true }]);
-            expect([l.answer, l.tone]).toEqual(["0 follow-ups", "warn"]);
-        });
-
-        it("answers Nothing in green with nothing left", () => {
-            const l = left([chunk("A", "done")], []);
-            expect([l.answer, l.tone, l.lines]).toEqual(["Nothing", "ok", []]);
+        const NOTE = { text: "try the other parser" };
+        const WARN = { text: "run tauri:build", warn: true };
+        it.each<[string, string[], EffortReportNote[], string, string, string]>([
+            ["open chunks", ["done", "pending", "active"], [], "2 chunks open", "plain", ""],
+            ["one open chunk and a note", ["done", "blocked"], [NOTE], "1 chunk open", "plain", "1 follow-up"],
+            ["an open chunk and a warn note", ["pending"], [WARN], "1 chunk open", "plain", "run tauri:build"],
+            ["every chunk done or skipped", ["done", "skipped"], [], "Nothing", "ok", ""],
+            ["done or skipped, with a note", ["done", "skipped"], [NOTE], "1 follow-up", "plain", NOTE.text],
+            ["done or skipped, with a warn note", ["done", "skipped"], [WARN], "0 follow-ups", "warn", WARN.text],
+            [
+                "deferred chunks and no note",
+                ["done", "skipped", "deferred", "deferred"],
+                [],
+                "2 follow-ups",
+                "plain",
+                "deferred, out of scope",
+            ],
+        ])("answers %s, stopped or not", (_name, statuses, notes, answer, tone, sub) => {
+            const chunks = statuses.map((s, i) => chunk(`C${i + 1}`, s));
+            for (const autonomy of [{}, STOPPED]) {
+                const l = q(report(effort(data({ left: notes }), autonomy, chunks)), "left");
+                expect([l.answer, l.tone, l.sub]).toEqual([answer, tone, sub]);
+            }
         });
     });
 

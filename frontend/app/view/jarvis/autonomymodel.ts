@@ -246,6 +246,7 @@ export function autonomyBand(
     });
     const report = a.report ? [REPORT] : [];
     const missed = shortfall(a);
+    const endTone = a.stoppedts ? "muted" : "ok";
     const finished = (fallback: string) => {
         const said = a.summary || (missed == null ? fallback : "");
         return [missed, said && capitalize(said)].filter(Boolean).join(". ");
@@ -306,7 +307,7 @@ export function autonomyBand(
             case "review": {
                 const held = a.merge != null && a.merge.state !== "landed";
                 return {
-                    tone: "ok",
+                    tone: endTone,
                     mark: "dot",
                     text: held
                         ? `Merge held: ${a.merge!.reason ?? a.merge!.state}`
@@ -319,7 +320,7 @@ export function autonomyBand(
             }
             case "done":
                 return {
-                    tone: "ok",
+                    tone: endTone,
                     mark: "dot",
                     text: finished("done"),
                     when: i.latest?.when ?? "",

@@ -235,6 +235,7 @@ export const autoHub = {
             await nap(700);
             const controls = [...(band()?.querySelectorAll("[data-jarvis-autonomy-control]") ?? [])];
             const out = {
+                green: band() == null || [band(), ...band().querySelectorAll("*")].some((el) => /(^|\\s)(bg|border)-success/.test(el.getAttribute("class") ?? "")),
                 text: flat(band()?.querySelector("[data-jarvis-autonomy-band-text]")),
                 controls: controls.map((b) => flat(b)),
                 primary: controls.filter((b) => b.dataset.primary != null).map((b) => flat(b)),
@@ -247,12 +248,13 @@ export const autoHub = {
         const reportFirst = (c, acts) =>
             JSON.stringify(acts) === JSON.stringify(["Report", "Merge"]) && JSON.stringify(c.primary) === JSON.stringify(["Report"]);
         steps.push({
-            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not",
+            step: "5. a stopped initiative with no clause met: its waiting card and its band read Stopped, 0 of 3 done clauses met, with Report primary and Merge not, and the band is not green",
             ok:
                 waiting.stopped?.text.includes(`s${ENDED}`) &&
                 reportFirst(waiting.stopped, waiting.stopped.acts) &&
                 band.text.startsWith(`S${ENDED}`) &&
-                reportFirst(band, band.controls),
+                reportFirst(band, band.controls) &&
+                !band.green,
             detail: JSON.stringify({ card: waiting.stopped, band }),
         });
         await lookEval(h, `
